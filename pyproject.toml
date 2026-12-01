@@ -1,45 +1,67 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "tysirai"
-version = "0.0.0"
+version = "0.0.1.dev0"
 description = "One framework for the datasets and models of a field: load, evaluate, train, compose."
 readme = "README.md"
 license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Salah Eddine Bekhouche" }]
 requires-python = ">=3.11"
+keywords = ["deep learning", "computer vision", "benchmark", "graph", "pytorch"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
-    "torch",
-    "safetensors",
-    "huggingface_hub",
-    "fsspec",
-    "pydantic>=2",
-    "pydantic-settings",
-    "numpy",
-    "pyyaml",
-    "typer",
-    "rich",
-    "platformdirs",
-    "packaging",
+    "torch>=2.4",
+    "safetensors>=0.4",
+    "pydantic>=2.7",
+    "numpy>=1.26",
+    "pyyaml>=6.0",
+    "typer>=0.12",
+    "rich>=13.7",
+    "packaging>=24.0",
 ]
 
-# Extras are named after the capability they install, never after a pack.
-# Each pack lists the extras it needs in its pack.yaml.
+[project.urls]
+Homepage = "https://tysirai.com"
+Repository = "https://github.com/tysirai/tysirai"
+Issues = "https://github.com/tysirai/tysirai/issues"
+
+# Extras are named after the capability they install, never after a domain pack.
+# Each pack declares the extras it needs in src/tysirai/packs/<pack>/pack.yaml.
+# Empty extras are filled by the issue that first needs them.
 [project.optional-dependencies]
-hf = ["transformers", "datasets", "tokenizers"]
-vision = ["torchvision", "timm", "Pillow", "opencv-python-headless", "kornia"]
-text = ["rapidfuzz"]
-face = ["tysirai[vision]", "face-alignment"]
-vlm = ["tysirai[hf]", "accelerate"]
-train = ["accelerate", "torchmetrics", "peft", "torchdata"]
-classical = ["scikit-learn", "scikit-image", "skops", "scipy"]
-data = ["pyarrow", "polars", "pooch", "imagehash", "parse", "lmdb"]
-report = ["matplotlib", "plotly", "jinja2"]
-jax = ["jax", "flax"]
-tensorflow = ["tensorflow"]
-onnx = ["onnx", "onnxruntime"]
-dev = ["pytest", "ruff", "mypy", "pre-commit"]
+hf = []
+vision = []
+text = []
+face = []
+vlm = []
+train = []
+classical = []
+data = []
+report = []
+jax = []
+tensorflow = []
+onnx = []
+dev = [
+    "pytest>=8",
+    "pytest-cov>=5",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "pre-commit>=3.7",
+    "types-PyYAML",
+]
 
 [project.scripts]
 tysirai = "tysirai.cli.main:app"
@@ -47,8 +69,32 @@ tysirai = "tysirai.cli.main:app"
 [tool.hatch.build.targets.wheel]
 packages = ["src/tysirai"]
 
+[tool.hatch.build.targets.sdist]
+include = ["src/tysirai", "tests", "README.md", "LICENSE", "NOTICE", "pyproject.toml"]
+
+# CPU wheels of torch for development and CI; this does not affect users who install from PyPI.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
 [tool.ruff]
 line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+packages = ["tysirai"]
+mypy_path = "src"
+ignore_missing_imports = true
+warn_unused_ignores = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-ra"
