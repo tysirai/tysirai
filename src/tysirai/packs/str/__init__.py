@@ -1,0 +1,2 @@
+"""Scene text recognition pack.
+"""

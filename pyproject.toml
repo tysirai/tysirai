@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tysirai"
+version = "0.0.0"
+description = "One framework for the datasets and models of a field: load, evaluate, train, compose."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+dependencies = [
+    "torch",
+    "safetensors",
+    "huggingface_hub",
+    "fsspec",
+    "pydantic>=2",
+    "pydantic-settings",
+    "numpy",
+    "pyyaml",
+    "typer",
+    "rich",
+    "platformdirs",
+    "packaging",
+]
+
+# Extras are named after the capability they install, never after a pack.
+# Each pack lists the extras it needs in its pack.yaml.
+[project.optional-dependencies]
+hf = ["transformers", "datasets", "tokenizers"]
+vision = ["torchvision", "timm", "Pillow", "opencv-python-headless", "kornia"]
+text = ["rapidfuzz"]
+face = ["tysirai[vision]", "face-alignment"]
+vlm = ["tysirai[hf]", "accelerate"]
+train = ["accelerate", "torchmetrics", "peft", "torchdata"]
+classical = ["scikit-learn", "scikit-image", "skops", "scipy"]
+data = ["pyarrow", "polars", "pooch", "imagehash", "parse", "lmdb"]
+report = ["matplotlib", "plotly", "jinja2"]
+jax = ["jax", "flax"]
+tensorflow = ["tensorflow"]
+onnx = ["onnx", "onnxruntime"]
+dev = ["pytest", "ruff", "mypy", "pre-commit"]
+
+[project.scripts]
+tysirai = "tysirai.cli.main:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tysirai"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
