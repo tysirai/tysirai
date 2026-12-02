@@ -1,4 +1,286 @@
-"""Model cards: interface, lineage, kind (hosted or rebuild), versions.
+"""Model cards: `tysirai_card.yaml`, the source of truth of every published model.
 
-Built on: pydantic.
+A card states what a model is (name, version, kind, task), what it expects and returns
+(interface), where it comes from (lineage), under which terms (licenses), which files it has
+(SHA-256 of each) and how its port is checked (fidelity). Host cards, such as the Hugging Face
+`README.md`, are generated from it.
+
+The interface is generated from the graph and never written by hand; `check_card` reports
+every disagreement between the card, the graph and the files of the model folder.
+
+Built on: pydantic, pyyaml.
 """
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from tysirai.core.graph import Graph, GraphError
+from tysirai.core.model import CONFIG_NAME, WEIGHTS_NAME, graph_slots
+from tysirai.core.schema import SchemaError
+from tysirai.hosts.integrity import IntegrityError, check_relative, manifest
+from tysirai.hosts.names import RefError, check_version, parse_ref
+
+CARD_NAME = "tysirai_card.yaml"
+CARD_SCHEMA: Literal["model-card/1"] = "model-card/1"
+CITATION_NEEDED = "[CITATION NEEDED]"
+"""Placeholder for a reference that has not been checked yet."""
+
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+NonEmpty = Annotated[str, Field(min_length=1)]
+
+
+class CardError(ValueError):
+    """A card is invalid or disagrees with its graph or files; `errors` lists every problem."""
+
+    def __init__(self, errors: list[str], source: str | None = None) -> None:
+        self.errors = errors
+        where = f"{source}: " if source else ""
+        super().__init__(where + "; ".join(errors))
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Interface(_Strict):
+    """Public inputs, outputs and parameters, as the graph declares them."""
+
+    inputs: dict[str, str] = Field(default_factory=dict)
+    """Input name to its type, for example `{"x": "features"}`."""
+    outputs: dict[str, str] = Field(default_factory=dict)
+    """Output name to its port type, for example `{"cls:probs": "Tensor(B, C) [cls.probs]"}`."""
+    params: dict[str, str] = Field(default_factory=dict)
+    """Public parameter to the node argument it sets: `{"classes": "head.num_classes"}`."""
+
+    @classmethod
+    def from_graph(cls, graph: Graph) -> Interface:
+        """The interface of a graph, built without any node or weight."""
+        slots = graph_slots(graph)
+        return cls(
+            inputs={s.name: s.type for s in slots if s.kind == "In"},
+            outputs={s.name: s.type for s in slots if s.kind == "Out"},
+            params=dict(graph.document.params),
+        )
+
+
+class TrainingData(_Strict):
+    """One dataset used to train the model."""
+
+    dataset: NonEmpty
+    role: Literal["train", "validation", "pretrain", "finetune"] = "train"
+    version: str | None = None
+
+
+class Lineage(_Strict):
+    """Where the model comes from. Unknown references stay `[CITATION NEEDED]`."""
+
+    paper: NonEmpty = CITATION_NEEDED
+    original_code: str | None = None
+    """URL of the original code, if any."""
+    original_weights: str | None = None
+    """URL of the original weights, if any."""
+    training_data: list[TrainingData] | Literal["undisclosed"] = "undisclosed"
+
+
+class Licenses(_Strict):
+    """Licenses of the code, the weights and the training data, stated separately.
+
+    Every field is required: use an SPDX identifier, a short name, or `unknown`.
+    """
+
+    code: NonEmpty
+    weights: NonEmpty
+    training_data: NonEmpty
+
+
+class Tolerance(_Strict):
+    """Allowed difference between our outputs and the reference outputs."""
+
+    atol: float = Field(default=0.0, ge=0)
+    rtol: float = Field(default=0.0, ge=0)
+
+
+class Fidelity(_Strict):
+    """Pointer to the fidelity set (inputs and reference outputs) and its tolerances."""
+
+    set: NonEmpty
+    """Folder of the fidelity set, relative to the model folder."""
+    tolerances: dict[str, Tolerance] = Field(min_length=1)
+    """Output name to its tolerance."""
+
+
+class ModelCard(_Strict):
+    """The card of one published model version."""
+
+    card: Literal["model-card/1"] = CARD_SCHEMA
+    name: NonEmpty
+    """Logical name `org/name`."""
+    version: NonEmpty
+    """Frozen version `v1`, `v2`, ..."""
+    kind: Literal["hosted", "rebuild"]
+    """`hosted`: the weights are in the repository. `rebuild`: they are produced locally."""
+    task: NonEmpty
+    interface: Interface
+    lineage: Lineage = Field(default_factory=Lineage)
+    licenses: Licenses
+    files: dict[str, str] = Field(default_factory=dict)
+    """SHA-256 of every file of the model folder except the card itself."""
+    fidelity: Fidelity | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> ModelCard:
+        try:
+            ref = parse_ref(self.name)
+        except RefError as exc:
+            raise ValueError(f"name: {exc}") from None
+        if ref.kind != "logical" or ref.version is not None:
+            raise ValueError(f"name: expected 'org/name' without a version, got {self.name!r}")
+        try:
+            check_version(self.version)
+        except RefError as exc:
+            raise ValueError(f"version: {exc}") from None
+        bad = sorted(k for k, v in self.files.items() if not _SHA256.fullmatch(v))
+        if bad:
+            raise ValueError(f"files: not a SHA-256 for {bad}")
+        if CARD_NAME in self.files:
+            raise ValueError(f"files: {CARD_NAME} cannot list its own checksum")
+        return self
+
+    def to_yaml(self) -> str:
+        """The card as YAML, in field order."""
+        data = self.model_dump(mode="json", exclude_none=True)
+        return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
+
+    def save(self, folder: str | Path) -> Path:
+        """Write `tysirai_card.yaml` into `folder`."""
+        path = Path(folder) / CARD_NAME
+        path.write_text(self.to_yaml(), encoding="utf-8")
+        return path
+
+    @classmethod
+    def load(cls, path: str | Path) -> ModelCard:
+        """Read a card file, or `tysirai_card.yaml` of a folder. Raises `CardError`."""
+        path = Path(path)
+        if path.is_dir():
+            path = path / CARD_NAME
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise CardError([f"cannot read the card: {exc}"], str(path)) from None
+        return cls.parse(data, source=str(path))
+
+    @classmethod
+    def parse(cls, data: Any, source: str | None = None) -> ModelCard:
+        """Validate card data; every problem is listed with its field path."""
+        if not isinstance(data, dict):
+            raise CardError(["the card must be a mapping"], source)
+        try:
+            return cls.model_validate(data)
+        except ValidationError as exc:
+            errors = [
+                f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['msg']}"
+                for e in exc.errors()
+            ]
+            raise CardError(errors, source) from None
+
+
+def make_card(
+    folder: str | Path,
+    *,
+    name: str,
+    version: str,
+    licenses: Licenses | dict[str, str],
+    kind: Literal["hosted", "rebuild"] | None = None,
+    lineage: Lineage | dict[str, Any] | None = None,
+    fidelity: Fidelity | dict[str, Any] | None = None,
+) -> ModelCard:
+    """A card for a saved model folder: task and interface from its graph, files hashed.
+
+    `kind` defaults to `hosted` when the folder has `model.safetensors`, else `rebuild`.
+    """
+    folder = Path(folder)
+    graph = Graph.build(folder / CONFIG_NAME)
+    files = {k: v for k, v in manifest(folder).items() if k != CARD_NAME}
+    return ModelCard.parse(
+        {
+            "name": name,
+            "version": version,
+            "kind": kind or ("hosted" if WEIGHTS_NAME in files else "rebuild"),
+            "task": graph.document.task or "",
+            "interface": Interface.from_graph(graph).model_dump(),
+            "lineage": _dump(lineage) if lineage is not None else {},
+            "licenses": _dump(licenses),
+            "files": files,
+            **({"fidelity": _dump(fidelity)} if fidelity is not None else {}),
+        },
+        source=str(folder),
+    )
+
+
+def check_card(folder: str | Path) -> ModelCard:
+    """Validate the card of a model folder against its graph and its files.
+
+    Checks: the card itself, task and interface against the graph, the SHA-256 of every
+    file, files present but not listed, the weights against the kind, and the fidelity set.
+    Raises `CardError` listing every problem.
+    """
+    folder = Path(folder)
+    card = ModelCard.load(folder)
+    problems: list[str] = []
+    try:
+        graph = Graph.build(folder / CONFIG_NAME)
+    except (SchemaError, GraphError) as exc:
+        raise CardError([f"{CONFIG_NAME}: {e}" for e in exc.errors], str(folder)) from None
+    if card.task != graph.document.task:
+        problems.append(f"task: card says {card.task!r}, graph says {graph.document.task!r}")
+    expected = Interface.from_graph(graph)
+    for part in ("inputs", "outputs", "params"):
+        got, want = getattr(card.interface, part), getattr(expected, part)
+        for key in sorted(set(got) | set(want)):
+            if key not in want:
+                problems.append(f"interface.{part}.{key}: not in the graph")
+            elif key not in got:
+                problems.append(f"interface.{part}.{key}: missing; the graph has {want[key]!r}")
+            elif got[key] != want[key]:
+                problems.append(
+                    f"interface.{part}.{key}: card says {got[key]!r}, graph says {want[key]!r}"
+                )
+    actual = {k: v for k, v in manifest(folder).items() if k != CARD_NAME}
+    for rel in sorted(set(card.files) | set(actual)):
+        if rel not in actual:
+            problems.append(f"files.{rel}: listed but missing")
+        elif rel not in card.files:
+            problems.append(f"files.{rel}: present but not listed")
+        elif card.files[rel] != actual[rel]:
+            problems.append(f"files.{rel}: does not match its SHA-256")
+    if CONFIG_NAME not in card.files:
+        problems.append(f"files: {CONFIG_NAME} must be listed")
+    has_weights = WEIGHTS_NAME in card.files
+    if card.kind == "hosted" and not has_weights:
+        problems.append(f"kind: a hosted model lists {WEIGHTS_NAME}")
+    if card.kind == "rebuild" and has_weights:
+        problems.append(f"kind: a rebuild model does not ship {WEIGHTS_NAME}")
+    if card.fidelity is not None:
+        unknown = sorted(set(card.fidelity.tolerances) - set(expected.outputs))
+        if unknown:
+            problems.append(f"fidelity.tolerances: {unknown} are not outputs of the graph")
+        try:
+            check_relative(card.fidelity.set)
+            inside = (folder / card.fidelity.set).is_dir()
+        except IntegrityError:
+            inside = False
+        if not inside:
+            problems.append(f"fidelity.set: {card.fidelity.set} is not a folder of the model")
+    if problems:
+        raise CardError(problems, str(folder / CARD_NAME))
+    return card
+
+
+def _dump(value: BaseModel | dict[str, Any]) -> dict[str, Any]:
+    return value.model_dump(mode="json") if isinstance(value, BaseModel) else dict(value)
