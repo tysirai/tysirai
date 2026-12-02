@@ -126,3 +126,22 @@ def test_describe_unreadable_meta(tmp_path: Path, classifier_doc: dict, monkeypa
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
     assert "denied" in result.output
+
+
+def test_brackets_are_printed_as_text(tmp_path: Path, classifier_doc: dict) -> None:
+    result = runner.invoke(app, ["describe", str(write(tmp_path, classifier_doc))])
+    assert result.exit_code == 0
+    assert "[cls.probs]" in result.output
+    del classifier_doc["nodes"]["head"]["inputs"]["features"]
+    classifier_doc["inputs"]["[x]"] = "features"
+    bad = runner.invoke(app, ["validate", str(write(tmp_path, classifier_doc, "bad.json"))])
+    assert bad.exit_code == 1
+    assert "'[x]'" in bad.output
+
+
+def test_emoji_codes_are_printed_as_text(tmp_path: Path, classifier_doc: dict) -> None:
+    # File names cannot contain ':' on Windows, so the code goes through an error message.
+    classifier_doc["inputs"][":smile:"] = "features"
+    result = runner.invoke(app, ["validate", str(write(tmp_path, classifier_doc))])
+    assert result.exit_code == 1
+    assert "':smile:'" in result.output
