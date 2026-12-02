@@ -12,6 +12,9 @@ the filesystem host. The commit is the host revision, kept as extra information.
 - `fetch`: downloads exactly the files of the manifest at the tagged commit into our cache
   (real files, not links into the Hub cache), then checks every checksum.
 - Offline (`HF_HUB_OFFLINE=1`): versions and resolution use the versions already in our cache.
+- A folder with a model card (`tysirai_card.yaml`) gets its `README.md` generated from the card
+  at every publish; a `README.md` of the folder is ignored. The README is host metadata, not a
+  file of the version, so it is not in the manifest.
 
 The token is the one of `huggingface_hub` (login or `HF_TOKEN`), or the environment variable
 named by `token_env` in the host configuration.
@@ -21,7 +24,9 @@ Built on: huggingface_hub.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -30,6 +35,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
 from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi
 from huggingface_hub import constants as hf_constants
 from huggingface_hub.utils import (
@@ -41,6 +47,7 @@ from huggingface_hub.utils import (
 
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, VersionExistsError
 from tysirai.hosts.config import cache_dir
+from tysirai.hosts.exporters.huggingface import README_NAME, export_readme
 from tysirai.hosts.integrity import (
     HOST_MANIFEST,
     IntegrityError,
@@ -49,8 +56,16 @@ from tysirai.hosts.integrity import (
     manifest,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
+from tysirai.models.cards import (
+    CARD_NAME,
+    NOT_MODEL_FILES,
+    CardError,
+    ModelCard,
+    check_card,
+)
 
 MANIFEST = HOST_MANIFEST
+logger = logging.getLogger(__name__)
 KEEP = frozenset({".gitattributes", "README.md"})
 """Files of the repository head that publishing never removes (README.md is exported)."""
 _TAG = re.compile(r"v[1-9][0-9]*")
@@ -181,6 +196,10 @@ class HuggingFaceHost:
         if not folder.is_dir():
             raise NotFoundError(f"{folder} is not a folder")
         files = manifest(folder)
+        card = _card(folder, files, repo, version)
+        readme = export_readme(card[1]) if card is not None else None
+        if readme is not None and files.pop(README_NAME, None) is not None:
+            logger.warning("%s: README.md is ignored; it is generated from the card", folder)
         if not files:
             raise ValueError(f"{folder} has no files to publish")
         if MANIFEST in files:
@@ -195,8 +214,13 @@ class HuggingFaceHost:
             "files": files,
             "published": datetime.now(UTC).isoformat(timespec="seconds"),
         }
-        ops: list[Any] = [CommitOperationAdd(rel, str(folder / rel)) for rel in files]
+        ops: list[Any] = [
+            CommitOperationAdd(rel, card[0] if card and rel == CARD_NAME else str(folder / rel))
+            for rel in files
+        ]
         ops.append(CommitOperationAdd(MANIFEST, json.dumps(record, indent=2).encode("utf-8")))
+        if readme is not None:
+            ops.append(CommitOperationAdd(README_NAME, readme.encode("utf-8")))
         try:
             head = set(self.api.list_repo_files(repo))
         except RevisionNotFoundError:
@@ -215,6 +239,40 @@ class HuggingFaceHost:
                 ) from exc
             raise
         return Resolved(repo, version, self.name, commit, files)
+
+
+def _card(
+    folder: Path, files: dict[str, str], repo: str, version: str
+) -> tuple[bytes, ModelCard] | None:
+    """The model card of `folder` (its bytes and its content), or `None` without a card.
+
+    The card is read once: its bytes must match the hashed manifest, are parsed for the README,
+    and are the bytes uploaded. The card must describe `repo@version` and list exactly the
+    files of the folder with their SHA-256, and pass `check_card` (task and interface against
+    the graph; only registered node types and plain `torch.nn` classes, as for loading).
+    """
+    if CARD_NAME not in files:
+        return None
+    data = (folder / CARD_NAME).read_bytes()
+    if hashlib.sha256(data).hexdigest() != files[CARD_NAME]:
+        raise IntegrityError(f"{CARD_NAME} changed while it was published")
+    try:
+        content = yaml.safe_load(data.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise CardError([f"cannot read the card: {exc}"], str(folder / CARD_NAME)) from None
+    card = ModelCard.parse(content, source=str(folder / CARD_NAME))
+    if (card.name, card.version) != (repo, version):
+        raise ValueError(f"{CARD_NAME} describes {card.name}@{card.version}, not {repo}@{version}")
+    model_files = {k: v for k, v in files.items() if k not in NOT_MODEL_FILES}
+    if card.files != model_files:
+        changed = sorted(set(card.files.items()) ^ set(model_files.items()))
+        raise CardError(
+            [f"files: the card does not match the folder for {sorted({k for k, _ in changed})}"],
+            str(folder / CARD_NAME),
+        )
+    if check_card(folder) != card:  # task and interface against the graph, trust rule
+        raise IntegrityError(f"{CARD_NAME} changed while it was published")
+    return data, card
 
 
 def _literal(path: str) -> str:

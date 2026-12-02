@@ -15,7 +15,7 @@ generated from it.
 | `interface` | Public inputs, outputs and parameters, generated from the graph. |
 | `lineage` | Paper, original code, original weights, training data (`undisclosed` if unknown). |
 | `licenses` | `code`, `weights` and `training_data`, all required (`unknown` is allowed). |
-| `files` | SHA-256 of every file of the model folder, except the card and the `manifest.json` that hosts add. |
+| `files` | SHA-256 of every file of the model folder, except the card and the files of the hosts: `manifest.json` and `README.md` (generated from the card). |
 | `fidelity` | Folder of the fidelity set and the tolerance of each output (optional). |
 
 A reference that has not been checked is written `[CITATION NEEDED]`; it is the default of
@@ -73,3 +73,19 @@ interface is never written by hand. `check_card` checks:
 3. the SHA-256 of every file, and files present but not listed;
 4. the weights against the kind;
 5. the fidelity set: an existing folder of the model, tolerances only for outputs of the graph.
+
+## 4. Hugging Face README
+
+On Hugging Face, the `README.md` of a model is generated from its card at every publish, with
+`huggingface_hub.ModelCard`. A `README.md` in the published folder is ignored: edit the card
+instead. The README metadata carries:
+
+1. `license`: the license of the weights, as a Hub license id, or `other` with `license_name`;
+2. `tags`: `tysirai`, the kind and the task;
+3. `datasets`: the training datasets, when the lineage discloses them;
+4. `library_name: tysirai`, and a `tysirai` block with name, version, kind, task and licenses.
+
+The body lists the interface, the lineage, the licenses and the fidelity tolerances.
+`check_readme(text, card)` in `tysirai.hosts.exporters.huggingface` lists every disagreement
+between a README and its card. The README is host metadata, not a file of the version: it is not
+in the host manifest, and cards never list it.
