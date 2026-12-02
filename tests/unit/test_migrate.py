@@ -50,3 +50,25 @@ def test_source_file_is_not_rewritten(tmp_path: Path, classifier_doc: dict) -> N
     path.write_text(text, encoding="utf-8")
     load_document(path)
     assert path.read_text(encoding="utf-8") == text
+
+
+@pytest.mark.parametrize(
+    ("nodes", "message"),
+    [
+        (None, "expects a list"),
+        ([{}], r"nodes\.0\.name: missing"),
+        (["proj"], r"nodes\.0: expected a mapping"),
+        ([{"name": "a", "type": "x.Y@1"}, {"name": "a", "type": "x.Y@1"}], "duplicate"),
+    ],
+)
+def test_bad_graph0_nodes(nodes: object, message: str) -> None:
+    doc = {"schema": "graph/0", "inputs": {"x": "features"}, "nodes": nodes, "outputs": {}}
+    with pytest.raises(SchemaError, match=message):
+        migrate(doc, source="old.json")
+
+
+@pytest.mark.parametrize("value", [[], {}, 1, None])
+def test_schema_must_be_a_string(classifier_doc: dict, value: object) -> None:
+    classifier_doc["schema"] = value
+    with pytest.raises(SchemaError, match="expected a version string"):
+        migrate(classifier_doc)
