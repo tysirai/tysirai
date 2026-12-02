@@ -207,3 +207,20 @@ def test_host_manifest_must_cover_the_model(saved: Path, tmp_path: Path) -> None
     host.publish(partial, "tysirai/partial", "v1")
     with pytest.raises(IntegrityError, match="does not list"):
         load("tysirai/partial@v1", hosts=[host])
+
+
+def test_cli_models_get_needs_the_model_files_in_the_manifest(
+    configured: FilesystemHost, saved: Path, tmp_path: Path
+) -> None:
+    import shutil
+
+    partial = tmp_path / "partial"
+    partial.mkdir()
+    shutil.copy(saved / "config.json", partial / "config.json")
+    configured.publish(partial, "tysirai/partial", "v1")
+    cached = tmp_path / "cli-cache" / "hosts" / "lab" / "tysirai" / "partial" / "v1"
+    cached.mkdir(parents=True)
+    for name in ("config.json", "model.safetensors", "tysirai.json"):  # a warm, complete cache
+        shutil.copy(saved / name, cached / name)
+    result = runner.invoke(app, ["models", "get", "tysirai/partial@v1"])
+    assert result.exit_code == 1 and "does not list" in result.output

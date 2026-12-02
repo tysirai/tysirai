@@ -190,7 +190,7 @@ def models_get(
     """Download a model into the local cache; print its folder and resolved version."""
     import warnings
 
-    from tysirai.api import fetch
+    from tysirai.api import check_model_files, fetch
     from tysirai.core.model import verify_folder
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
@@ -199,6 +199,8 @@ def models_get(
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             folder, resolved = fetch(name)
+        if resolved is not None:
+            check_model_files(resolved)
         verify_folder(folder)  # the model checksums, without building the model
     except RefError as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")

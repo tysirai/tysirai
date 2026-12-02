@@ -31,7 +31,7 @@ from tysirai.hosts.config import cache_dir
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 from tysirai.hosts.resolver import open_hosts, resolve
 
-__all__ = ["UnpinnedVersionWarning", "fetch", "load"]
+__all__ = ["UnpinnedVersionWarning", "check_model_files", "fetch", "load"]
 
 
 class UnpinnedVersionWarning(UserWarning):
@@ -66,9 +66,7 @@ def load(
     """
     folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
     if resolved is not None:
-        missing = {CONFIG_NAME, WEIGHTS_NAME, META_NAME} - set(resolved.files)
-        if missing:  # every file the model reads must be covered by the host checksums
-            raise IntegrityError(f"{pinned}: the host manifest does not list {sorted(missing)}")
+        check_model_files(resolved)
     model = GraphModel.from_pretrained(folder, strict=strict, trust_code=trust_code)
     model.loaded_from = pinned
     if resolved is not None:
@@ -79,6 +77,15 @@ def load(
             "files": dict(resolved.files),
         }
     return model
+
+
+def check_model_files(resolved: Resolved) -> None:
+    """Require the host manifest to list every file a model reads (host checksums cover them)."""
+    missing = {CONFIG_NAME, WEIGHTS_NAME, META_NAME} - set(resolved.files)
+    if missing:
+        raise IntegrityError(
+            f"{resolved.repo}@{resolved.version}: the host manifest does not list {sorted(missing)}"
+        )
 
 
 def _fetch(
