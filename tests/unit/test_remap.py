@@ -96,10 +96,43 @@ def test_rebuild_reproduces_the_published_weights(
     assert not list((tmp_path / "out").glob(".*.tmp"))
 
 
-def test_rebuild_in_place(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
+def test_model_folder_is_never_changed(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
     folder = publish(tmp_path, model, ckpt)
-    rebuild(folder, ckpt)
-    assert GraphModel.from_pretrained(folder).document.task == "cls/toy"
+    with pytest.raises(ValueError, match="another folder than the model folder"):
+        rebuild(folder, ckpt, out=folder)
+    rebuild(folder, ckpt, out=tmp_path / "out")
+    rebuild(folder, ckpt, out=tmp_path / "out")  # a retry replaces the same files
+    assert check_card(folder).kind == "rebuild"
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == [
+        CONFIG_NAME,
+        WEIGHTS_NAME,
+        "tysirai.json",
+    ]
+
+
+def test_failed_replacement_restores_the_previous_output(
+    tmp_path: Path, model: GraphModel, ckpt: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+
+    folder = publish(tmp_path, model, ckpt)
+    out = tmp_path / "out"
+    out.mkdir()
+    for name in (CONFIG_NAME, "tysirai.json", WEIGHTS_NAME):
+        (out / name).write_text(f"previous {name}", encoding="utf-8")
+    real = os.replace
+
+    def fail_on_meta(src: object, dst: object) -> None:
+        if Path(str(dst)) == out / "tysirai.json" and ".old." not in Path(str(src)).name:
+            raise OSError("disk full")
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", fail_on_meta)
+    with pytest.raises(OSError, match="disk full"):
+        rebuild(folder, ckpt, out=out)
+    assert sorted(p.name for p in out.iterdir()) == [CONFIG_NAME, WEIGHTS_NAME, "tysirai.json"]
+    for name in (CONFIG_NAME, "tysirai.json", WEIGHTS_NAME):
+        assert (out / name).read_text(encoding="utf-8") == f"previous {name}"
 
 
 def test_wrong_map_names_the_tensors(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
@@ -115,7 +148,7 @@ def test_wrong_map_names_the_tensors(tmp_path: Path, model: GraphModel, ckpt: Pa
     rules[2] = {"transpose": {"match": r"net\.proj\.module\.weight"}}
     folder = publish(tmp_path, model, ckpt, {**MAP, "rules": rules})
     with pytest.raises(RemapError) as info:
-        rebuild(folder, ckpt)
+        rebuild(folder, ckpt, out=tmp_path / "out")
     assert info.value.errors[0] == (
         "missing tensors: ['nodes.head.fc.bias', 'nodes.head.fc.weight', "
         "'nodes.proj.module.bias', 'nodes.proj.module.weight']"
@@ -126,7 +159,7 @@ def test_wrong_map_names_the_tensors(tmp_path: Path, model: GraphModel, ckpt: Pa
 def test_dtype_mismatch_is_named(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
     folder = publish(tmp_path, model, ckpt, {**MAP, "rules": MAP["rules"][:-1]})
     with pytest.raises(RemapError, match=r"nodes\.head\.fc\.bias: dtype torch\.float64"):
-        rebuild(folder, ckpt)
+        rebuild(folder, ckpt, out=tmp_path / "out")
 
 
 def test_wrong_checkpoint_is_refused(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
@@ -134,7 +167,7 @@ def test_wrong_checkpoint_is_refused(tmp_path: Path, model: GraphModel, ckpt: Pa
     other = tmp_path / "other.pt"
     torch.save({"state_dict": {}}, other)
     with pytest.raises(RemapError, match=r"other\.pt: does not match the SHA-256 of https"):
-        rebuild(folder, other)
+        rebuild(folder, other, out=tmp_path / "out")
 
 
 def test_rule_that_matches_nothing(model: GraphModel) -> None:
@@ -221,7 +254,7 @@ def test_remake_is_declared_only(tmp_path: Path, model: GraphModel, ckpt: Path) 
         rebuild={"method": "remake", "recipe": "recipe.yaml"},
     ).save(folder)
     with pytest.raises(NotImplementedError, match="comes with the trainer"):
-        rebuild(folder, ckpt)
+        rebuild(folder, ckpt, out=tmp_path / "out")
 
 
 @pytest.mark.skipif(
@@ -267,7 +300,7 @@ def test_files_are_used_as_checked(
     with pytest.raises(
         RemapError, match=r"weight_map\.yaml: does not match its SHA-256 in the card"
     ):
-        rebuild(folder, ckpt)
+        rebuild(folder, ckpt, out=tmp_path / "out")
 
 
 def test_failed_rebuild_keeps_the_previous_output(

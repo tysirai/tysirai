@@ -32,6 +32,7 @@ import json
 import os
 import re
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -215,16 +216,16 @@ def _apply(
 ) -> dict[str, torch.Tensor]:
     if op == "concat":
         groups = [([m.expand(p) for p in spec["from"]], m.expand(spec["into"])) for _, m in matches]
-        targets = [into for _, into in groups]
-        used = [p for parts, _ in groups for p in parts]
+        targets = Counter(into for _, into in groups)
+        used = Counter(p for parts, _ in groups for p in parts)
         problems = []
         missing = sorted({p for p in used if p not in state})
         if missing:
             problems.append(f"{label}: missing tensors {missing}")
-        twice = sorted({t for t in targets if targets.count(t) > 1})
+        twice = sorted(t for t, n in targets.items() if n > 1)
         if twice:
             problems.append(f"{label}: {twice} produced by several groups")
-        shared = sorted({p for p in used if used.count(p) > 1})
+        shared = sorted(p for p, n in used.items() if n > 1)
         if shared:
             problems.append(f"{label}: {shared} used by several groups")
         if problems:
@@ -311,7 +312,7 @@ def rebuild(
     folder: str | Path,
     checkpoint: str | Path,
     *,
-    out: str | Path | None = None,
+    out: str | Path,
     trust_code: bool = False,
     max_bytes: int = MAX_PICKLE_BYTES,
 ) -> Path:
@@ -323,13 +324,17 @@ def rebuild(
     `trust_code=False`, the graph read is checked again for code it would run.
 
     The weights must match the SHA-256 recorded in `tysirai.json`; otherwise nothing is
-    written. They are written into `out` (default: `folder`) with `config.json` and
-    `tysirai.json`, so `out` is a model folder that `GraphModel.from_pretrained` loads. Every
-    file is staged first and replaced only when all are ready. Returns the path of the weights.
+    written. They are written into `out`, another folder than `folder` (which stays the
+    published repository), with `config.json` and `tysirai.json`, so `out` is a model folder
+    that `GraphModel.from_pretrained` loads. Every file is staged first; when all are ready they
+    replace the files of `out`, and if a replacement fails the previous files are put back.
+    Returns the path of the weights.
     """
     from tysirai.models.cards import CardError, check_card  # cards imports this module
 
-    folder = Path(folder)
+    folder, out = Path(folder), Path(out)
+    if out.resolve() == folder.resolve():
+        raise ValueError(f"{out}: write the weights to another folder than the model folder")
     card = check_card(folder, trust_code=trust_code)
     spec = card.rebuild
     if card.kind != "rebuild" or spec is None:
@@ -355,9 +360,7 @@ def rebuild(
         raise RemapError(problems)
     model.executor.load_state_dict(state, strict=True)
     want = _recorded_weights(raw[META_NAME])
-    out = Path(out) if out is not None else folder
     out.mkdir(parents=True, exist_ok=True)
-    copies = {} if out.resolve() == folder.resolve() else raw
     staged: dict[str, Path] = {}
     try:
         staged[WEIGHTS_NAME] = _stage(out, WEIGHTS_NAME)
@@ -366,15 +369,41 @@ def rebuild(
             raise RemapError(
                 [f"{WEIGHTS_NAME}: the rebuilt weights do not match the SHA-256 in {META_NAME}"]
             )
-        for file, data in copies.items():
+        for file, data in raw.items():
             staged[file] = _stage(out, file)
             staged[file].write_bytes(data)
-        for file in [*copies, WEIGHTS_NAME]:  # the weights last
-            os.replace(staged.pop(file), out / file)
+        _replace_all(out, staged, [CONFIG_NAME, META_NAME, WEIGHTS_NAME])  # the weights last
     finally:
         for tmp in staged.values():
             tmp.unlink(missing_ok=True)
     return out / WEIGHTS_NAME
+
+
+def _replace_all(out: Path, staged: dict[str, Path], order: list[str]) -> None:
+    """Move the staged files into `out`. If a move fails, the files moved so far are taken
+    back and the previous files of `out` are restored. A staged file leaves `staged` only once
+    it is in place, so the caller can delete what is left."""
+    done: list[tuple[str, Path | None]] = []  # file, and the previous file moved aside
+    try:
+        for file in order:
+            target = out / file
+            backup = None
+            if target.exists():
+                backup = _stage(out, f"{file}.old")
+                os.replace(target, backup)
+            done.append((file, backup))
+            os.replace(staged[file], target)
+            del staged[file]
+    except BaseException:
+        for file, backup in reversed(done):
+            if backup is not None:
+                os.replace(backup, out / file)
+            else:
+                (out / file).unlink(missing_ok=True)
+        raise
+    for _file, backup in done:
+        if backup is not None:
+            backup.unlink(missing_ok=True)
 
 
 def _read_checked(folder: Path, name: str, files: dict[str, str]) -> bytes:
