@@ -1,4 +1,331 @@
-"""Binding, validation, topological sort, rendering.
+"""Graph binding, validation, execution order and rendering.
 
-Built on: graphlib, graphviz.
+Validation needs only the node classes, never their weights: every check below runs on the
+port declarations and the constructor arguments.
+
+Built on: graphlib (standard library), graphviz (optional, for images).
 """
+
+from __future__ import annotations
+
+import graphlib
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from tysirai.core.node import Node
+from tysirai.core.registry import REGISTRY, NodeType, Registry, RegistryError
+from tysirai.core.schema import GraphDocument, SchemaError, load_document
+from tysirai.core.types import (
+    ELLIPSIS,
+    Port,
+    PortTypeError,
+    Tensor,
+    Text,
+    check_compatible,
+    check_unit,
+)
+
+_INPUT_TYPES: dict[str, tuple[Port, str | None]] = {
+    "tensor": (Tensor("B", ELLIPSIS), None),
+    "image": (Tensor("B", "C", "H", "W", semantic="image"), None),
+    "face": (Tensor("B", "C", "H", "W", semantic="face"), None),
+    "volume": (Tensor("B", "C", "D", "H", "W", semantic="volume"), None),
+    "video": (Tensor("B", "T", "C", "H", "W", semantic="video"), None),
+    "features": (Tensor("B", "D", semantic="features"), None),
+    "tokens": (Tensor("B", "T", dtype="int64"), None),
+    "text": (Text("B", semantic="text"), None),
+}
+
+
+def register_input_type(name: str, port: Port, unit: str | None = None) -> None:
+    """Add a graph input type, usable in the `inputs` section of a document."""
+    check_unit(unit)
+    _INPUT_TYPES[name] = (port, unit)
+
+
+def input_types() -> dict[str, tuple[Port, str | None]]:
+    """Known graph input types."""
+    return dict(_INPUT_TYPES)
+
+
+class GraphError(ValueError):
+    """A graph is invalid. `errors` lists one message per problem, each naming the node."""
+
+    def __init__(self, errors: list[str]) -> None:
+        self.errors = errors
+        super().__init__("; ".join(errors))
+
+
+@dataclass
+class BoundNode:
+    """A node of a validated graph: its resolved type and its bindings."""
+
+    name: str
+    node_type: NodeType
+    args: dict[str, Any]
+    inputs: dict[str, str]
+    build: str
+    sizes: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def cls(self) -> type[Node]:
+        return self.node_type.node_class
+
+
+@dataclass
+class Graph:
+    """A validated graph: the document, the bound nodes and the execution order."""
+
+    document: GraphDocument
+    nodes: dict[str, BoundNode]
+    order: list[str]
+    consumers: dict[str, set[str]]
+    """Binding (`node:port` or a graph input name) to the node inputs (`node.port`) bound to it."""
+
+    @classmethod
+    def build(
+        cls,
+        source: GraphDocument | str | Path | Mapping[str, Any],
+        registry: Registry | None = None,
+    ) -> Graph:
+        """Load, bind and validate a graph. Raises `GraphError` listing every problem."""
+        doc = source if isinstance(source, GraphDocument) else load_document(source)
+        return _Builder(doc, registry or REGISTRY).run()
+
+    def input_port(self, name: str) -> tuple[Port, str | None]:
+        """Port type and unit of a graph input."""
+        return _INPUT_TYPES[self.document.inputs[name]]
+
+    def output_port(self, ref: str) -> Port:
+        """Port type of a producer key `node:port`."""
+        node, port = ref.split(":", 1)
+        return self.nodes[node].cls.outputs[port]
+
+    def wanted_outputs(self, extra: list[str] | None = None) -> dict[str, frozenset[str]]:
+        """For each node, the outputs that are consumed (by a node, a graph output or `extra`)."""
+        keys = set(self.consumers) | set(self.document.outputs.values()) | set(extra or [])
+        wanted: dict[str, set[str]] = {n: set() for n in self.nodes}
+        for key in keys:
+            producer, _, port = key.partition(":")
+            if producer in wanted and port:
+                wanted[producer].add(port)
+        for name, bound in self.nodes.items():
+            for port, spec in bound.cls.outputs.items():
+                if not spec.optional and wanted[name]:
+                    wanted[name].add(port)
+        return {n: frozenset(p) for n, p in wanted.items()}
+
+    def to_dot(self) -> str:
+        """Graphviz DOT text of the graph."""
+        lines = ["digraph tysirai {", "  rankdir=LR;", "  node [shape=box, fontname=Helvetica];"]
+        for name in self.document.inputs:
+            lines.append(
+                f'  "{name}" [shape=ellipse, label="{name}\\n{self.document.inputs[name]}"];'
+            )
+        for name in self.order:
+            node = self.nodes[name]
+            lines.append(f'  "{name}" [label="{name}\\n{node.node_type.name}"];')
+        for name in self.order:
+            for port, ref in self.nodes[name].inputs.items():
+                src = ref.split(":", 1)[0]
+                label = ref.split(":", 1)[1] + " -> " + port if ":" in ref else port
+                lines.append(f'  "{src}" -> "{name}" [label="{label}"];')
+        for public, ref in self.document.outputs.items():
+            out = f"out:{public}"
+            lines.append(f'  "{out}" [shape=ellipse, label="{public}"];')
+            lines.append(f'  "{ref.split(":", 1)[0]}" -> "{out}" [label="{ref.split(":", 1)[1]}"];')
+        lines.append("}")
+        return "\n".join(lines) + "\n"
+
+    def to_mermaid(self) -> str:
+        """Mermaid flowchart text of the graph."""
+
+        def nid(text: str) -> str:
+            return "n_" + "".join(c if c.isalnum() else "_" for c in text)
+
+        lines = ["flowchart LR"]
+        for name, kind in self.document.inputs.items():
+            lines.append(f'  {nid("in:" + name)}(["{name}: {kind}"])')
+        for name in self.order:
+            lines.append(f'  {nid(name)}["{name}<br/>{self.nodes[name].node_type.name}"]')
+        for name in self.order:
+            for port, ref in self.nodes[name].inputs.items():
+                if ":" in ref:
+                    src, sport = ref.split(":", 1)
+                    lines.append(f"  {nid(src)} -- {sport} -> {port} --> {nid(name)}")
+                else:
+                    lines.append(f"  {nid('in:' + ref)} -- {port} --> {nid(name)}")
+        for public, ref in self.document.outputs.items():
+            src, sport = ref.split(":", 1)
+            lines.append(f'  {nid("out:" + public)}(["{public}"])')
+            lines.append(f"  {nid(src)} -- {sport} --> {nid('out:' + public)}")
+        return "\n".join(lines) + "\n"
+
+    def render(self, path: str | Path, fmt: str = "png") -> Path:
+        """Render the graph to an image with Graphviz (needs the `graphviz` package)."""
+        try:
+            import graphviz
+        except ImportError as exc:  # pragma: no cover - optional dependency
+            raise RuntimeError(
+                "rendering images needs the 'graphviz' package and the Graphviz programs; "
+                "use to_dot() or to_mermaid() for text output"
+            ) from exc
+        out = Path(path)
+        src = graphviz.Source(self.to_dot())
+        rendered = src.render(outfile=str(out.with_suffix(f".{fmt}")), format=fmt, cleanup=True)
+        return Path(rendered)
+
+
+class _Builder:
+    def __init__(self, doc: GraphDocument, registry: Registry) -> None:
+        self.doc = doc
+        self.registry = registry
+        self.errors: list[str] = []
+        self.nodes: dict[str, BoundNode] = {}
+
+    def err(self, msg: str) -> None:
+        self.errors.append(msg)
+
+    def run(self) -> Graph:
+        for name, kind in self.doc.inputs.items():
+            if kind not in _INPUT_TYPES:
+                self.err(
+                    f"inputs.{name}: unknown input type {kind!r}; known: {sorted(_INPUT_TYPES)}"
+                )
+        self._resolve_nodes()
+        consumers = self._bind()
+        order = self._order()
+        self._check_outputs()
+        self._check_params()
+        if self.errors:
+            raise GraphError(self.errors)
+        return Graph(self.doc, self.nodes, order, consumers)
+
+    def _resolve_nodes(self) -> None:
+        for name, spec in self.doc.nodes.items():
+            if spec.type == "graph":
+                self.err(f"nodes.{name}: sub-graph nodes are not supported yet")
+                continue
+            try:
+                ntype = self.registry.resolve(spec.type)
+            except (RegistryError, ValueError, ImportError) as exc:
+                self.err(f"nodes.{name}.type: {exc}")
+                continue
+            bound = BoundNode(name, ntype, dict(spec.args), dict(spec.inputs), spec.build)
+            bound.sizes = ntype.node_class.resolve_sizes(spec.args)
+            self.nodes[name] = bound
+
+    def _source(self, ref: str, where: str) -> tuple[Port, str | None, dict[str, int]] | None:
+        if ":" not in ref:
+            if ref not in self.doc.inputs:
+                self.err(f"{where}: unknown graph input {ref!r}")
+                return None
+            kind = self.doc.inputs[ref]
+            if kind not in _INPUT_TYPES:
+                return None
+            port, unit = _INPUT_TYPES[kind]
+            return port, unit, {}
+        node, port_name = ref.split(":", 1)
+        if node not in self.doc.nodes:
+            self.err(f"{where}: unknown node {node!r} in {ref!r}")
+            return None
+        if node not in self.nodes:
+            return None  # its type failed to resolve; already reported
+        producer = self.nodes[node]
+        if port_name not in producer.cls.outputs:
+            self.err(
+                f"{where}: node {node!r} has no output {port_name!r}; "
+                f"outputs: {sorted(producer.cls.outputs)}"
+            )
+            return None
+        return producer.cls.outputs[port_name], producer.cls.unit, producer.sizes
+
+    def _bind(self) -> dict[str, set[str]]:
+        consumers: dict[str, set[str]] = {}
+        for name, node in self.nodes.items():
+            declared = node.cls.inputs
+            for port in node.inputs:
+                if port not in declared:
+                    self.err(
+                        f"nodes.{name}.inputs.{port}: unknown input port; "
+                        f"{node.node_type.name} has {sorted(declared)}"
+                    )
+            for port, spec in declared.items():
+                if port not in node.inputs:
+                    if not spec.optional:
+                        self.err(f"nodes.{name}.inputs.{port}: required input is not bound")
+                    continue
+                ref = node.inputs[port]
+                where = f"nodes.{name}.inputs.{port}"
+                src = self._source(ref, where)
+                if src is None:
+                    continue
+                sport, sunit, ssizes = src
+                consumers.setdefault(ref, set()).add(f"{name}.{port}")
+                try:
+                    check_compatible(
+                        sport,
+                        spec,
+                        producer_name=ref,
+                        consumer_name=f"{name}.{port}",
+                        producer_unit=sunit,
+                        consumer_unit=node.cls.unit,
+                        producer_sizes=ssizes,
+                        consumer_sizes=node.sizes,
+                    )
+                except PortTypeError as exc:
+                    self.err(f"{where}: {exc}")
+        return consumers
+
+    def _order(self) -> list[str]:
+        sorter: graphlib.TopologicalSorter[str] = graphlib.TopologicalSorter()
+        for name in self.doc.nodes:
+            deps = {
+                ref.split(":", 1)[0]
+                for ref in self.doc.nodes[name].inputs.values()
+                if ":" in ref and ref.split(":", 1)[0] in self.doc.nodes
+            }
+            sorter.add(name, *deps)
+        order: list[str] = []
+        try:
+            sorter.prepare()
+        except graphlib.CycleError as exc:
+            cycle = " -> ".join(exc.args[1])
+            self.err(f"nodes: the graph has a cycle: {cycle}")
+            return order
+        while sorter.is_active():
+            ready = sorted(sorter.get_ready())  # sorted: the order never depends on the file
+            order.extend(ready)
+            sorter.done(*ready)
+        return [n for n in order if n in self.nodes]
+
+    def _check_outputs(self) -> None:
+        for public, ref in self.doc.outputs.items():
+            src = self._source(ref, f"outputs.{public}")
+            if src is None:
+                continue
+            port = src[0]
+            if not port.semantic:
+                self.err(
+                    f"outputs.{public}: {ref} has no semantic tag; graph outputs must be tagged "
+                    "so that metrics and sinks know what they are"
+                )
+
+    def _check_params(self) -> None:
+        for public, ref in self.doc.params.items():
+            node, _, arg = ref.partition(".")
+            if node in self.doc.nodes and arg not in self.doc.nodes[node].args:
+                self.err(f"params.{public}: node {node!r} has no argument {arg!r}")
+
+
+def validate(source: GraphDocument | str | Path | Mapping[str, Any]) -> list[str]:
+    """Validate a graph; return the list of problems (empty if valid)."""
+    try:
+        Graph.build(source)
+    except SchemaError as exc:
+        return list(exc.errors)
+    except GraphError as exc:
+        return list(exc.errors)
+    return []

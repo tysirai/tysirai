@@ -1,0 +1,109 @@
+"""Graph binding, validation, ordering and rendering."""
+
+from __future__ import annotations
+
+import pytest
+
+from tysirai.core.graph import Graph, GraphError, validate
+
+
+def errors_of(doc: dict) -> list[str]:
+    with pytest.raises(GraphError) as exc:
+        Graph.build(doc)
+    return exc.value.errors
+
+
+def test_valid_graph(classifier_doc: dict) -> None:
+    graph = Graph.build(classifier_doc)
+    assert graph.order == ["proj", "act", "head"]
+    assert validate(classifier_doc) == []
+
+
+def test_order_does_not_depend_on_file_order(classifier_doc: dict) -> None:
+    reordered = dict(classifier_doc)
+    reordered["nodes"] = dict(reversed(list(classifier_doc["nodes"].items())))
+    assert Graph.build(reordered).order == Graph.build(classifier_doc).order
+
+
+def test_required_input_not_bound(classifier_doc: dict) -> None:
+    del classifier_doc["nodes"]["head"]["inputs"]["features"]
+    assert any("nodes.head.inputs.features: required input" in e for e in errors_of(classifier_doc))
+
+
+def test_unknown_input_port(classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["head"]["inputs"]["feats"] = "act:out"
+    assert any(
+        "nodes.head.inputs.feats: unknown input port" in e for e in errors_of(classifier_doc)
+    )
+
+
+def test_unknown_node_and_port(classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["head"]["inputs"]["features"] = "nope:out"
+    assert any("unknown node 'nope'" in e for e in errors_of(classifier_doc))
+    classifier_doc["nodes"]["head"]["inputs"]["features"] = "act:nothing"
+    assert any("has no output 'nothing'" in e for e in errors_of(classifier_doc))
+
+
+def test_unknown_graph_input_and_type(classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["proj"]["inputs"]["x"] = "y"
+    assert any("unknown graph input 'y'" in e for e in errors_of(classifier_doc))
+    classifier_doc["nodes"]["proj"]["inputs"]["x"] = "x"
+    classifier_doc["inputs"]["x"] = "hologram"
+    assert any("unknown input type 'hologram'" in e for e in errors_of(classifier_doc))
+
+
+def test_type_mismatch(classifier_doc: dict) -> None:
+    classifier_doc["inputs"]["t"] = "text"
+    classifier_doc["nodes"]["head"]["inputs"]["features"] = "t"
+    assert any("nodes.head.inputs.features" in e and "kind" in e for e in errors_of(classifier_doc))
+
+
+def test_dimension_mismatch(classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["head2"] = {
+        "type": "cls.LinearHead@1",
+        "args": {"in_features": 3, "num_classes": 2},
+        "inputs": {"features": "head:logits"},
+    }
+    classifier_doc["nodes"]["head"]["args"]["num_classes"] = 4
+    assert any("dimension 1 is 4 but 3" in e for e in errors_of(classifier_doc))
+
+
+def test_cycle(classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["proj"]["inputs"]["x"] = "act:out"
+    assert any("cycle" in e for e in errors_of(classifier_doc))
+
+
+def test_untagged_output(classifier_doc: dict) -> None:
+    classifier_doc["outputs"]["hidden"] = "act:out"
+    assert any("outputs.hidden" in e and "semantic tag" in e for e in errors_of(classifier_doc))
+
+
+def test_unknown_type(classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["head"]["type"] = "cls.LinearHead@7"
+    assert any("nodes.head.type" in e for e in errors_of(classifier_doc))
+
+
+def test_unknown_param_argument(classifier_doc: dict) -> None:
+    classifier_doc["params"] = {"t": "head.threshold"}
+    assert any("params.t" in e for e in errors_of(classifier_doc))
+
+
+def test_all_errors_reported_at_once(classifier_doc: dict) -> None:
+    del classifier_doc["nodes"]["head"]["inputs"]["features"]
+    classifier_doc["outputs"]["hidden"] = "act:out"
+    assert len(errors_of(classifier_doc)) >= 2
+
+
+def test_wanted_outputs(classifier_doc: dict) -> None:
+    graph = Graph.build(classifier_doc)
+    wanted = graph.wanted_outputs()
+    assert wanted["head"] == frozenset({"logits", "probs"})
+    assert "label" not in wanted["head"]
+
+
+def test_render_text(classifier_doc: dict) -> None:
+    graph = Graph.build(classifier_doc)
+    dot = graph.to_dot()
+    assert dot.startswith("digraph") and '"act" -> "head"' in dot
+    mermaid = graph.to_mermaid()
+    assert mermaid.startswith("flowchart LR") and "n_head" in mermaid
