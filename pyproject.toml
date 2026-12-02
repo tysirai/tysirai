@@ -25,6 +25,7 @@ classifiers = [
 dependencies = [
     "torch>=2.4",
     "safetensors>=0.4",
+    "fsspec>=2024.2",
     "pydantic>=2.7",
     "numpy>=1.26",
     "pyyaml>=6.0",
