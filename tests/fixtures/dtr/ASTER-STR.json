@@ -1,0 +1,232 @@
+{
+  "inputs": [
+    "images"
+  ],
+  "modules": {
+    "feature_extraction": {
+      "config": {
+        "args": {
+          "input_channel": 3,
+          "n_group": 1,
+          "variant": "ASTER",
+          "with_lstm": true
+        }
+      },
+      "type": "DeepTextRecognition.ResNetModel"
+    },
+    "preprocessing": {
+      "config": {
+        "args": {
+          "channels_size": 3,
+          "image_size": [
+            32,
+            128
+          ],
+          "normalize": [
+            0.5,
+            0.5
+          ],
+          "padding": "none",
+          "resize_method": "bilinear"
+        }
+      },
+      "type": "DeepTextRecognition.ImageProcessor"
+    },
+    "rectification": {
+      "config": {
+        "args": {
+          "F": 20,
+          "I_channel_num": 3,
+          "I_r_size": [
+            32,
+            100
+          ],
+          "I_size": [
+            32,
+            128
+          ]
+        }
+      },
+      "type": "DeepTextRecognition.models.transformation.aster_tps.ASTERTPSModel"
+    },
+    "sequence_modeling": {
+      "config": {
+        "args": {
+          "model": {
+            "config": {
+              "args": {
+                "attention_dim": 512,
+                "hidden_size": 512,
+                "input_size": 512,
+                "max_length": 25,
+                "num_classes": 97,
+                "variant": "ASTER"
+              }
+            },
+            "type": "DeepTextRecognition.TextRecognitionAttentionModel"
+          }
+        }
+      },
+      "type": "DeepTextRecognition.models.attn.ASTERSequenceModelingWrapper"
+    },
+    "tokenizer": {
+      "config": {
+        "args": {
+          "characters": [
+            "0",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "a",
+            "b",
+            "c",
+            "d",
+            "e",
+            "f",
+            "g",
+            "h",
+            "i",
+            "j",
+            "k",
+            "l",
+            "m",
+            "n",
+            "o",
+            "p",
+            "q",
+            "r",
+            "s",
+            "t",
+            "u",
+            "v",
+            "w",
+            "x",
+            "y",
+            "z",
+            "A",
+            "B",
+            "C",
+            "D",
+            "E",
+            "F",
+            "G",
+            "H",
+            "I",
+            "J",
+            "K",
+            "L",
+            "M",
+            "N",
+            "O",
+            "P",
+            "Q",
+            "R",
+            "S",
+            "T",
+            "U",
+            "V",
+            "W",
+            "X",
+            "Y",
+            "Z",
+            "!",
+            "\"",
+            "#",
+            "$",
+            "%",
+            "&",
+            "'",
+            "(",
+            ")",
+            "*",
+            "+",
+            ",",
+            "-",
+            ".",
+            "/",
+            ":",
+            ";",
+            "<",
+            "=",
+            ">",
+            "?",
+            "@",
+            "[",
+            "\\",
+            "]",
+            "^",
+            "_",
+            "`",
+            "{",
+            "|",
+            "}",
+            "~",
+            "EOS",
+            "PADDING",
+            "UNKNOWN"
+          ],
+          "max_length": 25
+        }
+      },
+      "type": "DeepTextRecognition.ASTERTokenizer"
+    }
+  },
+  "order": [
+    "preprocessing",
+    "rectification",
+    "feature_extraction",
+    "sequence_modeling",
+    "tokenizer"
+  ],
+  "outputs": [
+    "tokenizer:labels"
+  ],
+  "routing": {
+    "feature_extraction": {
+      "inputs": [
+        "rectification:rectified_images"
+      ],
+      "outputs": [
+        "feature_extraction:extracted_features"
+      ]
+    },
+    "preprocessing": {
+      "inputs": [
+        "images"
+      ],
+      "outputs": [
+        "preprocessing:processed_images"
+      ]
+    },
+    "rectification": {
+      "inputs": [
+        "preprocessing:processed_images"
+      ],
+      "outputs": [
+        "rectification:rectified_images"
+      ]
+    },
+    "sequence_modeling": {
+      "inputs": [
+        "feature_extraction:extracted_features"
+      ],
+      "outputs": [
+        "sequence_modeling:attention_features"
+      ]
+    },
+    "tokenizer": {
+      "inputs": [
+        "sequence_modeling:attention_features"
+      ],
+      "outputs": [
+        "tokenizer:labels"
+      ]
+    }
+  }
+}

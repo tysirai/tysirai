@@ -97,6 +97,9 @@ class Registry:
         tname = parse_type_name(spec)
         if tname.version is None:
             raise RegistryError(f"{spec!r}: a registered node type needs a version, e.g. @1")
+        if tname.name.split(".", 1)[0] == "torch":
+            # `torch.nn.X` names a PyTorch class by its path; a registration must not shadow it
+            raise RegistryError(f"{spec!r}: the namespace 'torch' is reserved for PyTorch paths")
         if not (isinstance(cls, type) and issubclass(cls, Node)):
             raise RegistryError(f"{spec}: {cls!r} is not a subclass of Node")
         versions = self._nodes.setdefault(tname.name, {})

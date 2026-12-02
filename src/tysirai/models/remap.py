@@ -90,6 +90,8 @@ class _Strict(BaseModel):
 class _Match(_Strict):
     match: NonEmpty
     """Regular expression, matched against the whole tensor name."""
+    optional: bool = False
+    """A rule that may match no tensor; by default, matching nothing is an error."""
 
     @field_validator("match")
     @classmethod
@@ -202,6 +204,8 @@ def apply_map(tensors: dict[str, torch.Tensor], wmap: WeightMap) -> dict[str, to
         pattern = re.compile(spec["match"])
         matches = [(name, m) for name in sorted(state) if (m := pattern.fullmatch(name))]
         if not matches:
+            if spec["optional"]:
+                continue
             raise RemapError([f"{label}: matches no tensor"])
         state = _apply(op, spec, state, matches, label)
     return state
