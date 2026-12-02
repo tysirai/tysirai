@@ -256,8 +256,12 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     """
     folder = Path(folder)
     source = str(folder / CARD_NAME)
-    card_path = (folder / CARD_NAME).resolve()
-    if folder.resolve() not in card_path.parents or not card_path.is_file():
+    try:
+        card_path = (folder / CARD_NAME).resolve()
+        inside = folder.resolve() in card_path.parents and card_path.is_file()
+    except (OSError, RuntimeError) as exc:  # RuntimeError: a link loop before Python 3.13
+        raise CardError([f"{CARD_NAME} cannot be resolved: {exc}"], source) from None
+    if not inside:
         raise CardError([f"{CARD_NAME} is missing or points outside the folder"], source)
     card = ModelCard.load(folder)  # an invalid card fails before the folder is hashed
     try:

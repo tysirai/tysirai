@@ -234,3 +234,12 @@ def test_invalid_card_fails_before_hashing(folder: Path, monkeypatch: pytest.Mon
     (folder / CARD_NAME).unlink()
     with pytest.raises(CardError, match="is missing"):
         check_card(folder)
+
+
+def test_card_link_loop_is_a_card_error(folder: Path) -> None:
+    try:
+        (folder / CARD_NAME).symlink_to(folder / CARD_NAME)
+    except OSError:
+        pytest.skip("symbolic links are not available")
+    with pytest.raises(CardError):
+        check_card(folder)
