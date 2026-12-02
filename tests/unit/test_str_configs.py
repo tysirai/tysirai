@@ -80,13 +80,13 @@ def test_metadata(name: str) -> None:
     assert all(note.strip() and "\n" not in note for note in spec["card_notes"])
     academic = any("only free for academic research" in n for n in spec["card_notes"])
     assert academic == (name in ("MORAN-STR", "DAN-STR"))
-    if spec["kind"] == "hosted":
-        assert spec["code_license"] == spec["weights_license"]
+    assert spec["code_license"] == spec["weights_license"]
+    if spec["weights_license"] == "unknown":  # no license: the card says so (owner's decision)
+        assert any("has no license" in n for n in spec["card_notes"])
+    else:
         assert spec["weights_license"] in ("Apache-2.0", "MIT")
         assert spec["copyright"].startswith("Copyright (c) ")
-    else:
-        assert spec["weights_license"] == "unknown"
 
 
-def test_only_srn_is_rebuilt() -> None:
-    assert [n for n, s in MODELS.items() if s["kind"] == "rebuild"] == ["ResNet-TEncoder-SRN-STR"]
+def test_every_model_is_hosted() -> None:
+    assert [n for n, s in MODELS.items() if s["kind"] != "hosted"] == []

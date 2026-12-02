@@ -306,7 +306,7 @@ models:
         no normalization (normalize: null), as Bekhouche/DAN-STR does since 2026-12-02.
 
   ResNet-TEncoder-SRN-STR:
-    kind: rebuild
+    kind: hosted
     hub: Bekhouche/ResNet-TEncoder-SRN-STR
     case_sensitive: false
     fixes:
@@ -316,6 +316,9 @@ models:
         Input range: the images are normalized to [-1, 1], as in
         clovaai/deep-text-recognition-benchmark, whose code the README of the original
         repository says it borrowed; the first DTR configuration fed them in [0, 1].
+      - >-
+        The original repository has no license. The weights are shared with credit to its
+        author, and will be removed at the author's request.
     paper: >-
       Yu et al., "Towards Accurate Scene Text Recognition with Semantic Reasoning Networks",
       CVPR 2020, arXiv:2003.12294

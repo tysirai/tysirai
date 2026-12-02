@@ -35,8 +35,8 @@ The models are listed in `configs/str/models.yaml`; each has a graph in
    `DIR/.work/<name>/`), then checks the card and the fidelity set (`check_model`). The folder
    is then ready to publish.
 
-A `rebuild` model (ResNet-TEncoder-SRN-STR) has a later stage, which needs the original
-checkpoints (not available yet):
+A `rebuild` model (none at present: every model of `models.yaml` is hosted) has a later
+stage, which needs the original checkpoints:
 
     python scripts/str_models.py keys     --originals ORIG --model NAME   # help write the map
     python scripts/str_models.py finalize --staging DIR --originals ORIG
@@ -262,7 +262,7 @@ def cmd_stage(options: argparse.Namespace) -> None:
         work = staging / WORK / name
         work.mkdir(parents=True, exist_ok=True)
         record: dict[str, Any] = {"hub": spec["hub"], "revision": revision}
-        if spec["kind"] == "hosted":
+        if spec["kind"] == "hosted" and spec["code_license"] != "unknown":
             text, source = license_text(spec)
             (folder / "LICENSE").write_bytes(text.encode("utf-8"))
             record["license_file"] = source
@@ -368,7 +368,10 @@ def card_draft(name: str, spec: dict[str, Any], folder: Path, tolerances: dict) 
             f"Weights rebuilt locally from the original release ({url}) with the weight map "
             "of this repository; outputs "
         )
-    draft["notes"] = [first + "checked against DTR.", *spec.get("card_notes", [])]
+    draft["notes"] = [
+        first + "checked against the DeepTextRecognition (DTR) implementation.",
+        *spec.get("card_notes", []),
+    ]
     todo = ["files: SHA-256 of the model files (make_card: the card stage or finalize)"]
     if not hosted:
         sources = []
@@ -398,7 +401,7 @@ def card_draft(name: str, spec: dict[str, Any], folder: Path, tolerances: dict) 
         "download": spec["download"],
         "notes": {k: spec[k] for k in notes if spec.get(k)},
     }
-    if hosted:
+    if hosted and spec["code_license"] != "unknown":
         draft["draft"]["license_file"] = "LICENSE: the license of the original repository"
     return draft
 
