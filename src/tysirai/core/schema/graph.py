@@ -14,16 +14,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import (
-    BaseModel,
-    ConfigDict,
-    Field,
-    ValidationError,
-    field_validator,
-    model_validator,
-)
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from tysirai.core.schema.nodes import NAME, REF, NodeSpec
+from tysirai.core.schema.nodes import Name, NodeSpec, ParamRef, PortRef
 from tysirai.core.schema.runtime import RuntimeSpec
 
 CURRENT_SCHEMA = "graph/1"
@@ -52,44 +45,11 @@ class GraphDocument(BaseModel):
 
     schema_: Literal["graph/1"] = Field(alias="schema")
     task: str | None = None
-    inputs: dict[str, str] = Field(min_length=1)
-    nodes: dict[str, NodeSpec] = Field(min_length=1)
-    outputs: dict[str, str] = Field(min_length=1)
-    params: dict[str, str] = Field(default_factory=dict)
+    inputs: dict[Name, str] = Field(min_length=1)
+    nodes: dict[Name, NodeSpec] = Field(min_length=1)
+    outputs: dict[str, PortRef] = Field(min_length=1)
+    params: dict[str, ParamRef] = Field(default_factory=dict)
     runtime: RuntimeSpec | None = None
-
-    @field_validator("inputs")
-    @classmethod
-    def _check_inputs(cls, value: dict[str, str]) -> dict[str, str]:
-        for name in value:
-            if not NAME.match(name):
-                raise ValueError(f"invalid input name {name!r}")
-        return value
-
-    @field_validator("nodes")
-    @classmethod
-    def _check_node_names(cls, value: dict[str, NodeSpec]) -> dict[str, NodeSpec]:
-        for name in value:
-            if not NAME.match(name):
-                raise ValueError(f"invalid node name {name!r}; use letters, digits and '_'")
-        return value
-
-    @field_validator("outputs")
-    @classmethod
-    def _check_outputs(cls, value: dict[str, str]) -> dict[str, str]:
-        for public, ref in value.items():
-            if ":" not in ref or not REF.match(ref):
-                raise ValueError(f"output {public!r}: expected 'node:port', got {ref!r}")
-        return value
-
-    @field_validator("params")
-    @classmethod
-    def _check_params(cls, value: dict[str, str]) -> dict[str, str]:
-        for public, ref in value.items():
-            node, _, arg = ref.partition(".")
-            if not (NAME.match(node) and NAME.match(arg)):
-                raise ValueError(f"param {public!r}: expected 'node.argument', got {ref!r}")
-        return value
 
     @model_validator(mode="after")
     def _check_names(self) -> GraphDocument:
@@ -132,7 +92,14 @@ def read_raw(path: str | Path) -> dict[str, Any]:
 
 
 def parse_document(data: Mapping[str, Any], source: str | None = None) -> GraphDocument:
-    """Validate a document of the current version; errors name the field path."""
+    """Validate a document of the current version; errors name the field path.
+
+    Every value must be representable in JSON, the stored format: YAML values such as an
+    unquoted date are rejected with their path.
+    """
+    not_json = _non_json_values(data)
+    if not_json:
+        raise SchemaError(not_json, source=source)
     try:
         return GraphDocument.model_validate(dict(data))
     except ValidationError as exc:
@@ -144,6 +111,29 @@ def load_document(data: str | Path | Mapping[str, Any]) -> GraphDocument:
     if isinstance(data, (str, Path)):
         return parse_document(read_raw(data), source=str(data))
     return parse_document(dict(data))
+
+
+_JSON_SCALARS = (str, int, float, bool, type(None))
+
+
+def _non_json_values(data: Any, path: str = "") -> list[str]:
+    """Paths of values that JSON cannot represent."""
+    if isinstance(data, Mapping):
+        out = []
+        for key, value in data.items():
+            where = f"{path}.{key}" if path else str(key)
+            if not isinstance(key, str):
+                out.append(f"{where}: keys must be strings, got {type(key).__name__}")
+            out.extend(_non_json_values(value, where))
+        return out
+    if isinstance(data, list):
+        return [e for i, v in enumerate(data) for e in _non_json_values(v, f"{path}.{i}")]
+    if isinstance(data, _JSON_SCALARS):
+        return []
+    return [
+        f"{path or '<root>'}: a value of type {type(data).__name__} cannot be stored as JSON; "
+        "quote it in YAML"
+    ]
 
 
 def _format_errors(exc: ValidationError) -> list[str]:

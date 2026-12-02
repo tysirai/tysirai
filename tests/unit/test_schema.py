@@ -90,3 +90,28 @@ def test_runtime_section(classifier_doc: dict) -> None:
 def test_committed_json_schema_is_current() -> None:
     committed = json.loads((ROOT / "docs" / "schema" / "graph-1.json").read_text(encoding="utf-8"))
     assert committed == json_schema(), "run: python -m tysirai.core.schema.export"
+
+
+def test_yaml_value_that_is_not_json(tmp_path: Path, classifier_doc: dict) -> None:
+    text = yaml.safe_dump(classifier_doc) + "task: cls/toy\n"
+    text = text.replace("in_features: 16", "in_features: 16\n      start: 2026-01-01")
+    path = tmp_path / "g.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(SchemaError) as exc:
+        load_document(path)
+    assert any(
+        e.startswith("nodes.proj.args.start: a value of type date") for e in exc.value.errors
+    )
+
+
+def test_trailing_newline_is_rejected(classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["head"]["inputs"]["features"] = "act:out\n"
+    with pytest.raises(SchemaError, match="invalid binding"):
+        load_document(classifier_doc)
+
+
+def test_every_bad_binding_is_reported(classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["head"]["inputs"] = {"left": "bad ref", "right": "also bad"}
+    with pytest.raises(SchemaError) as exc:
+        load_document(classifier_doc)
+    assert sum("invalid binding" in e for e in exc.value.errors) == 2
