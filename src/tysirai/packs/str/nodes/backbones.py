@@ -7,6 +7,8 @@ Sources:
 - `VGGModel` and `ResNetModel` (variant `DTRB`): DTR `models/vgg.py` and `models/resnet/`
   (Apache-2.0), from clovaai/deep-text-recognition-benchmark (Apache-2.0, Copyright (c)
   2019-present NAVER Corp.).
+- `ResNetModel` (variant `ASTER`): DTR `models/resnet/basic.py` (Apache-2.0), from
+  ayumiymk/aster.pytorch (MIT, Copyright (c) 2019 Mingkun Yang); in `aster.py`.
 
 Built on: torch, torchvision (`BasicBlock` of its ResNet).
 """
@@ -20,7 +22,7 @@ from torch import nn
 
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
-from tysirai.core.types import Port, Tensor
+from tysirai.core.types import ELLIPSIS, Port, Tensor
 
 _IMAGE = Tensor("B", "C", "H", "W")
 _FEATURES = Tensor("B", "D", "h", "w", semantic="features")
@@ -188,23 +190,51 @@ class ResNet(nn.Module):
 
 @register_node("str.ResNetModel@1")
 class ResNetModel(Node):
-    """ResNet feature extractor of deep-text-recognition-benchmark (variant `DTRB`):
-    basic blocks `[1, 2, 5, 3]`, height 32 reduced to 1.
+    """ResNet feature extractor, in two of DTR's variants.
 
-    Only the variant `DTRB` is ported; DTR's `ASTER` and `FPN` variants are not.
+    - `DTRB`: the ResNet of deep-text-recognition-benchmark, basic blocks `[1, 2, 5, 3]`,
+      height 32 reduced to 1; output `(B, output_channel, 1, w)`.
+    - `ASTER`: the ResNet of ASTER (3 input channels, `input_channel` must be 3), the columns
+      as a sequence, then a 2-layer bidirectional LSTM if `with_lstm`; output `(B, w, 512)`.
+      `n_group` is accepted and not used (as in DTR and aster.pytorch).
 
-    Source: DTR `ResNetModel` (Apache-2.0), from clovaai/deep-text-recognition-benchmark
-    (Apache-2.0).
+    DTR's `FPN` variant is not ported. `output_channel` is used by `DTRB` only; `n_group` and
+    `with_lstm` by `ASTER` only.
+
+    Sources: DTR `ResNetModel` (Apache-2.0); `DTRB` from clovaai/deep-text-recognition-benchmark
+    (Apache-2.0), `ASTER` from ayumiymk/aster.pytorch (MIT).
     """
 
     inputs: ClassVar[dict[str, Port]] = {"images": _IMAGE}
-    outputs: ClassVar[dict[str, Port]] = {"features": _FEATURES}
-    sizes: ClassVar[dict[str, str]] = {"C": "input_channel", "D": "output_channel"}
+    outputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", ELLIPSIS, semantic="features")}
+    sizes: ClassVar[dict[str, str]] = {"C": "input_channel"}
 
-    def __init__(self, variant: str, input_channel: int = 1, output_channel: int = 512) -> None:
+    def __init__(
+        self,
+        variant: str,
+        input_channel: int = 1,
+        output_channel: int = 512,
+        n_group: int = 1,
+        with_lstm: bool = False,
+    ) -> None:
         super().__init__()
-        _variant("ResNetModel", variant)
-        self.ConvNet = ResNet(input_channel, output_channel, [1, 2, 5, 3])
+        self.variant = variant
+        self.ConvNet: nn.Module
+        if variant == "DTRB":
+            self.ConvNet = ResNet(input_channel, output_channel, [1, 2, 5, 3])
+        elif variant == "ASTER":
+            if input_channel != 3:
+                raise ValueError(
+                    f"ResNetModel: variant 'ASTER' takes 3 channels, got {input_channel}"
+                )
+            from tysirai.packs.str.nodes.aster import ResNetASTER
+
+            self.ConvNet = ResNetASTER(with_lstm=with_lstm, n_group=n_group)
+        else:
+            raise ValueError(
+                f"ResNetModel: variant {variant!r} is not supported; only 'DTRB' and 'ASTER' "
+                "are ported"
+            )
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         return {"features": self.ConvNet(inputs["images"])}
