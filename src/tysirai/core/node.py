@@ -1,4 +1,102 @@
 """Node base class.
 
-Built on: torch.nn.
+A node is a `torch.nn.Module` that declares its ports as class attributes. The graph
+configuration only instantiates nodes and binds their inputs; it never declares ports.
 """
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from typing import Any, ClassVar
+
+import torch
+from torch import nn
+
+from tysirai.core.types import ELLIPSIS, Port, Tensor, check_unit
+
+KINDS: frozenset[str] = frozenset({"module", "split", "merge", "loop", "graph", "external"})
+
+
+class Node(nn.Module):
+    """Base class of all nodes.
+
+    Subclasses declare:
+
+    - `inputs` and `outputs`: port name to port type (`Tensor`, `Text`, `Chat`);
+    - `unit`: the unit of work counted by `B`, or `None` to inherit it from the inputs;
+    - `kind`: one of `module`, `split`, `merge`, `loop`, `graph`, `external`;
+    - `sizes`: symbolic dimension to the constructor argument that gives its size,
+      for example `{"D": "in_features"}`.
+
+    `forward` takes the bound inputs as keyword arguments and returns a dict of outputs.
+    Optional outputs should be computed only when their name is in `self.wanted`.
+    """
+
+    inputs: ClassVar[dict[str, Port]] = {}
+    outputs: ClassVar[dict[str, Port]] = {}
+    unit: ClassVar[str | None] = None
+    kind: ClassVar[str] = "module"
+    sizes: ClassVar[dict[str, str]] = {}
+
+    # Set by the registry.
+    type_name: ClassVar[str | None] = None
+    type_version: ClassVar[int | None] = None
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.wanted: frozenset[str] = frozenset(self.outputs)
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        check_unit(cls.unit)
+        if cls.kind not in KINDS:
+            raise ValueError(f"{cls.__name__}: unknown node kind {cls.kind!r}")
+
+    @classmethod
+    def resolve_sizes(cls, args: Mapping[str, Any]) -> dict[str, int]:
+        """Integer sizes of symbolic dimensions, taken from the constructor arguments."""
+        out: dict[str, int] = {}
+        for symbol, arg in cls.sizes.items():
+            value = args.get(arg)
+            if isinstance(value, int) and not isinstance(value, bool):
+                out[symbol] = value
+        return out
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:  # pragma: no cover - abstract
+        raise NotImplementedError
+
+
+class ModuleNode(Node):
+    """Wraps a plain `torch.nn.Module` with the default signature: input `x`, output `out`.
+
+    The shapes of a plain module are unknown until it runs, so both ports accept any rank.
+    `infer_output_dims` gives the output shape by a dry run on the `meta` device.
+    """
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", ELLIPSIS)}
+    outputs: ClassVar[dict[str, Port]] = {"out": Tensor("B", ELLIPSIS)}
+
+    def __init__(self, module: nn.Module) -> None:
+        super().__init__()
+        self.module = module
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"out": self.module(inputs["x"])}
+
+
+def infer_output_dims(
+    build: Callable[[], nn.Module], input_dims: tuple[int, ...], batch: int = 2
+) -> tuple[int, ...]:
+    """Output shape (without the batch dimension) of a module, by a dry run on `meta`.
+
+    `build` constructs the module; it is called under the `meta` device, so no memory is
+    allocated and no weights are loaded. `input_dims` excludes the batch dimension.
+    """
+    with torch.device("meta"):
+        module = build()
+        x = torch.empty((batch, *input_dims))
+        with torch.no_grad():
+            y = module(x)
+    if not isinstance(y, torch.Tensor):
+        raise TypeError(f"dry run returned {type(y).__name__}, expected a tensor")
+    return tuple(int(d) for d in y.shape[1:])
