@@ -35,6 +35,7 @@ CLOVA = [
     "TPS-ResNet-BiLSTM-Attn-STR",
     "TPS-ResNet-BiLSTM-Attn-CS-STR",
 ]
+OTHERS = ["ASTER-STR", "DAN-STR", "LMIM-STR", "MORAN-STR", "ResNet-TEncoder-SRN-STR"]
 TYPES = [
     "ImageProcessor",
     "CustomCNNv1",
@@ -48,8 +49,30 @@ TYPES = [
     "PermuteModule",
     "SqueezeModule",
     "AdaptiveAvgPoolModule",
+    "ASTERTPSModel",
+    "ASTERSequenceModelingWrapper",
+    "ASTERTokenizer",
+    "ResNet45Model",
+    "CAMModel",
+    "DTDModel",
+    "DANTokenizer",
+    "CustomMORNModel",
+    "CustomASRNModel",
+    "AttentionTokenizerModel",
+    "MAEEncoderModel",
+    "TransformerEncoderv1",
+    "SRNDecoder",
+    "SRNTokenizer",
 ]
-COMPUTED = ("GridGenerator.",)
+COMPUTED = (
+    "GridGenerator.",
+    "pos_embed",
+    "position_enc.",
+    "GSRM.transformer_units.position_enc.",
+    "morn.h_list",
+    "morn.w_list",
+)
+"""Fixed buffers and embeddings that the node computes itself: compared with DTR's."""
 TOLERANCES: dict[str, dict[str, float]] = {
     # TPS computes sampling coordinates through a matrix product, then interpolates the
     # image there: float32 rounding that differs between CPUs moves the sample points, and
@@ -77,13 +100,22 @@ def pattern_state(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     return out
 
 
-def read_case(path: Path) -> tuple[dict[str, str], dict[str, dict[str, torch.Tensor]]]:
-    groups: dict[str, dict[str, torch.Tensor]] = {"input": {}, "state": {}, "output": {}}
+def read_case(path: Path) -> tuple[dict[str, str], dict[str, dict[str, Any]]]:
+    """Metadata, and the tensors by group (`input`, `state`, `output`). An input or output
+    stored as `<port>.<i>` is a list of tensors."""
+    groups: dict[str, dict[str, Any]] = {"input": {}, "state": {}, "output": {}}
+    lists: dict[tuple[str, str], dict[int, torch.Tensor]] = {}
     with safe_open(str(path), framework="pt") as f:
         meta = f.metadata()
         for key in f.keys():  # noqa: SIM118 - safe_open has no __iter__
             group, _, name = key.partition(".")
-            groups[group][name] = f.get_tensor(key)
+            port, _, index = name.rpartition(".")
+            if group != "state" and index.isdigit():
+                lists.setdefault((group, port), {})[int(index)] = f.get_tensor(key)
+            else:
+                groups[group][name] = f.get_tensor(key)
+    for (group, port), items in lists.items():
+        groups[group][port] = [items[i] for i in sorted(items)]
     return meta, groups
 
 
@@ -113,12 +145,15 @@ def test_node_matches_dtr(path: Path) -> None:
         node.load_state_dict({**state, **pattern_state(missing), **stored})
     with torch.no_grad():
         result = node(**data["input"])
-    if "text" in meta:
-        assert result == json.loads(meta["text"])
-    else:
-        assert set(result) == set(data["output"])
-        for port, expected in data["output"].items():
-            torch.testing.assert_close(result[port], expected, **TOLERANCES.get(path.stem, {}))
+    texts = json.loads(meta.get("text", "{}"))
+    nones = json.loads(meta.get("none", "[]"))
+    assert set(result) == set(data["output"]) | set(texts) | set(nones)
+    for port, expected in texts.items():
+        assert result[port] == expected
+    for port in nones:
+        assert result[port] is None
+    for port, expected in data["output"].items():
+        torch.testing.assert_close(result[port], expected, **TOLERANCES.get(path.stem, {}))
 
 
 def test_image_processor_keeps_every_image_and_the_device() -> None:
@@ -147,10 +182,10 @@ def test_image_processor_rejects_options_that_are_not_ported(
         REGISTRY.resolve("str.ImageProcessor@1").build(args)
 
 
-@pytest.mark.parametrize("name", ["VGGModel", "ResNetModel"])
-def test_only_the_dtrb_variant_is_ported(name: str) -> None:
+@pytest.mark.parametrize(("name", "variant"), [("VGGModel", "ASTER"), ("ResNetModel", "FPN")])
+def test_variants_that_are_not_ported(name: str, variant: str) -> None:
     with pytest.raises(ValueError, match="only 'DTRB'"):
-        REGISTRY.resolve(f"str.{name}@1").build({"variant": "ASTER"})
+        REGISTRY.resolve(f"str.{name}@1").build({"variant": variant})
 
 
 def test_bilstm_without_hidden_sizes() -> None:
@@ -166,7 +201,7 @@ def _converted(model: str) -> Any:
     return from_dtr(config).document
 
 
-@pytest.mark.parametrize("model", ["CRNN-STR", "TPS-ResNet-BiLSTM-Attn-STR"])
+@pytest.mark.parametrize("model", ["CRNN-STR", "TPS-ResNet-BiLSTM-Attn-STR", *OTHERS])
 def test_converted_model_runs(model: str) -> None:
     torch.manual_seed(0)
     net = GraphModel(_converted(model)).eval()
@@ -179,7 +214,7 @@ def test_converted_model_runs(model: str) -> None:
 
 @pytest.mark.network
 @pytest.mark.skipif(os.environ.get("TYSIRAI_HF_TEST") != "1", reason="set TYSIRAI_HF_TEST=1")
-@pytest.mark.parametrize("model", CLOVA)
+@pytest.mark.parametrize("model", CLOVA + OTHERS)
 def test_checkpoint_keys_match_the_converted_model(model: str) -> None:
     from huggingface_hub import get_safetensors_metadata
 
@@ -205,3 +240,56 @@ def test_attention_tokenizer_stops_at_the_end_class() -> None:
     )
     logits = torch.nn.functional.one_hot(torch.tensor([[2, 3, 1, 3, 3, 3]]), 4).float()
     assert node(logits=logits)["labels"] == ["[s]a"]  # the literal "[s]" is a character
+
+
+def test_srn_decoder_computes_each_image_on_its_own() -> None:
+    torch.manual_seed(0)
+    node = REGISTRY.resolve("str.SRNDecoder@1").build(
+        {"n_position": 5, "N_max_character": 4, "n_class": 6}
+    )
+    node.eval()
+    x = torch.randn(3, 5, 512)
+    with torch.no_grad():
+        batch = node(features=x)
+        single = [node(features=x[i : i + 1]) for i in range(3)]
+    for port, value in batch.items():
+        assert value.shape == (3, 4, 6)
+        torch.testing.assert_close(value, torch.cat([s[port] for s in single]))
+
+
+def test_dan_tokenizer_outputs_a_confidence_per_image() -> None:
+    node = REGISTRY.resolve("str.DANTokenizer@1").build({"characters": ["a", "b"]})
+    # classes: 0 end, 1 "a", 2 "b", 3 EOS, 4 PAD; image 1: "ab", end; image 2: "b", EOS, "a"
+    rows = torch.tensor([1, 2, 0, 2, 3, 1])
+    scores = 10 * torch.nn.functional.one_hot(rows, 5).float()
+    out = node(predictions=scores, lengths=torch.tensor([3.0, 3.0]))
+    assert out["labels"] == ["ab", "b"]
+    assert out["probabilities"].shape == (2,)
+
+
+def test_asrn_tokenizer_cuts_at_the_end_and_strips() -> None:
+    node = REGISTRY.resolve("str.AttentionTokenizerModel@1").build(
+        {"characters": ["a", " ", "$"], "max_length": 4}
+    )
+    rows = torch.tensor([1, 0, 2, 0, 0, 0, 1, 1])  # " a$a" and "aa  "
+    assert node(logits=torch.nn.functional.one_hot(rows, 3).float())["labels"] == ["a", "aa"]
+
+
+@pytest.mark.parametrize(
+    ("name", "args", "message"),
+    [
+        ("CustomMORNModel", {"nc": 1, "targetH": 16, "targetW": 24, "enhance": -1}, "enhance"),
+        ("CustomASRNModel", {"imgH": 30, "nc": 1, "nclass": 5, "nh": 6}, "multiple of 16"),
+        ("CAMModel", {"scales": [[4, 8, 16]], "maxT": 5, "depth": 3, "num_channels": 6}, "even"),
+        ("ResNet45Model", {"strides": [1, 1, 1]}, "6 entries"),
+        ("ResNetModel", {"variant": "ASTER", "input_channel": 1}, "3 channels"),
+        (
+            "ASTERSequenceModelingWrapper",
+            {"model": {"type": "X.TextRecognitionAttentionModel", "config": {"args": {}}}},
+            "variant 'ASTER'",
+        ),
+    ],
+)
+def test_invalid_arguments(name: str, args: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        REGISTRY.resolve(f"str.{name}@1").build(args)

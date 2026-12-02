@@ -47,6 +47,10 @@ class BiLSTMModel(Node):
     The input is `(B, T, input_size)`, or `(T, B, input_size)` with `use_sequence_first`
     (CRNN), and the output has the same layout with `output_size` features.
 
+    `bidirectional`, `dropout` and `num_layers` are accepted for compatibility with DTR
+    configurations (LMIM) and are not used, as in DTR: every layer is one bidirectional LSTM,
+    and dropout has no effect in inference.
+
     Source: DTR `BiLSTMModel` (Apache-2.0), from clovaai/deep-text-recognition-benchmark
     (Apache-2.0) and meijieru/crnn.pytorch (MIT).
     """
@@ -61,6 +65,9 @@ class BiLSTMModel(Node):
         hidden_sizes: Sequence[int],
         output_size: int,
         use_sequence_first: bool = False,
+        bidirectional: bool = True,
+        dropout: float = 0.0,
+        num_layers: int = 1,
     ) -> None:
         super().__init__()
         hidden = list(hidden_sizes)

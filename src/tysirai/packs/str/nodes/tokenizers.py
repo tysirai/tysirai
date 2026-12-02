@@ -1,8 +1,18 @@
 """Decoders of the DTR STR models: from per-step scores to strings.
 
-Sources: DTR `tokenizers/ctc.py` and `tokenizers/attn.py` (Apache-2.0), from the
-`CTCLabelConverter` and `AttnLabelConverter` of clovaai/deep-text-recognition-benchmark
-(Apache-2.0, Copyright (c) 2019-present NAVER Corp.).
+Sources:
+
+- `CTCTokenizer`, `AttentionTokenizer`: DTR `tokenizers/ctc.py` and `tokenizers/attn.py`
+  (Apache-2.0), from the `CTCLabelConverter` and `AttnLabelConverter` of
+  clovaai/deep-text-recognition-benchmark (Apache-2.0, Copyright (c) 2019-present NAVER Corp.).
+- `ASTERTokenizer`: DTR `tokenizers/aster.py` (Apache-2.0), after ayumiymk/aster.pytorch
+  (MIT, Copyright (c) 2019 Mingkun Yang).
+- `DANTokenizer`: DTR `tokenizers/dan.py` (Apache-2.0), after
+  Wang-Tianwei/Decoupled-attention-network (MIT, Copyright (c) 2019 wangtianwei).
+- `SRNTokenizer`: DTR `tokenizers/srn.py` (Apache-2.0).
+- `AttentionTokenizerModel`: DTR `models/custom/attention_tokenizer.py` and
+  `text_converter.py` (Apache-2.0), after Canjie-Luo/MORAN_v2 (MIT, Copyright (c) 2019
+  Canjie Luo).
 
 Built on: torch, itertools.
 """
@@ -17,12 +27,18 @@ import torch
 
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
-from tysirai.core.types import Port, Tensor, Text
+from tysirai.core.types import Port, Tensor, Text, register_tag
 
 _SCORES = Tensor("B", "T", "K")
 _LABELS = Text("B", semantic="text")
 END = 1
 """Class index of the end token `[s]` of the attention tokenizer."""
+CONFIDENCE = register_tag("text.confidence")
+"""Semantic tag of a confidence score per text, in [0, 1]."""
+DAN_CHARACTERS = "abcdefghijklmnopqrstuvwxyz1234567890"
+"""DTR's default characters of `DANTokenizer` (DAN's `dic_36.txt`)."""
+MORAN_CHARACTERS = "0123456789abcdefghijklmnopqrstuvwxyz$"
+"""DTR's default characters of `AttentionTokenizerModel` (MORAN's alphabet, `$` the end)."""
 
 
 @register_node("str.CTCTokenizer@1")
@@ -80,4 +96,167 @@ class AttentionTokenizer(Node):
         for row in indices[:, : self.max_length + 1].tolist():
             end = row.index(END) if END in row else len(row)  # the end class, not its text
             texts.append("".join(self.character[i] for i in row[:end]))
+        return {"labels": texts}
+
+
+@register_node("str.ASTERTokenizer@1")
+class ASTERTokenizer(Node):
+    """Decoding of ASTER: the best class at each step, cut at the end class.
+
+    Class `i` is `characters[i]`; the end class is the index of `EOS` in `characters` (or
+    `len(characters) - 3` if there is none), and a class outside `characters` is written `?`.
+    `max_length` is the label length used to encode labels for training (not ported yet);
+    decoding does not use it.
+
+    Source: DTR `ASTERTokenizer` (Apache-2.0), after the label conversion of
+    ayumiymk/aster.pytorch (MIT).
+    """
+
+    inputs: ClassVar[dict[str, Port]] = {"probabilities": _SCORES}
+    outputs: ClassVar[dict[str, Port]] = {"labels": _LABELS}
+
+    def __init__(self, characters: str | Sequence[str], max_length: int = 25) -> None:
+        super().__init__()
+        self.character = list(characters)
+        self.eos = (
+            self.character.index("EOS") if "EOS" in self.character else len(self.character) - 3
+        )
+        self.max_length = max_length
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        texts = []
+        for row in inputs["probabilities"].argmax(dim=-1).tolist():
+            end = row.index(self.eos) if self.eos in row else len(row)
+            texts.append(
+                "".join(self.character[i] if i < len(self.character) else "?" for i in row[:end])
+            )
+        return {"labels": texts}
+
+
+@register_node("str.DANTokenizer@1")
+class DANTokenizer(Node):
+    """Decoding of DAN's packed scores (`DTDModel`): for each image, the softmax of its steps,
+    the best class at each step, and a confidence, the geometric mean of the best
+    probabilities.
+
+    Class `i + 1` is `characters[i]`; class 0 (the end predicted by `DTDModel`) is skipped,
+    and decoding stops at the classes `len(characters) + 1` (`EOS`) and `+ 2` (`PAD`).
+    `case_sensitive` is used to encode labels for training (not ported yet); decoding does not
+    use it.
+
+    Differences from DTR: `probabilities` is one tensor `(B,)`; DTR returned a list of 0-d
+    tensors with the same values.
+
+    Source: DTR `DANTokenizer` (Apache-2.0), after the `cha_encdec` class of
+    Wang-Tianwei/Decoupled-attention-network (MIT).
+    """
+
+    inputs: ClassVar[dict[str, Port]] = {
+        "predictions": Tensor("B", "K"),
+        "lengths": Tensor("B", dtype="float32"),
+    }
+    outputs: ClassVar[dict[str, Port]] = {
+        "labels": _LABELS,
+        "probabilities": Tensor("B", semantic=CONFIDENCE),
+    }
+
+    def __init__(
+        self, characters: str | Sequence[str] | None = None, case_sensitive: bool = True
+    ) -> None:
+        super().__init__()
+        self.characters = list(characters) if characters is not None else list(DAN_CHARACTERS)
+        self.case_sensitive = case_sensitive
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        scores = torch.softmax(inputs["predictions"], dim=1)
+        n = len(self.characters)
+        texts, confidence = [], []
+        start = 0
+        for length in inputs["lengths"].tolist():
+            best, index = scores[start : start + int(length)].topk(1)
+            best, index = best[:, 0], index[:, 0]
+            start += int(length)
+            chars = []
+            for k in index.tolist():
+                if k - 1 in (n, n + 1):  # EOS or PAD
+                    break
+                if 0 <= k - 1 < n:
+                    chars.append(self.characters[k - 1])
+            texts.append("".join(chars))
+            confidence.append(torch.exp(torch.log(best).sum() / best.size(0)))
+        return {"labels": texts, "probabilities": torch.stack(confidence)}
+
+
+@register_node("str.SRNTokenizer@1")
+class SRNTokenizer(Node):
+    """Decoding of SRN: the best class at each step, stopped at the class `pad_token`, then
+    the text cut at the first `[s]`.
+
+    Class `i` is `characters[i]`; if `characters` has no more than `pad_token` entries, `[GO]`
+    and `[s]` are appended (with 36 characters, class 36 is `[GO]`, the padding, and 37 is
+    `[s]`). `max_length` is used to encode labels for training (not ported yet); decoding
+    does not use it.
+
+    Source: DTR `SRNTokenizer` (Apache-2.0).
+    """
+
+    inputs: ClassVar[dict[str, Port]] = {"logits": _SCORES}
+    outputs: ClassVar[dict[str, Port]] = {"labels": _LABELS}
+
+    def __init__(
+        self, characters: str | Sequence[str], max_length: int, pad_token: int = 36
+    ) -> None:
+        super().__init__()
+        self.character = list(characters)
+        if len(self.character) <= pad_token:
+            self.character += ["[GO]", "[s]"]
+        self.max_length = max_length
+        self.pad_token = pad_token
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        end = self.character[-2]
+        texts = []
+        for row in inputs["logits"].max(2)[1].tolist():
+            if self.pad_token in row:
+                row = row[: row.index(self.pad_token)]
+            text = "".join(self.character[i] for i in row if i < len(self.character))
+            cut = text.find(end)
+            texts.append(text if cut == -1 else text[:cut])
+        return {"labels": texts}
+
+
+@register_node("str.AttentionTokenizerModel@1")
+class AttentionTokenizerModel(Node):
+    """Decoding of MORAN's packed scores (`CustomASRNModel`): the best class of each of the
+    `max_length` steps of each image, written with the alphabet, cut at the first `$` (the
+    end) and stripped of surrounding spaces.
+
+    The alphabet is `separator.join(characters).split(separator)`, as in MORAN; class `i` is
+    its entry `i`. Encoding labels for training is not ported yet.
+
+    Source: DTR `AttentionTokenizerModel` (Apache-2.0), after `strLabelConverterForAttention`
+    of Canjie-Luo/MORAN_v2 (MIT).
+    """
+
+    inputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "K")}
+    outputs: ClassVar[dict[str, Port]] = {"labels": _LABELS}
+
+    def __init__(
+        self,
+        characters: str | Sequence[str] | None = None,
+        separator: str = ":",
+        max_length: int = 25,
+    ) -> None:
+        super().__init__()
+        chars = list(characters) if characters is not None else list(MORAN_CHARACTERS)
+        self.alphabet = separator.join(chars).split(separator)
+        self.separator = separator
+        self.max_length = max_length
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        best = inputs["logits"].max(1)[1].tolist()
+        texts = []
+        for start in range(0, len(best) - len(best) % self.max_length, self.max_length):
+            text = "".join(self.alphabet[i] for i in best[start : start + self.max_length])
+            texts.append(text.split("$")[0].strip())
         return {"labels": texts}
