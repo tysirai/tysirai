@@ -56,13 +56,13 @@ model = GraphModel.from_pretrained("toy-weights")
 `rebuild` runs these steps and writes nothing if one fails:
 
 1. `check_card` on the folder (files, graph, the `rebuild` section and its weight map);
-2. the SHA-256 of the original checkpoint against `source.sha256`;
+2. `config.json`, `tysirai.json`, the weight map and the original checkpoint are each read once and checked against their SHA-256 (in the card, and `source.sha256`); the steps below use those bytes, so a file changed during the call is never used;
 3. a safe read of the checkpoint (see [Converting checkpoints](converting-checkpoints.md));
 4. the weight map;
 5. the result against the graph: every problem names the tensors concerned (missing, unexpected, wrong shape, wrong dtype);
 6. `model.safetensors`, which must match the SHA-256 recorded in `tysirai.json` at publication.
 
-`out` receives `config.json`, `tysirai.json` and `model.safetensors`, so it loads like a hosted model. Without `out`, the weights are written into the model folder.
+`out` receives `config.json`, `tysirai.json` and `model.safetensors`, so it loads like a hosted model. The three files are staged first and put in place only when all are ready, the weights last. Without `out`, the weights are written into the model folder.
 
 ## 4. Publishing a rebuild repository
 

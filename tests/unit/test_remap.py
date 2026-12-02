@@ -7,18 +7,21 @@ from pathlib import Path
 import pytest
 import torch
 import yaml
+from packaging.version import Version
+from safetensors.torch import save_file
 
-from tysirai.core.model import WEIGHTS_NAME, GraphModel
+import tysirai.models.cards as cards
+from tysirai.core.model import CONFIG_NAME, WEIGHTS_NAME, GraphModel
 from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import CARD_NAME, CardError, check_card, make_card
 from tysirai.models.remap import MAP_NAME, RemapError, WeightMap, apply_map, rebuild
+from tysirai.models.safety import SAFE_TORCH
 
 LICENSES = {"code": "Apache-2.0", "weights": "Research only", "training_data": "unknown"}
 URL = "https://example.org/original.pt"
 
 MAP = {
     "schema": "weight-map/1",
-    "key": "state_dict",
     "rules": [
         {"drop": {"match": r".*\.num_batches_tracked"}},
         {"rename": {"match": r"module\.(.*)", "to": r"nodes.\1"}},
@@ -39,7 +42,7 @@ MAP = {
 def original_checkpoint(ours: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
     """The state dict of `ours` as another project would store it."""
     head = ours["nodes.head.fc.weight"]
-    return {
+    original = {
         "module.proj.module.weight": ours["nodes.proj.module.weight"].t().double(),
         "module.proj.module.bias": ours["nodes.proj.module.bias"].double(),
         "module.head.fc.weight_a": head[:, :4].double(),
@@ -47,6 +50,7 @@ def original_checkpoint(ours: dict[str, torch.Tensor]) -> dict[str, torch.Tensor
         "module.head.fc.bias": ours["nodes.head.fc.bias"].double(),
         "module.bn.num_batches_tracked": torch.tensor(5),
     }
+    return {name: t.contiguous() for name, t in original.items()}
 
 
 @pytest.fixture
@@ -57,8 +61,8 @@ def model(classifier_doc: dict) -> GraphModel:
 
 @pytest.fixture
 def ckpt(tmp_path: Path, model: GraphModel) -> Path:
-    path = tmp_path / "original.pt"
-    torch.save({"state_dict": original_checkpoint(model.executor.state_dict()), "epoch": 3}, path)
+    path = tmp_path / "original.safetensors"
+    save_file(original_checkpoint(model.executor.state_dict()), path)
     return path
 
 
@@ -218,3 +222,62 @@ def test_remake_is_declared_only(tmp_path: Path, model: GraphModel, ckpt: Path) 
     ).save(folder)
     with pytest.raises(NotImplementedError, match="comes with the trainer"):
         rebuild(folder, ckpt)
+
+
+@pytest.mark.skipif(
+    Version(torch.__version__).release < SAFE_TORCH.release,
+    reason="pickle checkpoints are refused with torch below 2.6",
+)
+def test_rebuild_from_a_pickle_state_dict(tmp_path: Path, model: GraphModel) -> None:
+    ckpt = tmp_path / "original.pt"
+    state = original_checkpoint(model.executor.state_dict())
+    torch.save({"state_dict": state, "epoch": 3}, ckpt)
+    folder = publish(tmp_path, model, ckpt, {**MAP, "key": "state_dict"})
+    weights = rebuild(folder, ckpt, out=tmp_path / "out")
+    assert GraphModel.from_pretrained(weights.parent).document.task == "cls/toy"
+
+
+def test_concat_outputs_are_not_overwritten() -> None:
+    t = torch.ones(1, 2)
+    wmap = WeightMap.parse(
+        {"rules": [{"concat": {"match": "(a|b)", "from": [r"\1", "c"], "into": "c"}}]}
+    )
+    with pytest.raises(RemapError) as info:
+        apply_map({"a": t, "b": t, "c": t}, wmap)
+    assert info.value.errors == [
+        "rule 1 (concat '(a|b)'): ['c'] produced by several groups",
+        "rule 1 (concat '(a|b)'): ['c'] used by several groups",
+    ]
+    one = WeightMap.parse({"rules": [{"concat": {"match": "a", "from": ["a", "b"], "into": "a"}}]})
+    assert apply_map({"a": t, "b": t}, one)["a"].shape == (2, 2)  # replaces its own part
+
+
+def test_files_are_used_as_checked(
+    tmp_path: Path, model: GraphModel, ckpt: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = publish(tmp_path, model, ckpt)
+    real = cards.check_card
+
+    def then_change(path: Path, **kwargs: object) -> object:
+        card = real(path, **kwargs)
+        (Path(path) / MAP_NAME).write_text("rules: []\n", encoding="utf-8")
+        return card
+
+    monkeypatch.setattr(cards, "check_card", then_change)
+    with pytest.raises(
+        RemapError, match=r"weight_map\.yaml: does not match its SHA-256 in the card"
+    ):
+        rebuild(folder, ckpt)
+
+
+def test_failed_rebuild_keeps_the_previous_output(
+    tmp_path: Path, model: GraphModel, ckpt: Path
+) -> None:
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / CONFIG_NAME).write_text("previous", encoding="utf-8")
+    folder = publish(tmp_path, model, ckpt, {**MAP, "rules": MAP["rules"][:-1]})
+    with pytest.raises(RemapError, match="dtype"):
+        rebuild(folder, ckpt, out=out)
+    assert sorted(p.name for p in out.iterdir()) == [CONFIG_NAME]
+    assert (out / CONFIG_NAME).read_text(encoding="utf-8") == "previous"

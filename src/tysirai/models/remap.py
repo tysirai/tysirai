@@ -27,10 +27,10 @@ Built on: safetensors, torch, pydantic, pyyaml.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
-import shutil
 import tempfile
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -40,10 +40,17 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from safetensors.torch import save_model
 
-from tysirai.core.model import CONFIG_NAME, META_NAME, WEIGHTS_NAME, GraphModel
+from tysirai.core.model import (
+    CONFIG_NAME,
+    META_NAME,
+    WEIGHTS_NAME,
+    GraphModel,
+    UntrustedCodeError,
+    untrusted_types,
+)
 from tysirai.core.schema import load_document
 from tysirai.hosts.integrity import sha256_file
-from tysirai.models.safety import MAX_PICKLE_BYTES, load_checkpoint
+from tysirai.models.safety import MAX_PICKLE_BYTES, load_checkpoint_bytes, read_limited
 
 __all__ = ["MAP_NAME", "RemapError", "WeightMap", "apply_map", "check_state", "rebuild"]
 
@@ -207,17 +214,27 @@ def _apply(
     label: str,
 ) -> dict[str, torch.Tensor]:
     if op == "concat":
-        out = dict(state)
-        for _name, m in matches:
-            parts = [m.expand(p) for p in spec["from"]]
-            missing = [p for p in parts if p not in state]
-            if missing:
-                raise RemapError([f"{label}: missing tensors {missing}"])
-            for p in parts:
-                out.pop(p, None)
-            _put(out, m.expand(spec["into"]), _cat(state, parts, spec["dim"], label), label)
+        groups = [([m.expand(p) for p in spec["from"]], m.expand(spec["into"])) for _, m in matches]
+        targets = [into for _, into in groups]
+        used = [p for parts, _ in groups for p in parts]
+        problems = []
+        missing = sorted({p for p in used if p not in state})
+        if missing:
+            problems.append(f"{label}: missing tensors {missing}")
+        twice = sorted({t for t in targets if targets.count(t) > 1})
+        if twice:
+            problems.append(f"{label}: {twice} produced by several groups")
+        shared = sorted({p for p in used if used.count(p) > 1})
+        if shared:
+            problems.append(f"{label}: {shared} used by several groups")
+        if problems:
+            raise RemapError(problems)
+        out = {k: v for k, v in state.items() if k not in set(used)}
+        for parts, into in groups:  # a group may replace one of its own parts
+            _put(out, into, _cat(state, parts, spec["dim"], label), label)
         return out
-    out = {k: v for k, v in state.items() if k not in {name for name, _ in matches}}
+    matched = {name for name, _ in matches}
+    out = {k: v for k, v in state.items() if k not in matched}
     for name, m in matches:
         t = state[name]
         if op == "drop":
@@ -300,11 +317,15 @@ def rebuild(
 ) -> Path:
     """Produce `model.safetensors` of a `rebuild` model folder from its original checkpoint.
 
-    The card is checked first (`check_card`), then the SHA-256 of `checkpoint` against the
-    card. The weights are written into `out` (default: `folder`), with `config.json` and
-    `tysirai.json`, so `out` is a model folder that `GraphModel.from_pretrained` loads. They must
-    match the SHA-256 recorded in `tysirai.json`; otherwise nothing is written. Returns the path
-    of the weights.
+    The card is checked first (`check_card`). Then `config.json`, `tysirai.json`, the weight map
+    and the checkpoint are each read once, checked against the SHA-256 of the card, and used
+    from those bytes, so a file changed during the call is never used. With
+    `trust_code=False`, the graph read is checked again for code it would run.
+
+    The weights must match the SHA-256 recorded in `tysirai.json`; otherwise nothing is
+    written. They are written into `out` (default: `folder`) with `config.json` and
+    `tysirai.json`, so `out` is a model folder that `GraphModel.from_pretrained` loads. Every
+    file is staged first and replaced only when all are ready. Returns the path of the weights.
     """
     from tysirai.models.cards import CardError, check_card  # cards imports this module
 
@@ -317,41 +338,66 @@ def rebuild(
         raise NotImplementedError(
             f"{card.name}@{card.version}: rebuild by {spec.method} comes with the trainer"
         )
-    if sha256_file(checkpoint) != spec.source.sha256:
-        raise RemapError(
-            [f"{Path(checkpoint).name}: does not match the SHA-256 of {spec.source.url}"]
-        )
-    wmap = WeightMap.load(folder / spec.map)
-    state = apply_map(load_checkpoint(checkpoint, key=wmap.key, max_bytes=max_bytes), wmap)
-    model = GraphModel(load_document(folder / CONFIG_NAME))
+    raw = {name: _read_checked(folder, name, card.files) for name in (CONFIG_NAME, META_NAME)}
+    wmap = WeightMap.parse(yaml.safe_load(_read_checked(folder, spec.map, card.files)), spec.map)
+    original = read_limited(checkpoint, max_bytes)
+    name = Path(checkpoint).name
+    if hashlib.sha256(original).hexdigest() != spec.source.sha256:
+        raise RemapError([f"{name}: does not match the SHA-256 of {spec.source.url}"])
+    state = apply_map(load_checkpoint_bytes(original, name, key=wmap.key), wmap)
+    doc = load_document(json.loads(raw[CONFIG_NAME]))
+    risky = [] if trust_code else untrusted_types(doc)
+    if risky:
+        raise UntrustedCodeError(f"{CONFIG_NAME} names code that building would run: {risky}")
+    model = GraphModel(doc)
     problems = check_state(state, model.executor.state_dict())
     if problems:
         raise RemapError(problems)
     model.executor.load_state_dict(state, strict=True)
-    want = _recorded_weights(folder)
+    want = _recorded_weights(raw[META_NAME])
     out = Path(out) if out is not None else folder
     out.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix=f".{WEIGHTS_NAME}.", suffix=".tmp", dir=out)
-    os.close(fd)
-    tmp = Path(name)
+    copies = {} if out.resolve() == folder.resolve() else raw
+    staged: dict[str, Path] = {}
     try:
-        save_model(model.executor, str(tmp))
-        if sha256_file(tmp) != want:
+        staged[WEIGHTS_NAME] = _stage(out, WEIGHTS_NAME)
+        save_model(model.executor, str(staged[WEIGHTS_NAME]))
+        if sha256_file(staged[WEIGHTS_NAME]) != want:
             raise RemapError(
                 [f"{WEIGHTS_NAME}: the rebuilt weights do not match the SHA-256 in {META_NAME}"]
             )
-        if out.resolve() != folder.resolve():
-            for name in (CONFIG_NAME, META_NAME):
-                shutil.copyfile(folder / name, out / name)
-        os.replace(tmp, out / WEIGHTS_NAME)
+        for file, data in copies.items():
+            staged[file] = _stage(out, file)
+            staged[file].write_bytes(data)
+        for file in [*copies, WEIGHTS_NAME]:  # the weights last
+            os.replace(staged.pop(file), out / file)
     finally:
-        tmp.unlink(missing_ok=True)
+        for tmp in staged.values():
+            tmp.unlink(missing_ok=True)
     return out / WEIGHTS_NAME
 
 
-def _recorded_weights(folder: Path) -> str:
-    meta = json.loads((folder / META_NAME).read_text(encoding="utf-8"))
-    digest = meta.get("files", {}).get(WEIGHTS_NAME) if isinstance(meta, dict) else None
+def _read_checked(folder: Path, name: str, files: dict[str, str]) -> bytes:
+    """The bytes of a model file, checked against its SHA-256 in the card."""
+    data = (folder / name).read_bytes()
+    if name not in files or hashlib.sha256(data).hexdigest() != files[name]:
+        raise RemapError([f"{name}: does not match its SHA-256 in the card"])
+    return data
+
+
+def _stage(out: Path, name: str) -> Path:
+    fd, path = tempfile.mkstemp(prefix=f".{name}.", suffix=".tmp", dir=out)
+    os.close(fd)
+    return Path(path)
+
+
+def _recorded_weights(meta_bytes: bytes) -> str:
+    try:
+        meta = json.loads(meta_bytes)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise RemapError([f"{META_NAME}: not valid JSON: {exc}"]) from None
+    files = meta.get("files") if isinstance(meta, dict) else None
+    digest = files.get(WEIGHTS_NAME) if isinstance(files, dict) else None
     if not isinstance(digest, str):
         raise RemapError([f"{META_NAME}: no SHA-256 recorded for {WEIGHTS_NAME}"])
     return digest
