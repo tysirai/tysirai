@@ -280,7 +280,8 @@ class _Builder:
     def _bind(self, order: list[str]) -> dict[str, set[str]]:
         consumers: dict[str, set[str]] = {}
         # Topological order first, so inherited units are known before consumers are bound.
-        names = order + [n for n in self.nodes if n not in order]
+        ordered = set(order)
+        names = order + [n for n in self.nodes if n not in ordered]
         for name in names:
             node = self.nodes[name]
             declared = node.cls.inputs
