@@ -28,6 +28,7 @@ def folder(tmp_path: Path, classifier_doc: dict) -> Path:
     path = GraphModel(classifier_doc).save_pretrained(tmp_path / "toy")
     (path / "fidelity").mkdir()
     (path / "fidelity" / "inputs.safetensors").write_bytes(b"\x00")
+    (path / "fidelity" / "expected.json").write_text("{}", encoding="utf-8")
     return path
 
 
@@ -59,6 +60,7 @@ def test_toy_card_validates(folder: Path) -> None:
         "config.json",
         "model.safetensors",
         "tysirai.json",
+        "fidelity/expected.json",
         "fidelity/inputs.safetensors",
     }
     assert check_card(folder) == card

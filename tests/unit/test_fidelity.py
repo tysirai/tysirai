@@ -1,0 +1,178 @@
+"""Fidelity sets: making them, checking a model against them, `tysirai models check`."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import torch
+from typer.testing import CliRunner
+
+from tysirai.cli.main import app
+from tysirai.core.model import GraphModel
+from tysirai.models.cards import CardError, Tolerance, check_card, make_card
+from tysirai.models.fidelity import (
+    EXPECTED,
+    INPUTS,
+    FidelityError,
+    _compare,
+    check_fidelity,
+    check_model,
+    make_fidelity_set,
+)
+
+runner = CliRunner()
+LICENSES = {"code": "Apache-2.0", "weights": "Apache-2.0", "training_data": "unknown"}
+
+
+@pytest.fixture
+def model(classifier_doc: dict) -> GraphModel:
+    torch.manual_seed(0)
+    return GraphModel(classifier_doc)
+
+
+def inputs(n: int = 4) -> dict[str, torch.Tensor]:
+    torch.manual_seed(1)
+    return {"x": torch.randn(n, 16)}
+
+
+@pytest.fixture
+def folder(tmp_path: Path, model: GraphModel) -> Path:
+    """A published toy model with its fidelity set and card."""
+    path = model.save_pretrained(tmp_path / "toy")
+    make_fidelity_set(model, inputs(), path / "fidelity")
+    make_card(
+        path,
+        name="tysirai/toy",
+        version="v1",
+        licenses=LICENSES,
+        fidelity={"set": "fidelity", "tolerances": {"cls:probs": {"atol": 1e-6}}},
+    ).save(path)
+    return path
+
+
+def change_one_weight(folder: Path) -> None:
+    """Change one weight of a model folder and keep its checksums consistent."""
+    model = GraphModel.from_pretrained(folder)
+    with torch.no_grad():
+        model.executor.nodes["proj"].module.weight[0, 0] += 0.5
+    model.save_pretrained(folder)
+    card = make_card(
+        folder,
+        name="tysirai/toy",
+        version="v1",
+        licenses=LICENSES,
+        fidelity={"set": "fidelity", "tolerances": {"cls:probs": {"atol": 1e-6}}},
+    )
+    card.save(folder)
+
+
+def test_toy_model_passes_and_fails_after_one_weight(folder: Path) -> None:
+    card, report = check_model(str(folder))
+    assert report.ok and [r.name for r in report.results] == ["cls:logits", "cls:probs"]
+    assert card.fidelity is not None
+    change_one_weight(folder)
+    _card, report = check_model(str(folder))
+    assert not report.ok
+    assert [r.name for r in report.failures] == ["cls:logits", "cls:probs"]
+    assert "beyond atol 0, rtol 0" in report.failures[0].detail
+
+
+def test_cli_exit_codes(folder: Path) -> None:
+    result = runner.invoke(app, ["models", "check", str(folder)])
+    assert result.exit_code == 0, result.output
+    assert "fidelity set passed" in result.output
+    change_one_weight(folder)
+    result = runner.invoke(app, ["models", "check", str(folder)])
+    assert result.exit_code == 1
+    assert "fidelity check failed: cls:logits, cls:probs" in result.output
+    result = runner.invoke(app, ["models", "check", "--json", str(folder)])
+    assert result.exit_code == 1
+    data = json.loads(result.stdout)
+    assert data["ok"] is False and data["name"] == "tysirai/toy@v1"
+    assert [r["name"] for r in data["results"] if not r["ok"]] == ["cls:logits", "cls:probs"]
+
+
+def test_tolerance_applies_to_floats(model: GraphModel, tmp_path: Path) -> None:
+    make_fidelity_set(model, inputs(), tmp_path / "set")
+    with torch.no_grad():
+        model.executor.nodes["head"].fc.bias += 1e-7
+    assert not check_fidelity(model, tmp_path / "set").ok
+    loose = {"cls:logits": Tolerance(atol=1e-5), "cls:probs": Tolerance(atol=1e-5)}
+    assert check_fidelity(model, tmp_path / "set", loose).ok
+
+
+def test_exact_outputs() -> None:
+    labels = torch.tensor([1, 2, 3])
+    assert _compare("y", labels, labels.clone(), Tolerance(atol=10)).ok
+    bad = _compare("y", torch.tensor([1, 2, 4]), labels, Tolerance(atol=10))
+    assert not bad.ok and bad.detail == "1 values differ"  # tolerances never apply to labels
+    assert _compare("text", ["abc", "de"], ["abc", "de"], None).ok
+    bad = _compare("text", ["abc", "dx"], ["abc", "de"], None)
+    assert bad.detail == '["abc", "dx"], expected ["abc", "de"]'
+    assert "dtype" in _compare("y", labels.float(), labels, None).detail
+    assert "shape" in _compare("y", labels[:2], labels, None).detail
+
+
+def test_text_outputs_are_stored_as_json(model: GraphModel, tmp_path: Path) -> None:
+    class Words(torch.nn.Module):
+        def forward(self, **inputs: torch.Tensor) -> dict:
+            out = model(**inputs)
+            out["words"] = ["a" * int(i) for i in out["cls:logits"].argmax(-1)]
+            return out
+
+    wrapper = Words()
+    wrapper.slots = model.slots  # type: ignore[attr-defined]
+    wrapper.training = False
+    folder = make_fidelity_set(wrapper, inputs(), tmp_path / "set")  # type: ignore[arg-type]
+    data = json.loads((folder / "expected.json").read_text(encoding="utf-8"))
+    assert set(data) == {"words"} and len(data["words"]) == 4
+    assert check_fidelity(wrapper, folder).ok  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("given", "message"),
+    [
+        ({"x": torch.randn(3, 16)}, "4 to 16 samples"),
+        ({"x": torch.randn(17, 16)}, "4 to 16 samples"),
+        ({"x": torch.randn(4, 16, dtype=torch.float64)}, "must be float32"),
+        ({"y": torch.randn(4, 16)}, r"takes \['x'\]"),
+    ],
+)
+def test_invalid_inputs(model: GraphModel, tmp_path: Path, given: dict, message: str) -> None:
+    with pytest.raises(FidelityError, match=message):
+        make_fidelity_set(model, given, tmp_path / "set")
+
+
+def test_model_failure_is_a_failed_check(model: GraphModel, tmp_path: Path) -> None:
+    folder = make_fidelity_set(model, inputs(), tmp_path / "set")
+    from safetensors.torch import save_file
+
+    save_file({"x": torch.randn(4, 5)}, folder / INPUTS)  # wrong width for the model
+    report = check_fidelity(model, folder)
+    assert not report.ok and report.results[0].name == "<run>"
+
+
+def test_card_requires_the_files_of_the_set(folder: Path) -> None:
+    (folder / "fidelity" / EXPECTED).unlink()
+    make_card(
+        folder,
+        name="tysirai/toy",
+        version="v1",
+        licenses=LICENSES,
+        fidelity={"set": "fidelity", "tolerances": {"cls:probs": {"atol": 1e-6}}},
+    ).save(folder)
+    with pytest.raises(CardError, match=r"expected\.safetensors or expected\.json is missing"):
+        check_card(folder)
+
+
+def test_weights_from_another_folder(folder: Path, tmp_path: Path, classifier_doc: dict) -> None:
+    rebuilt = GraphModel.from_pretrained(folder).save_pretrained(tmp_path / "rebuilt")
+    assert check_model(str(folder), weights=rebuilt)[1].ok
+    with pytest.raises(FidelityError, match=r"no model\.safetensors"):
+        check_model(str(folder), weights=tmp_path / "missing")
+    classifier_doc["nodes"]["head"]["args"]["num_classes"] = 4
+    other = GraphModel(classifier_doc).save_pretrained(tmp_path / "other")
+    with pytest.raises(FidelityError, match="its graph differs"):
+        check_model(str(folder), weights=other)

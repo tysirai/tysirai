@@ -1,1 +1,291 @@
-"""Fidelity sets: published inputs and expected outputs, checks."""
+"""Fidelity sets: published inputs and expected outputs of a model, and their check.
+
+A fidelity set is a folder of the model repository (named by `fidelity.set` in the card) with
+4 to 16 samples:
+
+- `inputs.safetensors`: one tensor per graph input, with the samples along the first axis;
+- `expected.safetensors`: the tensor outputs;
+- `expected.json`: the other outputs (text, lists of labels), as JSON.
+
+The expected outputs are produced on CPU, in evaluation mode, with deterministic algorithms.
+`check_fidelity` runs the model again and compares every output of the set: integer, boolean
+and text outputs must be equal; floating-point outputs must agree within the `atol` and `rtol`
+of the card (exact when the card gives none).
+
+Built on: safetensors, torch.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import torch
+from safetensors.torch import load_file, save_file
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from tysirai.core.model import GraphModel
+    from tysirai.hosts.base import Store
+    from tysirai.models.cards import ModelCard, Tolerance
+
+__all__ = [
+    "EXPECTED",
+    "EXPECTED_JSON",
+    "INPUTS",
+    "FidelityError",
+    "FidelityReport",
+    "OutputResult",
+    "check_fidelity",
+    "check_model",
+    "make_fidelity_set",
+]
+
+INPUTS = "inputs.safetensors"
+EXPECTED = "expected.safetensors"
+EXPECTED_JSON = "expected.json"
+MIN_SAMPLES, MAX_SAMPLES = 4, 16
+
+
+class FidelityError(ValueError):
+    """A fidelity set that cannot be made or read."""
+
+
+@dataclass
+class OutputResult:
+    """The comparison of one output with its expected value."""
+
+    name: str
+    ok: bool
+    detail: str = ""
+    max_abs_diff: float | None = None
+
+
+@dataclass
+class FidelityReport:
+    """The result of a fidelity check: one entry per expected output."""
+
+    results: list[OutputResult] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return all(r.ok for r in self.results)
+
+    @property
+    def failures(self) -> list[OutputResult]:
+        return [r for r in self.results if not r.ok]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"ok": self.ok, "results": [asdict(r) for r in self.results]}
+
+
+@contextmanager
+def _deterministic() -> Iterator[None]:
+    """Deterministic algorithms and no gradients, restored afterwards."""
+    previous = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    try:
+        with torch.inference_mode():
+            yield
+    finally:
+        torch.use_deterministic_algorithms(previous)
+
+
+def run(model: GraphModel, inputs: Mapping[str, torch.Tensor]) -> dict[str, Any]:
+    """The public outputs of `model` on `inputs`, in evaluation mode and deterministic."""
+    was_training = model.training
+    model.eval()
+    try:
+        with _deterministic():
+            return model(**inputs)
+    finally:
+        model.train(was_training)
+
+
+def make_fidelity_set(
+    model: GraphModel, inputs: Mapping[str, torch.Tensor], folder: str | Path
+) -> Path:
+    """Run `model` on `inputs` and write the fidelity set into `folder`; return `folder`.
+
+    `inputs` holds one CPU tensor per graph input, with 4 to 16 samples along the first axis.
+    Floating-point inputs must be `float32`.
+    """
+    _check_inputs(model, inputs)
+    outputs = run(model, inputs)
+    tensors, other = {}, {}
+    for name, value in outputs.items():
+        if isinstance(value, torch.Tensor):
+            tensors[name] = value.detach().cpu().contiguous()
+        else:
+            other[name] = _json_value(name, value)
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    save_file({k: v.contiguous() for k, v in inputs.items()}, folder / INPUTS)
+    for path in (folder / EXPECTED, folder / EXPECTED_JSON):
+        path.unlink(missing_ok=True)  # a set holds only what this model returned
+    if tensors:
+        save_file(tensors, folder / EXPECTED)
+    if other:
+        text = json.dumps(other, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+        (folder / EXPECTED_JSON).write_text(text, encoding="utf-8")
+    return folder
+
+
+def _check_inputs(model: GraphModel, inputs: Mapping[str, torch.Tensor]) -> None:
+    names = {s.name for s in model.slots() if s.kind == "In"}
+    if set(inputs) != names:
+        raise FidelityError(f"inputs: the graph takes {sorted(names)}, got {sorted(inputs)}")
+    sizes = set()
+    for name, t in inputs.items():
+        if not isinstance(t, torch.Tensor) or t.device.type != "cpu" or t.dim() == 0:
+            raise FidelityError(f"inputs.{name}: expected a CPU tensor with a sample axis")
+        if t.is_floating_point() and t.dtype != torch.float32:
+            raise FidelityError(f"inputs.{name}: floating-point inputs must be float32")
+        sizes.add(t.shape[0])
+    if len(sizes) != 1 or not MIN_SAMPLES <= next(iter(sizes)) <= MAX_SAMPLES:
+        raise FidelityError(
+            f"inputs: {MIN_SAMPLES} to {MAX_SAMPLES} samples, the same for every input; "
+            f"got {sorted(sizes)}"
+        )
+
+
+def _json_value(name: str, value: Any) -> Any:
+    try:
+        return json.loads(json.dumps(value, allow_nan=False))
+    except (TypeError, ValueError):
+        raise FidelityError(
+            f"output {name}: a {type(value).__name__} is neither a tensor nor JSON"
+        ) from None
+
+
+def load_set(folder: str | Path) -> tuple[dict[str, torch.Tensor], dict[str, Any]]:
+    """The inputs and the expected outputs of a fidelity set."""
+    folder = Path(folder)
+    if not (folder / INPUTS).is_file():
+        raise FidelityError(f"{folder.name}: {INPUTS} is missing")
+    inputs = load_file(folder / INPUTS)
+    expected: dict[str, Any] = {}
+    if (folder / EXPECTED).is_file():
+        expected.update(load_file(folder / EXPECTED))
+    if (folder / EXPECTED_JSON).is_file():
+        try:
+            data = json.loads((folder / EXPECTED_JSON).read_text(encoding="utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise FidelityError(f"{EXPECTED_JSON}: not valid JSON: {exc}") from None
+        if not isinstance(data, dict):
+            raise FidelityError(f"{EXPECTED_JSON}: expected a mapping of outputs")
+        twice = sorted(set(data) & set(expected))
+        if twice:
+            raise FidelityError(f"outputs {twice} are in both {EXPECTED} and {EXPECTED_JSON}")
+        expected.update(data)
+    if not expected:
+        raise FidelityError(f"{folder.name}: no expected outputs")
+    return inputs, expected
+
+
+def check_fidelity(
+    model: GraphModel,
+    folder: str | Path,
+    tolerances: Mapping[str, Tolerance] | None = None,
+) -> FidelityReport:
+    """Run `model` on the inputs of the fidelity set in `folder` and compare every expected
+    output. `tolerances` (from the card) apply to floating-point outputs only."""
+    inputs, expected = load_set(folder)
+    try:
+        outputs = run(model, inputs)
+    except Exception as exc:  # any failure of the model is a failure of the check
+        return FidelityReport([OutputResult("<run>", False, f"the model failed: {exc}")])
+    tolerances = tolerances or {}
+    report = FidelityReport()
+    for name in sorted(expected):
+        if name not in outputs:
+            report.results.append(OutputResult(name, False, "not returned by the model"))
+            continue
+        report.results.append(_compare(name, outputs[name], expected[name], tolerances.get(name)))
+    return report
+
+
+def _compare(name: str, got: Any, want: Any, tol: Tolerance | None) -> OutputResult:
+    if isinstance(want, torch.Tensor):
+        if not isinstance(got, torch.Tensor):
+            return OutputResult(name, False, f"returned a {type(got).__name__}, not a tensor")
+        got = got.detach().cpu()
+        if got.shape != want.shape:
+            return OutputResult(
+                name, False, f"shape {list(got.shape)}, expected {list(want.shape)}"
+            )
+        if got.dtype != want.dtype:
+            return OutputResult(name, False, f"dtype {got.dtype}, expected {want.dtype}")
+        if not want.is_floating_point():
+            diff = int((got != want).sum())
+            ok = diff == 0
+            return OutputResult(name, ok, "" if ok else f"{diff} values differ")
+        atol, rtol = (tol.atol, tol.rtol) if tol is not None else (0.0, 0.0)
+        delta = (got.double() - want.double()).abs()
+        finite = torch.isfinite(delta)
+        max_abs = float(delta[finite].max()) if bool(finite.any()) else 0.0
+        ok = torch.allclose(got, want, atol=atol, rtol=rtol, equal_nan=True)
+        detail = "" if ok else f"max |diff| {max_abs:.3g} beyond atol {atol:g}, rtol {rtol:g}"
+        return OutputResult(name, ok, detail, None if math.isnan(max_abs) else max_abs)
+    try:
+        value = json.loads(json.dumps(got, allow_nan=False))
+    except (TypeError, ValueError):
+        return OutputResult(name, False, f"returned a {type(got).__name__}, not JSON")
+    ok = value == want
+    return OutputResult(name, ok, "" if ok else f"{_short(value)}, expected {_short(want)}")
+
+
+def _short(value: Any, limit: int = 80) -> str:
+    text = json.dumps(value, ensure_ascii=False)
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def check_model(
+    name: str,
+    *,
+    hosts: Sequence[Store] | None = None,
+    trust_code: bool = False,
+    weights: str | Path | None = None,
+) -> tuple[ModelCard, FidelityReport]:
+    """Check a published model, or a local model folder, against its fidelity set.
+
+    `name` is a logical name, an `hf://` address or a folder. The card is checked first
+    (`check_card`, which also checks the files of the set). `weights` is a folder made by
+    `rebuild`, for a `rebuild` model whose repository has no weights.
+    """
+    from tysirai.api import _fetch, check_model_files
+    from tysirai.core.model import WEIGHTS_NAME, GraphModel
+    from tysirai.models.cards import check_card
+
+    folder = Path(name)
+    if not folder.is_dir():
+        folder, resolved, _pinned = _fetch(name, hosts, stacklevel=3)
+        if resolved is not None and weights is None:
+            check_model_files(resolved)
+    card = check_card(folder, trust_code=trust_code)
+    if card.fidelity is None:
+        raise FidelityError(f"{card.name}@{card.version}: the card names no fidelity set")
+    source = Path(weights) if weights is not None else folder
+    if not (source / WEIGHTS_NAME).is_file():
+        raise FidelityError(
+            f"{card.name}@{card.version}: no {WEIGHTS_NAME}; for a rebuild model, run rebuild "
+            "and pass its output folder as weights"
+        )
+    model = GraphModel.from_pretrained(source, trust_code=trust_code)
+    if model.document.model_dump() != _document(folder).model_dump():
+        raise FidelityError(f"{source}: its graph differs from the graph of {card.name}")
+    tolerances = card.fidelity.tolerances
+    return card, check_fidelity(model, folder / card.fidelity.set, tolerances)
+
+
+def _document(folder: Path) -> Any:
+    from tysirai.core.model import CONFIG_NAME
+    from tysirai.core.schema import load_document
+
+    return load_document(folder / CONFIG_NAME)
