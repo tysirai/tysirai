@@ -7,25 +7,51 @@ DTR, so that DTR weights (`pipeline_modules.<node>.*`) map one to one to ours
 (`nodes.<node>.*`). See docs/str-nodes.md.
 """
 
+from tysirai.packs.str.nodes.aster import ASTERSequenceModelingWrapper, ASTERTPSModel
 from tysirai.packs.str.nodes.backbones import CustomCNNv1, ResNetModel, VGGModel
+from tysirai.packs.str.nodes.dan import CAMModel, DTDModel, ResNet45Model
 from tysirai.packs.str.nodes.glue import AdaptiveAvgPoolModule, PermuteModule, SqueezeModule
+from tysirai.packs.str.nodes.lmim import MAEEncoderModel
+from tysirai.packs.str.nodes.moran import CustomASRNModel, CustomMORNModel
 from tysirai.packs.str.nodes.prediction import TextRecognitionAttentionModel
 from tysirai.packs.str.nodes.processing import ImageProcessor
 from tysirai.packs.str.nodes.sequence import BiLSTMModel
-from tysirai.packs.str.nodes.tokenizers import AttentionTokenizer, CTCTokenizer
+from tysirai.packs.str.nodes.srn import SRNDecoder, TransformerEncoderv1
+from tysirai.packs.str.nodes.tokenizers import (
+    ASTERTokenizer,
+    AttentionTokenizer,
+    AttentionTokenizerModel,
+    CTCTokenizer,
+    DANTokenizer,
+    SRNTokenizer,
+)
 from tysirai.packs.str.nodes.transformation import TPSModel
 
 __all__ = [
+    "ASTERSequenceModelingWrapper",
+    "ASTERTPSModel",
+    "ASTERTokenizer",
     "AdaptiveAvgPoolModule",
     "AttentionTokenizer",
+    "AttentionTokenizerModel",
     "BiLSTMModel",
+    "CAMModel",
     "CTCTokenizer",
+    "CustomASRNModel",
     "CustomCNNv1",
+    "CustomMORNModel",
+    "DANTokenizer",
+    "DTDModel",
     "ImageProcessor",
+    "MAEEncoderModel",
     "PermuteModule",
+    "ResNet45Model",
     "ResNetModel",
+    "SRNDecoder",
+    "SRNTokenizer",
     "SqueezeModule",
     "TPSModel",
     "TextRecognitionAttentionModel",
+    "TransformerEncoderv1",
     "VGGModel",
 ]

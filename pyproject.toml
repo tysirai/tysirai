@@ -47,7 +47,7 @@ Issues = "https://github.com/tysirai/tysirai/issues"
 # Empty extras are filled by the issue that first needs them.
 [project.optional-dependencies]
 hf = []
-vision = ["torchvision>=0.19", "pillow>=10.0"]
+vision = ["torchvision>=0.19", "pillow>=10.0", "timm>=1.0"]
 text = []
 face = []
 vlm = []
