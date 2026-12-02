@@ -34,6 +34,8 @@ if TYPE_CHECKING:
 README_NAME = "README.md"
 _MARKDOWN = re.compile(r"[\\`*_{}\[\]<>|#!~]")
 """Characters escaped in card text, so that a card can only write literal text."""
+_URL = re.compile(r"https?://[^\s<>`\"'\\]+")
+"""A value that is exactly one web address, written as an autolink `<...>`."""
 GENERATED = "<!-- Generated from tysirai_card.yaml by TysirAI. Do not edit: edit the card. -->"
 
 HUB_LICENSES = frozenset(
@@ -189,6 +191,12 @@ def _text(value: str) -> str:
     return _MARKDOWN.sub(r"\\\g<0>", line)
 
 
+def _link(value: str) -> str:
+    """An autolink `<url>` when the value is exactly one http(s) address without whitespace,
+    angle brackets, backticks, quotes or backslashes; otherwise literal text (`_text`)."""
+    return f"<{value}>" if _URL.fullmatch(value) else _text(value)
+
+
 def _code(value: str) -> str:
     """Card text as an inline code span on one line."""
     line = " ".join(value.split())
@@ -223,9 +231,9 @@ def _body(card: ModelCard) -> str:
     lineage = card.lineage
     lines += ["", "## Lineage", "", f"- Paper: {_text(lineage.paper)}"]
     if lineage.original_code:
-        lines.append(f"- Original code: {_text(lineage.original_code)}")
+        lines.append(f"- Original code: {_link(lineage.original_code)}")
     if lineage.original_weights:
-        lines.append(f"- Original weights: {_text(lineage.original_weights)}")
+        lines.append(f"- Original weights: {_link(lineage.original_weights)}")
     if lineage.training_data == "undisclosed":
         lines.append("- Training data: undisclosed")
     else:

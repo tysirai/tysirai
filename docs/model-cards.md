@@ -104,7 +104,8 @@ outputs["text:labels"]
 An input whose name is not a Python identifier is passed as `**{"name": x0}`. Then the body
 lists the interface, the lineage, the licenses, the notes (a `## Notes` section, when the card
 has notes) and the fidelity tolerances. Card text is written literally: HTML and Markdown are
-escaped.
+escaped. A value of the original code or weights that is exactly one http(s) address, without
+whitespace, angle brackets, backticks, quotes or backslashes, is written as a link `<...>`.
 `check_readme(text, card)` in `tysirai.hosts.exporters.huggingface` lists every disagreement
 between a README and its card. The README is host metadata, not a file of the version: it is not
 in the host manifest, and cards never list it.

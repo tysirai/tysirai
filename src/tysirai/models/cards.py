@@ -214,7 +214,7 @@ class ModelCard(_Strict):
         path = Path(folder) / CARD_NAME
         tmp = path.with_name(f".{CARD_NAME}.{uuid.uuid4().hex}.tmp")
         try:
-            tmp.write_text(self.to_yaml(), encoding="utf-8")
+            tmp.write_text(self.to_yaml(), encoding="utf-8", newline="\n")
             os.replace(tmp, path)
         except BaseException:
             tmp.unlink(missing_ok=True)

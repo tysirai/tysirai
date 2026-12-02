@@ -50,7 +50,7 @@ def test_readme_has_license_tags_task_and_lineage(card: ModelCard) -> None:
     assert meta["tysirai"]["name"] == "tysirai/toy" and meta["tysirai"]["task"] == "cls/toy"
     assert meta["tysirai"]["licenses"] == LICENSES
     assert GENERATED in text
-    assert "- Original code: https://example.org/code" in text
+    assert "- Original code: <https://example.org/code>" in text
     assert "- Training data: MJSynth (train), SynthText (train)" in text
     assert "| In | `x` | `features` |" in text
     assert check_readme(text, card) == []
@@ -234,3 +234,29 @@ def test_notes_are_a_literal_section(card: ModelCard) -> None:
     assert check_readme(export_readme(card), noted) == [
         "README.md: the body differs from the one generated from the card"
     ]
+
+
+@pytest.mark.parametrize(
+    ("value", "line"),
+    [
+        (
+            "https://www.dropbox.com/sh/abc/AAA_b?dl=0",
+            "- Original weights: <https://www.dropbox.com/sh/abc/AAA_b?dl=0>",
+        ),
+        ("http://example.org/a_b", "- Original weights: <http://example.org/a_b>"),
+        (
+            "https://example.org/a_b and more",
+            r"- Original weights: https://example.org/a\_b and more",
+        ),
+        ("https://example.org/<b>", r"- Original weights: https://example.org/&lt;b&gt;"),
+        ('https://example.org/"x"', r'- Original weights: https://example.org/"x"'),
+        ("ftp://example.org/a_b", r"- Original weights: ftp://example.org/a\_b"),
+        ("see https://example.org/a_b", r"- Original weights: see https://example.org/a\_b"),
+    ],
+)
+def test_single_urls_are_autolinks(card: ModelCard, value: str, line: str) -> None:
+    lineage = card.lineage.model_copy(update={"original_weights": value})
+    changed = card.model_copy(update={"lineage": lineage})
+    text = export_readme(changed)
+    assert line in text.splitlines()
+    assert check_readme(text, changed) == []

@@ -264,7 +264,7 @@ def cmd_stage(options: argparse.Namespace) -> None:
         record: dict[str, Any] = {"hub": spec["hub"], "revision": revision}
         if spec["kind"] == "hosted":
             text, source = license_text(spec)
-            (folder / "LICENSE").write_text(text, encoding="utf-8")
+            (folder / "LICENSE").write_bytes(text.encode("utf-8"))
             record["license_file"] = source
         words, effects = fidelity_words(spec)
         inputs = {"images": render_words(words, effects)}
@@ -458,7 +458,7 @@ def cmd_fidelity(options: argparse.Namespace) -> None:
             save_file(tensors, target / EXPECTED)
         if texts:
             text = json.dumps(texts, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-            (target / EXPECTED_JSON).write_text(text, encoding="utf-8")
+            (target / EXPECTED_JSON).write_bytes(text.encode("utf-8"))
         checked = check_fidelity(model, target, {k: Tolerance(**v) for k, v in tolerances.items()})
         if not checked.ok:
             failed += [f"{name}: {r.name}: {r.detail}" for r in checked.failures]
@@ -468,9 +468,8 @@ def cmd_fidelity(options: argparse.Namespace) -> None:
         draft["draft"]["converted_from"] = f"{stage['hub']}@{stage['revision']}"
         if "license_file" in stage:
             draft["draft"]["license_file"] += f", from {stage['license_file']}"
-        (folder / DRAFT).write_text(
-            yaml.safe_dump(draft, sort_keys=False, allow_unicode=True, width=100),
-            encoding="utf-8",
+        (folder / DRAFT).write_bytes(
+            yaml.safe_dump(draft, sort_keys=False, allow_unicode=True, width=100).encode("utf-8")
         )
         status = "passes" if checked.ok else "FAILS"
         right = correct(models[name], stage["words"], reference["text:labels"])

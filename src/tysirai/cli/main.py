@@ -160,7 +160,7 @@ def render(
             typer.echo(text, nl=False)
             return
         try:
-            output.write_text(text, encoding="utf-8")
+            output.write_text(text, encoding="utf-8", newline="\n")
         except OSError as exc:
             errors.print(
                 f"[bold red]error[/]: cannot write {escape(str(output))}: {escape(str(exc))}"
