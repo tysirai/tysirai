@@ -190,3 +190,11 @@ def test_checkpoint_keys_match_the_converted_model(model: str) -> None:
     assert set(renamed) == set(ours)
     for key, tensor in renamed.items():
         assert tuple(tensor.shape) == tuple(ours[key].shape), key
+
+
+def test_attention_tokenizer_stops_at_the_end_class() -> None:
+    node = REGISTRY.resolve("str.AttentionTokenizer@1").build(
+        {"characters": ["[s]", "a"], "max_length": 5}
+    )
+    logits = torch.nn.functional.one_hot(torch.tensor([[2, 3, 1, 3, 3, 3]]), 4).float()
+    assert node(logits=logits)["labels"] == ["[s]a"]  # the literal "[s]" is a character

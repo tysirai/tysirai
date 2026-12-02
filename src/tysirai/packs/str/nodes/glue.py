@@ -19,8 +19,13 @@ from tysirai.core.types import ELLIPSIS, Port, Tensor
 
 @register_node("str.PermuteModule@1")
 class PermuteModule(Node):
-    """`x.permute(*dims)`. The output may put the batch axis elsewhere than first (CRNN
-    permutes to sequence-first); the port shapes stay open.
+    """`x.permute(*dims)`.
+
+    A permutation may move the batch axis: CRNN permutes to sequence-first (`T, B, D`) and
+    back. Ports in `graph/1` always start with the batch axis `B`, so the declared ports are
+    exact only when `dims[0] == 0`; between the two permutations of CRNN, the axis labelled
+    `B` is the sequence axis. The executor does not check port shapes, so the outputs are
+    right; only the declared labels are approximate.
 
     Source: DTR `PermuteModule`, Apache-2.0.
     """

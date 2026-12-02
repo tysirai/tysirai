@@ -21,6 +21,8 @@ from tysirai.core.types import Port, Tensor, Text
 
 _SCORES = Tensor("B", "T", "K")
 _LABELS = Text("B", semantic="text")
+END = 1
+"""Class index of the end token `[s]` of the attention tokenizer."""
 
 
 @register_node("str.CTCTokenizer@1")
@@ -76,6 +78,6 @@ class AttentionTokenizer(Node):
         _, indices = inputs["logits"].max(2)
         texts = []
         for row in indices[:, : self.max_length + 1].tolist():
-            text = "".join(self.character[i] for i in row)
-            texts.append(text.split("[s]")[0])
+            end = row.index(END) if END in row else len(row)  # the end class, not its text
+            texts.append("".join(self.character[i] for i in row[:end]))
         return {"labels": texts}
