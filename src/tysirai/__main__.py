@@ -1,4 +1,6 @@
-"""Entry point for `python -m tysirai`.
+"""Entry point for `python -m tysirai`."""
 
-Built on: typer.
-"""
+from tysirai.cli.main import app
+
+if __name__ == "__main__":
+    app()
