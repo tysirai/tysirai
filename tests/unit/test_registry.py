@@ -172,7 +172,9 @@ def test_broken_plugin_does_not_stop_the_others(
 
 
 def test_factory_returning_a_node_is_rejected() -> None:
-    ntype = registry.NodeType("pkg.make_head", ModuleNode, lambda: A1(), registered=False)
+    ntype = registry.NodeType(
+        "pkg.make_head", ModuleNode, lambda: A1(), registered=False, wraps=True
+    )
     with pytest.raises(RegistryError, match="register its class"):
         ntype.build({})
 
@@ -205,3 +207,10 @@ def test_linear_head_forward_respects_wanted() -> None:
     assert torch.equal(out["label"], out["logits"].argmax(-1))
     head.wanted = frozenset({"logits"})
     assert set(head(features=x)) == {"logits"}
+
+
+def test_registered_module_node_builds() -> None:
+    reg = Registry()
+    reg.register("t.W@1", ModuleNode)
+    node = reg.resolve("t.W@1").build({"module": nn.Linear(2, 2)})
+    assert isinstance(node, ModuleNode)

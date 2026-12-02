@@ -52,11 +52,13 @@ class NodeType:
     target: Callable[..., Any]
     """The class or factory called with the node arguments."""
     registered: bool
+    wraps: bool = False
+    """True when `target` builds a plain module that is wrapped in `ModuleNode`."""
 
     def build(self, args: dict[str, Any], build: Build = "class") -> Node:
         """Instantiate the node with its arguments."""
         obj = self.target(**args)
-        if self.node_class is ModuleNode:
+        if self.wraps:
             if isinstance(obj, Node):
                 # The ports were resolved as the default signature; a Node has its own.
                 raise RegistryError(
@@ -164,7 +166,7 @@ class Registry:
         if isinstance(target, type) and issubclass(target, Node):
             return NodeType(path, target, target, registered=False)
         if (isinstance(target, type) and issubclass(target, nn.Module)) or callable(target):
-            return NodeType(path, ModuleNode, target, registered=False)
+            return NodeType(path, ModuleNode, target, registered=False, wraps=True)
         raise RegistryError(f"{path} is neither a node, a module nor a factory")
 
 
