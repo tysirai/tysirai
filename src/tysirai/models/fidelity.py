@@ -87,25 +87,31 @@ class FidelityReport:
 
 @contextmanager
 def _deterministic() -> Iterator[None]:
-    """Deterministic algorithms and no gradients, restored afterwards."""
-    previous = torch.are_deterministic_algorithms_enabled()
+    """Deterministic algorithms and no gradients; the previous setting of torch (enabled,
+    warn only) is restored afterwards. The setting is global to the process: do not run other
+    work in parallel threads during a fidelity run."""
+    enabled = torch.are_deterministic_algorithms_enabled()
+    warn_only = torch.is_deterministic_algorithms_warn_only_enabled()
     torch.use_deterministic_algorithms(True, warn_only=True)
     try:
         with torch.inference_mode():
             yield
     finally:
-        torch.use_deterministic_algorithms(previous)
+        torch.use_deterministic_algorithms(enabled, warn_only=warn_only)
 
 
 def run(model: GraphModel, inputs: Mapping[str, torch.Tensor]) -> dict[str, Any]:
-    """The public outputs of `model` on `inputs`, in evaluation mode and deterministic."""
-    was_training = model.training
+    """The public outputs of `model` on copies of `inputs`, in evaluation mode and
+    deterministic. The training flag of every module is restored afterwards, and the inputs
+    are never changed, even by nodes that work in place."""
+    modes = [(m, m.training) for m in model.modules()]
     model.eval()
     try:
         with _deterministic():
-            return model(**inputs)
+            return model(**{k: v.clone() for k, v in inputs.items()})
     finally:
-        model.train(was_training)
+        for module, training in modes:
+            module.training = training
 
 
 def make_fidelity_set(
@@ -117,16 +123,17 @@ def make_fidelity_set(
     Floating-point inputs must be `float32`.
     """
     _check_inputs(model, inputs)
-    outputs = run(model, inputs)
+    saved = {k: v.detach().clone() for k, v in inputs.items()}  # own memory for each name
+    outputs = run(model, saved)
     tensors, other = {}, {}
     for name, value in outputs.items():
         if isinstance(value, torch.Tensor):
-            tensors[name] = value.detach().cpu().contiguous()
+            tensors[name] = value.detach().cpu().clone().contiguous()
         else:
             other[name] = _json_value(name, value)
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    save_file({k: v.contiguous() for k, v in inputs.items()}, folder / INPUTS)
+    save_file(saved, folder / INPUTS)
     for path in (folder / EXPECTED, folder / EXPECTED_JSON):
         path.unlink(missing_ok=True)  # a set holds only what this model returned
     if tensors:
@@ -197,12 +204,15 @@ def check_fidelity(
     """Run `model` on the inputs of the fidelity set in `folder` and compare every expected
     output. `tolerances` (from the card) apply to floating-point outputs only."""
     inputs, expected = load_set(folder)
+    _check_inputs(model, inputs)
     try:
         outputs = run(model, inputs)
     except Exception as exc:  # any failure of the model is a failure of the check
         return FidelityReport([OutputResult("<run>", False, f"the model failed: {exc}")])
     tolerances = tolerances or {}
     report = FidelityReport()
+    for name in sorted(set(outputs) - set(expected)):
+        report.results.append(OutputResult(name, False, "not in the fidelity set"))
     for name in sorted(expected):
         if name not in outputs:
             report.results.append(OutputResult(name, False, "not returned by the model"))
@@ -237,8 +247,19 @@ def _compare(name: str, got: Any, want: Any, tol: Tolerance | None) -> OutputRes
         value = json.loads(json.dumps(got, allow_nan=False))
     except (TypeError, ValueError):
         return OutputResult(name, False, f"returned a {type(got).__name__}, not JSON")
-    ok = value == want
+    ok = _same(value, want)
     return OutputResult(name, ok, "" if ok else f"{_short(value)}, expected {_short(want)}")
+
+
+def _same(a: Any, b: Any) -> bool:
+    """JSON values equal in value and type: `true` is not `1`, and `1` is not `1.0`."""
+    if type(a) is not type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    return bool(a == b)
 
 
 def _short(value: Any, limit: int = 80) -> str:

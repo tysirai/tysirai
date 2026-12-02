@@ -176,3 +176,73 @@ def test_weights_from_another_folder(folder: Path, tmp_path: Path, classifier_do
     other = GraphModel(classifier_doc).save_pretrained(tmp_path / "other")
     with pytest.raises(FidelityError, match="its graph differs"):
         check_model(str(folder), weights=other)
+
+
+def test_json_types_are_exact() -> None:
+    assert not _compare("y", [True, False], [1, 0], None).ok
+    assert not _compare("y", [1.0], [1], None).ok
+    assert _compare("y", {"a": [1, "b"]}, {"a": [1, "b"]}, None).ok
+
+
+def test_set_must_cover_every_output(model: GraphModel, tmp_path: Path) -> None:
+    folder = make_fidelity_set(model, inputs(), tmp_path / "set")
+    from safetensors.torch import load_file, save_file
+
+    expected = load_file(folder / EXPECTED)
+    save_file({"cls:logits": expected["cls:logits"]}, folder / EXPECTED)
+    report = check_fidelity(model, folder)
+    assert [(r.name, r.detail) for r in report.failures] == [
+        ("cls:probs", "not in the fidelity set")
+    ]
+
+
+def test_loaded_inputs_are_checked(model: GraphModel, tmp_path: Path) -> None:
+    folder = make_fidelity_set(model, inputs(), tmp_path / "set")
+    from safetensors.torch import save_file
+
+    save_file({"x": torch.randn(1, 16)}, folder / INPUTS)
+    with pytest.raises(FidelityError, match="4 to 16 samples"):
+        check_fidelity(model, folder)
+
+
+def test_run_restores_modes_and_settings(model: GraphModel, tmp_path: Path) -> None:
+    model.train()
+    model.executor.nodes["head"].eval()  # a frozen part
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    try:
+        make_fidelity_set(model, inputs(), tmp_path / "set")
+        assert torch.is_deterministic_algorithms_warn_only_enabled()
+    finally:
+        torch.use_deterministic_algorithms(False)
+    assert model.training and not model.executor.nodes["head"].training
+
+
+def test_inputs_are_saved_unchanged(classifier_doc: dict, tmp_path: Path) -> None:
+    classifier_doc["nodes"]["act"] = {
+        "type": "torch.nn.LeakyReLU",
+        "args": {"negative_slope": 0.1, "inplace": True},
+        "inputs": {"x": "x"},  # works in place on the graph input
+    }
+    classifier_doc["nodes"]["proj"]["inputs"] = {"x": "act:out"}
+    classifier_doc["nodes"]["head"]["inputs"] = {"features": "proj:out"}
+    model = GraphModel(classifier_doc)
+    given = inputs()
+    original = given["x"].clone()
+    folder = make_fidelity_set(model, given, tmp_path / "set")
+    from safetensors.torch import load_file
+
+    assert torch.equal(given["x"], original)
+    assert torch.equal(load_file(folder / INPUTS)["x"], original)
+    assert check_fidelity(model, folder).ok
+
+
+def test_aliased_outputs_are_saved(model: GraphModel, tmp_path: Path) -> None:
+    class Twice(torch.nn.Module):
+        def forward(self, **kw: torch.Tensor) -> dict:
+            logits = model(**kw)["cls:logits"]
+            return {"a": logits, "b": logits}
+
+    twice = Twice()
+    twice.slots = model.slots  # type: ignore[attr-defined]
+    folder = make_fidelity_set(twice, inputs(), tmp_path / "set")  # type: ignore[arg-type]
+    assert check_fidelity(twice, folder).ok  # type: ignore[arg-type]
