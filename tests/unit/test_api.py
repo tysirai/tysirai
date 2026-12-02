@@ -197,3 +197,13 @@ def test_untrusted_types(classifier_doc: dict) -> None:
         "torch.nn.ReLU",
         "torch.nn.functional.linear",
     ]
+
+
+def test_host_manifest_must_cover_the_model(saved: Path, tmp_path: Path) -> None:
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "cache")
+    partial = tmp_path / "partial"
+    partial.mkdir()
+    (partial / "config.json").write_bytes((saved / "config.json").read_bytes())
+    host.publish(partial, "tysirai/partial", "v1")
+    with pytest.raises(IntegrityError, match="does not list"):
+        load("tysirai/partial@v1", hosts=[host])
