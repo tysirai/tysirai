@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import os
 import uuid
@@ -9,10 +10,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 from huggingface_hub import CommitOperationAdd, CommitOperationDelete
-from huggingface_hub.errors import HfHubHTTPError, RepositoryNotFoundError
+from huggingface_hub.utils import HfHubHTTPError, RepositoryNotFoundError
 
 from tysirai.hosts import (
     HostConfig,
@@ -29,9 +29,10 @@ from tysirai.hosts.resolver import open_hosts
 
 
 def _err(cls: type[Exception], message: str, status: int = 404) -> Exception:
-    """A huggingface_hub HTTP error with a minimal response (required by the library)."""
-    request = httpx.Request("GET", "https://huggingface.co")
-    return cls(message, response=httpx.Response(status, request=request))  # type: ignore[call-arg]
+    """A huggingface_hub error without its version-specific constructor (no HTTP response)."""
+    exc = cls.__new__(cls)
+    Exception.__init__(exc, message)
+    return exc
 
 
 @dataclass
@@ -114,7 +115,7 @@ class FakeHub:
     ) -> str:
         self.downloads += 1
         for rel, data in self._tree(repo, revision).items():
-            if rel in allow_patterns:
+            if any(fnmatch.fnmatchcase(rel, p) for p in allow_patterns):  # as the Hub does
                 dest = Path(local_dir) / rel
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(data)
@@ -257,3 +258,13 @@ def test_round_trip_on_the_hub(tmp_path: Path) -> None:
     ).read_text(encoding="utf-8")
     with pytest.raises(VersionExistsError):
         host.publish(src, repo, version)
+
+
+def test_file_names_with_wildcards(host: HuggingFaceHost, tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "weights[1].bin").write_bytes(b"\x01")
+    (src / "weights1.bin").write_bytes(b"\x02")  # would match the unescaped pattern
+    host.publish(src, "tysirai/toy", "v1")
+    folder = host.fetch(host.resolve("tysirai/toy", "v1"))
+    assert (folder / "weights[1].bin").read_bytes() == b"\x01"

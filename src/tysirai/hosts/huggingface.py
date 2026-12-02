@@ -32,7 +32,7 @@ from typing import Any
 
 from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi
 from huggingface_hub import constants as hf_constants
-from huggingface_hub.errors import (
+from huggingface_hub.utils import (
     EntryNotFoundError,
     HfHubHTTPError,
     RepositoryNotFoundError,
@@ -148,7 +148,7 @@ class HuggingFaceHost:
             self.api.snapshot_download(
                 resolved.repo,
                 revision=resolved.revision,
-                allow_patterns=[*resolved.files, MANIFEST],
+                allow_patterns=[_literal(p) for p in (*resolved.files, MANIFEST)],
                 local_dir=str(tmp),
             )
             for extra in tmp.rglob("*"):  # keep only the manifest's files
@@ -209,6 +209,11 @@ class HuggingFaceHost:
                 ) from exc
             raise
         return Resolved(repo, version, self.name, commit, files)
+
+
+def _literal(path: str) -> str:
+    """An `fnmatch` pattern that matches `path` literally: `[`, `]`, `*` and `?` escaped."""
+    return re.sub(r"([\[\]*?])", r"[\1]", path)
 
 
 def _read_manifest(path: Path, version: str) -> dict[str, Any]:
