@@ -93,3 +93,17 @@ def test_describe_builds_no_node(tmp_path: Path, classifier_doc: dict, monkeypat
     monkeypatch.setattr(registry.NodeType, "build", fail)
     result = runner.invoke(app, ["describe", str(write(tmp_path, classifier_doc))])
     assert result.exit_code == 0
+
+
+def test_describe_meta_not_utf8(tmp_path: Path, classifier_doc: dict) -> None:
+    folder = GraphModel(classifier_doc).save_pretrained(tmp_path / "m")
+    (folder / "tysirai.json").write_bytes(bytes([0xFF, 0xFE, 0x41]))
+    result = runner.invoke(app, ["describe", str(folder)])
+    assert result.exit_code == 1
+
+
+def test_render_to_missing_directory(tmp_path: Path, classifier_doc: dict) -> None:
+    path = write(tmp_path, classifier_doc)
+    out = tmp_path / "missing" / "g.dot"
+    result = runner.invoke(app, ["render", str(path), "-o", str(out)])
+    assert result.exit_code == 1

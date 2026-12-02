@@ -138,8 +138,8 @@ def verify_folder(folder: Path) -> dict[str, Any]:
         raise FileNotFoundError(f"{meta_path} not found; is this a saved tysirai model?")
     try:
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
-        raise IntegrityError(f"{META_NAME} is not valid JSON: {exc}") from None
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise IntegrityError(f"{META_NAME} is not valid UTF-8 JSON: {exc}") from None
     files = meta.get("files") if isinstance(meta, dict) else None
     if not isinstance(files, dict):
         raise IntegrityError(f"{META_NAME} has no 'files' mapping")

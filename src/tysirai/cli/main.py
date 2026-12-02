@@ -156,8 +156,12 @@ def render(
         text = graph.to_dot() if fmt is RenderFormat.dot else graph.to_mermaid()
         if output is None:
             typer.echo(text, nl=False)
-        else:
+            return
+        try:
             output.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            errors.print(f"[bold red]error[/]: cannot write {output}: {exc}")
+            raise typer.Exit(1) from None
         return
     target = output or file.with_suffix(f".{fmt.value}")
     try:
