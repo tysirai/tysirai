@@ -18,6 +18,8 @@ Built on: huggingface_hub (ModelCard, ModelCardData).
 
 from __future__ import annotations
 
+import html
+import re
 from typing import TYPE_CHECKING, Any
 
 from huggingface_hub import ModelCard as HubCard
@@ -27,6 +29,8 @@ if TYPE_CHECKING:
     from tysirai.models.cards import ModelCard
 
 README_NAME = "README.md"
+_MARKDOWN = re.compile(r"[\\`*_{}\[\]<>|#!~]")
+"""Characters escaped in card text, so that a card can only write literal text."""
 GENERATED = "<!-- Generated from tysirai_card.yaml by TysirAI. Do not edit: edit the card. -->"
 
 HUB_LICENSES = frozenset(
@@ -176,15 +180,27 @@ def _normalize(text: str) -> str:
     return "\n".join(line.rstrip() for line in text.strip().splitlines())
 
 
+def _text(value: str) -> str:
+    """Card text as literal Markdown: one line, HTML and Markdown syntax escaped."""
+    line = " ".join(html.escape(value, quote=False).split())
+    return _MARKDOWN.sub(r"\\\g<0>", line)
+
+
+def _code(value: str) -> str:
+    """Card text as an inline code span on one line."""
+    line = " ".join(value.split())
+    return f"`` {line} ``" if "`" in line else f"`{line}`"
+
+
 def _body(card: ModelCard) -> str:
     lines = [GENERATED, "", f"# {card.name} {card.version}", ""]
     lines += [
-        f"A `{card.kind}` model for the task `{card.task}`, published by TysirAI.",
+        f"A {_code(card.kind)} model for the task {_code(card.task)}, published by TysirAI.",
         "",
         "```python",
         "import tysirai",
         "",
-        f'model = tysirai.load("{card.name}@{card.version}")',
+        f'model = tysirai.load("hf://{card.name}@{card.version}")',
         "```",
         "",
         "## Interface",
@@ -194,18 +210,21 @@ def _body(card: ModelCard) -> str:
     ]
     iface = card.interface
     for kind, items in (("In", iface.inputs), ("Out", iface.outputs), ("Param", iface.params)):
-        lines += [f"| {kind} | `{name}` | `{value}` |" for name, value in items.items()]
+        lines += [
+            f"| {kind} | {_cell(_code(name))} | {_cell(_code(value))} |"
+            for name, value in items.items()
+        ]
     lineage = card.lineage
-    lines += ["", "## Lineage", "", f"- Paper: {lineage.paper}"]
+    lines += ["", "## Lineage", "", f"- Paper: {_text(lineage.paper)}"]
     if lineage.original_code:
-        lines.append(f"- Original code: {lineage.original_code}")
+        lines.append(f"- Original code: {_text(lineage.original_code)}")
     if lineage.original_weights:
-        lines.append(f"- Original weights: {lineage.original_weights}")
+        lines.append(f"- Original weights: {_text(lineage.original_weights)}")
     if lineage.training_data == "undisclosed":
         lines.append("- Training data: undisclosed")
     else:
         data = ", ".join(
-            f"{d.dataset}{'@' + d.version if d.version else ''} ({d.role})"
+            _text(f"{d.dataset}{'@' + d.version if d.version else ''} ({d.role})")
             for d in lineage.training_data
         )
         lines.append(f"- Training data: {data}")
@@ -214,15 +233,20 @@ def _body(card: ModelCard) -> str:
         "",
         "## Licenses",
         "",
-        f"- Code: {lic.code}",
-        f"- Weights: {lic.weights}",
-        f"- Training data: {lic.training_data}",
+        f"- Code: {_text(lic.code)}",
+        f"- Weights: {_text(lic.weights)}",
+        f"- Training data: {_text(lic.training_data)}",
     ]
     if card.fidelity is not None:
-        lines += ["", "## Fidelity", "", f"Fidelity set: `{card.fidelity.set}`.", ""]
+        lines += ["", "## Fidelity", "", f"Fidelity set: {_code(card.fidelity.set)}.", ""]
         lines += ["| Output | atol | rtol |", "|---|---|---|"]
         lines += [
-            f"| `{name}` | {tol.atol:g} | {tol.rtol:g} |"
+            f"| {_cell(_code(name))} | {tol.atol:g} | {tol.rtol:g} |"
             for name, tol in card.fidelity.tolerances.items()
         ]
     return "\n".join(lines) + "\n"
+
+
+def _cell(value: str) -> str:
+    """A table cell: `|` escaped, also inside code spans (GitHub-flavored Markdown tables)."""
+    return value.replace("|", "\\|")

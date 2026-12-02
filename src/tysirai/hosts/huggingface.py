@@ -56,7 +56,7 @@ from tysirai.hosts.integrity import (
     manifest,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
-from tysirai.models.cards import CARD_NAME, CardError, ModelCard
+from tysirai.models.cards import CARD_NAME, NOT_MODEL_FILES, CardError, ModelCard
 
 MANIFEST = HOST_MANIFEST
 logger = logging.getLogger(__name__)
@@ -241,7 +241,8 @@ def _card(
     """The model card of `folder` (its bytes and its content), or `None` without a card.
 
     The card is read once: its bytes must match the hashed manifest, are parsed for the README,
-    and are the bytes uploaded. The card must describe `repo@version`.
+    and are the bytes uploaded. The card must describe `repo@version` and list exactly the
+    files of the folder with their SHA-256 (`check_card` checks the graph as well).
     """
     if CARD_NAME not in files:
         return None
@@ -255,6 +256,13 @@ def _card(
     card = ModelCard.parse(content, source=str(folder / CARD_NAME))
     if (card.name, card.version) != (repo, version):
         raise ValueError(f"{CARD_NAME} describes {card.name}@{card.version}, not {repo}@{version}")
+    model_files = {k: v for k, v in files.items() if k not in NOT_MODEL_FILES}
+    if card.files != model_files:
+        changed = sorted(set(card.files.items()) ^ set(model_files.items()))
+        raise CardError(
+            [f"files: the card does not match the folder for {sorted({k for k, _ in changed})}"],
+            str(folder / CARD_NAME),
+        )
     return data, card
 
 

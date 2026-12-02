@@ -33,7 +33,7 @@ CARD_SCHEMA: Literal["model-card/1"] = "model-card/1"
 CITATION_NEEDED = "[CITATION NEEDED]"
 """Placeholder for a reference that has not been checked yet."""
 
-_NOT_MODEL_FILES = frozenset({CARD_NAME, HOST_MANIFEST, "README.md"})
+NOT_MODEL_FILES = frozenset({CARD_NAME, HOST_MANIFEST, "README.md"})
 """The card, the record of a host version, and the host README (generated from the card)."""
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 NonEmpty = Annotated[str, Field(min_length=1)]
@@ -152,7 +152,7 @@ class ModelCard(_Strict):
         bad = sorted(k for k, v in self.files.items() if not _SHA256.fullmatch(v))
         if bad:
             raise ValueError(f"files: not a SHA-256 for {bad}")
-        for reserved in sorted(_NOT_MODEL_FILES):
+        for reserved in sorted(NOT_MODEL_FILES):
             if reserved in self.files:
                 raise ValueError(f"files: {reserved} cannot be listed")
         return self
@@ -328,7 +328,7 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
 
 def _model_files(folder: Path) -> dict[str, str]:
     """SHA-256 of the files of a model folder: all but the card and the host record."""
-    return {k: v for k, v in manifest(folder).items() if k not in _NOT_MODEL_FILES}
+    return {k: v for k, v in manifest(folder).items() if k not in NOT_MODEL_FILES}
 
 
 def _inside(folder: Path, rel: str) -> bool:

@@ -12,7 +12,7 @@ from test_huggingface_host import FakeHub
 from tysirai.core.model import GraphModel
 from tysirai.hosts.exporters.huggingface import GENERATED, check_readme, export_readme
 from tysirai.hosts.huggingface import HuggingFaceHost
-from tysirai.models.cards import ModelCard, check_card, make_card
+from tysirai.models.cards import CardError, ModelCard, check_card, make_card
 
 LICENSES = {"code": "Apache-2.0", "weights": "Apache-2.0", "training_data": "mixed"}
 
@@ -151,3 +151,23 @@ def test_publish_uploads_the_card_bytes_it_read(
     with pytest.raises(IntegrityError, match="changed while it was published"):
         host.publish(folder, "tysirai/toy", "v1")
     assert "tysirai/toy" not in hub.repos or not hub.repos["tysirai/toy"]
+
+
+def test_publish_refuses_a_card_that_does_not_list_the_folder(folder: Path, tmp_path: Path) -> None:
+    host = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=FakeHub())
+    (folder / "extra.bin").write_bytes(b"x")
+    with pytest.raises(CardError, match=r"\['extra\.bin'\]"):
+        host.publish(folder, "tysirai/toy", "v1")
+
+
+def test_card_text_is_literal(card: ModelCard) -> None:
+    lineage = card.lineage.model_copy(
+        update={"paper": "<img src=x onerror=alert(1)> [click](https://evil) | x\n# Title"}
+    )
+    text = export_readme(card.model_copy(update={"lineage": lineage}))
+    line = next(t for t in text.splitlines() if t.startswith("- Paper:"))
+    assert line == (
+        r"- Paper: &lt;img src=x onerror=alert(1)&gt; \[click\](https://evil) \| x \# Title"
+    )
+    assert "\n# Title" not in text
+    assert 'tysirai.load("hf://tysirai/toy@v1")' in text
