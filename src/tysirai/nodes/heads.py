@@ -1,4 +1,45 @@
-"""Heads: classification, regression, ordinal, label distribution, expectation.
+"""Heads: map features to task outputs.
 
 Built on: torch.
 """
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+import torch
+from torch import nn
+
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+
+
+@register_node("cls.LinearHead@1")
+class LinearHead(Node):
+    """Linear classification head.
+
+    Outputs the logits; the class probabilities and the predicted label are optional and are
+    computed only when something consumes them.
+    """
+
+    inputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "logits": Tensor("B", "C", semantic="cls.logits"),
+        "probs": Tensor("B", "C", semantic="cls.probs", optional=True),
+        "label": Tensor("B", dtype="int64", semantic="cls.label", optional=True),
+    }
+    sizes: ClassVar[dict[str, str]] = {"D": "in_features", "C": "num_classes"}
+
+    def __init__(self, in_features: int, num_classes: int) -> None:
+        super().__init__()
+        self.fc = nn.Linear(in_features, num_classes)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        logits = self.fc(inputs["features"])
+        out: dict[str, Any] = {"logits": logits}
+        if "probs" in self.wanted:
+            out["probs"] = torch.softmax(logits, dim=-1)
+        if "label" in self.wanted:
+            out["label"] = logits.argmax(dim=-1)
+        return out
