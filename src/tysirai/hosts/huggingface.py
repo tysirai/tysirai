@@ -24,6 +24,7 @@ Built on: huggingface_hub.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -34,6 +35,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import yaml
 from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi
 from huggingface_hub import constants as hf_constants
 from huggingface_hub.utils import (
@@ -45,7 +47,7 @@ from huggingface_hub.utils import (
 
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, VersionExistsError
 from tysirai.hosts.config import cache_dir
-from tysirai.hosts.exporters.huggingface import README_NAME
+from tysirai.hosts.exporters.huggingface import README_NAME, export_readme
 from tysirai.hosts.integrity import (
     HOST_MANIFEST,
     IntegrityError,
@@ -54,6 +56,7 @@ from tysirai.hosts.integrity import (
     manifest,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
+from tysirai.models.cards import CARD_NAME, CardError, ModelCard
 
 MANIFEST = HOST_MANIFEST
 logger = logging.getLogger(__name__)
@@ -187,7 +190,8 @@ class HuggingFaceHost:
         if not folder.is_dir():
             raise NotFoundError(f"{folder} is not a folder")
         files = manifest(folder)
-        readme = _readme(folder)
+        card = _card(folder, files, repo, version)
+        readme = export_readme(card[1]) if card is not None else None
         if readme is not None and files.pop(README_NAME, None) is not None:
             logger.warning("%s: README.md is ignored; it is generated from the card", folder)
         if not files:
@@ -204,7 +208,10 @@ class HuggingFaceHost:
             "files": files,
             "published": datetime.now(UTC).isoformat(timespec="seconds"),
         }
-        ops: list[Any] = [CommitOperationAdd(rel, str(folder / rel)) for rel in files]
+        ops: list[Any] = [
+            CommitOperationAdd(rel, card[0] if card and rel == CARD_NAME else str(folder / rel))
+            for rel in files
+        ]
         ops.append(CommitOperationAdd(MANIFEST, json.dumps(record, indent=2).encode("utf-8")))
         if readme is not None:
             ops.append(CommitOperationAdd(README_NAME, readme.encode("utf-8")))
@@ -228,14 +235,27 @@ class HuggingFaceHost:
         return Resolved(repo, version, self.name, commit, files)
 
 
-def _readme(folder: Path) -> str | None:
-    """The README generated from the model card of `folder`, or `None` without a card."""
-    from tysirai.hosts.exporters.huggingface import export_readme
-    from tysirai.models.cards import CARD_NAME, ModelCard
+def _card(
+    folder: Path, files: dict[str, str], repo: str, version: str
+) -> tuple[bytes, ModelCard] | None:
+    """The model card of `folder` (its bytes and its content), or `None` without a card.
 
-    if not (folder / CARD_NAME).is_file():
+    The card is read once: its bytes must match the hashed manifest, are parsed for the README,
+    and are the bytes uploaded. The card must describe `repo@version`.
+    """
+    if CARD_NAME not in files:
         return None
-    return export_readme(ModelCard.load(folder))
+    data = (folder / CARD_NAME).read_bytes()
+    if hashlib.sha256(data).hexdigest() != files[CARD_NAME]:
+        raise IntegrityError(f"{CARD_NAME} changed while it was published")
+    try:
+        content = yaml.safe_load(data.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise CardError([f"cannot read the card: {exc}"], str(folder / CARD_NAME)) from None
+    card = ModelCard.parse(content, source=str(folder / CARD_NAME))
+    if (card.name, card.version) != (repo, version):
+        raise ValueError(f"{CARD_NAME} describes {card.name}@{card.version}, not {repo}@{version}")
+    return data, card
 
 
 def _literal(path: str) -> str:

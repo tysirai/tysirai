@@ -33,22 +33,90 @@ HUB_LICENSES = frozenset(
     {
         "apache-2.0",
         "mit",
+        "openrail",
+        "bigscience-openrail-m",
+        "creativeml-openrail-m",
+        "bigscience-bloom-rail-1.0",
+        "bigcode-openrail-m",
+        "afl-3.0",
+        "artistic-2.0",
+        "bsl-1.0",
+        "bsd",
         "bsd-2-clause",
         "bsd-3-clause",
+        "bsd-3-clause-clear",
+        "c-uda",
+        "cc",
         "cc0-1.0",
+        "cc-by-2.0",
+        "cc-by-2.5",
+        "cc-by-3.0",
         "cc-by-4.0",
+        "cc-by-sa-3.0",
         "cc-by-sa-4.0",
+        "cc-by-nc-2.0",
+        "cc-by-nc-3.0",
         "cc-by-nc-4.0",
-        "cc-by-nc-sa-4.0",
+        "cc-by-nd-4.0",
+        "cc-by-nc-nd-3.0",
         "cc-by-nc-nd-4.0",
-        "gpl-3.0",
-        "lgpl-3.0",
+        "cc-by-nc-sa-2.0",
+        "cc-by-nc-sa-3.0",
+        "cc-by-nc-sa-4.0",
+        "cdla-sharing-1.0",
+        "cdla-permissive-1.0",
+        "cdla-permissive-2.0",
+        "wtfpl",
+        "ecl-2.0",
+        "epl-1.0",
+        "epl-2.0",
+        "etalab-2.0",
+        "eupl-1.1",
+        "eupl-1.2",
         "agpl-3.0",
-        "openrail",
+        "gfdl",
+        "gpl",
+        "gpl-2.0",
+        "gpl-3.0",
+        "lgpl",
+        "lgpl-2.1",
+        "lgpl-3.0",
+        "isc",
+        "h-research",
+        "intel-research",
+        "lppl-1.3c",
+        "ms-pl",
+        "apple-ascl",
+        "apple-amlr",
+        "mpl-2.0",
+        "odc-by",
+        "odbl",
+        "openmdw-1.0",
+        "openmdw-1.1",
+        "openrail++",
+        "osl-3.0",
+        "postgresql",
+        "ofl-1.1",
+        "ncsa",
+        "unlicense",
+        "zlib",
+        "pddl",
+        "lgpl-lr",
+        "deepfloyd-if-license",
+        "fair-noncommercial-research-license",
+        "llama2",
+        "llama3",
+        "llama3.1",
+        "llama3.2",
+        "llama3.3",
+        "llama4",
+        "grok2-community",
+        "gemma",
         "unknown",
     }
 )
-"""Hub license ids written as they are; any other license becomes `other` with its name."""
+"""License ids of the Hub (https://huggingface.co/docs/hub/repositories-licenses), written as
+they are; any other license becomes `other` with its name."""
 
 
 def readme_metadata(card: ModelCard) -> dict[str, Any]:
@@ -98,9 +166,14 @@ def check_readme(text: str, card: ModelCard) -> list[str]:
     for key in ("license_name", "datasets"):
         if key in found and key not in readme_metadata(card):
             problems.append(f"{README_NAME}: {key} is not in the card")
-    if _body(card).strip() not in text:
+    if _normalize(HubCard(text).text) != _normalize(_body(card)):
         problems.append(f"{README_NAME}: the body differs from the one generated from the card")
     return problems
+
+
+def _normalize(text: str) -> str:
+    """Text without trailing spaces and surrounding blank lines, one line end per line."""
+    return "\n".join(line.rstrip() for line in text.strip().splitlines())
 
 
 def _body(card: ModelCard) -> str:

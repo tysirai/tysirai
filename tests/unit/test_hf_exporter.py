@@ -104,3 +104,50 @@ def test_publish_without_card_keeps_the_folder_readme(tmp_path: Path) -> None:
     src.mkdir()
     (src / "README.md").write_text("mine", encoding="utf-8")
     assert "README.md" in host.publish(src, "tysirai/data", "v1").files
+
+
+def test_hub_license_ids_are_kept(card: ModelCard) -> None:
+    for weights in ("GPL-2.0", "mpl-2.0", "cc-by-nc-4.0"):
+        other = card.model_copy(
+            update={"licenses": card.licenses.model_copy(update={"weights": weights})}
+        )
+        assert HubCard(export_readme(other)).data.license == weights.lower()
+
+
+def test_appended_section_is_a_disagreement(card: ModelCard) -> None:
+    text = export_readme(card) + "\n## Licenses\n\n- Weights: MIT\n"
+    assert check_readme(text, card) == [
+        "README.md: the body differs from the one generated from the card"
+    ]
+    assert check_readme(export_readme(card).replace("\n", "\r\n"), card) == []
+
+
+def test_publish_refuses_a_card_of_another_version(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=FakeHub())
+    with pytest.raises(ValueError, match="describes tysirai/toy@v1, not tysirai/toy@v2"):
+        host.publish(folder, "tysirai/toy", "v2")
+    with pytest.raises(ValueError, match="not tysirai/other@v1"):
+        host.publish(folder, "tysirai/other", "v1")
+
+
+def test_publish_uploads_the_card_bytes_it_read(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.hosts.huggingface as hfmod
+    from tysirai.hosts.integrity import IntegrityError
+
+    hub = FakeHub()
+    host = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=hub)
+    real = hfmod.manifest
+
+    def then_change(path: Path) -> dict[str, str]:
+        files = real(path)
+        (Path(path) / "tysirai_card.yaml").write_text("changed: true\n", encoding="utf-8")
+        return files
+
+    monkeypatch.setattr(hfmod, "manifest", then_change)
+    with pytest.raises(IntegrityError, match="changed while it was published"):
+        host.publish(folder, "tysirai/toy", "v1")
+    assert "tysirai/toy" not in hub.repos or not hub.repos["tysirai/toy"]
