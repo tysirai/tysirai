@@ -27,6 +27,7 @@ from tysirai.core.model import CONFIG_NAME, WEIGHTS_NAME, graph_slots, untrusted
 from tysirai.core.schema import SchemaError, load_document
 from tysirai.hosts.integrity import HOST_MANIFEST, IntegrityError, check_relative, manifest
 from tysirai.hosts.names import RefError, check_version, parse_ref
+from tysirai.models.remap import RemapError, WeightMap
 
 CARD_NAME = "tysirai_card.yaml"
 CARD_SCHEMA: Literal["model-card/1"] = "model-card/1"
@@ -119,6 +120,35 @@ class Fidelity(_Strict):
     """Output name to its tolerance."""
 
 
+class Source(_Strict):
+    """The original checkpoint: its official source and its SHA-256."""
+
+    url: NonEmpty
+    sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+class Rebuild(_Strict):
+    """How a `rebuild` model produces its weights locally.
+
+    `remap`: convert the original checkpoint `source` with the weight map `map`, a file of the
+    model folder (`models.remap`). `remake`: train from the recipe `recipe`; declared here, run
+    by the trainer.
+    """
+
+    method: Literal["remap", "remake"]
+    source: Source | None = None
+    map: NonEmpty | None = None
+    recipe: NonEmpty | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> Rebuild:
+        if self.method == "remap" and (self.source is None or self.map is None):
+            raise ValueError("remap needs source and map")
+        if self.method == "remake" and self.recipe is None:
+            raise ValueError("remake needs recipe")
+        return self
+
+
 class ModelCard(_Strict):
     """The card of one published model version."""
 
@@ -136,6 +166,8 @@ class ModelCard(_Strict):
     files: dict[str, str] = Field(default_factory=dict)
     """SHA-256 of every model file: not the card, the host `manifest.json` or `README.md`."""
     fidelity: Fidelity | None = None
+    rebuild: Rebuild | None = None
+    """Required for a `rebuild` model, absent for a `hosted` one."""
 
     @model_validator(mode="after")
     def _check(self) -> ModelCard:
@@ -215,6 +247,7 @@ def make_card(
     kind: Literal["hosted", "rebuild"] | None = None,
     lineage: Lineage | dict[str, Any] | None = None,
     fidelity: Fidelity | dict[str, Any] | None = None,
+    rebuild: Rebuild | dict[str, Any] | None = None,
 ) -> ModelCard:
     """A card for a model folder you made: task and interface from its graph, files hashed.
 
@@ -242,6 +275,7 @@ def make_card(
             "licenses": _dump(licenses),
             "files": files,
             **({"fidelity": _dump(fidelity)} if fidelity is not None else {}),
+            **({"rebuild": _dump(rebuild)} if rebuild is not None else {}),
         },
         source=str(folder),
     )
@@ -288,6 +322,18 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
         problems.append(f"kind: a hosted model lists {WEIGHTS_NAME}")
     if card.kind == "rebuild" and has_weights:
         problems.append(f"kind: a rebuild model does not ship {WEIGHTS_NAME}")
+    if card.kind == "rebuild" and card.rebuild is None:
+        problems.append("rebuild: a rebuild model says how its weights are produced")
+    if card.kind == "hosted" and card.rebuild is not None:
+        problems.append("rebuild: a hosted model ships its weights")
+    if card.rebuild is not None and card.rebuild.map is not None:
+        if card.rebuild.map not in card.files:
+            problems.append(f"rebuild.map: {card.rebuild.map!r} is not a file of the model")
+        else:
+            try:
+                WeightMap.load(folder / card.rebuild.map)
+            except RemapError as exc:
+                problems += [f"rebuild.map: {e}" for e in exc.errors]
     if card.fidelity is not None and not _inside(folder, card.fidelity.set):
         problems.append(f"fidelity.set: {card.fidelity.set!r} is not a folder of the model")
     try:
