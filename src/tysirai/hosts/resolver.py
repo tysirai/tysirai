@@ -1,0 +1,55 @@
+"""Open the configured hosts and resolve names through them, in order.
+
+A backend is a factory from a `HostConfig` to a `Store` (and, if it can, a `Publisher`).
+Backends register by kind; `filesystem` is built in, `huggingface` is added with its backend.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from tysirai.hosts.base import HostError, NotFoundError, Resolved, Store
+from tysirai.hosts.config import HostConfig, UserConfig, load_config
+from tysirai.hosts.filesystem import FilesystemHost
+
+Factory = Callable[[HostConfig], Store]
+
+
+def _filesystem(config: HostConfig) -> Store:
+    assert config.root is not None  # checked by HostConfig
+    return FilesystemHost(config.name, config.root)
+
+
+BACKENDS: dict[str, Factory] = {"filesystem": _filesystem}
+"""Host kind to backend factory."""
+
+
+def register_backend(kind: str, factory: Factory) -> None:
+    """Add or replace the backend of a host kind."""
+    BACKENDS[kind] = factory
+
+
+def open_host(config: HostConfig) -> Store:
+    """The backend of one configured host."""
+    factory = BACKENDS.get(config.kind)
+    if factory is None:
+        raise HostError(f"host {config.name!r}: no backend for kind {config.kind!r} yet")
+    return factory(config)
+
+
+def open_hosts(config: UserConfig | None = None) -> list[Store]:
+    """Backends of the configured hosts, in order. Hosts without a backend are skipped."""
+    config = config if config is not None else load_config()
+    return [open_host(h) for h in config.hosts if h.kind in BACKENDS]
+
+
+def resolve(repo: str, version: str | None, stores: list[Store]) -> tuple[Store, Resolved]:
+    """Resolve `repo@version` on the first host, in order, that has it."""
+    tried = []
+    for store in stores:
+        try:
+            return store, store.resolve(repo, version)
+        except NotFoundError:
+            tried.append(store.name)
+    wanted = f"{repo}@{version}" if version else repo
+    raise NotFoundError(f"{wanted} not found on the hosts {tried}")
