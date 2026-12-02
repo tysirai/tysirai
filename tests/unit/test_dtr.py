@@ -249,3 +249,38 @@ def test_weight_map_with_only_wrapped_modules() -> None:
 def test_only_dtr_and_torch_nn_classes(name: str) -> None:
     with pytest.raises(DTRError, match=r"is not a DTR class or a torch.nn class"):
         node_type(name)
+
+
+def test_weightless_graph_maps_an_empty_checkpoint() -> None:
+    from tysirai.core.schema import parse_document
+
+    doc = parse_document(
+        {
+            "schema": "graph/1",
+            "inputs": {"x": "features"},
+            "nodes": {"act": {"type": "torch.nn.ReLU", "inputs": {"x": "x"}}},
+            "outputs": {"cls:logits": "act:out"},
+        }
+    )
+    assert apply_map({}, WeightMap.parse(weight_map(doc))) == {}
+
+
+def test_torch_nn_types_do_not_use_the_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    class NoLookup(Registry):
+        def resolve(self, text: str):  # type: ignore[override]
+            raise AssertionError(f"the registry was asked for {text}")
+
+    config = {
+        "inputs": ["images"],
+        "modules": {"tokenizer": {"type": "torch.nn.ReLU", "config": {"args": {}}}},
+        "order": ["tokenizer"],
+        "routing": {"tokenizer": {"inputs": ["images"], "outputs": ["tokenizer:labels"]}},
+        "outputs": ["tokenizer:labels"],
+    }
+    doc = from_dtr(config, registry=NoLookup()).document
+    assert doc.nodes["tokenizer"].type == "torch.nn.ReLU"
+    with pytest.raises(DTRError, match=r"is not a torch.nn module class"):
+        from_dtr(
+            {**config, "modules": {"tokenizer": {"type": "torch.nn.Nothing"}}},
+            registry=NoLookup(),
+        )

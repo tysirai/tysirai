@@ -30,7 +30,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from tysirai.core.registry import REGISTRY, Registry, RegistryError
+from torch import nn
+
+from tysirai.core.node import ModuleNode
+from tysirai.core.registry import REGISTRY, NodeType, Registry, RegistryError
 from tysirai.core.schema import GraphDocument, SchemaError, parse_document
 
 __all__ = ["Conversion", "DTRError", "from_dtr", "is_dtr_config", "weight_map"]
@@ -96,7 +99,7 @@ def from_dtr(config: Mapping[str, Any], *, registry: Registry | None = None) -> 
     ports: dict[str, tuple[list[str], list[str], Any]] = {}  # inputs, outputs, target
     for name, module in modules.items():
         try:
-            ntype = registry.resolve(node_type(module["type"]))
+            ntype = _resolve(node_type(module["type"]), registry)
         except (DTRError, RegistryError) as exc:
             errors.append(f"modules.{name}: {exc}")
             continue
@@ -166,6 +169,17 @@ def from_dtr(config: Mapping[str, Any], *, registry: Registry | None = None) -> 
         raise DTRError(exc.errors) from None
 
 
+def _resolve(name: str, registry: Registry) -> NodeType:
+    """The node type of a converted type name. A `torch.nn` class is taken from `torch.nn`
+    directly, without the registry, so that converting loads no plugin for it."""
+    if not TORCH_NN.fullmatch(name):
+        return registry.resolve(name)
+    target = getattr(nn, name.rsplit(".", 1)[1], None)
+    if not (isinstance(target, type) and issubclass(target, nn.Module)):
+        raise DTRError([f"{name!r} is not a torch.nn module class"])
+    return NodeType(name, ModuleNode, target, registered=False, wraps=True)
+
+
 def _unknown_args(target: Any, args: Mapping[str, Any]) -> list[str]:
     """Arguments that the constructor of `target` does not accept."""
     try:
@@ -200,7 +214,9 @@ def weight_map(document: GraphDocument) -> dict[str, Any]:
     (`pipeline_modules.<name>.*`) to ours (`nodes.<name>.*`, and `nodes.<name>.module.*` for a
     wrapped `torch.nn` module). It reads the type names only: no code is resolved."""
     rules: list[dict[str, Any]] = [
-        {"rename": {"match": r"pipeline_modules\.(.*)", "to": r"nodes.\1"}}
+        # optional: a graph of weightless modules has an empty checkpoint; missing or
+        # unexpected weights are found by the check of the result against the graph
+        {"rename": {"match": r"pipeline_modules\.(.*)", "to": r"nodes.\1", "optional": True}}
     ]
     wrapped = [name for name, spec in document.nodes.items() if TORCH_NN.fullmatch(spec.type)]
     if wrapped:
