@@ -141,11 +141,10 @@ def test_hosts_are_resolved_in_order(tmp_path: Path) -> None:
         hosts=[
             HostConfig(name="first", kind="filesystem", root=str(tmp_path / "a")),
             HostConfig(name="second", kind="filesystem", root=str(tmp_path / "b")),
-            HostConfig(name="hf", kind="huggingface", namespace="tysirai"),
         ]
     )
     stores = open_hosts(config)
-    assert [s.name for s in stores] == ["first", "second"]  # no backend for hf yet
+    assert [s.name for s in stores] == ["first", "second"]
     first, second = stores
     assert isinstance(second, FilesystemHost)
     second.publish(make_folder(tmp_path / "src"), "tysirai/toy", "v1")

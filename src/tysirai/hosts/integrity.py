@@ -6,13 +6,13 @@ Built on: hashlib (standard library).
 from __future__ import annotations
 
 import hashlib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from tysirai.core.model import IntegrityError
 
 CHUNK = 1 << 20
 
-__all__ = ["IntegrityError", "check_files", "manifest", "sha256_file"]
+__all__ = ["IntegrityError", "check_files", "check_relative", "manifest", "sha256_file"]
 
 
 def sha256_file(path: str | Path) -> str:
@@ -53,3 +53,17 @@ def check_files(folder: str | Path, expected: dict[str, str]) -> None:
         actual = sha256_file(file)
         if actual != digest:
             raise IntegrityError(f"{rel} does not match its recorded SHA-256")
+
+
+def check_relative(rel: str) -> None:
+    """Raise `IntegrityError` unless `rel` is a safe relative POSIX path: no absolute path,
+    drive letter, backslash, empty part, `.` or `..`."""
+    path = PurePosixPath(rel)
+    if (
+        not rel
+        or "\\" in rel
+        or path.is_absolute()
+        or ":" in path.parts[0]
+        or any(p in ("", ".", "..") for p in path.parts)
+    ):
+        raise IntegrityError(f"invalid file path {rel!r} in the manifest")

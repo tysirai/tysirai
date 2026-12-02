@@ -43,7 +43,7 @@ from fsspec.implementations.local import LocalFileSystem
 
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, VersionExistsError
 from tysirai.hosts.config import cache_dir
-from tysirai.hosts.integrity import IntegrityError, check_files, manifest
+from tysirai.hosts.integrity import IntegrityError, check_files, check_relative, manifest
 from tysirai.hosts.names import LATEST, check_version, version_number
 
 MANIFEST = "manifest.json"
@@ -113,7 +113,7 @@ class FilesystemHost:
         `..` and paths that leave the cache folder are rejected.
         """
         for rel in resolved.files:
-            _check_relative(rel)
+            check_relative(rel)
         target = self.cache / resolved.repo / resolved.version
         if target.is_dir():
             try:
@@ -152,7 +152,7 @@ class FilesystemHost:
         if MANIFEST in files:
             raise ValueError(f"{MANIFEST} is reserved for the host; rename that file")
         for rel in files:
-            _check_relative(rel)  # a name that cannot be fetched must not be frozen
+            check_relative(rel)  # a name that cannot be fetched must not be frozen
         final = f"{self._repo_dir(repo)}/{version}"
         record = {
             "version": version,
@@ -243,18 +243,6 @@ def _split_repo(repo: str) -> tuple[str, str]:
     if not sep or not org or not name or "/" in name or org in (".", "..") or name in (".", ".."):
         raise ValueError(f"expected 'org/name', got {repo!r}")
     return org, name
-
-
-def _check_relative(rel: str) -> None:
-    path = PurePosixPath(rel)
-    if (
-        not rel
-        or "\\" in rel
-        or path.is_absolute()
-        or ":" in path.parts[0]
-        or any(p in ("", ".", "..") for p in path.parts)
-    ):
-        raise IntegrityError(f"invalid file path {rel!r} in the manifest")
 
 
 def _sha256_stream(f: Any) -> str:
