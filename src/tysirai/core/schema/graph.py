@@ -1,4 +1,161 @@
-"""Graph document: nodes, links, inputs, outputs, metadata.
+"""The graph document, schema `graph/1`.
 
-Built on: pydantic.
+JSON is the stored format (`config.json`); YAML is accepted for authoring and loads into the
+same models. Unknown fields are errors.
+
+Built on: pydantic, PyYAML.
 """
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from tysirai.core.schema.nodes import Name, NodeSpec, ParamRef, PortRef
+from tysirai.core.schema.runtime import RuntimeSpec
+
+CURRENT_SCHEMA = "graph/1"
+
+
+class SchemaError(ValueError):
+    """A graph document is invalid. `errors` lists one message per problem."""
+
+    def __init__(self, errors: list[str], source: str | None = None) -> None:
+        self.errors = errors
+        self.source = source
+        head = f"{source}: " if source else ""
+        super().__init__(head + "; ".join(errors))
+
+
+class GraphDocument(BaseModel):
+    """A model graph: inputs, nodes with their bindings, public outputs, runtime profile.
+
+    - `inputs`: graph input name to input type name (`image`, `face`, `tensor`, `text`).
+    - `nodes`: node name to `NodeSpec`.
+    - `outputs`: public output name (for example `cls:probs`) to `node:port`.
+    - `params`: public parameter name to `node.argument`, for arguments that users may set.
+    """
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    schema_: Literal["graph/1"] = Field(alias="schema")
+    task: str | None = None
+    inputs: dict[Name, str] = Field(min_length=1)
+    nodes: dict[Name, NodeSpec] = Field(min_length=1)
+    outputs: dict[str, PortRef] = Field(min_length=1)
+    params: dict[str, ParamRef] = Field(default_factory=dict)
+    runtime: RuntimeSpec | None = None
+
+    @model_validator(mode="after")
+    def _check_names(self) -> GraphDocument:
+        clash = set(self.inputs) & set(self.nodes)
+        if clash:
+            raise ValueError(f"names used both as input and node: {sorted(clash)}")
+        for public, ref in self.params.items():
+            if ref.partition(".")[0] not in self.nodes:
+                raise ValueError(f"param {public!r}: unknown node in {ref!r}")
+        return self
+
+    def to_dict(self) -> dict[str, Any]:
+        """The document as plain data, with the `schema` key and without empty optional parts."""
+        return self.model_dump(by_alias=True, exclude_none=True)
+
+    def to_json(self, indent: int = 2) -> str:
+        """The document as JSON text."""
+        return json.dumps(self.to_dict(), indent=indent, ensure_ascii=False) + "\n"
+
+
+def json_schema() -> dict[str, Any]:
+    """JSON Schema of `graph/1`."""
+    schema = GraphDocument.model_json_schema(by_alias=True)
+    schema["$id"] = "https://tysirai.com/schema/graph-1.json"
+    schema["title"] = "TysirAI graph/1"
+    return schema
+
+
+def read_raw(path: str | Path) -> dict[str, Any]:
+    """Read a JSON or YAML file into a dict, without validation."""
+    p = Path(path)
+    text = p.read_text(encoding="utf-8")
+    try:
+        data = yaml.safe_load(text) if p.suffix.lower() in {".yaml", ".yml"} else json.loads(text)
+    except (json.JSONDecodeError, yaml.YAMLError) as exc:
+        raise SchemaError([f"cannot parse file: {exc}"], source=str(p)) from exc
+    if not isinstance(data, dict):
+        raise SchemaError(["the document must be a mapping"], source=str(p))
+    return data
+
+
+def parse_document(data: Mapping[str, Any], source: str | None = None) -> GraphDocument:
+    """Validate a document of the current version; errors name the field path.
+
+    Every value must be representable in JSON, the stored format: YAML values such as an
+    unquoted date are rejected with their path.
+    """
+    not_json = _non_json_values(data)
+    if not_json:
+        raise SchemaError(not_json, source=source)
+    try:
+        return GraphDocument.model_validate(dict(data))
+    except ValidationError as exc:
+        raise SchemaError(_format_errors(exc), source=source) from None
+
+
+def load_document(data: str | Path | Mapping[str, Any]) -> GraphDocument:
+    """Load a graph document from a file path (JSON or YAML) or a dict."""
+    if isinstance(data, (str, Path)):
+        return parse_document(read_raw(data), source=str(data))
+    return parse_document(dict(data))
+
+
+_JSON_SCALARS = (str, int, bool, type(None))
+
+
+def _non_json_values(data: Any, path: str = "", active: set[int] | None = None) -> list[str]:
+    """Paths of values that JSON cannot represent.
+
+    `active` holds the containers on the current path, so a container that contains itself
+    (possible with YAML aliases) is reported instead of recursing forever. Shared containers
+    that are not cyclic stay valid.
+    """
+    where = path or "<root>"
+    if isinstance(data, float):
+        return [] if math.isfinite(data) else [f"{where}: {data} is not a valid JSON number"]
+    if isinstance(data, _JSON_SCALARS):
+        return []
+    if not isinstance(data, (Mapping, list)):
+        return [
+            f"{where}: a value of type {type(data).__name__} cannot be stored as JSON; "
+            "quote it in YAML"
+        ]
+    active = set() if active is None else active
+    if id(data) in active:
+        return [f"{where}: the value contains itself"]
+    active.add(id(data))
+    out: list[str] = []
+    if isinstance(data, Mapping):
+        for key, value in data.items():
+            sub = f"{path}.{key}" if path else str(key)
+            if not isinstance(key, str):
+                out.append(f"{sub}: keys must be strings, got {type(key).__name__}")
+            out.extend(_non_json_values(value, sub, active))
+    else:
+        for i, value in enumerate(data):
+            out.extend(_non_json_values(value, f"{path}.{i}", active))
+    active.discard(id(data))
+    return out
+
+
+def _format_errors(exc: ValidationError) -> list[str]:
+    out = []
+    for err in exc.errors():
+        loc = ".".join(str(p) for p in err["loc"]) or "<root>"
+        msg = err["msg"].removeprefix("Value error, ")
+        out.append(f"{loc}: {msg}")
+    return out
