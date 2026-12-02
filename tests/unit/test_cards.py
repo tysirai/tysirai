@@ -209,11 +209,28 @@ def test_checksums_are_checked_before_the_graph(
 def test_save_replaces_a_link(folder: Path, tmp_path: Path) -> None:
     target = tmp_path / "target.txt"
     target.write_text("keep", encoding="utf-8")
+    card = make_card(folder, name="tysirai/toy", version="v1", licenses=LICENSES)
     try:
         (folder / CARD_NAME).symlink_to(target)
     except OSError:
         pytest.skip("symbolic links are not available")
-    carded(folder)
+    card.save(folder)
     assert target.read_text(encoding="utf-8") == "keep"
     assert not (folder / CARD_NAME).is_symlink()
     assert not list(folder.glob(".*.tmp"))
+
+
+def test_invalid_card_fails_before_hashing(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    carded(folder)
+    edit(folder, lambda d: d.pop("licenses"))
+    import tysirai.models.cards as cards
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the folder was hashed")
+
+    monkeypatch.setattr(cards, "manifest", fail)
+    with pytest.raises(CardError, match="licenses"):
+        check_card(folder)
+    (folder / CARD_NAME).unlink()
+    with pytest.raises(CardError, match="is missing"):
+        check_card(folder)

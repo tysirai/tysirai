@@ -247,20 +247,23 @@ def make_card(
 def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     """Validate the card of a model folder against its files and its graph.
 
-    The folder may come from someone else, so the checks run in this order: every file stays
-    inside the folder, the card is valid, every file matches its SHA-256 (no file missing or
-    unlisted). Only then is the graph built, and with `trust_code=False` only if it names no
-    other code than registered node types and plain `torch.nn` classes (see
+    The folder may come from someone else, so the checks run in this order: the card is
+    inside the folder and valid, every file stays inside the folder and matches its SHA-256
+    (no file missing or unlisted). Only then is the graph built, and with `trust_code=False`
+    only if it names no other code than registered node types and plain `torch.nn` classes (see
     `GraphModel.from_pretrained`). Then: task and interface against the graph, weights
     against the kind, and the fidelity set. Raises `CardError` listing every problem.
     """
     folder = Path(folder)
     source = str(folder / CARD_NAME)
+    card_path = (folder / CARD_NAME).resolve()
+    if folder.resolve() not in card_path.parents or not card_path.is_file():
+        raise CardError([f"{CARD_NAME} is missing or points outside the folder"], source)
+    card = ModelCard.load(folder)  # an invalid card fails before the folder is hashed
     try:
         actual = {k: v for k, v in manifest(folder).items() if k != CARD_NAME}
     except (IntegrityError, OSError) as exc:
         raise CardError([f"files: {exc}"], source) from None
-    card = ModelCard.load(folder)
     problems: list[str] = []
     for rel in sorted(set(card.files) | set(actual)):
         if rel not in actual:
