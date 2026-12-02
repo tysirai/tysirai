@@ -12,6 +12,9 @@ the filesystem host. The commit is the host revision, kept as extra information.
 - `fetch`: downloads exactly the files of the manifest at the tagged commit into our cache
   (real files, not links into the Hub cache), then checks every checksum.
 - Offline (`HF_HUB_OFFLINE=1`): versions and resolution use the versions already in our cache.
+- A folder with a model card (`tysirai_card.yaml`) gets its `README.md` generated from the card
+  at every publish; a `README.md` of the folder is ignored. The README is host metadata, not a
+  file of the version, so it is not in the manifest.
 
 The token is the one of `huggingface_hub` (login or `HF_TOKEN`), or the environment variable
 named by `token_env` in the host configuration.
@@ -22,6 +25,7 @@ Built on: huggingface_hub.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -41,6 +45,7 @@ from huggingface_hub.utils import (
 
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, VersionExistsError
 from tysirai.hosts.config import cache_dir
+from tysirai.hosts.exporters.huggingface import README_NAME
 from tysirai.hosts.integrity import (
     HOST_MANIFEST,
     IntegrityError,
@@ -51,6 +56,7 @@ from tysirai.hosts.integrity import (
 from tysirai.hosts.names import LATEST, check_version, version_number
 
 MANIFEST = HOST_MANIFEST
+logger = logging.getLogger(__name__)
 KEEP = frozenset({".gitattributes", "README.md"})
 """Files of the repository head that publishing never removes (README.md is exported)."""
 _TAG = re.compile(r"v[1-9][0-9]*")
@@ -181,6 +187,9 @@ class HuggingFaceHost:
         if not folder.is_dir():
             raise NotFoundError(f"{folder} is not a folder")
         files = manifest(folder)
+        readme = _readme(folder)
+        if readme is not None and files.pop(README_NAME, None) is not None:
+            logger.warning("%s: README.md is ignored; it is generated from the card", folder)
         if not files:
             raise ValueError(f"{folder} has no files to publish")
         if MANIFEST in files:
@@ -197,6 +206,8 @@ class HuggingFaceHost:
         }
         ops: list[Any] = [CommitOperationAdd(rel, str(folder / rel)) for rel in files]
         ops.append(CommitOperationAdd(MANIFEST, json.dumps(record, indent=2).encode("utf-8")))
+        if readme is not None:
+            ops.append(CommitOperationAdd(README_NAME, readme.encode("utf-8")))
         try:
             head = set(self.api.list_repo_files(repo))
         except RevisionNotFoundError:
@@ -215,6 +226,16 @@ class HuggingFaceHost:
                 ) from exc
             raise
         return Resolved(repo, version, self.name, commit, files)
+
+
+def _readme(folder: Path) -> str | None:
+    """The README generated from the model card of `folder`, or `None` without a card."""
+    from tysirai.hosts.exporters.huggingface import export_readme
+    from tysirai.models.cards import CARD_NAME, ModelCard
+
+    if not (folder / CARD_NAME).is_file():
+        return None
+    return export_readme(ModelCard.load(folder))
 
 
 def _literal(path: str) -> str:
