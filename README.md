@@ -16,8 +16,11 @@ From source (for development, or before a release is on PyPI):
 ```bash
 git clone https://github.com/tysirai/tysirai
 cd tysirai
-pip install .          # or: uv sync
+pip install .
 ```
+
+With uv, run `uv sync` instead, and prefix the commands below with `uv run` (for example
+`uv run tysirai --version`), or activate `.venv` first.
 
 Python 3.11 or newer and PyTorch 2.4 or newer.
 
