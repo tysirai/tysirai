@@ -104,16 +104,27 @@ class Graph:
         return self.nodes[node].cls.outputs[port]
 
     def wanted_outputs(self, extra: list[str] | None = None) -> dict[str, frozenset[str]]:
-        """For each node, the outputs that are consumed (by a node, a graph output or `extra`)."""
-        keys = set(self.consumers) | set(self.document.outputs.values()) | set(extra or [])
+        """For each node, the outputs it must compute.
+
+        Walks backward from the graph outputs and the producer keys in `extra`: a node is
+        needed only if a needed node or an output consumes it, and then computes its required
+        outputs plus the optional outputs that are consumed. Nodes that are not needed get an
+        empty set.
+        """
         wanted: dict[str, set[str]] = {n: set() for n in self.nodes}
-        for key in keys:
-            producer, _, port = key.partition(":")
-            if producer in wanted and port:
-                wanted[producer].add(port)
-        for name, bound in self.nodes.items():
-            for port, spec in bound.cls.outputs.items():
-                if not spec.optional and wanted[name]:
+        needed: set[str] = set()
+        stack = [*self.document.outputs.values(), *(extra or [])]
+        while stack:
+            producer, _, port = stack.pop().partition(":")
+            if producer not in wanted or not port:
+                continue  # a graph input, or a node whose type did not resolve
+            wanted[producer].add(port)
+            if producer not in needed:
+                needed.add(producer)
+                stack.extend(self.nodes[producer].inputs.values())
+        for name in needed:
+            for port, spec in self.nodes[name].cls.outputs.items():
+                if not spec.optional:
                     wanted[name].add(port)
         return {n: frozenset(p) for n, p in wanted.items()}
 

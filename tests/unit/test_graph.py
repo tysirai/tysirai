@@ -107,3 +107,16 @@ def test_render_text(classifier_doc: dict) -> None:
     assert dot.startswith("digraph") and '"act" -> "head"' in dot
     mermaid = graph.to_mermaid()
     assert mermaid.startswith("flowchart LR") and "n_head" in mermaid
+
+
+def test_nodes_feeding_only_unused_nodes_are_not_wanted(classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["side"] = {
+        "type": "torch.nn.Linear",
+        "args": {"in_features": 16, "out_features": 4},
+        "inputs": {"x": "x"},
+    }
+    classifier_doc["nodes"]["side2"] = {"type": "torch.nn.ReLU", "inputs": {"x": "side:out"}}
+    wanted = Graph.build(classifier_doc).wanted_outputs()
+    assert wanted["side"] == frozenset() and wanted["side2"] == frozenset()
+    assert wanted["proj"] == frozenset({"out"})
+    assert Graph.build(classifier_doc).wanted_outputs(["side2:out"])["side"] == {"out"}
