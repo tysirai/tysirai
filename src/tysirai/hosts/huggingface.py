@@ -41,10 +41,16 @@ from huggingface_hub.utils import (
 
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, VersionExistsError
 from tysirai.hosts.config import cache_dir
-from tysirai.hosts.integrity import IntegrityError, check_files, check_relative, manifest
+from tysirai.hosts.integrity import (
+    HOST_MANIFEST,
+    IntegrityError,
+    check_files,
+    check_relative,
+    manifest,
+)
 from tysirai.hosts.names import LATEST, check_version, version_number
 
-MANIFEST = "manifest.json"
+MANIFEST = HOST_MANIFEST
 KEEP = frozenset({".gitattributes", "README.md"})
 """Files of the repository head that publishing never removes (README.md is exported)."""
 _TAG = re.compile(r"v[1-9][0-9]*")

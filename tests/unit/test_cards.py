@@ -1,0 +1,261 @@
+"""Model cards: validation, generation from the graph, agreement with graph and files."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tysirai.core.model import GraphModel
+from tysirai.hosts.integrity import sha256_file
+from tysirai.models.cards import (
+    CARD_NAME,
+    CITATION_NEEDED,
+    CardError,
+    Interface,
+    ModelCard,
+    check_card,
+    make_card,
+)
+
+LICENSES = {"code": "Apache-2.0", "weights": "Apache-2.0", "training_data": "unknown"}
+
+
+@pytest.fixture
+def folder(tmp_path: Path, classifier_doc: dict) -> Path:
+    path = GraphModel(classifier_doc).save_pretrained(tmp_path / "toy")
+    (path / "fidelity").mkdir()
+    (path / "fidelity" / "inputs.safetensors").write_bytes(b"\x00")
+    return path
+
+
+def carded(folder: Path) -> ModelCard:
+    card = make_card(
+        folder,
+        name="tysirai/toy",
+        version="v1",
+        licenses=LICENSES,
+        fidelity={"set": "fidelity", "tolerances": {"cls:probs": {"atol": 1e-6}}},
+    )
+    card.save(folder)
+    return card
+
+
+def edit(folder: Path, change) -> None:
+    data = yaml.safe_load((folder / CARD_NAME).read_text(encoding="utf-8"))
+    change(data)
+    (folder / CARD_NAME).write_text(yaml.safe_dump(data), encoding="utf-8")
+
+
+def test_toy_card_validates(folder: Path) -> None:
+    card = carded(folder)
+    assert card.kind == "hosted" and card.task == "cls/toy"
+    assert card.interface.inputs == {"x": "features"}
+    assert card.interface.params == {"classes": "head.num_classes"}
+    assert card.lineage.paper == CITATION_NEEDED
+    assert set(card.files) == {
+        "config.json",
+        "model.safetensors",
+        "tysirai.json",
+        "fidelity/inputs.safetensors",
+    }
+    assert check_card(folder) == card
+    assert ModelCard.load(folder / CARD_NAME) == card  # YAML round trip
+
+
+def test_interface_must_match_the_graph(folder: Path) -> None:
+    carded(folder)
+    edit(folder, lambda d: d["interface"]["inputs"].update(x="image"))
+    with pytest.raises(CardError, match=r"interface\.inputs\.x: card says 'image'"):
+        check_card(folder)
+    carded(folder)
+    edit(folder, lambda d: d["interface"]["outputs"].pop("cls:logits"))
+    with pytest.raises(CardError, match=r"interface\.outputs\.cls:logits: missing"):
+        check_card(folder)
+
+
+def test_graph_change_is_detected(folder: Path) -> None:
+    carded(folder)
+    config = json.loads((folder / "config.json").read_text(encoding="utf-8"))
+    del config["outputs"]["cls:logits"]
+    (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
+    with pytest.raises(CardError) as info:
+        check_card(folder)
+    assert info.value.errors == ["files.config.json: does not match its SHA-256"]
+    edit(folder, lambda d: d["files"].update({"config.json": sha256_file(folder / "config.json")}))
+    with pytest.raises(CardError) as info:
+        check_card(folder)
+    assert info.value.errors == ["interface.outputs.cls:logits: not in the graph"]
+
+
+@pytest.mark.parametrize("field", ["code", "weights", "training_data"])
+def test_missing_license_fails(folder: Path, field: str) -> None:
+    carded(folder)
+    edit(folder, lambda d: d["licenses"].pop(field))
+    with pytest.raises(CardError, match=rf"licenses\.{field}: Field required"):
+        check_card(folder)
+
+
+def test_files_and_kind(folder: Path) -> None:
+    carded(folder)
+    (folder / "extra.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(CardError, match=r"files\.extra\.txt: present but not listed"):
+        check_card(folder)
+    (folder / "extra.txt").unlink()
+    edit(folder, lambda d: d.update(kind="rebuild"))
+    with pytest.raises(CardError, match="a rebuild model does not ship"):
+        check_card(folder)
+
+
+def test_fidelity_checks(folder: Path) -> None:
+    carded(folder)
+    edit(folder, lambda d: d["fidelity"]["tolerances"].update({"cls:none": {"atol": 0.1}}))
+    with pytest.raises(CardError, match=r"\['cls:none'\] are not outputs"):
+        check_card(folder)
+    carded(folder)
+    edit(folder, lambda d: d["fidelity"].update(set="../elsewhere"))
+    with pytest.raises(CardError, match=r"fidelity\.set"):
+        check_card(folder)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: d.update(name="toy"), "name"),
+        (lambda d: d.update(name="tysirai/toy@v1"), "without a version"),
+        (lambda d: d.update(version="1"), "version"),
+        (lambda d: d["files"].update({"config.json": "abc"}), "not a SHA-256"),
+        (lambda d: d.update(colour="red"), "colour: Extra inputs"),
+        (lambda d: d["lineage"].update(training_data="secret"), "lineage.training_data"),
+    ],
+)
+def test_invalid_cards(folder: Path, change, message: str) -> None:
+    carded(folder)
+    edit(folder, change)
+    with pytest.raises(CardError, match=message):
+        ModelCard.load(folder)
+
+
+def test_interface_from_graph(classifier_doc: dict) -> None:
+    from tysirai.core.graph import Graph
+
+    interface = Interface.from_graph(Graph.build(classifier_doc))
+    assert set(interface.outputs) == {"cls:logits", "cls:probs"}
+
+
+def test_fidelity_set_dot_and_links(folder: Path, tmp_path: Path) -> None:
+    carded(folder)
+    edit(folder, lambda d: d["fidelity"].update(set="fide\0lity"))
+    with pytest.raises(CardError, match=r"fidelity\.set"):
+        check_card(folder)
+    carded(folder)
+    edit(folder, lambda d: d["fidelity"].update(set="."))
+    with pytest.raises(CardError, match=r"fidelity\.set: '\.'"):
+        check_card(folder)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (folder / "linked").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links are not available")
+    carded(folder)
+    edit(folder, lambda d: d["fidelity"].update(set="linked"))
+    with pytest.raises(CardError, match=r"fidelity\.set: 'linked'"):
+        check_card(folder)
+
+
+def test_file_link_outside_is_a_card_error(folder: Path, tmp_path: Path) -> None:
+    carded(folder)
+    (tmp_path / "secret.txt").write_text("x", encoding="utf-8")
+    try:
+        (folder / "leak.txt").symlink_to(tmp_path / "secret.txt")
+    except OSError:
+        pytest.skip("symbolic links are not available")
+    with pytest.raises(CardError, match="points outside the folder"):
+        check_card(folder)
+
+
+def test_untrusted_code_is_not_built(
+    tmp_path: Path, classifier_doc: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    classifier_doc["nodes"]["act"]["type"] = "torch.nn.modules.activation.ReLU"
+    folder = GraphModel(classifier_doc).save_pretrained(tmp_path / "m")
+    carded_plain = make_card(folder, name="tysirai/m", version="v1", licenses=LICENSES)
+    carded_plain.save(folder)
+    import tysirai.core.registry as registry
+
+    imported: list[str] = []
+    real = registry.import_string
+    monkeypatch.setattr(registry, "import_string", lambda p: imported.append(p) or real(p))
+    with pytest.raises(CardError, match="names code that building the graph would run"):
+        check_card(folder)
+    assert imported == []
+    assert check_card(folder, trust_code=True) == carded_plain
+
+
+def test_checksums_are_checked_before_the_graph(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    carded(folder)
+    (folder / "model.safetensors").write_bytes(b"changed")
+    import tysirai.models.cards as cards
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the graph was read")
+
+    monkeypatch.setattr(cards, "load_document", fail)
+    with pytest.raises(CardError, match=r"model\.safetensors: does not match"):
+        check_card(folder)
+
+
+def test_save_replaces_a_link(folder: Path, tmp_path: Path) -> None:
+    target = tmp_path / "target.txt"
+    target.write_text("keep", encoding="utf-8")
+    card = make_card(folder, name="tysirai/toy", version="v1", licenses=LICENSES)
+    try:
+        (folder / CARD_NAME).symlink_to(target)
+    except OSError:
+        pytest.skip("symbolic links are not available")
+    card.save(folder)
+    assert target.read_text(encoding="utf-8") == "keep"
+    assert not (folder / CARD_NAME).is_symlink()
+    assert not list(folder.glob(".*.tmp"))
+
+
+def test_invalid_card_fails_before_hashing(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    carded(folder)
+    edit(folder, lambda d: d.pop("licenses"))
+    import tysirai.models.cards as cards
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the folder was hashed")
+
+    monkeypatch.setattr(cards, "manifest", fail)
+    with pytest.raises(CardError, match="licenses"):
+        check_card(folder)
+    (folder / CARD_NAME).unlink()
+    with pytest.raises(CardError, match="is missing"):
+        check_card(folder)
+
+
+def test_card_link_loop_is_a_card_error(folder: Path) -> None:
+    try:
+        (folder / CARD_NAME).symlink_to(folder / CARD_NAME)
+    except OSError:
+        pytest.skip("symbolic links are not available")
+    with pytest.raises(CardError):
+        check_card(folder)
+
+
+def test_fetched_folder_checks(folder: Path, tmp_path: Path) -> None:
+    from tysirai.hosts.filesystem import FilesystemHost
+
+    carded(folder)
+    (folder / "manifest.json").write_text("{}", encoding="utf-8")  # as a host writes it
+    assert check_card(folder).name == "tysirai/toy"
+    (folder / "manifest.json").unlink()
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "cache")
+    host.publish(folder, "tysirai/toy", "v1")
+    assert check_card(host.fetch(host.resolve("tysirai/toy", "v1"))).version == "v1"
