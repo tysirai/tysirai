@@ -1,11 +1,21 @@
 """Root command of the `tysirai` command line interface.
 
-Built on: typer.
+Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
+
+Built on: typer, rich.
 """
 
-from typing import Annotated
+from __future__ import annotations
+
+import json
+from dataclasses import asdict
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated, Any
 
 import typer
+from rich.console import Console
+from rich.table import Table
 
 from tysirai import __version__
 
@@ -15,6 +25,8 @@ app = typer.Typer(
     no_args_is_help=True,
     add_completion=False,
 )
+console = Console()
+errors = Console(stderr=True)
 
 
 def _version_callback(value: bool) -> None:
@@ -36,3 +48,125 @@ def main(
     ] = False,
 ) -> None:
     """TysirAI command line interface."""
+
+
+def _problems(file: Path) -> tuple[list[str], dict[str, Any] | None]:
+    """Validation problems of a graph file, and the migrated document when it is valid."""
+    from tysirai.core.graph import Graph, GraphError
+    from tysirai.core.schema import SchemaError, parse_document, read_raw
+    from tysirai.core.schema.migrate import migrate
+
+    try:
+        migrated, _ = migrate(read_raw(file), source=str(file))
+        doc = parse_document(migrated, source=str(file))
+        Graph.build(doc)
+    except (SchemaError, GraphError) as exc:
+        return list(exc.errors), None
+    return [], doc.to_dict()
+
+
+@app.command()
+def validate(
+    file: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="Graph file (JSON or YAML).")
+    ],
+    migrate: Annotated[
+        bool, typer.Option("--migrate", help="Print the document migrated to the current schema.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Validate a graph file without loading any weights."""
+    problems, doc = _problems(file)
+    if as_json:
+        typer.echo(json.dumps({"file": str(file), "valid": not problems, "errors": problems}))
+    elif problems:
+        errors.print(f"[bold red]invalid[/]: {file}")
+        for p in problems:
+            errors.print(f"  - {p}")
+    elif migrate and doc is not None:
+        typer.echo(json.dumps(doc, indent=2))
+    else:
+        console.print(f"[bold green]valid[/]: {file}")
+    raise typer.Exit(1 if problems else 0)
+
+
+@app.command()
+def describe(
+    path: Annotated[Path, typer.Argument(exists=True, help="Saved model folder or graph file.")],
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """List the public inputs, outputs and parameters of a model or graph."""
+    from tysirai.core.graph import Graph, GraphError
+    from tysirai.core.model import CONFIG_NAME, IntegrityError, graph_slots, verify_folder
+    from tysirai.core.schema import SchemaError
+
+    try:
+        if path.is_dir():
+            verify_folder(path)  # checksums only; no node is built and no weight is read
+            graph = Graph.build(path / CONFIG_NAME)
+        else:
+            graph = Graph.build(path)
+    except (SchemaError, GraphError, IntegrityError, OSError) as exc:
+        errors.print(f"[bold red]error[/]: {exc}")
+        raise typer.Exit(1) from None
+    slots = graph_slots(graph)
+    if as_json:
+        typer.echo(json.dumps([asdict(s) for s in slots], indent=2))
+        return
+    table = Table(title=str(path if not path.is_dir() else path / CONFIG_NAME))
+    for col in ("Slot", "Name", "Type", "Tag"):
+        table.add_column(col)
+    for s in slots:
+        table.add_row(s.kind, s.name, s.type, s.semantic or "")
+    console.print(table)
+
+
+class RenderFormat(StrEnum):
+    dot = "dot"
+    mermaid = "mermaid"
+    png = "png"
+    svg = "svg"
+
+
+@app.command()
+def render(
+    file: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="Graph file (JSON or YAML).")
+    ],
+    fmt: Annotated[
+        RenderFormat, typer.Option("--format", "-f", help="Output format.")
+    ] = RenderFormat.dot,
+    output: Annotated[
+        Path | None,
+        typer.Option(
+            "--output", "-o", help="Output file; text formats print to stdout if omitted."
+        ),
+    ] = None,
+) -> None:
+    """Render a graph as Graphviz DOT, Mermaid, or an image (needs graphviz)."""
+    from tysirai.core.graph import Graph, GraphError
+    from tysirai.core.schema import SchemaError
+
+    try:
+        graph = Graph.build(file)
+    except (SchemaError, GraphError) as exc:
+        errors.print(f"[bold red]invalid[/]: {exc}")
+        raise typer.Exit(1) from None
+    if fmt in (RenderFormat.dot, RenderFormat.mermaid):
+        text = graph.to_dot() if fmt is RenderFormat.dot else graph.to_mermaid()
+        if output is None:
+            typer.echo(text, nl=False)
+            return
+        try:
+            output.write_text(text, encoding="utf-8")
+        except OSError as exc:
+            errors.print(f"[bold red]error[/]: cannot write {output}: {exc}")
+            raise typer.Exit(1) from None
+        return
+    target = output or file.with_suffix(f".{fmt.value}")
+    try:
+        written = graph.render(target, fmt=fmt.value)
+    except (RuntimeError, OSError) as exc:
+        errors.print(f"[bold red]error[/]: {exc}")
+        raise typer.Exit(1) from None
+    console.print(f"written: {written}")

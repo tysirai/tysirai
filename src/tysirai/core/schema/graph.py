@@ -82,7 +82,10 @@ def json_schema() -> dict[str, Any]:
 def read_raw(path: str | Path) -> dict[str, Any]:
     """Read a JSON or YAML file into a dict, without validation."""
     p = Path(path)
-    text = p.read_text(encoding="utf-8")
+    try:
+        text = p.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SchemaError([f"cannot read file: {exc}"], source=str(p)) from exc
     try:
         data = yaml.safe_load(text) if p.suffix.lower() in {".yaml", ".yml"} else json.loads(text)
     except (json.JSONDecodeError, yaml.YAMLError) as exc:
