@@ -146,7 +146,7 @@ def cmd_configs(options: argparse.Namespace) -> None:
             )
         folder = CONFIGS / name
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / "config.json").write_text(conversion.document.to_json(), encoding="utf-8")
+        (folder / "config.json").write_bytes(conversion.document.to_json().encode("utf-8"))
         print(f"{name}: config.json from {spec['hub']}@{revision[:12]}")
 
 
