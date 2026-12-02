@@ -39,6 +39,8 @@ PREFIX = "DeepTextRecognition"
 TASK = "str/recognition"
 INPUT_TYPE = "image"
 TEXT_NODE = "tokenizer"
+TORCH_NN = re.compile(r"torch\.nn\.[A-Z][A-Za-z0-9]*")
+CLASS = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 DTR_KEYS = frozenset({"inputs", "modules", "order", "outputs", "routing"})
 IGNORED_BY_DTR = {"ImageProcessor": {"padding": "none"}}
 """Arguments that DTR accepted but did not apply, with the value that matches what it computed."""
@@ -66,12 +68,18 @@ def is_dtr_config(data: Any) -> bool:
 
 
 def node_type(dtr: str) -> str:
-    """Our type name for a DTR module type."""
-    if dtr.startswith("torch.nn."):
+    """Our type name for a DTR module type.
+
+    Only two forms are accepted, so that a configuration cannot name other code: a class of
+    `torch.nn` (`torch.nn.Linear`, as the trust gate of `GraphModel` allows), and a DTR class,
+    which becomes a registered type `str.<Class>@1`.
+    """
+    if TORCH_NN.fullmatch(dtr):
         return dtr
-    if dtr == PREFIX or not dtr.startswith(PREFIX + "."):
-        raise DTRError([f"{dtr!r} is not a DTR or torch.nn type"])
-    return f"str.{dtr.rsplit('.', 1)[1]}@1"
+    head, _, cls = dtr.rpartition(".")
+    if not (head == PREFIX or head.startswith(PREFIX + ".")) or not CLASS.fullmatch(cls):
+        raise DTRError([f"{dtr!r} is not a DTR class or a torch.nn class"])
+    return f"str.{cls}@1"
 
 
 def from_dtr(config: Mapping[str, Any], *, registry: Registry | None = None) -> Conversion:
@@ -187,15 +195,23 @@ def _check_order(
     return problems
 
 
-def weight_map(document: GraphDocument, registry: Registry | None = None) -> dict[str, Any]:
+def weight_map(document: GraphDocument) -> dict[str, Any]:
     """The weight map (`weight-map/1` data, see `models.remap`) that renames DTR weights
-    (`pipeline_modules.<name>.*`) to ours (`nodes.<name>.*`, `nodes.<name>.module.*` for a
-    wrapped `torch.nn` module)."""
-    registry = registry or REGISTRY
-    rules: list[dict[str, Any]] = []
-    for name, spec in document.nodes.items():
-        if not registry.resolve(spec.type).registered:  # a plain module, wrapped in ModuleNode
-            pattern = rf"pipeline_modules\.({re.escape(name)})\.(.*)"
-            rules.append({"rename": {"match": pattern, "to": r"nodes.\1.module.\2"}})
-    rules.append({"rename": {"match": r"pipeline_modules\.(.*)", "to": r"nodes.\1"}})
+    (`pipeline_modules.<name>.*`) to ours (`nodes.<name>.*`, and `nodes.<name>.module.*` for a
+    wrapped `torch.nn` module). It reads the type names only: no code is resolved."""
+    rules: list[dict[str, Any]] = [
+        {"rename": {"match": r"pipeline_modules\.(.*)", "to": r"nodes.\1"}}
+    ]
+    wrapped = [name for name, spec in document.nodes.items() if TORCH_NN.fullmatch(spec.type)]
+    if wrapped:
+        names = "|".join(re.escape(name) for name in sorted(wrapped))
+        rules.append(
+            {
+                "rename": {
+                    "match": rf"nodes\.({names})\.(.*)",
+                    "to": r"nodes.\1.module.\2",
+                    "optional": True,  # a wrapped module may have no weights (ReLU)
+                }
+            }
+        )
     return {"schema": "weight-map/1", "rules": rules}

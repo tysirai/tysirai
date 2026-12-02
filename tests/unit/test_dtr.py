@@ -133,7 +133,7 @@ def test_weight_map_renames_dtr_keys() -> None:
         "pipeline_modules.feature_extraction.conv.weight": torch.zeros(1),
         f"pipeline_modules.{linear}.weight": torch.zeros(1),
     }
-    out = apply_map(state, WeightMap.parse(weight_map(doc, registry=registry)))
+    out = apply_map(state, WeightMap.parse(weight_map(doc)))
     assert set(out) == {"nodes.feature_extraction.conv.weight", f"nodes.{linear}.module.weight"}
 
 
@@ -185,7 +185,7 @@ def test_tiny_config(registry: Registry) -> None:
         ({"outputs": ["tokenizer:nothing"]}, "is not produced by any module"),
         (
             {"modules": {**tiny()["modules"], "a": {"type": "Other.Strict"}}},
-            "is not a DTR or torch.nn type",
+            "is not a DTR class or a torch.nn class",
         ),
         (
             {
@@ -221,3 +221,31 @@ def test_not_a_dtr_config() -> None:
     assert not is_dtr_config({"schema": "graph/1", **tiny()})
     with pytest.raises(DTRError, match="not a DTR configuration"):
         from_dtr({"nodes": {}})
+
+
+def test_weight_map_with_only_wrapped_modules() -> None:
+    from tysirai.core.schema import parse_document
+
+    doc = parse_document(
+        {
+            "schema": "graph/1",
+            "inputs": {"x": "features"},
+            "nodes": {
+                "fc": {"type": "torch.nn.Linear", "args": {"in_features": 2, "out_features": 2}},
+                "act": {"type": "torch.nn.ReLU", "inputs": {"x": "fc:out"}},
+            },
+            "outputs": {"cls:logits": "act:out"},
+        }
+    )
+    state = {"pipeline_modules.fc.weight": torch.zeros(2, 2)}
+    out = apply_map(state, WeightMap.parse(weight_map(doc)))
+    assert set(out) == {"nodes.fc.module.weight"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["torch.nn.functional.relu", "torch.nn.modules.os", "os.system", "DeepTextRecognition.a-b"],
+)
+def test_only_dtr_and_torch_nn_classes(name: str) -> None:
+    with pytest.raises(DTRError, match=r"is not a DTR class or a torch.nn class"):
+        node_type(name)
