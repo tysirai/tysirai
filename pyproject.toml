@@ -26,6 +26,7 @@ dependencies = [
     "torch>=2.4",
     "safetensors>=0.4",
     "fsspec>=2024.2",
+    "huggingface_hub>=0.24",
     "pydantic>=2.7",
     "numpy>=1.26",
     "pyyaml>=6.0",
@@ -104,3 +105,4 @@ warn_unused_ignores = true
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra"
+markers = ["network: needs the network and a Hugging Face token (TYSIRAI_HF_TEST=1)"]
