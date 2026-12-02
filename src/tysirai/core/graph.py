@@ -50,6 +50,17 @@ def input_types() -> dict[str, tuple[Port, str | None]]:
     return dict(_INPUT_TYPES)
 
 
+def _dot_quote(text: str) -> str:
+    """A DOT quoted string: backslashes and double quotes escaped, newlines as `\\n`."""
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return f'"{escaped}"'
+
+
+def _mermaid_quote(text: str) -> str:
+    """A Mermaid quoted label: double quotes written as the `#quot;` entity."""
+    return '"' + text.replace('"', "#quot;") + '"'
+
+
 class GraphError(ValueError):
     """A graph is invalid. `errors` lists one message per problem, each naming the node."""
 
@@ -129,49 +140,60 @@ class Graph:
         return {n: frozenset(p) for n, p in wanted.items()}
 
     def to_dot(self) -> str:
-        """Graphviz DOT text of the graph."""
+        """Graphviz DOT text of the graph. Every identifier and label is quoted and escaped."""
+        q = _dot_quote
         lines = ["digraph tysirai {", "  rankdir=LR;", "  node [shape=box, fontname=Helvetica];"]
-        for name in self.document.inputs:
-            lines.append(
-                f'  "{name}" [shape=ellipse, label="{name}\\n{self.document.inputs[name]}"];'
-            )
-        for name in self.order:
-            node = self.nodes[name]
-            lines.append(f'  "{name}" [label="{name}\\n{node.node_type.name}"];')
-        for name in self.order:
-            for port, ref in self.nodes[name].inputs.items():
-                src = ref.split(":", 1)[0]
-                label = ref.split(":", 1)[1] + " -> " + port if ":" in ref else port
-                lines.append(f'  "{src}" -> "{name}" [label="{label}"];')
-        for public, ref in self.document.outputs.items():
-            out = f"out:{public}"
-            lines.append(f'  "{out}" [shape=ellipse, label="{public}"];')
-            lines.append(f'  "{ref.split(":", 1)[0]}" -> "{out}" [label="{ref.split(":", 1)[1]}"];')
-        lines.append("}")
-        return "\n".join(lines) + "\n"
-
-    def to_mermaid(self) -> str:
-        """Mermaid flowchart text of the graph."""
-
-        def nid(text: str) -> str:
-            return "n_" + "".join(c if c.isalnum() else "_" for c in text)
-
-        lines = ["flowchart LR"]
         for name, kind in self.document.inputs.items():
-            lines.append(f'  {nid("in:" + name)}(["{name}: {kind}"])')
+            lines.append(f"  {q('in:' + name)} [shape=ellipse, label={q(name + chr(10) + kind)}];")
         for name in self.order:
-            lines.append(f'  {nid(name)}["{name}<br/>{self.nodes[name].node_type.name}"]')
+            label = name + "\n" + self.nodes[name].node_type.name
+            lines.append(f"  {q(name)} [label={q(label)}];")
         for name in self.order:
             for port, ref in self.nodes[name].inputs.items():
                 if ":" in ref:
                     src, sport = ref.split(":", 1)
-                    lines.append(f"  {nid(src)} -- {sport} -> {port} --> {nid(name)}")
+                    lines.append(f"  {q(src)} -> {q(name)} [label={q(sport + ' -> ' + port)}];")
                 else:
-                    lines.append(f"  {nid('in:' + ref)} -- {port} --> {nid(name)}")
+                    lines.append(f"  {q('in:' + ref)} -> {q(name)} [label={q(port)}];")
         for public, ref in self.document.outputs.items():
             src, sport = ref.split(":", 1)
-            lines.append(f'  {nid("out:" + public)}(["{public}"])')
-            lines.append(f"  {nid(src)} -- {sport} --> {nid('out:' + public)}")
+            lines.append(f"  {q('out:' + public)} [shape=ellipse, label={q(public)}];")
+            lines.append(f"  {q(src)} -> {q('out:' + public)} [label={q(sport)}];")
+        lines.append("}")
+        return "\n".join(lines) + "\n"
+
+    def to_mermaid(self) -> str:
+        """Mermaid flowchart text of the graph.
+
+        Identifiers are generated (`i0`, `n0`, `o0`), so distinct inputs, nodes and outputs
+        never collide; names appear only in escaped labels.
+        """
+        q = _mermaid_quote
+        ids: dict[tuple[str, str], str] = {}
+        for i, name in enumerate(self.document.inputs):
+            ids["in", name] = f"i{i}"
+        for i, name in enumerate(self.order):
+            ids["node", name] = f"n{i}"
+        for i, public in enumerate(self.document.outputs):
+            ids["out", public] = f"o{i}"
+        lines = ["flowchart LR"]
+        for name, kind in self.document.inputs.items():
+            lines.append(f"  {ids['in', name]}([{q(name + ': ' + kind)}])")
+        for name in self.order:
+            label = f"{name}<br/>{self.nodes[name].node_type.name}"
+            lines.append(f"  {ids['node', name]}[{q(label)}]")
+        for name in self.order:
+            for port, ref in self.nodes[name].inputs.items():
+                if ":" in ref:
+                    src, sport = ref.split(":", 1)
+                    edge = q(f"{sport} -> {port}")
+                    lines.append(f"  {ids['node', src]} -- {edge} --> {ids['node', name]}")
+                else:
+                    lines.append(f"  {ids['in', ref]} -- {q(port)} --> {ids['node', name]}")
+        for public, ref in self.document.outputs.items():
+            src, sport = ref.split(":", 1)
+            lines.append(f"  {ids['out', public]}([{q(public)}])")
+            lines.append(f"  {ids['node', src]} -- {q(sport)} --> {ids['out', public]}")
         return "\n".join(lines) + "\n"
 
     def render(self, path: str | Path, fmt: str = "png") -> Path:
@@ -195,6 +217,8 @@ class _Builder:
         self.registry = registry
         self.errors: list[str] = []
         self.nodes: dict[str, BoundNode] = {}
+        self.units: dict[str, str | None] = {}
+        """Effective unit of each bound node: declared, or inherited from its inputs."""
 
     def err(self, msg: str) -> None:
         self.errors.append(msg)
@@ -206,8 +230,8 @@ class _Builder:
                     f"inputs.{name}: unknown input type {kind!r}; known: {sorted(_INPUT_TYPES)}"
                 )
         self._resolve_nodes()
-        consumers = self._bind()
         order = self._order()
+        consumers = self._bind(order)
         self._check_outputs()
         self._check_params()
         if self.errors:
@@ -251,12 +275,16 @@ class _Builder:
                 f"outputs: {sorted(producer.cls.outputs)}"
             )
             return None
-        return producer.cls.outputs[port_name], producer.cls.unit, producer.sizes
+        return producer.cls.outputs[port_name], self.units.get(node), producer.sizes
 
-    def _bind(self) -> dict[str, set[str]]:
+    def _bind(self, order: list[str]) -> dict[str, set[str]]:
         consumers: dict[str, set[str]] = {}
-        for name, node in self.nodes.items():
+        # Topological order first, so inherited units are known before consumers are bound.
+        names = order + [n for n in self.nodes if n not in order]
+        for name in names:
+            node = self.nodes[name]
             declared = node.cls.inputs
+            input_units: dict[str, str] = {}
             for port in node.inputs:
                 if port not in declared:
                     self.err(
@@ -275,6 +303,8 @@ class _Builder:
                     continue
                 sport, sunit, ssizes = src
                 consumers.setdefault(ref, set()).add(f"{name}.{port}")
+                if sunit is not None:
+                    input_units[port] = sunit
                 try:
                     check_compatible(
                         sport,
@@ -288,7 +318,20 @@ class _Builder:
                     )
                 except PortTypeError as exc:
                     self.err(f"{where}: {exc}")
+            self.units[name] = node.cls.unit or self._inherited_unit(name, input_units)
         return consumers
+
+    def _inherited_unit(self, name: str, input_units: dict[str, str]) -> str | None:
+        """Unit of a node that declares none: the common unit of its inputs."""
+        distinct = sorted(set(input_units.values()))
+        if len(distinct) > 1:
+            detail = ", ".join(f"{p}={u}" for p, u in sorted(input_units.items()))
+            self.err(
+                f"nodes.{name}: inputs have different units ({detail}); "
+                "use a split or merge node to change the unit of work"
+            )
+            return None
+        return distinct[0] if distinct else None
 
     def _order(self) -> list[str]:
         sorter: graphlib.TopologicalSorter[str] = graphlib.TopologicalSorter()
