@@ -17,7 +17,7 @@ generated from it.
 | `licenses` | `code`, `weights` and `training_data`, all required (`unknown` is allowed). |
 | `files` | SHA-256 of every file of the model folder, except the card and the files of the hosts: `manifest.json` and `README.md` (generated from the card). |
 | `fidelity` | Folder of the fidelity set and the tolerance of each output (optional). |
-| `rebuild` | How a `rebuild` model produces its weights: `remap` with the original checkpoint (`source.url`, `source.sha256`) and a weight map (`map`), or `remake` with a training recipe (`recipe`). Required for `rebuild`, absent for `hosted`. See [Rebuild repositories](rebuild.md). |
+| `rebuild` | How a `rebuild` model produces its weights: `remap` with the original checkpoint files (`sources`, one or more, each with `url`, `sha256` and an optional name `prefix`) and a weight map (`map`), or `remake` with a training recipe (`recipe`). Required for `rebuild`, absent for `hosted`. See [Rebuild repositories](rebuild.md). |
 
 A reference that has not been checked is written `[CITATION NEEDED]`; it is the default of
 `lineage.paper`.
@@ -86,7 +86,22 @@ instead. The README metadata carries:
 3. `datasets`: the training datasets, when the lineage discloses them;
 4. `library_name: tysirai`, and a `tysirai` block with name, version, kind, task and licenses.
 
-The body lists the interface, the lineage, the licenses and the fidelity tolerances.
+The body starts with how to load and run the model, built from the interface of the card: the
+call with every input, each output read by name, and one line giving the type of each input.
+For an STR model:
+
+```python
+import tysirai
+
+model = tysirai.load("hf://tysirai/CRNN-STR@v1")
+outputs = model(images=images)
+outputs["text:labels"]
+```
+
+`images` is an input of type `image`.
+
+An input whose name is not a Python identifier is passed as `**{"name": x0}`. Then the body
+lists the interface, the lineage, the licenses and the fidelity tolerances.
 `check_readme(text, card)` in `tysirai.hosts.exporters.huggingface` lists every disagreement
 between a README and its card. The README is host metadata, not a file of the version: it is not
 in the host manifest, and cards never list it.

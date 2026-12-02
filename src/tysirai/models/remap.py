@@ -1,9 +1,10 @@
 """Declarative weight maps of `rebuild` repositories (remap).
 
-A `rebuild` repository publishes no weights. Its card names the original checkpoint (official
-source and SHA-256) and a weight map, `weight_map.yaml`, that turns the tensors of the original
-checkpoint into the state dict of our graph. The rules run in order; each one matches tensor
-names with a regular expression (`re.fullmatch`) and must match at least one name:
+A `rebuild` repository publishes no weights. Its card names the original checkpoint files
+(official source, SHA-256 and an optional name prefix of each) and a weight map,
+`weight_map.yaml`, that turns their tensors into the state dict of our graph. The rules run in
+order; each one matches tensor names with a regular expression (`re.fullmatch`) and must match
+at least one name:
 
 ```yaml
 schema: weight-map/1
@@ -17,10 +18,10 @@ rules:
   - cast: {match: '.*', dtype: float32}
 ```
 
-`rebuild` checks the original checkpoint against its SHA-256, reads it safely
-(`models.safety`), applies the map, checks the result against the names, shapes and dtypes of
-the graph, and writes `model.safetensors`. The file must match the SHA-256 recorded in
-`tysirai.json` at publication, so a rebuilt model loads like a hosted one.
+`rebuild` checks each original file against its SHA-256, reads it safely (`models.safety`),
+prefixes its tensor names, merges the files, applies the map, checks the result against the
+names, shapes and dtypes of the graph, and writes `model.safetensors`. The file must match the
+SHA-256 recorded in `tysirai.json` at publication, so a rebuilt model loads like a hosted one.
 
 Built on: safetensors, torch, pydantic, pyyaml.
 """
@@ -33,6 +34,7 @@ import os
 import re
 import tempfile
 from collections import Counter
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -314,17 +316,20 @@ def check_state(state: dict[str, torch.Tensor], expected: dict[str, torch.Tensor
 
 def rebuild(
     folder: str | Path,
-    checkpoint: str | Path,
+    checkpoints: Sequence[str | Path],
     *,
     out: str | Path,
     trust_code: bool = False,
     max_bytes: int = MAX_PICKLE_BYTES,
 ) -> Path:
-    """Produce `model.safetensors` of a `rebuild` model folder from its original checkpoint.
+    """Produce `model.safetensors` of a `rebuild` model folder from its original checkpoints.
 
-    The card is checked first (`check_card`). Then `config.json`, `tysirai.json`, the weight map
-    and the checkpoint are each read once, checked against the SHA-256 of the card, and used
-    from those bytes, so a file changed during the call is never used. With
+    `checkpoints` lists the original files in the order of `rebuild.sources` in the card, one
+    per source. The card is checked first (`check_card`). Then `config.json`, `tysirai.json`,
+    the weight map and every checkpoint are each read once, checked against their SHA-256 (in
+    the card), and used from those bytes, so a file changed during the call is never used.
+    Each checkpoint is read safely, its tensor names get the `prefix` of its source, and the
+    files are merged (a name given by two files is an error) before the weight map runs. With
     `trust_code=False`, the graph read is checked again for code it would run.
 
     The weights must match the SHA-256 recorded in `tysirai.json`; otherwise nothing is
@@ -336,6 +341,8 @@ def rebuild(
     """
     from tysirai.models.cards import CardError, check_card  # cards imports this module
 
+    if isinstance(checkpoints, str | Path):
+        raise TypeError("checkpoints is a list of paths, one per source of the card")
     folder, out = Path(folder), Path(out)
     if out.resolve() == folder.resolve() or folder.resolve() in out.resolve().parents:
         raise ValueError(f"{out}: write the weights outside the model folder")
@@ -343,17 +350,39 @@ def rebuild(
     spec = card.rebuild
     if card.kind != "rebuild" or spec is None:
         raise CardError([f"kind: {card.name}@{card.version} is not a rebuild model"])
-    if spec.method != "remap" or spec.source is None or spec.map is None:
+    if spec.method != "remap" or spec.sources is None or spec.map is None:
         raise NotImplementedError(
             f"{card.name}@{card.version}: rebuild by {spec.method} comes with the trainer"
         )
+    paths = [Path(p) for p in checkpoints]
+    if len(paths) != len(spec.sources):
+        raise RemapError(
+            [f"{len(paths)} checkpoints given, the card lists {len(spec.sources)} sources"]
+        )
     raw = {name: _read_checked(folder, name, card.files) for name in (CONFIG_NAME, META_NAME)}
     wmap = WeightMap.parse(yaml.safe_load(_read_checked(folder, spec.map, card.files)), spec.map)
-    original = read_limited(checkpoint, max_bytes)
-    name = Path(checkpoint).name
-    if hashlib.sha256(original).hexdigest() != spec.source.sha256:
-        raise RemapError([f"{name}: does not match the SHA-256 of {spec.source.url}"])
-    state = apply_map(load_checkpoint_bytes(original, name, key=wmap.key), wmap)
+    originals = [read_limited(path, max_bytes) for path in paths]
+    wrong = [
+        f"{path.name}: does not match the SHA-256 of {source.url}"
+        for path, data, source in zip(paths, originals, spec.sources, strict=True)
+        if hashlib.sha256(data).hexdigest() != source.sha256
+    ]
+    if wrong:
+        raise RemapError(wrong)
+    merged: dict[str, torch.Tensor] = {}
+    given_by: dict[str, str] = {}
+    twice: list[str] = []
+    for path, data, source in zip(paths, originals, spec.sources, strict=True):
+        tensors = load_checkpoint_bytes(data, path.name, key=wmap.key)
+        for key, tensor in sorted(tensors.items()):
+            name = (source.prefix or "") + key
+            if name in merged:
+                twice.append(f"{name!r} is given by {given_by[name]} and {path.name}")
+                continue
+            merged[name], given_by[name] = tensor, path.name
+    if twice:
+        raise RemapError(twice)
+    state = apply_map(merged, wmap)
     doc = load_document(json.loads(raw[CONFIG_NAME]))
     risky = [] if trust_code else untrusted_types(doc)
     if risky:

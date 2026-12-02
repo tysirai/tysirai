@@ -122,29 +122,32 @@ class Fidelity(_Strict):
 
 
 class Source(_Strict):
-    """The original checkpoint: its official source and its SHA-256."""
+    """One original checkpoint file: its official source, its SHA-256 and a name prefix."""
 
     url: NonEmpty
     sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    prefix: NonEmpty | None = None
+    """Prepended to every tensor name of this file before the weight map runs (`M0.`), so
+    that files with the same tensor names do not collide."""
 
 
 class Rebuild(_Strict):
     """How a `rebuild` model produces its weights locally.
 
-    `remap`: convert the original checkpoint `source` with the weight map `map`, a file of the
-    model folder (`models.remap`). `remake`: train from the recipe `recipe`; declared here, run
-    by the trainer.
+    `remap`: convert the original checkpoint files `sources` (one or more, in this order) with
+    the weight map `map`, a file of the model folder (`models.remap`). `remake`: train from the
+    recipe `recipe`; declared here, run by the trainer.
     """
 
     method: Literal["remap", "remake"]
-    source: Source | None = None
+    sources: list[Source] | None = Field(default=None, min_length=1)
     map: NonEmpty | None = None
     recipe: NonEmpty | None = None
 
     @model_validator(mode="after")
     def _check(self) -> Rebuild:
-        if self.method == "remap" and (self.source is None or self.map is None):
-            raise ValueError("remap needs source and map")
+        if self.method == "remap" and (self.sources is None or self.map is None):
+            raise ValueError("remap needs sources and map")
         if self.method == "remake" and self.recipe is None:
             raise ValueError("remake needs recipe")
         return self

@@ -1,0 +1,577 @@
+"""Model folders, fidelity sets and card drafts of the STR models (issue 45).
+
+The models are listed in `configs/str/models.yaml`; each has a graph in
+`configs/str/<name>/config.json`. The stages run in this order:
+
+    python scripts/str_models.py configs                      # configs from the DTR configs
+    python scripts/str_models.py stage    --staging DIR       # model folders from the Hub weights
+    DTR_SRC=... python scripts/str_models.py dtr --staging DIR  # DTR's outputs (DTR environment)
+    python scripts/str_models.py fidelity --staging DIR       # fidelity sets and card drafts
+    python scripts/str_models.py card     --staging DIR       # cards of the hosted models
+
+1. `configs` converts the DTR configuration of `Bekhouche/<name>` with `from_dtr`, applies
+   `FIXES`, checks the conversion notes against `models.yaml`, and writes `config.json`.
+2. `stage` downloads the converted weights `model.safetensors` of `Bekhouche/<name>`, renames
+   them with `weight_map` (`core.compat.dtr`), loads them strictly into the graph, and writes
+   the model folder `DIR/<name>` with `save_pretrained`. A `hosted` model also gets `LICENSE`,
+   the license file of its original repository (from the GitHub API), with the copyright line
+   of `models.yaml` first when the file does not have it. It also renders the fidelity inputs:
+   8 words, black on white, with Pillow's default font, each cropped to the text with a small
+   margin and resized to 48 x 160, as a float32 batch `(8, 3, 48, 160)` with values in
+   [0, 255], which is what `str.ImageProcessor@1` takes (the raw image batch). Working files go
+   to `DIR/.work/<name>/`.
+3. `dtr` runs DTR's own pipeline (DeepTextRecognition, not distributed with TysirAI) with the
+   same Hub weights and configuration on the same inputs, one image at a time, and writes its
+   outputs to `DIR/.work/<name>/dtr.json`. Set `DTR_SRC` to the `DeepTextRecognition` package
+   folder and run it in an environment with DTR's dependencies (transformers, ...) and
+   TysirAI. DTR is run as it computes, except MORN, which runs MORAN's test mode with
+   `enhance=0` like `str.CustomMORNModel@1` (DTR ran the random training mode).
+4. `fidelity` writes `DIR/<name>/fidelity/` (`make_fidelity_set`), checks that the labels of
+   our model equal DTR's on every input (and the DAN confidences within `ATOL`), stores DTR's
+   outputs as the expected outputs, runs `check_fidelity`, and writes `DIR/<name>/card_draft.yaml`.
+5. `card`, for the `hosted` models: makes `tysirai_card.yaml` from the draft (which moves to
+   `DIR/.work/<name>/`), then checks the card and the fidelity set (`check_model`). The folder
+   is then ready to publish.
+
+A `rebuild` model (ResNet-TEncoder-SRN-STR) has a later stage, which needs the original
+checkpoints (not available yet):
+
+    python scripts/str_models.py keys     --originals ORIG --model NAME   # help write the map
+    python scripts/str_models.py finalize --staging DIR --originals ORIG
+
+`ORIG` is a folder with the original files under the names of `models.yaml` (`originals`). Its
+path is used for this run only and never written to any file. `keys` prints the tensor names of
+the original files next to those of the graph, to write `configs/str/<name>/weight_map.yaml`.
+`finalize` turns `DIR/<name>` into a `rebuild` repository: it hashes the original files, adds
+the weight map, moves `model.safetensors` out, makes the card with the `rebuild` sources, and
+checks that `rebuild` reproduces the weights and that the rebuilt model passes its fidelity set.
+
+Built on: huggingface_hub, safetensors, torch, Pillow, pyyaml.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import importlib
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+import torch
+import yaml
+from safetensors.torch import load_file, save_file
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIGS = ROOT / "configs" / "str"
+MODELS_FILE = CONFIGS / "models.yaml"
+ORG = "tysirai"
+VERSION = "v1"
+WORK = ".work"
+FIDELITY = "fidelity"
+DRAFT = "card_draft.yaml"
+MAP_NAME = "weight_map.yaml"
+ATOL = 1e-5
+"""Tolerance of the floating-point outputs (DAN confidences) against DTR's."""
+
+FIXES: dict[str, dict[tuple[str, str], Any]] = {
+    # DAN was trained on [0, 1] (ToTensor only); see the notes of DAN-STR in models.yaml.
+    "DAN-STR": {("processing", "normalize"): None},
+}
+"""Arguments of the DTR configuration changed before conversion: model, (module, arg), value."""
+
+WORDS = ["coffee", "street", "house", "2026", "market", "london", "open", "42"]
+WORDS_CASED = ["Coffee", "STREET", "house", "2026", "Market", "LONDON", "open", "42"]
+IMAGE_SIZE = (48, 160)  # height, width of the rendered words
+FONT_SIZE = 40
+MARGIN = 4  # pixels around the text before resizing
+
+
+def load_models() -> dict[str, dict[str, Any]]:
+    data = yaml.safe_load(MODELS_FILE.read_text(encoding="utf-8"))
+    models: dict[str, dict[str, Any]] = data["models"]
+    return models
+
+
+def select(models: dict[str, dict[str, Any]], names: list[str] | None) -> list[str]:
+    if not names:
+        return list(models)
+    unknown = sorted(set(names) - set(models))
+    if unknown:
+        sys.exit(f"unknown models {unknown}; models.yaml lists {list(models)}")
+    return names
+
+
+def hub_revision(repo: str) -> str:
+    from huggingface_hub import HfApi
+
+    sha = HfApi().model_info(repo).sha
+    if sha is None:
+        sys.exit(f"{repo}: no revision")
+    return sha
+
+
+def hub_file(repo: str, filename: str, revision: str) -> Path:
+    from huggingface_hub import hf_hub_download
+
+    return Path(hf_hub_download(repo, filename, revision=revision))
+
+
+def fixed_dtr_config(name: str, config: dict[str, Any]) -> dict[str, Any]:
+    """The DTR configuration with the arguments of `FIXES` applied."""
+    config = copy.deepcopy(config)
+    for (module, arg), value in FIXES.get(name, {}).items():
+        config["modules"][module]["config"]["args"][arg] = value
+    return config
+
+
+# Stage 1: configs ------------------------------------------------------------------------
+
+
+def cmd_configs(options: argparse.Namespace) -> None:
+    from tysirai.core.compat.dtr import from_dtr
+
+    models = load_models()
+    for name in select(models, options.model):
+        spec = models[name]
+        revision = hub_revision(spec["hub"])
+        dtr = json.loads(hub_file(spec["hub"], "config.json", revision).read_text("utf-8"))
+        conversion = from_dtr(fixed_dtr_config(name, dtr))
+        if conversion.notes != spec["dtr_notes"]:
+            sys.exit(
+                f"{name}: conversion notes {conversion.notes}, models.yaml has {spec['dtr_notes']}"
+            )
+        folder = CONFIGS / name
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "config.json").write_text(conversion.document.to_json(), encoding="utf-8")
+        print(f"{name}: config.json from {spec['hub']}@{revision[:12]}")
+
+
+# Stage 2: stage --------------------------------------------------------------------------
+
+
+def render_words(words: list[str]) -> torch.Tensor:
+    """The words as a float32 batch `(B, 3, H, W)` in [0, 255]: black text, white ground."""
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFont
+
+    font = ImageFont.load_default(size=FONT_SIZE)
+    height, width = IMAGE_SIZE
+    images = []
+    for word in words:
+        left, top, right, bottom = font.getbbox(word)
+        size = (right - left + 2 * MARGIN, bottom - top + 2 * MARGIN)
+        image = Image.new("RGB", size, "white")
+        ImageDraw.Draw(image).text((MARGIN - left, MARGIN - top), word, fill="black", font=font)
+        image = image.resize((width, height), Image.Resampling.BILINEAR)
+        images.append(torch.from_numpy(np.array(image)).permute(2, 0, 1))
+    return torch.stack(images).float()
+
+
+def converted_model(name: str, weights: Path) -> Any:
+    """The graph of `configs/str/<name>` with the Hub weights, renamed and loaded strictly."""
+    from tysirai.core.compat.dtr import weight_map
+    from tysirai.core.model import GraphModel
+    from tysirai.models.remap import RemapError, WeightMap, apply_map, check_state
+
+    model = GraphModel(CONFIGS / name / "config.json")
+    state = apply_map(load_file(weights), WeightMap.parse(weight_map(model.document)))
+    problems = check_state(state, model.executor.state_dict())
+    if problems:
+        raise RemapError(problems)
+    model.executor.load_state_dict(state, strict=True)
+    return model.eval()
+
+
+def license_text(spec: dict[str, Any]) -> tuple[str, str]:
+    """The license file of the original repository (GitHub API), with the copyright line of
+    `models.yaml` first when the file does not contain it; and the path of the file."""
+    import base64
+    import urllib.request
+
+    repo = spec["code"].removeprefix("https://github.com/")
+    request = urllib.request.Request(
+        f"https://api.github.com/repos/{repo}/license",
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "tysirai-scripts"},
+    )
+    with urllib.request.urlopen(request, timeout=60) as response:
+        data = json.loads(response.read())
+    text = base64.b64decode(data["content"]).decode("utf-8")
+    if spec["copyright"] not in text:
+        text = f"{spec['copyright']}\n\n{text}"
+    return text, f"{spec['code']}/blob/HEAD/{data['path']}"
+
+
+def cmd_stage(options: argparse.Namespace) -> None:
+    from tysirai.hosts.integrity import sha256_file
+    from tysirai.models.fidelity import run
+
+    staging = Path(options.staging)
+    models = load_models()
+    for name in select(models, options.model):
+        spec = models[name]
+        revision = hub_revision(spec["hub"])
+        model = converted_model(name, hub_file(spec["hub"], "model.safetensors", revision))
+        folder = staging / name
+        if folder.exists():
+            shutil.rmtree(folder)
+        model.save_pretrained(folder)
+        work = staging / WORK / name
+        work.mkdir(parents=True, exist_ok=True)
+        record: dict[str, Any] = {"hub": spec["hub"], "revision": revision}
+        if spec["kind"] == "hosted":
+            text, source = license_text(spec)
+            (folder / "LICENSE").write_text(text, encoding="utf-8")
+            record["license_file"] = source
+        words = WORDS_CASED if spec["case_sensitive"] else WORDS
+        inputs = {"images": render_words(words)}
+        save_file(inputs, work / "inputs.safetensors")
+        record["words"] = words
+        (work / "stage.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        labels = run(model, inputs)["text:labels"]
+        digest = sha256_file(folder / "model.safetensors")
+        print(f"{name}: staged, model.safetensors {digest}; labels {labels}")
+
+
+# Stage 3: dtr ----------------------------------------------------------------------------
+
+
+def import_dtr() -> Any:
+    """DTR's `Pipeline` and `PipelineConfig`, from the folder in `DTR_SRC`."""
+    src = os.environ.get("DTR_SRC")
+    if not src:
+        sys.exit("set DTR_SRC to the DeepTextRecognition package folder")
+    path = Path(src)
+    sys.path.insert(0, str(path.parent if (path / "__init__.py").is_file() else path))
+    pipelines = importlib.import_module("DeepTextRecognition.pipelines.base_pipeline")
+    morn = importlib.import_module("DeepTextRecognition.models.custom.morrn")
+
+    def test_mode(self: Any, x: torch.Tensor, **kwargs: Any) -> torch.Tensor:
+        # MORAN's test mode, as str.CustomMORNModel@1 (enhance=0); DTR ran the training mode
+        return self.morn(x, test=True, enhance=0)
+
+    morn.CustomMORNModel.forward = test_mode
+    return pipelines
+
+
+def cmd_dtr(options: argparse.Namespace) -> None:
+    pipelines = import_dtr()
+    staging = Path(options.staging)
+    models = load_models()
+    for name in select(models, options.model):
+        work = staging / WORK / name
+        record = json.loads((work / "stage.json").read_text(encoding="utf-8"))
+        hub, revision = record["hub"], record["revision"]
+        dtr = json.loads(hub_file(hub, "config.json", revision).read_text("utf-8"))
+        config = fixed_dtr_config(name, dtr)
+        pipeline = pipelines.Pipeline(pipelines.PipelineConfig.from_dict(config))
+        state = load_file(hub_file(hub, "model.safetensors", revision))
+        pipeline.load_state_dict(state, strict=True)
+        pipeline.eval()
+        images = load_file(work / "inputs.safetensors")["images"]
+        outputs: dict[str, list[Any]] = {}
+        with torch.no_grad():
+            for image in images:  # one at a time: DTR mixed the images of a batch (SRN)
+                result = pipeline(image.clone())
+                for key, value in result.items():
+                    node, _, label = key.partition(":")
+                    if node != "tokenizer":
+                        sys.exit(f"{name}: unexpected DTR output {key}")
+                    (item,) = value
+                    if isinstance(item, torch.Tensor):
+                        item = float(item.float())
+                    outputs.setdefault(f"text:{label}", []).append(item)
+        (work / "dtr.json").write_text(json.dumps(outputs, indent=2) + "\n", encoding="utf-8")
+        print(f"{name}: DTR labels {outputs['text:labels']}")
+
+
+# Stage 4: fidelity -----------------------------------------------------------------------
+
+
+def card_draft(name: str, spec: dict[str, Any], folder: Path, tolerances: dict) -> dict:
+    """The card of `name`, without `files` (hashed by `make_card`). A `rebuild` model also has
+    no SHA-256 of its original files yet: they are left empty, for `finalize`."""
+    from tysirai.core.graph import Graph
+    from tysirai.models.cards import Interface
+
+    graph = Graph.build(folder / "config.json")
+    hosted = spec["kind"] == "hosted"
+    draft: dict[str, Any] = {
+        "card": "model-card/1",
+        "name": f"{ORG}/{name}",
+        "version": VERSION,
+        "kind": spec["kind"],
+        "task": graph.document.task,
+        "interface": Interface.from_graph(graph).model_dump(),
+        "lineage": {
+            "paper": spec["paper"],
+            "original_code": spec["code"],
+            "original_weights": spec["download"][0]["url"],
+            "training_data": [{"dataset": d} for d in spec["training_data"]],
+        },
+        "licenses": {
+            "code": spec["code_license"],
+            "weights": spec["weights_license"],
+            "training_data": "unknown",
+        },
+        "fidelity": {"set": FIDELITY, "tolerances": tolerances},
+    }
+    todo = ["files: SHA-256 of the model files (make_card: the card stage or finalize)"]
+    if not hosted:
+        sources = []
+        for original in spec["originals"]:
+            source = {"url": spec["download"][0]["url"], "sha256": ""}
+            if original.get("prefix"):
+                source["prefix"] = original["prefix"]
+            sources.append(source)
+        draft["rebuild"] = {"method": "remap", "sources": sources, "map": MAP_NAME}
+        todo = [
+            "rebuild.sources: sha256 is empty; the SHA-256 of each original file (finalize)",
+            f"{MAP_NAME}: weight map from the original key names (finalize)",
+            *todo,
+        ]
+    notes = [
+        "code_license_note",
+        "weights_license_note",
+        "copyright",
+        "copyright_note",
+        "training_data_note",
+        "dtr_notes",
+        "notes",
+    ]
+    draft["draft"] = {
+        "todo": todo,
+        "original_files": [o["file"] for o in spec["originals"]],
+        "download": spec["download"],
+        "notes": {k: spec[k] for k in notes if spec.get(k)},
+    }
+    if hosted:
+        draft["draft"]["license_file"] = "LICENSE: the license of the original repository"
+    return draft
+
+
+def cmd_fidelity(options: argparse.Namespace) -> None:
+    from tysirai.core.model import GraphModel
+    from tysirai.hosts.integrity import sha256_file
+    from tysirai.models.cards import Tolerance
+    from tysirai.models.fidelity import (
+        EXPECTED,
+        EXPECTED_JSON,
+        check_fidelity,
+        load_set,
+        make_fidelity_set,
+    )
+
+    staging = Path(options.staging)
+    models = load_models()
+    failed = []
+    for name in select(models, options.model):
+        folder, work = staging / name, staging / WORK / name
+        reference = json.loads((work / "dtr.json").read_text(encoding="utf-8"))
+        model = GraphModel.from_pretrained(folder)
+        inputs = load_file(work / "inputs.safetensors")
+        target = folder / FIDELITY
+        make_fidelity_set(model, inputs, target)
+        _, ours = load_set(target)
+        if set(ours) != set(reference):
+            sys.exit(f"{name}: our outputs {sorted(ours)}, DTR's {sorted(reference)}")
+        texts, tensors, tolerances = {}, {}, {}
+        report = []
+        for output, value in sorted(reference.items()):
+            if isinstance(ours[output], torch.Tensor):
+                want = torch.tensor(value, dtype=ours[output].dtype)
+                gap = float((ours[output].double() - want.double()).abs().max())
+                report.append(f"{output} max |diff| {gap:.3g}")
+                if gap > ATOL:
+                    failed.append(f"{name}: {output} differs from DTR by {gap:.3g}")
+                tensors[output] = want
+                tolerances[output] = {"atol": ATOL}
+            else:
+                differ = [
+                    i for i, (a, b) in enumerate(zip(ours[output], value, strict=True)) if a != b
+                ]
+                report.append(f"{output} {len(value) - len(differ)}/{len(value)} equal")
+                if differ:
+                    failed.append(
+                        f"{name}: {output} differs from DTR on inputs {differ}: ours "
+                        f"{[ours[output][i] for i in differ]}, DTR {[value[i] for i in differ]}"
+                    )
+                texts[output] = value
+                tolerances[output] = {}
+        # the expected outputs are DTR's
+        (target / EXPECTED).unlink(missing_ok=True)
+        (target / EXPECTED_JSON).unlink(missing_ok=True)
+        if tensors:
+            save_file(tensors, target / EXPECTED)
+        if texts:
+            text = json.dumps(texts, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+            (target / EXPECTED_JSON).write_text(text, encoding="utf-8")
+        checked = check_fidelity(model, target, {k: Tolerance(**v) for k, v in tolerances.items()})
+        if not checked.ok:
+            failed += [f"{name}: {r.name}: {r.detail}" for r in checked.failures]
+        draft = card_draft(name, models[name], folder, tolerances)
+        draft["draft"]["published_weights_sha256"] = sha256_file(folder / "model.safetensors")
+        stage = json.loads((work / "stage.json").read_text(encoding="utf-8"))
+        draft["draft"]["converted_from"] = f"{stage['hub']}@{stage['revision']}"
+        if "license_file" in stage:
+            draft["draft"]["license_file"] += f", from {stage['license_file']}"
+        (folder / DRAFT).write_text(
+            yaml.safe_dump(draft, sort_keys=False, allow_unicode=True, width=100),
+            encoding="utf-8",
+        )
+        status = "passes" if checked.ok else "FAILS"
+        print(f"{name}: {'; '.join(report)}; check_fidelity {status}")
+    if failed:
+        sys.exit("\n".join(failed))
+
+
+# Later stage: keys and finalize (needs the original checkpoints) -------------------------
+
+
+def original_paths(spec: dict[str, Any], originals: Path) -> list[Path]:
+    paths = [originals / o["file"] for o in spec["originals"]]
+    missing = [p.name for p in paths if not p.is_file()]
+    if missing:
+        sys.exit(f"missing original files {missing} in the folder given with --originals")
+    return paths
+
+
+def cmd_keys(options: argparse.Namespace) -> None:
+    from tysirai.core.model import GraphModel
+    from tysirai.models.safety import load_checkpoint
+
+    models = load_models()
+    for name in select(models, options.model):
+        spec = models[name]
+        for original, path in zip(
+            spec["originals"], original_paths(spec, Path(options.originals)), strict=True
+        ):
+            prefix = original.get("prefix") or ""
+            print(f"== {name}: {path.name} (prefix {prefix!r})")
+            tensors = load_checkpoint(path, key=options.key)
+            for key, t in tensors.items():
+                print(f"  {prefix}{key} {list(t.shape)} {t.dtype}")
+        print(f"== {name}: the graph")
+        for key, t in GraphModel(CONFIGS / name / "config.json").executor.state_dict().items():
+            print(f"  {key} {list(t.shape)} {t.dtype}")
+
+
+def cmd_card(options: argparse.Namespace) -> None:
+    from tysirai.models.cards import check_card, make_card
+    from tysirai.models.fidelity import check_model
+
+    staging = Path(options.staging)
+    models = load_models()
+    for name in select(models, options.model):
+        if models[name]["kind"] != "hosted":
+            print(f"{name}: a rebuild model; its card is made by finalize")
+            continue
+        folder, work = staging / name, staging / WORK / name
+        if (folder / DRAFT).exists():
+            os.replace(folder / DRAFT, work / DRAFT)  # not a file of the model
+        draft = yaml.safe_load((work / DRAFT).read_text(encoding="utf-8"))
+        card = make_card(
+            folder,
+            name=draft["name"],
+            version=draft["version"],
+            kind="hosted",
+            licenses=draft["licenses"],
+            lineage=draft["lineage"],
+            fidelity=draft["fidelity"],
+        )
+        card.save(folder)
+        check_card(folder)
+        _, report = check_model(str(folder))
+        if not report.ok:
+            sys.exit(f"{name}: fidelity fails: {[r.detail for r in report.failures]}")
+        print(f"{name}: tysirai_card.yaml written; card and fidelity set pass")
+
+
+def cmd_finalize(options: argparse.Namespace) -> None:
+    from tysirai.core.model import WEIGHTS_NAME
+    from tysirai.hosts.integrity import sha256_file
+    from tysirai.models.cards import check_card, make_card
+    from tysirai.models.fidelity import check_model
+    from tysirai.models.remap import WeightMap, rebuild
+
+    staging = Path(options.staging)
+    models = load_models()
+    for name in select(models, options.model):
+        spec = models[name]
+        if spec["kind"] != "rebuild":
+            print(f"{name}: a hosted model; its card is made by the card stage")
+            continue
+        folder, work = staging / name, staging / WORK / name
+        wmap = CONFIGS / name / MAP_NAME
+        if not wmap.is_file():
+            # TODO: write configs/str/<name>/weight_map.yaml from the original key names
+            # (python scripts/str_models.py keys ...), then run finalize again.
+            sys.exit(f"{name}: TODO {wmap.relative_to(ROOT)} is missing; see the keys stage")
+        WeightMap.load(wmap)
+        paths = original_paths(spec, Path(options.originals))
+        draft = yaml.safe_load((folder / DRAFT).read_text(encoding="utf-8"))
+        for source, path in zip(draft["rebuild"]["sources"], paths, strict=True):
+            source["sha256"] = sha256_file(path)
+        # the folder becomes the rebuild repository: weights out, map in, draft out
+        published = work / WEIGHTS_NAME
+        if (folder / WEIGHTS_NAME).exists():
+            os.replace(folder / WEIGHTS_NAME, published)
+        shutil.copyfile(wmap, folder / MAP_NAME)
+        os.replace(folder / DRAFT, work / DRAFT)
+        card = make_card(
+            folder,
+            name=draft["name"],
+            version=draft["version"],
+            kind="rebuild",
+            licenses=draft["licenses"],
+            lineage=draft["lineage"],
+            fidelity=draft["fidelity"],
+            rebuild=draft["rebuild"],
+        )
+        card.save(folder)
+        check_card(folder)
+        rebuilt = work / "rebuilt"
+        weights = rebuild(folder, paths, out=rebuilt)
+        if sha256_file(weights) != sha256_file(published):
+            sys.exit(f"{name}: the rebuilt weights differ from the staged ones")
+        _, report = check_model(str(folder), weights=rebuilt)
+        if not report.ok:
+            sys.exit(f"{name}: fidelity fails: {[r.detail for r in report.failures]}")
+        # TODO: copy the card notes of draft["draft"]["notes"] (license notes, DAN fix) to the
+        # place the owner chooses; the card format has no free-text field yet.
+        print(f"{name}: rebuild repository ready; rebuilt weights match, fidelity passes")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    stages = {
+        "configs": (cmd_configs, "configs/str/<name>/config.json from the DTR configs"),
+        "stage": (cmd_stage, "model folders from the Hub weights, and the fidelity inputs"),
+        "dtr": (cmd_dtr, "DTR's outputs on the fidelity inputs (needs DTR_SRC)"),
+        "fidelity": (cmd_fidelity, "fidelity sets from DTR's outputs, and card drafts"),
+        "card": (cmd_card, "cards of the hosted models"),
+        "keys": (cmd_keys, "tensor names of the original files and of the graph"),
+        "finalize": (cmd_finalize, "rebuild repositories from the original files"),
+    }
+    for command, (function, text) in stages.items():
+        sub = commands.add_parser(command, help=text)
+        sub.set_defaults(function=function)
+        sub.add_argument("--model", action="append", help="only this model (repeatable)")
+        if command not in ("configs", "keys"):
+            sub.add_argument("--staging", required=True, help="folder of the model folders")
+        if command in ("keys", "finalize"):
+            sub.add_argument(
+                "--originals", required=True, help="folder of the original files (not stored)"
+            )
+        if command == "keys":
+            sub.add_argument("--key", help="nested state dict of the files (state_dict)")
+    options = parser.parse_args()
+    options.function(options)
+
+
+if __name__ == "__main__":
+    main()

@@ -10,7 +10,8 @@ Hub) carries:
 - `library_name: tysirai`;
 - `tysirai`: name, version, kind, task, and the licenses of code, weights and training data.
 
-The body lists the interface, the lineage, the licenses and the fidelity tolerances.
+The body shows how to load and run the model (from the interface of the card), and lists the
+interface, the lineage, the licenses and the fidelity tolerances.
 `check_readme` reports every disagreement between a README and its card.
 
 Built on: huggingface_hub (ModelCard, ModelCardData).
@@ -19,6 +20,8 @@ Built on: huggingface_hub (ModelCard, ModelCardData).
 from __future__ import annotations
 
 import html
+import json
+import keyword
 import re
 from typing import TYPE_CHECKING, Any
 
@@ -205,8 +208,7 @@ def _body(card: ModelCard) -> str:
         "import tysirai",
         "",
         f'model = tysirai.load("hf://{card.name}@{card.version}")',
-        "```",
-        "",
+        *_usage(card),
         "## Interface",
         "",
         "| Slot | Name | Type |",
@@ -249,6 +251,29 @@ def _body(card: ModelCard) -> str:
             for name, tol in card.fidelity.tolerances.items()
         ]
     return "\n".join(lines) + "\n"
+
+
+def _usage(card: ModelCard) -> list[str]:
+    """How to run the model, from the interface of the card: the call with every input, each
+    output read by name, then the end of the code block and one line on the inputs.
+
+    Names that are not Python identifiers are passed and read as JSON strings, which keep the
+    code on one line; the line on the inputs is escaped like the rest of the body."""
+    args, described = [], []
+    for number, (name, kind) in enumerate(card.interface.inputs.items()):
+        if name.isidentifier() and not keyword.iskeyword(name):
+            args.append(f"{name}={name}")
+            described.append(f"{_code(name)} is an input of type {_code(kind)}")
+        else:
+            value = f"x{number}"
+            args.append(f"**{{{json.dumps(name)}: {value}}}")
+            described.append(f"{_code(value)} is the input {_code(name)}, of type {_code(kind)}")
+    lines = [f"outputs = model({', '.join(args)})"]
+    lines += [f"outputs[{json.dumps(name)}]" for name in card.interface.outputs]
+    lines += ["```", ""]
+    if described:
+        lines += ["; ".join(described) + ".", ""]
+    return lines
 
 
 def _cell(value: str) -> str:

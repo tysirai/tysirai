@@ -188,3 +188,34 @@ def test_publish_checks_the_card_against_the_graph(folder: Path, tmp_path: Path)
     (folder / "tysirai_card.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
     with pytest.raises(CardError, match="task: card says 'str/recognition'"):
         host.publish(folder, "tysirai/toy", "v1")
+
+
+def test_readme_shows_how_to_run_the_model(card: ModelCard) -> None:
+    text = export_readme(card)
+    start = text.index("```python")
+    code = text[start : text.index("```\n", start + 3)].splitlines()[1:]
+    assert code == [
+        "import tysirai",
+        "",
+        'model = tysirai.load("hf://tysirai/toy@v1")',
+        "outputs = model(x=x)",
+        'outputs["cls:logits"]',
+        'outputs["cls:probs"]',
+    ]
+    assert "`x` is an input of type `features`." in text
+    assert check_readme(text, card) == []
+
+
+def test_usage_keeps_odd_names_literal(card: ModelCard) -> None:
+    iface = card.interface.model_copy(
+        update={
+            "inputs": {"class": "image", "a b\n```": "te`xt"},
+            "outputs": {'o"ut\n```': "Tensor"},
+        }
+    )
+    text = export_readme(card.model_copy(update={"interface": iface}))
+    assert r'outputs = model(**{"class": x0}, **{"a b\n```": x1})' in text
+    assert r'outputs["o\"ut\n```"]' in text
+    assert "`x0` is the input `class`, of type `image`; `x1` is the input" in text
+    assert "`x1` is the input ```` a b ``` ````, of type `` te`xt ``." in text
+    assert text.count("```python") == 1 and "\n```\n" in text
