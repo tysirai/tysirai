@@ -2,9 +2,54 @@
 
 **One framework from research to deployment.** TysirAI loads the major datasets of a field in a uniform way, runs old and new models (including vision-language models) under one protocol, trains new methods with little code, and reports results that are traceable to their predictions.
 
-> **Status:** design stage. There is no release yet; the API below is the planned one and will change.
+> **Status:** early development. v0.0.1 provides the graph format, validation, the reference executor and local save and load. Models, datasets, hosts and training come in the next releases.
 
-## What it does
+## Install
+
+```bash
+pip install tysirai
+tysirai --version
+```
+
+Python 3.11 or newer and PyTorch 2.4 or newer.
+
+## Quickstart
+
+A model is a graph of nodes declared in JSON or YAML:
+
+```json
+{
+  "schema": "graph/1",
+  "inputs": {"x": "features"},
+  "nodes": {
+    "proj": {"type": "torch.nn.Linear", "args": {"in_features": 16, "out_features": 8}, "inputs": {"x": "x"}},
+    "act":  {"type": "torch.nn.ReLU", "inputs": {"x": "proj:out"}},
+    "head": {"type": "cls.LinearHead@1", "args": {"in_features": 8, "num_classes": 3},
+             "inputs": {"features": "act:out"}}
+  },
+  "outputs": {"cls:probs": "head:probs", "cls:label": "head:label"}
+}
+```
+
+```bash
+tysirai validate classifier.json      # no weights loaded; errors name the node and the field
+tysirai describe classifier.json      # public inputs, outputs and parameters
+tysirai render classifier.json -f mermaid
+```
+
+```python
+import torch
+from tysirai.core.model import GraphModel
+
+model = GraphModel("classifier.json")
+out = model(x=torch.randn(4, 16))
+model.save_pretrained("my-classifier")  # config.json, model.safetensors, tysirai.json
+same = GraphModel.from_pretrained("my-classifier")
+```
+
+More in [docs/quickstart.md](docs/quickstart.md) and [docs/graph-format.md](docs/graph-format.md).
+
+## What it will do
 
 - **One graph for every model.** A model is a typed graph of modules, declared in JSON. The same graph is trained, evaluated, attached inside larger stacks, and later served.
 - **End-to-end stacks.** Published components (a detector, an aligner, an age model, a VLM) are attached into one system, with per-component error attribution.
@@ -13,24 +58,14 @@
 - **Leaderboards built from predictions.** Every row is a model of our organization, run by us, with its predictions and uncertainty; snapshots are citable.
 - **Old and new methods together.** Classical methods (LBP, SVM), deep models in PyTorch, JAX or ONNX, and VLMs under the same protocol.
 
-## Planned usage
-
-```python
-import tysirai
-
-model = tysirai.load("tysirai/TRBA-STR@v1")
-results = tysirai.evaluate(model, protocol="str/benchmark18")
-```
-
-```bash
-pip install tysirai          # not released yet
-tysirai eval --model tysirai/TRBA-STR@v1 --protocol str/benchmark18
-```
-
 ## First domains
 
 1. Scene text recognition (11 specialized models, 5 VLMs, 18 datasets).
 2. Age estimation.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Every change is a pull request that closes one issue.
 
 ## Links
 

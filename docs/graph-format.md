@@ -1,0 +1,117 @@
+# The graph format (`graph/1`)
+
+A model is a graph declared in one document. JSON is the stored format (`config.json`); YAML
+is accepted for writing graphs by hand. The full JSON Schema is
+[`schema/graph-1.json`](schema/graph-1.json).
+
+## 1. Top-level fields
+
+| Field | Required | Content |
+|---|---|---|
+| `schema` | yes | The schema version, `graph/1`. Older versions are migrated on load. |
+| `task` | no | The task the graph solves, for example `face/age/real`. |
+| `inputs` | yes | Graph input name to input type. |
+| `nodes` | yes | Node name to node entry. |
+| `outputs` | yes | Public output name to `node:port`. |
+| `params` | no | Public parameter name to `node.argument`. |
+| `runtime` | no | Serving profile, read by execution engines only. |
+
+Unknown fields are errors. Names of inputs and nodes use letters, digits and `_`.
+
+## 2. Input types
+
+| Type | Port |
+|---|---|
+| `tensor` | `Tensor(B, ...)` |
+| `features` | `Tensor(B, D)`, tag `features` |
+| `image`, `face` | `Tensor(B, C, H, W)`, tag `image` or `face` |
+| `volume` | `Tensor(B, C, D, H, W)`, tag `volume` |
+| `video` | `Tensor(B, T, C, H, W)`, tag `video` |
+| `tokens` | `Tensor(B, T)`, `int64` |
+| `text` | `Text(B)`, tag `text` |
+
+Packages can add types with `tysirai.core.graph.register_input_type`.
+
+## 3. Node entries
+
+```json
+"head": {
+  "type": "cls.LinearHead@1",
+  "args": {"in_features": 8, "num_classes": 3},
+  "inputs": {"features": "act:out"},
+  "build": "class"
+}
+```
+
+1. `type` is one of:
+   - a registered node type with its version, `namespace.Name@version`;
+   - a dotted path to a `torch.nn.Module` class or a factory function, for example
+     `torch.nn.Linear` or `timm.create_model` (with `"build": "factory"`). Plain modules get
+     the default signature: one input `x`, one output `out`;
+   - `graph`, with a `source`, for a sub-graph. The schema accepts it; validation reports it
+     as not supported yet, until composition is added.
+2. `args` are the constructor arguments.
+3. `inputs` binds each input port of the node to a graph input name or to `node:port`.
+4. The execution order is derived from the bindings; there is no `order` field.
+
+## 4. Ports, tags and units
+
+Node classes declare their ports; the document only binds them.
+
+- A port has a kind (`Tensor`, `Text`, `Chat`), a symbolic shape whose first dimension is
+  always `B`, an optional dtype, and an optional semantic tag (`cls.probs`, `age.real`).
+- Two ports can be bound when the kinds match, the ranks match (`...` matches any rank),
+  dimensions known on both sides are equal, dtypes agree, and the tag required by the consumer
+  is the tag of the producer.
+- `B` counts units of work: `sample`, `face`, `patch`, `tile`, `frame`, `step`, `token`. Units
+  must match on every binding; only `split` and `merge` nodes change them. A node that declares
+  no unit takes the unit of its inputs.
+- Every graph output must have a semantic tag, so evaluators and output sinks know what it is.
+- Optional outputs are computed only when something consumes them.
+
+## 5. Node kinds
+
+| Kind | Purpose | Reference executor in v0.0.1 |
+|---|---|---|
+| `module` | a step of the forward pass | runs |
+| `split` | one item to many (faces in an image, patches) | validated only |
+| `merge` | many items back to one | validated only |
+| `loop` | iterative computation | validated only |
+| `graph` | a sub-graph | not supported yet (comes with composition) |
+| `external` | a call to an external engine (VLM generation) | validated only |
+
+## 6. Versions
+
+- A registered node type carries a version: `cls.LinearHead@1`. A released version is frozen;
+  a change of behavior is a new version, and the old one keeps loading.
+- A type written without a version resolves to the latest one with a warning. Saved models
+  always record the versions they use (`tysirai.json`).
+- The document itself is versioned by `schema`. Loading migrates older versions in memory and
+  never rewrites the file; `tysirai validate --migrate` prints the migrated document.
+
+## 7. The `runtime` section
+
+```json
+"runtime": {
+  "edges": {"act:out": {"policy": "BATCH", "max": 64, "timeout_ms": 5}},
+  "taps": ["head:probs"],
+  "deterministic": false
+}
+```
+
+It describes how a graph is served (devices, placement, link policies `FIFO`, `LIFO`,
+`CONSTANT`, `BATCH`, `BROADCAST`, taps). It never changes what the graph computes. The
+reference executor ignores it.
+
+## 8. Saved models
+
+`GraphModel.save_pretrained(folder)` writes:
+
+| File | Content |
+|---|---|
+| `config.json` | the graph document, current schema version |
+| `model.safetensors` | the weights |
+| `tysirai.json` | framework version, schema version, node types used, SHA-256 of every file |
+
+`GraphModel.from_pretrained(folder)` checks every checksum before reading, and never loads
+pickle files.
