@@ -147,6 +147,10 @@ def test_interface_from_graph(classifier_doc: dict) -> None:
 
 def test_fidelity_set_dot_and_links(folder: Path, tmp_path: Path) -> None:
     carded(folder)
+    edit(folder, lambda d: d["fidelity"].update(set="fide\0lity"))
+    with pytest.raises(CardError, match=r"fidelity\.set"):
+        check_card(folder)
+    carded(folder)
     edit(folder, lambda d: d["fidelity"].update(set="."))
     with pytest.raises(CardError, match=r"fidelity\.set: '\.'"):
         check_card(folder)

@@ -61,11 +61,12 @@ def check_files(folder: str | Path, expected: dict[str, str]) -> None:
 
 def check_relative(rel: str) -> None:
     """Raise `IntegrityError` unless `rel` is a safe relative POSIX path: no absolute path,
-    drive letter, backslash, empty part, `.` or `..`."""
+    drive letter, backslash, NUL character, empty part, `.` or `..`."""
     path = PurePosixPath(rel)
     if (
         not rel
         or "\\" in rel
+        or "\0" in rel
         or path.is_absolute()
         or not path.parts  # "." has no parts
         or ":" in path.parts[0]

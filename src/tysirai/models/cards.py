@@ -335,7 +335,7 @@ def _inside(folder: Path, rel: str) -> bool:
         check_relative(rel)
         target = (folder / rel).resolve()
         return target.is_dir() and folder.resolve() in target.parents
-    except (IntegrityError, OSError, RuntimeError):  # RuntimeError: a link loop before 3.13
+    except (IntegrityError, OSError, RuntimeError, ValueError):  # RuntimeError: a link loop
         return False
 
 
