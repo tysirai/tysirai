@@ -50,6 +50,13 @@ TYPES = [
     "AdaptiveAvgPoolModule",
 ]
 COMPUTED = ("GridGenerator.",)
+TOLERANCES: dict[str, dict[str, float]] = {
+    # TPS computes sampling coordinates through a matrix product, then interpolates the
+    # image there: float32 rounding that differs between CPUs moves the sample points, and
+    # the differences reach about 1.4e-5 (Windows and Linux CI), above the float32 default.
+    "tps": {"rtol": 1e-4, "atol": 1e-4},
+}
+"""Wider tolerances for some cases; the others use torch's float32 defaults."""
 
 
 def pattern_state(state: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -111,7 +118,7 @@ def test_node_matches_dtr(path: Path) -> None:
     else:
         assert set(result) == set(data["output"])
         for port, expected in data["output"].items():
-            torch.testing.assert_close(result[port], expected)  # float32 tolerances
+            torch.testing.assert_close(result[port], expected, **TOLERANCES.get(path.stem, {}))
 
 
 def test_image_processor_keeps_every_image_and_the_device() -> None:
