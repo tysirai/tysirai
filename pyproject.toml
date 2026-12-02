@@ -66,6 +66,10 @@ dev = [
 [project.scripts]
 tysirai = "tysirai.cli.main:app"
 
+# Node plugins: each entry point names a module that registers its nodes when imported.
+[project.entry-points."tysirai.nodes"]
+builtin = "tysirai.nodes"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/tysirai"]
 
