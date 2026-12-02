@@ -1,0 +1,92 @@
+"""Graph document: parsing, strictness, JSON Schema."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tysirai.core.schema import GraphDocument, SchemaError, json_schema, load_document
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_parse_json_and_yaml(tmp_path: Path, classifier_doc: dict) -> None:
+    j = tmp_path / "g.json"
+    y = tmp_path / "g.yaml"
+    j.write_text(json.dumps(classifier_doc), encoding="utf-8")
+    y.write_text(yaml.safe_dump(classifier_doc), encoding="utf-8")
+    a, b = load_document(j), load_document(y)
+    assert isinstance(a, GraphDocument)
+    assert a == b
+    assert a.nodes["head"].type == "cls.LinearHead@1"
+
+
+def test_roundtrip(classifier_doc: dict) -> None:
+    doc = load_document(classifier_doc)
+    assert load_document(json.loads(doc.to_json())) == doc
+    assert doc.to_dict()["schema"] == "graph/1"
+
+
+def test_unknown_field_names_node_and_field(classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["head"]["argz"] = {}
+    with pytest.raises(SchemaError) as exc:
+        load_document(classifier_doc)
+    assert any("nodes.head.argz" in e for e in exc.value.errors)
+
+
+def test_unknown_top_level_field(classifier_doc: dict) -> None:
+    classifier_doc["order"] = ["proj", "head"]
+    with pytest.raises(SchemaError, match="order"):
+        load_document(classifier_doc)
+
+
+def test_missing_schema(classifier_doc: dict) -> None:
+    del classifier_doc["schema"]
+    with pytest.raises(SchemaError, match="schema"):
+        load_document(classifier_doc)
+
+
+@pytest.mark.parametrize("ref", ["head:", ":x", "a b", "head:out:extra:"])
+def test_malformed_binding(classifier_doc: dict, ref: str) -> None:
+    classifier_doc["nodes"]["head"]["inputs"]["features"] = ref
+    with pytest.raises(SchemaError, match=r"nodes\.head\.inputs"):
+        load_document(classifier_doc)
+
+
+def test_output_must_be_node_port(classifier_doc: dict) -> None:
+    classifier_doc["outputs"]["cls:logits"] = "head"
+    with pytest.raises(SchemaError, match="outputs"):
+        load_document(classifier_doc)
+
+
+def test_graph_node_needs_source(classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["sub"] = {"type": "graph"}
+    with pytest.raises(SchemaError, match="source"):
+        load_document(classifier_doc)
+
+
+def test_param_must_name_a_node(classifier_doc: dict) -> None:
+    classifier_doc["params"] = {"t": "nothere.threshold"}
+    with pytest.raises(SchemaError, match="unknown node"):
+        load_document(classifier_doc)
+
+
+def test_runtime_section(classifier_doc: dict) -> None:
+    classifier_doc["runtime"] = {
+        "edges": {"act:out": {"policy": "BATCH", "max": 64, "timeout_ms": 5}},
+        "taps": ["head:probs"],
+    }
+    doc = load_document(classifier_doc)
+    assert doc.runtime is not None
+    assert doc.runtime.edges["act:out"].policy == "BATCH"
+    classifier_doc["runtime"]["edges"]["act:out"]["policy"] = "RANDOM"
+    with pytest.raises(SchemaError, match=r"runtime\.edges"):
+        load_document(classifier_doc)
+
+
+def test_committed_json_schema_is_current() -> None:
+    committed = json.loads((ROOT / "docs" / "schema" / "graph-1.json").read_text(encoding="utf-8"))
+    assert committed == json_schema(), "run: python -m tysirai.core.schema.export"
