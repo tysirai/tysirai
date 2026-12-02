@@ -1,2 +1,1 @@
-"""`tysirai runs`: list, show, compare, report runs.
-"""
+"""`tysirai runs`: list, show, compare, report runs."""

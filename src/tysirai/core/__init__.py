@@ -1,2 +1,1 @@
-"""Core: imports nothing else from tysirai.
-"""
+"""Core: imports nothing else from tysirai."""

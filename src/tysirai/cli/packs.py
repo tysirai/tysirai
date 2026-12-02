@@ -1,2 +1,1 @@
-"""`tysirai packs`: list packs and check their required extras.
-"""
+"""`tysirai packs`: list packs and check their required extras."""

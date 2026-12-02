@@ -1,2 +1,1 @@
-"""Taxonomy registry (domain, task, role, family, method), blueprint checks.
-"""
+"""Taxonomy registry (domain, task, role, family, method), blueprint checks."""

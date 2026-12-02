@@ -1,2 +1,1 @@
-"""Graph nodes, flattening, slots, glue nodes, stacks.
-"""
+"""Graph nodes, flattening, slots, glue nodes, stacks."""

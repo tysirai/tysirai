@@ -1,2 +1,1 @@
-"""Local scanner: signatures, variants, manifests, data registry.
-"""
+"""Local scanner: signatures, variants, manifests, data registry."""

@@ -1,2 +1,1 @@
-"""Feature cache for frozen sub-graphs.
-"""
+"""Feature cache for frozen sub-graphs."""

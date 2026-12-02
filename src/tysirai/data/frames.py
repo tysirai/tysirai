@@ -1,2 +1,1 @@
-"""Sensors, frame trees, clocks, synchronization (later domains).
-"""
+"""Sensors, frame trees, clocks, synchronization (later domains)."""

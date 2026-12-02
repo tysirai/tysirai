@@ -1,2 +1,1 @@
-"""Evaluation: protocols, evaluator, metrics, statistics, complexity.
-"""
+"""Evaluation: protocols, evaluator, metrics, statistics, complexity."""

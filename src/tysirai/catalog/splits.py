@@ -1,2 +1,1 @@
-"""Split files, split rules, leakage checks.
-"""
+"""Split files, split rules, leakage checks."""

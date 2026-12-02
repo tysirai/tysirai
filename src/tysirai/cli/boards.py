@@ -1,2 +1,1 @@
-"""`tysirai boards`: build and publish leaderboards.
-"""
+"""`tysirai boards`: build and publish leaderboards."""

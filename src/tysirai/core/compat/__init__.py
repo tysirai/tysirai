@@ -1,2 +1,1 @@
-"""Loaders of configurations from earlier frameworks.
-"""
+"""Loaders of configurations from earlier frameworks."""

@@ -1,2 +1,1 @@
-"""One evaluation loop for all models.
-"""
+"""One evaluation loop for all models."""

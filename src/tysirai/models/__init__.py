@@ -1,2 +1,1 @@
-"""Model catalog: cards, adapters, rebuild, fidelity, safety.
-"""
+"""Model catalog: cards, adapters, rebuild, fidelity, safety."""

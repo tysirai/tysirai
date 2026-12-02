@@ -1,2 +1,1 @@
-"""Age estimation pack (task face/age).
-"""
+"""Age estimation pack (task face/age)."""

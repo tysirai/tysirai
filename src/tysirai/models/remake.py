@@ -1,2 +1,1 @@
-"""Rebuild by training recipe (remake).
-"""
+"""Rebuild by training recipe (remake)."""

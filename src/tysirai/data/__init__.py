@@ -1,2 +1,1 @@
-"""Data: items, storage kinds, axes, modalities, readers, transforms.
-"""
+"""Data: items, storage kinds, axes, modalities, readers, transforms."""

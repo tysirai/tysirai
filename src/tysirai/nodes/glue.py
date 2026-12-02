@@ -1,2 +1,1 @@
-"""Glue nodes: select, concat, rename, cast, map keys.
-"""
+"""Glue nodes: select, concat, rename, cast, map keys."""
