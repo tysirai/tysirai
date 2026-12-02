@@ -514,8 +514,10 @@ def cmd_keys(options: argparse.Namespace) -> None:
 
 
 def cmd_card(options: argparse.Namespace) -> None:
+    from tysirai.core.model import GraphModel
+    from tysirai.models.cards import CARD_NAME as CARD_FILE
     from tysirai.models.cards import check_card, make_card
-    from tysirai.models.fidelity import check_model
+    from tysirai.models.fidelity import check_fidelity, check_model
 
     staging = Path(options.staging)
     models = load_models()
@@ -537,10 +539,18 @@ def cmd_card(options: argparse.Namespace) -> None:
             fidelity=draft["fidelity"],
             notes=draft["notes"],
         )
+        # The fidelity set is checked before the card is written: a folder whose model fails
+        # its set never gets a card, so it cannot be published by mistake.
+        model = GraphModel.from_pretrained(folder)
+        report = check_fidelity(model, folder / FIDELITY, card.fidelity.tolerances)
+        if not report.ok:
+            (folder / CARD_FILE).unlink(missing_ok=True)
+            sys.exit(f"{name}: fidelity fails: {[r.detail for r in report.failures]}")
         card.save(folder)
         check_card(folder)
         _, report = check_model(str(folder))
         if not report.ok:
+            (folder / CARD_FILE).unlink(missing_ok=True)
             sys.exit(f"{name}: fidelity fails: {[r.detail for r in report.failures]}")
         print(f"{name}: tysirai_card.yaml written; card and fidelity set pass")
 

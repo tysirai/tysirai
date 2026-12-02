@@ -260,3 +260,20 @@ def test_single_urls_are_autolinks(card: ModelCard, value: str, line: str) -> No
     text = export_readme(changed)
     assert line in text.splitlines()
     assert check_readme(text, changed) == []
+
+
+@pytest.mark.parametrize(
+    ("inputs", "call"),
+    [
+        ({"x0": "features", "class": "features"}, 'model(**{"x0": x0}, **{"class": x1})'),
+        ({"model": "features"}, 'model(**{"model": x0})'),
+        ({"\u212a": "features", "K": "features"}, 'model(**{"\\u212a": x0}, K=K)'),
+        ({"\uff49\uff46": "features"}, 'model(**{"\\uff49\\uff46": x0})'),
+    ],
+)
+def test_usage_names_never_collide(card: ModelCard, inputs: dict, call: str) -> None:
+    from tysirai.hosts.exporters.huggingface import _usage
+
+    iface = card.interface.model_copy(update={"inputs": inputs})
+    first = _usage(card.model_copy(update={"interface": iface}))[0]
+    assert first == f"outputs = {call}"

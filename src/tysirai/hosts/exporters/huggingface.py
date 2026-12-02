@@ -23,6 +23,7 @@ import html
 import json
 import keyword
 import re
+import unicodedata
 from typing import TYPE_CHECKING, Any
 
 from huggingface_hub import ModelCard as HubCard
@@ -268,15 +269,21 @@ def _usage(card: ModelCard) -> list[str]:
     """How to run the model, from the interface of the card: the call with every input, each
     output read by name, then the end of the code block and one line on the inputs.
 
-    Names that are not Python identifiers are passed and read as JSON strings, which keep the
-    code on one line; the line on the inputs is escaped like the rest of the body."""
+    An input whose name is a plain Python name is passed as `name=name`. Any other input is
+    passed as a JSON string key with a variable `x0`, `x1`, ...: names that are keywords, that
+    Python would rewrite (NFKC), or that clash with `model`, `outputs` or a generated variable.
+    The line on the inputs is escaped like the rest of the body."""
+    names = list(card.interface.inputs)
+    plain = {n for n in names if _plain_name(n)}
+    taken = set(plain) | RESERVED
     args, described = [], []
-    for number, (name, kind) in enumerate(card.interface.inputs.items()):
-        if name.isidentifier() and not keyword.iskeyword(name):
+    for name, kind in card.interface.inputs.items():
+        if name in plain:
             args.append(f"{name}={name}")
             described.append(f"{_code(name)} is an input of type {_code(kind)}")
         else:
-            value = f"x{number}"
+            value = next(f"x{i}" for i in range(len(names) + len(taken)) if f"x{i}" not in taken)
+            taken.add(value)
             args.append(f"**{{{json.dumps(name)}: {value}}}")
             described.append(f"{_code(value)} is the input {_code(name)}, of type {_code(kind)}")
     lines = [f"outputs = model({', '.join(args)})"]
@@ -285,6 +292,22 @@ def _usage(card: ModelCard) -> list[str]:
     if described:
         lines += ["; ".join(described) + ".", ""]
     return lines
+
+
+RESERVED = frozenset({"model", "outputs", "tysirai"})
+"""Names of the usage example that an input variable must not take."""
+
+
+def _plain_name(name: str) -> bool:
+    """A name usable as both keyword and variable: an identifier, not a keyword, unchanged by
+    Python's NFKC normalization, not one of the example's own names, and not `x<digits>`."""
+    return (
+        name.isidentifier()
+        and not keyword.iskeyword(name)
+        and unicodedata.normalize("NFKC", name) == name
+        and name not in RESERVED
+        and not re.fullmatch(r"x[0-9]+", name)
+    )
 
 
 def _cell(value: str) -> str:
