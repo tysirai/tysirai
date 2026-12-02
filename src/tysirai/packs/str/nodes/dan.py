@@ -130,6 +130,11 @@ class ResNet45Model(Node):
         return {"features": features if self.return_multiscale else features[-1]}
 
 
+def _fpn_kernel(ratio: int) -> int:
+    """Kernel of an `fpn` layer along an axis: 3 for a ratio of 1 or 2, 5 from 3 on."""
+    return 3 if ratio <= 2 else 5
+
+
 def _conv_bn_relu(
     c_in: int, c_out: int, kernel: Sequence[int], stride: Sequence[int], padding: Sequence[int]
 ) -> nn.Sequential:
@@ -150,6 +155,12 @@ class CAMModel(Node):
     layers of `num_channels`) and a deconvolutional decoder with skip connections (`deconvs`)
     give `maxT` maps with a sigmoid, `(B, maxT, h, w)` at the size of the last scale.
 
+    Each encoder layer halves an axis of the last scale whose size is at least
+    `2^(depth/2 - i)`; the size must be even at every halving, so that the decoder restores
+    the encoder sizes exactly (DAN's sizes, 8 x 32 with depth 8, are). Other sizes are
+    rejected at construction. In `fpn`, the kernel is 1 for an axis of size 1, 3 for a ratio
+    of 1 or 2, and 5 for a ratio of 3 or more.
+
     Source: DTR `CAMModel` (Apache-2.0), from Wang-Tianwei/Decoupled-attention-network (MIT).
     """
 
@@ -168,10 +179,9 @@ class CAMModel(Node):
         for prev, cur in pairwise(scales):
             if prev[1] % cur[1] or prev[2] % cur[2]:
                 raise ValueError(f"CAMModel: scale {cur} does not divide scale {prev}")
-            ksize = [3, 3, 5]  # kernel 5 for a downsampling ratio of 3 or more
             r_h, r_w = prev[1] // cur[1], prev[2] // cur[2]
-            k_h = 1 if prev[1] == 1 else ksize[r_h - 1]
-            k_w = 1 if prev[2] == 1 else ksize[r_w - 1]
+            k_h = 1 if prev[1] == 1 else _fpn_kernel(r_h)
+            k_w = 1 if prev[2] == 1 else _fpn_kernel(r_w)
             fpn.append(
                 _conv_bn_relu(
                     prev[0], cur[0], (k_h, k_w), (r_h, r_w), ((k_h - 1) // 2, (k_w - 1) // 2)
@@ -185,6 +195,16 @@ class CAMModel(Node):
             [2 if 2 ** (half - i) <= h else 1, 2 if 2 ** (half - i) <= w else 1]
             for i in range(half)
         ]
+        for axis, (name, size) in enumerate((("height", h), ("width", w))):
+            current = size
+            for stride in strides:
+                if stride[axis] == 2 and current % 2:
+                    raise ValueError(
+                        f"CAMModel: with depth {depth}, the {name} {size} of the last scale "
+                        f"reaches the odd size {current} before a halving; the decoder can only "
+                        "restore sizes that stay even at each halving (DAN uses 8 x 32)"
+                    )
+                current //= stride[axis]
         convs = [_conv_bn_relu(channels, num_channels, (3, 3), strides[0], (1, 1))]
         convs += [
             _conv_bn_relu(num_channels, num_channels, (3, 3), strides[i], (1, 1))
@@ -235,7 +255,9 @@ class DTDModel(Node):
     Outputs, as DTR: `predictions`, the scores of the decoded steps of every image, packed
     image after image, `(sum of lengths, nclass)` (the first axis is not the batch); and
     `lengths`, the number of steps of each image, float32 `(B,)`, the end step included.
-    `dropout` has no effect in inference.
+    `dropout` has no effect in inference. `nchannel` must be even (the bidirectional LSTM has
+    `nchannel / 2` units per direction). The attention maps must be on the grid of the
+    feature map.
 
     Source: DTR `DTDModel` (Apache-2.0), from Wang-Tianwei/Decoupled-attention-network (MIT).
     """
@@ -252,6 +274,8 @@ class DTDModel(Node):
 
     def __init__(self, nclass: int, nchannel: int, dropout: float = 0.3) -> None:
         super().__init__()
+        if nchannel <= 0 or nchannel % 2:
+            raise ValueError(f"DTDModel: nchannel must be even and positive, got {nchannel}")
         self.nclass = nclass
         self.nchannel = nchannel
         self.pre_lstm = nn.LSTM(nchannel, nchannel // 2, bidirectional=True)
@@ -265,9 +289,14 @@ class DTDModel(Node):
         A: torch.Tensor = inputs["attention"]
         nB, nC, nH, nW = feature.shape
         nT = A.shape[1]
-        A = A / (A.view(nB, nT, -1).sum(2).view(nB, nT, 1, 1) + 1e-8)
-        C = feature.view(nB, 1, nC, nH, nW) * A.view(nB, nT, 1, nH, nW)
-        C = C.view(nB, nT, nC, -1).sum(3).transpose(1, 0)  # (T, B, C)
+        if A.dim() != 4 or tuple(A.shape[-2:]) != (nH, nW):
+            raise ValueError(
+                f"the attention maps {tuple(A.shape)} must be (B, T, {nH}, {nW}), the grid of "
+                f"the features {tuple(feature.shape)}"
+            )
+        A = A / (A.reshape(nB, nT, -1).sum(2).view(nB, nT, 1, 1) + 1e-8)
+        C = feature.reshape(nB, 1, nC, nH, nW) * A.reshape(nB, nT, 1, nH, nW)
+        C = C.reshape(nB, nT, nC, -1).sum(3).transpose(1, 0)  # (T, B, C)
         C, _ = self.pre_lstm(C)
 
         scores = feature.new_zeros(nT, nB, self.nclass)

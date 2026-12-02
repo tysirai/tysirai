@@ -19,10 +19,11 @@ outputs and the outputs that are `None` are JSON in the metadata.
 arguments, runs DTR's modules one after the other on random images, runs our node on the same
 inputs, and prints the largest absolute difference per module.
 
-DTR is run as it computes, with three exceptions where the node is documented to differ
+DTR is run as it computes, with four exceptions where the node is documented to differ
 (docs/str-nodes.md): MORN is run in MORAN's test mode (DTR ran its training mode, which is
 random); the SRN decoder is run on one image at a time (DTR mixed the images of a batch); the
-confidences of DAN are stacked into one tensor.
+confidences of DAN are stacked into one tensor; the scores of ASRN keep the batch axis,
+`(B, steps, K)` (DTR packed them, `(B * steps, K)`, and its tokenizer takes them packed).
 
 Built on: torch, safetensors.
 """
@@ -148,7 +149,7 @@ def fill(dtr: torch.nn.Module) -> dict[str, torch.Tensor]:
 
 
 def run_dtr(name: str, dtr: Any, inputs: list[Any], args: dict[str, Any]) -> Any:
-    """DTR's output, with the three documented exceptions (see the module docstring)."""
+    """DTR's output, with the documented exceptions (see the module docstring)."""
     with torch.no_grad():
         if name == "ImageProcessor":  # DTR processes only the first image of a 4D tensor
             return dtr(list(inputs[0]))
@@ -161,6 +162,11 @@ def run_dtr(name: str, dtr: Any, inputs: list[Any], args: dict[str, Any]) -> Any
                 torch.stack([s[1] for s in single]),
                 torch.cat([s[2] for s in single]),
             )
+        if name == "AttentionTokenizerModel":  # DTR takes the scores packed
+            return dtr(inputs[0].reshape(-1, inputs[0].size(-1)))
+        if name == "CustomASRNModel":  # keep the batch axis
+            scores = dtr(*inputs)
+            return scores.reshape(inputs[0].size(0), -1, scores.size(-1))
         return dtr(*inputs)
 
 
@@ -398,7 +404,7 @@ CASES: list[tuple[str, str, dict[str, Any], dict[str, Any], Callable[[], dict[st
         "AttentionTokenizerModel",
         {},
         {"characters": ["a", "b", " ", "$"], "separator": ":", "max_length": 5},
-        lambda: {"logits": torch.randn(15, 4)},
+        lambda: {"logits": torch.randn(3, 5, 4)},
     ),
     (
         "mae_encoder",

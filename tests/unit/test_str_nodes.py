@@ -73,6 +73,9 @@ COMPUTED = (
     "morn.w_list",
 )
 """Fixed buffers and embeddings that the node computes itself: compared with DTR's."""
+NOT_DTR_INIT = ("padding_matrix",)
+"""Computed buffers whose initial value differs from DTR's on purpose (ASTER's TPS padding is
+zero, as in aster.pytorch and the checkpoint); the fixture's values are loaded."""
 TOLERANCES: dict[str, dict[str, float]] = {
     # TPS computes sampling coordinates through a matrix product, then interpolates the
     # image there: float32 rounding that differs between CPUs moves the sample points, and
@@ -139,7 +142,7 @@ def test_node_matches_dtr(path: Path) -> None:
         stored = data["state"]
         assert set(stored) <= set(state)
         for key in stored:
-            if key.startswith(COMPUTED):  # our own computation of the fixed TPS matrices
+            if key.startswith(COMPUTED) and not key.endswith(NOT_DTR_INIT):
                 torch.testing.assert_close(state[key], stored[key])  # float32 tolerances
         missing = {k: v for k, v in state.items() if k not in stored and not k.startswith(COMPUTED)}
         node.load_state_dict({**state, **pattern_state(missing), **stored})
@@ -272,14 +275,26 @@ def test_asrn_tokenizer_cuts_at_the_end_and_strips() -> None:
         {"characters": ["a", " ", "$"], "max_length": 4}
     )
     rows = torch.tensor([1, 0, 2, 0, 0, 0, 1, 1])  # " a$a" and "aa  "
-    assert node(logits=torch.nn.functional.one_hot(rows, 3).float())["labels"] == ["a", "aa"]
+    logits = torch.nn.functional.one_hot(rows, 3).float().reshape(2, 4, 3)
+    assert node(logits=logits)["labels"] == ["a", "aa"]
 
 
 @pytest.mark.parametrize(
     ("name", "args", "message"),
     [
         ("CustomMORNModel", {"nc": 1, "targetH": 16, "targetW": 24, "enhance": -1}, "enhance"),
-        ("CustomASRNModel", {"imgH": 30, "nc": 1, "nclass": 5, "nh": 6}, "multiple of 16"),
+        ("CustomASRNModel", {"imgH": 48, "nc": 1, "nclass": 5, "nh": 6}, "one of"),
+        (
+            "CustomASRNModel",
+            {"imgH": 32, "nc": 1, "nclass": 5, "nh": 6, "max_length": 0},
+            "max_length must be positive",
+        ),
+        ("AttentionTokenizerModel", {"max_length": 0}, "max_length must be positive"),
+        ("CustomMORNModel", {"nc": 1, "targetH": 15, "targetW": 24}, "at least 16"),
+        ("CustomMORNModel", {"nc": 1, "targetH": 16, "targetW": 8}, "at least 16"),
+        ("CAMModel", {"scales": [[512, 8, 6]], "maxT": 5, "depth": 4, "num_channels": 6}, "odd"),
+        ("CAMModel", {"scales": [[512, 8, 5]], "maxT": 5, "depth": 2, "num_channels": 6}, "odd"),
+        ("DTDModel", {"nclass": 5, "nchannel": 3}, "even"),
         ("CAMModel", {"scales": [[4, 8, 16]], "maxT": 5, "depth": 3, "num_channels": 6}, "even"),
         ("ResNet45Model", {"strides": [1, 1, 1]}, "6 entries"),
         ("ResNetModel", {"variant": "ASTER", "input_channel": 1}, "3 channels"),
@@ -293,3 +308,63 @@ def test_asrn_tokenizer_cuts_at_the_end_and_strips() -> None:
 def test_invalid_arguments(name: str, args: dict[str, Any], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         REGISTRY.resolve(f"str.{name}@1").build(args)
+
+
+def test_aster_tps_padding_is_zero_and_the_identity_keeps_the_centre() -> None:
+    node = REGISTRY.resolve("str.ASTERTPSModel@1").build({"F": 4, "I_r_size": [3, 3]}).eval()
+    assert torch.equal(node.GridGenerator.padding_matrix, torch.zeros(3, 2))
+    points = node.LocalizationNetwork.stn_fc2.bias.detach().view(1, -1, 2)
+    grid = node.GridGenerator.build_P_prime(points)
+    assert grid[0, 1, 1].abs().max() < 1e-4  # the centre of the output samples the centre
+
+
+def test_cam_fpn_kernel_for_a_ratio_of_four() -> None:
+    node = REGISTRY.resolve("str.CAMModel@1").build(
+        {"scales": [[4, 8, 8], [6, 2, 8]], "maxT": 3, "depth": 2, "num_channels": 5}
+    )
+    assert node.fpn[0][0].kernel_size == (5, 3)
+    features = [torch.randn(1, 4, 8, 8), torch.randn(1, 6, 2, 8)]
+    assert node.eval()(features=features)["attention"].shape == (1, 3, 2, 8)
+
+
+def _dtd() -> Any:
+    torch.manual_seed(0)
+    return REGISTRY.resolve("str.DTDModel@1").build({"nclass": 5, "nchannel": 4}).eval()
+
+
+def test_dtd_accepts_non_contiguous_attention() -> None:
+    node = _dtd()
+    feature = torch.randn(1, 4, 2, 3)
+    attention = torch.rand(1, 6, 3, 2).transpose(2, 3)  # (1, 6, 2, 3), not contiguous
+    with torch.no_grad():
+        got = node(features=feature, attention=attention)
+        expected = node(features=feature, attention=attention.contiguous())
+    for port in ("predictions", "lengths"):
+        torch.testing.assert_close(got[port], expected[port])
+
+
+def test_dtd_rejects_attention_on_another_grid() -> None:
+    with pytest.raises(ValueError, match="grid of the features"):
+        _dtd()(features=torch.randn(1, 4, 2, 3), attention=torch.rand(1, 6, 3, 2))
+
+
+def test_asrn_tokenizer_rejects_another_number_of_steps() -> None:
+    node = REGISTRY.resolve("str.AttentionTokenizerModel@1").build({"max_length": 25})
+    with pytest.raises(ValueError, match=r"\(B, 25, K\)"):
+        node(logits=torch.randn(2, 20, 37))
+
+
+def test_moran_graph_gives_one_label_per_image() -> None:
+    torch.manual_seed(0)
+    net = GraphModel(_converted("MORAN-STR")).eval()
+    with torch.no_grad():
+        out = net(images=torch.rand(3, 3, 32, 100))
+    assert len(out["text:labels"]) == 3
+
+
+def test_srn_tokenizer_keeps_the_literal_end_class_as_dtr() -> None:
+    node = REGISTRY.resolve("str.SRNTokenizer@1").build(
+        {"characters": "0123456789abcdefghijklmnopqrstuvwxyz", "max_length": 25}
+    )
+    logits = torch.nn.functional.one_hot(torch.tensor([[0, 37, 1, 36, 2]]), 38).float()
+    assert node(logits=logits)["labels"] == ["0[s]1"]  # stopped by class 36 only

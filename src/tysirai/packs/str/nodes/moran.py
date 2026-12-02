@@ -19,6 +19,12 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 
+MORN_MIN_SIZE = 16
+"""Smallest `targetH` and `targetW` of MORN: its offset network pools by 2 three times, then
+with a 2 x 2 window."""
+ASRN_HEIGHTS = (16, 32)
+"""`imgH` values of ASRN whose ResNet features have height 1."""
+
 
 class MORN(nn.Module):
     """Predicts vertical offsets of a sampling grid and samples the rectified image."""
@@ -73,7 +79,7 @@ class CustomMORNModel(Node):
     """MORN rectification in MORAN's test mode: the image resized to `targetH x targetW`
     gives vertical offsets of the sampling grid, the input is sampled there, and each of
     `enhance` refinement passes adds the offsets predicted on the rectified image. The output
-    has the size `targetH x targetW`.
+    has the size `targetH x targetW`; both must be at least 16.
 
     Differences from DTR: DTR ran MORN in its training mode at evaluation too: with
     probability 1/2 it returned the input resized to the target size, otherwise one
@@ -93,6 +99,11 @@ class CustomMORNModel(Node):
         super().__init__()
         if enhance < 0:
             raise ValueError(f"CustomMORNModel: enhance must be 0 or more, got {enhance}")
+        if targetH < MORN_MIN_SIZE or targetW < MORN_MIN_SIZE:
+            raise ValueError(
+                f"CustomMORNModel: targetH and targetW must be at least {MORN_MIN_SIZE} (three "
+                f"poolings by 2, then a pooling of size 2), got {targetH} x {targetW}"
+            )
         self.enhance = enhance
         self.morn = MORN(nc, targetH, targetW)
 
@@ -179,9 +190,14 @@ class AttentionCell(nn.Module):
         self.rnn = nn.GRUCell(input_size + num_embeddings, hidden_size)
 
     def forward(
-        self, prev_hidden: torch.Tensor, feats: torch.Tensor, embeddings: torch.Tensor
+        self,
+        prev_hidden: torch.Tensor,
+        feats: torch.Tensor,
+        feats_proj: torch.Tensor,
+        embeddings: torch.Tensor,
     ) -> torch.Tensor:
-        scores = self.score(torch.tanh(self.i2h(feats) + self.h2h(prev_hidden).unsqueeze(0)))
+        """One step; `feats_proj` is `i2h(feats)`, computed once per decoding."""
+        scores = self.score(torch.tanh(feats_proj + self.h2h(prev_hidden).unsqueeze(0)))
         alpha = functional.softmax(scores.squeeze(2), dim=0)  # (T, B)
         context = (feats * alpha.unsqueeze(2)).sum(0)
         return self.rnn(torch.cat([context, embeddings], 1), prev_hidden)
@@ -204,10 +220,11 @@ class Attention(nn.Module):
         batch_size = feats.size(1)
         hidden = feats.new_zeros(batch_size, self.hidden_size)
         previous = torch.zeros(batch_size, dtype=torch.long, device=feats.device)
+        feats_proj = self.attention_cell.i2h(feats)
         out = []
         for _ in range(steps):
             embeddings = self.char_embeddings.index_select(0, previous)
-            hidden = self.attention_cell(hidden, feats, embeddings)
+            hidden = self.attention_cell(hidden, feats, feats_proj, embeddings)
             scores = self.generator(hidden)
             out.append(scores)
             previous = scores.max(1)[1] + 1
@@ -234,15 +251,18 @@ class CustomASRNModel(Node):
     run for `max_length` steps (DTR: always 20). With `BidirDecoder`, only the left-to-right
     decoder is run; the weights of the right-to-left one are kept to load checkpoints.
 
-    Output, as DTR: the scores of every step, packed image after image, `(B * max_length,
-    nclass)` (the first axis is not the batch). `imgH` must be a multiple of 16.
+    Output: the scores of every step, `(B, max_length, nclass)`. DTR returned the same
+    values packed image after image, `(B * max_length, nclass)`; the batch axis is kept here so
+    that `AttentionTokenizerModel` can check that each image has its own `max_length` steps.
+    `imgH` must be 16 or 32 (the heights whose ResNet features have height 1), and
+    `max_length` positive.
 
     Source: DTR `CustomASRNModel` (Apache-2.0), from Canjie-Luo/MORAN_v2 (MIT).
     """
 
     inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", "C", "H", "W")}
-    outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "K")}
-    sizes: ClassVar[dict[str, str]] = {"C": "nc", "K": "nclass"}
+    outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "S", "K")}
+    sizes: ClassVar[dict[str, str]] = {"C": "nc", "S": "max_length", "K": "nclass"}
 
     def __init__(
         self,
@@ -254,8 +274,10 @@ class CustomASRNModel(Node):
         max_length: int = 20,
     ) -> None:
         super().__init__()
-        if imgH % 16:
-            raise ValueError(f"CustomASRNModel: imgH must be a multiple of 16, got {imgH}")
+        if imgH not in ASRN_HEIGHTS:
+            raise ValueError(f"CustomASRNModel: imgH must be one of {ASRN_HEIGHTS}, got {imgH}")
+        if max_length <= 0:
+            raise ValueError(f"CustomASRNModel: max_length must be positive, got {max_length}")
         self.max_length = max_length
         self.asrn = ASRN(nc, nclass, nh, BidirDecoder)
 
@@ -265,5 +287,4 @@ class CustomASRNModel(Node):
             raise ValueError(f"the height of the ResNet features must be 1, got {features.size(2)}")
         feats = self.asrn.rnn(features.squeeze(2).permute(2, 0, 1))  # (T, B, nh)
         decoder = self.asrn.attentionL2R if self.asrn.BidirDecoder else self.asrn.attention
-        scores = decoder.decode(feats, self.max_length)
-        return {"logits": scores.reshape(-1, scores.size(2))}
+        return {"logits": decoder.decode(feats, self.max_length)}

@@ -189,13 +189,17 @@ class DANTokenizer(Node):
 
 @register_node("str.SRNTokenizer@1")
 class SRNTokenizer(Node):
-    """Decoding of SRN: the best class at each step, stopped at the class `pad_token`, then
-    the text cut at the first `[s]`.
+    """Decoding of SRN, as DTR decoded: the best class at each step, stopped at the class
+    `pad_token`, then the text cut at the first occurrence of the text of the second-to-last
+    class.
 
     Class `i` is `characters[i]`; if `characters` has no more than `pad_token` entries, `[GO]`
     and `[s]` are appended (with 36 characters, class 36 is `[GO]`, the padding, and 37 is
-    `[s]`). `max_length` is used to encode labels for training (not ported yet); decoding
-    does not use it.
+    `[s]`). The second-to-last class is then `[GO]`, the padding class itself, so after the
+    stop at `pad_token` the cut never applies, and a predicted class 37 is written as the
+    literal text `[s]`: classes `[0, 37, 1]` give `"0[s]1"`, as in DTR. Decoding is stopped
+    by the padding class only. `max_length` is used to encode labels for training (not ported
+    yet); decoding does not use it.
 
     Source: DTR `SRNTokenizer` (Apache-2.0).
     """
@@ -227,9 +231,14 @@ class SRNTokenizer(Node):
 
 @register_node("str.AttentionTokenizerModel@1")
 class AttentionTokenizerModel(Node):
-    """Decoding of MORAN's packed scores (`CustomASRNModel`): the best class of each of the
-    `max_length` steps of each image, written with the alphabet, cut at the first `$` (the
-    end) and stripped of surrounding spaces.
+    """Decoding of MORAN's scores (`CustomASRNModel`, `(B, max_length, K)`): the best class at
+    each step of each image, written with the alphabet, cut at the first `$` (the end) and
+    stripped of surrounding spaces. Scores with another number of steps than `max_length`
+    are rejected, so that steps are never grouped across images.
+
+    Differences from DTR: DTR took the scores packed, `(B * max_length, K)`, and grouped them
+    by `max_length` rows, which mixes images when the decoder ran another number of steps.
+    In the MORAN configuration both are 20, and the labels are the same.
 
     The alphabet is `separator.join(characters).split(separator)`, as in MORAN; class `i` is
     its entry `i`. Encoding labels for training is not ported yet.
@@ -238,8 +247,9 @@ class AttentionTokenizerModel(Node):
     of Canjie-Luo/MORAN_v2 (MIT).
     """
 
-    inputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "K")}
+    inputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "S", "K")}
     outputs: ClassVar[dict[str, Port]] = {"labels": _LABELS}
+    sizes: ClassVar[dict[str, str]] = {"S": "max_length"}
 
     def __init__(
         self,
@@ -248,15 +258,24 @@ class AttentionTokenizerModel(Node):
         max_length: int = 25,
     ) -> None:
         super().__init__()
+        if max_length <= 0:
+            raise ValueError(
+                f"AttentionTokenizerModel: max_length must be positive, got {max_length}"
+            )
         chars = list(characters) if characters is not None else list(MORAN_CHARACTERS)
         self.alphabet = separator.join(chars).split(separator)
         self.separator = separator
         self.max_length = max_length
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
-        best = inputs["logits"].max(1)[1].tolist()
+        logits: torch.Tensor = inputs["logits"]
+        if logits.dim() != 3 or logits.size(1) != self.max_length:
+            raise ValueError(
+                f"AttentionTokenizerModel: expected scores (B, {self.max_length}, K), got "
+                f"{tuple(logits.shape)}; max_length must be the number of decoder steps"
+            )
         texts = []
-        for start in range(0, len(best) - len(best) % self.max_length, self.max_length):
-            text = "".join(self.alphabet[i] for i in best[start : start + self.max_length])
+        for row in logits.max(2)[1].tolist():
+            text = "".join(self.alphabet[i] for i in row)
             texts.append(text.split("$")[0].strip())
         return {"labels": texts}

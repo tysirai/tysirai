@@ -79,6 +79,11 @@ class ASTERGridGenerator(nn.Module):
     under ASTER's names `inverse_kernel` and `target_coordinate_repr`, with
     `padding_matrix` and `target_control_points`; all four are buffers saved with the
     weights, as in DTR.
+
+    `padding_matrix` is the right-hand side of the three affine constraints of the TPS
+    system and is zero, as in aster.pytorch and in the checkpoint `Bekhouche/ASTER-STR`.
+    DTR initialised it to `[[0, 0], [1, 0], [0, 1]]`, which shifts the grid of a model built
+    without a checkpoint; with the checkpoint loaded, DTR computed with zeros too.
     """
 
     def __init__(self, F: int, I_r_size: Sequence[int]) -> None:
@@ -90,8 +95,7 @@ class ASTERGridGenerator(nn.Module):
         P_hat: torch.Tensor = tps.P_hat  # type: ignore[assignment]
         self.register_buffer("inverse_kernel", inv_delta_C.clone())
         self.register_buffer("target_coordinate_repr", P_hat.clone())
-        padding = torch.tensor([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]])
-        self.register_buffer("padding_matrix", padding)
+        self.register_buffer("padding_matrix", torch.zeros(3, 2))
         self.register_buffer("target_control_points", torch.tensor(C).float())
 
     def build_P_prime(self, batch_C_prime: torch.Tensor) -> torch.Tensor:
