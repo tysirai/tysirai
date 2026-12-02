@@ -71,7 +71,7 @@ def test_torch_refuses_what_the_scan_lets_through(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     torch.save({"x": Odd()}, tmp_path / "odd.pt")
-    monkeypatch.setattr(safety, "scan_checkpoint", lambda path: None)
+    monkeypatch.setattr(safety, "_scan", lambda data, path: None)
     with pytest.raises(UnsafeCheckpointError, match=r"refused by torch\.load"):
         load_checkpoint(tmp_path / "odd.pt")
 
@@ -120,7 +120,7 @@ def test_safetensors_is_read_directly(tmp_path: Path, monkeypatch: pytest.Monkey
     def fail(*args: object, **kwargs: object) -> None:
         raise AssertionError("a safetensors file was scanned or unpickled")
 
-    monkeypatch.setattr(safety, "scan_checkpoint", fail)
+    monkeypatch.setattr(safety, "_scan", fail)
     monkeypatch.setattr(torch, "load", fail)
     assert torch.equal(load_checkpoint(tmp_path / "model.safetensors")["w"], torch.ones(2, 2))
 
@@ -129,3 +129,44 @@ def test_output_must_be_safetensors(tmp_path: Path) -> None:
     torch.save({"w": torch.ones(2)}, tmp_path / "m.pt")
     with pytest.raises(ValueError, match=r"must be a \.safetensors file"):
         convert(tmp_path / "m.pt", tmp_path / "m.bin")
+
+
+def test_old_torch_refuses_pickles(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    torch.save({"w": torch.ones(2)}, tmp_path / "m.pt")
+    monkeypatch.setattr(torch, "__version__", "2.5.1+cpu")
+    with pytest.raises(UnsafeCheckpointError, match="CVE-2025-32434"):
+        load_checkpoint(tmp_path / "m.pt")
+    save_file({"w": torch.ones(2)}, tmp_path / "m.safetensors")
+    assert set(load_checkpoint(tmp_path / "m.safetensors")) == {"w"}
+
+
+def test_load_reads_the_bytes_it_scanned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = tmp_path / "m.pt"
+    torch.save({"w": torch.ones(2)}, path)
+    real = safety._scan
+
+    def then_swap(data: bytes, where: Path) -> None:
+        real(data, where)
+        torch.save({"x": Odd()}, path)  # replaced after the scan
+
+    monkeypatch.setattr(safety, "_scan", then_swap)
+    assert set(load_checkpoint(path)) == {"w"}
+
+
+def test_names_must_be_strings(tmp_path: Path) -> None:
+    torch.save({1: torch.ones(2), "1": torch.zeros(2)}, tmp_path / "m.pt")
+    with pytest.raises(ValueError, match=r"not strings: \['1'\]"):
+        load_checkpoint(tmp_path / "m.pt")
+
+
+def test_staging_file_is_private(tmp_path: Path) -> None:
+    torch.save({"w": torch.ones(2)}, tmp_path / "m.pt")
+    other = tmp_path / ".m.safetensors.tmp"  # staging of another conversion
+    other.write_bytes(b"busy")
+    convert(tmp_path / "m.pt", tmp_path / "m.safetensors")
+    assert other.read_bytes() == b"busy"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        ".m.safetensors.tmp",
+        "m.pt",
+        "m.safetensors",
+    ]
