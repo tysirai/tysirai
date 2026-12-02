@@ -1,6 +1,6 @@
 # Rebuild repositories
 
-A model is published in one of two kinds. A `hosted` repository ships its weights. A `rebuild` repository is used when the license of the original weights does not allow redistribution: it ships the graph, the card and a weight map, and the weights are produced on your machine from the original checkpoint, which you download from its official source.
+A model is published in one of two kinds. A `hosted` repository ships its weights. A `rebuild` repository is used when the license of the original weights does not allow redistribution: it ships the graph, the card and a weight map, and the weights are produced on your machine from the original checkpoint files, which you download from their official source.
 
 ## 1. The card
 
@@ -8,21 +8,29 @@ A model is published in one of two kinds. A `hosted` repository ships its weight
 kind: rebuild
 rebuild:
   method: remap
-  source:
-    url: https://example.org/original.pt   # official source of the original checkpoint
-    sha256: <sha256 of the original checkpoint>
+  sources:                                 # one or more original files, in this order
+    - url: https://example.org/original.pt # official source of the file
+      sha256: <sha256 of the file>
   map: weight_map.yaml                     # a file of the model folder
+```
+
+Some models are released as several files, for example one file per module with the same tensor names in each. Give each source a `prefix`: it is prepended to every tensor name of that file before the weight map runs, so the names cannot collide.
+
+```yaml
+  sources:
+    - {url: https://example.org/M0.pth, sha256: <sha256>, prefix: M0.}
+    - {url: https://example.org/M1.pth, sha256: <sha256>, prefix: M1.}
 ```
 
 `method: remake` with a `recipe` is the other way: the weights are trained from a recipe. It is declared in the card format; running it comes with the trainer.
 
 ## 2. The weight map
 
-`weight_map.yaml` turns the tensors of the original checkpoint into the state dict of the graph. The rules run in order. Each rule matches tensor names with a regular expression on the whole name, and must match at least one tensor.
+`weight_map.yaml` turns the tensors of the original checkpoint into the state dict of the graph. The rules run in order, on the merged and prefixed tensors of all sources. Each rule matches tensor names with a regular expression on the whole name, and must match at least one tensor.
 
 ```yaml
 schema: weight-map/1
-key: state_dict                  # nested state dict of the checkpoint (optional)
+key: state_dict                  # nested state dict in each original file (optional)
 rules:
   - drop: {match: '.*\.num_batches_tracked'}
   - rename: {match: 'module\.(.*)', to: 'nodes.\1'}
@@ -49,15 +57,15 @@ A rule fails when it matches no tensor (unless it says `optional: true`), needs 
 from tysirai.core.model import GraphModel
 from tysirai.models.remap import rebuild
 
-rebuild("toy", "original.pt", out="toy-weights")
+rebuild("toy", ["original.pt"], out="toy-weights")  # one path per source, in card order
 model = GraphModel.from_pretrained("toy-weights")
 ```
 
 `rebuild` runs these steps and writes nothing if one fails:
 
 1. `check_card` on the folder (files, graph, the `rebuild` section and its weight map);
-2. `config.json`, `tysirai.json`, the weight map and the original checkpoint are each read once and checked against their SHA-256 (in the card, and `source.sha256`); the steps below use those bytes, so a file changed during the call is never used;
-3. a safe read of the checkpoint (see [Converting checkpoints](converting-checkpoints.md));
+2. `config.json`, `tysirai.json`, the weight map and every original file are each read once and checked against their SHA-256 (in the card, and `sha256` of each source); the steps below use those bytes, so a file changed during the call is never used;
+3. a safe read of each original file (see [Converting checkpoints](converting-checkpoints.md)), the `prefix` of its source on every tensor name, and the merge of the files: a name given by two files is an error;
 4. the weight map;
 5. the result against the graph: every problem names the tensors concerned (missing, unexpected, wrong shape, wrong dtype);
 6. `model.safetensors`, which must match the SHA-256 recorded in `tysirai.json` at publication.
@@ -68,5 +76,5 @@ model = GraphModel.from_pretrained("toy-weights")
 
 1. Save the converted model with `save_pretrained`: `tysirai.json` records the SHA-256 of its weights.
 2. Remove `model.safetensors`, and add `weight_map.yaml`.
-3. Make the card with `make_card(..., rebuild={"method": "remap", "source": {...}, "map": "weight_map.yaml"})`.
-4. Check that `rebuild` reproduces the weights from the original checkpoint before publishing.
+3. Make the card with `make_card(..., rebuild={"method": "remap", "sources": [{...}], "map": "weight_map.yaml"})`.
+4. Check that `rebuild` reproduces the weights from the original files before publishing.

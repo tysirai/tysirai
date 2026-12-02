@@ -10,7 +10,8 @@ Hub) carries:
 - `library_name: tysirai`;
 - `tysirai`: name, version, kind, task, and the licenses of code, weights and training data.
 
-The body lists the interface, the lineage, the licenses and the fidelity tolerances.
+The body shows how to load and run the model (from the interface of the card), and lists the
+interface, the lineage, the licenses, the notes and the fidelity tolerances.
 `check_readme` reports every disagreement between a README and its card.
 
 Built on: huggingface_hub (ModelCard, ModelCardData).
@@ -19,7 +20,9 @@ Built on: huggingface_hub (ModelCard, ModelCardData).
 from __future__ import annotations
 
 import html
+import keyword
 import re
+import unicodedata
 from typing import TYPE_CHECKING, Any
 
 from huggingface_hub import ModelCard as HubCard
@@ -31,6 +34,8 @@ if TYPE_CHECKING:
 README_NAME = "README.md"
 _MARKDOWN = re.compile(r"[\\`*_{}\[\]<>|#!~]")
 """Characters escaped in card text, so that a card can only write literal text."""
+_URL = re.compile(r"https?://[^\s<>`\"'\\]+")
+"""A value that is exactly one web address, written as an autolink `<...>`."""
 GENERATED = "<!-- Generated from tysirai_card.yaml by TysirAI. Do not edit: edit the card. -->"
 
 HUB_LICENSES = frozenset(
@@ -186,6 +191,12 @@ def _text(value: str) -> str:
     return _MARKDOWN.sub(r"\\\g<0>", line)
 
 
+def _link(value: str) -> str:
+    """An autolink `<url>` when the value is exactly one http(s) address without whitespace,
+    angle brackets, backticks, quotes or backslashes; otherwise literal text (`_text`)."""
+    return f"<{value}>" if _URL.fullmatch(value) else _text(value)
+
+
 def _code(value: str) -> str:
     """Card text as an inline code span on one line."""
     line = " ".join(value.split())
@@ -205,8 +216,7 @@ def _body(card: ModelCard) -> str:
         "import tysirai",
         "",
         f'model = tysirai.load("hf://{card.name}@{card.version}")',
-        "```",
-        "",
+        *_usage(card),
         "## Interface",
         "",
         "| Slot | Name | Type |",
@@ -221,9 +231,9 @@ def _body(card: ModelCard) -> str:
     lineage = card.lineage
     lines += ["", "## Lineage", "", f"- Paper: {_text(lineage.paper)}"]
     if lineage.original_code:
-        lines.append(f"- Original code: {_text(lineage.original_code)}")
+        lines.append(f"- Original code: {_link(lineage.original_code)}")
     if lineage.original_weights:
-        lines.append(f"- Original weights: {_text(lineage.original_weights)}")
+        lines.append(f"- Original weights: {_link(lineage.original_weights)}")
     if lineage.training_data == "undisclosed":
         lines.append("- Training data: undisclosed")
     else:
@@ -241,6 +251,9 @@ def _body(card: ModelCard) -> str:
         f"- Weights: {_text(lic.weights)}",
         f"- Training data: {_text(lic.training_data)}",
     ]
+    if card.notes:
+        lines += ["", "## Notes", ""]
+        lines += [f"- {_text(note)}" for note in card.notes]
     if card.fidelity is not None:
         lines += ["", "## Fidelity", "", f"Fidelity set: {_code(card.fidelity.set)}.", ""]
         lines += ["| Output | atol | rtol |", "|---|---|---|"]
@@ -249,6 +262,60 @@ def _body(card: ModelCard) -> str:
             for name, tol in card.fidelity.tolerances.items()
         ]
     return "\n".join(lines) + "\n"
+
+
+def _usage(card: ModelCard) -> list[str]:
+    """How to run the model, from the interface of the card: the call with every input, each
+    output read by name, then the end of the code block and one line on the inputs.
+
+    An input whose name is a plain Python name is passed as `name=name`. Any other input is
+    passed as a JSON string key with a variable `x0`, `x1`, ...: names that are keywords, that
+    Python would rewrite (NFKC), or that clash with `model`, `outputs` or a generated variable.
+    The line on the inputs is escaped like the rest of the body."""
+    names = list(card.interface.inputs)
+    plain = {n for n in names if _plain_name(n)}
+    taken = set(plain) | RESERVED
+    args, described = [], []
+    for name, kind in card.interface.inputs.items():
+        if name in plain:
+            args.append(f"{name}={name}")
+            described.append(f"{_code(name)} is an input of type {_code(kind)}")
+        else:
+            value = next(f"x{i}" for i in range(len(names) + len(taken)) if f"x{i}" not in taken)
+            taken.add(value)
+            args.append(f"**{{{_literal(name)}: {value}}}")
+            described.append(f"{_code(value)} is the input {_code(name)}, of type {_code(kind)}")
+    lines = [f"outputs = model({', '.join(args)})"]
+    lines += [f"outputs[{_literal(name)}]" for name in card.interface.outputs]
+    lines += ["```", ""]
+    if described:
+        lines += ["; ".join(described) + ".", ""]
+    return lines
+
+
+RESERVED = frozenset({"model", "outputs", "tysirai", "__debug__"})
+"""Names of the usage example that an input variable must not take."""
+
+
+def _literal(name: str) -> str:
+    """An exact Python string literal of `name`, ASCII only (non-ASCII characters escaped),
+    in double quotes when `name` has none, the style of `ruff format`."""
+    text = ascii(name)
+    if text.startswith("'") and '"' not in name:
+        return '"' + text[1:-1].replace("\\'", "'") + '"'
+    return text
+
+
+def _plain_name(name: str) -> bool:
+    """A name usable as both keyword and variable: an identifier, not a keyword, unchanged by
+    Python's NFKC normalization, not one of the example's own names, and not `x<digits>`."""
+    return (
+        name.isidentifier()
+        and not keyword.iskeyword(name)
+        and unicodedata.normalize("NFKC", name) == name
+        and name not in RESERVED
+        and not re.fullmatch(r"x[0-9]+", name)
+    )
 
 
 def _cell(value: str) -> str:

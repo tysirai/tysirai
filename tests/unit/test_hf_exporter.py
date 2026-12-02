@@ -50,7 +50,7 @@ def test_readme_has_license_tags_task_and_lineage(card: ModelCard) -> None:
     assert meta["tysirai"]["name"] == "tysirai/toy" and meta["tysirai"]["task"] == "cls/toy"
     assert meta["tysirai"]["licenses"] == LICENSES
     assert GENERATED in text
-    assert "- Original code: https://example.org/code" in text
+    assert "- Original code: <https://example.org/code>" in text
     assert "- Training data: MJSynth (train), SynthText (train)" in text
     assert "| In | `x` | `features` |" in text
     assert check_readme(text, card) == []
@@ -188,3 +188,117 @@ def test_publish_checks_the_card_against_the_graph(folder: Path, tmp_path: Path)
     (folder / "tysirai_card.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
     with pytest.raises(CardError, match="task: card says 'str/recognition'"):
         host.publish(folder, "tysirai/toy", "v1")
+
+
+def test_readme_shows_how_to_run_the_model(card: ModelCard) -> None:
+    text = export_readme(card)
+    start = text.index("```python")
+    code = text[start : text.index("```\n", start + 3)].splitlines()[1:]
+    assert code == [
+        "import tysirai",
+        "",
+        'model = tysirai.load("hf://tysirai/toy@v1")',
+        "outputs = model(x=x)",
+        'outputs["cls:logits"]',
+        'outputs["cls:probs"]',
+    ]
+    assert "`x` is an input of type `features`." in text
+    assert check_readme(text, card) == []
+
+
+def test_usage_keeps_odd_names_literal(card: ModelCard) -> None:
+    iface = card.interface.model_copy(
+        update={
+            "inputs": {"class": "image", "a b\n```": "te`xt"},
+            "outputs": {'o"ut\n```': "Tensor"},
+        }
+    )
+    text = export_readme(card.model_copy(update={"interface": iface}))
+    assert r'outputs = model(**{"class": x0}, **{"a b\n```": x1})' in text
+    assert r"""outputs['o"ut\n```']""" in text
+    assert "`x0` is the input `class`, of type `image`; `x1` is the input" in text
+    assert "`x1` is the input ```` a b ``` ````, of type `` te`xt ``." in text
+    assert text.count("```python") == 1 and "\n```\n" in text
+
+
+def test_notes_are_a_literal_section(card: ModelCard) -> None:
+    assert "## Notes" not in export_readme(card)
+    noted = card.model_copy(update={"notes": ["Converted from <b>x</b> | see [here](y)", "Two"]})
+    text = export_readme(noted)
+    section = text[text.index("## Notes") :].split("\n\n")[1]
+    assert section.splitlines() == [
+        r"- Converted from &lt;b&gt;x&lt;/b&gt; \| see \[here\](y)",
+        "- Two",
+    ]
+    assert check_readme(text, noted) == []
+    assert check_readme(export_readme(card), noted) == [
+        "README.md: the body differs from the one generated from the card"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("value", "line"),
+    [
+        (
+            "https://www.dropbox.com/sh/abc/AAA_b?dl=0",
+            "- Original weights: <https://www.dropbox.com/sh/abc/AAA_b?dl=0>",
+        ),
+        ("http://example.org/a_b", "- Original weights: <http://example.org/a_b>"),
+        (
+            "https://example.org/a_b and more",
+            r"- Original weights: https://example.org/a\_b and more",
+        ),
+        ("https://example.org/<b>", r"- Original weights: https://example.org/&lt;b&gt;"),
+        ('https://example.org/"x"', r'- Original weights: https://example.org/"x"'),
+        ("ftp://example.org/a_b", r"- Original weights: ftp://example.org/a\_b"),
+        ("see https://example.org/a_b", r"- Original weights: see https://example.org/a\_b"),
+    ],
+)
+def test_single_urls_are_autolinks(card: ModelCard, value: str, line: str) -> None:
+    lineage = card.lineage.model_copy(update={"original_weights": value})
+    changed = card.model_copy(update={"lineage": lineage})
+    text = export_readme(changed)
+    assert line in text.splitlines()
+    assert check_readme(text, changed) == []
+
+
+@pytest.mark.parametrize(
+    ("inputs", "call"),
+    [
+        ({"x0": "features", "class": "features"}, 'model(**{"x0": x0}, **{"class": x1})'),
+        ({"model": "features"}, 'model(**{"model": x0})'),
+        ({"\u212a": "features", "K": "features"}, 'model(**{"\\u212a": x0}, K=K)'),
+        ({"\uff49\uff46": "features"}, 'model(**{"\\uff49\\uff46": x0})'),
+    ],
+)
+def test_usage_names_never_collide(card: ModelCard, inputs: dict, call: str) -> None:
+    from tysirai.hosts.exporters.huggingface import _usage
+
+    iface = card.interface.model_copy(update={"inputs": inputs})
+    first = _usage(card.model_copy(update={"interface": iface}))[0]
+    assert first == f"outputs = {call}"
+
+
+def test_usage_keys_are_exact_python_literals(card: ModelCard) -> None:
+    import ast
+
+    from tysirai.hosts.exporters.huggingface import _usage
+
+    names = {"\U0001f600": "features", "__debug__": "features", "x": "features"}
+    iface = card.interface.model_copy(update={"inputs": names, "outputs": {"\U0001f600": "y"}})
+    lines = _usage(card.model_copy(update={"interface": iface}))
+    call = ast.parse(lines[0]).body[0].value  # type: ignore[attr-defined]
+    keys = [k.value for kw in call.keywords if kw.arg is None for k in kw.value.keys]
+    named = [kw.arg for kw in call.keywords if kw.arg is not None]
+    assert keys == ["\U0001f600", "__debug__"] and named == ["x"]
+    assert ast.parse(lines[1]).body[0].value.slice.value == "\U0001f600"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("name", ["a", "it's", 'say "hi"', "both ' and \"", "\\", "\U0001f600\n"])
+def test_literal_is_exact(name: str) -> None:
+    import ast
+
+    from tysirai.hosts.exporters.huggingface import _literal
+
+    text = _literal(name)
+    assert ast.literal_eval(text) == name and text.isascii()

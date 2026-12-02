@@ -16,7 +16,7 @@ def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     out = Path(args[0]) if args else Path("docs/schema/graph-1.json")
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(json_schema(), indent=2) + "\n", encoding="utf-8")
+    out.write_text(json.dumps(json_schema(), indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"written: {out}")
 
 

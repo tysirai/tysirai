@@ -77,7 +77,7 @@ def publish(tmp_path: Path, model: GraphModel, ckpt: Path, wmap: dict = MAP) -> 
         name="tysirai/toy",
         version="v1",
         licenses=LICENSES,
-        rebuild={"method": "remap", "source": source, "map": MAP_NAME},
+        rebuild={"method": "remap", "sources": [source], "map": MAP_NAME},
     ).save(folder)
     return folder
 
@@ -88,7 +88,7 @@ def test_rebuild_reproduces_the_published_weights(
     published = model.save_pretrained(tmp_path / "hosted") / WEIGHTS_NAME
     folder = publish(tmp_path, model, ckpt)
     assert check_card(folder).kind == "rebuild"
-    weights = rebuild(folder, ckpt, out=tmp_path / "out")
+    weights = rebuild(folder, [ckpt], out=tmp_path / "out")
     assert sha256_file(weights) == sha256_file(published)
     loaded = GraphModel.from_pretrained(tmp_path / "out")
     x = torch.randn(2, 16)
@@ -100,9 +100,9 @@ def test_model_folder_is_never_changed(tmp_path: Path, model: GraphModel, ckpt: 
     folder = publish(tmp_path, model, ckpt)
     for inside in (folder, folder / "rebuilt"):
         with pytest.raises(ValueError, match="outside the model folder"):
-            rebuild(folder, ckpt, out=inside)
-    rebuild(folder, ckpt, out=tmp_path / "out")
-    rebuild(folder, ckpt, out=tmp_path / "out")  # a retry replaces the same files
+            rebuild(folder, [ckpt], out=inside)
+    rebuild(folder, [ckpt], out=tmp_path / "out")
+    rebuild(folder, [ckpt], out=tmp_path / "out")  # a retry replaces the same files
     assert check_card(folder).kind == "rebuild"
     assert sorted(p.name for p in (tmp_path / "out").iterdir()) == [
         CONFIG_NAME,
@@ -130,7 +130,7 @@ def test_failed_replacement_restores_the_previous_output(
 
     monkeypatch.setattr(os, "replace", fail_on_meta)
     with pytest.raises(OSError, match="disk full"):
-        rebuild(folder, ckpt, out=out)
+        rebuild(folder, [ckpt], out=out)
     assert sorted(p.name for p in out.iterdir()) == [CONFIG_NAME, WEIGHTS_NAME, "tysirai.json"]
     for name in (CONFIG_NAME, "tysirai.json", WEIGHTS_NAME):
         assert (out / name).read_text(encoding="utf-8") == f"previous {name}"
@@ -140,7 +140,7 @@ def test_wrong_map_names_the_tensors(tmp_path: Path, model: GraphModel, ckpt: Pa
     wmap = {**MAP, "rules": [r for r in MAP["rules"] if "transpose" not in r]}
     folder = publish(tmp_path, model, ckpt, wmap)
     with pytest.raises(RemapError) as info:
-        rebuild(folder, ckpt, out=tmp_path / "out")
+        rebuild(folder, [ckpt], out=tmp_path / "out")
     assert info.value.errors == ["nodes.proj.module.weight: shape [16, 8], the graph has [8, 16]"]
     assert not (tmp_path / "out" / WEIGHTS_NAME).exists()
 
@@ -149,7 +149,7 @@ def test_wrong_map_names_the_tensors(tmp_path: Path, model: GraphModel, ckpt: Pa
     rules[2] = {"transpose": {"match": r"net\.proj\.module\.weight"}}
     folder = publish(tmp_path, model, ckpt, {**MAP, "rules": rules})
     with pytest.raises(RemapError) as info:
-        rebuild(folder, ckpt, out=tmp_path / "out")
+        rebuild(folder, [ckpt], out=tmp_path / "out")
     assert info.value.errors[0] == (
         "missing tensors: ['nodes.head.fc.bias', 'nodes.head.fc.weight', "
         "'nodes.proj.module.bias', 'nodes.proj.module.weight']"
@@ -160,7 +160,7 @@ def test_wrong_map_names_the_tensors(tmp_path: Path, model: GraphModel, ckpt: Pa
 def test_dtype_mismatch_is_named(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
     folder = publish(tmp_path, model, ckpt, {**MAP, "rules": MAP["rules"][:-1]})
     with pytest.raises(RemapError, match=r"nodes\.head\.fc\.bias: dtype torch\.float64"):
-        rebuild(folder, ckpt, out=tmp_path / "out")
+        rebuild(folder, [ckpt], out=tmp_path / "out")
 
 
 def test_wrong_checkpoint_is_refused(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
@@ -168,7 +168,7 @@ def test_wrong_checkpoint_is_refused(tmp_path: Path, model: GraphModel, ckpt: Pa
     other = tmp_path / "other.pt"
     torch.save({"state_dict": {}}, other)
     with pytest.raises(RemapError, match=r"other\.pt: does not match the SHA-256 of https"):
-        rebuild(folder, other, out=tmp_path / "out")
+        rebuild(folder, [other], out=tmp_path / "out")
 
 
 def test_rule_that_matches_nothing(model: GraphModel) -> None:
@@ -229,7 +229,7 @@ def test_card_checks_for_rebuild(tmp_path: Path, model: GraphModel, ckpt: Path) 
         name="tysirai/toy",
         version="v1",
         licenses=LICENSES,
-        rebuild={"method": "remap", "source": {"url": URL, "sha256": "0" * 64}, "map": MAP_NAME},
+        rebuild={"method": "remap", "sources": [{"url": URL, "sha256": "0" * 64}], "map": MAP_NAME},
     ).save(folder)
     with pytest.raises(CardError, match=r"rebuild\.map: .*not a regular expression"):
         check_card(folder)
@@ -238,7 +238,7 @@ def test_card_checks_for_rebuild(tmp_path: Path, model: GraphModel, ckpt: Path) 
     (folder / CARD_NAME).write_text(yaml.safe_dump(data), encoding="utf-8")
     with pytest.raises(CardError, match=r"rebuild\.map: 'other\.yaml' is not a file"):
         check_card(folder)
-    with pytest.raises(CardError, match="remap needs source and map"):
+    with pytest.raises(CardError, match="remap needs sources and map"):
         make_card(
             folder, name="tysirai/toy", version="v1", licenses=LICENSES, rebuild={"method": "remap"}
         )
@@ -255,7 +255,7 @@ def test_remake_is_declared_only(tmp_path: Path, model: GraphModel, ckpt: Path) 
         rebuild={"method": "remake", "recipe": "recipe.yaml"},
     ).save(folder)
     with pytest.raises(NotImplementedError, match="comes with the trainer"):
-        rebuild(folder, ckpt, out=tmp_path / "out")
+        rebuild(folder, [ckpt], out=tmp_path / "out")
 
 
 @pytest.mark.skipif(
@@ -267,7 +267,7 @@ def test_rebuild_from_a_pickle_state_dict(tmp_path: Path, model: GraphModel) -> 
     state = original_checkpoint(model.executor.state_dict())
     torch.save({"state_dict": state, "epoch": 3}, ckpt)
     folder = publish(tmp_path, model, ckpt, {**MAP, "key": "state_dict"})
-    weights = rebuild(folder, ckpt, out=tmp_path / "out")
+    weights = rebuild(folder, [ckpt], out=tmp_path / "out")
     assert GraphModel.from_pretrained(weights.parent).document.task == "cls/toy"
 
 
@@ -301,7 +301,7 @@ def test_files_are_used_as_checked(
     with pytest.raises(
         RemapError, match=r"weight_map\.yaml: does not match its SHA-256 in the card"
     ):
-        rebuild(folder, ckpt, out=tmp_path / "out")
+        rebuild(folder, [ckpt], out=tmp_path / "out")
 
 
 def test_failed_rebuild_keeps_the_previous_output(
@@ -312,7 +312,7 @@ def test_failed_rebuild_keeps_the_previous_output(
     (out / CONFIG_NAME).write_text("previous", encoding="utf-8")
     folder = publish(tmp_path, model, ckpt, {**MAP, "rules": MAP["rules"][:-1]})
     with pytest.raises(RemapError, match="dtype"):
-        rebuild(folder, ckpt, out=out)
+        rebuild(folder, [ckpt], out=out)
     assert sorted(p.name for p in out.iterdir()) == [CONFIG_NAME]
     assert (out / CONFIG_NAME).read_text(encoding="utf-8") == "previous"
 
@@ -341,10 +341,123 @@ def test_metadata_must_fit_the_rebuilt_folder(
         licenses=LICENSES,
         rebuild={
             "method": "remap",
-            "source": {"url": URL, "sha256": sha256_file(ckpt)},
+            "sources": [{"url": URL, "sha256": sha256_file(ckpt)}],
             "map": MAP_NAME,
         },
     ).save(folder)
     with pytest.raises(RemapError, match=message):
-        rebuild(folder, ckpt, out=tmp_path / "out")
+        rebuild(folder, [ckpt], out=tmp_path / "out")
     assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())
+
+
+TWO_FILES_MAP = {
+    "schema": "weight-map/1",
+    "rules": [
+        {"rename": {"match": r"P\.(.*)", "to": r"nodes.proj.module.\1"}},
+        {"rename": {"match": r"H\.(.*)", "to": r"nodes.head.fc.\1"}},
+        {"transpose": {"match": r"nodes\.proj\.module\.weight"}},
+        {"cast": {"match": ".*", "dtype": "float32"}},
+    ],
+}
+
+
+def two_files(tmp_path: Path, model: GraphModel) -> list[Path]:
+    """The weights of `model` in two original files that use the same tensor names."""
+    ours = model.executor.state_dict()
+    parts = {
+        "proj.safetensors": {
+            "weight": ours["nodes.proj.module.weight"].t().double().contiguous(),
+            "bias": ours["nodes.proj.module.bias"].double(),
+        },
+        "head.safetensors": {
+            "weight": ours["nodes.head.fc.weight"].double(),
+            "bias": ours["nodes.head.fc.bias"].double(),
+        },
+    }
+    paths = []
+    for name, tensors in parts.items():
+        save_file(tensors, tmp_path / name)
+        paths.append(tmp_path / name)
+    return paths
+
+
+def publish_sources(
+    tmp_path: Path, model: GraphModel, paths: list[Path], prefixes: list[str | None]
+) -> Path:
+    folder = model.save_pretrained(tmp_path / "pub")
+    (folder / WEIGHTS_NAME).unlink(missing_ok=True)
+    (folder / MAP_NAME).write_text(yaml.safe_dump(TWO_FILES_MAP), encoding="utf-8")
+    sources = [
+        {"url": f"{URL}/{p.name}", "sha256": sha256_file(p), **({"prefix": x} if x else {})}
+        for p, x in zip(paths, prefixes, strict=True)
+    ]
+    make_card(
+        folder,
+        name="tysirai/toy",
+        version="v1",
+        licenses=LICENSES,
+        rebuild={"method": "remap", "sources": sources, "map": MAP_NAME},
+    ).save(folder)
+    return folder
+
+
+def test_rebuild_from_several_files_with_prefixes(tmp_path: Path, model: GraphModel) -> None:
+    published = model.save_pretrained(tmp_path / "hosted") / WEIGHTS_NAME
+    paths = two_files(tmp_path, model)
+    folder = publish_sources(tmp_path, model, paths, ["P.", "H."])
+    card = check_card(folder)
+    assert card.rebuild is not None and card.rebuild.sources is not None
+    assert [s.prefix for s in card.rebuild.sources] == ["P.", "H."]
+    weights = rebuild(folder, paths, out=tmp_path / "out")
+    assert sha256_file(weights) == sha256_file(published)
+
+
+def test_several_files_in_the_wrong_order_or_number(tmp_path: Path, model: GraphModel) -> None:
+    paths = two_files(tmp_path, model)
+    folder = publish_sources(tmp_path, model, paths, ["P.", "H."])
+    with pytest.raises(RemapError) as info:
+        rebuild(folder, paths[::-1], out=tmp_path / "out")
+    assert info.value.errors == [
+        f"head.safetensors: does not match the SHA-256 of {URL}/proj.safetensors",
+        f"proj.safetensors: does not match the SHA-256 of {URL}/head.safetensors",
+    ]
+    with pytest.raises(RemapError, match="1 checkpoints given, the card lists 2 sources"):
+        rebuild(folder, paths[:1], out=tmp_path / "out")
+    with pytest.raises(TypeError, match="a list of paths"):
+        rebuild(folder, paths[0], out=tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_names_given_by_two_files_are_refused(tmp_path: Path, model: GraphModel) -> None:
+    paths = two_files(tmp_path, model)
+    folder = publish_sources(tmp_path, model, paths, [None, None])
+    with pytest.raises(RemapError) as info:
+        rebuild(folder, paths, out=tmp_path / "out")
+    assert info.value.errors == [
+        "'bias' is given by proj.safetensors and head.safetensors",
+        "'weight' is given by proj.safetensors and head.safetensors",
+    ]
+
+
+def test_card_needs_at_least_one_source(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
+    folder = publish(tmp_path, model, ckpt)
+    with pytest.raises(CardError, match=r"rebuild\.sources: List should have at least 1 item"):
+        make_card(
+            folder,
+            name="tysirai/toy",
+            version="v1",
+            licenses=LICENSES,
+            rebuild={"method": "remap", "sources": [], "map": MAP_NAME},
+        )
+    with pytest.raises(CardError, match=r"rebuild\.sources\.0\.prefix"):
+        make_card(
+            folder,
+            name="tysirai/toy",
+            version="v1",
+            licenses=LICENSES,
+            rebuild={
+                "method": "remap",
+                "sources": [{"url": URL, "sha256": "0" * 64, "prefix": ""}],
+                "map": MAP_NAME,
+            },
+        )

@@ -39,6 +39,8 @@ NOT_MODEL_FILES = frozenset({CARD_NAME, HOST_MANIFEST, "README.md"})
 """The card, the record of a host version, and the host README (generated from the card)."""
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 NonEmpty = Annotated[str, Field(min_length=1)]
+Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
+"""One line of plain text, not blank."""
 
 
 class CardError(ValueError):
@@ -122,29 +124,32 @@ class Fidelity(_Strict):
 
 
 class Source(_Strict):
-    """The original checkpoint: its official source and its SHA-256."""
+    """One original checkpoint file: its official source, its SHA-256 and a name prefix."""
 
     url: NonEmpty
     sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    prefix: NonEmpty | None = None
+    """Prepended to every tensor name of this file before the weight map runs (`M0.`), so
+    that files with the same tensor names do not collide."""
 
 
 class Rebuild(_Strict):
     """How a `rebuild` model produces its weights locally.
 
-    `remap`: convert the original checkpoint `source` with the weight map `map`, a file of the
-    model folder (`models.remap`). `remake`: train from the recipe `recipe`; declared here, run
-    by the trainer.
+    `remap`: convert the original checkpoint files `sources` (one or more, in this order) with
+    the weight map `map`, a file of the model folder (`models.remap`). `remake`: train from the
+    recipe `recipe`; declared here, run by the trainer.
     """
 
     method: Literal["remap", "remake"]
-    source: Source | None = None
+    sources: list[Source] | None = Field(default=None, min_length=1)
     map: NonEmpty | None = None
     recipe: NonEmpty | None = None
 
     @model_validator(mode="after")
     def _check(self) -> Rebuild:
-        if self.method == "remap" and (self.source is None or self.map is None):
-            raise ValueError("remap needs source and map")
+        if self.method == "remap" and (self.sources is None or self.map is None):
+            raise ValueError("remap needs sources and map")
         if self.method == "remake" and self.recipe is None:
             raise ValueError("remake needs recipe")
         return self
@@ -169,6 +174,8 @@ class ModelCard(_Strict):
     fidelity: Fidelity | None = None
     rebuild: Rebuild | None = None
     """Required for a `rebuild` model, absent for a `hosted` one."""
+    notes: list[Line] = Field(default_factory=list)
+    """Facts a user should know (conversion, fixes, terms of the authors), one line each."""
 
     @model_validator(mode="after")
     def _check(self) -> ModelCard:
@@ -193,6 +200,8 @@ class ModelCard(_Strict):
     def to_yaml(self) -> str:
         """The card as YAML, in field order."""
         data = self.model_dump(mode="json", exclude_none=True)
+        if not data["notes"]:
+            del data["notes"]
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
     def save(self, folder: str | Path) -> Path:
@@ -205,7 +214,7 @@ class ModelCard(_Strict):
         path = Path(folder) / CARD_NAME
         tmp = path.with_name(f".{CARD_NAME}.{uuid.uuid4().hex}.tmp")
         try:
-            tmp.write_text(self.to_yaml(), encoding="utf-8")
+            tmp.write_text(self.to_yaml(), encoding="utf-8", newline="\n")
             os.replace(tmp, path)
         except BaseException:
             tmp.unlink(missing_ok=True)
@@ -249,6 +258,7 @@ def make_card(
     lineage: Lineage | dict[str, Any] | None = None,
     fidelity: Fidelity | dict[str, Any] | None = None,
     rebuild: Rebuild | dict[str, Any] | None = None,
+    notes: list[str] | None = None,
 ) -> ModelCard:
     """A card for a model folder you made: task and interface from its graph, files hashed.
 
@@ -277,6 +287,7 @@ def make_card(
             "files": files,
             **({"fidelity": _dump(fidelity)} if fidelity is not None else {}),
             **({"rebuild": _dump(rebuild)} if rebuild is not None else {}),
+            **({"notes": list(notes)} if notes else {}),
         },
         source=str(folder),
     )

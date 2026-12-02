@@ -104,7 +104,7 @@ class GraphModel(nn.Module):
         for name, bound in self.graph.nodes.items():
             if bound.node_type.registered:
                 doc.nodes[name].type = bound.node_type.name
-        (folder / CONFIG_NAME).write_text(doc.to_json(), encoding="utf-8")
+        (folder / CONFIG_NAME).write_text(doc.to_json(), encoding="utf-8", newline="\n")
         save_model(self.executor, str(folder / WEIGHTS_NAME))
         meta = {
             "framework": "tysirai",
@@ -113,7 +113,9 @@ class GraphModel(nn.Module):
             "nodes": sorted({n.node_type.name for n in self.graph.nodes.values()}),
             "files": {name: _sha256(folder / name) for name in (CONFIG_NAME, WEIGHTS_NAME)},
         }
-        (folder / META_NAME).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        (folder / META_NAME).write_text(
+            json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
         return folder
 
     @classmethod
