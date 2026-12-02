@@ -1,0 +1,270 @@
+"""Hugging Face host backend, on an in-memory fake of the Hub API (and optionally the real Hub)."""
+
+from __future__ import annotations
+
+import fnmatch
+import hashlib
+import os
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from huggingface_hub import CommitOperationAdd, CommitOperationDelete
+from huggingface_hub.utils import HfHubHTTPError, RepositoryNotFoundError
+
+from tysirai.hosts import (
+    HostConfig,
+    IntegrityError,
+    NotFoundError,
+    Publisher,
+    Resolved,
+    Store,
+    UserConfig,
+    VersionExistsError,
+)
+from tysirai.hosts.huggingface import HuggingFaceHost
+from tysirai.hosts.resolver import open_hosts
+
+
+def _err(cls: type[Exception], message: str, status: int = 404) -> Exception:
+    """A huggingface_hub error without its version-specific constructor (no HTTP response)."""
+    exc = cls.__new__(cls)
+    Exception.__init__(exc, message)
+    return exc
+
+
+@dataclass
+class _Tag:
+    name: str
+    target_commit: str
+
+
+@dataclass
+class _Refs:
+    tags: list[_Tag]
+
+
+@dataclass
+class _CommitInfo:
+    oid: str
+
+
+@dataclass
+class FakeHub:
+    """Repositories as commits (path -> bytes) and tags, enough for the host backend."""
+
+    repos: dict[str, list[tuple[str, dict[str, bytes]]]] = field(default_factory=dict)
+    tags: dict[str, dict[str, str]] = field(default_factory=dict)
+    downloads: int = 0
+
+    def _need(self, repo: str) -> None:
+        if repo not in self.repos:
+            raise _err(RepositoryNotFoundError, f"{repo} not found")
+
+    def _tree(self, repo: str, revision: str | None) -> dict[str, bytes]:
+        self._need(repo)
+        commits = self.repos[repo]
+        if revision is None:
+            return commits[-1][1] if commits else {}
+        for oid, tree in commits:
+            if oid == revision:
+                return tree
+        raise _err(RepositoryNotFoundError, f"revision {revision}")
+
+    def create_repo(self, repo: str, private: bool = True, exist_ok: bool = False) -> str:
+        self.repos.setdefault(repo, [])
+        self.tags.setdefault(repo, {})
+        return f"https://huggingface.co/{repo}"
+
+    def list_repo_refs(self, repo: str) -> _Refs:
+        self._need(repo)
+        return _Refs([_Tag(n, c) for n, c in self.tags[repo].items()])
+
+    def list_repo_files(self, repo: str) -> list[str]:
+        return sorted(self._tree(repo, None))
+
+    def create_commit(self, repo: str, ops: list[Any], commit_message: str) -> _CommitInfo:
+        tree = dict(self._tree(repo, None))
+        for op in ops:
+            if isinstance(op, CommitOperationAdd):
+                src = op.path_or_fileobj
+                tree[op.path_in_repo] = (
+                    src if isinstance(src, bytes) else Path(str(src)).read_bytes()
+                )
+            elif isinstance(op, CommitOperationDelete):
+                tree.pop(op.path_in_repo, None)
+        oid = uuid.uuid4().hex
+        self.repos[repo].append((oid, tree))
+        return _CommitInfo(oid)
+
+    def create_tag(self, repo: str, tag: str, revision: str) -> None:
+        if tag in self.tags[repo]:
+            raise _err(HfHubHTTPError, f"tag {tag} exists", 409)
+        self.tags[repo][tag] = revision
+
+    def hf_hub_download(self, repo: str, filename: str, revision: str) -> str:
+        data = self._tree(repo, revision)[filename]
+        path = Path(os.environ["FAKE_HUB_DIR"]) / uuid.uuid4().hex
+        path.write_bytes(data)
+        return str(path)
+
+    def snapshot_download(
+        self, repo: str, revision: str, allow_patterns: list[str], local_dir: str
+    ) -> str:
+        self.downloads += 1
+        for rel, data in self._tree(repo, revision).items():
+            if any(fnmatch.fnmatchcase(rel, p) for p in allow_patterns):  # as the Hub does
+                dest = Path(local_dir) / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+        (Path(local_dir) / ".cache").mkdir(exist_ok=True)
+        return local_dir
+
+
+def make_folder(path: Path, text: str = "weights") -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "config.json").write_text('{"a": 1}', encoding="utf-8")
+    (path / "sub").mkdir(exist_ok=True)
+    (path / "sub" / "model.bin").write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def hub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FakeHub:
+    (tmp_path / "dl").mkdir()
+    monkeypatch.setenv("FAKE_HUB_DIR", str(tmp_path / "dl"))
+    return FakeHub()
+
+
+@pytest.fixture
+def host(hub: FakeHub, tmp_path: Path) -> HuggingFaceHost:
+    return HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=hub)
+
+
+def test_is_a_store_and_publisher(host: HuggingFaceHost) -> None:
+    assert isinstance(host, Store) and isinstance(host, Publisher)
+
+
+def test_publish_resolve_fetch(host: HuggingFaceHost, hub: FakeHub, tmp_path: Path) -> None:
+    published = host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    assert published.revision and set(published.files) == {"config.json", "sub/model.bin"}
+    host.publish(make_folder(tmp_path / "b", "other"), "tysirai/toy", "v2")
+    assert host.versions("tysirai/toy") == ["v1", "v2"]
+    v1 = host.resolve("tysirai/toy", "v1")
+    assert v1.files == published.files and v1.revision == published.revision
+    assert host.resolve("tysirai/toy").version == "v2"
+    folder = host.fetch(v1)
+    assert (folder / "sub" / "model.bin").read_text(encoding="utf-8") == "weights"
+    assert not (folder / ".cache").exists()
+    host.fetch(v1)
+    assert hub.downloads == 1  # the second fetch uses the cache
+
+
+def test_head_keeps_only_the_latest_version_files(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path
+) -> None:
+    host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    other = tmp_path / "b"
+    other.mkdir()
+    (other / "weights.safetensors").write_bytes(b"\x00")
+    host.publish(other, "tysirai/toy", "v2")
+    assert hub.list_repo_files("tysirai/toy") == ["manifest.json", "weights.safetensors"]
+    old = host.fetch(host.resolve("tysirai/toy", "v1"))  # v1 is still reachable by its tag
+    assert (old / "config.json").is_file()
+
+
+def test_versions_are_frozen(host: HuggingFaceHost, tmp_path: Path) -> None:
+    host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    with pytest.raises(VersionExistsError):
+        host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+
+
+def test_concurrent_tag_is_reported(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = hub.create_tag
+
+    def race(repo: str, tag: str, revision: str) -> None:
+        real(repo, tag, "someone-else")  # another publisher tags first
+        real(repo, tag, revision)
+
+    monkeypatch.setattr(hub, "create_tag", race)
+    with pytest.raises(VersionExistsError, match="concurrently"):
+        host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+
+
+def test_not_found_and_namespace(host: HuggingFaceHost, tmp_path: Path) -> None:
+    assert host.versions("tysirai/none") == []
+    with pytest.raises(NotFoundError):
+        host.resolve("tysirai/none")
+    with pytest.raises(NotFoundError, match="serves 'tysirai'"):
+        host.resolve("other/toy")
+    host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    with pytest.raises(NotFoundError, match=r"has \['v1'\]"):
+        host.resolve("tysirai/toy", "v9")
+
+
+def test_tampered_download_is_rejected(host: HuggingFaceHost, hub: FakeHub, tmp_path: Path) -> None:
+    host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    resolved = host.resolve("tysirai/toy", "v1")
+    _oid, tree = hub.repos["tysirai/toy"][-1]
+    tree["config.json"] = b"tampered"
+    with pytest.raises(IntegrityError):
+        host.fetch(resolved)
+    assert not any((tmp_path / "cache").rglob(".tmp-*"))
+
+
+def test_unsafe_manifest_paths_are_rejected(host: HuggingFaceHost) -> None:
+    evil = Resolved("tysirai/toy", "v1", "hf", "abc", {"../escape": "0" * 64})
+    with pytest.raises(IntegrityError, match="invalid file path"):
+        host.fetch(evil)
+
+
+def test_offline_uses_the_cache(
+    host: HuggingFaceHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.hosts.huggingface as hfmod
+
+    host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    folder = host.fetch(host.resolve("tysirai/toy", "v1"))
+    monkeypatch.setattr(hfmod.hf_constants, "HF_HUB_OFFLINE", True)
+    assert host.versions("tysirai/toy") == ["v1"]
+    resolved = host.resolve("tysirai/toy")
+    assert resolved.version == "v1" and resolved.revision
+    assert host.fetch(resolved) == folder
+
+
+def test_backend_is_registered() -> None:
+    config = UserConfig(hosts=[HostConfig(name="hf", kind="huggingface", namespace="tysirai")])
+    (store,) = open_hosts(config)
+    assert isinstance(store, HuggingFaceHost) and store.namespace == "tysirai"
+
+
+@pytest.mark.network
+@pytest.mark.skipif(os.environ.get("TYSIRAI_HF_TEST") != "1", reason="set TYSIRAI_HF_TEST=1")
+def test_round_trip_on_the_hub(tmp_path: Path) -> None:
+    host = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache")
+    repo = "tysirai/test-store"
+    version = f"v{len(host.versions(repo)) + 1}"
+    src = make_folder(tmp_path / "src", hashlib.sha256(uuid.uuid4().bytes).hexdigest())
+    published = host.publish(src, repo, version)
+    resolved = host.resolve(repo, version)
+    assert resolved.files == published.files and resolved.revision == published.revision
+    folder = host.fetch(resolved)
+    assert (folder / "sub" / "model.bin").read_text(encoding="utf-8") == (
+        src / "sub" / "model.bin"
+    ).read_text(encoding="utf-8")
+    with pytest.raises(VersionExistsError):
+        host.publish(src, repo, version)
+
+
+def test_file_names_with_wildcards(host: HuggingFaceHost, tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "weights[1].bin").write_bytes(b"\x01")
+    (src / "weights1.bin").write_bytes(b"\x02")  # would match the unescaped pattern
+    host.publish(src, "tysirai/toy", "v1")
+    folder = host.fetch(host.resolve("tysirai/toy", "v1"))
+    assert (folder / "weights[1].bin").read_bytes() == b"\x01"

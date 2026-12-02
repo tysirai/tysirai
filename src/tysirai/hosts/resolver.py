@@ -1,7 +1,7 @@
 """Open the configured hosts and resolve names through them, in order.
 
 A backend is a factory from a `HostConfig` to a `Store` (and, if it can, a `Publisher`).
-Backends register by kind; `filesystem` is built in, `huggingface` is added with its backend.
+Backends register by kind; `filesystem` and `huggingface` are built in.
 """
 
 from __future__ import annotations
@@ -20,7 +20,13 @@ def _filesystem(config: HostConfig) -> Store:
     return FilesystemHost(config.name, config.root)
 
 
-BACKENDS: dict[str, Factory] = {"filesystem": _filesystem}
+def _huggingface(config: HostConfig) -> Store:
+    from tysirai.hosts.huggingface import HuggingFaceHost
+
+    return HuggingFaceHost(config.name, config.namespace or "tysirai", token_env=config.token_env)
+
+
+BACKENDS: dict[str, Factory] = {"filesystem": _filesystem, "huggingface": _huggingface}
 """Host kind to backend factory."""
 
 
