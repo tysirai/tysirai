@@ -17,6 +17,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
@@ -77,8 +78,6 @@ class GraphModel(nn.Module):
 
     def save_pretrained(self, path: str | Path) -> Path:
         """Write `config.json`, `model.safetensors` and `tysirai.json` into `path`."""
-        from tysirai import __version__
-
         folder = Path(path)
         folder.mkdir(parents=True, exist_ok=True)
         # Registered node types are written with their resolved version, so a later release
@@ -91,7 +90,7 @@ class GraphModel(nn.Module):
         save_model(self.executor, str(folder / WEIGHTS_NAME))
         meta = {
             "framework": "tysirai",
-            "framework_version": __version__,
+            "framework_version": _framework_version(),
             "schema": CURRENT_SCHEMA,
             "nodes": sorted({n.node_type.name for n in self.graph.nodes.values()}),
             "files": {name: _sha256(folder / name) for name in (CONFIG_NAME, WEIGHTS_NAME)},
@@ -156,6 +155,14 @@ def verify_folder(folder: Path) -> dict[str, Any]:
         if _sha256(file) != digest:
             raise IntegrityError(f"{name} does not match its recorded SHA-256")
     return meta
+
+
+def _framework_version() -> str:
+    """Installed version of the `tysirai` distribution, read from its metadata."""
+    try:
+        return version("tysirai")
+    except PackageNotFoundError:  # running from a source tree without installation
+        return "0.0.0+unknown"
 
 
 def _sha256(path: Path) -> str:
