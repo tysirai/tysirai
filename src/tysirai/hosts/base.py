@@ -1,4 +1,100 @@
-"""Interfaces: Store, Publisher, Archive, Tracker, Launcher.
+"""Interfaces of external services: `Store`, `Publisher`, `Archive`, `Tracker`, `Launcher`.
+
+Every external service is reached through one of these interfaces, with one backend per
+service. Hugging Face is the first host, not a fixed part of the design: a new host is added
+by writing a backend, without changing cards, configurations or runs. `Store` and `Publisher`
+are implemented in this release; the other interfaces are declared for later backends.
 
 Built on: typing.Protocol.
 """
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol, runtime_checkable
+
+
+class HostError(RuntimeError):
+    """A host cannot do what was asked."""
+
+
+class NotFoundError(HostError, LookupError):
+    """The name or version does not exist on the host."""
+
+
+class VersionExistsError(HostError):
+    """A version is frozen: it cannot be published twice."""
+
+
+@dataclass(frozen=True)
+class Resolved:
+    """A name resolved to a frozen version on one host."""
+
+    repo: str
+    """`org/name`."""
+    version: str
+    """Our version tag, for example `v1`."""
+    host: str
+    """Name of the host in the user configuration."""
+    revision: str | None = None
+    """Revision of the host (for example a git commit), kept as extra information."""
+    files: dict[str, str] = field(default_factory=dict)
+    """SHA-256 of every file, when the host records them."""
+
+
+@runtime_checkable
+class Store(Protocol):
+    """Read access to published items."""
+
+    name: str
+
+    def versions(self, repo: str) -> list[str]:
+        """Published versions of `org/name`, oldest first. Empty if the repo does not exist."""
+        ...
+
+    def resolve(self, repo: str, version: str | None = None) -> Resolved:
+        """Resolve a version (`v1`, `latest` or `None` for the latest). Raises `NotFoundError`."""
+        ...
+
+    def fetch(self, resolved: Resolved) -> Path:
+        """Local folder with the files of a resolved version, checked against their checksums."""
+        ...
+
+
+@runtime_checkable
+class Publisher(Protocol):
+    """Write access: publish a folder as a new frozen version."""
+
+    name: str
+
+    def publish(self, folder: Path, repo: str, version: str) -> Resolved:
+        """Publish `folder` as `repo@version`. Raises `VersionExistsError` if it exists."""
+        ...
+
+
+@runtime_checkable
+class Archive(Protocol):
+    """Long-term archive with a citable identifier (for example a DOI). Planned."""
+
+    def archive(self, folder: Path, metadata: dict[str, Any]) -> str:
+        """Archive a folder; return its identifier."""
+        ...
+
+
+@runtime_checkable
+class Tracker(Protocol):
+    """Experiment tracker for training logs. Planned; the run directory is the default."""
+
+    def log(self, step: int, values: dict[str, float]) -> None:
+        """Log scalar values at a step."""
+        ...
+
+
+@runtime_checkable
+class Launcher(Protocol):
+    """Compute for sweeps and release tests (local queue, SLURM, ...). Planned."""
+
+    def submit(self, command: list[str], resources: dict[str, Any]) -> str:
+        """Submit a job; return its identifier."""
+        ...

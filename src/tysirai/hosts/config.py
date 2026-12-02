@@ -1,4 +1,118 @@
-"""Hosts configuration (~/.tysirai/config.yaml).
+"""Hosts in the user configuration.
 
-Built on: pydantic-settings, platformdirs.
+Logical names are resolved through the hosts of `~/.tysirai/config.yaml`, in order:
+
+    hosts:
+      - {name: local, kind: filesystem, root: ~/.tysirai/store}
+      - {name: hf, kind: huggingface, namespace: tysirai}
+
+`TYSIRAI_HOME` replaces `~/.tysirai`. Without a configuration file, these two hosts are the
+default. The cache of fetched items lives in the user cache folder given by `platformdirs`.
+
+Built on: pydantic, PyYAML, platformdirs.
 """
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from platformdirs import user_cache_dir
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+CONFIG_FILE = "config.yaml"
+
+
+class ConfigError(ValueError):
+    """The user configuration is invalid."""
+
+
+class HostConfig(BaseModel):
+    """One host: a name, a backend kind and its settings."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, pattern=r"^[A-Za-z0-9_-]+$")
+    kind: Literal["filesystem", "huggingface"]
+    root: str | None = None
+    """Root folder or fsspec URL, for `filesystem` hosts."""
+    namespace: str | None = None
+    """Organization on the host, for `huggingface` hosts."""
+    token_env: str | None = None
+    """Name of the environment variable that holds a token; never the token itself."""
+
+    @model_validator(mode="after")
+    def _check_settings(self) -> HostConfig:
+        if self.kind == "filesystem" and not self.root:
+            raise ValueError(f"host {self.name!r}: a filesystem host needs 'root'")
+        if self.kind == "huggingface" and self.root:
+            raise ValueError(f"host {self.name!r}: 'root' is only for filesystem hosts")
+        return self
+
+
+class UserConfig(BaseModel):
+    """The user configuration: hosts in resolution order."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hosts: list[HostConfig] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _unique_names(self) -> UserConfig:
+        names = [h.name for h in self.hosts]
+        dupes = sorted({n for n in names if names.count(n) > 1})
+        if dupes:
+            raise ValueError(f"host names must be unique, repeated: {dupes}")
+        return self
+
+
+def home() -> Path:
+    """The TysirAI folder: `TYSIRAI_HOME`, or `~/.tysirai`."""
+    env = os.environ.get("TYSIRAI_HOME")
+    return Path(env).expanduser() if env else Path.home() / ".tysirai"
+
+
+def cache_dir() -> Path:
+    """Folder for fetched items: `TYSIRAI_CACHE`, or the user cache folder of the platform."""
+    env = os.environ.get("TYSIRAI_CACHE")
+    return Path(env).expanduser() if env else Path(user_cache_dir("tysirai", appauthor=False))
+
+
+def default_config() -> UserConfig:
+    """Hosts used when there is no configuration file: a local store, then Hugging Face."""
+    return UserConfig(
+        hosts=[
+            HostConfig(name="local", kind="filesystem", root=str(home() / "store")),
+            HostConfig(name="hf", kind="huggingface", namespace="tysirai"),
+        ]
+    )
+
+
+def load_config(path: str | Path | None = None) -> UserConfig:
+    """Load the user configuration; return the defaults if the file does not exist."""
+    file = Path(path) if path is not None else home() / CONFIG_FILE
+    if not file.is_file():
+        if path is not None:
+            raise ConfigError(f"{file} not found")
+        return default_config()
+    try:
+        data = yaml.safe_load(file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise ConfigError(f"{file}: cannot read the configuration: {exc}") from None
+    if data is None:  # an empty file
+        data = {}
+    if not isinstance(data, dict):
+        raise ConfigError(f"{file}: the configuration must be a mapping")
+    try:
+        config = UserConfig.model_validate(data)
+    except ValidationError as exc:
+        details = "; ".join(
+            f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['msg']}" for e in exc.errors()
+        )
+        raise ConfigError(f"{file}: {details}") from None
+    for host in config.hosts:
+        if host.root and "://" not in host.root:
+            host.root = str(Path(host.root).expanduser())
+    return config

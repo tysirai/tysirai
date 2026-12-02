@@ -1,4 +1,106 @@
-"""Logical names and versions (tysirai/TRBA-STR@v1), resolution order.
+"""Logical names, versions and explicit addresses.
 
-Built on: packaging.
+Cards, configurations and runs name what they use with logical names, never with host
+addresses:
+
+- `tysirai/CRNN-STR@v1`: organization, name and a frozen version;
+- `tysirai/CRNN-STR@latest` or `tysirai/CRNN-STR`: the latest version (resolved, then recorded);
+- `hf://org/repo[@revision]` and `file:///path`: explicit addresses, for one-off use.
+
+Built on: re (standard library).
 """
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+_PART = r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,94}[A-Za-z0-9])?"
+_LOGICAL = re.compile(rf"(?P<org>{_PART})/(?P<name>{_PART})(?:@(?P<version>[^@/\s]+))?")
+_VERSION = re.compile(r"v[1-9][0-9]*")
+_HF = re.compile(rf"hf://(?P<org>{_PART})/(?P<name>{_PART})(?:@(?P<rev>[^@\s]+))?")
+
+LATEST = "latest"
+
+Kind = Literal["logical", "hf", "file"]
+
+
+class RefError(ValueError):
+    """A name or address cannot be parsed."""
+
+
+@dataclass(frozen=True)
+class Ref:
+    """A parsed reference to a model, dataset or other published item.
+
+    For `logical` and `hf` references, `org` and `name` are set; `version` is a tag such as
+    `v1`, `latest`, or `None` when no version was written. For `hf`, `version` is the raw
+    revision after `@`. For `file`, `path` is set.
+    """
+
+    kind: Kind
+    org: str | None = None
+    name: str | None = None
+    version: str | None = None
+    path: str | None = None
+
+    @property
+    def repo(self) -> str:
+        """`org/name`, for `logical` and `hf` references."""
+        if self.org is None or self.name is None:
+            raise RefError(f"{self} has no organization and name")
+        return f"{self.org}/{self.name}"
+
+    def with_version(self, version: str) -> Ref:
+        """The same reference with another version."""
+        return Ref(self.kind, self.org, self.name, version, self.path)
+
+    def __str__(self) -> str:
+        if self.kind == "file":
+            return f"file://{self.path}"
+        prefix = "hf://" if self.kind == "hf" else ""
+        suffix = f"@{self.version}" if self.version else ""
+        return f"{prefix}{self.org}/{self.name}{suffix}"
+
+
+def parse_ref(text: str) -> Ref:
+    """Parse a logical name or an explicit address.
+
+    Raises `RefError` with a message that shows the expected forms.
+    """
+    if not isinstance(text, str) or not text or text != text.strip():
+        raise RefError(f"invalid name {text!r}")
+    if text.startswith("file://"):
+        path = text[len("file://") :]
+        if not path:
+            raise RefError(f"{text!r}: a file address needs a path, e.g. file:///data/model")
+        return Ref("file", path=path)
+    if text.startswith("hf://"):
+        m = _HF.fullmatch(text)
+        if not m:
+            raise RefError(f"{text!r}: expected hf://org/repo or hf://org/repo@revision")
+        return Ref("hf", m["org"], m["name"], m["rev"])
+    if "://" in text:
+        raise RefError(f"{text!r}: unknown address scheme; use hf:// or file://")
+    m = _LOGICAL.fullmatch(text)
+    if not m:
+        raise RefError(
+            f"invalid name {text!r}; expected 'org/name', 'org/name@v1' or 'org/name@latest'"
+        )
+    version = m["version"]
+    if version is not None and version != LATEST and not _VERSION.fullmatch(version):
+        raise RefError(f"{text!r}: a version is 'v1', 'v2', ... or 'latest', got {version!r}")
+    return Ref("logical", m["org"], m["name"], version)
+
+
+def check_version(version: str) -> str:
+    """Return `version` if it is a frozen version tag (`v1`, `v2`, ...); raise otherwise."""
+    if not _VERSION.fullmatch(version):
+        raise RefError(f"a published version is 'v1', 'v2', ..., got {version!r}")
+    return version
+
+
+def version_number(version: str) -> int:
+    """The number of a version tag: `v12` gives 12."""
+    return int(check_version(version)[1:])
