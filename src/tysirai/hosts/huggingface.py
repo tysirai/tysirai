@@ -56,7 +56,13 @@ from tysirai.hosts.integrity import (
     manifest,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
-from tysirai.models.cards import CARD_NAME, NOT_MODEL_FILES, CardError, ModelCard
+from tysirai.models.cards import (
+    CARD_NAME,
+    NOT_MODEL_FILES,
+    CardError,
+    ModelCard,
+    check_card,
+)
 
 MANIFEST = HOST_MANIFEST
 logger = logging.getLogger(__name__)
@@ -242,7 +248,8 @@ def _card(
 
     The card is read once: its bytes must match the hashed manifest, are parsed for the README,
     and are the bytes uploaded. The card must describe `repo@version` and list exactly the
-    files of the folder with their SHA-256 (`check_card` checks the graph as well).
+    files of the folder with their SHA-256, and pass `check_card` (task and interface against
+    the graph; only registered node types and plain `torch.nn` classes, as for loading).
     """
     if CARD_NAME not in files:
         return None
@@ -263,6 +270,8 @@ def _card(
             [f"files: the card does not match the folder for {sorted({k for k, _ in changed})}"],
             str(folder / CARD_NAME),
         )
+    if check_card(folder) != card:  # task and interface against the graph, trust rule
+        raise IntegrityError(f"{CARD_NAME} changed while it was published")
     return data, card
 
 

@@ -189,7 +189,11 @@ def _text(value: str) -> str:
 def _code(value: str) -> str:
     """Card text as an inline code span on one line."""
     line = " ".join(value.split())
-    return f"`` {line} ``" if "`" in line else f"`{line}`"
+    longest = max((len(run) for run in re.findall(r"`+", line)), default=0)
+    if not longest:
+        return f"`{line}`"
+    fence = "`" * (longest + 1)  # longer than any backtick run of the value
+    return f"{fence} {line} {fence}"
 
 
 def _body(card: ModelCard) -> str:

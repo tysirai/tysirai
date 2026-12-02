@@ -171,3 +171,20 @@ def test_card_text_is_literal(card: ModelCard) -> None:
     )
     assert "\n# Title" not in text
     assert 'tysirai.load("hf://tysirai/toy@v1")' in text
+
+
+def test_code_spans_outlast_backticks(card: ModelCard) -> None:
+    iface = card.interface.model_copy(update={"inputs": {"x": "a``b`"}})
+    text = export_readme(card.model_copy(update={"interface": iface}))
+    assert "| In | `x` | ``` a``b` ``` |" in text
+
+
+def test_publish_checks_the_card_against_the_graph(folder: Path, tmp_path: Path) -> None:
+    import yaml
+
+    host = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=FakeHub())
+    data = yaml.safe_load((folder / "tysirai_card.yaml").read_text(encoding="utf-8"))
+    data["task"] = "str/recognition"
+    (folder / "tysirai_card.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(CardError, match="task: card says 'str/recognition'"):
+        host.publish(folder, "tysirai/toy", "v1")
