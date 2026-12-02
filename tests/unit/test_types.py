@@ -87,3 +87,13 @@ def test_units() -> None:
 def test_describe() -> None:
     text = Tensor("B", "C", dtype="float32", semantic="cls.probs", optional=True).describe()
     assert text == "Tensor(B, C) float32 [cls.probs] optional"
+
+
+def test_ellipsis_keeps_fixed_dims() -> None:
+    bad(Tensor("B", "...", 3), Tensor("B", 4), "dimension")
+    bad(Tensor("B", 4), Tensor("B", "...", 3), "dimension")
+    ok(Tensor("B", "...", 3), Tensor("B", 3))  # zero-length expansion
+    ok(Tensor("B", "...", 3), Tensor("B", "H", "W", 3))  # multi-dimension expansion
+    bad(Tensor("B", 2, "...", 3), Tensor("B", 3), "rank")  # needs at least 3 dimensions
+    bad(Tensor("B", "...", 3), Tensor("B", "...", 4), "dimension")
+    ok(Tensor("B", "...", 3), Tensor("B", "...", "C"))

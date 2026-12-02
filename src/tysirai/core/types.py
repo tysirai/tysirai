@@ -147,6 +147,55 @@ def _resolve(dim: Dim, sizes: dict[str, int]) -> Dim:
     return dim
 
 
+def _split(dims: list[Dim]) -> tuple[list[Dim], list[Dim] | None]:
+    """Dimensions before and after `...`; `None` as the second part if there is no `...`."""
+    if ELLIPSIS not in dims:
+        return dims, None
+    i = dims.index(ELLIPSIS)
+    return dims[:i], dims[i + 1 :]
+
+
+def _differ(a: Dim, b: Dim) -> bool:
+    return isinstance(a, int) and isinstance(b, int) and a != b
+
+
+def _match_dims(pdims: list[Dim], cdims: list[Dim]) -> str | None:
+    """Why two shapes cannot match, or `None`. `...` stands for zero or more dimensions."""
+    phead, ptail = _split(pdims)
+    chead, ctail = _split(cdims)
+    if ptail is None and ctail is None:
+        if len(pdims) != len(cdims):
+            return f"rank {len(pdims)} does not match rank {len(cdims)}"
+        for i, (p, c) in enumerate(zip(pdims, cdims, strict=True)):
+            if _differ(p, c):
+                return f"dimension {i} is {p} but {c} is required"
+        return None
+    if ptail is not None and ctail is not None:
+        # Both open: only the leading and trailing dimensions that both fix can be compared.
+        for i, (p, c) in enumerate(zip(phead, chead, strict=False)):
+            if _differ(p, c):
+                return f"dimension {i} is {p} but {c} is required"
+        for i, (p, c) in enumerate(zip(reversed(ptail), reversed(ctail), strict=False)):
+            if _differ(p, c):
+                return f"dimension -{i + 1} is {p} but {c} is required"
+        return None
+    # One side is open: its fixed head and tail must fit inside the closed side.
+    open_head, open_tail, closed, producer_open = (
+        (phead, ptail, cdims, True) if ptail is not None else (chead, ctail, pdims, False)
+    )
+    assert open_tail is not None
+    if len(closed) < len(open_head) + len(open_tail):
+        return f"rank {len(closed)} is less than the {len(open_head) + len(open_tail)} required"
+    pairs = list(zip(open_head, closed[: len(open_head)], strict=True))
+    pairs += list(zip(open_tail, closed[len(closed) - len(open_tail) :], strict=True))
+    for i, (o, c) in enumerate(pairs):
+        p, q = (o, c) if producer_open else (c, o)
+        if _differ(p, q):
+            index = i if i < len(open_head) else i - len(pairs)
+            return f"dimension {index} is {p} but {q} is required"
+    return None
+
+
 def check_compatible(
     producer: Port,
     consumer: Port,
@@ -175,15 +224,11 @@ def check_compatible(
 
     pdims = [_resolve(d, producer_sizes or {}) for d in producer.dims]
     cdims = [_resolve(d, consumer_sizes or {}) for d in consumer.dims]
-    if ELLIPSIS not in pdims and ELLIPSIS not in cdims:
-        if len(pdims) != len(cdims):
-            raise PortTypeError(
-                f"{where}: rank {len(pdims)} {tuple(producer.dims)} does not match "
-                f"rank {len(cdims)} {tuple(consumer.dims)}"
-            )
-        for i, (p, c) in enumerate(zip(pdims, cdims, strict=True)):
-            if isinstance(p, int) and isinstance(c, int) and p != c:
-                raise PortTypeError(f"{where}: dimension {i} is {p} but {c} is required")
+    problem = _match_dims(pdims, cdims)
+    if problem:
+        raise PortTypeError(
+            f"{where}: {problem} ({tuple(producer.dims)} cannot feed {tuple(consumer.dims)})"
+        )
 
     pdtype = getattr(producer, "dtype", None)
     cdtype = getattr(consumer, "dtype", None)
