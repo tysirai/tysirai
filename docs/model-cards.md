@@ -15,7 +15,7 @@ generated from it.
 | `interface` | Public inputs, outputs and parameters, generated from the graph. |
 | `lineage` | Paper, original code, original weights, training data (`undisclosed` if unknown). |
 | `licenses` | `code`, `weights` and `training_data`, all required (`unknown` is allowed). |
-| `files` | SHA-256 of every file of the model folder, except the card. |
+| `files` | SHA-256 of every file of the model folder, except the card and the `manifest.json` that hosts add. |
 | `fidelity` | Folder of the fidelity set and the tolerance of each output (optional). |
 
 A reference that has not been checked is written `[CITATION NEEDED]`; it is the default of

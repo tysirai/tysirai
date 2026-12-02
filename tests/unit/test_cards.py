@@ -243,3 +243,15 @@ def test_card_link_loop_is_a_card_error(folder: Path) -> None:
         pytest.skip("symbolic links are not available")
     with pytest.raises(CardError):
         check_card(folder)
+
+
+def test_fetched_folder_checks(folder: Path, tmp_path: Path) -> None:
+    from tysirai.hosts.filesystem import FilesystemHost
+
+    carded(folder)
+    (folder / "manifest.json").write_text("{}", encoding="utf-8")  # as a host writes it
+    assert check_card(folder).name == "tysirai/toy"
+    (folder / "manifest.json").unlink()
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "cache")
+    host.publish(folder, "tysirai/toy", "v1")
+    assert check_card(host.fetch(host.resolve("tysirai/toy", "v1"))).version == "v1"

@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, WEIGHTS_NAME, graph_slots, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
-from tysirai.hosts.integrity import IntegrityError, check_relative, manifest
+from tysirai.hosts.integrity import HOST_MANIFEST, IntegrityError, check_relative, manifest
 from tysirai.hosts.names import RefError, check_version, parse_ref
 
 CARD_NAME = "tysirai_card.yaml"
@@ -132,7 +132,7 @@ class ModelCard(_Strict):
     lineage: Lineage = Field(default_factory=Lineage)
     licenses: Licenses
     files: dict[str, str] = Field(default_factory=dict)
-    """SHA-256 of every file of the model folder except the card itself."""
+    """SHA-256 of every file of the model folder except the card and the host `manifest.json`."""
     fidelity: Fidelity | None = None
 
     @model_validator(mode="after")
@@ -150,8 +150,9 @@ class ModelCard(_Strict):
         bad = sorted(k for k, v in self.files.items() if not _SHA256.fullmatch(v))
         if bad:
             raise ValueError(f"files: not a SHA-256 for {bad}")
-        if CARD_NAME in self.files:
-            raise ValueError(f"files: {CARD_NAME} cannot list its own checksum")
+        for reserved in (CARD_NAME, HOST_MANIFEST):
+            if reserved in self.files:
+                raise ValueError(f"files: {reserved} cannot be listed")
         return self
 
     def to_yaml(self) -> str:
@@ -222,7 +223,7 @@ def make_card(
     """
     folder = Path(folder)
     try:
-        files = {k: v for k, v in manifest(folder).items() if k != CARD_NAME}
+        files = _model_files(folder)
         graph = Graph.build(folder / CONFIG_NAME)
     except (SchemaError, GraphError) as exc:
         raise CardError([f"{CONFIG_NAME}: {e}" for e in exc.errors], str(folder)) from None
@@ -265,7 +266,7 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
         raise CardError([f"{CARD_NAME} is missing or points outside the folder"], source)
     card = ModelCard.load(folder)  # an invalid card fails before the folder is hashed
     try:
-        actual = {k: v for k, v in manifest(folder).items() if k != CARD_NAME}
+        actual = _model_files(folder)
     except (IntegrityError, OSError) as exc:
         raise CardError([f"files: {exc}"], source) from None
     problems: list[str] = []
@@ -323,14 +324,19 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     return card
 
 
+def _model_files(folder: Path) -> dict[str, str]:
+    """SHA-256 of the files of a model folder: all but the card and the host record."""
+    return {k: v for k, v in manifest(folder).items() if k not in (CARD_NAME, HOST_MANIFEST)}
+
+
 def _inside(folder: Path, rel: str) -> bool:
     """True if `rel` is a safe relative path to a folder that resolves inside `folder`."""
     try:
         check_relative(rel)
-    except IntegrityError:
+        target = (folder / rel).resolve()
+        return target.is_dir() and folder.resolve() in target.parents
+    except (IntegrityError, OSError, RuntimeError):  # RuntimeError: a link loop before 3.13
         return False
-    target = (folder / rel).resolve()
-    return target.is_dir() and folder.resolve() in target.parents
 
 
 def _dump(value: BaseModel | dict[str, Any]) -> dict[str, Any]:

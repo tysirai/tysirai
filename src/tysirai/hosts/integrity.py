@@ -15,6 +15,10 @@ CHUNK = 1 << 20
 __all__ = ["IntegrityError", "check_files", "check_relative", "manifest", "sha256_file"]
 
 
+HOST_MANIFEST = "manifest.json"
+"""File name reserved by the hosts for the record of a version; never part of an item."""
+
+
 def sha256_file(path: str | Path) -> str:
     """SHA-256 of a file, as a lowercase hexadecimal string."""
     h = hashlib.sha256()
