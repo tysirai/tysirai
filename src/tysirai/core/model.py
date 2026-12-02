@@ -56,6 +56,8 @@ class GraphModel(nn.Module):
         super().__init__()
         self.graph = source if isinstance(source, Graph) else Graph.build(source)
         self.executor = Executor(self.graph)
+        self.loaded_from: str | None = None
+        """Resolved name the model was loaded from (`org/name@v1`), set by `tysirai.load`."""
 
     @property
     def document(self) -> GraphDocument:

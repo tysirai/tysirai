@@ -72,6 +72,22 @@ same = GraphModel.from_pretrained("my-classifier")
 `from_pretrained` checks the SHA-256 of `config.json` and `model.safetensors` before reading them, and never loads pickle
 files.
 
+## 5. Load a model by name
+
+Published models are loaded by logical name, through the hosts of `~/.tysirai/config.yaml`
+(by default a local store in `~/.tysirai/store`, then Hugging Face):
+
+```python
+import tysirai
+
+model = tysirai.load("tysirai/<name>@v1")
+print(model.loaded_from)  # tysirai/<name>@v1
+```
+
+A name without a version gives the latest version, with a warning: write the version to get
+the same model later. From the command line, `tysirai models get tysirai/<name>@v1` downloads
+the model into the local cache and prints its folder and resolved version.
+
 ## Next
 
 - [The graph format](graph-format.md): every field, node kinds, port types and versions.

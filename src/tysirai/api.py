@@ -1,1 +1,92 @@
-"""High-level functions: load, build, evaluate, train, scan."""
+"""High-level functions: load, build, evaluate, train, scan.
+
+This release has `fetch` and `load`; the other functions come with their issues.
+
+Names are resolved through the configured hosts, in order (`~/.tysirai/config.yaml`):
+
+- `tysirai/CRNN-STR@v1`: a frozen version;
+- `tysirai/CRNN-STR@latest`: the latest version;
+- `tysirai/CRNN-STR`: the latest version, with a warning, because the result changes when a
+  new version is published. The resolved version is always returned and recorded;
+- `hf://org/repo` or `hf://org/repo@v1`: a Hugging Face repository published by TysirAI;
+- `file:///path/to/folder`: a local folder, without any host.
+
+Built on: the host backends (`tysirai.hosts`) and `GraphModel.from_pretrained`.
+"""
+
+from __future__ import annotations
+
+import warnings
+from collections.abc import Sequence
+from pathlib import Path
+
+from tysirai.core.model import GraphModel
+from tysirai.hosts.base import Resolved, Store
+from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
+from tysirai.hosts.resolver import open_hosts, resolve
+
+__all__ = ["UnpinnedVersionWarning", "fetch", "load"]
+
+
+class UnpinnedVersionWarning(UserWarning):
+    """A name without a version was resolved to the latest version."""
+
+
+def fetch(name: str, *, hosts: Sequence[Store] | None = None) -> tuple[Path, Resolved | None]:
+    """Local folder of a published item, and the version it was resolved to.
+
+    `hosts` replaces the configured hosts (for tests and scripts). The resolved version is
+    `None` for a `file://` address, which has no version.
+    """
+    return _fetch(name, hosts, stacklevel=3)
+
+
+def load(name: str, *, hosts: Sequence[Store] | None = None, strict: bool = True) -> GraphModel:
+    """Load a model by logical name or address (see the module documentation).
+
+    The folder is fetched (and checked against the host checksums), then loaded with
+    `GraphModel.from_pretrained`, which checks the model checksums and node versions.
+    `model.loaded_from` records the resolved name, for example `tysirai/CRNN-STR@v1`.
+    """
+    folder, resolved = _fetch(name, hosts, stacklevel=3)
+    model = GraphModel.from_pretrained(folder, strict=strict)
+    model.loaded_from = f"{resolved.repo}@{resolved.version}" if resolved else f"file://{folder}"
+    return model
+
+
+def _fetch(
+    name: str, hosts: Sequence[Store] | None, *, stacklevel: int
+) -> tuple[Path, Resolved | None]:
+    ref = parse_ref(name)
+    if ref.kind == "file":
+        assert ref.path is not None
+        folder = Path(ref.path).expanduser()
+        if not folder.is_dir():
+            raise FileNotFoundError(f"{name}: {folder} is not a folder")
+        return folder, None
+    store: Store
+    if ref.kind == "hf":
+        from tysirai.hosts.huggingface import HuggingFaceHost
+
+        if ref.version is not None and ref.version != LATEST:
+            try:
+                check_version(ref.version)
+            except RefError:
+                raise RefError(
+                    f"{name}: only version tags ('v1', 'v2', ...) of repositories published "
+                    "by TysirAI can be loaded, not other revisions"
+                ) from None
+        assert ref.org is not None
+        store = HuggingFaceHost(f"hf:{ref.org}", ref.org)
+        resolved = store.resolve(ref.repo, ref.version)
+    else:
+        stores = list(hosts) if hosts is not None else open_hosts()
+        store, resolved = resolve(ref.repo, ref.version, stores)
+    if ref.version is None:
+        warnings.warn(
+            f"{name} has no version; using the latest, {resolved.repo}@{resolved.version}. "
+            f"Write {resolved.repo}@{resolved.version} to get the same model later.",
+            UnpinnedVersionWarning,
+            stacklevel=stacklevel,
+        )
+    return store.fetch(resolved), resolved

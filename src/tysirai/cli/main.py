@@ -174,3 +174,49 @@ def render(
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None
     console.print(f"written: {escape(str(written))}")
+
+
+models_app = typer.Typer(help="Find and download published models.", no_args_is_help=True)
+app.add_typer(models_app, name="models")
+
+
+@models_app.command("get")
+def models_get(
+    name: Annotated[
+        str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1, or an hf:// address.")
+    ],
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Download a model into the local cache; print its folder and resolved version."""
+    import warnings
+
+    from tysirai.api import fetch
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            folder, resolved = fetch(name)
+    except RefError as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    except (HostError, IntegrityError, OSError, ValueError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+    for warning in caught:  # printed after the download, so they are not lost in its output
+        errors.print(f"[yellow]warning[/]: {escape(str(warning.message))}")
+    if as_json:
+        record = {"folder": str(folder), "name": None, "host": None, "revision": None}
+        if resolved is not None:
+            record.update(
+                name=f"{resolved.repo}@{resolved.version}",
+                host=resolved.host,
+                revision=resolved.revision,
+            )
+        typer.echo(json.dumps(record, indent=2))
+        return
+    if resolved is not None:
+        console.print(f"name: {escape(resolved.repo)}@{escape(resolved.version)}")
+        console.print(f"host: {escape(resolved.host)}")
+    console.print(f"folder: {escape(str(folder))}")
