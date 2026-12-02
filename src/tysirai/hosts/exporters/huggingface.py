@@ -283,10 +283,10 @@ def _usage(card: ModelCard) -> list[str]:
         else:
             value = next(f"x{i}" for i in range(len(names) + len(taken)) if f"x{i}" not in taken)
             taken.add(value)
-            args.append(f"**{{{name!a}: {value}}}")  # a Python literal of the exact key
+            args.append(f"**{{{_literal(name)}: {value}}}")
             described.append(f"{_code(value)} is the input {_code(name)}, of type {_code(kind)}")
     lines = [f"outputs = model({', '.join(args)})"]
-    lines += [f"outputs[{name!a}]" for name in card.interface.outputs]
+    lines += [f"outputs[{_literal(name)}]" for name in card.interface.outputs]
     lines += ["```", ""]
     if described:
         lines += ["; ".join(described) + ".", ""]
@@ -295,6 +295,15 @@ def _usage(card: ModelCard) -> list[str]:
 
 RESERVED = frozenset({"model", "outputs", "tysirai", "__debug__"})
 """Names of the usage example that an input variable must not take."""
+
+
+def _literal(name: str) -> str:
+    """An exact Python string literal of `name`, ASCII only (non-ASCII characters escaped),
+    in double quotes when `name` has none, the style of `ruff format`."""
+    text = ascii(name)
+    if text.startswith("'") and '"' not in name:
+        return '"' + text[1:-1].replace("\\'", "'") + '"'
+    return text
 
 
 def _plain_name(name: str) -> bool:

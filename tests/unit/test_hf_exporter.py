@@ -199,8 +199,8 @@ def test_readme_shows_how_to_run_the_model(card: ModelCard) -> None:
         "",
         'model = tysirai.load("hf://tysirai/toy@v1")',
         "outputs = model(x=x)",
-        "outputs['cls:logits']",
-        "outputs['cls:probs']",
+        'outputs["cls:logits"]',
+        'outputs["cls:probs"]',
     ]
     assert "`x` is an input of type `features`." in text
     assert check_readme(text, card) == []
@@ -214,7 +214,7 @@ def test_usage_keeps_odd_names_literal(card: ModelCard) -> None:
         }
     )
     text = export_readme(card.model_copy(update={"interface": iface}))
-    assert r"outputs = model(**{'class': x0}, **{'a b\n```': x1})" in text
+    assert r'outputs = model(**{"class": x0}, **{"a b\n```": x1})' in text
     assert r"""outputs['o"ut\n```']""" in text
     assert "`x0` is the input `class`, of type `image`; `x1` is the input" in text
     assert "`x1` is the input ```` a b ``` ````, of type `` te`xt ``." in text
@@ -265,10 +265,10 @@ def test_single_urls_are_autolinks(card: ModelCard, value: str, line: str) -> No
 @pytest.mark.parametrize(
     ("inputs", "call"),
     [
-        ({"x0": "features", "class": "features"}, "model(**{'x0': x0}, **{'class': x1})"),
-        ({"model": "features"}, "model(**{'model': x0})"),
-        ({"\u212a": "features", "K": "features"}, "model(**{'\\u212a': x0}, K=K)"),
-        ({"\uff49\uff46": "features"}, "model(**{'\\uff49\\uff46': x0})"),
+        ({"x0": "features", "class": "features"}, 'model(**{"x0": x0}, **{"class": x1})'),
+        ({"model": "features"}, 'model(**{"model": x0})'),
+        ({"\u212a": "features", "K": "features"}, 'model(**{"\\u212a": x0}, K=K)'),
+        ({"\uff49\uff46": "features"}, 'model(**{"\\uff49\\uff46": x0})'),
     ],
 )
 def test_usage_names_never_collide(card: ModelCard, inputs: dict, call: str) -> None:
@@ -292,3 +292,13 @@ def test_usage_keys_are_exact_python_literals(card: ModelCard) -> None:
     named = [kw.arg for kw in call.keywords if kw.arg is not None]
     assert keys == ["\U0001f600", "__debug__"] and named == ["x"]
     assert ast.parse(lines[1]).body[0].value.slice.value == "\U0001f600"  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("name", ["a", "it's", 'say "hi"', "both ' and \"", "\\", "\U0001f600\n"])
+def test_literal_is_exact(name: str) -> None:
+    import ast
+
+    from tysirai.hosts.exporters.huggingface import _literal
+
+    text = _literal(name)
+    assert ast.literal_eval(text) == name and text.isascii()

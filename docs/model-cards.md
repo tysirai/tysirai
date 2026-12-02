@@ -96,7 +96,7 @@ import tysirai
 
 model = tysirai.load("hf://tysirai/CRNN-STR@v1")
 outputs = model(images=images)
-outputs['text:labels']
+outputs["text:labels"]
 ```
 
 `images` is an input of type `image`.
