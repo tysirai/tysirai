@@ -62,7 +62,7 @@ model = GraphModel.from_pretrained("toy-weights")
 5. the result against the graph: every problem names the tensors concerned (missing, unexpected, wrong shape, wrong dtype);
 6. `model.safetensors`, which must match the SHA-256 recorded in `tysirai.json` at publication.
 
-`out` receives `config.json`, `tysirai.json` and `model.safetensors`, so it loads like a hosted model. It must be another folder than the model folder, which stays the published repository. The three files are staged first and put in place only when all are ready, the weights last; if one of them cannot be put in place, the previous files of `out` are restored.
+`out` receives `config.json`, `tysirai.json` and `model.safetensors`, so it loads like a hosted model. It must be outside the model folder, which stays the published repository. The three files are staged first and put in place only when all are ready, the weights last; if one of them cannot be put in place, the previous files of `out` are restored.
 
 ## 4. Publishing a rebuild repository
 

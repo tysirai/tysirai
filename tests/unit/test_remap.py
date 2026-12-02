@@ -98,8 +98,9 @@ def test_rebuild_reproduces_the_published_weights(
 
 def test_model_folder_is_never_changed(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
     folder = publish(tmp_path, model, ckpt)
-    with pytest.raises(ValueError, match="another folder than the model folder"):
-        rebuild(folder, ckpt, out=folder)
+    for inside in (folder, folder / "rebuilt"):
+        with pytest.raises(ValueError, match="outside the model folder"):
+            rebuild(folder, ckpt, out=inside)
     rebuild(folder, ckpt, out=tmp_path / "out")
     rebuild(folder, ckpt, out=tmp_path / "out")  # a retry replaces the same files
     assert check_card(folder).kind == "rebuild"
@@ -314,3 +315,26 @@ def test_failed_rebuild_keeps_the_previous_output(
         rebuild(folder, ckpt, out=out)
     assert sorted(p.name for p in out.iterdir()) == [CONFIG_NAME]
     assert (out / CONFIG_NAME).read_text(encoding="utf-8") == "previous"
+
+
+def test_metadata_must_record_the_config(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
+    import json
+
+    folder = publish(tmp_path, model, ckpt)
+    meta = json.loads((folder / "tysirai.json").read_text(encoding="utf-8"))
+    meta["files"][CONFIG_NAME] = "0" * 64
+    (folder / "tysirai.json").write_text(json.dumps(meta), encoding="utf-8")
+    make_card(
+        folder,
+        name="tysirai/toy",
+        version="v1",
+        licenses=LICENSES,
+        rebuild={
+            "method": "remap",
+            "source": {"url": URL, "sha256": sha256_file(ckpt)},
+            "map": MAP_NAME,
+        },
+    ).save(folder)
+    with pytest.raises(RemapError, match=r"does not record the SHA-256 of config\.json"):
+        rebuild(folder, ckpt, out=tmp_path / "out")
+    assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())

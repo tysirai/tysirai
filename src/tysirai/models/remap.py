@@ -324,7 +324,7 @@ def rebuild(
     `trust_code=False`, the graph read is checked again for code it would run.
 
     The weights must match the SHA-256 recorded in `tysirai.json`; otherwise nothing is
-    written. They are written into `out`, another folder than `folder` (which stays the
+    written. They are written into `out`, a folder outside `folder` (which stays the
     published repository), with `config.json` and `tysirai.json`, so `out` is a model folder
     that `GraphModel.from_pretrained` loads. Every file is staged first; when all are ready they
     replace the files of `out`, and if a replacement fails the previous files are put back.
@@ -333,8 +333,8 @@ def rebuild(
     from tysirai.models.cards import CardError, check_card  # cards imports this module
 
     folder, out = Path(folder), Path(out)
-    if out.resolve() == folder.resolve():
-        raise ValueError(f"{out}: write the weights to another folder than the model folder")
+    if out.resolve() == folder.resolve() or folder.resolve() in out.resolve().parents:
+        raise ValueError(f"{out}: write the weights outside the model folder")
     card = check_card(folder, trust_code=trust_code)
     spec = card.rebuild
     if card.kind != "rebuild" or spec is None:
@@ -359,7 +359,7 @@ def rebuild(
     if problems:
         raise RemapError(problems)
     model.executor.load_state_dict(state, strict=True)
-    want = _recorded_weights(raw[META_NAME])
+    want = _recorded_weights(raw[META_NAME], hashlib.sha256(raw[CONFIG_NAME]).hexdigest())
     out.mkdir(parents=True, exist_ok=True)
     staged: dict[str, Path] = {}
     try:
@@ -420,13 +420,18 @@ def _stage(out: Path, name: str) -> Path:
     return Path(path)
 
 
-def _recorded_weights(meta_bytes: bytes) -> str:
+def _recorded_weights(meta_bytes: bytes, config_sha256: str) -> str:
+    """The SHA-256 of the weights in `tysirai.json`, which must also record `config.json`."""
     try:
         meta = json.loads(meta_bytes)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RemapError([f"{META_NAME}: not valid JSON: {exc}"]) from None
     files = meta.get("files") if isinstance(meta, dict) else None
-    digest = files.get(WEIGHTS_NAME) if isinstance(files, dict) else None
+    if not isinstance(files, dict):
+        raise RemapError([f"{META_NAME}: no 'files' mapping"])
+    digest = files.get(WEIGHTS_NAME)
     if not isinstance(digest, str):
         raise RemapError([f"{META_NAME}: no SHA-256 recorded for {WEIGHTS_NAME}"])
+    if files.get(CONFIG_NAME) != config_sha256:
+        raise RemapError([f"{META_NAME}: does not record the SHA-256 of {CONFIG_NAME}"])
     return digest
