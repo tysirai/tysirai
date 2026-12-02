@@ -4,7 +4,8 @@ A saved model is a folder with:
 
 - `config.json`: the graph document (current schema version);
 - `model.safetensors`: the weights;
-- `tysirai.json`: framework version, schema version and the SHA-256 of every file.
+- `tysirai.json`: framework version, schema version, node types used, and the SHA-256 of
+  `config.json` and `model.safetensors`.
 
 Pickle files are never loaded. Hosts (Hugging Face and others) publish this same folder.
 

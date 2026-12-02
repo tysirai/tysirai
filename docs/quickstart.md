@@ -9,6 +9,14 @@ pip install tysirai
 tysirai --version
 ```
 
+From source (for development, or before a release is on PyPI):
+
+```bash
+git clone https://github.com/tysirai/tysirai
+cd tysirai
+pip install .          # or: uv sync
+```
+
 TysirAI needs Python 3.11 or newer and PyTorch 2.4 or newer.
 
 ## 2. Write a graph
@@ -58,7 +66,7 @@ model.save_pretrained("my-classifier")  # config.json, model.safetensors, tysira
 same = GraphModel.from_pretrained("my-classifier")
 ```
 
-`from_pretrained` checks the SHA-256 of every file before reading it, and never loads pickle
+`from_pretrained` checks the SHA-256 of `config.json` and `model.safetensors` before reading them, and never loads pickle
 files.
 
 ## Next

@@ -111,7 +111,7 @@ reference executor ignores it.
 |---|---|
 | `config.json` | the graph document, current schema version |
 | `model.safetensors` | the weights |
-| `tysirai.json` | framework version, schema version, node types used, SHA-256 of every file |
+| `tysirai.json` | framework version, schema version, node types used, SHA-256 of `config.json` and `model.safetensors` |
 
 `GraphModel.from_pretrained(folder)` checks every checksum before reading, and never loads
 pickle files.

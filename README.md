@@ -11,6 +11,14 @@ pip install tysirai
 tysirai --version
 ```
 
+From source (for development, or before a release is on PyPI):
+
+```bash
+git clone https://github.com/tysirai/tysirai
+cd tysirai
+pip install .          # or: uv sync
+```
+
 Python 3.11 or newer and PyTorch 2.4 or newer.
 
 ## Quickstart
