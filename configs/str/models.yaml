@@ -1,0 +1,356 @@
+# The STR models of TysirAI: where each one comes from, under which terms, and how its
+# configuration was made. One entry per folder configs/str/<name>/ (config.json).
+#
+# Fields:
+#   kind             hosted (the converted weights are published) or rebuild (produced locally
+#                    from the original files)
+#   hub              DTR repository of the converted weights and configuration (Hugging Face)
+#   case_sensitive   true if the model outputs upper and lower case
+#   paper            checked reference ([CITATION NEEDED] if not checked)
+#   code             original code repository
+#   code_license     license of that repository (GitHub license field; "unknown" if none)
+#   weights_license  license of the original weights ("unknown" if not stated)
+#   copyright        copyright line of the original license, as written in the repository
+#   originals        original weight files (for rebuild: in the order of rebuild.sources;
+#                    prefix, optional, is prepended to the tensor names of that file)
+#   download         official download locations, as written in the README of `code`
+#   training_data    datasets named by the original repository
+#   fixes            arguments of the DTR configuration changed before conversion
+#                    (module.argument: value)
+#   card_notes       notes of the card, besides the conversion note that the script writes
+#   dtr_notes        Conversion.notes of from_dtr for the DTR configuration
+#   notes            other differences and fixes
+#
+# Checked on 2026-12-02: licenses with the GitHub API, links in the README of each repository,
+# paper titles and venues on arXiv.
+
+schema: str-models/1
+models:
+  VGG-CTC-STR:
+    kind: hosted
+    hub: Bekhouche/VGG-CTC-STR
+    case_sensitive: false
+    fixes: &clova_fix
+      processing.normalize: [0.5, 0.5]
+    card_notes: &clova_card_notes
+      - >-
+        Input range: the images are normalized to [-1, 1], as in the training code of the
+        original repository (dataset.py); the first DTR configuration fed them in [0, 1].
+    paper: &clova_paper >-
+      Baek et al., "What Is Wrong With Scene Text Recognition Model Comparisons? Dataset and
+      Model Analysis", ICCV 2019, arXiv:1904.01906
+    code: &clova_code https://github.com/clovaai/deep-text-recognition-benchmark
+    code_license: Apache-2.0
+    weights_license: Apache-2.0
+    copyright: &clova_copyright Copyright (c) 2019-present NAVER Corp.
+    copyright_note: &clova_copyright_note >-
+      From the License section of the README; LICENSE.md is the Apache-2.0 text with the
+      template line "Copyright [yyyy] [name of copyright owner]".
+    weights_license_note: &clova_weights >-
+      Released in the repository, which is under Apache-2.0; no separate license is stated for
+      the weights. Converted from the original release by DTR (the repository in `hub`).
+    originals:
+      - file: None-VGG-None-CTC.pth
+    download: &clova_download
+      - url: https://www.dropbox.com/sh/j3xmli4di1zuv3s/AAArdcPgz7UFxIHUuKNOeKv_a?dl=0
+        label: pretrained model (Dropbox)
+      - url: https://pan.baidu.com/s/1KSNLv4EY3zFWHpBYlpFCBQ
+        label: Baidu
+        password: rryk
+      - url: https://drive.google.com/drive/folders/15WPsuPJDCzhp2SvYZLRj8mAlT3zmoAMW
+        label: pretrained model, run demo (Google Drive)
+    training_data: &clova_data [MJSynth, SynthText]
+    dtr_notes: &padding_left
+      - "processing: padding='left' was ignored by DTR; the converted graph uses 'none', as DTR computed"
+    notes: &clova_fix_notes
+      - >-
+        Input range fix: clovaai trained on [-1, 1] (dataset.py: sub_(0.5).div_(0.5)). The DTR
+        configuration of the Hub repository has no normalize argument, so DTR fed [0, 1]; this
+        configuration uses normalize: [0.5, 0.5].
+
+  VGG-BiLSTM-CTC-STR:
+    kind: hosted
+    hub: Bekhouche/VGG-BiLSTM-CTC-STR
+    case_sensitive: false
+    fixes: *clova_fix
+    card_notes: *clova_card_notes
+    paper: *clova_paper
+    code: *clova_code
+    code_license: Apache-2.0
+    weights_license: Apache-2.0
+    copyright: *clova_copyright
+    copyright_note: *clova_copyright_note
+    weights_license_note: *clova_weights
+    originals:
+      - file: None-VGG-BiLSTM-CTC (will be deprecated).pth
+    download: *clova_download
+    training_data: *clova_data
+    dtr_notes: *padding_left
+    notes: *clova_fix_notes
+
+  ResNet-CTC-STR:
+    kind: hosted
+    hub: Bekhouche/ResNet-CTC-STR
+    case_sensitive: false
+    fixes: *clova_fix
+    card_notes: *clova_card_notes
+    paper: *clova_paper
+    code: *clova_code
+    code_license: Apache-2.0
+    weights_license: Apache-2.0
+    copyright: *clova_copyright
+    copyright_note: *clova_copyright_note
+    weights_license_note: *clova_weights
+    originals:
+      - file: None-ResNet-None-CTC.pth
+    download: *clova_download
+    training_data: *clova_data
+    dtr_notes: *padding_left
+    notes: *clova_fix_notes
+
+  TPS-ResNet-BiLSTM-CTC-STR:
+    kind: hosted
+    hub: Bekhouche/TPS-ResNet-BiLSTM-CTC-STR
+    case_sensitive: false
+    fixes: *clova_fix
+    card_notes: *clova_card_notes
+    paper: *clova_paper
+    code: *clova_code
+    code_license: Apache-2.0
+    weights_license: Apache-2.0
+    copyright: *clova_copyright
+    copyright_note: *clova_copyright_note
+    weights_license_note: *clova_weights
+    originals:
+      - file: TPS-ResNet-BiLSTM-CTC.pth
+    download: *clova_download
+    training_data: *clova_data
+    dtr_notes: *padding_left
+    notes: *clova_fix_notes
+
+  TPS-ResNet-BiLSTM-Attn-STR:
+    kind: hosted
+    hub: Bekhouche/TPS-ResNet-BiLSTM-Attn-STR
+    case_sensitive: false
+    fixes: *clova_fix
+    card_notes: *clova_card_notes
+    paper: *clova_paper
+    code: *clova_code
+    code_license: Apache-2.0
+    weights_license: Apache-2.0
+    copyright: *clova_copyright
+    copyright_note: *clova_copyright_note
+    weights_license_note: *clova_weights
+    originals:
+      - file: TPS-ResNet-BiLSTM-Attn.pth
+    download:
+      - url: https://drive.google.com/open?id=1b59rXuGGmKne1AuHnkgDzoYgKeETNMv9
+        label: TRBA (Google Drive)
+      - url: https://www.dropbox.com/sh/j3xmli4di1zuv3s/AAArdcPgz7UFxIHUuKNOeKv_a?dl=0
+        label: pretrained model (Dropbox)
+      - url: https://pan.baidu.com/s/1KSNLv4EY3zFWHpBYlpFCBQ
+        label: Baidu
+        password: rryk
+    training_data: *clova_data
+    dtr_notes: *padding_left
+    notes: *clova_fix_notes
+
+  TPS-ResNet-BiLSTM-Attn-CS-STR:
+    kind: hosted
+    hub: Bekhouche/TPS-ResNet-BiLSTM-Attn-CS-STR
+    case_sensitive: true
+    fixes: *clova_fix
+    card_notes: *clova_card_notes
+    paper: *clova_paper
+    code: *clova_code
+    code_license: Apache-2.0
+    weights_license: Apache-2.0
+    copyright: *clova_copyright
+    copyright_note: *clova_copyright_note
+    weights_license_note: *clova_weights
+    originals:
+      - file: TPS-ResNet-BiLSTM-Attn-case-sensitive.pth
+    download:
+      - url: https://drive.google.com/open?id=1ajONZOgiG9pEYsQ-eBmgkVbMDuHgPCaY
+        label: TRBA, case-sensitive version (Google Drive)
+      - url: https://www.dropbox.com/sh/j3xmli4di1zuv3s/AAArdcPgz7UFxIHUuKNOeKv_a?dl=0
+        label: pretrained model (Dropbox)
+      - url: https://pan.baidu.com/s/1KSNLv4EY3zFWHpBYlpFCBQ
+        label: Baidu
+        password: rryk
+    training_data: *clova_data
+    dtr_notes: *padding_left
+    notes: *clova_fix_notes
+
+  CRNN-STR:
+    kind: hosted
+    hub: Bekhouche/CRNN-STR
+    case_sensitive: false
+    fixes: {}
+    card_notes:
+      - >-
+        The original weights (crnn.pth) are a PyTorch conversion, made by the author of
+        crnn.pytorch, of the Torch7 model of https://github.com/bgshih/crnn.
+    paper: >-
+      Shi, Bai and Yao, "An End-to-End Trainable Neural Network for Image-based Sequence
+      Recognition and Its Application to Scene Text Recognition", arXiv:1507.05717; IEEE TPAMI
+      39, 2017, as cited in the README of clovaai/deep-text-recognition-benchmark
+    code: https://github.com/meijieru/crnn.pytorch
+    code_license: MIT
+    weights_license: MIT
+    copyright: Copyright (c) 2017 Jieru Mei <meijieru@gmail.com>
+    weights_license_note: >-
+      Released in the repository, which is under MIT. The README says the file is converted
+      from the model offered by the author of https://github.com/bgshih/crnn (MIT). Converted
+      again from that release by DTR (Bekhouche/CRNN-STR).
+    originals:
+      - file: crnn.pth
+    download:
+      - url: https://www.dropbox.com/s/dboqjk20qjkpta3/crnn.pth?dl=0
+        label: Dropbox
+      - url: https://pan.baidu.com/s/1pLbeCND
+        label: Baidu Netdisk
+    training_data: [MJSynth]
+    training_data_note: >-
+      Not stated in the README of either repository; MJSynth is not checked yet. Confirm with
+      the CRNN paper [CITATION NEEDED].
+    dtr_notes: []
+    notes:
+      - >-
+        Input range checked: the DTR configuration (gray, 32 x 100, bilinear, normalize:
+        [0.5, 0.5]) matches resizeNormalize of crnn.pytorch (dataset.py: ToTensor, then
+        sub_(0.5).div_(0.5)), as used by its demo.py on images converted to L; no fix.
+
+  MORAN-STR:
+    kind: hosted
+    hub: Bekhouche/MORAN-STR
+    case_sensitive: false
+    fixes: {}
+    card_notes:
+      - 'The README of the original repository states: "The project is only free for academic research purposes."'
+    paper: >-
+      Luo, Jin and Sun, "MORAN: A Multi-Object Rectified Attention Network for Scene Text
+      Recognition", Pattern Recognition 90, 2019, arXiv:1901.03003
+    code: https://github.com/Canjie-Luo/MORAN_v2
+    code_license: MIT
+    weights_license: MIT
+    copyright: Copyright (c) 2019 Canjie Luo
+    weights_license_note: >-
+      Released in the repository, which is under MIT; its README also says "The project is
+      only free for academic research purposes." Converted from the original release by DTR
+      (Bekhouche/MORAN-STR).
+    originals:
+      - file: demo.pth
+    download:
+      - url: https://drive.google.com/file/d/1IDvT51MXKSseDq3X57uPjOzeSYI09zip/view?usp=sharing
+        label: Google Drive
+      - url: https://pan.baidu.com/s/1TqZfvoEhyv57yf4YBjSzFg
+        label: BaiduCloud
+        password: l8em
+    training_data: [MJSynth, SynthText]
+    training_data_note: >-
+      The training script of the repository reads MJSynth (NIPS 2014) and SynthText (CVPR 2016);
+      the README does not say which data trained demo.pth.
+    dtr_notes: []
+    notes:
+      - >-
+        MORN runs MORAN's test mode with enhance=0 (the node default), the deterministic
+        rectifying branch of what DTR computed. DTR ran MORN's random training mode, so its
+        published accuracy for MORAN-STR is not reproduced and must be measured again.
+
+  DAN-STR:
+    kind: hosted
+    hub: Bekhouche/DAN-STR
+    case_sensitive: false
+    fixes:
+      processing.normalize: null
+    card_notes:
+      - >-
+        Input range: the images are fed in [0, 1], as in the training code of the original
+        repository (cfgs_scene.py); the first DTR configuration normalized them to [-1, 1].
+      - 'The README of the original repository states: "The project is only free for academic research purposes."'
+    paper: >-
+      Wang et al., "Decoupled Attention Network for Text Recognition", AAAI 2020,
+      arXiv:1912.10205
+    code: https://github.com/Wang-Tianwei/Decoupled-attention-network
+    code_license: MIT
+    weights_license: MIT
+    copyright: Copyright (c) 2019 wangtianwei
+    weights_license_note: >-
+      Released in the repository, which is under MIT; its README also says "The project is
+      only free for academic research purposes." Converted from the original release by DTR
+      (Bekhouche/DAN-STR).
+    originals:
+      - file: exp1_E4_I20000-239703_M0.pth
+        prefix: M0.
+      - file: exp1_E4_I20000-239703_M1.pth
+        prefix: M1.
+      - file: exp1_E4_I20000-239703_M2.pth
+        prefix: M2.
+    download:
+      - url: https://drive.google.com/drive/folders/1MK0WUH-ofIPT4ZNTbcb0sburatJyEF1X?usp=sharing
+        label: trained models (Google Drive)
+      - url: https://pan.baidu.com/s/1XUdYI6KoLnUbCAmM1JRBNw
+        label: Baidu Netdisk
+        password: sds8
+    training_data: [MJSynth, SynthText]
+    training_data_note: >-
+      cfgs_scene.py of the repository trains on SynthText and MJSynth (lmdb_ST, lmdb_SK); the
+      README does not say which data trained the released scene models.
+    dtr_notes: []
+    notes:
+      - >-
+        Input range fix: DAN was trained on [0, 1] (ToTensor only, cfgs_scene.py). The first
+        DTR configuration of Bekhouche/DAN-STR normalized to [-1, 1] (normalize: [0.5, 0.5]);
+        IIIT5K accuracy measured with DTR was 69.1 with it and 90.2 with [0, 1]. This configuration uses
+        no normalization (normalize: null), as Bekhouche/DAN-STR does since 2026-12-02.
+
+  ResNet-TEncoder-SRN-STR:
+    kind: hosted
+    hub: Bekhouche/ResNet-TEncoder-SRN-STR
+    case_sensitive: false
+    fixes:
+      processing.normalize: [0.5, 0.5]
+    card_notes:
+      - >-
+        Input range: the images are normalized to [-1, 1], as in
+        clovaai/deep-text-recognition-benchmark, whose code the README of the original
+        repository says it borrowed; the first DTR configuration fed them in [0, 1].
+      - >-
+        The original repository has no license. The weights are shared with credit to its
+        author, and will be removed at the author's request.
+    paper: >-
+      Yu et al., "Towards Accurate Scene Text Recognition with Semantic Reasoning Networks",
+      CVPR 2020, arXiv:2003.12294
+    code: https://github.com/chenjun2hao/SRN.pytorch
+    code_license: unknown
+    code_license_note: >-
+      The repository has no license (GitHub reports none). TysirAI does not use its code: the
+      SRN nodes are written from the paper (docs/str-nodes.md, Section 3).
+    weights_license: unknown
+    weights_license_note: >-
+      The repository has no license, and none is stated for the weights. It is an unofficial
+      reimplementation; its README says it does not reach the accuracy of the paper.
+    originals:
+      - file: iter_65000.pth
+    download:
+      - url: https://pan.baidu.com/s/1E5xeajIl_fvtrGWyrE9CeA
+        label: Baidu
+        password: d2qn
+    training_data: [MJSynth, SynthText]
+    training_data_note: >-
+      The README trains on the training data of clovaai/deep-text-recognition-benchmark
+      (MJSynth and SynthText); it does not say which data trained iter_65000.pth.
+    dtr_notes: *padding_left
+    notes:
+      - >-
+        The SRN decoder computes each image on its own. DTR reasoned over the semantic features
+        of the first image of a batch for every image, so its published accuracy may depend on
+        its evaluation batch size and must be measured again.
+      - >-
+        Input range fix: as for the clovaai models, whose training code SRN.pytorch says it
+        borrowed, the images are normalized to [-1, 1] (normalize: [0.5, 0.5]); the DTR
+        configuration of the Hub repository had no normalize argument ([0, 1]).
+      - >-
+        str.SRNTokenizer@1 keeps DTR's decoding: a predicted end class is written as the text
+        [s] (issue 45).

@@ -261,3 +261,38 @@ def test_fetched_folder_checks(folder: Path, tmp_path: Path) -> None:
     host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "cache")
     host.publish(folder, "tysirai/toy", "v1")
     assert check_card(host.fetch(host.resolve("tysirai/toy", "v1"))).version == "v1"
+
+
+def test_rebuild_sources_round_trip(folder: Path) -> None:
+    (folder / "model.safetensors").unlink()
+    (folder / "weight_map.yaml").write_text("rules: []\n", encoding="utf-8")
+    sources = [
+        {"url": "https://example.org/M0.pth", "sha256": "0" * 64, "prefix": "M0."},
+        {"url": "https://example.org/M1.pth", "sha256": "1" * 64, "prefix": "M1."},
+    ]
+    card = make_card(
+        folder,
+        name="tysirai/toy",
+        version="v1",
+        licenses=LICENSES,
+        rebuild={"method": "remap", "sources": sources, "map": "weight_map.yaml"},
+    )
+    card.save(folder)
+    assert card.kind == "rebuild"
+    assert yaml.safe_load(card.to_yaml())["rebuild"]["sources"] == sources
+    assert check_card(folder) == card
+    edit(folder, lambda d: d["rebuild"].update(source=sources[0]))
+    with pytest.raises(CardError, match=r"rebuild\.source: Extra inputs are not permitted"):
+        check_card(folder)
+
+
+def test_notes_are_lines_of_text(folder: Path) -> None:
+    card = make_card(
+        folder, name="tysirai/toy", version="v1", licenses=LICENSES, notes=["One fact.", "Two."]
+    )
+    card.save(folder)
+    assert check_card(folder).notes == ["One fact.", "Two."]
+    assert "notes" not in yaml.safe_load(carded(folder).to_yaml())
+    for bad in ("", "   ", "two\nlines"):
+        with pytest.raises(CardError, match=r"notes\.0"):
+            make_card(folder, name="tysirai/toy", version="v1", licenses=LICENSES, notes=[bad])

@@ -1,0 +1,92 @@
+"""The STR model configurations of configs/str/ and their metadata, configs/str/models.yaml."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from tysirai.core.compat.dtr import from_dtr
+from tysirai.core.graph import Graph
+from tysirai.core.schema import load_document
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIGS = ROOT / "configs" / "str"
+FIXTURES = ROOT / "tests" / "fixtures" / "dtr"
+MODELS: dict[str, dict[str, Any]] = yaml.safe_load(
+    (CONFIGS / "models.yaml").read_text(encoding="utf-8")
+)["models"]
+
+
+def test_one_folder_per_model() -> None:
+    folders = sorted(p.name for p in CONFIGS.iterdir() if p.is_dir())
+    assert folders == sorted(MODELS)
+    assert len(MODELS) == 10
+    assert {"ASTER-STR", "LMIM-STR"}.isdisjoint(MODELS)
+    for name in MODELS:
+        files = {p.name for p in (CONFIGS / name).iterdir()}
+        assert "config.json" in files and files <= {"config.json", "weight_map.yaml"}
+
+
+def fixed(name: str) -> dict[str, Any]:
+    """The DTR configuration of `name` with the fixes of models.yaml."""
+    config = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+    for target, value in MODELS[name]["fixes"].items():
+        module, _, arg = target.partition(".")
+        config["modules"][module]["config"]["args"][arg] = value
+    return config
+
+
+@pytest.mark.parametrize("name", sorted(MODELS))
+def test_config_is_the_converted_dtr_config(name: str) -> None:
+    conversion = from_dtr(fixed(name))
+    text = (CONFIGS / name / "config.json").read_text(encoding="utf-8")
+    assert text == conversion.document.to_json()
+    assert conversion.notes == MODELS[name]["dtr_notes"]
+    pytest.importorskip("torchvision")
+    graph = Graph.build(load_document(CONFIGS / name / "config.json"))
+    assert graph.document.task == "str/recognition"
+    assert "text:labels" in graph.document.outputs
+
+
+@pytest.mark.parametrize("name", sorted(MODELS))
+def test_models_read_their_training_range(name: str) -> None:
+    doc = load_document(CONFIGS / name / "config.json")
+    normalize = doc.nodes["processing"].args.get("normalize")
+    if name == "DAN-STR":
+        assert normalize is None  # trained on [0, 1]
+        assert any("[0, 1]" in note for note in MODELS[name]["notes"])
+    else:
+        assert normalize == [0.5, 0.5]  # trained on [-1, 1]
+    if MODELS[name]["fixes"]:
+        assert any(note.startswith("Input range") for note in MODELS[name]["card_notes"])
+
+
+@pytest.mark.parametrize("name", sorted(MODELS))
+def test_metadata(name: str) -> None:
+    spec = MODELS[name]
+    assert spec["hub"] == f"Bekhouche/{name}"
+    assert spec["kind"] in ("hosted", "rebuild")
+    assert spec["code"].startswith("https://github.com/")
+    assert spec["download"] and all(d["url"].startswith("https://") for d in spec["download"])
+    files = [o["file"] for o in spec["originals"]]
+    assert files and len(set(files)) == len(files)
+    prefixes = [o.get("prefix") for o in spec["originals"]]
+    assert len(files) == 1 or len(set(prefixes)) == len(prefixes)
+    assert spec["paper"] != "" and spec["training_data"]
+    assert all(note.strip() and "\n" not in note for note in spec["card_notes"])
+    academic = any("only free for academic research" in n for n in spec["card_notes"])
+    assert academic == (name in ("MORAN-STR", "DAN-STR"))
+    assert spec["code_license"] == spec["weights_license"]
+    if spec["weights_license"] == "unknown":  # no license: the card says so (owner's decision)
+        assert any("has no license" in n for n in spec["card_notes"])
+    else:
+        assert spec["weights_license"] in ("Apache-2.0", "MIT")
+        assert spec["copyright"].startswith("Copyright (c) ")
+
+
+def test_every_model_is_hosted() -> None:
+    assert [n for n, s in MODELS.items() if s["kind"] != "hosted"] == []

@@ -141,7 +141,7 @@ def make_fidelity_set(
         save_file(tensors, folder / EXPECTED)
     if other:
         text = json.dumps(other, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
-        (folder / EXPECTED_JSON).write_text(text, encoding="utf-8")
+        (folder / EXPECTED_JSON).write_text(text, encoding="utf-8", newline="\n")
     return folder
 
 

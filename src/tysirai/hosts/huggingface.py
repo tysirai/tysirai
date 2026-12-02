@@ -293,4 +293,4 @@ def _read_manifest(path: Path, version: str) -> dict[str, Any]:
 
 def _write_manifest(path: Path, version: str, files: dict[str, str], revision: str | None) -> None:
     record = {"version": version, "files": files, "revision": revision}
-    path.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    path.write_text(json.dumps(record, indent=2), encoding="utf-8", newline="\n")
