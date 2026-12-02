@@ -980,6 +980,15 @@ wheels = [
 ]
 
 [[package]]
+name = "picklescan"
+version = "1.0.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/7c/19/992abcb598424f3d37f3f50783625755c6f49af884cb0fe1365f34c619bf/picklescan-1.0.5.tar.gz", hash = "sha256:1e220fc0e7eb2021eeb59ee71ce22d6a889ffb9f4d86d6f8272b8defe83ab9dd", size = 31336, upload-time = "2026-07-01T13:12:13.307Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/43/71/3035a2ca54845ab1990635ce4ffb115ddd7ed3529dd5afec4e22846d546e/picklescan-1.0.5-py3-none-any.whl", hash = "sha256:2abb3d4959a7ee9ccb1e1296db7c56f624bf6d345b93a0a9cf4185bc650dc2fd", size = 24059, upload-time = "2026-07-01T13:12:12.27Z" },
+]
+
+[[package]]
 name = "platformdirs"
 version = "4.14.9"
 source = { registry = "https://pypi.org/simple" }
@@ -1537,6 +1546,7 @@ dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "packaging" },
+    { name = "picklescan" },
     { name = "platformdirs" },
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -1564,6 +1574,7 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "packaging", specifier = ">=24.0" },
+    { name = "picklescan", specifier = ">=1.0" },
     { name = "platformdirs", specifier = ">=4.0" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.7" },
     { name = "pydantic", specifier = ">=2.7" },

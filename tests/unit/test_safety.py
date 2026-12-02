@@ -1,0 +1,131 @@
+"""Safe loading of original checkpoints and conversion to safetensors."""
+
+from __future__ import annotations
+
+import builtins
+import collections
+from pathlib import Path
+
+import pytest
+import torch
+from safetensors import safe_open
+from safetensors.torch import save_file
+
+import tysirai.models.safety as safety
+from tysirai.models.safety import (
+    UnsafeCheckpointError,
+    convert,
+    load_checkpoint,
+    scan_checkpoint,
+)
+
+
+class Evil:
+    """Pickles to a call of `eval` that would create a marker file when unpickled."""
+
+    def __init__(self, marker: Path) -> None:
+        self.marker = marker
+
+    def __reduce__(self):
+        return (builtins.eval, (f"open({str(self.marker)!r}, 'w').close()",))
+
+
+def rebuild() -> int:
+    return 1
+
+
+class Odd:
+    """Pickles to a call of a function that is neither dangerous nor known to be innocuous."""
+
+    def __reduce__(self):
+        return (rebuild, ())
+
+
+def state() -> dict[str, torch.Tensor]:
+    torch.manual_seed(0)
+    weight = torch.randn(4, 3)
+    return {
+        "w": weight,
+        "w_t": weight.t(),  # shares memory with w, not contiguous
+        "b": torch.zeros(3, dtype=torch.float16),
+        "steps": torch.tensor([7], dtype=torch.int64),
+    }
+
+
+def test_pickle_with_unsafe_import_is_refused(tmp_path: Path) -> None:
+    marker = tmp_path / "ran"
+    torch.save({"w": torch.ones(2), "x": Evil(marker)}, tmp_path / "evil.pt")
+    with pytest.raises(UnsafeCheckpointError, match=r"eval"):
+        convert(tmp_path / "evil.pt", tmp_path / "evil.safetensors")
+    assert not marker.exists()
+    assert not (tmp_path / "evil.safetensors").exists()
+
+
+def test_suspicious_import_is_refused(tmp_path: Path) -> None:
+    torch.save({"x": Odd()}, tmp_path / "odd.bin")
+    with pytest.raises(UnsafeCheckpointError, match=r"test_safety\.rebuild"):
+        scan_checkpoint(tmp_path / "odd.bin")
+
+
+def test_torch_refuses_what_the_scan_lets_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch.save({"x": Odd()}, tmp_path / "odd.pt")
+    monkeypatch.setattr(safety, "scan_checkpoint", lambda path: None)
+    with pytest.raises(UnsafeCheckpointError, match=r"refused by torch\.load"):
+        load_checkpoint(tmp_path / "odd.pt")
+
+
+def test_not_a_checkpoint_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "junk.pt").write_bytes(b"not a checkpoint")
+    with pytest.raises(UnsafeCheckpointError, match=r"refused by torch\.load"):
+        load_checkpoint(tmp_path / "junk.pt")
+    (tmp_path / "empty.zip").write_bytes(b"PK\x05\x06" + bytes(18))  # a zip with no pickle
+    with pytest.raises(UnsafeCheckpointError, match="cannot be scanned"):
+        load_checkpoint(tmp_path / "empty.zip")
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_safe_checkpoint_converts_with_identical_tensors(tmp_path: Path, legacy: bool) -> None:
+    original = state()
+    torch.save(
+        {"state_dict": collections.OrderedDict(original), "epoch": 3},
+        tmp_path / "model.pt",
+        _use_new_zipfile_serialization=not legacy,
+    )
+    out = tmp_path / "model.safetensors"
+    convert(tmp_path / "model.pt", out, key="state_dict")
+    with safe_open(out, framework="pt") as f:
+        assert f.metadata() == {"format": "pt", "source": "model.pt"}
+        assert set(f.keys()) == set(original)
+        for name, tensor in original.items():
+            got = f.get_tensor(name)
+            assert got.dtype == tensor.dtype and got.shape == tensor.shape
+            assert torch.equal(got, tensor)
+    assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_nested_key_and_non_tensors(tmp_path: Path) -> None:
+    torch.save({"model": {"ema": {"w": torch.ones(2)}}, "epoch": 3}, tmp_path / "c.ckpt")
+    assert torch.equal(load_checkpoint(tmp_path / "c.ckpt", key="model.ema")["w"], torch.ones(2))
+    with pytest.raises(ValueError, match=r"\['epoch', 'model'\]; select a state dict"):
+        load_checkpoint(tmp_path / "c.ckpt")
+    with pytest.raises(KeyError, match=r"no 'model\.none'"):
+        load_checkpoint(tmp_path / "c.ckpt", key="model.none")
+
+
+def test_safetensors_is_read_directly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    save_file({"w": torch.ones(2, 2)}, tmp_path / "model.safetensors")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("a safetensors file was scanned or unpickled")
+
+    monkeypatch.setattr(safety, "scan_checkpoint", fail)
+    monkeypatch.setattr(torch, "load", fail)
+    assert torch.equal(load_checkpoint(tmp_path / "model.safetensors")["w"], torch.ones(2, 2))
+
+
+def test_output_must_be_safetensors(tmp_path: Path) -> None:
+    torch.save({"w": torch.ones(2)}, tmp_path / "m.pt")
+    with pytest.raises(ValueError, match=r"must be a \.safetensors file"):
+        convert(tmp_path / "m.pt", tmp_path / "m.bin")
