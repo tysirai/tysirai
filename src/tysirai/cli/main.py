@@ -15,6 +15,7 @@ from typing import Annotated, Any
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from tysirai import __version__
@@ -80,13 +81,13 @@ def validate(
     if as_json:
         typer.echo(json.dumps({"file": str(file), "valid": not problems, "errors": problems}))
     elif problems:
-        errors.print(f"[bold red]invalid[/]: {file}")
+        errors.print(f"[bold red]invalid[/]: {escape(str(file))}")
         for p in problems:
-            errors.print(f"  - {p}")
+            errors.print(f"  - {escape(p)}")
     elif migrate and doc is not None:
         typer.echo(json.dumps(doc, indent=2))
     else:
-        console.print(f"[bold green]valid[/]: {file}")
+        console.print(f"[bold green]valid[/]: {escape(str(file))}")
     raise typer.Exit(1 if problems else 0)
 
 
@@ -107,17 +108,17 @@ def describe(
         else:
             graph = Graph.build(path)
     except (SchemaError, GraphError, IntegrityError, OSError) as exc:
-        errors.print(f"[bold red]error[/]: {exc}")
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None
     slots = graph_slots(graph)
     if as_json:
         typer.echo(json.dumps([asdict(s) for s in slots], indent=2))
         return
-    table = Table(title=str(path if not path.is_dir() else path / CONFIG_NAME))
+    table = Table(title=escape(str(path if not path.is_dir() else path / CONFIG_NAME)))
     for col in ("Slot", "Name", "Type", "Tag"):
         table.add_column(col)
     for s in slots:
-        table.add_row(s.kind, s.name, s.type, s.semantic or "")
+        table.add_row(*(escape(v) for v in (s.kind, s.name, s.type, s.semantic or "")))
     console.print(table)
 
 
@@ -150,7 +151,7 @@ def render(
     try:
         graph = Graph.build(file)
     except (SchemaError, GraphError) as exc:
-        errors.print(f"[bold red]invalid[/]: {exc}")
+        errors.print(f"[bold red]invalid[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None
     if fmt in (RenderFormat.dot, RenderFormat.mermaid):
         text = graph.to_dot() if fmt is RenderFormat.dot else graph.to_mermaid()
@@ -160,13 +161,15 @@ def render(
         try:
             output.write_text(text, encoding="utf-8")
         except OSError as exc:
-            errors.print(f"[bold red]error[/]: cannot write {output}: {exc}")
+            errors.print(
+                f"[bold red]error[/]: cannot write {escape(str(output))}: {escape(str(exc))}"
+            )
             raise typer.Exit(1) from None
         return
     target = output or file.with_suffix(f".{fmt.value}")
     try:
         written = graph.render(target, fmt=fmt.value)
     except (RuntimeError, OSError) as exc:
-        errors.print(f"[bold red]error[/]: {exc}")
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None
-    console.print(f"written: {written}")
+    console.print(f"written: {escape(str(written))}")
