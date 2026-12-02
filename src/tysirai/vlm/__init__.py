@@ -1,2 +1,1 @@
-"""Vision-language models.
-"""
+"""Vision-language models."""

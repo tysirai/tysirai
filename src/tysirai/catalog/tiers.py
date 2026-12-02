@@ -1,2 +1,1 @@
-"""Catalog tiers (core, lab, community), search order, overlays.
-"""
+"""Catalog tiers (core, lab, community), search order, overlays."""

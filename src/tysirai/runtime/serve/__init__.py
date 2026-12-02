@@ -1,2 +1,1 @@
-"""Serving (later).
-"""
+"""Serving (later)."""

@@ -1,2 +1,1 @@
-"""Lifecycle, control messages, monitoring.
-"""
+"""Lifecycle, control messages, monitoring."""

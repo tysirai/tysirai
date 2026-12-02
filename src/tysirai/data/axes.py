@@ -1,2 +1,1 @@
-"""Named axes and layout checks.
-"""
+"""Named axes and layout checks."""

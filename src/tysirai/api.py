@@ -1,2 +1,1 @@
-"""High-level functions: load, build, evaluate, train, scan.
-"""
+"""High-level functions: load, build, evaluate, train, scan."""

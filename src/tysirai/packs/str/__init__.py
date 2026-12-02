@@ -1,2 +1,1 @@
-"""Scene text recognition pack.
-"""
+"""Scene text recognition pack."""

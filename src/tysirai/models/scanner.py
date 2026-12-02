@@ -1,2 +1,1 @@
-"""Local weights, checksums, conversion, model registry.
-"""
+"""Local weights, checksums, conversion, model registry."""

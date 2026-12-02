@@ -1,2 +1,1 @@
-"""Foreign backends as nodes.
-"""
+"""Foreign backends as nodes."""

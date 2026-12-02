@@ -1,2 +1,1 @@
-"""Text modality: charsets, normalization, case.
-"""
+"""Text modality: charsets, normalization, case."""

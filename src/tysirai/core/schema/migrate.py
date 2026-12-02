@@ -1,2 +1,1 @@
-"""Schema versions (graph/1, ...) and migrations between them.
-"""
+"""Schema versions (graph/1, ...) and migrations between them."""

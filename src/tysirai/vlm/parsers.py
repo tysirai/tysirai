@@ -1,2 +1,1 @@
-"""Parsers of generated text to typed outputs.
-"""
+"""Parsers of generated text to typed outputs."""

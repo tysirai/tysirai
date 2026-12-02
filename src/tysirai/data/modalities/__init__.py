@@ -1,2 +1,1 @@
-"""Modality descriptions (image, text, video, audio, ...).
-"""
+"""Modality descriptions (image, text, video, audio, ...)."""

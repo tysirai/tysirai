@@ -1,2 +1,1 @@
-"""Allowed uses, removal lists, lineage, audit.
-"""
+"""Allowed uses, removal lists, lineage, audit."""

@@ -1,2 +1,1 @@
-"""Exporters of host-specific metadata from our cards.
-"""
+"""Exporters of host-specific metadata from our cards."""
