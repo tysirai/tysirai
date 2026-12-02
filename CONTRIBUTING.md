@@ -1,3 +1,45 @@
 # Contributing
 
-Not open to outside contributions yet.
+## Workflow
+
+1. Every change starts from an issue. Pick one, or open one with the issue forms.
+2. Create a branch named `<issue>-<short-name>`, for example `6-graph-schema`.
+3. One pull request closes one issue (`Closes #<issue>` in the description) and contains nothing unrelated.
+4. `main` accepts pull requests only. A pull request is merged when CI is green and every review thread is resolved.
+5. Every pull request is reviewed by CodeRabbit against [REVIEW.md](REVIEW.md) and by the code owner.
+
+## Setup
+
+```bash
+uv sync --extra dev
+uv run pre-commit install
+```
+
+## Checks
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest
+```
+
+CI runs `pytest` on Linux and Windows with Python 3.11 and 3.13, and runs `ruff`, `mypy` and the pre-commit hooks once, on Linux with Python 3.13.
+
+## Rules
+
+1. **Existing libraries first.** Our code is a thin adapter over a maintained package whenever one exists. A pull request that adds our own implementation says why no package does the job.
+2. **Tests.** New behavior comes with tests. Tests that need datasets or GPUs are marked and do not run in public CI.
+3. **Versions are frozen.** A released node type (`cls.LinearHead@1`) or file format never changes behavior; a change is a new version, with a migration for files.
+4. **Documents.** Plain and short, no em dashes, no invented facts or citations.
+5. **Commits.** Short imperative subject line. No `Co-Authored-By` or "Generated with" lines.
+
+## Labels
+
+| Label | Use |
+|---|---|
+| `type: feature`, `type: bug`, `type: chore`, `type: docs`, `type: release` | what kind of change an issue is |
+| `area: core`, `area: cli`, `area: ci`, `area: packaging` | which part of the code it touches |
+| `good first issue` | small and well defined |
+
+Every issue has one `type:` label and at least one `area:` label when it touches code. Issues of a release belong to its milestone.
