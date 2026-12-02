@@ -167,15 +167,16 @@ def test_card_requires_the_files_of_the_set(folder: Path) -> None:
         check_card(folder)
 
 
-def test_weights_from_another_folder(folder: Path, tmp_path: Path, classifier_doc: dict) -> None:
+def test_weights_only_for_rebuild_models(folder: Path, tmp_path: Path) -> None:
     rebuilt = GraphModel.from_pretrained(folder).save_pretrained(tmp_path / "rebuilt")
-    assert check_model(str(folder), weights=rebuilt)[1].ok
-    with pytest.raises(FidelityError, match=r"no model\.safetensors"):
-        check_model(str(folder), weights=tmp_path / "missing")
-    classifier_doc["nodes"]["head"]["args"]["num_classes"] = 4
-    other = GraphModel(classifier_doc).save_pretrained(tmp_path / "other")
-    with pytest.raises(FidelityError, match="its graph differs"):
-        check_model(str(folder), weights=other)
+    with pytest.raises(FidelityError, match="only for a rebuild model"):
+        check_model(str(folder), weights=rebuilt)
+
+
+def test_transposed_inputs_are_saved(model: GraphModel, tmp_path: Path) -> None:
+    torch.manual_seed(2)
+    folder = make_fidelity_set(model, {"x": torch.randn(16, 4).t()}, tmp_path / "set")
+    assert check_fidelity(model, folder).ok
 
 
 def test_json_types_are_exact() -> None:

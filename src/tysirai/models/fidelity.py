@@ -123,7 +123,8 @@ def make_fidelity_set(
     Floating-point inputs must be `float32`.
     """
     _check_inputs(model, inputs)
-    saved = {k: v.detach().clone() for k, v in inputs.items()}  # own memory for each name
+    # own contiguous memory for each name: aliased and transposed inputs can be saved
+    saved = {k: v.detach().clone(memory_format=torch.contiguous_format) for k, v in inputs.items()}
     outputs = run(model, saved)
     tensors, other = {}, {}
     for name, value in outputs.items():
@@ -292,6 +293,10 @@ def check_model(
     card = check_card(folder, trust_code=trust_code)
     if card.fidelity is None:
         raise FidelityError(f"{card.name}@{card.version}: the card names no fidelity set")
+    if weights is not None and card.kind != "rebuild":
+        raise FidelityError(
+            f"{card.name}@{card.version}: weights from another folder are only for a rebuild model"
+        )
     source = Path(weights) if weights is not None else folder
     if not (source / WEIGHTS_NAME).is_file():
         raise FidelityError(
