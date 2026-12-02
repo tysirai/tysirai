@@ -43,15 +43,23 @@ def fetch(name: str, *, hosts: Sequence[Store] | None = None) -> tuple[Path, Res
     return folder, resolved
 
 
-def load(name: str, *, hosts: Sequence[Store] | None = None, strict: bool = True) -> GraphModel:
+def load(
+    name: str,
+    *,
+    hosts: Sequence[Store] | None = None,
+    strict: bool = True,
+    trust_code: bool = False,
+) -> GraphModel:
     """Load a model by logical name or address (see the module documentation).
 
     The folder is fetched (and checked against the host checksums), then loaded with
     `GraphModel.from_pretrained`, which checks the model checksums and node versions.
+    A published graph comes from its publisher: unless `trust_code=True`, only registered
+    node types and plain `torch.nn` classes are allowed (`UntrustedCodeError` otherwise).
     `model.loaded_from` records the resolved name, for example `tysirai/CRNN-STR@v1`.
     """
     folder, _, pinned = _fetch(name, hosts, stacklevel=3)
-    model = GraphModel.from_pretrained(folder, strict=strict)
+    model = GraphModel.from_pretrained(folder, strict=strict, trust_code=trust_code)
     model.loaded_from = pinned
     return model
 
@@ -80,8 +88,9 @@ def _fetch(
                     "by TysirAI can be loaded, not other revisions"
                 ) from None
         assert ref.org is not None
-        # One cache for explicit addresses; the cache path contains `org/name`.
-        store = HuggingFaceHost(f"hf://{ref.org}", ref.org, cache=cache_dir() / "hosts" / "hf")
+        # Explicit addresses have their own cache, apart from the configured hosts.
+        cache = cache_dir() / "addresses" / "hf"
+        store = HuggingFaceHost(f"hf://{ref.org}", ref.org, cache=cache)
         resolved = store.resolve(ref.repo, ref.version)
     else:
         stores = list(hosts) if hosts is not None else open_hosts()

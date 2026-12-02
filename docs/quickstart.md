@@ -85,7 +85,14 @@ print(model.loaded_from)  # tysirai/<name>@v1
 ```
 
 A name without a version gives the latest version, with a warning: write the version to get
-the same model later. From the command line, `tysirai models get tysirai/<name>@v1` downloads
+the same model later.
+
+Building a graph runs the code it names, and a published graph comes from its publisher. So
+`tysirai.load` allows only registered node types and plain `torch.nn` classes, and refuses
+anything else before importing it. Read the `config.json` of the model, then pass
+`trust_code=True` if you trust the publisher.
+
+From the command line, `tysirai models get tysirai/<name>@v1` downloads
 the model into the local cache and prints its folder and resolved version.
 
 ## Next

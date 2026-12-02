@@ -9,6 +9,11 @@ A saved model is a folder with:
 
 Pickle files are never loaded. Hosts (Hugging Face and others) publish this same folder.
 
+A graph can name code by dotted path, and building it calls that code with the arguments of
+the graph. A folder from someone else is loaded with `trust_code=False` (the default of
+`tysirai.load`): only registered node types (from installed packages) and plain
+`torch.nn` classes are allowed, checked before anything is imported.
+
 Built on: torch, safetensors.
 """
 
@@ -16,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
@@ -27,15 +33,22 @@ from torch import nn
 
 from tysirai.core.executor import Executor
 from tysirai.core.graph import Graph
-from tysirai.core.schema import CURRENT_SCHEMA, GraphDocument
+from tysirai.core.registry import REGISTRY, Registry
+from tysirai.core.schema import CURRENT_SCHEMA, GraphDocument, load_document
+from tysirai.core.versions import parse_type_name
 
 CONFIG_NAME = "config.json"
 WEIGHTS_NAME = "model.safetensors"
 META_NAME = "tysirai.json"
+_TORCH_CLASS = re.compile(r"torch\.nn\.[A-Z][A-Za-z0-9]*")
 
 
 class IntegrityError(RuntimeError):
     """A file of a saved model does not match its recorded checksum."""
+
+
+class UntrustedCodeError(RuntimeError):
+    """A graph names code outside the trusted node types and `trust_code` is off."""
 
 
 @dataclass(frozen=True)
@@ -102,11 +115,25 @@ class GraphModel(nn.Module):
         return folder
 
     @classmethod
-    def from_pretrained(cls, path: str | Path, *, strict: bool = True) -> GraphModel:
-        """Load a saved model. Checksums are checked before anything is read."""
+    def from_pretrained(
+        cls, path: str | Path, *, strict: bool = True, trust_code: bool = True
+    ) -> GraphModel:
+        """Load a saved model. Checksums are checked before anything is read.
+
+        With `trust_code=False`, a graph that names other code than registered node types and
+        plain `torch.nn` classes is refused before anything is imported.
+        """
         folder = Path(path)
         meta = verify_folder(folder)
-        model = cls(folder / CONFIG_NAME)
+        doc = load_document(folder / CONFIG_NAME)
+        if not trust_code:
+            risky = untrusted_types(doc)
+            if risky:
+                raise UntrustedCodeError(
+                    f"{CONFIG_NAME} names code that building the model would run: {risky}. "
+                    "Review the file, then load with trust_code=True if you trust its publisher"
+                )
+        model = cls(doc)
         recorded = meta.get("nodes")
         resolved = sorted({n.node_type.name for n in model.graph.nodes.values()})
         if recorded is not None and sorted(recorded) != resolved:
@@ -132,6 +159,28 @@ def graph_slots(graph: Graph) -> list[Slot]:
         value = doc.nodes[node].args.get(arg)
         out.append(Slot("Param", public, f"{ref} = {value!r}"))
     return out
+
+
+def untrusted_types(doc: GraphDocument, registry: Registry | None = None) -> list[str]:
+    """Node types of `doc` that are neither registered nor a plain `torch.nn` class.
+
+    Nothing is imported: registered types come from the registry and installed plugins.
+    Factories (`build: factory`) are always untrusted unless registered.
+    """
+    registered = {n.rpartition("@")[0] for n in (registry or REGISTRY).names()}
+    found = set()
+    for spec in doc.nodes.values():
+        try:
+            name = parse_type_name(spec.type).name
+        except ValueError:
+            found.add(spec.type)
+            continue
+        if name in registered:
+            continue
+        if spec.build == "class" and _TORCH_CLASS.fullmatch(spec.type):
+            continue
+        found.add(spec.type)
+    return sorted(found)
 
 
 def verify_folder(folder: Path) -> dict[str, Any]:

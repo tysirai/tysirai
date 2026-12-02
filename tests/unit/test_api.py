@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import warnings
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from typer.testing import CliRunner
 import tysirai
 from tysirai.api import UnpinnedVersionWarning, fetch, load
 from tysirai.cli.main import app
-from tysirai.core.model import GraphModel, IntegrityError
+from tysirai.core.model import GraphModel, IntegrityError, UntrustedCodeError, untrusted_types
 from tysirai.hosts import NotFoundError
 from tysirai.hosts.filesystem import FilesystemHost
 from tysirai.hosts.names import RefError
@@ -145,7 +146,7 @@ def test_hf_address(
     with pytest.warns(UnpinnedVersionWarning, match=r"Write hf://lab/toy@v1 "):
         model = load("hf://lab/toy")
     assert model.loaded_from == "hf://lab/toy@v1"
-    assert (tmp_path / "cache" / "hosts" / "hf" / "lab" / "toy" / "v1").is_dir()
+    assert (tmp_path / "cache" / "addresses" / "hf" / "lab" / "toy" / "v1").is_dir()
 
 
 @pytest.fixture
@@ -163,3 +164,34 @@ def test_cli_models_get_checks_the_model(configured: FilesystemHost, tmp_path: P
     configured.publish(broken, "tysirai/broken", "v1")  # valid host checksums, not a model
     result = runner.invoke(app, ["models", "get", "tysirai/broken@v1"])
     assert result.exit_code == 1
+
+
+def test_untrusted_code_is_refused(
+    tmp_path: Path, classifier_doc: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "cache")
+    path = "torch.nn.modules.activation.ReLU"  # not a plain torch.nn class: untrusted
+    classifier_doc["nodes"]["act"]["type"] = path
+    host.publish(GraphModel(classifier_doc).save_pretrained(tmp_path / "m"), "tysirai/m", "v1")
+    import tysirai.core.registry as registry
+
+    imported: list[str] = []
+    real = registry.import_string
+    monkeypatch.setattr(registry, "import_string", lambda p: imported.append(p) or real(p))
+    with pytest.raises(UntrustedCodeError, match=re.escape(path)):
+        load("tysirai/m@v1", hosts=[host])
+    assert imported == []  # refused before anything is imported
+    model = load("tysirai/m@v1", hosts=[host], trust_code=True)
+    assert model.loaded_from == "tysirai/m@v1" and path in imported
+
+
+def test_untrusted_types(classifier_doc: dict) -> None:
+    from tysirai.core.schema import load_document
+
+    assert untrusted_types(load_document(classifier_doc)) == []  # torch.nn and registered
+    classifier_doc["nodes"]["proj"]["type"] = "torch.nn.functional.linear"
+    classifier_doc["nodes"]["act"]["build"] = "factory"
+    assert untrusted_types(load_document(classifier_doc)) == [
+        "torch.nn.ReLU",
+        "torch.nn.functional.linear",
+    ]
