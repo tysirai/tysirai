@@ -24,7 +24,7 @@ uv run mypy
 uv run pytest
 ```
 
-CI runs the same checks on Linux and Windows with Python 3.11 and 3.13.
+CI runs `pytest` on Linux and Windows with Python 3.11 and 3.13, and runs `ruff`, `mypy` and the pre-commit hooks once, on Linux with Python 3.13.
 
 ## Rules
 
