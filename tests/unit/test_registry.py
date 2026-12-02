@@ -212,5 +212,11 @@ def test_linear_head_forward_respects_wanted() -> None:
 def test_registered_module_node_builds() -> None:
     reg = Registry()
     reg.register("t.W@1", ModuleNode)
-    node = reg.resolve("t.W@1").build({"module": nn.Linear(2, 2)})
+    import torch
+
+    module = nn.Linear(2, 2)
+    node = reg.resolve("t.W@1").build({"module": module})
     assert isinstance(node, ModuleNode)
+    assert node.module is module
+    x = torch.randn(3, 2)
+    torch.testing.assert_close(node(x=x)["out"], module(x))
