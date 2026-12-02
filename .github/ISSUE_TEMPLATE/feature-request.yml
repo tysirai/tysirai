@@ -1,0 +1,29 @@
+name: Feature request
+description: Propose new functionality.
+labels: ["type: feature"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What should be added or changed.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: The problem it solves, and who needs it.
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: Proposed design
+      description: >-
+        Files, interfaces and the existing libraries it builds on. Our code should be a thin
+        adapter over a maintained package whenever one exists.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
