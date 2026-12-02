@@ -20,7 +20,6 @@ Built on: huggingface_hub (ModelCard, ModelCardData).
 from __future__ import annotations
 
 import html
-import json
 import keyword
 import re
 import unicodedata
@@ -284,17 +283,17 @@ def _usage(card: ModelCard) -> list[str]:
         else:
             value = next(f"x{i}" for i in range(len(names) + len(taken)) if f"x{i}" not in taken)
             taken.add(value)
-            args.append(f"**{{{json.dumps(name)}: {value}}}")
+            args.append(f"**{{{name!a}: {value}}}")  # a Python literal of the exact key
             described.append(f"{_code(value)} is the input {_code(name)}, of type {_code(kind)}")
     lines = [f"outputs = model({', '.join(args)})"]
-    lines += [f"outputs[{json.dumps(name)}]" for name in card.interface.outputs]
+    lines += [f"outputs[{name!a}]" for name in card.interface.outputs]
     lines += ["```", ""]
     if described:
         lines += ["; ".join(described) + ".", ""]
     return lines
 
 
-RESERVED = frozenset({"model", "outputs", "tysirai"})
+RESERVED = frozenset({"model", "outputs", "tysirai", "__debug__"})
 """Names of the usage example that an input variable must not take."""
 
 
