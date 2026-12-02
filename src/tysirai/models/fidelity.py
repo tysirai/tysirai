@@ -303,9 +303,10 @@ def check_model(
             f"{card.name}@{card.version}: no {WEIGHTS_NAME}; for a rebuild model, run rebuild "
             "and pass its output folder as weights"
         )
-    model = GraphModel.from_pretrained(source, trust_code=trust_code)
-    if model.document.model_dump() != _document(folder).model_dump():
+    if source != folder and _document(source).model_dump() != _document(folder).model_dump():
+        # compared before anything is built: a different graph never runs its code
         raise FidelityError(f"{source}: its graph differs from the graph of {card.name}")
+    model = GraphModel.from_pretrained(source, trust_code=trust_code)
     tolerances = card.fidelity.tolerances
     return card, check_fidelity(model, folder / card.fidelity.set, tolerances)
 

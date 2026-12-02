@@ -247,3 +247,25 @@ def test_aliased_outputs_are_saved(model: GraphModel, tmp_path: Path) -> None:
     twice.slots = model.slots  # type: ignore[attr-defined]
     folder = make_fidelity_set(twice, inputs(), tmp_path / "set")  # type: ignore[arg-type]
     assert check_fidelity(twice, folder).ok  # type: ignore[arg-type]
+
+
+def test_other_graph_is_refused_before_it_is_built(
+    folder: Path, tmp_path: Path, classifier_doc: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.models.cards as cards
+
+    real = cards.check_card
+    monkeypatch.setattr(
+        cards,
+        "check_card",
+        lambda path, **kw: real(path, **kw).model_copy(update={"kind": "rebuild"}),
+    )
+    classifier_doc["nodes"]["head"]["args"]["num_classes"] = 4
+    other = GraphModel(classifier_doc).save_pretrained(tmp_path / "other")
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the other graph was built")
+
+    monkeypatch.setattr(GraphModel, "from_pretrained", fail)
+    with pytest.raises(FidelityError, match="its graph differs"):
+        check_model(str(folder), weights=other)
