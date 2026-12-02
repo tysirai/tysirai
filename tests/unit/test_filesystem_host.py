@@ -10,6 +10,7 @@ import pytest
 
 from tysirai.hosts import (
     HostConfig,
+    HostError,
     IntegrityError,
     NotFoundError,
     Publisher,
@@ -155,3 +156,36 @@ def test_hosts_are_resolved_in_order(tmp_path: Path) -> None:
     assert resolve("tysirai/toy", "v1", stores)[0].name == "first"
     with pytest.raises(NotFoundError, match=r"\['first', 'second'\]"):
         resolve("tysirai/none", None, stores)
+
+
+def test_unfetchable_names_are_rejected_at_publish(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.hosts.filesystem as fsmod
+
+    host = FilesystemHost("test", str(tmp_path / "store"), cache=tmp_path / "cache")
+    monkeypatch.setattr(fsmod, "manifest", lambda folder: {"a:b": "0" * 64})
+    with pytest.raises(IntegrityError, match="invalid file path"):
+        host.publish(make_folder(tmp_path / "src"), "tysirai/toy", "v1")
+    assert host.versions("tysirai/toy") == []
+
+
+def test_damaged_manifest_counts_as_unfinished(host: FilesystemHost, tmp_path: Path) -> None:
+    host.publish(make_folder(tmp_path / "src"), "tysirai/toy", "v1")
+    host.fs.makedirs(f"{host.root}/tysirai/toy/v2", exist_ok=True)
+    host.fs.pipe_file(f"{host.root}/tysirai/toy/v2/manifest.json", b'{"version": "v2", "fil')
+    assert host.versions("tysirai/toy") == ["v1"]
+    host.publish(make_folder(tmp_path / "src"), "tysirai/toy", "v2")
+    assert host.versions("tysirai/toy") == ["v1", "v2"]
+
+
+def test_lock_blocks_a_second_publisher(tmp_path: Path) -> None:
+    host = FilesystemHost("test", str(tmp_path / "store"), cache=tmp_path / "cache")
+    lock = tmp_path / "store" / "tysirai" / "toy" / "v1.lock"
+    lock.parent.mkdir(parents=True)
+    lock.write_text("1234\n", encoding="utf-8")
+    with pytest.raises(HostError, match="being published"):
+        host.publish(make_folder(tmp_path / "src"), "tysirai/toy", "v1")
+    lock.unlink()
+    host.publish(make_folder(tmp_path / "src"), "tysirai/toy", "v1")
+    assert not lock.exists() and host.versions("tysirai/toy") == ["v1"]

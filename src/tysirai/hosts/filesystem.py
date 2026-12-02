@@ -10,9 +10,15 @@ There is no shared index: the published versions are the version folders that co
 `manifest.json`, so publishing two different versions never touches the same file. On a
 local file system a version is prepared in a temporary folder and committed by one atomic
 rename. On other file systems (object stores have no atomic folder rename) the files are
-written into the version folder first and the manifest last. A version folder without a
-manifest is an unfinished publish: it is ignored, and publishing that version replaces it.
-A committed version is never overwritten.
+written into the version folder first, then the manifest in one write (object stores make an
+object visible only when it is complete). A version folder without a valid manifest is an
+unfinished publish: it is ignored, and publishing that version replaces it. A committed
+version is never overwritten.
+
+Concurrent publishes of the same version: on a local file system an exclusive lock file per
+version makes the second publisher fail. Object stores have no portable atomic create, so a
+remote host assumes one publisher per version (the release process); publishing different
+versions concurrently is always safe.
 
 Built on: fsspec.
 """
@@ -25,6 +31,8 @@ import os
 import re
 import shutil
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -33,7 +41,7 @@ import fsspec
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
 
-from tysirai.hosts.base import NotFoundError, Resolved, VersionExistsError
+from tysirai.hosts.base import HostError, NotFoundError, Resolved, VersionExistsError
 from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import IntegrityError, check_files, manifest
 from tysirai.hosts.names import LATEST, check_version, version_number
@@ -73,12 +81,15 @@ class FilesystemHost:
         if not self.fs.isdir(base):
             return []
         names = [PurePosixPath(p).name for p in self.fs.ls(base, detail=False)]
-        found = [
-            n
-            for n in names
-            if _VERSION_DIR.fullmatch(n) and self.fs.exists(f"{base}/{n}/{MANIFEST}")
-        ]
+        found = [n for n in names if _VERSION_DIR.fullmatch(n) and self._committed(repo, n)]
         return sorted(found, key=version_number)
+
+    def _committed(self, repo: str, version: str) -> bool:
+        """True if the version has a complete, valid manifest."""
+        try:
+            return self._manifest(repo, version) is not None
+        except (IntegrityError, ValueError, UnicodeDecodeError):
+            return False  # an unfinished or damaged commit marker
 
     def resolve(self, repo: str, version: str | None = None) -> Resolved:
         """Resolve `v1`, `latest` or `None` (latest) to a committed version."""
@@ -140,17 +151,22 @@ class FilesystemHost:
             raise ValueError(f"{folder} has no files to publish")
         if MANIFEST in files:
             raise ValueError(f"{MANIFEST} is reserved for the host; rename that file")
+        for rel in files:
+            _check_relative(rel)  # a name that cannot be fetched must not be frozen
         final = f"{self._repo_dir(repo)}/{version}"
-        if self.fs.exists(f"{final}/{MANIFEST}"):
-            raise VersionExistsError(f"{repo}@{version} already exists on {self.name!r}")
         record = {
             "version": version,
             "files": files,
             "published": datetime.now(UTC).isoformat(timespec="seconds"),
         }
         if isinstance(self.fs, LocalFileSystem):
-            self._publish_local(folder, files, record, final, repo, version)
+            with _local_lock(f"{final}.lock", f"{repo}@{version}"):
+                if self._committed(repo, version):
+                    raise VersionExistsError(f"{repo}@{version} already exists on {self.name!r}")
+                self._publish_local(folder, files, record, final, repo, version)
         else:
+            if self._committed(repo, version):
+                raise VersionExistsError(f"{repo}@{version} already exists on {self.name!r}")
             self._publish_remote(folder, files, record, final)
         return Resolved(repo, version, self.name, None, files)
 
@@ -163,8 +179,9 @@ class FilesystemHost:
                     raise IntegrityError(f"{rel} changed while it was uploaded")
 
     def _write_manifest(self, dest: str, record: dict[str, Any]) -> None:
-        with self.fs.open(f"{dest}/{MANIFEST}", "w", encoding="utf-8") as f:
-            json.dump(record, f, indent=2)
+        # One write of the complete content: object stores expose the object only when done.
+        data = json.dumps(record, indent=2).encode("utf-8")
+        self.fs.pipe_file(f"{dest}/{MANIFEST}", data)
 
     def _publish_local(
         self,
@@ -199,6 +216,26 @@ class FilesystemHost:
             self.fs.rm(final, recursive=True)
         self._upload(folder, files, final)
         self._write_manifest(final, record)  # last: the commit marker
+
+
+@contextmanager
+def _local_lock(path: str, what: str) -> Iterator[None]:
+    """Exclusive lock file on a local file system; fails at once if it is held."""
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        raise HostError(
+            f"{what} is being published by another process (lock {Path(path).name}); "
+            "if no publish is running, remove the stale lock file"
+        ) from None
+    try:
+        os.write(fd, f"{os.getpid()}\n".encode())
+        os.close(fd)
+        yield
+    finally:
+        with suppress(FileNotFoundError):
+            os.remove(path)
 
 
 def _split_repo(repo: str) -> tuple[str, str]:
