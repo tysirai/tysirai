@@ -9,5 +9,6 @@ dist/
 .mypy_cache/
 runs/
 *.safetensors
+!tests/fixtures/str/*.safetensors
 *.pt
 *.ckpt

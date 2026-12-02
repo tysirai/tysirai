@@ -47,7 +47,7 @@ Issues = "https://github.com/tysirai/tysirai/issues"
 # Empty extras are filled by the issue that first needs them.
 [project.optional-dependencies]
 hf = []
-vision = []
+vision = ["torchvision>=0.19", "pillow>=10.0"]
 text = []
 face = []
 vlm = []
@@ -73,6 +73,7 @@ tysirai = "tysirai.cli.main:app"
 # Node plugins: each entry point names a module that registers its nodes when imported.
 [project.entry-points."tysirai.nodes"]
 builtin = "tysirai.nodes"
+str = "tysirai.packs.str.nodes"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tysirai"]
@@ -88,6 +89,7 @@ explicit = true
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu" }]
+torchvision = [{ index = "pytorch-cpu" }]
 
 [tool.ruff]
 line-length = 100
