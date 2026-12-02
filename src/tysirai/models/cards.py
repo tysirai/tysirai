@@ -16,7 +16,7 @@ from __future__ import annotations
 import os
 import re
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
 import yaml
@@ -27,6 +27,7 @@ from tysirai.core.model import CONFIG_NAME, WEIGHTS_NAME, graph_slots, untrusted
 from tysirai.core.schema import SchemaError, load_document
 from tysirai.hosts.integrity import HOST_MANIFEST, IntegrityError, check_relative, manifest
 from tysirai.hosts.names import RefError, check_version, parse_ref
+from tysirai.models.fidelity import EXPECTED, EXPECTED_JSON, INPUTS
 from tysirai.models.remap import RemapError, WeightMap
 
 CARD_NAME = "tysirai_card.yaml"
@@ -336,6 +337,13 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
                 problems += [f"rebuild.map: {e}" for e in exc.errors]
     if card.fidelity is not None and not _inside(folder, card.fidelity.set):
         problems.append(f"fidelity.set: {card.fidelity.set!r} is not a folder of the model")
+    elif card.fidelity is not None:
+        listed = {Path(rel).as_posix() for rel in card.files}
+        here = PurePosixPath(card.fidelity.set)
+        if (here / INPUTS).as_posix() not in listed:
+            problems.append(f"fidelity.set: {INPUTS} is missing")
+        if not {(here / n).as_posix() for n in (EXPECTED, EXPECTED_JSON)} & listed:
+            problems.append(f"fidelity.set: {EXPECTED} or {EXPECTED_JSON} is missing")
     try:
         doc = load_document(folder / CONFIG_NAME)
         risky = [] if trust_code else untrusted_types(doc)

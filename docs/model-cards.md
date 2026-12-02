@@ -73,7 +73,7 @@ interface is never written by hand. `check_card` checks:
 2. the task and the interface against the graph;
 3. the SHA-256 of every file, and files present but not listed;
 4. the weights against the kind, and the `rebuild` section: required for `rebuild`, with a weight map that is a valid file of the model;
-5. the fidelity set: an existing folder of the model, tolerances only for outputs of the graph.
+5. the fidelity set: an existing folder of the model with its inputs and expected outputs, tolerances only for outputs of the graph (see [Fidelity sets](fidelity.md)).
 
 ## 4. Hugging Face README
 

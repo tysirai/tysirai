@@ -1,0 +1,52 @@
+# Fidelity sets
+
+Every published model has a fidelity set: 4 to 16 inputs and the outputs the model gave on them when it was published. Running the model on the set again shows that a new release of the framework, a rebuild of the weights, or a port gives the same results.
+
+## 1. Files
+
+The set is a folder of the model repository, named by `fidelity.set` in the card:
+
+| File | Content |
+|---|---|
+| `inputs.safetensors` | One tensor per graph input, with the samples along the first axis. Floating-point inputs are `float32`. |
+| `expected.safetensors` | The tensor outputs. |
+| `expected.json` | The other outputs (text, lists of labels), as JSON. |
+
+The files are listed with their SHA-256 in the card, like every file of the model. `check_card` requires `inputs.safetensors` and at least one of the two expected files.
+
+## 2. Making a set
+
+```python
+import torch
+from tysirai.models.fidelity import make_fidelity_set
+
+torch.manual_seed(0)
+make_fidelity_set(model, {"x": torch.randn(8, 16)}, "my-model/fidelity")
+```
+
+The model runs on CPU, in evaluation mode, with deterministic algorithms. Inputs come from data that can be published (open-license images, synthetic samples), never from licensed test sets. Then make the card with `fidelity={"set": "fidelity", "tolerances": {...}}`.
+
+## 3. Checking
+
+```bash
+tysirai models check tysirai/toy@v1        # a published model
+tysirai models check ./my-model --json     # a local folder
+```
+
+1. The card is checked first, with the checksums of every file of the set.
+2. The model runs on the inputs, and every expected output is compared:
+   - integer, boolean and text outputs must be equal;
+   - floating-point outputs must agree within the `atol` and `rtol` of the card for that output, and exactly when the card gives none;
+   - shapes and dtypes must be equal.
+3. The command exits with 0 when every output agrees, and with 1 otherwise, listing the outputs that differ and the largest difference. An invalid name exits with 2.
+
+A `rebuild` model has no weights in its repository: produce them with `rebuild` (see [Rebuild repositories](rebuild.md)) and pass the output folder with `--weights`.
+
+From Python:
+
+```python
+from tysirai.models.fidelity import check_model
+
+card, report = check_model("tysirai/toy@v1")
+print(report.ok, [r.name for r in report.failures])
+```

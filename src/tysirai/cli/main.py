@@ -176,7 +176,7 @@ def render(
     console.print(f"written: {escape(str(written))}")
 
 
-models_app = typer.Typer(help="Find and download published models.", no_args_is_help=True)
+models_app = typer.Typer(help="Find, download and check published models.", no_args_is_help=True)
 app.add_typer(models_app, name="models")
 
 
@@ -224,3 +224,54 @@ def models_get(
         console.print(f"name: {escape(resolved.repo)}@{escape(resolved.version)}")
         console.print(f"host: {escape(resolved.host)}")
     console.print(f"folder: {escape(str(folder))}")
+
+
+@models_app.command("check")
+def models_check(
+    name: Annotated[str, typer.Argument(help="Model name, an hf:// address, or a model folder.")],
+    weights: Annotated[
+        Path | None,
+        typer.Option(help="Folder made by rebuild, for a rebuild model without weights."),
+    ] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Run a model on its fidelity set; exit with 1 and list the outputs that differ."""
+    import warnings
+
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+    from tysirai.models.cards import CardError
+    from tysirai.models.fidelity import FidelityError, check_model
+
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            card, report = check_model(name, trust_code=trust_code, weights=weights)
+    except RefError as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    except (CardError, FidelityError, HostError, IntegrityError, OSError, RuntimeError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+    for warning in caught:
+        errors.print(f"[yellow]warning[/]: {escape(str(warning.message))}")
+    if as_json:
+        typer.echo(
+            json.dumps({"name": f"{card.name}@{card.version}", **report.to_dict()}, indent=2)
+        )
+        raise typer.Exit(0 if report.ok else 1)
+    table = Table("Output", "Result", "Max |diff|", "Detail")
+    for r in report.results:
+        diff = "" if r.max_abs_diff is None else f"{r.max_abs_diff:.3g}"
+        result = "[green]ok[/]" if r.ok else "[bold red]differs[/]"
+        table.add_row(escape(r.name), result, diff, escape(r.detail))
+    console.print(table)
+    if report.ok:
+        console.print(f"{escape(card.name)}@{escape(card.version)}: fidelity set passed")
+        return
+    failing = ", ".join(r.name for r in report.failures)
+    errors.print(f"[bold red]fidelity check failed[/]: {escape(failing)}")
+    raise typer.Exit(1)
