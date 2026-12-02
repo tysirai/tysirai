@@ -137,3 +137,11 @@ def test_brackets_are_printed_as_text(tmp_path: Path, classifier_doc: dict) -> N
     bad = runner.invoke(app, ["validate", str(write(tmp_path, classifier_doc, "bad.json"))])
     assert bad.exit_code == 1
     assert "'[x]'" in bad.output
+
+
+def test_emoji_codes_are_printed_as_text(tmp_path: Path, classifier_doc: dict) -> None:
+    # File names cannot contain ':' on Windows, so the code goes through an error message.
+    classifier_doc["inputs"][":smile:"] = "features"
+    result = runner.invoke(app, ["validate", str(write(tmp_path, classifier_doc))])
+    assert result.exit_code == 1
+    assert "':smile:'" in result.output
