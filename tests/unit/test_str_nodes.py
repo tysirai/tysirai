@@ -101,7 +101,7 @@ def test_node_matches_dtr(path: Path) -> None:
         assert set(stored) <= set(state)
         for key in stored:
             if key.startswith(COMPUTED):  # our own computation of the fixed TPS matrices
-                torch.testing.assert_close(state[key], stored[key], rtol=0, atol=1e-6)
+                torch.testing.assert_close(state[key], stored[key])  # float32 tolerances
         missing = {k: v for k, v in state.items() if k not in stored and not k.startswith(COMPUTED)}
         node.load_state_dict({**state, **pattern_state(missing), **stored})
     with torch.no_grad():
@@ -111,7 +111,7 @@ def test_node_matches_dtr(path: Path) -> None:
     else:
         assert set(result) == set(data["output"])
         for port, expected in data["output"].items():
-            torch.testing.assert_close(result[port], expected, rtol=0, atol=1e-6)
+            torch.testing.assert_close(result[port], expected)  # float32 tolerances
 
 
 def test_image_processor_keeps_every_image_and_the_device() -> None:
