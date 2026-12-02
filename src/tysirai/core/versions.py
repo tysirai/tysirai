@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 _NAME = re.compile(
-    r"^(?P<name>[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+)(@(?P<version>[1-9][0-9]*))?$"
+    r"(?P<name>[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+)(@(?P<version>[1-9][0-9]*))?"
 )
 
 
@@ -36,7 +36,7 @@ class TypeName:
 
 def parse_type_name(text: str) -> TypeName:
     """Parse `ns.Name@1` or `ns.Name`; raise `ValueError` on anything else."""
-    match = _NAME.match(text)
+    match = _NAME.fullmatch(text)
     if not match:
         raise ValueError(
             f"invalid type name {text!r}; expected 'namespace.Name@version', "

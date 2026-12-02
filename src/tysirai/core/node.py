@@ -38,10 +38,6 @@ class Node(nn.Module):
     kind: ClassVar[str] = "module"
     sizes: ClassVar[dict[str, str]] = {}
 
-    # Set by the registry.
-    type_name: ClassVar[str | None] = None
-    type_version: ClassVar[int | None] = None
-
     def __init__(self) -> None:
         super().__init__()
         self.wanted: frozenset[str] = frozenset(self.outputs)
@@ -89,14 +85,22 @@ def infer_output_dims(
 ) -> tuple[int, ...]:
     """Output shape (without the batch dimension) of a module, by a dry run on `meta`.
 
-    `build` constructs the module; it is called under the `meta` device, so no memory is
-    allocated and no weights are loaded. `input_dims` excludes the batch dimension.
+    `build` is called with `meta` as the default device and the probe input is a `meta`
+    tensor, so a meta-compatible factory allocates no memory. The default device does not
+    override an explicit `device=` argument and does not stop a factory from downloading or
+    loading weights: `build` must be meta-compatible. `input_dims` excludes the batch
+    dimension. The output must keep the batch axis (same first dimension as the probe).
     """
     with torch.device("meta"):
         module = build()
-        x = torch.empty((batch, *input_dims))
+        x = torch.empty((batch, *input_dims), device="meta")
         with torch.no_grad():
             y = module(x)
     if not isinstance(y, torch.Tensor):
         raise TypeError(f"dry run returned {type(y).__name__}, expected a tensor")
+    if y.dim() == 0 or y.shape[0] != batch:
+        raise ValueError(
+            f"dry run returned shape {tuple(y.shape)}; the output must keep the batch axis "
+            f"of the probe (first dimension {batch})"
+        )
     return tuple(int(d) for d in y.shape[1:])
