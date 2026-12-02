@@ -55,12 +55,18 @@ class Executor(nn.Module):
                 f"the reference executor runs 'module' nodes only in this version; got {kinds}"
             )
         self.nodes = nn.ModuleDict()
+        self.keys = _module_keys(self.order)
+        """Graph node name to its key in `nodes` (the same name unless it clashes)."""
         with torch.device(device) if device is not None else nullcontext():
             for name in self.order:
                 bound = graph.nodes[name]
                 module = bound.node_type.build(bound.args, bound.build)  # type: ignore[arg-type]
                 module.wanted = wanted[name]
-                self.nodes[name] = module
+                self.nodes[self.keys[name]] = module
+
+    def node(self, name: str) -> Node:
+        """The built module of a graph node, by its name in the graph."""
+        return cast(Node, self.nodes[self.keys[name]])
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         """Run the graph; return the public outputs."""
@@ -74,7 +80,7 @@ class Executor(nn.Module):
             raise ExecutionError(f"inputs: missing {sorted(missing)}, unknown {sorted(unknown)}")
         values: dict[str, Any] = dict(inputs)
         for name in self.order:
-            node = cast(Node, self.nodes[name])
+            node = self.node(name)
             bound = self.graph.nodes[name]
             kwargs = {port: values[ref] for port, ref in bound.inputs.items()}
             try:
@@ -92,3 +98,18 @@ class Executor(nn.Module):
         outputs = {public: values[ref] for public, ref in self.graph.document.outputs.items()}
         extra = {key: values[key] for key in self.extra_outputs}
         return {"outputs": outputs, "values": extra}
+
+
+def _module_keys(names: list[str]) -> dict[str, str]:
+    """Keys for `nn.ModuleDict`: the node name, unless it clashes with a module attribute
+    (`training`, `forward`, ...); clashing names get a `_node` suffix that is kept unique."""
+    reserved = set(dir(nn.ModuleDict()))
+    keys: dict[str, str] = {}
+    used = set(names)
+    for name in names:
+        key = name
+        while key in reserved or (key != name and key in used):
+            key += "_node"
+        keys[name] = key
+        used.add(key)
+    return keys

@@ -123,3 +123,16 @@ def test_nodes_feeding_only_unused_nodes_are_not_built() -> None:
     }
     ex = Executor(Graph.build(doc({"y": "s:double"}, nodes)))
     assert list(ex.nodes) == ["s"]
+
+
+def test_node_names_that_clash_with_module_attributes() -> None:
+    nodes = {
+        "training": {"type": "test.Scale@1", "inputs": {"x": "x"}},
+        "forward": {"type": "test.Scale@1", "inputs": {"x": "training:double"}},
+        "s": {"type": "test.Scale@1", "inputs": {"x": "forward:double"}},
+    }
+    ex = Executor(Graph.build(doc({"y": "s:double"}, nodes)))
+    out = ex(x=torch.ones(1, 2))
+    torch.testing.assert_close(out["y"], torch.full((1, 2), 8.0))
+    assert isinstance(ex.node("training"), Scale)
+    assert ex.keys["s"] == "s" and ex.keys["training"] != "training"
