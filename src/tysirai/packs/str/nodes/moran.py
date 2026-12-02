@@ -78,8 +78,9 @@ class CustomMORNModel(Node):
     Differences from DTR: DTR ran MORN in its training mode at evaluation too: with
     probability 1/2 it returned the input resized to the target size, otherwise one
     rectification pass without refinement. That output is random and is not ported. This node
-    runs MORAN's test mode, with `enhance` refinement passes (1, MORAN's default); with
-    `enhance=0` it computes the rectifying branch of DTR exactly.
+    runs MORAN's test mode with `enhance` refinement passes. The default, `enhance=0`,
+    computes exactly the rectifying branch of DTR, so the converted DTR graph gives the
+    deterministic part of what DTR computed; `enhance=1` is MORAN's own default.
 
     Source: DTR `CustomMORNModel` (Apache-2.0), from Canjie-Luo/MORAN_v2 (MIT).
     """
@@ -88,7 +89,7 @@ class CustomMORNModel(Node):
     outputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", "C", "H_r", "W_r")}
     sizes: ClassVar[dict[str, str]] = {"C": "nc", "H_r": "targetH", "W_r": "targetW"}
 
-    def __init__(self, nc: int, targetH: int, targetW: int, enhance: int = 1) -> None:
+    def __init__(self, nc: int, targetH: int, targetW: int, enhance: int = 0) -> None:
         super().__init__()
         if enhance < 0:
             raise ValueError(f"CustomMORNModel: enhance must be 0 or more, got {enhance}")

@@ -42,7 +42,7 @@ Ports are listed in the order of DTR's positional routing. `B` is the batch.
 | `str.CAMModel@1` | `features` (list of maps) | `attention (B, T, h, w)` | `scales`, `maxT`, `depth` (even), `num_channels` |
 | `str.DTDModel@1` | `features`, `attention (B, T, h, w)` | `predictions (sum of lengths, K)`, `lengths (B,)` | `nclass`, `nchannel`, `dropout` (0.3, no effect) |
 | `str.DANTokenizer@1` | `predictions`, `lengths` | `labels` text [text], `probabilities (B,)` [text.confidence] | `characters` (DAN's 36 by default), `case_sensitive` (not used to decode) |
-| `str.CustomMORNModel@1` | `images (B, C, H, W)` | `images (B, C, targetH, targetW)` | `nc`, `targetH`, `targetW`, `enhance` (1) |
+| `str.CustomMORNModel@1` | `images (B, C, H, W)` | `images (B, C, targetH, targetW)` | `nc`, `targetH`, `targetW`, `enhance` (0) |
 | `str.CustomASRNModel@1` | `images (B, C, H, W)` | `logits (B * max_length, K)` | `imgH` (multiple of 16), `nc`, `nclass`, `nh`, `BidirDecoder` (false), `max_length` (20) |
 | `str.AttentionTokenizerModel@1` | `logits (B * max_length, K)` | `labels` text [text] | `characters` (MORAN's 37 by default), `separator` (`:`), `max_length` (25) |
 | `str.MAEEncoderModel@1` | `images (B, C, H, W)` | `features (B, 1 + h * w, D)` [features], `mask`, `ids_restore` (both `None`) | `img_size` (32, 128), `patch_size` (4), `in_chans` (3), `embed_dim` (768), `depth` (12), `num_heads` (12), `mlp_ratio` (4), `norm_layer_eps` (1e-6) |
@@ -64,7 +64,7 @@ The tag `text.confidence` (a confidence per text, in [0, 1]) is registered by th
 
 ## 2. Differences from DTR
 
-1. **MORN.** DTR's `CustomMORNModel` called MORN in its training mode at evaluation: with probability 1/2 it returned the input resized to the target size, otherwise one rectification pass without refinement. Its output was random. `str.CustomMORNModel@1` runs MORAN's test mode with `enhance` refinement passes (1, MORAN's default). With `enhance=0`, it computes exactly the rectifying branch of DTR. The accuracy that DTR measured for MORAN-STR mixed the two branches, so the converted graph cannot reproduce it exactly.
+1. **MORN.** DTR's `CustomMORNModel` called MORN in its training mode at evaluation: with probability 1/2 it returned the input resized to the target size, otherwise one rectification pass without refinement. Its output was random. `str.CustomMORNModel@1` runs MORAN's test mode with `enhance` refinement passes. The default, `enhance=0`, computes exactly the rectifying branch of DTR, the deterministic part of what DTR computed; `enhance=1` is MORAN's own default. The accuracy that DTR measured for MORAN-STR mixed the two branches, so the converted graph cannot reproduce it exactly.
 2. **SRN decoder.** Given a batch of more than one image, DTR's `SRNDecoder` reasoned over the semantic features of the first image for every image of the batch, and returned the semantic scores of the first image only, `(N, K)`. `str.SRNDecoder@1` computes each image on its own; its outputs equal DTR's run on one image at a time, and `semantic_logits` is `(B, N, K)`. DTR's results for ResNet-TEncoder-SRN-STR depend on the batch size of its evaluation for this reason.
 3. **DAN confidences.** `str.DANTokenizer@1` returns one tensor `(B,)`; DTR returned a list of 0-d tensors with the same values.
 

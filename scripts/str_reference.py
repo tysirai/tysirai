@@ -153,7 +153,7 @@ def run_dtr(name: str, dtr: Any, inputs: list[Any], args: dict[str, Any]) -> Any
         if name == "ImageProcessor":  # DTR processes only the first image of a 4D tensor
             return dtr(list(inputs[0]))
         if name == "CustomMORNModel":  # MORAN's test mode, not DTR's random training mode
-            return dtr.morn(inputs[0], test=True, enhance=args.get("enhance", 1))
+            return dtr.morn(inputs[0], test=True, enhance=args.get("enhance", 0))
         if name == "SRNDecoder":  # one image at a time
             single = [dtr(x.unsqueeze(0)) for x in inputs[0]]
             return (
@@ -376,7 +376,7 @@ CASES: list[tuple[str, str, dict[str, Any], dict[str, Any], Callable[[], dict[st
         "morn",
         "CustomMORNModel",
         {},
-        {"nc": 1, "targetH": 16, "targetW": 24},
+        {"nc": 1, "targetH": 16, "targetW": 24, "enhance": 1},
         lambda: {"images": torch.randn(2, 1, 20, 30)},
     ),
     (
