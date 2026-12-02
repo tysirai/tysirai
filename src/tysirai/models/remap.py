@@ -359,7 +359,8 @@ def rebuild(
     if problems:
         raise RemapError(problems)
     model.executor.load_state_dict(state, strict=True)
-    want = _recorded_weights(raw[META_NAME], hashlib.sha256(raw[CONFIG_NAME]).hexdigest())
+    nodes = sorted({n.node_type.name for n in model.graph.nodes.values()})
+    want = _recorded_weights(raw[META_NAME], hashlib.sha256(raw[CONFIG_NAME]).hexdigest(), nodes)
     out.mkdir(parents=True, exist_ok=True)
     staged: dict[str, Path] = {}
     try:
@@ -420,8 +421,13 @@ def _stage(out: Path, name: str) -> Path:
     return Path(path)
 
 
-def _recorded_weights(meta_bytes: bytes, config_sha256: str) -> str:
-    """The SHA-256 of the weights in `tysirai.json`, which must also record `config.json`."""
+def _recorded_weights(meta_bytes: bytes, config_sha256: str, nodes: list[str]) -> str:
+    """The SHA-256 of the weights in `tysirai.json`.
+
+    The record must be one that `GraphModel.from_pretrained` accepts for the rebuilt folder:
+    checksums of `config.json` and the weights only, the SHA-256 of this `config.json`, and
+    the node types of the graph when it lists them.
+    """
     try:
         meta = json.loads(meta_bytes)
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
@@ -432,6 +438,13 @@ def _recorded_weights(meta_bytes: bytes, config_sha256: str) -> str:
     digest = files.get(WEIGHTS_NAME)
     if not isinstance(digest, str):
         raise RemapError([f"{META_NAME}: no SHA-256 recorded for {WEIGHTS_NAME}"])
+    if set(files) != {CONFIG_NAME, WEIGHTS_NAME}:
+        raise RemapError(
+            [f"{META_NAME}: records {sorted(files)}, not only {[CONFIG_NAME, WEIGHTS_NAME]}"]
+        )
     if files.get(CONFIG_NAME) != config_sha256:
         raise RemapError([f"{META_NAME}: does not record the SHA-256 of {CONFIG_NAME}"])
+    recorded = meta.get("nodes")
+    if recorded is not None and (not isinstance(recorded, list) or sorted(recorded) != nodes):
+        raise RemapError([f"{META_NAME}: node types {recorded}, the graph has {nodes}"])
     return digest

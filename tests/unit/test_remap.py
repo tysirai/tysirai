@@ -317,12 +317,22 @@ def test_failed_rebuild_keeps_the_previous_output(
     assert (out / CONFIG_NAME).read_text(encoding="utf-8") == "previous"
 
 
-def test_metadata_must_record_the_config(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda m: m["files"].update({CONFIG_NAME: "0" * 64}), r"SHA-256 of config\.json"),
+        (lambda m: m["files"].update({"extra.bin": "0" * 64}), r"records \['config"),
+        (lambda m: m.update(nodes=[]), r"node types \[\], the graph has"),
+    ],
+)
+def test_metadata_must_fit_the_rebuilt_folder(
+    tmp_path: Path, model: GraphModel, ckpt: Path, change, message: str
+) -> None:
     import json
 
     folder = publish(tmp_path, model, ckpt)
     meta = json.loads((folder / "tysirai.json").read_text(encoding="utf-8"))
-    meta["files"][CONFIG_NAME] = "0" * 64
+    change(meta)
     (folder / "tysirai.json").write_text(json.dumps(meta), encoding="utf-8")
     make_card(
         folder,
@@ -335,6 +345,6 @@ def test_metadata_must_record_the_config(tmp_path: Path, model: GraphModel, ckpt
             "map": MAP_NAME,
         },
     ).save(folder)
-    with pytest.raises(RemapError, match=r"does not record the SHA-256 of config\.json"):
+    with pytest.raises(RemapError, match=message):
         rebuild(folder, ckpt, out=tmp_path / "out")
     assert not (tmp_path / "out").exists() or not any((tmp_path / "out").iterdir())
