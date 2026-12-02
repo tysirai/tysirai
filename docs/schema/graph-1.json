@@ -1,0 +1,223 @@
+{
+  "$defs": {
+    "EdgeSpec": {
+      "additionalProperties": false,
+      "description": "Link policy of the buffer of one producer key (`node:port`).",
+      "properties": {
+        "policy": {
+          "default": "FIFO",
+          "enum": [
+            "FIFO",
+            "LIFO",
+            "CONSTANT",
+            "BATCH",
+            "BROADCAST"
+          ],
+          "title": "Policy",
+          "type": "string"
+        },
+        "max": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max"
+        },
+        "timeout_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timeout Ms"
+        }
+      },
+      "title": "EdgeSpec",
+      "type": "object"
+    },
+    "NodeSpec": {
+      "additionalProperties": false,
+      "description": "One node of the graph: its type, constructor arguments and input bindings.\n\n`type` is a registered type name (`cls.LinearHead@1`), a dotted path to a class or a\nfactory (`torch.nn.Linear`, `timm.create_model`), or `graph` for a sub-graph given by\n`source`. `build` says whether `type` is a class (default) or a factory function.",
+      "properties": {
+        "type": {
+          "minLength": 1,
+          "title": "Type",
+          "type": "string"
+        },
+        "args": {
+          "additionalProperties": true,
+          "title": "Args",
+          "type": "object"
+        },
+        "inputs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Inputs",
+          "type": "object"
+        },
+        "build": {
+          "default": "class",
+          "enum": [
+            "class",
+            "factory"
+          ],
+          "title": "Build",
+          "type": "string"
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "title": "NodeSpec",
+      "type": "object"
+    },
+    "RuntimeSpec": {
+      "additionalProperties": false,
+      "description": "Serving profile: devices, placement, link policies, serving-only overrides, taps.",
+      "properties": {
+        "devices": {
+          "additionalProperties": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "title": "Devices",
+          "type": "object"
+        },
+        "placement": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Placement",
+          "type": "object"
+        },
+        "edges": {
+          "additionalProperties": {
+            "$ref": "#/$defs/EdgeSpec"
+          },
+          "title": "Edges",
+          "type": "object"
+        },
+        "nodes": {
+          "additionalProperties": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Nodes",
+          "type": "object"
+        },
+        "taps": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Taps",
+          "type": "array"
+        },
+        "deterministic": {
+          "default": false,
+          "title": "Deterministic",
+          "type": "boolean"
+        }
+      },
+      "title": "RuntimeSpec",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "A model graph: inputs, nodes with their bindings, public outputs, runtime profile.\n\n- `inputs`: graph input name to input type name (`image`, `face`, `tensor`, `text`).\n- `nodes`: node name to `NodeSpec`.\n- `outputs`: public output name (for example `cls:probs`) to `node:port`.\n- `params`: public parameter name to `node.argument`, for arguments that users may set.",
+  "properties": {
+    "schema": {
+      "const": "graph/1",
+      "title": "Schema",
+      "type": "string"
+    },
+    "task": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Task"
+    },
+    "inputs": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "minProperties": 1,
+      "title": "Inputs",
+      "type": "object"
+    },
+    "nodes": {
+      "additionalProperties": {
+        "$ref": "#/$defs/NodeSpec"
+      },
+      "minProperties": 1,
+      "title": "Nodes",
+      "type": "object"
+    },
+    "outputs": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "minProperties": 1,
+      "title": "Outputs",
+      "type": "object"
+    },
+    "params": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Params",
+      "type": "object"
+    },
+    "runtime": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RuntimeSpec"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    }
+  },
+  "required": [
+    "schema",
+    "inputs",
+    "nodes",
+    "outputs"
+  ],
+  "title": "TysirAI graph/1",
+  "type": "object",
+  "$id": "https://tysirai.com/schema/graph-1.json"
+}
