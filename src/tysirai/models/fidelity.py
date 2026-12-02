@@ -1,2 +1,1 @@
-"""Fidelity sets: published inputs and expected outputs, checks.
-"""
+"""Fidelity sets: published inputs and expected outputs, checks."""

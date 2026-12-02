@@ -1,2 +1,1 @@
-"""Task views, derived views, scheme mappings, partial labels.
-"""
+"""Task views, derived views, scheme mappings, partial labels."""

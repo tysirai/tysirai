@@ -1,2 +1,1 @@
-"""`tysirai models`: list, get, rebuild, port, check models.
-"""
+"""`tysirai models`: list, get, rebuild, port, check models."""

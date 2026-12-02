@@ -1,2 +1,1 @@
-"""Stream executor.
-"""
+"""Stream executor."""

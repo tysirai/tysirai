@@ -1,2 +1,1 @@
-"""`tysirai train`: run a recipe.
-"""
+"""`tysirai train`: run a recipe."""

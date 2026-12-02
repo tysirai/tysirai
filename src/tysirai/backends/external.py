@@ -1,2 +1,1 @@
-"""External processes and services as nodes.
-"""
+"""External processes and services as nodes."""

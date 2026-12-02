@@ -1,2 +1,1 @@
-"""Loader of DTR PipelineConfig files.
-"""
+"""Loader of DTR PipelineConfig files."""

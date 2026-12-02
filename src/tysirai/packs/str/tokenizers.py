@@ -1,2 +1,1 @@
-"""Character sets and label converters.
-"""
+"""Character sets and label converters."""

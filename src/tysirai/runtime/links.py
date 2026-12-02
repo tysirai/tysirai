@@ -1,2 +1,1 @@
-"""Link policies: FIFO, LIFO, CONSTANT, BATCH, BROADCAST.
-"""
+"""Link policies: FIFO, LIFO, CONSTANT, BATCH, BROADCAST."""

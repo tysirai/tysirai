@@ -1,2 +1,1 @@
-"""Classical machine learning.
-"""
+"""Classical machine learning."""

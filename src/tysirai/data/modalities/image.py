@@ -1,2 +1,1 @@
-"""Image modality: color order, value range, orientation.
-"""
+"""Image modality: color order, value range, orientation."""

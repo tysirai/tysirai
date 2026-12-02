@@ -1,2 +1,1 @@
-"""Hosts and external services, reached through interfaces.
-"""
+"""Hosts and external services, reached through interfaces."""

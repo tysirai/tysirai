@@ -1,2 +1,1 @@
-"""Training: trainer, recipes, losses, distributed execution.
-"""
+"""Training: trainer, recipes, losses, distributed execution."""

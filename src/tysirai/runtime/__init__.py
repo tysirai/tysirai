@@ -1,2 +1,1 @@
-"""Runtime: execution modes eager and stream (serve later).
-"""
+"""Runtime: execution modes eager and stream (serve later)."""
