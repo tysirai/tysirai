@@ -41,7 +41,7 @@ rules:
 | `concat` | Concatenates the tensors `from` into `into` along `dim`; `match` selects one name per group, usually the first part. |
 | `cast` | Converts to `dtype` (`float32`, `float16`, `bfloat16`, `int64`, ...). |
 
-A rule fails when it matches no tensor, needs a tensor that is missing, or produces a name that already exists.
+A rule fails when it matches no tensor (unless it says `optional: true`), needs a tensor that is missing, or produces a name that already exists.
 
 ## 3. Producing the weights
 

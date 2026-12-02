@@ -5,6 +5,7 @@
 - [Model cards](model-cards.md): `tysirai_card.yaml`, its fields and its checks.
 - [Fidelity sets](fidelity.md): published inputs and expected outputs, and `tysirai models check`.
 - [Rebuild repositories](rebuild.md): weight maps that produce the weights of a model locally from its original checkpoint.
+- [DTR configurations](dtr.md): converting DTR `PipelineConfig` files and weights to TysirAI.
 - [Converting checkpoints](converting-checkpoints.md): reading pickle checkpoints safely, conversion to `safetensors`.
 - [JSON Schema of graph/1](schema/graph-1.json).
 - [Examples](../examples): graphs that are validated and run by the test suite.
