@@ -39,6 +39,8 @@ NOT_MODEL_FILES = frozenset({CARD_NAME, HOST_MANIFEST, "README.md"})
 """The card, the record of a host version, and the host README (generated from the card)."""
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 NonEmpty = Annotated[str, Field(min_length=1)]
+Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
+"""One line of plain text, not blank."""
 
 
 class CardError(ValueError):
@@ -172,6 +174,8 @@ class ModelCard(_Strict):
     fidelity: Fidelity | None = None
     rebuild: Rebuild | None = None
     """Required for a `rebuild` model, absent for a `hosted` one."""
+    notes: list[Line] = Field(default_factory=list)
+    """Facts a user should know (conversion, fixes, terms of the authors), one line each."""
 
     @model_validator(mode="after")
     def _check(self) -> ModelCard:
@@ -196,6 +200,8 @@ class ModelCard(_Strict):
     def to_yaml(self) -> str:
         """The card as YAML, in field order."""
         data = self.model_dump(mode="json", exclude_none=True)
+        if not data["notes"]:
+            del data["notes"]
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
     def save(self, folder: str | Path) -> Path:
@@ -252,6 +258,7 @@ def make_card(
     lineage: Lineage | dict[str, Any] | None = None,
     fidelity: Fidelity | dict[str, Any] | None = None,
     rebuild: Rebuild | dict[str, Any] | None = None,
+    notes: list[str] | None = None,
 ) -> ModelCard:
     """A card for a model folder you made: task and interface from its graph, files hashed.
 
@@ -280,6 +287,7 @@ def make_card(
             "files": files,
             **({"fidelity": _dump(fidelity)} if fidelity is not None else {}),
             **({"rebuild": _dump(rebuild)} if rebuild is not None else {}),
+            **({"notes": list(notes)} if notes else {}),
         },
         source=str(folder),
     )

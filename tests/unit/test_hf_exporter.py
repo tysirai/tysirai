@@ -219,3 +219,18 @@ def test_usage_keeps_odd_names_literal(card: ModelCard) -> None:
     assert "`x0` is the input `class`, of type `image`; `x1` is the input" in text
     assert "`x1` is the input ```` a b ``` ````, of type `` te`xt ``." in text
     assert text.count("```python") == 1 and "\n```\n" in text
+
+
+def test_notes_are_a_literal_section(card: ModelCard) -> None:
+    assert "## Notes" not in export_readme(card)
+    noted = card.model_copy(update={"notes": ["Converted from <b>x</b> | see [here](y)", "Two"]})
+    text = export_readme(noted)
+    section = text[text.index("## Notes") :].split("\n\n")[1]
+    assert section.splitlines() == [
+        r"- Converted from &lt;b&gt;x&lt;/b&gt; \| see \[here\](y)",
+        "- Two",
+    ]
+    assert check_readme(text, noted) == []
+    assert check_readme(export_readme(card), noted) == [
+        "README.md: the body differs from the one generated from the card"
+    ]

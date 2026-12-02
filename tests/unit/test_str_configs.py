@@ -31,9 +31,18 @@ def test_one_folder_per_model() -> None:
         assert "config.json" in files and files <= {"config.json", "weight_map.yaml"}
 
 
+def fixed(name: str) -> dict[str, Any]:
+    """The DTR configuration of `name` with the fixes of models.yaml."""
+    config = json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8"))
+    for target, value in MODELS[name]["fixes"].items():
+        module, _, arg = target.partition(".")
+        config["modules"][module]["config"]["args"][arg] = value
+    return config
+
+
 @pytest.mark.parametrize("name", sorted(MODELS))
 def test_config_is_the_converted_dtr_config(name: str) -> None:
-    conversion = from_dtr(json.loads((FIXTURES / f"{name}.json").read_text(encoding="utf-8")))
+    conversion = from_dtr(fixed(name))
     text = (CONFIGS / name / "config.json").read_text(encoding="utf-8")
     assert text == conversion.document.to_json()
     assert conversion.notes == MODELS[name]["dtr_notes"]
@@ -43,10 +52,17 @@ def test_config_is_the_converted_dtr_config(name: str) -> None:
     assert "text:labels" in graph.document.outputs
 
 
-def test_dan_reads_its_training_range() -> None:
-    doc = load_document(CONFIGS / "DAN-STR" / "config.json")
-    assert doc.nodes["processing"].args["normalize"] is None
-    assert any("[0, 1]" in note for note in MODELS["DAN-STR"]["notes"])
+@pytest.mark.parametrize("name", sorted(MODELS))
+def test_models_read_their_training_range(name: str) -> None:
+    doc = load_document(CONFIGS / name / "config.json")
+    normalize = doc.nodes["processing"].args.get("normalize")
+    if name == "DAN-STR":
+        assert normalize is None  # trained on [0, 1]
+        assert any("[0, 1]" in note for note in MODELS[name]["notes"])
+    else:
+        assert normalize == [0.5, 0.5]  # trained on [-1, 1]
+    if MODELS[name]["fixes"]:
+        assert any(note.startswith("Input range") for note in MODELS[name]["card_notes"])
 
 
 @pytest.mark.parametrize("name", sorted(MODELS))
@@ -61,6 +77,9 @@ def test_metadata(name: str) -> None:
     prefixes = [o.get("prefix") for o in spec["originals"]]
     assert len(files) == 1 or len(set(prefixes)) == len(prefixes)
     assert spec["paper"] != "" and spec["training_data"]
+    assert all(note.strip() and "\n" not in note for note in spec["card_notes"])
+    academic = any("only free for academic research" in n for n in spec["card_notes"])
+    assert academic == (name in ("MORAN-STR", "DAN-STR"))
     if spec["kind"] == "hosted":
         assert spec["code_license"] == spec["weights_license"]
         assert spec["weights_license"] in ("Apache-2.0", "MIT")

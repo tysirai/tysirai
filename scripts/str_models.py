@@ -10,16 +10,18 @@ The models are listed in `configs/str/models.yaml`; each has a graph in
     python scripts/str_models.py card     --staging DIR       # cards of the hosted models
 
 1. `configs` converts the DTR configuration of `Bekhouche/<name>` with `from_dtr`, applies
-   `FIXES`, checks the conversion notes against `models.yaml`, and writes `config.json`.
+   the `fixes` of `models.yaml`, checks the conversion notes against `models.yaml`, and
+   writes `config.json`.
 2. `stage` downloads the converted weights `model.safetensors` of `Bekhouche/<name>`, renames
    them with `weight_map` (`core.compat.dtr`), loads them strictly into the graph, and writes
    the model folder `DIR/<name>` with `save_pretrained`. A `hosted` model also gets `LICENSE`,
    the license file of its original repository (from the GitHub API), with the copyright line
-   of `models.yaml` first when the file does not have it. It also renders the fidelity inputs:
-   8 words, black on white, with Pillow's default font, each cropped to the text with a small
-   margin and resized to 48 x 160, as a float32 batch `(8, 3, 48, 160)` with values in
-   [0, 255], which is what `str.ImageProcessor@1` takes (the raw image batch). Working files go
-   to `DIR/.work/<name>/`.
+   of `models.yaml` first when the file does not have it. It also renders the 16 fidelity
+   inputs: 8 words, black on white, with Pillow's default font, each cropped to the text with
+   a small margin and resized to 48 x 160; then the same words made harder (`HARD`: blur,
+   noise, rotation, low contrast, bold text, a tight crop), with a fixed seed. They form a
+   float32 batch `(16, 3, 48, 160)` with integer values in [0, 255], which is what
+   `str.ImageProcessor@1` takes (the raw image batch). Working files go to `DIR/.work/<name>/`.
 3. `dtr` runs DTR's own pipeline (DeepTextRecognition, not distributed with TysirAI) with the
    same Hub weights and configuration on the same inputs, one image at a time, and writes its
    outputs to `DIR/.work/<name>/dtr.json`. Set `DTR_SRC` to the `DeepTextRecognition` package
@@ -77,17 +79,23 @@ MAP_NAME = "weight_map.yaml"
 ATOL = 1e-5
 """Tolerance of the floating-point outputs (DAN confidences) against DTR's."""
 
-FIXES: dict[str, dict[tuple[str, str], Any]] = {
-    # DAN was trained on [0, 1] (ToTensor only); see the notes of DAN-STR in models.yaml.
-    "DAN-STR": {("processing", "normalize"): None},
-}
-"""Arguments of the DTR configuration changed before conversion: model, (module, arg), value."""
-
 WORDS = ["coffee", "street", "house", "2026", "market", "london", "open", "42"]
 WORDS_CASED = ["Coffee", "STREET", "house", "2026", "Market", "LONDON", "open", "42"]
 IMAGE_SIZE = (48, 160)  # height, width of the rendered words
 FONT_SIZE = 40
 MARGIN = 4  # pixels around the text before resizing
+HARD = [
+    "blur",  # Gaussian blur, radius 2
+    "noise",  # Gaussian noise, sigma 40
+    "rotate+",  # rotated by 4 degrees
+    "rotate-",  # rotated by -5 degrees
+    "contrast",  # grey text on a grey ground (110 on 150)
+    "bold",  # thick strokes
+    "tight",  # cropped into the text by 2 pixels
+    "blur+noise",  # blur, radius 1.5, then noise, sigma 25
+]
+"""Effects of the 8 harder samples, applied in turn to the 8 words."""
+SEED = 45
 
 
 def load_models() -> dict[str, dict[str, Any]]:
@@ -120,10 +128,11 @@ def hub_file(repo: str, filename: str, revision: str) -> Path:
     return Path(hf_hub_download(repo, filename, revision=revision))
 
 
-def fixed_dtr_config(name: str, config: dict[str, Any]) -> dict[str, Any]:
-    """The DTR configuration with the arguments of `FIXES` applied."""
+def fixed_dtr_config(spec: dict[str, Any], config: dict[str, Any]) -> dict[str, Any]:
+    """The DTR configuration with the `fixes` of `models.yaml` applied (`module.argument`)."""
     config = copy.deepcopy(config)
-    for (module, arg), value in FIXES.get(name, {}).items():
+    for target, value in spec.get("fixes", {}).items():
+        module, _, arg = target.partition(".")
         config["modules"][module]["config"]["args"][arg] = value
     return config
 
@@ -139,7 +148,7 @@ def cmd_configs(options: argparse.Namespace) -> None:
         spec = models[name]
         revision = hub_revision(spec["hub"])
         dtr = json.loads(hub_file(spec["hub"], "config.json", revision).read_text("utf-8"))
-        conversion = from_dtr(fixed_dtr_config(name, dtr))
+        conversion = from_dtr(fixed_dtr_config(spec, dtr))
         if conversion.notes != spec["dtr_notes"]:
             sys.exit(
                 f"{name}: conversion notes {conversion.notes}, models.yaml has {spec['dtr_notes']}"
@@ -153,22 +162,53 @@ def cmd_configs(options: argparse.Namespace) -> None:
 # Stage 2: stage --------------------------------------------------------------------------
 
 
-def render_words(words: list[str]) -> torch.Tensor:
-    """The words as a float32 batch `(B, 3, H, W)` in [0, 255]: black text, white ground."""
+def render_words(words: list[str], effects: list[str | None]) -> torch.Tensor:
+    """The words as a float32 batch `(B, 3, H, W)` with integer values in [0, 255]: black text
+    on a white ground, cropped to the text, resized, then made harder by `effects` (`HARD`,
+    or None for a clean sample). Deterministic: the noise comes from a fixed seed."""
     import numpy as np
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
     font = ImageFont.load_default(size=FONT_SIZE)
     height, width = IMAGE_SIZE
+    rng = np.random.default_rng(SEED)
     images = []
-    for word in words:
-        left, top, right, bottom = font.getbbox(word)
-        size = (right - left + 2 * MARGIN, bottom - top + 2 * MARGIN)
-        image = Image.new("RGB", size, "white")
-        ImageDraw.Draw(image).text((MARGIN - left, MARGIN - top), word, fill="black", font=font)
+    for word, effect in zip(words, effects, strict=True):
+        ink, ground = ("#6e6e6e", "#969696") if effect == "contrast" else ("black", "white")
+        stroke = 2 if effect == "bold" else 0
+        margin = -2 if effect == "tight" else MARGIN
+        left, top, right, bottom = font.getbbox(word, stroke_width=stroke)
+        size = (right - left + 2 * margin, bottom - top + 2 * margin)
+        image = Image.new("RGB", size, ground)
+        ImageDraw.Draw(image).text(
+            (margin - left, margin - top), word, fill=ink, font=font, stroke_width=stroke
+        )
+        if effect in ("rotate+", "rotate-"):
+            angle = 4 if effect == "rotate+" else -5
+            image = image.rotate(angle, Image.Resampling.BILINEAR, expand=True, fillcolor=ground)
         image = image.resize((width, height), Image.Resampling.BILINEAR)
-        images.append(torch.from_numpy(np.array(image)).permute(2, 0, 1))
-    return torch.stack(images).float()
+        if effect in ("blur", "blur+noise"):
+            image = image.filter(ImageFilter.GaussianBlur(2 if effect == "blur" else 1.5))
+        pixels = np.array(image).astype(np.float64)
+        if effect in ("noise", "blur+noise"):
+            sigma = 40 if effect == "noise" else 25
+            pixels += rng.normal(0.0, sigma, pixels.shape[:2])[..., None]  # grey noise
+        pixels = np.clip(np.rint(pixels), 0, 255).astype(np.float32)
+        images.append(torch.from_numpy(pixels).permute(2, 0, 1))
+    return torch.stack(images).contiguous()
+
+
+def correct(spec: dict[str, Any], words: list[str], labels: list[str]) -> int:
+    """How many labels are the word (in lower case for a case-insensitive model)."""
+    if not spec["case_sensitive"]:
+        words = [w.lower() for w in words]
+    return sum(a == b for a, b in zip(words, labels, strict=True))
+
+
+def fidelity_words(spec: dict[str, Any]) -> tuple[list[str], list[str | None]]:
+    """The 16 words of the fidelity set and the effect of each (None: clean)."""
+    words = WORDS_CASED if spec["case_sensitive"] else WORDS
+    return words + words, [None] * len(words) + list(HARD)
 
 
 def converted_model(name: str, weights: Path) -> Any:
@@ -226,14 +266,15 @@ def cmd_stage(options: argparse.Namespace) -> None:
             text, source = license_text(spec)
             (folder / "LICENSE").write_text(text, encoding="utf-8")
             record["license_file"] = source
-        words = WORDS_CASED if spec["case_sensitive"] else WORDS
-        inputs = {"images": render_words(words)}
+        words, effects = fidelity_words(spec)
+        inputs = {"images": render_words(words, effects)}
         save_file(inputs, work / "inputs.safetensors")
-        record["words"] = words
+        record["words"], record["effects"] = words, effects
         (work / "stage.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         labels = run(model, inputs)["text:labels"]
         digest = sha256_file(folder / "model.safetensors")
-        print(f"{name}: staged, model.safetensors {digest}; labels {labels}")
+        right = correct(spec, words, labels)
+        print(f"{name}: staged, model.safetensors {digest}; {right}/{len(words)} read correctly")
 
 
 # Stage 3: dtr ----------------------------------------------------------------------------
@@ -266,7 +307,7 @@ def cmd_dtr(options: argparse.Namespace) -> None:
         record = json.loads((work / "stage.json").read_text(encoding="utf-8"))
         hub, revision = record["hub"], record["revision"]
         dtr = json.loads(hub_file(hub, "config.json", revision).read_text("utf-8"))
-        config = fixed_dtr_config(name, dtr)
+        config = fixed_dtr_config(models[name], dtr)
         pipeline = pipelines.Pipeline(pipelines.PipelineConfig.from_dict(config))
         state = load_file(hub_file(hub, "model.safetensors", revision))
         pipeline.load_state_dict(state, strict=True)
@@ -319,6 +360,15 @@ def card_draft(name: str, spec: dict[str, Any], folder: Path, tolerances: dict) 
         },
         "fidelity": {"set": FIDELITY, "tolerances": tolerances},
     }
+    url = spec["download"][0]["url"]
+    if hosted:
+        first = f"Weights converted from the original release ({url}) to TysirAI; outputs "
+    else:
+        first = (
+            f"Weights rebuilt locally from the original release ({url}) with the weight map "
+            "of this repository; outputs "
+        )
+    draft["notes"] = [first + "checked against DTR.", *spec.get("card_notes", [])]
     todo = ["files: SHA-256 of the model files (make_card: the card stage or finalize)"]
     if not hosted:
         sources = []
@@ -423,6 +473,8 @@ def cmd_fidelity(options: argparse.Namespace) -> None:
             encoding="utf-8",
         )
         status = "passes" if checked.ok else "FAILS"
+        right = correct(models[name], stage["words"], reference["text:labels"])
+        report.append(f"DTR reads {right}/{len(stage['words'])} correctly")
         print(f"{name}: {'; '.join(report)}; check_fidelity {status}")
     if failed:
         sys.exit("\n".join(failed))
@@ -481,6 +533,7 @@ def cmd_card(options: argparse.Namespace) -> None:
             licenses=draft["licenses"],
             lineage=draft["lineage"],
             fidelity=draft["fidelity"],
+            notes=draft["notes"],
         )
         card.save(folder)
         check_card(folder)
@@ -530,6 +583,7 @@ def cmd_finalize(options: argparse.Namespace) -> None:
             lineage=draft["lineage"],
             fidelity=draft["fidelity"],
             rebuild=draft["rebuild"],
+            notes=draft["notes"],
         )
         card.save(folder)
         check_card(folder)
@@ -540,8 +594,6 @@ def cmd_finalize(options: argparse.Namespace) -> None:
         _, report = check_model(str(folder), weights=rebuilt)
         if not report.ok:
             sys.exit(f"{name}: fidelity fails: {[r.detail for r in report.failures]}")
-        # TODO: copy the card notes of draft["draft"]["notes"] (license notes, DAN fix) to the
-        # place the owner chooses; the card format has no free-text field yet.
         print(f"{name}: rebuild repository ready; rebuilt weights match, fidelity passes")
 
 

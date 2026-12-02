@@ -15,6 +15,9 @@
 #                    prefix, optional, is prepended to the tensor names of that file)
 #   download         official download locations, as written in the README of `code`
 #   training_data    datasets named by the original repository
+#   fixes            arguments of the DTR configuration changed before conversion
+#                    (module.argument: value)
+#   card_notes       notes of the card, besides the conversion note that the script writes
 #   dtr_notes        Conversion.notes of from_dtr for the DTR configuration
 #   notes            other differences and fixes
 #
@@ -27,6 +30,12 @@ models:
     kind: hosted
     hub: Bekhouche/VGG-CTC-STR
     case_sensitive: false
+    fixes: &clova_fix
+      processing.normalize: [0.5, 0.5]
+    card_notes: &clova_card_notes
+      - >-
+        Input range: the images are normalized to [-1, 1], as in the training code of the
+        original repository (dataset.py); the first DTR configuration fed them in [0, 1].
     paper: &clova_paper >-
       Baek et al., "What Is Wrong With Scene Text Recognition Model Comparisons? Dataset and
       Model Analysis", ICCV 2019, arXiv:1904.01906
@@ -53,12 +62,18 @@ models:
     training_data: &clova_data [MJSynth, SynthText]
     dtr_notes: &padding_left
       - "processing: padding='left' was ignored by DTR; the converted graph uses 'none', as DTR computed"
-    notes: []
+    notes: &clova_fix_notes
+      - >-
+        Input range fix: clovaai trained on [-1, 1] (dataset.py: sub_(0.5).div_(0.5)). The DTR
+        configuration of the Hub repository has no normalize argument, so DTR fed [0, 1]; this
+        configuration uses normalize: [0.5, 0.5].
 
   VGG-BiLSTM-CTC-STR:
     kind: hosted
     hub: Bekhouche/VGG-BiLSTM-CTC-STR
     case_sensitive: false
+    fixes: *clova_fix
+    card_notes: *clova_card_notes
     paper: *clova_paper
     code: *clova_code
     code_license: Apache-2.0
@@ -71,12 +86,14 @@ models:
     download: *clova_download
     training_data: *clova_data
     dtr_notes: *padding_left
-    notes: []
+    notes: *clova_fix_notes
 
   ResNet-CTC-STR:
     kind: hosted
     hub: Bekhouche/ResNet-CTC-STR
     case_sensitive: false
+    fixes: *clova_fix
+    card_notes: *clova_card_notes
     paper: *clova_paper
     code: *clova_code
     code_license: Apache-2.0
@@ -89,12 +106,14 @@ models:
     download: *clova_download
     training_data: *clova_data
     dtr_notes: *padding_left
-    notes: []
+    notes: *clova_fix_notes
 
   TPS-ResNet-BiLSTM-CTC-STR:
     kind: hosted
     hub: Bekhouche/TPS-ResNet-BiLSTM-CTC-STR
     case_sensitive: false
+    fixes: *clova_fix
+    card_notes: *clova_card_notes
     paper: *clova_paper
     code: *clova_code
     code_license: Apache-2.0
@@ -107,12 +126,14 @@ models:
     download: *clova_download
     training_data: *clova_data
     dtr_notes: *padding_left
-    notes: []
+    notes: *clova_fix_notes
 
   TPS-ResNet-BiLSTM-Attn-STR:
     kind: hosted
     hub: Bekhouche/TPS-ResNet-BiLSTM-Attn-STR
     case_sensitive: false
+    fixes: *clova_fix
+    card_notes: *clova_card_notes
     paper: *clova_paper
     code: *clova_code
     code_license: Apache-2.0
@@ -132,12 +153,14 @@ models:
         password: rryk
     training_data: *clova_data
     dtr_notes: *padding_left
-    notes: []
+    notes: *clova_fix_notes
 
   TPS-ResNet-BiLSTM-Attn-CS-STR:
     kind: hosted
     hub: Bekhouche/TPS-ResNet-BiLSTM-Attn-CS-STR
     case_sensitive: true
+    fixes: *clova_fix
+    card_notes: *clova_card_notes
     paper: *clova_paper
     code: *clova_code
     code_license: Apache-2.0
@@ -157,12 +180,17 @@ models:
         password: rryk
     training_data: *clova_data
     dtr_notes: *padding_left
-    notes: []
+    notes: *clova_fix_notes
 
   CRNN-STR:
     kind: hosted
     hub: Bekhouche/CRNN-STR
     case_sensitive: false
+    fixes: {}
+    card_notes:
+      - >-
+        The original weights (crnn.pth) are a PyTorch conversion, made by the author of
+        crnn.pytorch, of the Torch7 model of https://github.com/bgshih/crnn.
     paper: >-
       Shi, Bai and Yao, "An End-to-End Trainable Neural Network for Image-based Sequence
       Recognition and Its Application to Scene Text Recognition", arXiv:1507.05717; IEEE TPAMI
@@ -187,12 +215,19 @@ models:
       Not stated in the README of either repository; MJSynth is not checked yet. Confirm with
       the CRNN paper [CITATION NEEDED].
     dtr_notes: []
-    notes: []
+    notes:
+      - >-
+        Input range checked: the DTR configuration (gray, 32 x 100, bilinear, normalize:
+        [0.5, 0.5]) matches resizeNormalize of crnn.pytorch (dataset.py: ToTensor, then
+        sub_(0.5).div_(0.5)), as used by its demo.py on images converted to L; no fix.
 
   MORAN-STR:
     kind: hosted
     hub: Bekhouche/MORAN-STR
     case_sensitive: false
+    fixes: {}
+    card_notes:
+      - 'The README of the original repository states: "The project is only free for academic research purposes."'
     paper: >-
       Luo, Jin and Sun, "MORAN: A Multi-Object Rectified Attention Network for Scene Text
       Recognition", Pattern Recognition 90, 2019, arXiv:1901.03003
@@ -227,6 +262,13 @@ models:
     kind: hosted
     hub: Bekhouche/DAN-STR
     case_sensitive: false
+    fixes:
+      processing.normalize: null
+    card_notes:
+      - >-
+        Input range: the images are fed in [0, 1], as in the training code of the original
+        repository (cfgs_scene.py); the first DTR configuration normalized them to [-1, 1].
+      - 'The README of the original repository states: "The project is only free for academic research purposes."'
     paper: >-
       Wang et al., "Decoupled Attention Network for Text Recognition", AAAI 2020,
       arXiv:1912.10205
@@ -267,6 +309,13 @@ models:
     kind: rebuild
     hub: Bekhouche/ResNet-TEncoder-SRN-STR
     case_sensitive: false
+    fixes:
+      processing.normalize: [0.5, 0.5]
+    card_notes:
+      - >-
+        Input range: the images are normalized to [-1, 1], as in
+        clovaai/deep-text-recognition-benchmark, whose code the README of the original
+        repository says it borrowed; the first DTR configuration fed them in [0, 1].
     paper: >-
       Yu et al., "Towards Accurate Scene Text Recognition with Semantic Reasoning Networks",
       CVPR 2020, arXiv:2003.12294
@@ -295,6 +344,10 @@ models:
         The SRN decoder computes each image on its own. DTR reasoned over the semantic features
         of the first image of a batch for every image, so its published accuracy may depend on
         its evaluation batch size and must be measured again.
+      - >-
+        Input range fix: as for the clovaai models, whose training code SRN.pytorch says it
+        borrowed, the images are normalized to [-1, 1] (normalize: [0.5, 0.5]); the DTR
+        configuration of the Hub repository had no normalize argument ([0, 1]).
       - >-
         str.SRNTokenizer@1 keeps DTR's decoding: a predicted end class is written as the text
         [s] (issue 45).

@@ -11,7 +11,7 @@ Hub) carries:
 - `tysirai`: name, version, kind, task, and the licenses of code, weights and training data.
 
 The body shows how to load and run the model (from the interface of the card), and lists the
-interface, the lineage, the licenses and the fidelity tolerances.
+interface, the lineage, the licenses, the notes and the fidelity tolerances.
 `check_readme` reports every disagreement between a README and its card.
 
 Built on: huggingface_hub (ModelCard, ModelCardData).
@@ -243,6 +243,9 @@ def _body(card: ModelCard) -> str:
         f"- Weights: {_text(lic.weights)}",
         f"- Training data: {_text(lic.training_data)}",
     ]
+    if card.notes:
+        lines += ["", "## Notes", ""]
+        lines += [f"- {_text(note)}" for note in card.notes]
     if card.fidelity is not None:
         lines += ["", "## Fidelity", "", f"Fidelity set: {_code(card.fidelity.set)}.", ""]
         lines += ["| Output | atol | rtol |", "|---|---|---|"]

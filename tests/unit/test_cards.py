@@ -284,3 +284,15 @@ def test_rebuild_sources_round_trip(folder: Path) -> None:
     edit(folder, lambda d: d["rebuild"].update(source=sources[0]))
     with pytest.raises(CardError, match=r"rebuild\.source: Extra inputs are not permitted"):
         check_card(folder)
+
+
+def test_notes_are_lines_of_text(folder: Path) -> None:
+    card = make_card(
+        folder, name="tysirai/toy", version="v1", licenses=LICENSES, notes=["One fact.", "Two."]
+    )
+    card.save(folder)
+    assert check_card(folder).notes == ["One fact.", "Two."]
+    assert "notes" not in yaml.safe_load(carded(folder).to_yaml())
+    for bad in ("", "   ", "two\nlines"):
+        with pytest.raises(CardError, match=r"notes\.0"):
+            make_card(folder, name="tysirai/toy", version="v1", licenses=LICENSES, notes=[bad])
