@@ -15,6 +15,10 @@ CHUNK = 1 << 20
 __all__ = ["IntegrityError", "check_files", "check_relative", "manifest", "sha256_file"]
 
 
+HOST_MANIFEST = "manifest.json"
+"""File name reserved by the hosts for the record of a version; never part of an item."""
+
+
 def sha256_file(path: str | Path) -> str:
     """SHA-256 of a file, as a lowercase hexadecimal string."""
     h = hashlib.sha256()
@@ -57,12 +61,14 @@ def check_files(folder: str | Path, expected: dict[str, str]) -> None:
 
 def check_relative(rel: str) -> None:
     """Raise `IntegrityError` unless `rel` is a safe relative POSIX path: no absolute path,
-    drive letter, backslash, empty part, `.` or `..`."""
+    drive letter, backslash, NUL character, empty part, `.` or `..`."""
     path = PurePosixPath(rel)
     if (
         not rel
         or "\\" in rel
+        or "\0" in rel
         or path.is_absolute()
+        or not path.parts  # "." has no parts
         or ":" in path.parts[0]
         or any(p in ("", ".", "..") for p in path.parts)
     ):

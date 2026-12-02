@@ -43,10 +43,16 @@ from fsspec.implementations.local import LocalFileSystem
 
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, VersionExistsError
 from tysirai.hosts.config import cache_dir
-from tysirai.hosts.integrity import IntegrityError, check_files, check_relative, manifest
+from tysirai.hosts.integrity import (
+    HOST_MANIFEST,
+    IntegrityError,
+    check_files,
+    check_relative,
+    manifest,
+)
 from tysirai.hosts.names import LATEST, check_version, version_number
 
-MANIFEST = "manifest.json"
+MANIFEST = HOST_MANIFEST
 _VERSION_DIR = re.compile(r"v[1-9][0-9]*")
 
 
