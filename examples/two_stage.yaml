@@ -1,0 +1,27 @@
+# Two-stage pipeline written in YAML: an encoder of two layers, then a classification head.
+# YAML is accepted for writing graphs by hand; saved models always store JSON.
+schema: graph/1
+task: cls/toy
+inputs:
+  x: features
+nodes:
+  encoder1:
+    type: torch.nn.Linear
+    args: {in_features: 32, out_features: 16}
+    inputs: {x: x}
+  act1:
+    type: torch.nn.GELU
+    inputs: {x: "encoder1:out"}
+  encoder2:
+    type: torch.nn.Linear
+    args: {in_features: 16, out_features: 8}
+    inputs: {x: "act1:out"}
+  head:
+    type: cls.LinearHead@1
+    args: {in_features: 8, num_classes: 5}
+    inputs: {features: "encoder2:out"}
+outputs:
+  cls:probs: "head:probs"
+  cls:label: "head:label"
+params:
+  classes: head.num_classes
