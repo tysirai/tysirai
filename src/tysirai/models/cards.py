@@ -13,7 +13,9 @@ Built on: pydantic, pyyaml.
 
 from __future__ import annotations
 
+import os
 import re
+import uuid
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -21,8 +23,8 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from tysirai.core.graph import Graph, GraphError
-from tysirai.core.model import CONFIG_NAME, WEIGHTS_NAME, graph_slots
-from tysirai.core.schema import SchemaError
+from tysirai.core.model import CONFIG_NAME, WEIGHTS_NAME, graph_slots, untrusted_types
+from tysirai.core.schema import SchemaError, load_document
 from tysirai.hosts.integrity import IntegrityError, check_relative, manifest
 from tysirai.hosts.names import RefError, check_version, parse_ref
 
@@ -158,9 +160,20 @@ class ModelCard(_Strict):
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True)
 
     def save(self, folder: str | Path) -> Path:
-        """Write `tysirai_card.yaml` into `folder`."""
+        """Write `tysirai_card.yaml` into `folder`.
+
+        The card is written to a temporary file, then renamed over the old one: an
+        interrupted save keeps the old card, and a link at the card path is replaced, not
+        followed.
+        """
         path = Path(folder) / CARD_NAME
-        path.write_text(self.to_yaml(), encoding="utf-8")
+        tmp = path.with_name(f".{CARD_NAME}.{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(self.to_yaml(), encoding="utf-8")
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         return path
 
     @classmethod
@@ -200,13 +213,21 @@ def make_card(
     lineage: Lineage | dict[str, Any] | None = None,
     fidelity: Fidelity | dict[str, Any] | None = None,
 ) -> ModelCard:
-    """A card for a saved model folder: task and interface from its graph, files hashed.
+    """A card for a model folder you made: task and interface from its graph, files hashed.
+
+    The graph is built, so use it on your own folders; `check_card` checks a folder from
+    someone else.
 
     `kind` defaults to `hosted` when the folder has `model.safetensors`, else `rebuild`.
     """
     folder = Path(folder)
-    graph = Graph.build(folder / CONFIG_NAME)
-    files = {k: v for k, v in manifest(folder).items() if k != CARD_NAME}
+    try:
+        files = {k: v for k, v in manifest(folder).items() if k != CARD_NAME}
+        graph = Graph.build(folder / CONFIG_NAME)
+    except (SchemaError, GraphError) as exc:
+        raise CardError([f"{CONFIG_NAME}: {e}" for e in exc.errors], str(folder)) from None
+    except (IntegrityError, OSError) as exc:
+        raise CardError([f"files: {exc}"], str(folder)) from None
     return ModelCard.parse(
         {
             "name": name,
@@ -223,20 +244,55 @@ def make_card(
     )
 
 
-def check_card(folder: str | Path) -> ModelCard:
-    """Validate the card of a model folder against its graph and its files.
+def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
+    """Validate the card of a model folder against its files and its graph.
 
-    Checks: the card itself, task and interface against the graph, the SHA-256 of every
-    file, files present but not listed, the weights against the kind, and the fidelity set.
-    Raises `CardError` listing every problem.
+    The folder may come from someone else, so the checks run in this order: every file stays
+    inside the folder, the card is valid, every file matches its SHA-256 (no file missing or
+    unlisted). Only then is the graph built, and with `trust_code=False` only if it names no
+    other code than registered node types and plain `torch.nn` classes (see
+    `GraphModel.from_pretrained`). Then: task and interface against the graph, weights
+    against the kind, and the fidelity set. Raises `CardError` listing every problem.
     """
     folder = Path(folder)
+    source = str(folder / CARD_NAME)
+    try:
+        actual = {k: v for k, v in manifest(folder).items() if k != CARD_NAME}
+    except (IntegrityError, OSError) as exc:
+        raise CardError([f"files: {exc}"], source) from None
     card = ModelCard.load(folder)
     problems: list[str] = []
+    for rel in sorted(set(card.files) | set(actual)):
+        if rel not in actual:
+            problems.append(f"files.{rel}: listed but missing")
+        elif rel not in card.files:
+            problems.append(f"files.{rel}: present but not listed")
+        elif card.files[rel] != actual[rel]:
+            problems.append(f"files.{rel}: does not match its SHA-256")
+    if CONFIG_NAME not in card.files:
+        problems.append(f"files: {CONFIG_NAME} must be listed")
+    if problems:  # the graph is read only from files that match the card
+        raise CardError(problems, source)
+    has_weights = WEIGHTS_NAME in card.files
+    if card.kind == "hosted" and not has_weights:
+        problems.append(f"kind: a hosted model lists {WEIGHTS_NAME}")
+    if card.kind == "rebuild" and has_weights:
+        problems.append(f"kind: a rebuild model does not ship {WEIGHTS_NAME}")
+    if card.fidelity is not None and not _inside(folder, card.fidelity.set):
+        problems.append(f"fidelity.set: {card.fidelity.set!r} is not a folder of the model")
     try:
-        graph = Graph.build(folder / CONFIG_NAME)
+        doc = load_document(folder / CONFIG_NAME)
+        risky = [] if trust_code else untrusted_types(doc)
+        if risky:
+            problems.append(
+                f"{CONFIG_NAME}: names code that building the graph would run: {risky}; "
+                "check with trust_code=True if you trust the publisher"
+            )
+            raise CardError(problems, source)
+        graph = Graph.build(doc)
     except (SchemaError, GraphError) as exc:
-        raise CardError([f"{CONFIG_NAME}: {e}" for e in exc.errors], str(folder)) from None
+        problems += [f"{CONFIG_NAME}: {e}" for e in exc.errors]
+        raise CardError(problems, source) from None
     if card.task != graph.document.task:
         problems.append(f"task: card says {card.task!r}, graph says {graph.document.task!r}")
     expected = Interface.from_graph(graph)
@@ -251,35 +307,23 @@ def check_card(folder: str | Path) -> ModelCard:
                 problems.append(
                     f"interface.{part}.{key}: card says {got[key]!r}, graph says {want[key]!r}"
                 )
-    actual = {k: v for k, v in manifest(folder).items() if k != CARD_NAME}
-    for rel in sorted(set(card.files) | set(actual)):
-        if rel not in actual:
-            problems.append(f"files.{rel}: listed but missing")
-        elif rel not in card.files:
-            problems.append(f"files.{rel}: present but not listed")
-        elif card.files[rel] != actual[rel]:
-            problems.append(f"files.{rel}: does not match its SHA-256")
-    if CONFIG_NAME not in card.files:
-        problems.append(f"files: {CONFIG_NAME} must be listed")
-    has_weights = WEIGHTS_NAME in card.files
-    if card.kind == "hosted" and not has_weights:
-        problems.append(f"kind: a hosted model lists {WEIGHTS_NAME}")
-    if card.kind == "rebuild" and has_weights:
-        problems.append(f"kind: a rebuild model does not ship {WEIGHTS_NAME}")
     if card.fidelity is not None:
         unknown = sorted(set(card.fidelity.tolerances) - set(expected.outputs))
         if unknown:
             problems.append(f"fidelity.tolerances: {unknown} are not outputs of the graph")
-        try:
-            check_relative(card.fidelity.set)
-            inside = (folder / card.fidelity.set).is_dir()
-        except IntegrityError:
-            inside = False
-        if not inside:
-            problems.append(f"fidelity.set: {card.fidelity.set} is not a folder of the model")
     if problems:
-        raise CardError(problems, str(folder / CARD_NAME))
+        raise CardError(problems, source)
     return card
+
+
+def _inside(folder: Path, rel: str) -> bool:
+    """True if `rel` is a safe relative path to a folder that resolves inside `folder`."""
+    try:
+        check_relative(rel)
+    except IntegrityError:
+        return False
+    target = (folder / rel).resolve()
+    return target.is_dir() and folder.resolve() in target.parents
 
 
 def _dump(value: BaseModel | dict[str, Any]) -> dict[str, Any]:

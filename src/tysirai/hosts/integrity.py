@@ -63,6 +63,7 @@ def check_relative(rel: str) -> None:
         not rel
         or "\\" in rel
         or path.is_absolute()
+        or not path.parts  # "." has no parts
         or ":" in path.parts[0]
         or any(p in ("", ".", "..") for p in path.parts)
     ):

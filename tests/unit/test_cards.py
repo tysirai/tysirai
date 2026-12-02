@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from tysirai.core.model import GraphModel
+from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import (
     CARD_NAME,
     CITATION_NEEDED,
@@ -82,8 +83,11 @@ def test_graph_change_is_detected(folder: Path) -> None:
     (folder / "config.json").write_text(json.dumps(config), encoding="utf-8")
     with pytest.raises(CardError) as info:
         check_card(folder)
-    assert "interface.outputs.cls:logits: not in the graph" in info.value.errors
-    assert "files.config.json: does not match its SHA-256" in info.value.errors
+    assert info.value.errors == ["files.config.json: does not match its SHA-256"]
+    edit(folder, lambda d: d["files"].update({"config.json": sha256_file(folder / "config.json")}))
+    with pytest.raises(CardError) as info:
+        check_card(folder)
+    assert info.value.errors == ["interface.outputs.cls:logits: not in the graph"]
 
 
 @pytest.mark.parametrize("field", ["code", "weights", "training_data"])
@@ -139,3 +143,77 @@ def test_interface_from_graph(classifier_doc: dict) -> None:
 
     interface = Interface.from_graph(Graph.build(classifier_doc))
     assert set(interface.outputs) == {"cls:logits", "cls:probs"}
+
+
+def test_fidelity_set_dot_and_links(folder: Path, tmp_path: Path) -> None:
+    carded(folder)
+    edit(folder, lambda d: d["fidelity"].update(set="."))
+    with pytest.raises(CardError, match=r"fidelity\.set: '\.'"):
+        check_card(folder)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (folder / "linked").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symbolic links are not available")
+    carded(folder)
+    edit(folder, lambda d: d["fidelity"].update(set="linked"))
+    with pytest.raises(CardError, match=r"fidelity\.set: 'linked'"):
+        check_card(folder)
+
+
+def test_file_link_outside_is_a_card_error(folder: Path, tmp_path: Path) -> None:
+    carded(folder)
+    (tmp_path / "secret.txt").write_text("x", encoding="utf-8")
+    try:
+        (folder / "leak.txt").symlink_to(tmp_path / "secret.txt")
+    except OSError:
+        pytest.skip("symbolic links are not available")
+    with pytest.raises(CardError, match="points outside the folder"):
+        check_card(folder)
+
+
+def test_untrusted_code_is_not_built(
+    tmp_path: Path, classifier_doc: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    classifier_doc["nodes"]["act"]["type"] = "torch.nn.modules.activation.ReLU"
+    folder = GraphModel(classifier_doc).save_pretrained(tmp_path / "m")
+    carded_plain = make_card(folder, name="tysirai/m", version="v1", licenses=LICENSES)
+    carded_plain.save(folder)
+    import tysirai.core.registry as registry
+
+    imported: list[str] = []
+    real = registry.import_string
+    monkeypatch.setattr(registry, "import_string", lambda p: imported.append(p) or real(p))
+    with pytest.raises(CardError, match="names code that building the graph would run"):
+        check_card(folder)
+    assert imported == []
+    assert check_card(folder, trust_code=True) == carded_plain
+
+
+def test_checksums_are_checked_before_the_graph(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    carded(folder)
+    (folder / "model.safetensors").write_bytes(b"changed")
+    import tysirai.models.cards as cards
+
+    def fail(*args: object, **kwargs: object) -> None:
+        raise AssertionError("the graph was read")
+
+    monkeypatch.setattr(cards, "load_document", fail)
+    with pytest.raises(CardError, match=r"model\.safetensors: does not match"):
+        check_card(folder)
+
+
+def test_save_replaces_a_link(folder: Path, tmp_path: Path) -> None:
+    target = tmp_path / "target.txt"
+    target.write_text("keep", encoding="utf-8")
+    try:
+        (folder / CARD_NAME).symlink_to(target)
+    except OSError:
+        pytest.skip("symbolic links are not available")
+    carded(folder)
+    assert target.read_text(encoding="utf-8") == "keep"
+    assert not (folder / CARD_NAME).is_symlink()
+    assert not list(folder.glob(".*.tmp"))
