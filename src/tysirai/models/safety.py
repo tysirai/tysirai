@@ -37,17 +37,30 @@ __all__ = ["UnsafeCheckpointError", "convert", "load_checkpoint", "scan_checkpoi
 SAFETENSORS = ".safetensors"
 SAFE_TORCH = Version("2.6")
 """First torch release whose `weights_only` loader is not affected by CVE-2025-32434."""
+MAX_PICKLE_BYTES = 4 << 30
+"""Default size limit of a pickle checkpoint, which is read whole into memory (4 GiB)."""
 
 
 class UnsafeCheckpointError(Exception):
     """A checkpoint that cannot be loaded without the risk of running its code."""
 
 
-def scan_checkpoint(path: str | Path) -> None:
+def scan_checkpoint(path: str | Path, *, max_bytes: int = MAX_PICKLE_BYTES) -> None:
     """Raise `UnsafeCheckpointError` unless picklescan reads every pickle of `path` and finds
     only innocuous imports. The file is read, never unpickled."""
     path = Path(path)
-    _scan(path.read_bytes(), path)
+    _scan(_read(path, max_bytes), path)
+
+
+def _read(path: Path, max_bytes: int) -> bytes:
+    """The bytes of `path`; refused when longer than `max_bytes`, without reading the rest."""
+    with path.open("rb") as f:
+        data = f.read(max_bytes + 1)
+    if len(data) > max_bytes:
+        raise UnsafeCheckpointError(
+            f"{path.name}: larger than {max_bytes} bytes; raise `max_bytes` if it is expected"
+        )
+    return data
 
 
 def _scan(data: bytes, path: Path) -> None:
@@ -61,11 +74,14 @@ def _scan(data: bytes, path: Path) -> None:
         raise UnsafeCheckpointError(f"{path.name}: imports that are not innocuous: {unsafe}")
 
 
-def load_checkpoint(path: str | Path, *, key: str | None = None) -> dict[str, torch.Tensor]:
+def load_checkpoint(
+    path: str | Path, *, key: str | None = None, max_bytes: int = MAX_PICKLE_BYTES
+) -> dict[str, torch.Tensor]:
     """The tensors of a checkpoint, on the CPU.
 
     `key` selects a nested state dict, with dots for several levels (for example `state_dict`
-    or `model.ema`). The selected mapping must hold only tensors.
+    or `model.ema`). The selected mapping must hold only tensors. A pickle checkpoint is read
+    whole into memory and refused when larger than `max_bytes`.
     """
     path = Path(path)
     if path.suffix == SAFETENSORS:
@@ -76,7 +92,7 @@ def load_checkpoint(path: str | Path, *, key: str | None = None) -> dict[str, to
                 f"{path.name}: pickle checkpoints need torch {SAFE_TORCH} or later "
                 f"(CVE-2025-32434); installed: {torch.__version__}"
             )
-        raw = path.read_bytes()  # one read: the scan and the load see the same bytes
+        raw = _read(path, max_bytes)  # one read: the scan and the load see the same bytes
         _scan(raw, path)
         try:
             data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
@@ -100,7 +116,13 @@ def load_checkpoint(path: str | Path, *, key: str | None = None) -> dict[str, to
     return dict(data)
 
 
-def convert(src: str | Path, dst: str | Path, *, key: str | None = None) -> dict[str, torch.Tensor]:
+def convert(
+    src: str | Path,
+    dst: str | Path,
+    *,
+    key: str | None = None,
+    max_bytes: int = MAX_PICKLE_BYTES,
+) -> dict[str, torch.Tensor]:
     """Write the tensors of checkpoint `src` to the safetensors file `dst`; return them.
 
     Tensors that share memory are written as separate copies, so that names, dtypes, shapes and
@@ -109,7 +131,7 @@ def convert(src: str | Path, dst: str | Path, *, key: str | None = None) -> dict
     dst = Path(dst)
     if dst.suffix != SAFETENSORS:
         raise ValueError(f"{dst.name}: the output must be a {SAFETENSORS} file")
-    tensors = load_checkpoint(src, key=key)
+    tensors = load_checkpoint(src, key=key, max_bytes=max_bytes)
     out = {name: t.detach().clone().contiguous() for name, t in tensors.items()}
     fd, name = tempfile.mkstemp(prefix=f".{dst.name}.", suffix=".tmp", dir=dst.parent)
     os.close(fd)

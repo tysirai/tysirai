@@ -170,3 +170,13 @@ def test_staging_file_is_private(tmp_path: Path) -> None:
         "m.pt",
         "m.safetensors",
     ]
+
+
+def test_size_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    torch.save({"w": torch.ones(256)}, tmp_path / "m.pt")
+    monkeypatch.setattr(safety, "_scan", lambda data, path: pytest.fail("scanned"))
+    with pytest.raises(UnsafeCheckpointError, match="larger than 100 bytes"):
+        load_checkpoint(tmp_path / "m.pt", max_bytes=100)
+    monkeypatch.undo()
+    size = (tmp_path / "m.pt").stat().st_size
+    assert set(load_checkpoint(tmp_path / "m.pt", max_bytes=size)) == {"w"}
