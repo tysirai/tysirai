@@ -17,6 +17,7 @@ generated from it.
 | `licenses` | `code`, `weights` and `training_data`, all required (`unknown` is allowed). |
 | `files` | SHA-256 of every file of the model folder, except the card and the files of the hosts: `manifest.json` and `README.md` (generated from the card). |
 | `fidelity` | Folder of the fidelity set and the tolerance of each output (optional). |
+| `rebuild` | How a `rebuild` model produces its weights: `remap` with the original checkpoint (`source.url`, `source.sha256`) and a weight map (`map`), or `remake` with a training recipe (`recipe`). Required for `rebuild`, absent for `hosted`. See [Rebuild repositories](rebuild.md). |
 
 A reference that has not been checked is written `[CITATION NEEDED]`; it is the default of
 `lineage.paper`.
@@ -71,7 +72,7 @@ interface is never written by hand. `check_card` checks:
 1. the card itself: required fields, name, version, checksums;
 2. the task and the interface against the graph;
 3. the SHA-256 of every file, and files present but not listed;
-4. the weights against the kind;
+4. the weights against the kind, and the `rebuild` section: required for `rebuild`, with a weight map that is a valid file of the model;
 5. the fidelity set: an existing folder of the model, tolerances only for outputs of the graph.
 
 ## 4. Hugging Face README

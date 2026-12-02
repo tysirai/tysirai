@@ -30,9 +30,16 @@ from typing import Any
 import torch
 from packaging.version import Version
 from picklescan.scanner import SafetyLevel, scan_bytes
-from safetensors.torch import load_file, save_file
+from safetensors.torch import load, load_file, save_file
 
-__all__ = ["UnsafeCheckpointError", "convert", "load_checkpoint", "scan_checkpoint"]
+__all__ = [
+    "UnsafeCheckpointError",
+    "convert",
+    "load_checkpoint",
+    "load_checkpoint_bytes",
+    "read_limited",
+    "scan_checkpoint",
+]
 
 SAFETENSORS = ".safetensors"
 SAFE_TORCH = Version("2.6")
@@ -49,11 +56,12 @@ def scan_checkpoint(path: str | Path, *, max_bytes: int = MAX_PICKLE_BYTES) -> N
     """Raise `UnsafeCheckpointError` unless picklescan reads every pickle of `path` and finds
     only innocuous imports. The file is read, never unpickled."""
     path = Path(path)
-    _scan(_read(path, max_bytes), path)
+    _scan(read_limited(path, max_bytes), path.name)
 
 
-def _read(path: Path, max_bytes: int) -> bytes:
+def read_limited(path: str | Path, max_bytes: int = MAX_PICKLE_BYTES) -> bytes:
     """The bytes of `path`; refused when longer than `max_bytes`, without reading the rest."""
+    path = Path(path)
     with path.open("rb") as f:
         data = f.read(max_bytes + 1)
     if len(data) > max_bytes:
@@ -63,15 +71,15 @@ def _read(path: Path, max_bytes: int) -> bytes:
     return data
 
 
-def _scan(data: bytes, path: Path) -> None:
-    result = scan_bytes(io.BytesIO(data), path.name, path.suffix)
+def _scan(data: bytes, name: str) -> None:
+    result = scan_bytes(io.BytesIO(data), name, Path(name).suffix)
     if result.scan_err or result.scanned_files == 0:
-        raise UnsafeCheckpointError(f"{path.name}: cannot be scanned as a pickle checkpoint")
+        raise UnsafeCheckpointError(f"{name}: cannot be scanned as a pickle checkpoint")
     unsafe = sorted(
         {f"{g.module}.{g.name}" for g in result.globals if g.safety is not SafetyLevel.Innocuous}
     )
     if unsafe:
-        raise UnsafeCheckpointError(f"{path.name}: imports that are not innocuous: {unsafe}")
+        raise UnsafeCheckpointError(f"{name}: imports that are not innocuous: {unsafe}")
 
 
 def load_checkpoint(
@@ -85,34 +93,52 @@ def load_checkpoint(
     """
     path = Path(path)
     if path.suffix == SAFETENSORS:
-        data: Any = load_file(path)
-    else:
-        if Version(torch.__version__).release < SAFE_TORCH.release:
-            raise UnsafeCheckpointError(
-                f"{path.name}: pickle checkpoints need torch {SAFE_TORCH} or later "
-                f"(CVE-2025-32434); installed: {torch.__version__}"
-            )
-        raw = _read(path, max_bytes)  # one read: the scan and the load see the same bytes
-        _scan(raw, path)
-        try:
-            data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
-        except Exception as exc:  # the restricted unpickler raises several types
-            raise UnsafeCheckpointError(
-                f"{path.name}: refused by torch.load(weights_only=True) ({type(exc).__name__})"
-            ) from exc
+        return _select(load_file(path), key, path.name)
+    _check_torch(path.name)
+    return load_checkpoint_bytes(read_limited(path, max_bytes), path.name, key=key)
+
+
+def load_checkpoint_bytes(
+    raw: bytes, name: str, *, key: str | None = None
+) -> dict[str, torch.Tensor]:
+    """The tensors of a checkpoint read into memory; `name` is its file name, whose suffix
+    tells the format. Pickle checkpoints are scanned and loaded from these same bytes."""
+    if Path(name).suffix == SAFETENSORS:
+        return _select(load(raw), key, name)
+    _check_torch(name)
+    _scan(raw, name)
+    try:
+        data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+    except Exception as exc:  # the restricted unpickler raises several types
+        raise UnsafeCheckpointError(
+            f"{name}: refused by torch.load(weights_only=True) ({type(exc).__name__})"
+        ) from exc
+    return _select(data, key, name)
+
+
+def _check_torch(name: str) -> None:
+    if Version(torch.__version__).release < SAFE_TORCH.release:
+        raise UnsafeCheckpointError(
+            f"{name}: pickle checkpoints need torch {SAFE_TORCH} or later "
+            f"(CVE-2025-32434); installed: {torch.__version__}"
+        )
+
+
+def _select(data: Any, key: str | None, name: str) -> dict[str, torch.Tensor]:
+    """The mapping of tensors at `key` (dotted) in a loaded checkpoint."""
     for part in key.split(".") if key else ():
         if not isinstance(data, Mapping) or part not in data:
-            raise KeyError(f"{path.name}: no {key!r} in the checkpoint")
+            raise KeyError(f"{name}: no {key!r} in the checkpoint")
         data = data[part]
     if not isinstance(data, Mapping):
-        raise ValueError(f"{path.name}: the checkpoint is not a mapping of tensors")
+        raise ValueError(f"{name}: the checkpoint is not a mapping of tensors")
     names = sorted(repr(k) for k in data if not isinstance(k, str))
     if names:
-        raise ValueError(f"{path.name}: tensor names that are not strings: {names}")
+        raise ValueError(f"{name}: tensor names that are not strings: {names}")
     others = sorted(k for k, v in data.items() if not isinstance(v, torch.Tensor))
     if others:
         hint = "" if key else "; select a state dict with `key`"
-        raise ValueError(f"{path.name}: entries that are not tensors: {others}{hint}")
+        raise ValueError(f"{name}: entries that are not tensors: {others}{hint}")
     return dict(data)
 
 
