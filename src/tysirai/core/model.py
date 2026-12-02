@@ -1,4 +1,166 @@
-"""GraphModel: save, load, publish through the host interfaces.
+"""GraphModel: a graph configuration with its weights, saved to and loaded from a folder.
 
-Built on: transformers, safetensors.
+A saved model is a folder with:
+
+- `config.json`: the graph document (current schema version);
+- `model.safetensors`: the weights;
+- `tysirai.json`: framework version, schema version and the SHA-256 of every file.
+
+Pickle files are never loaded. Hosts (Hugging Face and others) publish this same folder.
+
+Built on: torch, safetensors.
 """
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from safetensors.torch import load_model, save_model
+from torch import nn
+
+from tysirai.core.executor import Executor
+from tysirai.core.graph import Graph
+from tysirai.core.schema import CURRENT_SCHEMA, GraphDocument
+
+CONFIG_NAME = "config.json"
+WEIGHTS_NAME = "model.safetensors"
+META_NAME = "tysirai.json"
+
+
+class IntegrityError(RuntimeError):
+    """A file of a saved model does not match its recorded checksum."""
+
+
+@dataclass(frozen=True)
+class Slot:
+    """A public input, output or parameter of a model."""
+
+    kind: str
+    """`In`, `Out` or `Param`."""
+    name: str
+    type: str
+    semantic: str | None = None
+
+
+class GraphModel(nn.Module):
+    """A graph and its weights, runnable as a `torch.nn.Module`."""
+
+    def __init__(self, source: Graph | GraphDocument | str | Path | Mapping[str, Any]) -> None:
+        super().__init__()
+        self.graph = source if isinstance(source, Graph) else Graph.build(source)
+        self.executor = Executor(self.graph)
+
+    @property
+    def document(self) -> GraphDocument:
+        return self.graph.document
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        """Run the graph; return the public outputs."""
+        return self.executor(**inputs)
+
+    def slots(self) -> list[Slot]:
+        """Public inputs, outputs and parameters."""
+        return graph_slots(self.graph)
+
+    def describe(self) -> str:
+        """Text listing of the slots, one per line."""
+        lines = []
+        for s in self.slots():
+            tag = f" [{s.semantic}]" if s.semantic and s.kind == "In" else ""
+            lines.append(f"{s.kind:<6}{s.name:<24}{s.type}{tag}")
+        return "\n".join(lines)
+
+    def save_pretrained(self, path: str | Path) -> Path:
+        """Write `config.json`, `model.safetensors` and `tysirai.json` into `path`."""
+        from tysirai import __version__
+
+        folder = Path(path)
+        folder.mkdir(parents=True, exist_ok=True)
+        # Registered node types are written with their resolved version, so a later release
+        # that adds a new version cannot change what this model computes.
+        doc = self.document.model_copy(deep=True)
+        for name, bound in self.graph.nodes.items():
+            if bound.node_type.registered:
+                doc.nodes[name].type = bound.node_type.name
+        (folder / CONFIG_NAME).write_text(doc.to_json(), encoding="utf-8")
+        save_model(self.executor, str(folder / WEIGHTS_NAME))
+        meta = {
+            "framework": "tysirai",
+            "framework_version": __version__,
+            "schema": CURRENT_SCHEMA,
+            "nodes": sorted({n.node_type.name for n in self.graph.nodes.values()}),
+            "files": {name: _sha256(folder / name) for name in (CONFIG_NAME, WEIGHTS_NAME)},
+        }
+        (folder / META_NAME).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+        return folder
+
+    @classmethod
+    def from_pretrained(cls, path: str | Path, *, strict: bool = True) -> GraphModel:
+        """Load a saved model. Checksums are checked before anything is read."""
+        folder = Path(path)
+        meta = verify_folder(folder)
+        model = cls(folder / CONFIG_NAME)
+        recorded = meta.get("nodes")
+        resolved = sorted({n.node_type.name for n in model.graph.nodes.values()})
+        if recorded is not None and sorted(recorded) != resolved:
+            raise IntegrityError(
+                f"node types {resolved} do not match the types recorded at save time {recorded}"
+            )
+        load_model(model.executor, str(folder / WEIGHTS_NAME), strict=strict)
+        return model
+
+
+def graph_slots(graph: Graph) -> list[Slot]:
+    """Public inputs, outputs and parameters of a graph, without building any node."""
+    doc = graph.document
+    out: list[Slot] = []
+    for name, kind in doc.inputs.items():
+        port, _ = graph.input_port(name)
+        out.append(Slot("In", name, kind, port.semantic))
+    for public, ref in doc.outputs.items():
+        port = graph.output_port(ref)
+        out.append(Slot("Out", public, port.describe(), port.semantic))
+    for public, ref in doc.params.items():
+        node, _, arg = ref.partition(".")
+        value = doc.nodes[node].args.get(arg)
+        out.append(Slot("Param", public, f"{ref} = {value!r}"))
+    return out
+
+
+def verify_folder(folder: Path) -> dict[str, Any]:
+    """Check the checksums of a saved model folder; return the content of `tysirai.json`."""
+    meta_path = folder / META_NAME
+    if not meta_path.is_file():
+        raise FileNotFoundError(f"{meta_path} not found; is this a saved tysirai model?")
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise IntegrityError(f"{META_NAME} is not valid JSON: {exc}") from None
+    files = meta.get("files") if isinstance(meta, dict) else None
+    if not isinstance(files, dict):
+        raise IntegrityError(f"{META_NAME} has no 'files' mapping")
+    missing = {CONFIG_NAME, WEIGHTS_NAME} - set(files)
+    if missing:
+        raise IntegrityError(f"{META_NAME} has no checksum for {sorted(missing)}")
+    for name, digest in files.items():
+        if Path(name).name != name:
+            raise IntegrityError(f"{META_NAME}: {name!r} is not a plain file name")
+        file = folder / name
+        if not file.is_file():
+            raise IntegrityError(f"{name} is missing")
+        if _sha256(file) != digest:
+            raise IntegrityError(f"{name} does not match its recorded SHA-256")
+    return meta
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
