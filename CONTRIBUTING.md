@@ -11,7 +11,7 @@
 ## Setup
 
 ```bash
-uv sync --extra dev
+uv sync --extra dev --extra vision
 uv run pre-commit install
 ```
 
