@@ -1,0 +1,190 @@
+"""Hugging Face README generated from model cards, and regenerated at every publish."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from huggingface_hub import ModelCard as HubCard
+from test_huggingface_host import FakeHub
+
+from tysirai.core.model import GraphModel
+from tysirai.hosts.exporters.huggingface import GENERATED, check_readme, export_readme
+from tysirai.hosts.huggingface import HuggingFaceHost
+from tysirai.models.cards import CardError, ModelCard, check_card, make_card
+
+LICENSES = {"code": "Apache-2.0", "weights": "Apache-2.0", "training_data": "mixed"}
+
+
+@pytest.fixture
+def folder(tmp_path: Path, classifier_doc: dict) -> Path:
+    path = GraphModel(classifier_doc).save_pretrained(tmp_path / "toy")
+    card = make_card(
+        path,
+        name="tysirai/toy",
+        version="v1",
+        licenses=LICENSES,
+        lineage={
+            "paper": "[CITATION NEEDED]",
+            "original_code": "https://example.org/code",
+            "training_data": [{"dataset": "MJSynth"}, {"dataset": "SynthText"}],
+        },
+    )
+    card.save(path)
+    return path
+
+
+@pytest.fixture
+def card(folder: Path) -> ModelCard:
+    return ModelCard.load(folder)
+
+
+def test_readme_has_license_tags_task_and_lineage(card: ModelCard) -> None:
+    text = export_readme(card)
+    meta = HubCard(text).data.to_dict()
+    assert meta["license"] == "apache-2.0"
+    assert meta["library_name"] == "tysirai"
+    assert meta["tags"] == ["tysirai", "hosted", "cls/toy"]
+    assert meta["datasets"] == ["MJSynth", "SynthText"]
+    assert meta["tysirai"]["name"] == "tysirai/toy" and meta["tysirai"]["task"] == "cls/toy"
+    assert meta["tysirai"]["licenses"] == LICENSES
+    assert GENERATED in text
+    assert "- Original code: https://example.org/code" in text
+    assert "- Training data: MJSynth (train), SynthText (train)" in text
+    assert "| In | `x` | `features` |" in text
+    assert check_readme(text, card) == []
+
+
+def test_other_license_and_undisclosed_data(card: ModelCard) -> None:
+    other = card.model_copy(
+        update={
+            "licenses": card.licenses.model_copy(update={"weights": "Research only"}),
+            "lineage": card.lineage.model_copy(update={"training_data": "undisclosed"}),
+        }
+    )
+    meta = HubCard(export_readme(other)).data.to_dict()
+    assert meta["license"] == "other" and meta["license_name"] == "Research only"
+    assert "datasets" not in meta
+
+
+def test_validator_finds_disagreements(card: ModelCard) -> None:
+    text = export_readme(card)
+    assert check_readme(text.replace("license: apache-2.0", "license: mit"), card) == [
+        "README.md: license is 'mit', the card gives 'apache-2.0'"
+    ]
+    problems = check_readme(text.replace("- Weights: Apache-2.0", "- Weights: MIT"), card)
+    assert problems == ["README.md: the body differs from the one generated from the card"]
+    assert any("tags" in p for p in check_readme(text.replace("- hosted\n", ""), card))
+    assert check_readme("no header", card)
+
+
+def test_publish_regenerates_the_readme(
+    folder: Path, card: ModelCard, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "dl").mkdir()
+    monkeypatch.setenv("FAKE_HUB_DIR", str(tmp_path / "dl"))
+    hub = FakeHub()
+    host = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=hub)
+    (folder / "README.md").write_text("hand-written", encoding="utf-8")  # ignored
+    published = host.publish(folder, "tysirai/toy", "v1")
+    _oid, tree = hub.repos["tysirai/toy"][-1]
+    assert tree["README.md"].decode("utf-8") == export_readme(card)
+    assert "README.md" not in published.files
+    assert "README.md" not in json.loads(tree["manifest.json"])["files"]
+    fetched = host.fetch(host.resolve("tysirai/toy", "v1"))
+    assert check_card(fetched).name == "tysirai/toy"
+    assert not (fetched / "README.md").exists()
+
+
+def test_publish_without_card_keeps_the_folder_readme(tmp_path: Path) -> None:
+    hub = FakeHub()
+    host = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=hub)
+    src = tmp_path / "src"
+    src.mkdir()
+    (src / "README.md").write_text("mine", encoding="utf-8")
+    assert "README.md" in host.publish(src, "tysirai/data", "v1").files
+
+
+def test_hub_license_ids_are_kept(card: ModelCard) -> None:
+    for weights in ("GPL-2.0", "mpl-2.0", "cc-by-nc-4.0"):
+        other = card.model_copy(
+            update={"licenses": card.licenses.model_copy(update={"weights": weights})}
+        )
+        assert HubCard(export_readme(other)).data.license == weights.lower()
+
+
+def test_appended_section_is_a_disagreement(card: ModelCard) -> None:
+    text = export_readme(card) + "\n## Licenses\n\n- Weights: MIT\n"
+    assert check_readme(text, card) == [
+        "README.md: the body differs from the one generated from the card"
+    ]
+    assert check_readme(export_readme(card).replace("\n", "\r\n"), card) == []
+
+
+def test_publish_refuses_a_card_of_another_version(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=FakeHub())
+    with pytest.raises(ValueError, match="describes tysirai/toy@v1, not tysirai/toy@v2"):
+        host.publish(folder, "tysirai/toy", "v2")
+    with pytest.raises(ValueError, match="not tysirai/other@v1"):
+        host.publish(folder, "tysirai/other", "v1")
+
+
+def test_publish_uploads_the_card_bytes_it_read(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.hosts.huggingface as hfmod
+    from tysirai.hosts.integrity import IntegrityError
+
+    hub = FakeHub()
+    host = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=hub)
+    real = hfmod.manifest
+
+    def then_change(path: Path) -> dict[str, str]:
+        files = real(path)
+        (Path(path) / "tysirai_card.yaml").write_text("changed: true\n", encoding="utf-8")
+        return files
+
+    monkeypatch.setattr(hfmod, "manifest", then_change)
+    with pytest.raises(IntegrityError, match="changed while it was published"):
+        host.publish(folder, "tysirai/toy", "v1")
+    assert "tysirai/toy" not in hub.repos or not hub.repos["tysirai/toy"]
+
+
+def test_publish_refuses_a_card_that_does_not_list_the_folder(folder: Path, tmp_path: Path) -> None:
+    host = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=FakeHub())
+    (folder / "extra.bin").write_bytes(b"x")
+    with pytest.raises(CardError, match=r"\['extra\.bin'\]"):
+        host.publish(folder, "tysirai/toy", "v1")
+
+
+def test_card_text_is_literal(card: ModelCard) -> None:
+    lineage = card.lineage.model_copy(
+        update={"paper": "<img src=x onerror=alert(1)> [click](https://evil) | x\n# Title"}
+    )
+    text = export_readme(card.model_copy(update={"lineage": lineage}))
+    line = next(t for t in text.splitlines() if t.startswith("- Paper:"))
+    assert line == (
+        r"- Paper: &lt;img src=x onerror=alert(1)&gt; \[click\](https://evil) \| x \# Title"
+    )
+    assert "\n# Title" not in text
+    assert 'tysirai.load("hf://tysirai/toy@v1")' in text
+
+
+def test_code_spans_outlast_backticks(card: ModelCard) -> None:
+    iface = card.interface.model_copy(update={"inputs": {"x": "a``b`"}})
+    text = export_readme(card.model_copy(update={"interface": iface}))
+    assert "| In | `x` | ``` a``b` ``` |" in text
+
+
+def test_publish_checks_the_card_against_the_graph(folder: Path, tmp_path: Path) -> None:
+    import yaml
+
+    host = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=FakeHub())
+    data = yaml.safe_load((folder / "tysirai_card.yaml").read_text(encoding="utf-8"))
+    data["task"] = "str/recognition"
+    (folder / "tysirai_card.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(CardError, match="task: card says 'str/recognition'"):
+        host.publish(folder, "tysirai/toy", "v1")
