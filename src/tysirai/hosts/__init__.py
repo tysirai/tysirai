@@ -1,1 +1,38 @@
-"""Hosts and external services, reached through interfaces."""
+"""Hosts and external services, reached through interfaces.
+
+- `names`: logical names (`tysirai/CRNN-STR@v1`) and explicit addresses.
+- `base`: the `Store`, `Publisher`, `Archive`, `Tracker` and `Launcher` interfaces.
+- `config`: hosts of the user configuration, in resolution order.
+- `integrity`: SHA-256 of files.
+"""
+
+from tysirai.hosts.base import (
+    HostError,
+    NotFoundError,
+    Publisher,
+    Resolved,
+    Store,
+    VersionExistsError,
+)
+from tysirai.hosts.config import HostConfig, UserConfig, load_config
+from tysirai.hosts.integrity import IntegrityError, check_files, manifest, sha256_file
+from tysirai.hosts.names import LATEST, Ref, parse_ref
+
+__all__ = [
+    "LATEST",
+    "HostConfig",
+    "HostError",
+    "IntegrityError",
+    "NotFoundError",
+    "Publisher",
+    "Ref",
+    "Resolved",
+    "Store",
+    "UserConfig",
+    "VersionExistsError",
+    "check_files",
+    "load_config",
+    "manifest",
+    "parse_ref",
+    "sha256_file",
+]

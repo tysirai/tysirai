@@ -1,0 +1,166 @@
+"""Host interfaces: names, configuration, integrity."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from tysirai.hosts import (
+    IntegrityError,
+    Publisher,
+    Resolved,
+    Store,
+    check_files,
+    load_config,
+    manifest,
+    parse_ref,
+)
+from tysirai.hosts.config import ConfigError, default_config
+from tysirai.hosts.names import RefError, check_version, version_number
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "tysirai/CRNN-STR@v1",
+        "tysirai/CRNN-STR@latest",
+        "tysirai/CRNN-STR",
+        "tysirai/TPS-ResNet-BiLSTM-Attn-STR@v12",
+        "hf://Bekhouche/CRNN-STR",
+        "hf://tysirai/CRNN-STR@abc123",
+        "file:///data/models/crnn",
+    ],
+)
+def test_names_round_trip(text: str) -> None:
+    assert str(parse_ref(text)) == text
+
+
+def test_logical_parts() -> None:
+    ref = parse_ref("tysirai/CRNN-STR@v3")
+    assert (ref.kind, ref.org, ref.name, ref.version, ref.repo) == (
+        "logical",
+        "tysirai",
+        "CRNN-STR",
+        "v3",
+        "tysirai/CRNN-STR",
+    )
+    assert parse_ref("tysirai/CRNN-STR").version is None
+    assert parse_ref("tysirai/CRNN-STR").with_version("v2").version == "v2"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "CRNN-STR",
+        "tysirai/CRNN-STR@1",
+        "tysirai/CRNN-STR@v0",
+        "tysirai/CRNN STR",
+        "tysirai/CRNN-STR\n",
+        "a/b/c",
+        "s3://bucket/x",
+        "file://",
+        "hf://onlyorg",
+        " tysirai/x",
+    ],
+)
+def test_malformed_names(text: str) -> None:
+    with pytest.raises(RefError):
+        parse_ref(text)
+
+
+def test_versions() -> None:
+    assert check_version("v7") == "v7"
+    assert version_number("v12") == 12
+    for bad in ("latest", "v0", "1", "v1.0"):
+        with pytest.raises(RefError):
+            check_version(bad)
+
+
+def test_default_config_without_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path))
+    config = load_config()
+    assert [(h.name, h.kind) for h in config.hosts] == [
+        ("local", "filesystem"),
+        ("hf", "huggingface"),
+    ]
+    assert config.hosts[0].root == str(tmp_path / "store")
+    assert config.hosts[1].namespace == "tysirai"
+    assert default_config() == config
+
+
+def test_config_file_order_and_expansion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(
+        "hosts:\n"
+        "  - {name: lab, kind: filesystem, root: ~/lab-store}\n"
+        "  - {name: hf, kind: huggingface, namespace: tysirai, token_env: HF_TOKEN}\n",
+        encoding="utf-8",
+    )
+    config = load_config()
+    assert [h.name for h in config.hosts] == ["lab", "hf"]
+    assert "~" not in (config.hosts[0].root or "")
+    assert config.hosts[1].token_env == "HF_TOKEN"
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("hosts:\n  - {name: a, kind: ftp}\n", "kind"),
+        ("hosts:\n  - {name: a, kind: filesystem}\n", "needs 'root'"),
+        ("hosts:\n  - {name: a, kind: huggingface, root: /x}\n", "only for filesystem"),
+        ("hosts:\n  - {name: a, kind: huggingface, token: secret}\n", "token"),
+        (
+            "hosts:\n  - {name: a, kind: huggingface}\n  - {name: a, kind: huggingface}\n",
+            "unique",
+        ),
+        ("- just a list\n", "mapping"),
+    ],
+)
+def test_bad_config(tmp_path: Path, text: str, message: str) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ConfigError, match=message):
+        load_config(path)
+
+
+def test_missing_explicit_config(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="not found"):
+        load_config(tmp_path / "nope.yaml")
+
+
+def test_manifest_and_check(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("a", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.bin").write_bytes(b"\x00\x01")
+    files = manifest(tmp_path)
+    assert list(files) == ["a.txt", "sub/b.bin"]
+    check_files(tmp_path, files)
+    (tmp_path / "a.txt").write_text("changed", encoding="utf-8")
+    with pytest.raises(IntegrityError, match=r"a\.txt does not match"):
+        check_files(tmp_path, files)
+    with pytest.raises(IntegrityError, match="missing"):
+        check_files(tmp_path, {"gone.txt": "0" * 64})
+    with pytest.raises(IntegrityError, match="outside"):
+        check_files(tmp_path / "sub", {"../a.txt": "0" * 64})
+
+
+def test_protocols_are_structural(tmp_path: Path) -> None:
+    class Dummy:
+        name = "dummy"
+
+        def versions(self, repo: str) -> list[str]:
+            return []
+
+        def resolve(self, repo: str, version: str | None = None) -> Resolved:
+            return Resolved(repo, "v1", self.name)
+
+        def fetch(self, resolved: Resolved) -> Path:
+            return tmp_path
+
+        def publish(self, folder: Path, repo: str, version: str) -> Resolved:
+            return Resolved(repo, version, self.name)
+
+    assert isinstance(Dummy(), Store)
+    assert isinstance(Dummy(), Publisher)

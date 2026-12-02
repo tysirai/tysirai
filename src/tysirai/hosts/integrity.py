@@ -1,4 +1,46 @@
-"""SHA-256 of files, checks on fetch.
+"""File checksums. A version is identified by the SHA-256 of every file, on every host.
 
-Built on: hashlib.
+Built on: hashlib (standard library).
 """
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+
+from tysirai.core.model import IntegrityError
+
+CHUNK = 1 << 20
+
+__all__ = ["IntegrityError", "check_files", "manifest", "sha256_file"]
+
+
+def sha256_file(path: str | Path) -> str:
+    """SHA-256 of a file, as a lowercase hexadecimal string."""
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        for chunk in iter(lambda: f.read(CHUNK), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def manifest(folder: str | Path) -> dict[str, str]:
+    """SHA-256 of every file under `folder`, keyed by POSIX path relative to it, sorted."""
+    root = Path(folder)
+    files = sorted(p for p in root.rglob("*") if p.is_file())
+    return {p.relative_to(root).as_posix(): sha256_file(p) for p in files}
+
+
+def check_files(folder: str | Path, expected: dict[str, str]) -> None:
+    """Raise `IntegrityError` unless every file of `expected` exists in `folder` with that
+    checksum. Paths must stay inside `folder`."""
+    root = Path(folder).resolve()
+    for rel, digest in expected.items():
+        file = (root / rel).resolve()
+        if root not in file.parents:
+            raise IntegrityError(f"{rel!r} is outside the folder")
+        if not file.is_file():
+            raise IntegrityError(f"{rel} is missing")
+        actual = sha256_file(file)
+        if actual != digest:
+            raise IntegrityError(f"{rel} does not match its recorded SHA-256")
