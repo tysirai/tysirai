@@ -9,6 +9,7 @@ Built on: pydantic, PyYAML.
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -113,27 +114,42 @@ def load_document(data: str | Path | Mapping[str, Any]) -> GraphDocument:
     return parse_document(dict(data))
 
 
-_JSON_SCALARS = (str, int, float, bool, type(None))
+_JSON_SCALARS = (str, int, bool, type(None))
 
 
-def _non_json_values(data: Any, path: str = "") -> list[str]:
-    """Paths of values that JSON cannot represent."""
-    if isinstance(data, Mapping):
-        out = []
-        for key, value in data.items():
-            where = f"{path}.{key}" if path else str(key)
-            if not isinstance(key, str):
-                out.append(f"{where}: keys must be strings, got {type(key).__name__}")
-            out.extend(_non_json_values(value, where))
-        return out
-    if isinstance(data, list):
-        return [e for i, v in enumerate(data) for e in _non_json_values(v, f"{path}.{i}")]
+def _non_json_values(data: Any, path: str = "", active: set[int] | None = None) -> list[str]:
+    """Paths of values that JSON cannot represent.
+
+    `active` holds the containers on the current path, so a container that contains itself
+    (possible with YAML aliases) is reported instead of recursing forever. Shared containers
+    that are not cyclic stay valid.
+    """
+    where = path or "<root>"
+    if isinstance(data, float):
+        return [] if math.isfinite(data) else [f"{where}: {data} is not a valid JSON number"]
     if isinstance(data, _JSON_SCALARS):
         return []
-    return [
-        f"{path or '<root>'}: a value of type {type(data).__name__} cannot be stored as JSON; "
-        "quote it in YAML"
-    ]
+    if not isinstance(data, (Mapping, list)):
+        return [
+            f"{where}: a value of type {type(data).__name__} cannot be stored as JSON; "
+            "quote it in YAML"
+        ]
+    active = set() if active is None else active
+    if id(data) in active:
+        return [f"{where}: the value contains itself"]
+    active.add(id(data))
+    out: list[str] = []
+    if isinstance(data, Mapping):
+        for key, value in data.items():
+            sub = f"{path}.{key}" if path else str(key)
+            if not isinstance(key, str):
+                out.append(f"{sub}: keys must be strings, got {type(key).__name__}")
+            out.extend(_non_json_values(value, sub, active))
+    else:
+        for i, value in enumerate(data):
+            out.extend(_non_json_values(value, f"{path}.{i}", active))
+    active.discard(id(data))
+    return out
 
 
 def _format_errors(exc: ValidationError) -> list[str]:

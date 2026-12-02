@@ -115,3 +115,31 @@ def test_every_bad_binding_is_reported(classifier_doc: dict) -> None:
     with pytest.raises(SchemaError) as exc:
         load_document(classifier_doc)
     assert sum("invalid binding" in e for e in exc.value.errors) == 2
+
+
+def test_recursive_yaml_alias_is_reported(tmp_path: Path, classifier_doc: dict) -> None:
+    text = yaml.safe_dump(classifier_doc).replace(
+        "in_features: 16", "in_features: 16\n      loop: &loop [*loop]"
+    )
+    path = tmp_path / "g.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(SchemaError) as exc:
+        load_document(path)
+    assert any("contains itself" in e for e in exc.value.errors)
+
+
+def test_shared_yaml_alias_is_valid(tmp_path: Path, classifier_doc: dict) -> None:
+    text = yaml.safe_dump(classifier_doc).replace(
+        "in_features: 16", "in_features: 16\n      a: &v [1, 2]\n      b: *v"
+    )
+    path = tmp_path / "g.yaml"
+    path.write_text(text, encoding="utf-8")
+    doc = load_document(path)
+    assert doc.nodes["proj"].args["b"] == [1, 2]
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("-inf"), float("nan")])
+def test_non_finite_float_is_rejected(classifier_doc: dict, value: float) -> None:
+    classifier_doc["nodes"]["proj"]["args"]["scale"] = value
+    with pytest.raises(SchemaError, match=r"nodes\.proj\.args\.scale: .* not a valid JSON number"):
+        load_document(classifier_doc)
