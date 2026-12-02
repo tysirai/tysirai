@@ -127,3 +127,39 @@ def test_cli_models_get_unpinned_and_errors(configured: FilesystemHost) -> None:
     assert "has no version" in result.output and "name: tysirai/toy@v1" in result.output
     assert runner.invoke(app, ["models", "get", "tysirai/none@v1"]).exit_code == 1
     assert runner.invoke(app, ["models", "get", "bad name"]).exit_code == 2
+
+
+def test_hf_address(
+    saved: Path, tmp_path: Path, hub_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_huggingface_host import FakeHub
+
+    import tysirai.hosts.huggingface as hfmod
+
+    hub = FakeHub()
+    monkeypatch.setattr(hfmod, "HfApi", lambda token=None: hub)
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
+    hfmod.HuggingFaceHost("hf", "lab", cache=tmp_path / "pub", api=hub).publish(
+        saved, "lab/toy", "v1"
+    )
+    with pytest.warns(UnpinnedVersionWarning, match=r"Write hf://lab/toy@v1 "):
+        model = load("hf://lab/toy")
+    assert model.loaded_from == "hf://lab/toy@v1"
+    assert (tmp_path / "cache" / "hosts" / "hf" / "lab" / "toy" / "v1").is_dir()
+
+
+@pytest.fixture
+def hub_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "dl"
+    path.mkdir()
+    monkeypatch.setenv("FAKE_HUB_DIR", str(path))
+    return path
+
+
+def test_cli_models_get_checks_the_model(configured: FilesystemHost, tmp_path: Path) -> None:
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "config.json").write_text("{}", encoding="utf-8")
+    configured.publish(broken, "tysirai/broken", "v1")  # valid host checksums, not a model
+    result = runner.invoke(app, ["models", "get", "tysirai/broken@v1"])
+    assert result.exit_code == 1

@@ -22,6 +22,7 @@ from pathlib import Path
 
 from tysirai.core.model import GraphModel
 from tysirai.hosts.base import Resolved, Store
+from tysirai.hosts.config import cache_dir
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 from tysirai.hosts.resolver import open_hosts, resolve
 
@@ -38,7 +39,8 @@ def fetch(name: str, *, hosts: Sequence[Store] | None = None) -> tuple[Path, Res
     `hosts` replaces the configured hosts (for tests and scripts). The resolved version is
     `None` for a `file://` address, which has no version.
     """
-    return _fetch(name, hosts, stacklevel=3)
+    folder, resolved, _ = _fetch(name, hosts, stacklevel=3)
+    return folder, resolved
 
 
 def load(name: str, *, hosts: Sequence[Store] | None = None, strict: bool = True) -> GraphModel:
@@ -48,22 +50,23 @@ def load(name: str, *, hosts: Sequence[Store] | None = None, strict: bool = True
     `GraphModel.from_pretrained`, which checks the model checksums and node versions.
     `model.loaded_from` records the resolved name, for example `tysirai/CRNN-STR@v1`.
     """
-    folder, resolved = _fetch(name, hosts, stacklevel=3)
+    folder, _, pinned = _fetch(name, hosts, stacklevel=3)
     model = GraphModel.from_pretrained(folder, strict=strict)
-    model.loaded_from = f"{resolved.repo}@{resolved.version}" if resolved else f"file://{folder}"
+    model.loaded_from = pinned
     return model
 
 
 def _fetch(
     name: str, hosts: Sequence[Store] | None, *, stacklevel: int
-) -> tuple[Path, Resolved | None]:
+) -> tuple[Path, Resolved | None, str]:
+    """Folder, resolved version, and the pinned name (`org/name@v1`, `hf://org/name@v1`)."""
     ref = parse_ref(name)
     if ref.kind == "file":
         assert ref.path is not None
         folder = Path(ref.path).expanduser()
         if not folder.is_dir():
             raise FileNotFoundError(f"{name}: {folder} is not a folder")
-        return folder, None
+        return folder, None, f"file://{folder}"
     store: Store
     if ref.kind == "hf":
         from tysirai.hosts.huggingface import HuggingFaceHost
@@ -77,16 +80,18 @@ def _fetch(
                     "by TysirAI can be loaded, not other revisions"
                 ) from None
         assert ref.org is not None
-        store = HuggingFaceHost(f"hf:{ref.org}", ref.org)
+        # One cache for explicit addresses; the cache path contains `org/name`.
+        store = HuggingFaceHost(f"hf://{ref.org}", ref.org, cache=cache_dir() / "hosts" / "hf")
         resolved = store.resolve(ref.repo, ref.version)
     else:
         stores = list(hosts) if hosts is not None else open_hosts()
         store, resolved = resolve(ref.repo, ref.version, stores)
+    pinned = str(ref.with_version(resolved.version))
     if ref.version is None:
         warnings.warn(
-            f"{name} has no version; using the latest, {resolved.repo}@{resolved.version}. "
-            f"Write {resolved.repo}@{resolved.version} to get the same model later.",
+            f"{name} has no version; using the latest, {pinned}. "
+            f"Write {pinned} to get the same model later.",
             UnpinnedVersionWarning,
             stacklevel=stacklevel,
         )
-    return store.fetch(resolved), resolved
+    return store.fetch(resolved), resolved, pinned

@@ -191,6 +191,7 @@ def models_get(
     import warnings
 
     from tysirai.api import fetch
+    from tysirai.core.model import verify_folder
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
 
@@ -198,6 +199,7 @@ def models_get(
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             folder, resolved = fetch(name)
+        verify_folder(folder)  # the model checksums, without building the model
     except RefError as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(2) from None
