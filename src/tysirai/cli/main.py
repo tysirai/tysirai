@@ -106,7 +106,7 @@ def describe(
             graph = Graph.build(path / CONFIG_NAME)
         else:
             graph = Graph.build(path)
-    except (SchemaError, GraphError, IntegrityError, FileNotFoundError) as exc:
+    except (SchemaError, GraphError, IntegrityError, OSError) as exc:
         errors.print(f"[bold red]error[/]: {exc}")
         raise typer.Exit(1) from None
     slots = graph_slots(graph)

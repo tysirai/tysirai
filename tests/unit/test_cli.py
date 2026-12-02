@@ -100,6 +100,8 @@ def test_describe_meta_not_utf8(tmp_path: Path, classifier_doc: dict) -> None:
     (folder / "tysirai.json").write_bytes(bytes([0xFF, 0xFE, 0x41]))
     result = runner.invoke(app, ["describe", str(folder)])
     assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)  # handled, not a traceback
+    assert "not valid UTF-8 JSON" in result.output
 
 
 def test_render_to_missing_directory(tmp_path: Path, classifier_doc: dict) -> None:
@@ -107,3 +109,20 @@ def test_render_to_missing_directory(tmp_path: Path, classifier_doc: dict) -> No
     out = tmp_path / "missing" / "g.dot"
     result = runner.invoke(app, ["render", str(path), "-o", str(out)])
     assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)  # handled, not a traceback
+    assert "cannot write" in result.output
+
+
+def test_describe_unreadable_meta(tmp_path: Path, classifier_doc: dict, monkeypatch) -> None:
+    import tysirai.core.model as model
+
+    folder = GraphModel(classifier_doc).save_pretrained(tmp_path / "m")
+
+    def deny(*args: object, **kwargs: object) -> str:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(model.Path, "read_text", deny)
+    result = runner.invoke(app, ["describe", str(folder)])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert "denied" in result.output
