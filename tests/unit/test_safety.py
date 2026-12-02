@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import torch
+from packaging.version import Version
 from safetensors import safe_open
 from safetensors.torch import save_file
 
@@ -17,6 +18,11 @@ from tysirai.models.safety import (
     convert,
     load_checkpoint,
     scan_checkpoint,
+)
+
+safe_torch = pytest.mark.skipif(
+    Version(torch.__version__).release < safety.SAFE_TORCH.release,
+    reason="pickle checkpoints are refused with torch below 2.6",
 )
 
 
@@ -52,6 +58,7 @@ def state() -> dict[str, torch.Tensor]:
     }
 
 
+@safe_torch
 def test_pickle_with_unsafe_import_is_refused(tmp_path: Path) -> None:
     marker = tmp_path / "ran"
     torch.save({"w": torch.ones(2), "x": Evil(marker)}, tmp_path / "evil.pt")
@@ -67,6 +74,7 @@ def test_suspicious_import_is_refused(tmp_path: Path) -> None:
         scan_checkpoint(tmp_path / "odd.bin")
 
 
+@safe_torch
 def test_torch_refuses_what_the_scan_lets_through(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -76,6 +84,7 @@ def test_torch_refuses_what_the_scan_lets_through(
         load_checkpoint(tmp_path / "odd.pt")
 
 
+@safe_torch
 def test_not_a_checkpoint_is_refused(tmp_path: Path) -> None:
     (tmp_path / "junk.pt").write_bytes(b"not a checkpoint")
     with pytest.raises(UnsafeCheckpointError, match=r"refused by torch\.load"):
@@ -85,6 +94,7 @@ def test_not_a_checkpoint_is_refused(tmp_path: Path) -> None:
         load_checkpoint(tmp_path / "empty.zip")
 
 
+@safe_torch
 @pytest.mark.parametrize("legacy", [False, True])
 def test_safe_checkpoint_converts_with_identical_tensors(tmp_path: Path, legacy: bool) -> None:
     original = state()
@@ -105,6 +115,7 @@ def test_safe_checkpoint_converts_with_identical_tensors(tmp_path: Path, legacy:
     assert not list(tmp_path.glob(".*.tmp"))
 
 
+@safe_torch
 def test_nested_key_and_non_tensors(tmp_path: Path) -> None:
     torch.save({"model": {"ema": {"w": torch.ones(2)}}, "epoch": 3}, tmp_path / "c.ckpt")
     assert torch.equal(load_checkpoint(tmp_path / "c.ckpt", key="model.ema")["w"], torch.ones(2))
@@ -140,6 +151,7 @@ def test_old_torch_refuses_pickles(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert set(load_checkpoint(tmp_path / "m.safetensors")) == {"w"}
 
 
+@safe_torch
 def test_load_reads_the_bytes_it_scanned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "m.pt"
     torch.save({"w": torch.ones(2)}, path)
@@ -153,12 +165,14 @@ def test_load_reads_the_bytes_it_scanned(tmp_path: Path, monkeypatch: pytest.Mon
     assert set(load_checkpoint(path)) == {"w"}
 
 
+@safe_torch
 def test_names_must_be_strings(tmp_path: Path) -> None:
     torch.save({1: torch.ones(2), "1": torch.zeros(2)}, tmp_path / "m.pt")
     with pytest.raises(ValueError, match=r"not strings: \['1'\]"):
         load_checkpoint(tmp_path / "m.pt")
 
 
+@safe_torch
 def test_staging_file_is_private(tmp_path: Path) -> None:
     torch.save({"w": torch.ones(2)}, tmp_path / "m.pt")
     other = tmp_path / ".m.safetensors.tmp"  # staging of another conversion
@@ -172,6 +186,7 @@ def test_staging_file_is_private(tmp_path: Path) -> None:
     ]
 
 
+@safe_torch
 def test_size_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     torch.save({"w": torch.ones(256)}, tmp_path / "m.pt")
     monkeypatch.setattr(safety, "_scan", lambda data, path: pytest.fail("scanned"))
