@@ -284,3 +284,8 @@ def test_torch_nn_types_do_not_use_the_registry(monkeypatch: pytest.MonkeyPatch)
             {**config, "modules": {"tokenizer": {"type": "torch.nn.Nothing"}}},
             registry=NoLookup(),
         )
+
+
+def test_torch_namespace_cannot_be_registered() -> None:
+    with pytest.raises(RegistryError, match="reserved for PyTorch paths"):
+        Registry().register("torch.nn.Linear@1", Strict)
