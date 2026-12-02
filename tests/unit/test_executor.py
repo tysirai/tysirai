@@ -1,0 +1,125 @@
+"""Reference executor."""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+import pytest
+import torch
+
+from tysirai.core.executor import ExecutionError, Executor
+from tysirai.core.graph import Graph
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+
+CALLS = {"double": 0, "half": 0}
+
+
+@register_node("test.Scale@1")
+class Scale(Node):
+    """`double` = 2x (always); `half` = x/2 (optional, counted)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "double": Tensor("B", "D", semantic="features"),
+        "half": Tensor("B", "D", semantic="features", optional=True),
+    }
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        x = inputs["x"]
+        CALLS["double"] += 1
+        out = {"double": 2 * x}
+        if "half" in self.wanted:
+            CALLS["half"] += 1
+            out["half"] = x / 2
+        return out
+
+
+@register_node("test.Split@1")
+class FakeSplit(Node):
+    kind: ClassVar[str] = "split"
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+
+def doc(outputs: dict[str, str], nodes: dict | None = None) -> dict:
+    return {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": nodes or {"s": {"type": "test.Scale@1", "inputs": {"x": "x"}}},
+        "outputs": outputs,
+    }
+
+
+def test_hand_checked_outputs(classifier_doc: dict) -> None:
+    torch.manual_seed(0)
+    ex = Executor(Graph.build(classifier_doc))
+    x = torch.randn(4, 16)
+    out = ex(x=x)
+    head = ex.nodes["head"]
+    expected = head.fc(torch.relu(ex.nodes["proj"].module(x)))
+    torch.testing.assert_close(out["cls:logits"], expected)
+    torch.testing.assert_close(out["cls:probs"], torch.softmax(expected, -1))
+
+
+def test_independent_of_node_order(classifier_doc: dict) -> None:
+    torch.manual_seed(0)
+    a = Executor(Graph.build(classifier_doc))
+    reordered = dict(classifier_doc)
+    reordered["nodes"] = dict(reversed(list(classifier_doc["nodes"].items())))
+    b = Executor(Graph.build(reordered))
+    b.load_state_dict(a.state_dict())
+    x = torch.randn(3, 16)
+    torch.testing.assert_close(a(x=x)["cls:logits"], b(x=x)["cls:logits"])
+
+
+def test_unlinked_optional_output_is_not_computed() -> None:
+    CALLS.update(double=0, half=0)
+    ex = Executor(Graph.build(doc({"y": "s:double"})))
+    ex(x=torch.ones(2, 3))
+    assert CALLS == {"double": 1, "half": 0}
+    ex = Executor(Graph.build(doc({"y": "s:double", "h": "s:half"})))
+    out = ex(x=torch.ones(2, 3))
+    assert CALLS["half"] == 1
+    torch.testing.assert_close(out["h"], torch.full((2, 3), 0.5))
+
+
+def test_extra_outputs_for_debugging(classifier_doc: dict) -> None:
+    ex = Executor(Graph.build(classifier_doc), extra_outputs=["act:out"])
+    result = ex.run({"x": torch.randn(2, 16)})
+    assert result["values"]["act:out"].shape == (2, 8)
+    assert (result["values"]["act:out"] >= 0).all()
+
+
+def test_unused_nodes_are_not_built() -> None:
+    nodes = {
+        "s": {"type": "test.Scale@1", "inputs": {"x": "x"}},
+        "unused": {"type": "test.Scale@1", "inputs": {"x": "x"}},
+    }
+    ex = Executor(Graph.build(doc({"y": "s:double"}, nodes)))
+    assert list(ex.nodes) == ["s"]
+
+
+def test_unsupported_kind() -> None:
+    nodes = {"sp": {"type": "test.Split@1", "inputs": {"x": "x"}}}
+    with pytest.raises(NotImplementedError, match="split"):
+        Executor(Graph.build(doc({"y": "sp:y"}, nodes)))
+
+
+def test_input_errors(classifier_doc: dict) -> None:
+    ex = Executor(Graph.build(classifier_doc))
+    with pytest.raises(ExecutionError, match="missing"):
+        ex.run({})
+    with pytest.raises(ExecutionError, match="node 'proj'"):
+        ex(x=torch.randn(2, 5))  # wrong feature size
+
+
+def test_nodes_feeding_only_unused_nodes_are_not_built() -> None:
+    nodes = {
+        "s": {"type": "test.Scale@1", "inputs": {"x": "x"}},
+        "side": {"type": "test.Scale@1", "inputs": {"x": "x"}},
+        "side2": {"type": "test.Scale@1", "inputs": {"x": "side:double"}},
+    }
+    ex = Executor(Graph.build(doc({"y": "s:double"}, nodes)))
+    assert list(ex.nodes) == ["s"]
