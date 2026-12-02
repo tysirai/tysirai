@@ -107,11 +107,19 @@ def parse_document(data: Mapping[str, Any], source: str | None = None) -> GraphD
         raise SchemaError(_format_errors(exc), source=source) from None
 
 
-def load_document(data: str | Path | Mapping[str, Any]) -> GraphDocument:
-    """Load a graph document from a file path (JSON or YAML) or a dict."""
+def load_document(data: str | Path | Mapping[str, Any], *, migrate: bool = True) -> GraphDocument:
+    """Load a graph document from a file path or a dict, applying migrations if needed."""
+    from tysirai.core.schema.migrate import migrate as run_migrations
+
+    source = None
     if isinstance(data, (str, Path)):
-        return parse_document(read_raw(data), source=str(data))
-    return parse_document(dict(data))
+        source = str(data)
+        raw = read_raw(data)
+    else:
+        raw = dict(data)
+    if migrate:
+        raw, _ = run_migrations(raw, source=source)
+    return parse_document(raw, source=source)
 
 
 _JSON_SCALARS = (str, int, bool, type(None))
