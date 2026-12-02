@@ -8,8 +8,13 @@ Names are resolved through the configured hosts, in order (`~/.tysirai/config.ya
 - `tysirai/CRNN-STR@latest`: the latest version;
 - `tysirai/CRNN-STR`: the latest version, with a warning, because the result changes when a
   new version is published. The resolved version is always returned and recorded;
-- `hf://org/repo` or `hf://org/repo@v1`: a Hugging Face repository published by TysirAI;
+- `hf://org/repo` or `hf://org/repo@v1`: a Hugging Face repository in the TysirAI layout
+  (version tags and `manifest.json`), from any publisher, without the configured hosts;
 - `file:///path/to/folder`: a local folder, without any host.
+
+A version is frozen on each host. Two hosts can still hold different files under the same
+name, and the first host in order that has the version is used; `model.provenance` records
+the host, the revision and the SHA-256 of every file, so a run can detect a change.
 
 Built on: the host backends (`tysirai.hosts`) and `GraphModel.from_pretrained`.
 """
@@ -56,11 +61,19 @@ def load(
     `GraphModel.from_pretrained`, which checks the model checksums and node versions.
     A published graph comes from its publisher: unless `trust_code=True`, only registered
     node types and plain `torch.nn` classes are allowed (`UntrustedCodeError` otherwise).
-    `model.loaded_from` records the resolved name, for example `tysirai/CRNN-STR@v1`.
+    `model.loaded_from` records the resolved name, for example `tysirai/CRNN-STR@v1`, and
+    `model.provenance` the host, revision and file checksums.
     """
-    folder, _, pinned = _fetch(name, hosts, stacklevel=3)
+    folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
     model = GraphModel.from_pretrained(folder, strict=strict, trust_code=trust_code)
     model.loaded_from = pinned
+    if resolved is not None:
+        model.provenance = {
+            "name": pinned,
+            "host": resolved.host,
+            "revision": resolved.revision,
+            "files": dict(resolved.files),
+        }
     return model
 
 
@@ -99,7 +112,7 @@ def _fetch(
     if ref.version is None:
         warnings.warn(
             f"{name} has no version; using the latest, {pinned}. "
-            f"Write {pinned} to get the same model later.",
+            f"Write {pinned} to get this version again when a newer one is published.",
             UnpinnedVersionWarning,
             stacklevel=stacklevel,
         )

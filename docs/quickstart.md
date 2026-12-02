@@ -84,8 +84,10 @@ model = tysirai.load("tysirai/<name>@v1")
 print(model.loaded_from)  # tysirai/<name>@v1
 ```
 
-A name without a version gives the latest version, with a warning: write the version to get
-the same model later.
+A name without a version gives the latest version, with a warning: write the version to keep
+it when a newer one is published. A version is frozen on each host; if two hosts hold the same
+name, the first one in the configuration is used. `model.provenance` records the host and the
+SHA-256 of every file.
 
 Building a graph runs the code it names, and a published graph comes from its publisher. So
 `tysirai.load` allows only registered node types and plain `torch.nn` classes, and refuses

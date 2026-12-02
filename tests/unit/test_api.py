@@ -57,6 +57,8 @@ def test_load_by_name_matches_a_local_load(saved: Path, store: FilesystemHost) -
     x = torch.randn(4, 16)
     assert torch.equal(model(x=x)["cls:probs"], local(x=x)["cls:probs"])
     assert model.loaded_from == "tysirai/toy@v1"
+    assert model.provenance is not None and model.provenance["host"] == "lab"
+    assert set(model.provenance["files"]) == {"config.json", "model.safetensors", "tysirai.json"}
 
 
 def test_package_level_functions() -> None:

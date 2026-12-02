@@ -12,7 +12,7 @@ Pickle files are never loaded. Hosts (Hugging Face and others) publish this same
 A graph can name code by dotted path, and building it calls that code with the arguments of
 the graph. A folder from someone else is loaded with `trust_code=False` (the default of
 `tysirai.load`): only registered node types (from installed packages) and plain
-`torch.nn` classes are allowed, checked before anything is imported.
+`torch.nn` classes are allowed, checked before any code named by the graph is imported.
 
 Built on: torch, safetensors.
 """
@@ -71,6 +71,8 @@ class GraphModel(nn.Module):
         self.executor = Executor(self.graph)
         self.loaded_from: str | None = None
         """Resolved name the model was loaded from (`org/name@v1`), set by `tysirai.load`."""
+        self.provenance: dict[str, Any] | None = None
+        """Where the files came from: name, host, revision and SHA-256 of every file."""
 
     @property
     def document(self) -> GraphDocument:
@@ -121,7 +123,7 @@ class GraphModel(nn.Module):
         """Load a saved model. Checksums are checked before anything is read.
 
         With `trust_code=False`, a graph that names other code than registered node types and
-        plain `torch.nn` classes is refused before anything is imported.
+        plain `torch.nn` classes is refused before any code it names is imported.
         """
         folder = Path(path)
         meta = verify_folder(folder)
