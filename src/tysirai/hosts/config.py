@@ -98,9 +98,11 @@ def load_config(path: str | Path | None = None) -> UserConfig:
             raise ConfigError(f"{file} not found")
         return default_config()
     try:
-        data = yaml.safe_load(file.read_text(encoding="utf-8")) or {}
+        data = yaml.safe_load(file.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise ConfigError(f"{file}: cannot read the configuration: {exc}") from None
+    if data is None:  # an empty file
+        data = {}
     if not isinstance(data, dict):
         raise ConfigError(f"{file}: the configuration must be a mapping")
     try:

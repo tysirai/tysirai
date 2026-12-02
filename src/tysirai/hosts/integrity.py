@@ -25,10 +25,19 @@ def sha256_file(path: str | Path) -> str:
 
 
 def manifest(folder: str | Path) -> dict[str, str]:
-    """SHA-256 of every file under `folder`, keyed by POSIX path relative to it, sorted."""
+    """SHA-256 of every file under `folder`, keyed by POSIX path relative to it, sorted.
+
+    Symbolic links are followed only when their target stays inside `folder`; a link to a
+    file outside it raises `IntegrityError`, so a manifest always passes `check_files`.
+    """
     root = Path(folder)
-    files = sorted(p for p in root.rglob("*") if p.is_file())
-    return {p.relative_to(root).as_posix(): sha256_file(p) for p in files}
+    resolved_root = root.resolve()
+    out: dict[str, str] = {}
+    for p in sorted(p for p in root.rglob("*") if p.is_file()):
+        if resolved_root not in p.resolve().parents:
+            raise IntegrityError(f"{p.relative_to(root).as_posix()} points outside the folder")
+        out[p.relative_to(root).as_posix()] = sha256_file(p)
+    return out
 
 
 def check_files(folder: str | Path, expected: dict[str, str]) -> None:

@@ -116,6 +116,7 @@ def test_config_file_order_and_expansion(tmp_path: Path, monkeypatch: pytest.Mon
             "unique",
         ),
         ("- just a list\n", "mapping"),
+        ("[]\n", "mapping"),
     ],
 )
 def test_bad_config(tmp_path: Path, text: str, message: str) -> None:
@@ -164,3 +165,28 @@ def test_protocols_are_structural(tmp_path: Path) -> None:
 
     assert isinstance(Dummy(), Store)
     assert isinstance(Dummy(), Publisher)
+
+
+def test_empty_config_file_has_no_hosts(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("", encoding="utf-8")
+    assert load_config(path).hosts == []
+
+
+def test_manifest_rejects_links_outside(tmp_path: Path) -> None:
+    outside = tmp_path / "outside.txt"
+    outside.write_text("x", encoding="utf-8")
+    folder = tmp_path / "f"
+    folder.mkdir()
+    (folder / "inside.txt").write_text("y", encoding="utf-8")
+    try:
+        (folder / "link.txt").symlink_to(outside)
+        (folder / "inner.txt").symlink_to(folder / "inside.txt")
+    except OSError:
+        pytest.skip("symbolic links are not available")
+    with pytest.raises(IntegrityError, match="outside"):
+        manifest(folder)
+    (folder / "link.txt").unlink()
+    files = manifest(folder)
+    assert set(files) == {"inner.txt", "inside.txt"}
+    check_files(folder, files)
