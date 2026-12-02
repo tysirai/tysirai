@@ -1,10 +1,22 @@
 """TysirAI: one framework for the datasets and models of a field."""
 
+from __future__ import annotations
+
 from importlib.metadata import PackageNotFoundError, version
+from typing import Any
 
 try:
     __version__ = version("tysirai")
 except PackageNotFoundError:  # running from a source tree without installation
     __version__ = "0.0.0+unknown"
 
-__all__ = ["__version__"]
+__all__ = ["__version__", "fetch", "load"]
+
+
+def __getattr__(name: str) -> Any:
+    # `import tysirai` stays light: torch is imported on first use of `load` or `fetch`.
+    if name in ("load", "fetch"):
+        from tysirai import api
+
+        return getattr(api, name)
+    raise AttributeError(f"module 'tysirai' has no attribute {name!r}")
