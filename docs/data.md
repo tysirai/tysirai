@@ -26,6 +26,10 @@ which at least one has the right SHA-256, is a copy. The scan reports, for each 
 | Changed | Files found whose SHA-256 differs from the card; the scan exits with 1. |
 | Extra | Files next to the files of the copy, with the same suffix, that the card does not list. |
 
+A copy recorded by an earlier scan of the same folders that is not found again (its files were
+removed, or none of them matches the card any more) is reported as no longer found, and the scan
+exits with 1. With `--json`, the output has `copies` and `lost`.
+
 The copies are recorded in the local registry `~/.tysirai/data.json` (`TYSIRAI_HOME` replaces
 `~/.tysirai`), with the size, time and SHA-256 of each file, so an unchanged file is not hashed
 again. The registry holds paths of your machine and is never published.
@@ -41,7 +45,9 @@ test[0]  # {"sample_id": "test/0", "image": <PIL image>, "text": "PRIVATE"}
 
 The result is a `datasets.Dataset` with `sample_id` and the media and layers of the card. The
 files of the split are checked again before they are read: a file whose size or time changed is
-hashed, and a mismatch raises `ScanError`. A name without a version gives a warning. No network
+hashed, and a mismatch raises `ScanError`; `rehash=True` hashes every file of the split. These
+checks detect changes of your own copy; they do not protect files that another party can modify
+while they are read. A name without a version gives a warning. No network
 is used, so loading works offline.
 
 ## 3. Configuration

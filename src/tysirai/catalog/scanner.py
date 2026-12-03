@@ -146,16 +146,25 @@ class Registry:
         with FileLock(str(file.with_name(file.name + ".lock"))):
             yield cls(file)
 
-    def update(self, copies: list[Copy], roots: list[Path]) -> None:
-        """Replace the copies under the scanned roots by the copies found."""
+    def update(self, copies: list[Copy], roots: list[Path]) -> list[Copy]:
+        """Replace the copies under the scanned roots by the copies found.
+
+        Returns the copies that were registered under those roots and were not found again
+        (files removed, or none of them matching the card any more), so they can be reported.
+        """
         scanned = [r.resolve() for r in roots]
+        found = {c.key for c in copies}
+        lost = []
         for key, copy in list(self.copies.items()):
             here = Path(copy.root).resolve()
             if any(here == r or r in here.parents for r in scanned):
                 del self.copies[key]
+                if key not in found:
+                    lost.append(copy)
         for copy in copies:
             self.copies[copy.key] = copy
         self._files = None
+        return lost
 
     def find(self, name: str, version: str, split: str) -> list[Copy]:
         """Copies of `name@version` where `split` is complete."""
@@ -183,6 +192,7 @@ class Registry:
 
 
 def _record(path: Path, registry: Registry | None) -> FileRecord:
+    """Size, time and SHA-256 of a file; the registry record if size and time did not change."""
     known = registry.known(path) if registry is not None else None
     if known is not None:
         return known
@@ -260,15 +270,23 @@ def _raise(error: OSError) -> None:
     raise error
 
 
-def verify_split(copy: Copy, card: DatasetCard, split: str, registry: Registry) -> list[Path]:
-    """The files of `split` in `copy`, checked again (hashed only if size or time changed)."""
+def verify_split(
+    copy: Copy, card: DatasetCard, split: str, registry: Registry, *, rehash: bool = False
+) -> list[Path]:
+    """The files of `split` in `copy`, checked again.
+
+    By default a file is hashed again only if its size or time changed, which detects ordinary
+    changes of a copy. `rehash=True` hashes every file. Neither binds the later read to the
+    checked bytes: the checks protect against accidental changes of the user's own data, not
+    against another party that can write the files while they are read.
+    """
     variant = card.variants[copy.variant]
     paths = []
     for rel in variant.splits[split]:
         path = Path(copy.root) / rel
         if not path.is_file():
             raise ScanError(f"{card.name}@{card.version}: {path} is missing; scan again")
-        if _record(path, registry).sha256 != variant.files[rel]:
+        if _record(path, None if rehash else registry).sha256 != variant.files[rel]:
             raise ScanError(f"{card.name}@{card.version}: {path} does not match its SHA-256")
         paths.append(path)
     return paths

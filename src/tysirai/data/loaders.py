@@ -37,8 +37,12 @@ def load_dataset(
     *,
     registry: Registry | None = None,
     catalogs: list[Path] | None = None,
+    rehash: bool = False,
 ) -> Any:
     """One split of a dataset as a `datasets.Dataset` with `sample_id` and the card fields.
+
+    The files of the split are checked against the card first; `rehash=True` hashes every file
+    instead of trusting the registry for files whose size and time did not change.
 
     Raises `CatalogError` for an unknown name, `DataNotFoundError` when no complete local copy
     of the split is registered, and `ScanError` when a file of the copy changed.
@@ -66,7 +70,7 @@ def load_dataset(
             f"({source}), then run: tysirai data scan FOLDER"
         )
     copy = copies[0]
-    paths = verify_split(copy, card, split, registry)
+    paths = verify_split(copy, card, split, registry, rehash=rehash)
     variant = card.variants[copy.variant]
     try:
         import datasets

@@ -309,14 +309,22 @@ def data_scan(
         cards = [found.card for found in list_cards().values()]
         with Registry.locked() as registry:
             copies = scan(roots, cards, registry)
-            registry.update(copies, roots)
+            lost = registry.update(copies, roots)
             registry.save()
     except (CardError, ConfigError, ScanError, OSError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None
-    bad = any(c.changed for c in copies)
+    bad = any(c.changed for c in copies) or bool(lost)
     if as_json:
-        typer.echo(json.dumps([c.summary() for c in copies], indent=2))
+        typer.echo(
+            json.dumps(
+                {
+                    "copies": [c.summary() for c in copies],
+                    "lost": [c.summary() for c in lost],
+                },
+                indent=2,
+            )
+        )
         raise typer.Exit(1 if bad else 0)
     table = Table(
         Column("Dataset", no_wrap=True), "Folder", "Complete splits", "Missing", "Changed", "Extra"
@@ -336,6 +344,11 @@ def data_scan(
     for c in copies:
         for rel in c.changed:
             errors.print(f"[bold red]changed[/]: {escape(c.name)}: {escape(rel)}")
+    for c in lost:
+        errors.print(
+            f"[bold red]no longer found[/]: {escape(c.name)}@{escape(c.version)} in "
+            f"{escape(c.root)}; its files were removed or changed"
+        )
     if bad:
         raise typer.Exit(1)
 

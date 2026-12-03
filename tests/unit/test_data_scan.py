@@ -193,7 +193,7 @@ def test_cli_scan_and_list(env: dict[str, Path]) -> None:
     runner = CliRunner()
     result = runner.invoke(app, ["data", "scan", "--json"])  # data_roots of the configuration
     assert result.exit_code == 0, result.output
-    (copy,) = json.loads(result.output)
+    (copy,) = json.loads(result.output)["copies"]
     assert copy["name"] == "lab/Toy-STR" and sorted(copy["splits_ok"]) == ["test", "train"]
     assert (env["home"] / "data.json").is_file()
     result = runner.invoke(app, ["data", "list", "--json"])
@@ -236,3 +236,27 @@ def test_registry_lock(env: dict[str, Path]) -> None:
         registry.save()
         assert (env["home"] / "data.json.lock").exists()
     assert len(Registry().copies) == 1
+
+
+def test_lost_copies_are_reported(env: dict[str, Path]) -> None:
+    runner = CliRunner()
+    assert runner.invoke(app, ["data", "scan"]).exit_code == 0
+    write_parquet(env["copy"] / TEST, ["changed"])
+    write_parquet(env["copy"] / TRAIN, ["changed"])  # no file matches: not a copy any more
+    result = runner.invoke(app, ["data", "scan", "--json"])
+    assert result.exit_code == 1
+    report = json.loads(result.output)
+    assert report["copies"] == [] and report["lost"][0]["name"] == "lab/Toy-STR"
+
+
+def test_rehash_ignores_the_registry(env: dict[str, Path], monkeypatch) -> None:
+    registry = Registry()
+    registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+    registry.save()
+    calls = []
+    real = scanner.sha256_file
+    monkeypatch.setattr(scanner, "sha256_file", lambda p: calls.append(p) or real(p))
+    load_dataset("lab/Toy-STR@v1", split="test")
+    assert calls == []
+    load_dataset("lab/Toy-STR@v1", split="test", rehash=True)
+    assert len(calls) == 1
