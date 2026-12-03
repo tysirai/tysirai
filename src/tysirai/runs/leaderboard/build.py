@@ -1,1 +1,303 @@
-"""Board tables, statistics, snapshots."""
+"""Build a board from runs: one checked run per model, written as rows and predictions.
+
+    report = build_board(load_board("boards/str.yaml"), [RunStore()], Path("out"))
+
+For each model of the specification, the build takes a run of the run stores that:
+
+1. was made with that model version: the run records the name `org/name@v1` and the
+   SHA-256 of every file of the model, which must be the files the host publishes for that
+   version (so a run of other weights under the same name cannot enter);
+2. follows the board's protocol: the same name and version, and the same content (hash);
+3. covers every sample (no `limit`) and is complete (its files match its record).
+
+When several runs qualify (for example made with two framework versions), the run made with
+the newest framework version is taken, then the one finished last. A model without such a
+run makes the build fail; every problem is reported.
+
+The output folder:
+
+    board.json                          the specification, the protocol and its hash
+    results.jsonl                       one row per model, ranked by the primary value
+    predictions/<model>/<dataset>.jsonl sample_id, prediction (no label: the labels belong
+                                        to the datasets, whose terms do not allow
+                                        redistribution)
+
+The files hold no time, path or machine: the same runs give the same files.
+
+Built on: the run store, the protocol, the model cards and the hosts.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import uuid
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from packaging.version import InvalidVersion, Version
+
+from tysirai.eval.protocol import Protocol, load_protocol
+from tysirai.models.cards import ModelCard
+from tysirai.runs.leaderboard.spec import BoardError, BoardSpec
+from tysirai.runs.store import Run, RunError, RunStore, canonical_hash
+
+__all__ = [
+    "BOARD_RESULTS",
+    "BoardReport",
+    "PublishedModel",
+    "build_board",
+    "paper_links",
+    "published_model",
+]
+
+BOARD_RESULTS = "board-results/1"
+"""Schema of `board.json` in a built board."""
+
+
+@dataclass(frozen=True)
+class PublishedModel:
+    """What the build needs to know about a published model version."""
+
+    card: ModelCard
+    files: dict[str, str]
+    """SHA-256 of every file of the version, as the host publishes them."""
+    revision: str | None = None
+
+
+def published_model(name: str) -> PublishedModel:
+    """The card and the files of a published model version (fetched from its host)."""
+    from tysirai.api import fetch
+
+    folder, resolved = fetch(name)
+    if resolved is None:
+        raise BoardError([f"{name}: not a published model"])
+    return PublishedModel(ModelCard.load(folder), dict(resolved.files), resolved.revision)
+
+
+@dataclass
+class BoardReport:
+    """What `build_board` wrote."""
+
+    out: Path
+    rows: list[dict[str, Any]]
+    skipped: list[str] = field(default_factory=list)
+    """Run folders that could not be read or do not match their record."""
+
+
+_ARXIV = re.compile(r"arXiv:\s*(\d{4}\.\d{4,5})(v\d+)?", re.IGNORECASE)
+_YEAR = re.compile(r"(?<![\d.])(19\d\d|20\d\d)(?![\d.])")
+
+
+def paper_links(paper: str) -> dict[str, Any]:
+    """arXiv id and year read from the free-text paper reference of a card.
+
+    The year is the first four-digit year outside an arXiv id; `None` when absent.
+    """
+    match = _ARXIV.search(paper)
+    rest = _ARXIV.sub(" ", paper)
+    year = _YEAR.search(rest)
+    return {
+        "arxiv": match.group(1) if match else None,
+        "year": int(year.group(1)) if year else None,
+    }
+
+
+def _framework(run: Run) -> Version:
+    try:
+        return Version(str(run.record["identity"].get("tysirai", "0")))
+    except InvalidVersion:
+        return Version("0")
+
+
+def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
+    """Every readable run of the stores (one per id), and the folders that are not."""
+    runs: dict[str, Run] = {}
+    skipped: list[str] = []
+    for store in stores:
+        for rid in store.ids():
+            if rid in runs:
+                continue
+            try:
+                run = store.get(rid)
+            except (RunError, OSError, ValueError) as exc:
+                skipped.append(f"{rid}: {exc}")
+                continue
+            if run is not None:
+                runs[rid] = run
+    return sorted(runs.values(), key=lambda r: r.id), skipped
+
+
+def _choose(
+    name: str,
+    model: PublishedModel,
+    runs: list[Run],
+    spec: BoardSpec,
+    protocol_sha: str,
+) -> tuple[Run | None, str | None]:
+    """The run of one model, or why there is none."""
+    of_model = [r for r in runs if (r.record.get("model") or {}).get("name") == name]
+    if not of_model:
+        return None, f"{name}: no run"
+    of_protocol = [r for r in of_model if r.record.get("protocol") == spec.protocol]
+    if not of_protocol:
+        others = sorted({str(r.record.get("protocol")) for r in of_model})
+        return None, f"{name}: no run of {spec.protocol} (runs of {others})"
+    usable, why = [], []
+    for r in of_protocol:
+        identity = r.record["identity"]
+        provenance = (r.record.get("model") or {}).get("provenance") or {}
+        if identity.get("limit"):
+            why.append(f"{r.id} is limited to {identity['limit']} samples")
+        elif (identity.get("protocol") or {}).get("sha256") != protocol_sha:
+            why.append(f"{r.id} was made with another content of {spec.protocol}")
+        elif provenance.get("files") != model.files:
+            why.append(f"{r.id} was made with other files than the published {name}")
+        else:
+            usable.append(r)
+    if not usable:
+        return None, f"{name}: no usable run of {spec.protocol}: " + "; ".join(why)
+    usable.sort(key=lambda r: (_framework(r), str(r.record.get("finished", ""))))
+    return usable[-1], None
+
+
+def _row(
+    name: str,
+    model: PublishedModel,
+    run: Run,
+    protocol: Protocol,
+    spec: BoardSpec,
+    averaged: list[str],
+) -> dict[str, Any]:
+    datasets = run.metrics["datasets"]
+    missing = sorted(d.name for d in protocol.datasets if d.name not in datasets)
+    if missing:
+        raise BoardError([f"{name}: run {run.id} has no scores for {missing}"])
+    average: dict[str, float] = {
+        metric: sum(datasets[d][metric] for d in averaged) / len(averaged)
+        for metric in protocol.metrics
+    }
+    card = model.card
+    complexity = run.record.get("complexity") or {}
+    org_name, version = name.rsplit("@", 1)
+    return {
+        "model": org_name,
+        "version": version,
+        "run": run.id,
+        "tysirai": run.record["identity"].get("tysirai"),
+        "revision": model.revision,
+        "primary": average[spec.primary.metric],
+        "average": average,
+        "groups": run.metrics["averages"],
+        "datasets": {d.name: datasets[d.name] for d in protocol.datasets},
+        "complexity": {
+            k: complexity.get(k) for k in ("parameters", "weights_bytes", "flops", "flops_counter")
+        },
+        "task": card.task,
+        "paper": card.lineage.paper,
+        **paper_links(card.lineage.paper),
+        "code": card.lineage.original_code,
+        "licenses": card.licenses.model_dump(mode="json"),
+    }
+
+
+def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = "".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in records)
+    path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _is_board(folder: Path) -> bool:
+    try:
+        data = json.loads((folder / "board.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and data.get("schema") == BOARD_RESULTS
+
+
+def build_board(
+    spec: BoardSpec,
+    stores: Sequence[RunStore],
+    out: str | Path,
+    *,
+    models: Callable[[str], PublishedModel] | None = None,
+    protocol: Protocol | None = None,
+) -> BoardReport:
+    """Build the board of `spec` from the runs of `stores` into the folder `out`.
+
+    `out` must not exist, or hold an earlier build (it is then replaced). `models` gives the
+    card and files of a published model version (the hosts by default). `protocol` replaces
+    the loading of `spec.protocol` (its name and version must be the same).
+    """
+    out = Path(out)
+    if out.exists() and not (out.is_dir() and (not any(out.iterdir()) or _is_board(out))):
+        raise BoardError([f"{out} exists and is not a built board; it is not replaced"])
+    if protocol is None:
+        protocol = load_protocol(spec.protocol)
+    elif protocol.ref != spec.protocol:
+        raise BoardError([f"the protocol {protocol.ref} is not {spec.protocol}"])
+    if spec.primary.metric not in protocol.metrics:
+        raise BoardError(
+            [f"primary.metric {spec.primary.metric!r} is not a metric of {spec.protocol}"]
+        )
+    protocol_sha = canonical_hash(protocol.model_dump(mode="json"))
+    averaged = [d.name for d in protocol.datasets if protocol.groups[d.group].average]
+    runs, skipped = _collect(stores)
+    problems: list[str] = []
+    chosen: list[tuple[str, PublishedModel, Run]] = []
+    for name in spec.models:
+        try:
+            model = (models or published_model)(name)
+        except Exception as exc:  # a host error names the model; the build reports all
+            problems.append(f"{name}: {exc}")
+            continue
+        run, why = _choose(name, model, runs, spec, protocol_sha)
+        if run is None:
+            problems.append(str(why))
+        else:
+            chosen.append((name, model, run))
+    if problems:
+        raise BoardError(problems, spec.name)
+    rows = [_row(name, model, run, protocol, spec, averaged) for name, model, run in chosen]
+    rows.sort(key=lambda r: (-r["primary"], r["model"]))
+    for rank, row in enumerate(rows, 1):
+        row["rank"] = rank
+
+    tmp = out.parent / f".{out.name}.{uuid.uuid4().hex}.tmp"
+    try:
+        tmp.mkdir(parents=True)
+        board = {
+            "schema": BOARD_RESULTS,
+            "spec": spec.model_dump(mode="json"),
+            "protocol": {"ref": protocol.ref, "sha256": protocol_sha},
+            "averaged": averaged,
+        }
+        (tmp / "board.json").write_text(
+            json.dumps(board, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        _write_jsonl(tmp / "results.jsonl", rows)
+        for name, _, run in chosen:
+            folder = tmp / "predictions" / name.rsplit("@", 1)[0].split("/", 1)[1]
+            for entry in protocol.datasets:
+                records = run.predictions(entry.name)
+                if len(records) != run.metrics["datasets"][entry.name]["n"]:
+                    raise BoardError(
+                        [f"{name}: run {run.id} has a wrong number of {entry.name} predictions"]
+                    )
+                _write_jsonl(
+                    folder / f"{entry.name}.jsonl",
+                    [{"sample_id": r["sample_id"], "prediction": r["prediction"]} for r in records],
+                )
+        if out.exists():
+            shutil.rmtree(out)
+        os.replace(tmp, out)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
+    return BoardReport(out, rows, skipped)
