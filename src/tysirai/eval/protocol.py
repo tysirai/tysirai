@@ -76,6 +76,15 @@ class Normalization(_Strict):
     keep: NonEmpty | None = "a-z0-9"
     """Characters kept, as the inside of a regular expression class; `None` keeps all."""
 
+    @model_validator(mode="after")
+    def _compiles(self) -> Normalization:
+        if self.keep is not None:
+            try:
+                re.compile(f"[^{self.keep}]")
+            except re.error as exc:
+                raise ValueError(f"keep: not a character class: {exc}") from None
+        return self
+
 
 class Group(_Strict):
     """A group of datasets in the table."""

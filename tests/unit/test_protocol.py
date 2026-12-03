@@ -65,6 +65,7 @@ def test_check_datasets_reports_problems() -> None:
         (lambda d: d["datasets"][0].update(dataset="tysirai/IIIT5K-STR@latest"), "pin a version"),
         (lambda d: d.update(metrics=["accuracy"]), "metrics"),
         (lambda d: d.update(unknown=1), "unknown"),
+        (lambda d: d["normalization"].update(keep="z-a"), "not a character class"),
     ],
 )
 def test_invalid(change, message: str) -> None:

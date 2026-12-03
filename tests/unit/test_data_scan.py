@@ -260,3 +260,15 @@ def test_rehash_ignores_the_registry(env: dict[str, Path], monkeypatch) -> None:
     assert calls == []
     load_dataset("lab/Toy-STR@v1", split="test", rehash=True)
     assert len(calls) == 1
+
+
+def test_a_later_catalog_gives_the_requested_version(env: dict[str, Path], tmp_path: Path) -> None:
+    card = toy_card(env)
+    newer = tmp_path / "newer"
+    card.model_copy(update={"version": "v2"}).save(newer / "Toy-STR")
+    dirs = [newer, env["catalog"]]
+    assert find_card("lab/Toy-STR@v1", dirs).catalog == env["catalog"]
+    assert find_card("lab/Toy-STR@v2", dirs).catalog == newer
+    assert find_card("lab/Toy-STR", dirs).card.version == "v2"
+    with pytest.raises(CatalogError, match="the catalogs have"):
+        find_card("lab/Toy-STR@v3", dirs)
