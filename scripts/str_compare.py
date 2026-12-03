@@ -7,7 +7,7 @@ complete run of `str/benchmark@v1` without a limit. `--reference` is a YAML file
 word accuracies in percent, `{model: {dataset or group: value}}` (dataset and group names of
 the protocol), for example the tables of a paper. With it, the script prints per model every
 difference above 0.1 point and the number of samples it represents, and the table gives the
-difference after each value. With `--markdown` it writes the table as Markdown.
+difference after each value. The table is printed as Markdown, or written to `--markdown OUT`.
 
 Built on: the run store and the protocol.
 """
@@ -21,7 +21,7 @@ from typing import Any
 import yaml
 
 from tysirai.eval.protocol import load_protocol
-from tysirai.runs.store import RunStore
+from tysirai.runs.store import RunError, RunStore
 
 PROTOCOL = "str/benchmark@v1"
 MODELS = [
@@ -39,10 +39,17 @@ MODELS = [
 
 
 def latest_runs(store: RunStore) -> dict[str, Any]:
-    """The latest complete run without limit of each model on the protocol."""
+    """The latest complete run without limit of each model on the protocol.
+
+    A run folder that cannot be read or does not match its record is reported and skipped.
+    """
     runs: dict[str, Any] = {}
     for rid in store.ids():
-        run = store.get(rid)
+        try:
+            run = store.get(rid)
+        except (RunError, OSError, ValueError) as exc:
+            print(f"skipped {rid}: {exc}")
+            continue
         if run is None or run.record["protocol"] != PROTOCOL or run.record["identity"]["limit"]:
             continue
         name = (run.record["model"]["name"] or "").removeprefix("tysirai/").removesuffix("@v1")
@@ -74,22 +81,29 @@ def main() -> None:
         ours |= {k: 100 * v["word_accuracy"] for k, v in run.metrics["averages"].items()}
         sizes = {k: v["n"] for k, v in run.metrics["datasets"].items()}
         ref = reference.get(model, {})
-        cells, report = [], []
+        cells, report, compared = [], [], 0
         for col in columns:
             value = ours[col]
             if col in ref:
+                compared += 1
                 diff = value - ref[col]
                 cells.append(f"{value:.1f} ({diff:+.1f})")
-                if col in sizes and abs(diff) > 0.1:
-                    samples = round(diff / 100 * sizes[col])
-                    report.append(f"{col} {diff:+.2f} ({samples:+d} samples)")
+                if abs(diff) > 0.1:
+                    entry = f"{col} {diff:+.2f}"
+                    if col in sizes:  # datasets only; a group average has no sample count
+                        entry += f" ({round(diff / 100 * sizes[col]):+d} samples)"
+                    report.append(entry)
             else:
                 cells.append(f"{value:.1f}")
         lines.append(f"| {model} | " + " | ".join(cells) + " |")
         if args.reference:
-            print(f"{model} ({run.id}): " + ("; ".join(report) or "all within 0.1"))
+            summary = "; ".join(report) or ("all within 0.1" if compared else "no reference values")
+            print(f"{model} ({run.id}): {summary}")
+    table = "\n".join(lines) + "\n"
     if args.markdown:
-        args.markdown.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+        args.markdown.write_text(table, encoding="utf-8", newline="\n")
+    else:
+        print(table, end="")
 
 
 if __name__ == "__main__":
