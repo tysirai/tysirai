@@ -105,5 +105,7 @@ The Space is published from the repository with `python scripts/publish_space.py
 is read from `HF_TOKEN`). A new Space is created public. Files of the Space that are not in the
 folder stop the publication; `--prune` deletes them, and `--dry-run` lists what would be
 uploaded and deleted. Only files tracked by git are uploaded, as they are in the last commit,
-and a file that differs from that commit stops the publication. New models are requested with the issue
+and a file that differs from that commit stops the publication. To restore an earlier version of
+the page, check out the commit of the repository that held it and run the script again (a
+static Space needs no other tooling). New models are requested with the issue
 template "Request a model"; we port, check, publish and evaluate them ourselves.

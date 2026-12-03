@@ -28,8 +28,14 @@ function revision(edition) {
   return edition === LIVE ? "main" : edition;
 }
 
-function fileUrl(edition, name) {
-  return `${HUB}/datasets/${RESULTS_REPO}/resolve/${encodeURIComponent(revision(edition))}/${name}`;
+/** A file of the results at one revision (a commit SHA, or a snapshot tag). */
+function fileUrl(rev, name) {
+  return `${HUB}/datasets/${RESULTS_REPO}/resolve/${encodeURIComponent(rev)}/${name}`;
+}
+
+/** The commit of an edition, so both files of a load come from the same commit. */
+function revisionUrl(edition) {
+  return `${HUB}/api/datasets/${RESULTS_REPO}/revision/${encodeURIComponent(revision(edition))}`;
 }
 
 function refsUrl() {
@@ -168,7 +174,8 @@ function summary(board, rows, edition) {
 }
 
 const Board = {
-  RESULTS_REPO, LIVE, GROUP_TITLES, X_AXES, editions, revision, fileUrl, refsUrl, parseJsonl,
+  RESULTS_REPO, LIVE, GROUP_TITLES, X_AXES, editions, revision, fileUrl, revisionUrl, refsUrl,
+  parseJsonl,
   groupOrder, datasetOrder, table, datasetTable, yAxes, points, summary,
 };
 

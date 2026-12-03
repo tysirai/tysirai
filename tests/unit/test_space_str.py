@@ -38,6 +38,8 @@ assert.deepStrictEqual(
 assert.strictEqual(B.revision("live"), "main");
 assert.ok(B.fileUrl("2026.1", "board.json").endsWith(
   "/datasets/tysirai/STR-Leaderboard-results/resolve/2026.1/board.json"));
+assert.ok(B.revisionUrl("live").endsWith(
+  "/api/datasets/tysirai/STR-Leaderboard-results/revision/main"));
 
 const t = B.table(board, rows, false);
 assert.deepStrictEqual(t.headers.slice(0, 5), ["Rank", "Model", "Average", "Classic", "Union14M"]);

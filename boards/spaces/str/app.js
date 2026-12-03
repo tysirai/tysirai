@@ -4,7 +4,7 @@
 "use strict";
 
 const B = globalThis.Board;
-const state = { edition: B.LIVE, board: null, rows: [], every: false, sort: null };
+const state = { edition: B.LIVE, board: null, rows: [], every: false, sort: null, request: 0 };
 const $ = (id) => document.getElementById(id);
 
 function el(tag, attrs = {}, text = "") {
@@ -50,13 +50,23 @@ function drawTable(container, data) {
   }
   const table = el("table");
   const head = el("tr");
+  const active = sort && sort.container === container.id ? sort.header : null;
   for (const h of data.headers) {
-    const th = el("th", { scope: "col", title: "Sort" }, h);
-    th.addEventListener("click", () => {
+    const th = el("th", { scope: "col" });
+    if (h === active) {
+      const rankLike = h === "Rank" || h === "Board rank";  // ranks sort low to high first
+      th.setAttribute("aria-sort", rankLike !== sort.reverse ? "ascending" : "descending");
+    }
+    const button = el("button", { type: "button", class: "sort", title: `Sort by ${h}` }, h);
+    button.addEventListener("click", () => {
       const same = state.sort && state.sort.container === container.id && state.sort.header === h;
       state.sort = { container: container.id, header: h, reverse: same ? !state.sort.reverse : false };
       drawTable(container, data);
+      for (const b of container.querySelectorAll("button.sort")) {
+        if (b.textContent === h) b.focus();  // keep the focus on the header just used
+      }
     });
+    th.appendChild(button);
     head.appendChild(th);
   }
   table.appendChild(el("thead")).appendChild(head);
@@ -128,24 +138,46 @@ function drawPlot() {
   $("plot").replaceChildren(svg);
 }
 
+function setYAxes() {
+  const select = $("y-axis");
+  const names = B.yAxes(state.rows);
+  const current = names.includes(select.value) ? select.value : names[0];
+  select.replaceChildren(...names.map((n) => el("option", { value: n }, n)));
+  select.value = current;
+}
+
 function drawAll() {
+  setYAxes();
   drawLeaderboard();
   drawDataset();
   drawPlot();
 }
 
+async function fetchOk(url, read) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return read(response);
+}
+
+/** Load an edition. Only the latest request changes the page; a failed load keeps the
+ * edition shown before, and the selector goes back to it. */
 async function load(edition) {
+  const request = ++state.request;
   $("status").textContent = "Loading...";
   try {
+    const { sha } = await fetchOk(B.revisionUrl(edition), (r) => r.json());
     const [board, results] = await Promise.all([
-      fetch(B.fileUrl(edition, "board.json")).then((r) => (r.ok ? r.json() : Promise.reject(r.status))),
-      fetch(B.fileUrl(edition, "results.jsonl")).then((r) => (r.ok ? r.text() : Promise.reject(r.status))),
+      fetchOk(B.fileUrl(sha, "board.json"), (r) => r.json()),
+      fetchOk(B.fileUrl(sha, "results.jsonl"), (r) => r.text()),
     ]);
+    if (request !== state.request) return;  // a later selection is being loaded
     Object.assign(state, { edition, board, rows: B.parseJsonl(results) });
     $("status").textContent = "";
     drawAll();
   } catch (error) {
-    $("status").textContent = `The results could not be loaded (${error}).`;
+    if (request !== state.request) return;
+    $("edition").value = state.edition;
+    $("status").textContent = `${edition} could not be loaded (${error.message}); showing ${state.edition}.`;
   }
 }
 
@@ -176,8 +208,6 @@ async function start() {
     });
   }
   await load(B.LIVE);
-  $("y-axis").replaceChildren(...B.yAxes(state.rows).map((n) => el("option", { value: n }, n)));
-  drawPlot();
 }
 
 start();
