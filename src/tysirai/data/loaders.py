@@ -14,13 +14,22 @@ Built on: datasets (Hugging Face), the dataset cards and the scanner.
 from __future__ import annotations
 
 import warnings
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from tysirai.catalog.scanner import Registry, verify_split
+from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.scanner import Copy, Registry, verify_split
 from tysirai.catalog.tiers import find_card
 
-__all__ = ["DataNotFoundError", "UnpinnedDatasetWarning", "load_dataset"]
+__all__ = [
+    "DataNotFoundError",
+    "SplitSource",
+    "UnpinnedDatasetWarning",
+    "load_dataset",
+    "read_split",
+    "resolve_split",
+]
 
 
 class DataNotFoundError(LookupError):
@@ -29,6 +38,80 @@ class DataNotFoundError(LookupError):
 
 class UnpinnedDatasetWarning(UserWarning):
     """A dataset name without a version was resolved to the version of the catalog."""
+
+
+@dataclass(frozen=True)
+class SplitSource:
+    """Where a split is read from: its card, the registered copy and the files of the split."""
+
+    card: DatasetCard
+    copy: Copy
+    split: str
+    files: dict[str, str]
+    """Relative path to SHA-256 (from the card) of the files of the split, in reading order."""
+
+
+def resolve_split(
+    name: str,
+    split: str,
+    *,
+    registry: Registry | None = None,
+    catalogs: list[Path] | None = None,
+    stacklevel: int = 2,
+) -> SplitSource:
+    """The card and the registered copy of a split, without reading or checking the files.
+
+    Raises `CatalogError` for an unknown name and `DataNotFoundError` when no complete local
+    copy of the split is registered.
+    """
+    found = find_card(name, catalogs)
+    card = found.card
+    if not found.pinned:
+        warnings.warn(
+            f"{name} has no version; using {card.name}@{card.version}. "
+            "Write the version to keep results reproducible.",
+            UnpinnedDatasetWarning,
+            stacklevel=stacklevel + 1,
+        )
+    if split not in card.splits:
+        known = sorted(card.splits)
+        raise DataNotFoundError(
+            f"{card.name}@{card.version} has no split {split!r}; it has {known}"
+        )
+    registry = registry if registry is not None else Registry()
+    copies = registry.find(card.name, card.version, split)
+    if not copies:
+        source = card.acquire.source
+        raise DataNotFoundError(
+            f"no local copy of {card.name}@{card.version} split {split!r}. Obtain the data "
+            f"({source}), then run: tysirai data scan FOLDER"
+        )
+    copy = copies[0]
+    variant = card.variants[copy.variant]
+    return SplitSource(
+        card, copy, split, {rel: variant.files[rel] for rel in variant.splits[split]}
+    )
+
+
+def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False) -> Any:
+    """Check the files of a split (`verify_split`), then read them as a `datasets.Dataset`."""
+    card, copy, split = source.card, source.copy, source.split
+    paths = verify_split(copy, card, split, registry, rehash=rehash)
+    variant = card.variants[copy.variant]
+    try:
+        import datasets
+    except ImportError as exc:  # pragma: no cover - depends on the environment
+        raise ImportError("load_dataset needs datasets: pip install 'tysirai[data]'") from exc
+    if variant.format != "parquet":
+        raise DataNotFoundError(f"{card.name}: format {variant.format!r} cannot be read yet")
+    data = datasets.load_dataset("parquet", data_files=[str(p) for p in paths], split="train")
+    rename = {column: field for field, column in variant.columns.items() if column != field}
+    data = data.select_columns(list(variant.columns.values()))
+    if rename:
+        data = data.rename_columns(rename)
+    ids = [card.samples.id.format(split=split, row=row) for row in range(len(data))]
+    data = data.add_column("sample_id", ids)
+    return data.select_columns(["sample_id", *variant.columns])
 
 
 def load_dataset(
@@ -47,42 +130,6 @@ def load_dataset(
     Raises `CatalogError` for an unknown name, `DataNotFoundError` when no complete local copy
     of the split is registered, and `ScanError` when a file of the copy changed.
     """
-    found = find_card(name, catalogs)
-    card = found.card
-    if not found.pinned:
-        warnings.warn(
-            f"{name} has no version; using {card.name}@{card.version}. "
-            "Write the version to keep results reproducible.",
-            UnpinnedDatasetWarning,
-            stacklevel=2,
-        )
-    if split not in card.splits:
-        known = sorted(card.splits)
-        raise DataNotFoundError(
-            f"{card.name}@{card.version} has no split {split!r}; it has {known}"
-        )
     registry = registry if registry is not None else Registry()
-    copies = registry.find(card.name, card.version, split)
-    if not copies:
-        source = card.acquire.source
-        raise DataNotFoundError(
-            f"no local copy of {card.name}@{card.version} split {split!r}. Obtain the data "
-            f"({source}), then run: tysirai data scan FOLDER"
-        )
-    copy = copies[0]
-    paths = verify_split(copy, card, split, registry, rehash=rehash)
-    variant = card.variants[copy.variant]
-    try:
-        import datasets
-    except ImportError as exc:  # pragma: no cover - depends on the environment
-        raise ImportError("load_dataset needs datasets: pip install 'tysirai[data]'") from exc
-    if variant.format != "parquet":
-        raise DataNotFoundError(f"{card.name}: format {variant.format!r} cannot be read yet")
-    data = datasets.load_dataset("parquet", data_files=[str(p) for p in paths], split="train")
-    rename = {column: field for field, column in variant.columns.items() if column != field}
-    data = data.select_columns(list(variant.columns.values()))
-    if rename:
-        data = data.rename_columns(rename)
-    ids = [card.samples.id.format(split=split, row=row) for row in range(len(data))]
-    data = data.add_column("sample_id", ids)
-    return data.select_columns(["sample_id", *variant.columns])
+    source = resolve_split(name, split, registry=registry, catalogs=catalogs, stacklevel=2)
+    return read_split(source, registry, rehash=rehash)
