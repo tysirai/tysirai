@@ -39,6 +39,7 @@ __all__ = [
     "Copy",
     "Registry",
     "ScanError",
+    "damaged",
     "scan",
     "verify_split",
 ]
@@ -267,10 +268,24 @@ def scan(
         copy = check_copy(card, key, variant, base, registry)
         if len(copy.files) > len(copy.changed):  # at least one file matches its SHA-256
             copies.append(copy)
-    # Versions of one dataset can share files: in a folder that is a complete copy of one
-    # version, the other versions of the same name are not reported as changed copies.
-    complete = {(c.name, c.root) for c in copies if c.complete}
-    return [c for c in copies if c.complete or (c.name, c.root) not in complete]
+    return copies
+
+
+def damaged(copies: list[Copy]) -> list[Copy]:
+    """Copies with changed files, except where the folder is a complete copy of another version.
+
+    Versions of one dataset can share file paths: a folder that holds v2 also matches some files
+    of v1. Such a v1 copy is kept (its matching splits can be loaded) but is not damage.
+    """
+    complete = [c for c in copies if c.complete]
+
+    def covered(copy: Copy) -> bool:
+        return any(
+            (o.name, o.root) == (copy.name, copy.root) and o.version != copy.version
+            for o in complete
+        )
+
+    return [c for c in copies if c.changed and not covered(c)]
 
 
 def _raise(error: OSError) -> None:

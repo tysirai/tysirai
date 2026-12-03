@@ -291,7 +291,7 @@ def data_scan(
 ) -> None:
     """Recognize copies of the catalog datasets, check their files, record them locally."""
     from tysirai.catalog.cards import CardError
-    from tysirai.catalog.scanner import Registry, ScanError, scan
+    from tysirai.catalog.scanner import Registry, ScanError, damaged, scan
     from tysirai.catalog.tiers import all_cards
     from tysirai.hosts.config import ConfigError, load_config
 
@@ -314,7 +314,8 @@ def data_scan(
     except (CardError, ConfigError, ScanError, OSError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None
-    bad = any(c.changed for c in copies) or bool(lost)
+    broken = damaged(copies)
+    bad = bool(broken) or bool(lost)
     if as_json:
         typer.echo(
             json.dumps(
@@ -341,9 +342,11 @@ def data_scan(
         )
     console.print(table)
     console.print(f"{len(copies)} copies found; recorded in {escape(str(registry.path))}")
-    for c in copies:
+    for c in broken:
         for rel in c.changed:
-            errors.print(f"[bold red]changed[/]: {escape(c.name)}: {escape(rel)}")
+            errors.print(
+                f"[bold red]changed[/]: {escape(c.name)}@{escape(c.version)}: {escape(rel)}"
+            )
     for c in lost:
         errors.print(
             f"[bold red]no longer found[/]: {escape(c.name)}@{escape(c.version)} in "

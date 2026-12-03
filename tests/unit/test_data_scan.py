@@ -285,10 +285,15 @@ def test_scan_knows_every_version_of_every_catalog(env: dict[str, Path], tmp_pat
     assert found == {"v1", "v2"}  # same files: a copy of both versions
 
 
-def test_a_complete_version_hides_changed_sibling_versions(env: dict[str, Path], tmp_path) -> None:
+def test_sibling_versions_are_kept_but_not_damage(env: dict[str, Path]) -> None:
+    from tysirai.catalog.scanner import damaged
+
     card = toy_card(env)
     variant = card.variants["parquet"].model_copy(deep=True)
     variant.files[TRAIN] = "f" * 64  # v2 shares the test file and expects another train file
     sibling = card.model_copy(update={"version": "v2", "variants": {"parquet": variant}})
-    (copy,) = scan([env["root"]], [card, sibling])
-    assert copy.version == "v1" and copy.complete
+    copies = {c.version: c for c in scan([env["root"]], [card, sibling])}
+    assert copies["v1"].complete
+    assert copies["v2"].changed == [TRAIN] and copies["v2"].splits_ok == ["test"]  # loadable
+    assert damaged(list(copies.values())) == []
+    assert damaged([copies["v2"]]) == [copies["v2"]]  # without the complete v1: damage
