@@ -21,18 +21,21 @@ class FakeApi:
         self.remote = remote
         self.created: list[dict[str, Any]] = []
         self.commits: list[list[Any]] = []
+        self.parents: list[str | None] = []
 
-    def list_repo_files(self, repo: str, repo_type: str) -> list[str]:
+    def space_info(self, repo: str) -> Any:
         if self.remote is None:
             error = publish.RepositoryNotFoundError
             raise error.__new__(error)  # its constructor needs an HTTP response
-        return self.remote
+        siblings = [type("Sibling", (), {"rfilename": name})() for name in self.remote]
+        return type("Info", (), {"sha": "parent1", "siblings": siblings})()
 
     def create_repo(self, repo: str, **kwargs: Any) -> None:
         self.created.append(kwargs)
 
     def create_commit(self, **kwargs: Any) -> Any:
         self.commits.append(kwargs["operations"])
+        self.parents.append(kwargs["parent_commit"])
         return type("Info", (), {"oid": "abc"})()
 
 
@@ -47,6 +50,7 @@ def folder(tmp_path: Path) -> Path:
 
 def run(monkeypatch: pytest.MonkeyPatch, api: FakeApi, folder: Path, *flags: str) -> None:
     monkeypatch.setattr(publish, "HfApi", lambda: api)
+    monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "app.py", "board_data.py"})
     monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder), *flags])
     publish.main()
 
@@ -74,9 +78,25 @@ def test_prune_deletes_only_files_not_in_the_folder(
     (operations,) = api.commits
     deleted = [op.path_in_repo for op in operations if type(op).__name__ == "CommitOperationDelete"]
     assert deleted == ["old.py"] and api.created == []
+    assert api.parents == ["parent1"]  # bound to the listed revision
 
 
 def test_dry_run_changes_nothing(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
     api = FakeApi([".gitattributes", "old.py"])
     run(monkeypatch, api, folder, "--dry-run")
     assert api.commits == [] and api.created == []
+
+
+def test_only_tracked_regular_files_are_published(
+    monkeypatch: pytest.MonkeyPatch, folder: Path
+) -> None:
+    (folder / "secret.txt").write_text("not tracked", encoding="utf-8")
+    api = FakeApi(None)
+    run(monkeypatch, api, folder)
+    (operations,) = api.commits
+    assert "secret.txt" not in {op.path_in_repo for op in operations}
+
+
+def test_the_space_folder_is_tracked_by_git() -> None:
+    names = publish.tracked(Path(__file__).parents[2] / "boards" / "spaces" / "str")
+    assert {"README.md", "app.py", "board_data.py", "requirements.txt"} <= names
