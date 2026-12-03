@@ -30,8 +30,18 @@ def complexity(model: nn.Module, inputs: dict[str, Any]) -> dict[str, Any]:
             parameters += p.numel()
     size = sum(t.numel() * t.element_size() for t in model.state_dict().values())
     counter = FlopCounterMode(display=False)
-    with torch.inference_mode(), counter:
-        model(**inputs)
+    # The counter's module tracker hooks the gradient of every module input that requires one;
+    # an input made from a parameter (SRN's reading-order embedding) breaks those hooks. No
+    # gradient is needed here, so parameters stop requiring one during the count.
+    requires = [(p, p.requires_grad) for p in model.parameters()]
+    try:
+        for p, _ in requires:
+            p.requires_grad_(False)
+        with torch.inference_mode(), counter:
+            model(**inputs)
+    finally:
+        for p, flag in requires:
+            p.requires_grad_(flag)
     return {
         "parameters": parameters,
         "weights_bytes": size,

@@ -7,6 +7,7 @@
 - [Datasets: local copies, scan and load](data.md): `tysirai data scan`, `tysirai data list`, `tysirai.load_dataset`.
 - [Protocols](protocols.md): `protocol/1`, the text metrics, and `str/benchmark@v1`.
 - [Evaluation and runs](evaluation.md): `tysirai evaluate`, run ids, run folders, `tysirai runs merge`.
+- [STR models: measured results](str-results.md): the 10 STR models on `str/benchmark@v1`, complexity, and the differences with DTR.
 - [STR dataset licenses](str-dataset-licenses.md): the terms of the 13 STR datasets, from their official sources.
 - [Fidelity sets](fidelity.md): published inputs and expected outputs, and `tysirai models check`.
 - [Rebuild repositories](rebuild.md): weight maps that produce the weights of a model locally from its original checkpoint.
