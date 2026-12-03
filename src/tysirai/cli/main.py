@@ -534,3 +534,52 @@ def runs_merge(
             errors.print(f"[yellow]invalid[/]: {rid}: not a complete run; skipped")
     if report.conflicts or report.invalid:
         raise typer.Exit(1)
+
+
+leaderboard_app = typer.Typer(help="Build leaderboards from runs.", no_args_is_help=True)
+app.add_typer(leaderboard_app, name="leaderboard")
+
+
+@leaderboard_app.command("build")
+def leaderboard_build(
+    spec: Annotated[Path, typer.Argument(help="Board specification, e.g. boards/str.yaml.")],
+    out: Annotated[Path, typer.Option(help="Output folder (new, or an earlier build).")],
+    runs: Annotated[
+        list[Path] | None,
+        typer.Option("--runs", help="Run store to read (repeatable); default: the run store."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Build a board: check one run per model, write results.jsonl and the predictions."""
+    from tysirai.eval.protocol import ProtocolError
+    from tysirai.runs.leaderboard import BoardError, build_board, load_board
+    from tysirai.runs.store import RunStore
+
+    try:
+        board = load_board(spec)
+    except BoardError as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    stores = [RunStore(p) for p in runs] if runs else [RunStore()]
+    try:
+        report = build_board(board, stores, out)
+    except BoardError as exc:
+        for problem in exc.errors:
+            errors.print(f"[bold red]error[/]: {escape(problem)}")
+        raise typer.Exit(1) from None
+    except (ProtocolError, OSError, RuntimeError, ValueError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+    for problem in report.skipped:
+        errors.print(f"[yellow]skipped[/]: {escape(problem)}")
+    if as_json:
+        typer.echo(json.dumps({"out": str(report.out), "rows": report.rows}, indent=2))
+        return
+    table = Table("Rank", "Model", Column("Primary", justify="right"), "Run")
+    for row in report.rows:
+        table.add_row(
+            str(row["rank"]), escape(f"{row['model']}@{row['version']}"),
+            f"{100 * row['primary']:.2f}", row["run"],
+        )  # fmt: skip
+    console.print(table)
+    console.print(f"{len(report.rows)} rows written to {escape(str(report.out))}")

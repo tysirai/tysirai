@@ -1,0 +1,21 @@
+# The STR board: the published STR models on str/benchmark@v1, ranked by the unweighted mean
+# word accuracy over the 17 averaged datasets (incomplete-ori is reported, not averaged).
+# Built with: tysirai leaderboard build boards/str.yaml --out <folder>
+board: board/1
+name: str
+title: Scene text recognition
+protocol: str/benchmark@v1
+primary:
+  metric: word_accuracy
+  aggregate: mean_over_datasets
+models:
+  - tysirai/VGG-CTC-STR@v1
+  - tysirai/CRNN-STR@v1
+  - tysirai/VGG-BiLSTM-CTC-STR@v1
+  - tysirai/ResNet-CTC-STR@v1
+  - tysirai/ResNet-TEncoder-SRN-STR@v1
+  - tysirai/TPS-ResNet-BiLSTM-CTC-STR@v1
+  - tysirai/TPS-ResNet-BiLSTM-Attn-STR@v1
+  - tysirai/TPS-ResNet-BiLSTM-Attn-CS-STR@v1
+  - tysirai/MORAN-STR@v1
+  - tysirai/DAN-STR@v1

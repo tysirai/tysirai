@@ -1,0 +1,318 @@
+"""Board specifications and the build of a board from runs."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import torch
+from test_evaluator import env, run  # noqa: F401  (fixtures shared with the evaluator tests)
+from typer.testing import CliRunner
+
+from tysirai.cli.main import app
+from tysirai.eval.evaluator import evaluate
+from tysirai.eval.protocol import Protocol
+from tysirai.hosts.integrity import sha256_file
+from tysirai.models.cards import ModelCard
+from tysirai.runs.leaderboard import (
+    BOARD_RESULTS,
+    BoardError,
+    BoardSpec,
+    PublishedModel,
+    build_board,
+    paper_links,
+)
+from tysirai.runs.store import RunStore
+
+FILES = {"config.json": "a" * 64, "model.safetensors": "b" * 64}
+CARD = {
+    "name": "lab/toy",
+    "version": "v1",
+    "kind": "hosted",
+    "task": "str/recognition",
+    "interface": {"inputs": {"images": "image"}},
+    "lineage": {
+        "paper": 'Doe, "A Toy Reader", ICCV 2019, arXiv:1904.01906',
+        "original_code": "https://example.org/toy",
+    },
+    "licenses": {"code": "MIT", "weights": "MIT", "training_data": "unknown"},
+}
+
+
+def spec(**changes: Any) -> BoardSpec:
+    data = {
+        "name": "toy",
+        "title": "Toy board",
+        "protocol": "toy/bench@v1",
+        "primary": {"metric": "word_accuracy"},
+        "models": ["lab/toy@v1"],
+        **changes,
+    }
+    return BoardSpec.parse(data)
+
+
+def published(files: dict[str, str] = FILES) -> Any:
+    model = PublishedModel(ModelCard.parse(CARD), dict(files), "r1")
+    return lambda name: model
+
+
+def as_published(env: dict[str, Any], files: dict[str, str] = FILES) -> None:  # noqa: F811
+    """Make the toy model look loaded from the published lab/toy@v1."""
+    env["model"].loaded_from = "lab/toy@v1"
+    env["model"].provenance = {"name": "lab/toy@v1", "host": "fs", "revision": "r1", "files": files}
+
+
+def build(env: dict[str, Any], out: Path, board: BoardSpec | None = None, **kw: Any) -> Any:  # noqa: F811
+    return build_board(
+        board or spec(),
+        [env["store"]],
+        out,
+        models=kw.pop("models", published()),
+        protocol=kw.pop("protocol", env["protocol"]),
+        **kw,
+    )
+
+
+def files_of(folder: Path) -> dict[str, bytes]:
+    return {
+        p.relative_to(folder).as_posix(): p.read_bytes() for p in folder.rglob("*") if p.is_file()
+    }
+
+
+def test_build_writes_rows_and_predictions_without_labels(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    made = run(env)
+    report = build(env, env["tmp"] / "board")
+    (row,) = report.rows
+    assert row["run"] == made.id and row["rank"] == 1
+    assert row["model"] == "lab/toy" and row["version"] == "v1" and row["revision"] == "r1"
+    assert row["primary"] == pytest.approx((1 + 2 / 3) / 2)  # mean over datasets A and B
+    assert row["arxiv"] == "1904.01906" and row["year"] == 2019
+    assert row["licenses"] == {"code": "MIT", "weights": "MIT", "training_data": "unknown"}
+    out = env["tmp"] / "board"
+    board = json.loads((out / "board.json").read_text(encoding="utf-8"))
+    assert board["schema"] == BOARD_RESULTS and board["averaged"] == ["A", "B"]
+    lines = (out / "predictions/lab/toy/v1/B.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[2]) == {"sample_id": "b/2", "prediction": "DOG"}
+    assert all("label" not in json.loads(x) for x in lines)
+    text = "".join(p.read_text(encoding="utf-8") for p in out.rglob("*") if p.is_file())
+    assert str(env["tmp"]) not in text and str(env["tmp"]).replace("\\", "/") not in text
+
+
+def test_same_runs_give_the_same_files(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    build(env, env["tmp"] / "one")
+    build(env, env["tmp"] / "two")
+    assert files_of(env["tmp"] / "one") == files_of(env["tmp"] / "two")
+    build(env, env["tmp"] / "one")  # an earlier build is replaced
+    assert files_of(env["tmp"] / "one") == files_of(env["tmp"] / "two")
+
+
+def test_a_model_without_run_fails(env: dict[str, Any]) -> None:  # noqa: F811
+    with pytest.raises(BoardError, match="lab/toy@v1: no run"):
+        build(env, env["tmp"] / "board")
+    assert not (env["tmp"] / "board").exists()
+
+
+def test_a_run_of_another_protocol_fails(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    other = Protocol.parse({**env["protocol"].model_dump(mode="json"), "name": "toy/other"})
+    evaluate(env["model"], other, device="cpu", catalogs=env["catalogs"], store=env["store"])
+    with pytest.raises(BoardError, match=r"no run of toy/bench@v1 \(runs of \['toy/other@v1'\]\)"):
+        build(env, env["tmp"] / "board")
+
+
+def test_a_changed_protocol_content_is_refused(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    changed = Protocol.parse({**env["protocol"].model_dump(mode="json"), "title": "Changed"})
+    with pytest.raises(BoardError, match="another content of toy/bench@v1"):
+        build(env, env["tmp"] / "board", protocol=changed)
+
+
+def test_runs_of_other_files_or_limited_are_not_used(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env, {**FILES, "model.safetensors": "c" * 64})
+    run(env)
+    as_published(env)
+    run(env, limit=2)
+    with pytest.raises(BoardError) as caught:
+        build(env, env["tmp"] / "board")
+    (problem,) = caught.value.errors
+    assert "other files than the published lab/toy@v1" in problem
+    assert "limited to 2 samples" in problem
+
+
+def test_the_newest_framework_version_is_taken(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    as_published(env)
+    monkeypatch.setattr("tysirai.__version__", "0.0.9")
+    newer = run(env)
+    monkeypatch.setattr("tysirai.__version__", "0.0.10")
+    newest = run(env)
+    monkeypatch.setattr("tysirai.__version__", "0.0.2")
+    run(env)
+    assert len({newer.id, newest.id}) == 2
+    (row,) = build(env, env["tmp"] / "board").rows
+    assert row["run"] == newest.id and row["tysirai"] == "0.0.10"
+
+
+def test_rows_are_ranked_by_the_primary_value(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    better = run(env)
+    second = {**CARD, "name": "lab/worse"}
+    env["model"].loaded_from = "lab/worse@v1"
+    env["model"].provenance = {**env["model"].provenance, "name": "lab/worse@v1"}
+    with torch.no_grad():
+        env["model"].executor.state_dict()["nodes.reader.shift"].add_(1.0)
+    worse = run(env)
+    cards = {
+        "lab/toy@v1": PublishedModel(ModelCard.parse(CARD), dict(FILES)),
+        "lab/worse@v1": PublishedModel(ModelCard.parse(second), dict(FILES)),
+    }
+    board = spec(models=["lab/worse@v1", "lab/toy@v1"])
+    rows = build(env, env["tmp"] / "board", board, models=cards.__getitem__).rows
+    assert [r["run"] for r in rows] == [better.id, worse.id]
+    assert [r["rank"] for r in rows] == [1, 2]
+    assert sorted(p.name for p in (env["tmp"] / "board/predictions/lab").iterdir()) == [
+        "toy",
+        "worse",
+    ]
+
+
+def test_an_unrelated_output_folder_is_not_replaced(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    out = env["tmp"] / "mine"
+    out.mkdir()
+    (out / "notes.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(BoardError, match="not a built board"):
+        build(env, out)
+    assert (out / "notes.txt").read_text(encoding="utf-8") == "keep"
+
+
+def test_an_unreadable_run_is_skipped(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    (env["store"].root / "0123456789abcdef").mkdir()
+    report = build(env, env["tmp"] / "board")
+    assert len(report.rows) == 1 and report.skipped[0].startswith("0123456789abcdef")
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"models": ["lab/toy"]}, "pinned to a version"),
+        ({"models": ["lab/toy@latest"]}, "tag such as v1"),
+        ({"models": ["lab/toy@v1", "lab/toy@v1"]}, "repeated"),
+        ({"models": ["lab/toy@v1", "lab/Toy@v1"]}, "repeated"),
+        ({"models": ["hf://lab/toy@v1"]}, "pinned to a version"),
+        ({"protocol": "toy/bench"}, "pinned to a version"),
+        ({"primary": {"metric": "word_accuracy", "aggregate": "median"}}, "primary.aggregate"),
+        ({"extra": 1}, "extra"),
+    ],
+)
+def test_invalid_specifications(changes: dict[str, Any], message: str) -> None:
+    with pytest.raises(BoardError, match=message):
+        spec(**changes)
+
+
+def test_unknown_primary_metric(env: dict[str, Any]) -> None:  # noqa: F811
+    with pytest.raises(BoardError, match="not a metric"):
+        build(env, env["tmp"] / "board", spec(primary={"metric": "cer"}))
+
+
+@pytest.mark.parametrize(
+    ("paper", "expected"),
+    [
+        ('X, "T", ICCV 2019, arXiv:1904.01906', {"arxiv": "1904.01906", "year": 2019}),
+        ("X, arXiv:1507.05717; IEEE TPAMI 39, 2017", {"arxiv": "1507.05717", "year": 2017}),
+        ("[CITATION NEEDED]", {"arxiv": None, "year": None}),
+        ("Pattern Recognition 90, 2019", {"arxiv": None, "year": 2019}),
+    ],
+)
+def test_paper_links(paper: str, expected: dict[str, Any]) -> None:
+    assert paper_links(paper) == expected
+
+
+def test_the_str_board_specification_is_valid() -> None:
+    from tysirai.runs.leaderboard import load_board
+
+    board = load_board(Path(__file__).parents[2] / "boards" / "str.yaml")
+    assert board.protocol == "str/benchmark@v1" and len(board.models) == 10
+
+
+def test_cli_rejects_an_invalid_specification(tmp_path: Path) -> None:
+    path = tmp_path / "bad.yaml"
+    path.write_text("board: board/1\nname: x\n", encoding="utf-8")
+    result = CliRunner().invoke(
+        app, ["leaderboard", "build", str(path), "--out", str(tmp_path / "o")]
+    )
+    assert result.exit_code == 2
+
+
+def test_cli_reports_every_missing_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TYSIRAI_RUNS", str(tmp_path / "runs"))
+    RunStore().root.mkdir(parents=True)
+    monkeypatch.setattr(
+        "tysirai.runs.leaderboard.build.published_model",
+        lambda name: PublishedModel(ModelCard.parse(CARD), dict(FILES)),
+    )
+    spec_file = Path(__file__).parents[2] / "boards" / "str.yaml"
+    result = CliRunner().invoke(
+        app, ["leaderboard", "build", str(spec_file), "--out", str(tmp_path / "o")]
+    )
+    assert result.exit_code == 1
+    assert result.output.count(": no run") == 10
+
+
+def test_a_protocol_without_averaged_dataset_is_refused(env: dict[str, Any]) -> None:  # noqa: F811
+    data = env["protocol"].model_dump(mode="json")
+    data["groups"]["all"]["average"] = False
+    with pytest.raises(BoardError, match="no averaged dataset"):
+        build(env, env["tmp"] / "board", protocol=Protocol.parse(data))
+
+
+def test_copies_of_one_run_in_two_stores(env: dict[str, Any]) -> None:  # noqa: F811
+    """The later copy is taken whatever the order of the stores."""
+    import shutil
+
+    as_published(env)
+    made = run(env)
+    other = RunStore(env["tmp"] / "other")
+    other.root.mkdir()
+    shutil.copytree(made.path, other.path(made.id))
+    later = other.path(made.id)
+    lines = (later / "predictions/A.jsonl").read_text(encoding="utf-8").splitlines()
+    lines[0] = json.dumps({**json.loads(lines[0]), "prediction": "LATER"})
+    (later / "predictions/A.jsonl").write_text("".join(x + "\n" for x in lines), encoding="utf-8")
+    record = json.loads((later / "run.json").read_text(encoding="utf-8"))
+    record["finished"] = "2999-01-01T00:00:00+00:00"
+    record["files"]["predictions/A.jsonl"] = sha256_file(later / "predictions/A.jsonl")
+    (later / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    for i, stores in enumerate(([env["store"], other], [other, env["store"]])):
+        out = env["tmp"] / f"board{i}"
+        build_board(spec(), stores, out, models=published(), protocol=env["protocol"])
+        first = (out / "predictions/lab/toy/v1/A.jsonl").read_text(encoding="utf-8").splitlines()[0]
+        assert json.loads(first)["prediction"] == "LATER"  # the later copy, in both orders
+
+
+def test_two_versions_keep_their_own_predictions(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    env["model"].loaded_from = "lab/toy@v2"
+    env["model"].provenance = {**env["model"].provenance, "name": "lab/toy@v2"}
+    with torch.no_grad():
+        env["model"].executor.state_dict()["nodes.reader.shift"].add_(1.0)
+    run(env)
+    board = spec(models=["lab/toy@v1", "lab/toy@v2"])
+    build(env, env["tmp"] / "board", board)
+    folders = sorted(p.name for p in (env["tmp"] / "board/predictions/lab/toy").iterdir())
+    assert folders == ["v1", "v2"]
+    one = (env["tmp"] / "board/predictions/lab/toy/v1/A.jsonl").read_text(encoding="utf-8")
+    two = (env["tmp"] / "board/predictions/lab/toy/v2/A.jsonl").read_text(encoding="utf-8")
+    assert one != two
