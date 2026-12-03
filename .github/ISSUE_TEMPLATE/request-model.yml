@@ -1,0 +1,51 @@
+name: Request a model
+description: Ask for a model to be ported, published and evaluated on a leaderboard.
+labels: ["type: feature", "area: models"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Every row of a TysirAI leaderboard is run by us: we port the model, check it against
+        the original code, publish it in the tysirai organization and evaluate it. Results
+        reported by others are not added.
+  - type: dropdown
+    id: board
+    attributes:
+      label: Board
+      options:
+        - STR (scene text recognition)
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model
+      description: The name of the method, as in its paper.
+    validations:
+      required: true
+  - type: input
+    id: paper
+    attributes:
+      label: Paper
+      description: arXiv, DOI or other link to the paper.
+    validations:
+      required: true
+  - type: input
+    id: code
+    attributes:
+      label: Official code
+      description: Repository of the authors, if any.
+  - type: textarea
+    id: weights
+    attributes:
+      label: Weights and licenses
+      description: >-
+        Where the trained weights are published, the license of the code and of the weights,
+        and the training data.
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything that helps the port (input size, vocabulary, known issues).

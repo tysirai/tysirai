@@ -78,3 +78,28 @@ The files hold no time, path or machine name, and are written in a fixed order: 
 twice from the same runs gives the same files. `--out` must be a new folder, an empty one, or
 an earlier build, which is replaced under a lock (the earlier build is kept until the new one
 is in place); any other folder is left as it is.
+
+## 4. Publication and the Space
+
+The built STR board is published as the dataset
+[tysirai/STR-Leaderboard-results](https://huggingface.co/datasets/tysirai/STR-Leaderboard-results)
+(CC BY 4.0). Its main branch is the live board; a snapshot is a tag (`2026.1`, `2026.2`, ...)
+and is what should be cited.
+
+The Space [tysirai/STR-Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard) shows
+it. Its code is in [boards/spaces/str/](../boards/spaces/str): `board_data.py` reads and shapes
+the results (tested with the package), `app.py` is the Gradio interface. The Space reads only
+the published results and runs no model. When a page opens, it lists the live board and every
+snapshot tag, so a new snapshot appears without a change of code. Its tabs:
+
+1. **Leaderboard**: the ranked rows, with the group averages, 1 - NED, parameters, FLOPs, size,
+   year, paper and license; "Show every test set" adds one column per dataset.
+2. **Per dataset**: the models ranked on one test set, with the sample count and the board rank.
+3. **Analysis**: accuracy against parameters, FLOPs, size or year.
+4. **About**: how the board is made, and how to request a model.
+
+The Space is published from the repository with `python scripts/publish_space.py` (the token
+is read from `HF_TOKEN`). A new Space is created public. Files of the Space that are not in the
+folder stop the publication; `--prune` deletes them, and `--dry-run` lists what would be
+uploaded and deleted. New models are requested with the issue
+template "Request a model"; we port, check, publish and evaluate them ourselves.
