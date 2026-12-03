@@ -308,6 +308,26 @@ def test_complexity_records_its_measurement(env: dict[str, Any]) -> None:
     assert measured["flops_counter"].startswith("torch ")
 
 
+def test_complexity_counts_a_module_fed_by_a_parameter() -> None:
+    """SRN feeds a view of an embedding weight to a Linear layer, which broke the counter."""
+    from tysirai.eval.complexity import complexity
+
+    class Order(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.embedding = torch.nn.Embedding(4, 3)
+            self.linear = torch.nn.Linear(4, 2)
+
+        def forward(self, x: torch.Tensor) -> torch.Tensor:
+            order = self.embedding.weight.unsqueeze(0).transpose(1, 2)  # (1, 3, 4)
+            return self.linear(order) + x.sum()
+
+    model = Order()
+    measured = complexity(model, {"x": torch.zeros(1)})
+    assert measured["flops"] == 2 * 3 * 4 * 2  # one (3, 4) x (4, 2) product
+    assert all(p.requires_grad for p in model.parameters())  # restored after the count
+
+
 @pytest.mark.parametrize("name", ["/tmp/x", "../x", "a/b", ".hidden", ""])
 def test_dataset_names_are_one_safe_component(env: dict[str, Any], name: str) -> None:
     from tysirai.eval.protocol import ProtocolError
