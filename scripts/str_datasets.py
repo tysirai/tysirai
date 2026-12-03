@@ -7,14 +7,17 @@ commit: the SHA-256 of every parquet file (from the Hub), the split of each file
 name, `data/<split>-00000-of-00001*.parquet`) and the number of rows of each split (from the
 parquet footers, without downloading the data). It checks these sizes against the sizes the
 mirror declares in its README and against the sizes stated in the configuration (`expect`),
-then writes `catalog/datasets/<name>/card.yaml`. The card describes the copy as a variant
-known only by its files (no host, repository or revision), so a local copy can be recognized;
-with `variant: false` in the configuration it describes no copy.
+then writes `catalog/datasets/<name>/card.yaml`. Every card is built and checked before any is
+written, and a version is frozen: a card whose splits or files differ from the card of the same
+version in the catalog is refused (raise `version` in the configuration). The card describes
+the copy as a variant known only by its files (no host, repository or revision), so a local
+copy can be recognized. With `variant: false` in the configuration the card describes no
+copy, the copy is not read, and the configuration states the size of each split.
 
     python scripts/str_datasets.py --mirrors FILE [--check] [NAME ...]
 
 `--check` builds the cards and compares them with the files in the catalog, without writing.
-Exit status 1 if a size disagrees or a card differs.
+Exit status 1 if a check fails (nothing is written then) or a card differs.
 
 Built on: huggingface_hub (HfApi, HfFileSystem), pyarrow.
 """
@@ -76,15 +79,32 @@ def mirror_facts(api: HfApi, fs: HfFileSystem, repo: str) -> dict[str, Any]:
     }
 
 
-def build_card(name: str, entry: dict[str, Any], facts: dict[str, Any]) -> DatasetCard:
-    """The card of one dataset from its configuration entry and the facts of its copy."""
+def build_card(name: str, entry: dict[str, Any], facts: dict[str, Any] | None) -> DatasetCard:
+    """The card of one dataset from its configuration entry and the facts of its copy.
+
+    Without a copy (`variant: false`), every split of the configuration states its `size`.
+    """
     wanted = entry["splits"]
-    missing = sorted(set(wanted) - set(facts["splits"]))
-    if missing:
-        raise SystemExit(f"{name}: splits {missing} are not in the copy")
-    used = {split: facts["splits"][split] for split in wanted}
-    files = {rel: facts["files"][rel] for names in used.values() for rel in names}
-    splits = {split: {"size": facts["rows"][split], **(wanted[split] or {})} for split in wanted}
+    if facts is None:
+        splits = {split: dict(wanted[split] or {}) for split in wanted}
+        variants: dict[str, Any] = {}
+    else:
+        missing = sorted(set(wanted) - set(facts["splits"]))
+        if missing:
+            raise SystemExit(f"{name}: splits {missing} are not in the copy")
+        used = {split: facts["splits"][split] for split in wanted}
+        files = {rel: facts["files"][rel] for names in used.values() for rel in names}
+        splits = {
+            split: {"size": facts["rows"][split], **(wanted[split] or {})} for split in wanted
+        }
+        variants = {
+            "parquet": {
+                "format": "parquet",
+                "columns": {"image": "image", "text": "text"},
+                "splits": used,
+                "files": files,
+            }
+        }
     return DatasetCard.parse(
         {
             "name": f"tysirai/{name}",
@@ -100,16 +120,7 @@ def build_card(name: str, entry: dict[str, Any], facts: dict[str, Any]) -> Datas
                 "text": {"level": "sample", "type": "text.labels", "scheme": entry["scheme"]}
             },
             "splits": splits,
-            "variants": {
-                "parquet": {
-                    "format": "parquet",
-                    "columns": {"image": "image", "text": "text"},
-                    "splits": used,
-                    "files": files,
-                }
-            }
-            if entry.get("variant", True)
-            else {},
+            "variants": variants,
             **({"notes": entry["notes"]} if entry.get("notes") else {}),
         },
         source=f"{CONFIG.name}: {name}",
@@ -117,7 +128,7 @@ def build_card(name: str, entry: dict[str, Any], facts: dict[str, Any]) -> Datas
 
 
 def check_sizes(name: str, entry: dict[str, Any], facts: dict[str, Any]) -> list[str]:
-    """Disagreements between the counted rows, the mirror README and `expect`."""
+    """Disagreements between the counted rows, the README of the copy and `expect`."""
     problems = []
     for split in entry["splits"]:
         rows = facts["rows"][split]
@@ -127,6 +138,21 @@ def check_sizes(name: str, entry: dict[str, Any], facts: dict[str, Any]) -> list
         expected = (entry.get("expect") or {}).get(split)
         if expected is not None and expected != rows:
             problems.append(f"{name}.{split}: {rows} rows, expected {expected}")
+    return problems
+
+
+def check_frozen(card: DatasetCard, target: Path) -> list[str]:
+    """A version is frozen: the same version must keep the same splits and files."""
+    if not target.is_file():
+        return []
+    old = DatasetCard.load(target)
+    if old.version != card.version:
+        return []
+    problems = []
+    if old.splits != card.splits:
+        problems.append(f"{card.short_name}: the splits changed under {card.version}")
+    if old.variants != card.variants:
+        problems.append(f"{card.short_name}: the files of the copy changed under {card.version}")
     return problems
 
 
@@ -143,29 +169,38 @@ def main(argv: list[str] | None = None) -> int:
     unknown = sorted(set(args.names) - set(entries))
     if unknown:
         raise SystemExit(f"unknown datasets: {unknown}")
+    names = args.names or list(entries)
+    with_copy = [n for n in names if entries[n].get("variant", True)]
     mirrors = yaml.safe_load(args.mirrors.read_text(encoding="utf-8"))
-    absent = sorted(set(args.names or entries) - set(mirrors))
+    absent = sorted(set(with_copy) - set(mirrors))
     if absent:
         raise SystemExit(f"{args.mirrors.name}: no copy for {absent}")
     api, fs = HfApi(), HfFileSystem()
-    status = 0
-    for name in args.names or list(entries):
+    problems: list[str] = []
+    cards: list[DatasetCard] = []
+    for name in names:  # build every card first; nothing is written if any check fails
         entry = entries[name]
-        facts = mirror_facts(api, fs, mirrors[name])
-        problems = check_sizes(name, entry, facts)
-        for problem in problems:
-            print(f"SIZE {problem}")
-        status |= bool(problems)
+        facts = mirror_facts(api, fs, mirrors[name]) if name in with_copy else None
+        if facts is not None:
+            problems += check_sizes(name, entry, facts)
         card = build_card(name, entry, facts)
-        target = CATALOG / name / CARD_FILE
+        problems += check_frozen(card, CATALOG / name / CARD_FILE)
+        cards.append(card)
+    for problem in problems:
+        print(f"FAIL {problem}")
+    status = int(bool(problems))
+    for card in cards:
+        target = CATALOG / card.short_name / CARD_FILE
         sizes = ", ".join(f"{k}={v.size}" for k, v in card.splits.items())
         if args.check:
             same = target.is_file() and target.read_text(encoding="utf-8") == card.to_yaml()
-            print(f"{'ok  ' if same else 'DIFF'} {name}: {sizes}")
+            print(f"{'ok  ' if same else 'DIFF'} {card.short_name}: {sizes}")
             status |= not same
-        else:
+        elif not problems:
             card.save(target.parent)
-            print(f"wrote {name}: {sizes}")
+            print(f"wrote {card.short_name}: {sizes}")
+    if problems and not args.check:
+        print("nothing written")
     return status
 
 

@@ -15,7 +15,8 @@
 #   scheme      what the text label is
 #   splits      splits described by the card (official, note); sizes come from the copy
 #   expect      split sizes stated in the DTR study, checked against the copy
-#   variant     false: the card describes no copy of the data
+#   variant     false: the card describes no copy of the data, and the copy is not read;
+#               each split then states its size
 #   notes       facts a user should know, one line each
 #
 # Checked on 2026-12-03 on the official pages. "unstated" means that no terms were found on the
@@ -341,6 +342,7 @@ datasets:
     variant: false
     splits:
       train:
+        size: 5522808
         official: false
         note: word crops cut from the scene images; the size of the copy used in the DTR study
     notes:
