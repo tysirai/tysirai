@@ -99,8 +99,9 @@ class Group(_Strict):
 class DatasetEntry(_Strict):
     """One evaluated dataset split, in table order."""
 
-    name: NonEmpty
-    """Column name in the table, for example `IIIT5K`."""
+    name: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")]
+    """Column name in the table, for example `IIIT5K`; also the name of its predictions file, so
+    letters, digits, `.`, `_` and `-` only, starting with a letter or a digit."""
     dataset: NonEmpty
     """Pinned card, for example `tysirai/IIIT5K-STR@v1`."""
     split: NonEmpty

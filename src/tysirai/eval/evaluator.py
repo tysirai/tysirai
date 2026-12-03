@@ -150,7 +150,7 @@ def evaluate(
                 "dataset": f"{src.card.name}@{src.card.version}",
                 "card_sha256": canonical_hash(src.card.model_dump(mode="json")),
                 "split": entry.split,
-                "files": src.files,
+                "files": [[rel, sha] for rel, sha in src.files.items()],  # in reading order
             }
             for entry, src in sources
         ],
@@ -162,6 +162,32 @@ def evaluate(
     if existing is not None:
         say(f"run {rid} exists; reused")
         return existing
+    with store.lock(rid):  # one writer per run id; a second one waits, then reuses the run
+        existing = store.get(rid)
+        if existing is not None:
+            say(f"run {rid} was made meanwhile; reused")
+            return existing
+        return _make_run(
+            rid, identity, model, protocol, sources, registry, store, device, batch_size,
+            limit, model_id, say,
+        )  # fmt: skip
+
+
+def _make_run(
+    rid: str,
+    identity: dict[str, Any],
+    model: GraphModel,
+    protocol: Protocol,
+    sources: list[tuple[Any, SplitSource]],
+    registry: Registry,
+    store: RunStore,
+    device: str,
+    batch_size: int,
+    limit: int | None,
+    model_id: dict[str, str],
+    say: Callable[[str], None],
+) -> Run:
+    """Evaluate into the work folder of the run, then complete it (called under the lock)."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
     work = store.partial(rid)
     model = model.to(device).eval()
@@ -214,7 +240,7 @@ def evaluate(
         "averages": protocol.averages(scores),
     }
     write_json(work / "metrics.json", metrics)
-    measured = _complexity(store, model_id, model, sample_input)
+    measured = _complexity(store, model_id, model, sample_input, protocol.ref)
     record = {
         "run": RUN_SCHEMA,
         "identity": identity,
@@ -230,9 +256,17 @@ def evaluate(
 
 
 def _complexity(
-    store: RunStore, identity: dict[str, str], model: GraphModel, inputs: dict[str, Any] | None
+    store: RunStore,
+    identity: dict[str, str],
+    model: GraphModel,
+    inputs: dict[str, Any] | None,
+    protocol: str,
 ) -> dict[str, Any] | None:
-    """Complexity of a model, measured once and kept in the store (`.complexity/<hash>.json`)."""
+    """Complexity of a model, measured once and kept in the store (`.complexity/<hash>.json`).
+
+    The first measurement is kept: its input shape and protocol are recorded with it, and later
+    runs of the same model, on any protocol, reuse it.
+    """
     if inputs is None:
         return None
     path = store.root / ".complexity" / f"{canonical_hash(identity)[:16]}.json"
@@ -241,5 +275,6 @@ def _complexity(
     path.parent.mkdir(parents=True, exist_ok=True)
     value = complexity(model, inputs)
     value["input_shape"] = list(next(iter(inputs.values())).shape)
+    value["measured_with"] = protocol
     write_json(path, value)
     return value

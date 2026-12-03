@@ -273,3 +273,46 @@ def test_cli_evaluate_reports_missing_data(env: dict[str, Any]) -> None:
     assert result.exit_code == 1
     result = CliRunner().invoke(app, ["evaluate", "x", "--protocol", "str/nothing@v1"])
     assert result.exit_code == 2
+
+
+def test_malformed_and_linked_runs_are_invalid(env: dict[str, Any], tmp_path: Path) -> None:
+    other = RunStore(tmp_path / "other-machine")
+    bad = other.root / "0123456789abcdef"
+    bad.mkdir(parents=True)
+    (bad / "run.json").write_text('{"run": "run/1", "status": "complete"}', encoding="utf-8")
+    listed = other.root / "fedcba9876543210"
+    listed.mkdir()
+    (listed / "run.json").write_text("[1, 2]", encoding="utf-8")
+    report = merge_runs(other, env["store"])
+    assert sorted(report.invalid) == ["0123456789abcdef", "fedcba9876543210"]
+    made = run(env, store=other)
+    outside = tmp_path / "secret.txt"
+    outside.write_text("x", encoding="utf-8")
+    try:
+        (made.path / "predictions" / "extra.jsonl").symlink_to(outside)
+    except OSError:
+        pytest.skip("symbolic links need a privilege on this system")
+    with pytest.raises(RunError, match="symbolic links"):
+        check_run(made.path)
+
+
+def test_identity_keeps_the_order_of_split_files(env: dict[str, Any]) -> None:
+    made = run(env)
+    files = made.record["identity"]["data"][0]["files"]
+    assert isinstance(files, list) and files[0][0] == "data/a-00000-of-00001.parquet"
+
+
+def test_complexity_records_its_measurement(env: dict[str, Any]) -> None:
+    measured = run(env).record["complexity"]
+    assert measured["measured_with"] == "toy/bench@v1"
+    assert measured["flops_counter"].startswith("torch ")
+
+
+@pytest.mark.parametrize("name", ["/tmp/x", "../x", "a/b", ".hidden", ""])
+def test_dataset_names_are_one_safe_component(env: dict[str, Any], name: str) -> None:
+    from tysirai.eval.protocol import ProtocolError
+
+    data = env["protocol"].model_dump(mode="json")
+    data["datasets"][0]["name"] = name
+    with pytest.raises(ProtocolError, match=r"datasets.0.name"):
+        Protocol.parse(data)

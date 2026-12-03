@@ -45,13 +45,14 @@ made on another machine has the same id. When the store already has a run with t
 <store>/<id>/predictions/<name>.jsonl  sample_id, prediction, label
 ```
 
-The store is `TYSIRAI_RUNS`, or `~/.tysirai/runs`. A run is made in `<store>/.partial/<id>/`
-and moved in place when complete; an interrupted run resumes at the first dataset whose
+The store is `TYSIRAI_RUNS`, or `runs` in the TysirAI folder (`TYSIRAI_HOME`, or `~/.tysirai`). A run is made in `<store>/.partial/<id>/`
+and moved in place when complete, under a lock per run id; an interrupted run resumes at the first dataset whose
 predictions are not complete. Runs hold no local path or machine name: the environment lists
 the Python and library versions, the operating system, the processor and the GPU.
 
 Complexity is measured once per model and kept in `<store>/.complexity/`: parameters, bytes of
-the weights, and the FLOPs of one forward pass on the first sample of the protocol, counted by
+the weights, and the FLOPs of one forward pass on the first sample of the protocol of the first
+measurement (later runs of the model reuse it; the input shape and the protocol are recorded), counted by
 `torch.utils.flop_counter` (operations outside PyTorch, such as Pillow resizing, are not
 counted). The count depends on the PyTorch version, which is recorded with it
 (`flops_counter`).

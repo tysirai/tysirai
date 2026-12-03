@@ -451,13 +451,13 @@ def evaluate_command(
     if as_json:
         typer.echo(json.dumps({"id": run.id, "reused": run.reused, **run.metrics}, indent=2))
         return
-    table = Table("Group", "Word accuracy", "1 - NED")
-    for group, values in run.metrics["averages"].items():
-        table.add_row(
-            escape(group),
-            f"{100 * values['word_accuracy']:.2f}",
-            f"{100 * values['one_minus_ned']:.2f}",
-        )
+    titles = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED"}
+    averages = run.metrics["averages"]
+    shown = [m for m in titles if any(m in v for v in averages.values())]
+    table = Table("Group", *(titles[m] for m in shown))
+    for group, values in averages.items():
+        cells = [f"{100 * values[m]:.2f}" if m in values else "" for m in shown]
+        table.add_row(escape(group), *cells)
     console.print(table)
     console.print(f"run {run.id}{' (reused)' if run.reused else ''}: {escape(str(run.path))}")
 

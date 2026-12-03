@@ -31,6 +31,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from filelock import FileLock
+
 from tysirai.hosts.config import home
 from tysirai.hosts.integrity import sha256_file
 
@@ -85,7 +87,14 @@ class Run:
 
 
 def _files(folder: Path) -> dict[str, str]:
-    """SHA-256 of every file of a run folder but `run.json`, by relative POSIX path."""
+    """SHA-256 of every file of a run folder but `run.json`, by relative POSIX path.
+
+    A run holds only regular files and folders: a symbolic link (which could point outside the
+    run) makes the run invalid.
+    """
+    links = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_symlink())
+    if links:
+        raise RunError(f"{folder.name}: symbolic links are not allowed in a run: {links}")
     return {
         p.relative_to(folder).as_posix(): sha256_file(p)
         for p in sorted(folder.rglob("*"))
@@ -102,7 +111,13 @@ def check_run(folder: Path) -> dict[str, Any]:
         record = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise RunError(f"{folder.name}: {RUN_FILE} cannot be read: {exc}") from None
-    if record.get("run") != RUN_SCHEMA or record.get("status") != "complete":
+    if (
+        not isinstance(record, dict)
+        or record.get("run") != RUN_SCHEMA
+        or record.get("status") != "complete"
+        or not isinstance(record.get("identity"), dict)
+        or not isinstance(record.get("files"), dict)
+    ):
         raise RunError(f"{folder.name}: not a complete {RUN_SCHEMA} run")
     if run_id(record["identity"]) != folder.name or record.get("id") != folder.name:
         raise RunError(f"{folder.name}: the folder name does not match the identity of the run")
@@ -143,6 +158,12 @@ class RunStore:
         return sorted(
             p.name for p in self.root.iterdir() if p.is_dir() and not p.name.startswith(".")
         )
+
+    def lock(self, rid: str) -> FileLock:
+        """An exclusive lock for making run `rid`, so two processes never share its work folder."""
+        folder = self.root / ".partial"
+        folder.mkdir(parents=True, exist_ok=True)
+        return FileLock(str(folder / f"{rid}.lock"))
 
     def partial(self, rid: str) -> Path:
         """The work folder of a run being made (kept between attempts, so a run can resume)."""
