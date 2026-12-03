@@ -321,6 +321,7 @@ def data_scan(
             json.dumps(
                 {
                     "copies": [c.summary() for c in copies],
+                    "damaged": [c.summary() for c in broken],
                     "lost": [c.summary() for c in lost],
                 },
                 indent=2,

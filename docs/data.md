@@ -23,12 +23,12 @@ which at least one has the right SHA-256, is a copy. The scan reports, for each 
 |---|---|
 | Complete splits | Splits whose files are all present and correct; only these can be loaded. |
 | Missing | Files of the card not found in the folder. |
-| Changed | Files found whose SHA-256 differs from the card; the scan exits with 1, unless the folder is a complete copy of another version of the same dataset (versions can share file paths). |
+| Changed | Files found whose SHA-256 differs from the card; the scan exits with 1, unless the folder is a complete copy of another version of the same dataset that holds exactly those files (versions can share file paths). |
 | Extra | Files next to the files of the copy, with the same suffix, that the card does not list. |
 
 A copy recorded by an earlier scan of the same folders that is not found again (its files were
 removed, or none of them matches the card any more) is reported as no longer found, and the scan
-exits with 1. With `--json`, the output has `copies` and `lost`.
+exits with 1. With `--json`, the output has `copies`, `damaged` (the copies that make the scan fail) and `lost`.
 
 The copies are recorded in the local registry `~/.tysirai/data.json` (`TYSIRAI_HOME` replaces
 `~/.tysirai`), with the size, time and SHA-256 of each file, so an unchanged file is not hashed

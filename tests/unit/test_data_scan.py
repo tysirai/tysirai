@@ -246,7 +246,8 @@ def test_lost_copies_are_reported(env: dict[str, Path]) -> None:
     result = runner.invoke(app, ["data", "scan", "--json"])
     assert result.exit_code == 1
     report = json.loads(result.output)
-    assert report["copies"] == [] and report["lost"][0]["name"] == "lab/Toy-STR"
+    assert report["copies"] == report["damaged"] == []
+    assert report["lost"][0]["name"] == "lab/Toy-STR"
 
 
 def test_rehash_ignores_the_registry(env: dict[str, Path], monkeypatch) -> None:
@@ -297,3 +298,5 @@ def test_sibling_versions_are_kept_but_not_damage(env: dict[str, Path]) -> None:
     assert copies["v2"].changed == [TRAIN] and copies["v2"].splits_ok == ["test"]  # loadable
     assert damaged(list(copies.values())) == []
     assert damaged([copies["v2"]]) == [copies["v2"]]  # without the complete v1: damage
+    copies["v2"].files[TRAIN] = copies["v2"].files[TRAIN].__class__(1, 1, "e" * 64)
+    assert damaged(list(copies.values())) == [copies["v2"]]  # v1 does not hold that file

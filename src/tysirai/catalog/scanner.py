@@ -272,16 +272,22 @@ def scan(
 
 
 def damaged(copies: list[Copy]) -> list[Copy]:
-    """Copies with changed files, except where the folder is a complete copy of another version.
+    """Copies with changed files, except where the folder is a complete copy of another version
+    of the same dataset that holds exactly those files.
 
     Versions of one dataset can share file paths: a folder that holds v2 also matches some files
     of v1. Such a v1 copy is kept (its matching splits can be loaded) but is not damage.
     """
     complete = [c for c in copies if c.complete]
 
-    def covered(copy: Copy) -> bool:
+    def covered(copy: Copy) -> bool:  # every changed file is a correct file of the sibling
         return any(
-            (o.name, o.root) == (copy.name, copy.root) and o.version != copy.version
+            (o.name, o.root) == (copy.name, copy.root)
+            and o.version != copy.version
+            and all(
+                rel in o.files and o.files[rel].sha256 == copy.files[rel].sha256
+                for rel in copy.changed
+            )
             for o in complete
         )
 
