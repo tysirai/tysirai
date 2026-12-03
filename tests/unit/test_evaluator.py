@@ -1,0 +1,327 @@
+"""Evaluator and run store, end to end on a toy model, a toy protocol and toy data."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+import torch
+from torch import nn
+from typer.testing import CliRunner
+
+from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.scanner import Registry, scan
+from tysirai.cli.main import app
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor, Text
+from tysirai.eval.evaluator import EvaluationError, evaluate, model_identity
+from tysirai.eval.protocol import Protocol
+from tysirai.hosts.integrity import sha256_file
+from tysirai.runs.store import RunError, RunStore, check_run, merge_runs
+
+datasets = pytest.importorskip("datasets")
+pytest.importorskip("rapidfuzz")
+pytest.importorskip("torchvision")
+PIL = pytest.importorskip("PIL.Image")
+
+WORDS = ["CAT", "DOG", "OWL", "EMU", "YAK"]
+
+
+@register_node("evaltest.Reader@1")
+class Reader(Node):
+    """Reads the word encoded by the mean pixel value of each image (a test fixture)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", "C", "H", "W")}
+    outputs: ClassVar[dict[str, Port]] = {"labels": Text("B", semantic="text")}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.shift = nn.Parameter(torch.zeros(1))
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        images = inputs["images"].float()
+        index = (images.mean(dim=(1, 2, 3)) / 10 + self.shift).round().long()
+        return {"labels": [WORDS[int(i) % len(WORDS)] for i in index]}
+
+
+GRAPH = {
+    "schema": "graph/1",
+    "task": "str/recognition",
+    "inputs": {"images": "image"},
+    "nodes": {"reader": {"type": "evaltest.Reader@1", "inputs": {"images": "images"}}},
+    "outputs": {"text:labels": "reader:labels"},
+}
+
+
+def image(word_index: int, size: tuple[int, int]) -> Any:
+    return PIL.new("RGB", size, color=(10 * word_index,) * 3)
+
+
+def write_split(path: Path, items: list[tuple[int, tuple[int, int], str]]) -> None:
+    features = datasets.Features({"image": datasets.Image(), "text": datasets.Value("string")})
+    data = datasets.Dataset.from_dict(
+        {"image": [image(i, s) for i, s, _ in items], "text": [t for _, _, t in items]},
+        features=features,
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data.to_parquet(str(path))
+
+
+@pytest.fixture
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("TYSIRAI_RUNS", str(tmp_path / "runs"))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    copy = tmp_path / "data" / "Toy"
+    a = [(0, (8, 4), "CAT"), (1, (8, 4), "dog"), (2, (6, 3), "Owl!"), (3, (8, 4), "EMU")]
+    b = [(4, (5, 5), "YAK"), (0, (5, 5), "CAT"), (1, (7, 2), "COW")]
+    write_split(copy / "data/a-00000-of-00001.parquet", a)
+    write_split(copy / "data/b-00000-of-00001.parquet", b)
+    files = {f"data/{s}-00000-of-00001.parquet": "" for s in "ab"}
+    files = {rel: sha256_file(copy / rel) for rel in files}
+    first, second = files
+    card = DatasetCard.parse(
+        {
+            "name": "lab/Toy-STR",
+            "version": "v1",
+            "title": "Toy",
+            "tasks": ["str/recognition"],
+            "license": {
+                "name": "unknown",
+                "redistribution": "unstated",
+                "commercial": "unstated",
+                "checked": "2026-12-03",
+            },
+            "acquire": {"access": "open", "source": "https://example.org"},
+            "governance": {"access": "public", "allowed_uses": ["research"]},
+            "samples": {"id": "{split}/{row}", "media": {"image": "image"}},
+            "layers": {"text": {"type": "text.labels", "scheme": "word"}},
+            "splits": {"a": {"size": 4}, "b": {"size": 3}},
+            "variants": {
+                "parquet": {
+                    "format": "parquet",
+                    "columns": {"image": "image", "text": "text"},
+                    "splits": {"a": [first], "b": [second]},
+                    "files": files,
+                }
+            },
+        }
+    )
+    catalog = tmp_path / "catalog"
+    card.save(catalog / "Toy-STR")
+    registry = Registry()
+    registry.update(scan([copy], [card], registry), [copy])
+    registry.save()
+    protocol = Protocol.parse(
+        {
+            "name": "toy/bench",
+            "version": "v1",
+            "title": "Toy",
+            "task": "str/recognition",
+            "inputs": {"images": "image"},
+            "target": "text",
+            "prediction": "text:labels",
+            "preprocessing": "none",
+            "metrics": ["word_accuracy", "one_minus_ned"],
+            "primary": "word_accuracy",
+            "groups": {"all": {"title": "All"}},
+            "datasets": [
+                {"name": "A", "dataset": "lab/Toy-STR@v1", "split": "a", "group": "all"},
+                {"name": "B", "dataset": "lab/Toy-STR@v1", "split": "b", "group": "all"},
+            ],
+        }
+    )
+    torch.manual_seed(0)
+    return {
+        "model": GraphModel(GRAPH),
+        "protocol": protocol,
+        "catalogs": [catalog],
+        "store": RunStore(tmp_path / "runs"),
+        "tmp": tmp_path,
+        "copy": copy,
+    }
+
+
+def run(env: dict[str, Any], **kwargs: Any) -> Any:
+    options = {"device": "cpu", "batch_size": 2, "catalogs": env["catalogs"], "store": env["store"]}
+    return evaluate(env["model"], env["protocol"], **{**options, **kwargs})
+
+
+def test_end_to_end(env: dict[str, Any]) -> None:
+    result = run(env)
+    assert not result.reused and result.path.is_dir()
+    a = result.metrics["datasets"]["A"]
+    assert a["n"] == 4 and a["word_accuracy"] == 1.0  # case and "!" are normalized away
+    b = result.metrics["datasets"]["B"]
+    assert b["n"] == 3 and b["word_accuracy"] == pytest.approx(2 / 3)
+    avg = result.metrics["averages"]["all"]
+    assert avg["word_accuracy"] == pytest.approx((1 + 2 / 3) / 2)
+    assert avg["word_accuracy_weighted"] == pytest.approx(6 / 7)
+    preds = result.predictions("B")
+    assert preds[2] == {"sample_id": "b/2", "prediction": "DOG", "label": "COW"}
+    record = check_run(result.path)
+    assert record["protocol"] == "toy/bench@v1" and record["settings"]["batch_size"] == 2
+    assert record["complexity"]["parameters"] == 1
+    assert record["model"]["name"] is None
+    text = (result.path / "run.json").read_text(encoding="utf-8")
+    assert str(env["tmp"]) not in text and str(env["tmp"]).replace("\\", "/") not in text
+
+
+def test_reuse_and_new_hash(env: dict[str, Any]) -> None:
+    first = run(env)
+    again = run(env, batch_size=3)  # not part of the identity
+    assert again.reused and again.id == first.id
+    limited = run(env, limit=2)
+    assert limited.id != first.id and limited.metrics["datasets"]["A"]["n"] == 2
+    with torch.no_grad():
+        env["model"].executor.state_dict()["nodes.reader.shift"].add_(1.0)
+    changed = run(env)
+    assert changed.id != first.id and not changed.reused
+
+
+def test_resume_keeps_finished_datasets(env: dict[str, Any], monkeypatch) -> None:
+    from tysirai.eval import evaluator
+
+    calls = {"n": 0}
+    real = evaluator._predict
+
+    def failing(*args: Any) -> list[str]:
+        calls["n"] += 1
+        if calls["n"] == 3:  # dataset A is done (2 batches); fail in B
+            raise RuntimeError("interrupted")
+        return real(*args)
+
+    monkeypatch.setattr(evaluator, "_predict", failing)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        run(env)
+    monkeypatch.setattr(evaluator, "_predict", real)
+    seen: list[str] = []
+    result = run(env, progress=seen.append)
+    assert any("kept from an earlier attempt" in m for m in seen)
+    assert result.metrics["datasets"]["A"]["n"] == 4
+
+
+def test_wrong_output(env: dict[str, Any]) -> None:
+    env["protocol"] = env["protocol"].model_copy(update={"prediction": "text:other"})
+    with pytest.raises(EvaluationError, match="no output"):
+        run(env)
+
+
+def test_identity_covers_weights() -> None:
+    torch.manual_seed(0)
+    a, b = GraphModel(GRAPH), GraphModel(GRAPH)
+    assert model_identity(a) == model_identity(b)
+    with torch.no_grad():
+        b.executor.state_dict()["nodes.reader.shift"].add_(0.5)
+    assert model_identity(a)["weights"] != model_identity(b)["weights"]
+    assert model_identity(a)["graph"] == model_identity(b)["graph"]
+
+
+def test_merge(env: dict[str, Any], tmp_path: Path) -> None:
+    other = RunStore(tmp_path / "other-machine")
+    made = run(env, store=other)
+    target = env["store"]
+    report = merge_runs(other, target)
+    assert report.copied == [made.id] and target.get(made.id) is not None
+    assert merge_runs(other, target).same == [made.id]
+    pred = other.path(made.id) / "predictions" / "A.jsonl"  # same id, other predictions
+    pred.write_text(pred.read_text(encoding="utf-8").replace("CAT", "BAT"), encoding="utf-8")
+    report = merge_runs(other, target)
+    assert report.invalid == [made.id]  # the source no longer matches its record
+    shutil.rmtree(target.path(made.id))
+    with pytest.raises(RunError):
+        check_run(other.path(made.id))
+
+
+def test_merge_conflict(env: dict[str, Any], tmp_path: Path) -> None:
+    other = RunStore(tmp_path / "other-machine")
+    made = run(env, store=other)
+    mine = run(env)
+    assert mine.id == made.id
+    folder = other.path(made.id)
+    pred = folder / "predictions" / "A.jsonl"
+    pred.write_text(pred.read_text(encoding="utf-8").replace("CAT", "BAT"), encoding="utf-8")
+    record = json.loads((folder / "run.json").read_text(encoding="utf-8"))
+    record["files"]["predictions/A.jsonl"] = sha256_file(pred)
+    (folder / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    report = merge_runs(other, env["store"])
+    assert report.conflicts == [made.id]
+    assert "CAT" in (mine.path / "predictions" / "A.jsonl").read_text(encoding="utf-8")
+
+
+def test_cli_runs(env: dict[str, Any], tmp_path: Path) -> None:
+    made = run(env, store=RunStore(tmp_path / "other"))
+    runner = CliRunner()
+    result = runner.invoke(app, ["runs", "merge", str(tmp_path / "other"), "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["copied"] == [made.id]
+    result = runner.invoke(app, ["runs", "list", "--json"])
+    assert result.exit_code == 0
+    assert [r["id"] for r in json.loads(result.output)] == [made.id]
+    assert runner.invoke(app, ["runs", "merge", str(tmp_path / "absent")]).exit_code == 2
+
+
+def test_cli_evaluate_reports_missing_data(env: dict[str, Any]) -> None:
+    result = CliRunner().invoke(
+        app, ["evaluate", "file:///nowhere", "--protocol", "str/benchmark@v1"]
+    )
+    assert result.exit_code == 1
+    result = CliRunner().invoke(app, ["evaluate", "x", "--protocol", "str/nothing@v1"])
+    assert result.exit_code == 2
+
+
+def test_malformed_and_linked_runs_are_invalid(env: dict[str, Any], tmp_path: Path) -> None:
+    other = RunStore(tmp_path / "other-machine")
+    bad = other.root / "0123456789abcdef"
+    bad.mkdir(parents=True)
+    (bad / "run.json").write_text('{"run": "run/1", "status": "complete"}', encoding="utf-8")
+    listed = other.root / "fedcba9876543210"
+    listed.mkdir()
+    (listed / "run.json").write_text("[1, 2]", encoding="utf-8")
+    report = merge_runs(other, env["store"])
+    assert sorted(report.invalid) == ["0123456789abcdef", "fedcba9876543210"]
+    made = run(env, store=other)
+    outside = tmp_path / "secret.txt"
+    outside.write_text("x", encoding="utf-8")
+    try:
+        (made.path / "predictions" / "extra.jsonl").symlink_to(outside)
+    except OSError:
+        pytest.skip("symbolic links need a privilege on this system")
+    with pytest.raises(RunError, match="symbolic links"):
+        check_run(made.path)
+
+
+def test_identity_keeps_the_order_of_split_files(env: dict[str, Any]) -> None:
+    made = run(env)
+    files = made.record["identity"]["data"][0]["files"]
+    assert isinstance(files, list) and files[0][0] == "data/a-00000-of-00001.parquet"
+
+
+def test_complexity_records_its_measurement(env: dict[str, Any]) -> None:
+    measured = run(env).record["complexity"]
+    assert measured["measured_with"] == "toy/bench@v1"
+    assert measured["flops_counter"].startswith("torch ")
+
+
+@pytest.mark.parametrize("name", ["/tmp/x", "../x", "a/b", ".hidden", ""])
+def test_dataset_names_are_one_safe_component(env: dict[str, Any], name: str) -> None:
+    from tysirai.eval.protocol import ProtocolError
+
+    data = env["protocol"].model_dump(mode="json")
+    data["datasets"][0]["name"] = name
+    with pytest.raises(ProtocolError, match=r"datasets.0.name"):
+        Protocol.parse(data)
+
+
+def test_dataset_names_differ_ignoring_case(env: dict[str, Any]) -> None:
+    from tysirai.eval.protocol import ProtocolError
+
+    data = env["protocol"].model_dump(mode="json")
+    data["datasets"][1]["name"] = "a"
+    with pytest.raises(ProtocolError, match="repeated"):
+        Protocol.parse(data)

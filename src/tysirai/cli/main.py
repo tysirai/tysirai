@@ -401,3 +401,136 @@ def data_list(
             escape(", ".join(row["local"]) or "-"),
         )
     console.print(table)
+
+
+@app.command("evaluate")
+def evaluate_command(
+    name: Annotated[str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1.")],
+    protocol: Annotated[str, typer.Option(help="Protocol, e.g. str/benchmark@v1.")],
+    device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, ...")] = None,
+    batch_size: Annotated[int, typer.Option(help="Samples per batch.")] = 64,
+    limit: Annotated[
+        int | None, typer.Option(help="Only the first N samples of each dataset.")
+    ] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.eval.evaluator import EvaluationError, evaluate
+    from tysirai.eval.protocol import ProtocolError
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+    from tysirai.runs.store import RunError
+
+    say = None if as_json else (lambda message: console.print(escape(message)))
+    try:
+        run = evaluate(
+            name,
+            protocol,
+            device=device,
+            batch_size=batch_size,
+            limit=limit,
+            trust_code=trust_code,
+            progress=say,
+        )
+    except (RefError, ProtocolError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    except (
+        CardError, CatalogError, DataNotFoundError, EvaluationError, HostError,
+        IntegrityError, RunError, ScanError, OSError, RuntimeError, ValueError,
+    ) as exc:  # fmt: skip
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+    if as_json:
+        typer.echo(json.dumps({"id": run.id, "reused": run.reused, **run.metrics}, indent=2))
+        return
+    titles = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED"}
+    averages = run.metrics["averages"]
+    shown = [m for m in titles if any(m in v for v in averages.values())]
+    table = Table("Group", *(titles[m] for m in shown))
+    for group, values in averages.items():
+        cells = [f"{100 * values[m]:.2f}" if m in values else "" for m in shown]
+        table.add_row(escape(group), *cells)
+    console.print(table)
+    console.print(f"run {run.id}{' (reused)' if run.reused else ''}: {escape(str(run.path))}")
+
+
+runs_app = typer.Typer(help="List and merge evaluation runs.", no_args_is_help=True)
+app.add_typer(runs_app, name="runs")
+
+
+@runs_app.command("list")
+def runs_list(
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """List the runs of the run store."""
+    from tysirai.runs.store import RunError, RunStore
+
+    store = RunStore()
+    rows = []
+    for rid in store.ids():
+        try:
+            run = store.get(rid)
+        except RunError as exc:
+            rows.append({"id": rid, "error": str(exc)})
+            continue
+        assert run is not None
+        rows.append(
+            {
+                "id": rid,
+                "model": run.record["model"]["name"],
+                "protocol": run.record["protocol"],
+                "limit": run.record["identity"]["limit"],
+                "device": run.record["settings"]["device"],
+                "finished": run.record["finished"],
+            }
+        )
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    table = Table("Run", "Model", "Protocol", "Limit", "Device", "Finished")
+    for r in rows:
+        if "error" in r:
+            table.add_row(escape(r["id"]), f"[bold red]{escape(r['error'])}[/]", "", "", "", "")
+            continue
+        table.add_row(
+            escape(r["id"]), escape(str(r["model"])), escape(r["protocol"]),
+            escape(str(r["limit"] or "")), escape(r["device"]), escape(r["finished"]),
+        )  # fmt: skip
+    console.print(table)
+
+
+@runs_app.command("merge")
+def runs_merge(
+    source: Annotated[Path, typer.Argument(help="Run store to copy from (another machine's).")],
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Copy the complete runs of another store into this one; report conflicts."""
+    from dataclasses import asdict
+
+    from tysirai.runs.store import RunStore, merge_runs
+
+    if not source.is_dir():
+        errors.print(f"[bold red]error[/]: not a folder: {escape(str(source))}")
+        raise typer.Exit(2)
+    report = merge_runs(RunStore(source), RunStore())
+    if as_json:
+        typer.echo(json.dumps(asdict(report), indent=2))
+    else:
+        console.print(
+            f"copied {len(report.copied)}, already present {len(report.same)}, "
+            f"conflicts {len(report.conflicts)}, invalid {len(report.invalid)}"
+        )
+        for rid in report.conflicts:
+            errors.print(f"[bold red]conflict[/]: {rid}: same id, other files; not overwritten")
+        for rid in report.invalid:
+            errors.print(f"[yellow]invalid[/]: {rid}: not a complete run; skipped")
+    if report.conflicts or report.invalid:
+        raise typer.Exit(1)
