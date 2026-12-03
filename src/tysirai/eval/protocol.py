@@ -154,8 +154,8 @@ class Protocol(_Strict):
             problems.append(f"version: {exc}")
         if self.primary not in self.metrics:
             problems.append(f"primary: {self.primary!r} is not in metrics")
-        names = [d.name for d in self.datasets]
-        repeated = sorted({n for n in names if names.count(n) > 1})
+        names = [d.name.casefold() for d in self.datasets]  # also file names: ignore case
+        repeated = sorted({d.name for d in self.datasets if names.count(d.name.casefold()) > 1})
         if repeated:
             problems.append(f"datasets: names {repeated} are repeated")
         for i, entry in enumerate(self.datasets):

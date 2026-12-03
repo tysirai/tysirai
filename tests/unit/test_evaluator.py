@@ -316,3 +316,12 @@ def test_dataset_names_are_one_safe_component(env: dict[str, Any], name: str) ->
     data["datasets"][0]["name"] = name
     with pytest.raises(ProtocolError, match=r"datasets.0.name"):
         Protocol.parse(data)
+
+
+def test_dataset_names_differ_ignoring_case(env: dict[str, Any]) -> None:
+    from tysirai.eval.protocol import ProtocolError
+
+    data = env["protocol"].model_dump(mode="json")
+    data["datasets"][1]["name"] = "a"
+    with pytest.raises(ProtocolError, match="repeated"):
+        Protocol.parse(data)

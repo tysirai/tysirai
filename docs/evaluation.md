@@ -51,8 +51,8 @@ predictions are not complete. Runs hold no local path or machine name: the envir
 the Python and library versions, the operating system, the processor and the GPU.
 
 Complexity is measured once per model and kept in `<store>/.complexity/`: parameters, bytes of
-the weights, and the FLOPs of one forward pass on the first sample of the protocol of the first
-measurement (later runs of the model reuse it; the input shape and the protocol are recorded), counted by
+the weights, and the FLOPs of one forward pass on the first sample of the protocol, kept per
+model and input shape (later runs with the same shape reuse it; the protocol is recorded), counted by
 `torch.utils.flop_counter` (operations outside PyTorch, such as Pillow resizing, are not
 counted). The count depends on the PyTorch version, which is recorded with it
 (`flops_counter`).

@@ -117,6 +117,7 @@ def check_run(folder: Path) -> dict[str, Any]:
         or record.get("status") != "complete"
         or not isinstance(record.get("identity"), dict)
         or not isinstance(record.get("files"), dict)
+        or "metrics.json" not in record["files"]
     ):
         raise RunError(f"{folder.name}: not a complete {RUN_SCHEMA} run")
     if run_id(record["identity"]) != folder.name or record.get("id") != folder.name:
@@ -177,10 +178,10 @@ class RunStore:
         record = {**record, "id": rid, "status": "complete", "files": _files(work)}
         write_json(work / RUN_FILE, record)
         target = self.path(rid)
-        if target.exists():  # made meanwhile by another process: keep the existing run
-            shutil.rmtree(work, ignore_errors=True)
-            run = self.get(rid)
+        if target.exists():  # made meanwhile (for example merged): reuse it if it is usable
+            run = self.get(rid)  # raises RunError if not; the work folder is then kept
             assert run is not None
+            shutil.rmtree(work, ignore_errors=True)
             return run
         os.replace(work, target)
         run = self.get(rid)
@@ -227,23 +228,25 @@ def merge_runs(source: RunStore, target: RunStore) -> MergeReport:
             report.invalid.append(rid)
             continue
         existing = target.path(rid)
-        if existing.exists():
-            try:
-                mine = check_run(existing)
-            except RunError:
-                report.conflicts.append(rid)
+        with target.lock(rid):  # the same lock as an evaluation of that run id
+            if existing.exists():
+                try:
+                    mine = check_run(existing)
+                except RunError:
+                    report.conflicts.append(rid)
+                    continue
+                same = mine["files"] == record["files"]
+                (report.same if same else report.conflicts).append(rid)
                 continue
-            (report.same if mine["files"] == record["files"] else report.conflicts).append(rid)
-            continue
-        tmp = target.root / ".partial" / f"merge-{uuid.uuid4().hex}"
-        tmp.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            shutil.copytree(folder, tmp)
-            check_run_files(tmp, record)
-            os.replace(tmp, existing)
-        except BaseException:
-            shutil.rmtree(tmp, ignore_errors=True)
-            raise
+            tmp = target.root / ".partial" / f"merge-{uuid.uuid4().hex}"
+            tmp.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copytree(folder, tmp)
+                check_run_files(tmp, record)
+                os.replace(tmp, existing)
+            except BaseException:
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise
         report.copied.append(rid)
     return report
 

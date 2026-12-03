@@ -264,17 +264,19 @@ def _complexity(
 ) -> dict[str, Any] | None:
     """Complexity of a model, measured once and kept in the store (`.complexity/<hash>.json`).
 
-    The first measurement is kept: its input shape and protocol are recorded with it, and later
-    runs of the same model, on any protocol, reuse it.
+    It is kept per model and input shape (FLOPs depend on the shape): the first measurement for
+    a shape is reused by later runs of the model with that shape; its protocol is recorded.
     """
     if inputs is None:
         return None
-    path = store.root / ".complexity" / f"{canonical_hash(identity)[:16]}.json"
+    shape = list(next(iter(inputs.values())).shape)
+    key = canonical_hash({"model": identity, "input_shape": shape})  # FLOPs depend on the shape
+    path = store.root / ".complexity" / f"{key[:16]}.json"
     if path.is_file():
         return json.loads(path.read_text(encoding="utf-8"))
     path.parent.mkdir(parents=True, exist_ok=True)
     value = complexity(model, inputs)
-    value["input_shape"] = list(next(iter(inputs.values())).shape)
+    value["input_shape"] = shape
     value["measured_with"] = protocol
     write_json(path, value)
     return value
