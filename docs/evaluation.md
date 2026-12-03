@@ -1,0 +1,66 @@
+# Evaluation and runs
+
+An evaluation runs one model on one protocol with your local copies of the data, and writes one
+run: every prediction, the scores, and what was evaluated.
+
+```bash
+tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --device cuda
+tysirai runs list
+tysirai runs merge /path/to/runs/of/another/machine
+```
+
+```python
+import tysirai
+
+run = tysirai.evaluate("tysirai/CRNN-STR@v1", "str/benchmark@v1", device="cuda")
+run.metrics["averages"]["classic"]["word_accuracy"]
+run.predictions("IIIT5K")[0]  # {"sample_id": "test/0", "prediction": "private", "label": "PRIVATE"}
+```
+
+The datasets of the protocol must be scanned first (see [Datasets](data.md)). Options:
+`--device` (default `cuda` when available, else `cpu`), `--batch-size` (default 64), `--limit N`
+(the first N samples of each dataset), `--trust-code`, `--json`.
+
+## 1. The run and its id
+
+A run is identified by a hash of:
+
+1. the model: the hash of its graph and of the bytes of its weights, so a changed weight gives a
+   new run, whatever name it was loaded under;
+2. the protocol: its name, version and content;
+3. the data: for each dataset of the protocol, the SHA-256 of its card, its version, its split,
+   and the SHA-256 of the files of the split;
+4. the limit, and the version of TysirAI.
+
+The device, the batch size and the machine are recorded but not hashed: the same evaluation
+made on another machine has the same id. When the store already has a run with that id,
+`evaluate` returns it without running the model again.
+
+## 2. The run folder
+
+```
+<store>/<id>/run.json                  identity, model name and provenance, settings,
+                                       environment, complexity, times, SHA-256 of every file
+<store>/<id>/metrics.json              scores per dataset and averages per group
+<store>/<id>/predictions/<name>.jsonl  sample_id, prediction, label
+```
+
+The store is `TYSIRAI_RUNS`, or `runs` in the TysirAI folder (`TYSIRAI_HOME`, or `~/.tysirai`). A run is made in `<store>/.partial/<id>/`
+and moved in place when complete, under a lock per run id; an interrupted run resumes at the first dataset whose
+predictions are not complete. Runs hold no local path or machine name: the environment lists
+the Python and library versions, the operating system, the processor and the GPU.
+
+Complexity is measured once per model and kept in `<store>/.complexity/`: parameters, bytes of
+the weights, and the FLOPs of one forward pass on the first sample of the protocol, kept per
+model and input shape (later runs with the same shape reuse it; the protocol is recorded), counted by
+`torch.utils.flop_counter` (operations outside PyTorch, such as Pillow resizing, are not
+counted). The count depends on the PyTorch version, which is recorded with it
+(`flops_counter`).
+
+## 3. Several machines
+
+Runs made on several machines (a local GPU, servers reached over SSH) are copied into one store
+with `tysirai runs merge SOURCE`. Each run is checked against the SHA-256 recorded in its
+`run.json` before it is copied. A run that the store already has with the same files is skipped;
+a run with the same id and other files is a conflict: it is reported and never overwritten, and
+the command exits with 1.
