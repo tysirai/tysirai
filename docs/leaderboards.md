@@ -87,9 +87,12 @@ The built STR board is published as the dataset
 and is what should be cited.
 
 The Space [tysirai/STR-Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard) shows
-it. Its code is in [boards/spaces/str/](../boards/spaces/str): `board_data.py` reads and shapes
-the results (tested with the package), `app.py` is the Gradio interface. The Space reads only
-the published results and runs no model. When a page opens, it lists the live board and every
+it. It is a static Space (Gradio and Docker Spaces of an organization need a paid plan; static
+ones do not): the browser reads the published results, and no model or server code runs. Its
+code is in [boards/spaces/str/](../boards/spaces/str): `board.js` shapes the results (tested
+with Node from the test suite), `app.js` draws the page, `index.html` and `style.css` hold the
+layout; every value from the results is written as text, and no script comes from another
+host. Column headers sort the tables. When a page opens, it lists the live board and every
 snapshot tag, so a new snapshot appears without a change of code. Its tabs:
 
 1. **Leaderboard**: the ranked rows, with the group averages, 1 - NED, parameters, FLOPs, size,
@@ -101,5 +104,8 @@ snapshot tag, so a new snapshot appears without a change of code. Its tabs:
 The Space is published from the repository with `python scripts/publish_space.py` (the token
 is read from `HF_TOKEN`). A new Space is created public. Files of the Space that are not in the
 folder stop the publication; `--prune` deletes them, and `--dry-run` lists what would be
-uploaded and deleted. New models are requested with the issue
+uploaded and deleted. Only files tracked by git are uploaded, as they are in the last commit,
+and a file that differs from that commit stops the publication. To restore an earlier version of
+the page, check out the commit of the repository that held it and run the script again (a
+static Space needs no other tooling). New models are requested with the issue
 template "Request a model"; we port, check, publish and evaluate them ourselves.

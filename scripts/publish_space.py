@@ -8,7 +8,7 @@ The files of the folder tracked by git are uploaded as they are in the last comm
 publication; the commit is named in the message of the Space commit (its README.md holds the Space
 configuration); untracked and ignored files and symbolic links are never uploaded. The commit
 is bound to the Space revision that was listed, so it fails if the Space changed meanwhile.
-The Space is created public (Gradio) if it does not exist. Files of the Space that are not
+The Space is created public (static) if it does not exist. Files of the Space that are not
 in the folder are listed first: they are deleted only with `--prune`, and otherwise the script
 stops, so a Space with other files is never emptied by mistake. `--dry-run` lists what would be
 uploaded and deleted. The token is read from `HF_TOKEN` or the login of huggingface_hub.
@@ -33,8 +33,8 @@ from huggingface_hub.errors import RepositoryNotFoundError
 
 KEPT = {".gitattributes"}
 """Files of the Hub that are never deleted."""
-REQUIRED = {"README.md", "app.py"}
-"""Files a Space folder must publish (configuration and application)."""
+REQUIRED = {"README.md", "index.html"}
+"""Files a Space folder must publish (configuration and page)."""
 
 
 def _git_bytes(folder: Path, *args: str) -> bytes:
@@ -114,7 +114,7 @@ def main() -> None:
     if extra and not args.prune:
         sys.exit("stopped: the Space has files that are not in the folder (--prune deletes them)")
     if remote is None:
-        api.create_repo(args.space, repo_type="space", space_sdk="gradio", private=False)
+        api.create_repo(args.space, repo_type="space", space_sdk="static", private=False)
         info = api.space_info(args.space)
         extra = sorted({s.rfilename for s in info.siblings or []} - set(files) - KEPT)
         if extra and not args.prune:
