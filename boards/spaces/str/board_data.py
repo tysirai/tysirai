@@ -66,13 +66,14 @@ def _download_snapshot(repo: str, tag: str) -> Path:
 
 
 def _download(repo: str, rev: str) -> Path:
-    from huggingface_hub import hf_hub_download
+    """`board.json` and `results.jsonl` of one commit (resolved once, so the two files always
+    come from the same commit, even when the main branch moves meanwhile)."""
+    from huggingface_hub import snapshot_download
 
-    paths = [
-        hf_hub_download(repo, name, repo_type="dataset", revision=rev)
-        for name in ("board.json", "results.jsonl")
-    ]
-    return Path(paths[0]).parent
+    folder = snapshot_download(
+        repo, repo_type="dataset", revision=rev, allow_patterns=["board.json", "results.jsonl"]
+    )
+    return Path(folder)
 
 
 def load(edition: str, repo: str = RESULTS_REPO) -> tuple[dict[str, Any], list[dict[str, Any]]]:

@@ -99,5 +99,7 @@ snapshot tag, so a new snapshot appears without a change of code. Its tabs:
 4. **About**: how the board is made, and how to request a model.
 
 The Space is published from the repository with `python scripts/publish_space.py` (the token
-is read from `HF_TOKEN`; `--dry-run` lists the files). New models are requested with the issue
+is read from `HF_TOKEN`). A new Space is created public. Files of the Space that are not in the
+folder stop the publication; `--prune` deletes them, and `--dry-run` lists what would be
+uploaded and deleted. New models are requested with the issue
 template "Request a model"; we port, check, publish and evaluate them ourselves.
