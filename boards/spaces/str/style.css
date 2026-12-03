@@ -1,0 +1,63 @@
+:root {
+  --fg: #1f2328;
+  --muted: #59636e;
+  --line: #d1d9e0;
+  --head: #f6f8fa;
+  --accent: #2f5fd0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #e6edf3;
+    --muted: #9198a1;
+    --line: #3d444d;
+    --head: #151b23;
+    --accent: #6d9bff;
+  }
+  body { background: #0d1117; }
+}
+
+body {
+  margin: 0;
+  color: var(--fg);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+main { max-width: 1400px; margin: 0 auto; padding: 16px 24px 48px; }
+h1 { margin: 8px 0; }
+a { color: var(--accent); }
+code { font-size: 0.92em; }
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: center;
+  margin: 12px 0;
+}
+.controls #caption, #status { color: var(--muted); }
+select { font: inherit; padding: 2px 6px; margin-left: 6px; }
+
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-top: 16px; }
+.tabs button {
+  font: inherit;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  padding: 8px 14px;
+  cursor: pointer;
+}
+.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+
+.table-wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { border-bottom: 1px solid var(--line); padding: 6px 10px; text-align: left; white-space: nowrap; }
+th { background: var(--head); cursor: pointer; position: sticky; top: 0; }
+td.num { text-align: right; }
+
+#plot svg { width: 100%; max-width: 980px; height: auto; }
+#plot .grid { stroke: var(--line); }
+#plot .tick, #plot .label { fill: var(--muted); font-size: 11px; }
+#plot .axis { fill: var(--fg); font-size: 13px; }
+#plot .dot { fill: var(--accent); fill-opacity: 0.85; }

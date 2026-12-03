@@ -1,0 +1,183 @@
+// The STR Leaderboard page: fetches the published results and draws the tabs.
+// Every value from the results is written as text (textContent), never as HTML.
+
+"use strict";
+
+const B = globalThis.Board;
+const state = { edition: B.LIVE, board: null, rows: [], every: false, sort: null };
+const $ = (id) => document.getElementById(id);
+
+function el(tag, attrs = {}, text = "") {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text) node.textContent = text;
+  return node;
+}
+
+function cellNode(cell, header) {
+  const td = el("td");
+  if (cell.value !== undefined && cell.value !== null) td.className = "num";
+  if (cell.href) {
+    const a = el("a", { href: cell.href, target: "_blank", rel: "noopener" }, cell.text);
+    td.appendChild(a);
+  } else {
+    td.textContent = cell.text;
+  }
+  td.dataset.header = header;
+  return td;
+}
+
+/** A table with headers that sort it when clicked (numbers high to low, text A to Z). */
+function drawTable(container, data) {
+  const rows = [...data.rows];
+  const sort = state.sort;
+  if (sort && sort.container === container.id) {
+    const i = data.headers.indexOf(sort.header);
+    if (i >= 0) {
+      rows.sort((a, b) => {
+        const x = a[i];
+        const y = b[i];
+        if (x.value !== undefined || y.value !== undefined) {
+          const vx = x.value ?? -Infinity;
+          const vy = y.value ?? -Infinity;
+          const order = sort.header === "Rank" || sort.header === "Board rank" ? vx - vy : vy - vx;
+          return sort.reverse ? -order : order;
+        }
+        const order = x.text.localeCompare(y.text);
+        return sort.reverse ? -order : order;
+      });
+    }
+  }
+  const table = el("table");
+  const head = el("tr");
+  for (const h of data.headers) {
+    const th = el("th", { scope: "col", title: "Sort" }, h);
+    th.addEventListener("click", () => {
+      const same = state.sort && state.sort.container === container.id && state.sort.header === h;
+      state.sort = { container: container.id, header: h, reverse: same ? !state.sort.reverse : false };
+      drawTable(container, data);
+    });
+    head.appendChild(th);
+  }
+  table.appendChild(el("thead")).appendChild(head);
+  const body = table.appendChild(el("tbody"));
+  for (const r of rows) {
+    const tr = body.appendChild(el("tr"));
+    r.forEach((cell, i) => tr.appendChild(cellNode(cell, data.headers[i])));
+  }
+  container.replaceChildren(table);
+}
+
+function drawLeaderboard() {
+  $("caption").textContent = B.summary(state.board, state.rows, state.edition);
+  drawTable($("board-table"), B.table(state.board, state.rows, state.every));
+}
+
+function drawDataset() {
+  const select = $("dataset");
+  const names = B.datasetOrder(state.board, state.rows);
+  const current = names.includes(select.value) ? select.value : names[0];
+  select.replaceChildren(...names.map((n) => el("option", { value: n }, n)));
+  select.value = current;
+  drawTable($("dataset-table"), B.datasetTable(state.rows, current));
+}
+
+/** A scatter plot in SVG, with a label per point. */
+function drawPlot() {
+  const x = $("x-axis").value;
+  const y = $("y-axis").value;
+  const pts = B.points(state.rows, x, y);
+  const W = 980, H = 440, L = 60, R = 170, T = 20, Bm = 50;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", `${y} against ${x}`);
+  const add = (tag, attrs, text) => {
+    const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+    if (text !== undefined) n.textContent = text;
+    svg.appendChild(n);
+    return n;
+  };
+  if (!pts.length) {
+    $("plot").replaceChildren(el("p", {}, "No model has this value."));
+    return;
+  }
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const pad = (lo, hi) => (hi - lo || Math.abs(hi) || 1) * 0.08;
+  const [x0, x1] = [Math.min(...xs) - pad(Math.min(...xs), Math.max(...xs)), Math.max(...xs) + pad(Math.min(...xs), Math.max(...xs))];
+  const [y0, y1] = [Math.min(...ys) - pad(Math.min(...ys), Math.max(...ys)), Math.max(...ys) + pad(Math.min(...ys), Math.max(...ys))];
+  const sx = (v) => L + ((v - x0) / (x1 - x0)) * (W - L - R);
+  const sy = (v) => H - Bm - ((v - y0) / (y1 - y0)) * (H - T - Bm);
+  for (let i = 0; i <= 5; i++) {
+    const vx = x0 + ((x1 - x0) * i) / 5;
+    const vy = y0 + ((y1 - y0) * i) / 5;
+    add("line", { x1: sx(vx), x2: sx(vx), y1: T, y2: H - Bm, class: "grid" });
+    add("line", { x1: L, x2: W - R, y1: sy(vy), y2: sy(vy), class: "grid" });
+    add("text", { x: sx(vx), y: H - Bm + 18, class: "tick", "text-anchor": "middle" }, x === "Year" ? vx.toFixed(0) : vx.toFixed(1));
+    add("text", { x: L - 8, y: sy(vy) + 4, class: "tick", "text-anchor": "end" }, vy.toFixed(1));
+  }
+  add("text", { x: (L + W - R) / 2, y: H - 10, class: "axis", "text-anchor": "middle" }, x);
+  add("text", { x: 16, y: (T + H - Bm) / 2, class: "axis", "text-anchor": "middle", transform: `rotate(-90 16 ${(T + H - Bm) / 2})` }, `${y} (%)`);
+  for (const p of pts) {
+    const dot = add("circle", { cx: sx(p.x), cy: sy(p.y), r: 6, class: "dot" });
+    dot.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "title")).textContent = `${p.model}: ${p.y} (${x} ${p.x})`;
+    add("text", { x: sx(p.x) + 9, y: sy(p.y) + 4, class: "label" }, p.model);
+  }
+  $("plot").replaceChildren(svg);
+}
+
+function drawAll() {
+  drawLeaderboard();
+  drawDataset();
+  drawPlot();
+}
+
+async function load(edition) {
+  $("status").textContent = "Loading...";
+  try {
+    const [board, results] = await Promise.all([
+      fetch(B.fileUrl(edition, "board.json")).then((r) => (r.ok ? r.json() : Promise.reject(r.status))),
+      fetch(B.fileUrl(edition, "results.jsonl")).then((r) => (r.ok ? r.text() : Promise.reject(r.status))),
+    ]);
+    Object.assign(state, { edition, board, rows: B.parseJsonl(results) });
+    $("status").textContent = "";
+    drawAll();
+  } catch (error) {
+    $("status").textContent = `The results could not be loaded (${error}).`;
+  }
+}
+
+async function start() {
+  for (const name of Object.keys(B.X_AXES)) $("x-axis").appendChild(el("option", { value: name }, name));
+  try {
+    const refs = await fetch(B.refsUrl()).then((r) => r.json());
+    const names = B.editions((refs.tags || []).map((t) => t.name));
+    $("edition").replaceChildren(...names.map((n) => el("option", { value: n }, n)));
+  } catch {
+    $("edition").replaceChildren(el("option", { value: B.LIVE }, B.LIVE));
+  }
+  $("edition").addEventListener("change", (e) => load(e.target.value));
+  $("every").addEventListener("change", (e) => {
+    state.every = e.target.checked;
+    drawLeaderboard();
+  });
+  $("dataset").addEventListener("change", drawDataset);
+  $("x-axis").addEventListener("change", drawPlot);
+  $("y-axis").addEventListener("change", drawPlot);
+  for (const tab of document.querySelectorAll("[role=tab]")) {
+    tab.addEventListener("click", () => {
+      for (const t of document.querySelectorAll("[role=tab]")) {
+        const on = t === tab;
+        t.setAttribute("aria-selected", String(on));
+        $(t.getAttribute("aria-controls")).hidden = !on;
+      }
+    });
+  }
+  await load(B.LIVE);
+  $("y-axis").replaceChildren(...B.yAxes(state.rows).map((n) => el("option", { value: n }, n)));
+  drawPlot();
+}
+
+start();
