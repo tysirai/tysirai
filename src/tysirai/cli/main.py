@@ -291,8 +291,8 @@ def data_scan(
 ) -> None:
     """Recognize copies of the catalog datasets, check their files, record them locally."""
     from tysirai.catalog.cards import CardError
-    from tysirai.catalog.scanner import Registry, ScanError, scan
-    from tysirai.catalog.tiers import list_cards
+    from tysirai.catalog.scanner import Registry, ScanError, damaged, scan
+    from tysirai.catalog.tiers import all_cards
     from tysirai.hosts.config import ConfigError, load_config
 
     try:
@@ -306,7 +306,7 @@ def data_scan(
         if absent:
             errors.print(f"[bold red]error[/]: not a folder: {escape(', '.join(absent))}")
             raise typer.Exit(2)
-        cards = [found.card for found in list_cards().values()]
+        cards = all_cards()
         with Registry.locked() as registry:
             copies = scan(roots, cards, registry)
             lost = registry.update(copies, roots)
@@ -314,12 +314,14 @@ def data_scan(
     except (CardError, ConfigError, ScanError, OSError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None
-    bad = any(c.changed for c in copies) or bool(lost)
+    broken = damaged(copies)
+    bad = bool(broken) or bool(lost)
     if as_json:
         typer.echo(
             json.dumps(
                 {
                     "copies": [c.summary() for c in copies],
+                    "damaged": [c.summary() for c in broken],
                     "lost": [c.summary() for c in lost],
                 },
                 indent=2,
@@ -341,9 +343,11 @@ def data_scan(
         )
     console.print(table)
     console.print(f"{len(copies)} copies found; recorded in {escape(str(registry.path))}")
-    for c in copies:
+    for c in broken:
         for rel in c.changed:
-            errors.print(f"[bold red]changed[/]: {escape(c.name)}: {escape(rel)}")
+            errors.print(
+                f"[bold red]changed[/]: {escape(c.name)}@{escape(c.version)}: {escape(rel)}"
+            )
     for c in lost:
         errors.print(
             f"[bold red]no longer found[/]: {escape(c.name)}@{escape(c.version)} in "
