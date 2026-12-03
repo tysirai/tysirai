@@ -61,7 +61,7 @@ class BoardSpec(_Strict):
     """Protocol with its version, for example `str/benchmark@v1`."""
     primary: Primary
     models: list[str] = Field(min_length=1)
-    """Published models, each pinned to a version (`org/name@v1`)."""
+    """Published models, each pinned to a version (`org/name@v1`), distinct ignoring case."""
 
     @field_validator("protocol")
     @classmethod
@@ -87,7 +87,8 @@ class BoardSpec(_Strict):
                 check_version(ref.version)
             except RefError:
                 problems.append(f"{name!r}: the version must be a tag such as v1")
-        repeated = sorted({n for n in value if value.count(n) > 1})
+        lowered = [n.lower() for n in value]  # output paths must differ on any file system
+        repeated = sorted({n for n in value if lowered.count(n.lower()) > 1})
         if repeated:
             problems.append(f"repeated models: {repeated}")
         if problems:

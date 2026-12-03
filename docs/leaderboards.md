@@ -30,7 +30,7 @@ models:
 | `name`, `title` | Short name (lowercase letters, digits, `-`, `_`) and title. |
 | `protocol` | The protocol with its version. |
 | `primary` | The metric that ranks the rows, and its aggregation. `mean_over_datasets`: the unweighted mean over the datasets of the averaged groups of the protocol. |
-| `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats. |
+| `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). |
 
 The STR board is [boards/str.yaml](../boards/str.yaml): the 10 STR models on
 `str/benchmark@v1`, ranked by the mean word accuracy over the 17 averaged datasets
@@ -76,4 +76,5 @@ a local copy can score them against its labels.
 
 The files hold no time, path or machine name, and are written in a fixed order: building
 twice from the same runs gives the same files. `--out` must be a new folder, an empty one, or
-an earlier build, which is replaced; any other folder is left as it is.
+an earlier build, which is replaced under a lock (the earlier build is kept until the new one
+is in place); any other folder is left as it is.

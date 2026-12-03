@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from tysirai.cli.main import app
 from tysirai.eval.evaluator import evaluate
 from tysirai.eval.protocol import Protocol
+from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import ModelCard
 from tysirai.runs.leaderboard import (
     BOARD_RESULTS,
@@ -208,6 +209,7 @@ def test_an_unreadable_run_is_skipped(env: dict[str, Any]) -> None:  # noqa: F81
         ({"models": ["lab/toy"]}, "pinned to a version"),
         ({"models": ["lab/toy@latest"]}, "tag such as v1"),
         ({"models": ["lab/toy@v1", "lab/toy@v1"]}, "repeated"),
+        ({"models": ["lab/toy@v1", "lab/Toy@v1"]}, "repeated"),
         ({"models": ["hf://lab/toy@v1"]}, "pinned to a version"),
         ({"protocol": "toy/bench"}, "pinned to a version"),
         ({"primary": {"metric": "word_accuracy", "aggregate": "median"}}, "primary.aggregate"),
@@ -284,15 +286,19 @@ def test_copies_of_one_run_in_two_stores(env: dict[str, Any]) -> None:  # noqa: 
     other = RunStore(env["tmp"] / "other")
     other.root.mkdir()
     shutil.copytree(made.path, other.path(made.id))
-    record = json.loads((other.path(made.id) / "run.json").read_text(encoding="utf-8"))
+    later = other.path(made.id)
+    lines = (later / "predictions/A.jsonl").read_text(encoding="utf-8").splitlines()
+    lines[0] = json.dumps({**json.loads(lines[0]), "prediction": "LATER"})
+    (later / "predictions/A.jsonl").write_text("".join(x + "\n" for x in lines), encoding="utf-8")
+    record = json.loads((later / "run.json").read_text(encoding="utf-8"))
     record["finished"] = "2999-01-01T00:00:00+00:00"
-    (other.path(made.id) / "run.json").write_text(json.dumps(record), encoding="utf-8")
-    picks = []
-    for stores in ([env["store"], other], [other, env["store"]]):
-        out = env["tmp"] / f"board{len(picks)}"
+    record["files"]["predictions/A.jsonl"] = sha256_file(later / "predictions/A.jsonl")
+    (later / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    for i, stores in enumerate(([env["store"], other], [other, env["store"]])):
+        out = env["tmp"] / f"board{i}"
         build_board(spec(), stores, out, models=published(), protocol=env["protocol"])
-        picks.append(files_of(out))
-    assert picks[0] == picks[1]
+        first = (out / "predictions/lab/toy/v1/A.jsonl").read_text(encoding="utf-8").splitlines()[0]
+        assert json.loads(first)["prediction"] == "LATER"  # the later copy, in both orders
 
 
 def test_two_versions_keep_their_own_predictions(env: dict[str, Any]) -> None:  # noqa: F811

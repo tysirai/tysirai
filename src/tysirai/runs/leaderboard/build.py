@@ -41,6 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from filelock import FileLock
 from packaging.version import InvalidVersion, Version
 
 from tysirai.eval.protocol import Protocol, load_protocol
@@ -246,13 +247,13 @@ def build_board(
 ) -> BoardReport:
     """Build the board of `spec` from the runs of `stores` into the folder `out`.
 
-    `out` must not exist, or hold an earlier build (it is then replaced). `models` gives the
+    `out` must not exist, or hold an earlier build: it is then replaced under a lock, and the
+    earlier build is kept until the new one is in place. `models` gives the
     card and files of a published model version (the hosts by default). `protocol` replaces
     the loading of `spec.protocol` (its name and version must be the same).
     """
     out = Path(out)
-    if out.exists() and not (out.is_dir() and (not any(out.iterdir()) or _is_board(out))):
-        raise BoardError([f"{out} exists and is not a built board; it is not replaced"])
+    _check_out(out)
     if protocol is None:
         protocol = load_protocol(spec.protocol)
     elif protocol.ref != spec.protocol:
@@ -313,10 +314,27 @@ def build_board(
                     folder / f"{entry.name}.jsonl",
                     [{"sample_id": r["sample_id"], "prediction": r["prediction"]} for r in records],
                 )
-        if out.exists():
-            shutil.rmtree(out)
-        os.replace(tmp, out)
+        with FileLock(str(out.parent / f".{out.name}.lock")):  # one writer per output
+            _check_out(out)
+            old = None
+            if out.exists():  # kept until the new board is in place
+                old = out.parent / f".{out.name}.{uuid.uuid4().hex}.old"
+                os.replace(out, old)
+            try:
+                os.replace(tmp, out)
+            except BaseException:
+                if old is not None:
+                    os.replace(old, out)
+                raise
+            if old is not None:
+                shutil.rmtree(old, ignore_errors=True)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
     return BoardReport(out, rows, skipped)
+
+
+def _check_out(out: Path) -> None:
+    """`out` must be absent, empty, or an earlier build."""
+    if out.exists() and not (out.is_dir() and (not any(out.iterdir()) or _is_board(out))):
+        raise BoardError([f"{out} exists and is not a built board; it is not replaced"])
