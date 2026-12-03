@@ -272,3 +272,14 @@ def test_a_later_catalog_gives_the_requested_version(env: dict[str, Path], tmp_p
     assert find_card("lab/Toy-STR", dirs).card.version == "v2"
     with pytest.raises(CatalogError, match="the catalogs have"):
         find_card("lab/Toy-STR@v3", dirs)
+
+
+def test_scan_knows_every_version_of_every_catalog(env: dict[str, Path], tmp_path: Path) -> None:
+    from tysirai.catalog.tiers import all_cards
+
+    newer = tmp_path / "newer"
+    toy_card(env).model_copy(update={"version": "v2"}).save(newer / "Toy-STR")
+    cards = all_cards([newer, env["catalog"]])
+    assert {("lab/Toy-STR", "v1"), ("lab/Toy-STR", "v2")} <= {(c.name, c.version) for c in cards}
+    found = {c.version for c in scan([env["root"]], cards)}
+    assert found == {"v1", "v2"}  # same files: a copy of both versions

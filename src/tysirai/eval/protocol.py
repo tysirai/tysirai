@@ -79,6 +79,8 @@ class Normalization(_Strict):
     @model_validator(mode="after")
     def _compiles(self) -> Normalization:
         if self.keep is not None:
+            if "[" in self.keep or "]" in self.keep or self.keep.startswith("^"):
+                raise ValueError("keep: one character class, without '[', ']' or a leading '^'")
             try:
                 re.compile(f"[^{self.keep}]")
             except re.error as exc:

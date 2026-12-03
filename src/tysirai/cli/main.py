@@ -292,7 +292,7 @@ def data_scan(
     """Recognize copies of the catalog datasets, check their files, record them locally."""
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import Registry, ScanError, scan
-    from tysirai.catalog.tiers import list_cards
+    from tysirai.catalog.tiers import all_cards
     from tysirai.hosts.config import ConfigError, load_config
 
     try:
@@ -306,7 +306,7 @@ def data_scan(
         if absent:
             errors.print(f"[bold red]error[/]: not a folder: {escape(', '.join(absent))}")
             raise typer.Exit(2)
-        cards = [found.card for found in list_cards().values()]
+        cards = all_cards()
         with Registry.locked() as registry:
             copies = scan(roots, cards, registry)
             lost = registry.update(copies, roots)

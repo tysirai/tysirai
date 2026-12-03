@@ -246,7 +246,7 @@ def scan(
         for key, variant in card.variants.items():
             for rel in variant.files:
                 by_name[PurePosixPath(rel).name].append((card, key, variant, rel))
-    candidates: dict[tuple[str, str, str], tuple[DatasetCard, str, Variant, Path]] = {}
+    candidates: dict[tuple[str, str, str, str], tuple[DatasetCard, str, Variant, Path]] = {}
     for root in [Path(r).resolve() for r in roots]:  # absolute: copy roots do not depend on cwd
         for folder, _dirs, names in os.walk(root, onerror=_raise):
             for name in names:
@@ -256,7 +256,12 @@ def scan(
                     if len(path.parts) <= len(parts) or path.parts[-len(parts) :] != parts:
                         continue
                     base = Path(*path.parts[: -len(parts)])
-                    candidates[(card.name, key, str(base))] = (card, key, variant, base)
+                    candidates[(card.name, card.version, key, str(base))] = (
+                        card,
+                        key,
+                        variant,
+                        base,
+                    )
     copies = []
     for card, key, variant, base in candidates.values():
         copy = check_copy(card, key, variant, base, registry)

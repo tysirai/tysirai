@@ -16,7 +16,15 @@ from tysirai.catalog.cards import DatasetCard, load_catalog
 from tysirai.hosts.config import load_config
 from tysirai.hosts.names import LATEST, RefError, parse_ref
 
-__all__ = ["CatalogError", "Found", "catalog_dirs", "core_catalog", "find_card", "list_cards"]
+__all__ = [
+    "CatalogError",
+    "Found",
+    "all_cards",
+    "catalog_dirs",
+    "core_catalog",
+    "find_card",
+    "list_cards",
+]
 
 
 class CatalogError(LookupError):
@@ -57,6 +65,19 @@ def list_cards(dirs: list[Path] | None = None) -> dict[str, Found]:
         for name, card in load_catalog(folder).items():
             found.setdefault(name, Found(card, folder, True))
     return found
+
+
+def all_cards(dirs: list[Path] | None = None) -> list[DatasetCard]:
+    """Every card of every catalog, one per name and version (the first catalog in order wins).
+
+    The scanner uses all of them, so a copy of any version that `find_card` can return is
+    recognized.
+    """
+    seen: dict[tuple[str, str], DatasetCard] = {}
+    for folder in dirs if dirs is not None else catalog_dirs():
+        for card in load_catalog(folder).values():
+            seen.setdefault((card.name, card.version), card)
+    return list(seen.values())
 
 
 def find_card(name: str, dirs: list[Path] | None = None) -> Found:

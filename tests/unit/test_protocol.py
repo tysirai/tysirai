@@ -66,6 +66,8 @@ def test_check_datasets_reports_problems() -> None:
         (lambda d: d.update(metrics=["accuracy"]), "metrics"),
         (lambda d: d.update(unknown=1), "unknown"),
         (lambda d: d["normalization"].update(keep="z-a"), "not a character class"),
+        (lambda d: d["normalization"].update(keep="a-z]|[0-9"), "one character class"),
+        (lambda d: d["normalization"].update(keep="^a"), "one character class"),
     ],
 )
 def test_invalid(change, message: str) -> None:
