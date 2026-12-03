@@ -1,0 +1,48 @@
+card: dataset-card/1
+name: tysirai/SynthText-STR
+version: v1
+title: SynthText in the Wild, word crops
+tasks:
+- str/recognition
+lineage:
+  paper: Gupta, Vedaldi and Zisserman, "Synthetic Data for Text Localisation in Natural Images", CVPR
+    2016, https://doi.org/10.1109/CVPR.2016.254
+  source: https://www.robots.ox.ac.uk/~vgg/data/scenetext/
+license:
+  name: VGG Terms of Access, dataset group 2
+  url: https://www.robots.ox.ac.uk/~vgg/terms/dataset-group-2-access.html
+  redistribution: forbidden
+  commercial: forbidden
+  checked: '2026-12-03'
+acquire:
+  access: license_agreement
+  source: https://www.robots.ox.ac.uk/~vgg/data/scenetext/
+  instructions: The official page says its download links are no longer available.
+governance:
+  status: active
+  access: licensed
+  allowed_uses:
+  - research
+  - no_redistribution
+  - no_commercial
+  personal_data: []
+samples:
+  id: '{split}/{row}'
+  media:
+    image: image
+layers:
+  text:
+    level: sample
+    type: text.labels
+    scheme: word transcription of the crop, with the case of the copy
+    coverage: 1.0
+    sensitive: false
+splits:
+  train:
+    size: 5522808
+    official: false
+    note: word crops cut from the scene images; the size of the copy used in the DTR study
+variants: {}
+notes:
+- The terms grant a non-commercial research licence for 12 months, after which the content must be deleted,
+  and forbid making it available to third parties.

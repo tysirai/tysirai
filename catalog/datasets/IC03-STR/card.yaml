@@ -1,0 +1,60 @@
+card: dataset-card/1
+name: tysirai/IC03-STR
+version: v1
+title: ICDAR 2003 Robust Reading, word recognition
+tasks:
+- str/recognition
+lineage:
+  paper: 'Lucas et al., "ICDAR 2003 Robust Reading Competitions: Entries, Results, and Future Directions",
+    IJDAR 7, 2005, https://doi.org/10.1007/s10032-004-0134-3'
+  source: '[CITATION NEEDED]'
+license:
+  name: unknown
+  redistribution: unstated
+  commercial: unstated
+  checked: '2026-12-03'
+acquire:
+  access: unknown
+  source: '[CITATION NEEDED]'
+  instructions: No live official page was found on 2026-12-03.
+governance:
+  status: active
+  access: public
+  allowed_uses:
+  - research
+  - no_redistribution
+  personal_data: []
+samples:
+  id: '{split}/{row}'
+  media:
+    image: image
+layers:
+  text:
+    level: sample
+    type: text.labels
+    scheme: word transcription of the crop, with the case of the copy
+    coverage: 1.0
+    sensitive: false
+splits:
+  train:
+    size: 1156
+    official: true
+  test:
+    size: 1110
+    official: true
+variants:
+  parquet:
+    format: parquet
+    columns:
+      image: image
+      text: text
+    splits:
+      train:
+      - data/train-00000-of-00001.parquet
+      test:
+      - data/test-00000-of-00001.parquet
+    files:
+      data/train-00000-of-00001.parquet: 851868ab9d751d1effb9f18e7a04dbbfd56a6415385d9d1d9ab191ea3cf19560
+      data/test-00000-of-00001.parquet: b161d9b2daf1310440e4f9123aad70fb6c6aa2eb823c0474184b11eb4d516083
+notes:
+- 'test: the 1110-word version.'
