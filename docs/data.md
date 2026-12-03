@@ -1,0 +1,69 @@
+# Datasets: local copies, scan and load
+
+TysirAI hosts no data. You obtain each dataset from its official source (its card says where,
+under which terms), put it in a folder, and TysirAI recognizes your copy from the card.
+
+```bash
+pip install "tysirai[data]"
+```
+
+## 1. Scan
+
+```bash
+tysirai data scan /data/datasets        # or several folders
+tysirai data scan                       # the data_roots of the configuration
+tysirai data list                       # the catalog, the terms, the splits available locally
+```
+
+Every card lists the files of a known copy (a variant) with their relative paths
+(`data/test-00000-of-00001.parquet`) and SHA-256. A folder that holds files at those paths, of
+which at least one has the right SHA-256, is a copy. The scan reports, for each copy:
+
+| Column | Meaning |
+|---|---|
+| Complete splits | Splits whose files are all present and correct; only these can be loaded. |
+| Missing | Files of the card not found in the folder. |
+| Changed | Files found whose SHA-256 differs from the card; the scan exits with 1. |
+| Extra | Files next to the files of the copy, with the same suffix, that the card does not list. |
+
+A copy recorded by an earlier scan of the same folders that is not found again (its files were
+removed, or none of them matches the card any more) is reported as no longer found, and the scan
+exits with 1. With `--json`, the output has `copies` and `lost`.
+
+The copies are recorded in the local registry `~/.tysirai/data.json` (`TYSIRAI_HOME` replaces
+`~/.tysirai`), with the size, time and SHA-256 of each file, so an unchanged file is not hashed
+again. The registry holds paths of your machine and is never published.
+
+## 2. Load
+
+```python
+import tysirai
+
+test = tysirai.load_dataset("tysirai/IIIT5K-STR@v1", split="test")
+test[0]  # {"sample_id": "test/0", "image": <PIL image>, "text": "PRIVATE"}
+```
+
+The result is a `datasets.Dataset` with `sample_id` and the media and layers of the card. The
+files of the split are checked again before they are read: a file whose size or time changed is
+hashed, and a mismatch raises `ScanError`; `rehash=True` hashes every file of the split. These
+checks detect changes of your own copy; they do not protect files that another party can modify
+while they are read. A name without a version gives a warning. No network
+is used, so loading works offline.
+
+## 3. Configuration
+
+```yaml
+# ~/.tysirai/config.yaml
+catalogs: [~/my_catalog]          # searched before the core catalog
+data_roots: [/data/datasets, ~/datasets]
+```
+
+A catalog is a folder of cards (`<name>/card.yaml`, see [Dataset cards](dataset-cards.md)). The
+core catalog is part of the package.
+
+## 4. STR datasets
+
+The cards of the STR catalog describe the parquet copies used in the DTR study: a folder with
+`data/<split>-00000-of-00001*.parquet` files. Their terms are in
+[STR dataset licenses](str-dataset-licenses.md); none clearly allows redistribution, and
+SynthText describes no copy.

@@ -1,0 +1,262 @@
+"""Data scanner, local registry, catalog search and `load_dataset`, on a toy catalog."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from tysirai.catalog import scanner
+from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.scanner import Registry, ScanError, scan
+from tysirai.catalog.tiers import CatalogError, catalog_dirs, core_catalog, find_card
+from tysirai.cli.main import app
+from tysirai.data.loaders import DataNotFoundError, UnpinnedDatasetWarning, load_dataset
+from tysirai.hosts.integrity import sha256_file
+
+datasets = pytest.importorskip("datasets")
+pa = pytest.importorskip("pyarrow")
+pq = pytest.importorskip("pyarrow.parquet")
+
+TEST = "data/test-00000-of-00001.parquet"
+TRAIN = "data/train-00000-of-00001.parquet"
+
+
+def write_parquet(path: Path, texts: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    table = pa.table({"img": [f"pixels-{t}".encode() for t in texts], "label": texts})
+    pq.write_table(table, path)
+
+
+@pytest.fixture
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Path]:
+    """A home folder, a catalog with one card, and a copy of its data."""
+    home = tmp_path / "home"
+    monkeypatch.setenv("TYSIRAI_HOME", str(home))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf-datasets"))
+    copy = tmp_path / "datasets" / "Toy"
+    write_parquet(copy / TEST, ["CAT", "dog", "Owl"])
+    write_parquet(copy / TRAIN, ["a", "b"])
+    catalog = tmp_path / "catalog"
+    card = DatasetCard.parse(
+        {
+            "name": "lab/Toy-STR",
+            "version": "v1",
+            "title": "Toy words",
+            "tasks": ["str/recognition"],
+            "license": {
+                "name": "unknown",
+                "redistribution": "unstated",
+                "commercial": "unstated",
+                "checked": "2026-12-03",
+            },
+            "acquire": {"access": "open", "source": "https://example.org/toy"},
+            "governance": {"access": "public", "allowed_uses": ["research"]},
+            "samples": {"id": "{split}/{row}", "media": {"image": "image"}},
+            "layers": {"text": {"type": "text.labels", "scheme": "word"}},
+            "splits": {"test": {"size": 3}, "train": {"size": 2}},
+            "variants": {
+                "parquet": {
+                    "format": "parquet",
+                    "columns": {"image": "img", "text": "label"},
+                    "splits": {"test": [TEST], "train": [TRAIN]},
+                    "files": {TEST: sha256_file(copy / TEST), TRAIN: sha256_file(copy / TRAIN)},
+                }
+            },
+        }
+    )
+    card.save(catalog / "Toy-STR")
+    (home).mkdir()
+    (home / "config.yaml").write_text(
+        f"catalogs: [{catalog.as_posix()}]\ndata_roots: [{(tmp_path / 'datasets').as_posix()}]\n",
+        encoding="utf-8",
+    )
+    return {"home": home, "catalog": catalog, "copy": copy, "root": tmp_path / "datasets"}
+
+
+def toy_card(env: dict[str, Path]) -> DatasetCard:
+    return DatasetCard.load(env["catalog"] / "Toy-STR")
+
+
+def test_catalog_search_order(env: dict[str, Path]) -> None:
+    dirs = catalog_dirs()
+    assert dirs[0] == env["catalog"] and dirs[-1] == core_catalog()
+    found = find_card("lab/Toy-STR@v1")
+    assert found.card.name == "lab/Toy-STR" and found.pinned
+    assert find_card("lab/Toy-STR@latest").pinned
+    assert not find_card("lab/Toy-STR").pinned
+    assert find_card("tysirai/IIIT5K-STR@v1").catalog == core_catalog()
+    with pytest.raises(CatalogError, match="not found"):
+        find_card("lab/Toy-STR@v2")
+    with pytest.raises(CatalogError, match="no catalog"):
+        find_card("lab/Nothing")
+    with pytest.raises(CatalogError):
+        find_card("hf://lab/Toy-STR")
+
+
+def test_scan_finds_a_complete_copy(env: dict[str, Path]) -> None:
+    copies = scan([env["root"]], [toy_card(env)])
+    assert len(copies) == 1
+    copy = copies[0]
+    assert Path(copy.root) == env["copy"]
+    assert copy.complete and sorted(copy.splits_ok) == ["test", "train"]
+    assert copy.missing == copy.changed == copy.extra == []
+
+
+def test_scan_reports_changed_and_extra(env: dict[str, Path]) -> None:
+    write_parquet(env["copy"] / TEST, ["CAT", "dog", "Owl", "new"])
+    write_parquet(env["copy"] / "data" / "other-00000-of-00001.parquet", ["x"])
+    (copy,) = scan([env["root"]], [toy_card(env)])
+    assert copy.changed == [TEST] and copy.missing == []
+    assert copy.extra == ["data/other-00000-of-00001.parquet"]
+    assert copy.splits_ok == ["train"] and not copy.complete
+
+
+def test_scan_reports_missing(env: dict[str, Path]) -> None:
+    (env["copy"] / TRAIN).unlink()
+    (copy,) = scan([env["root"]], [toy_card(env)])
+    assert copy.missing == [TRAIN] and copy.splits_ok == ["test"]
+
+
+def test_same_file_names_are_not_a_copy(env: dict[str, Path], tmp_path: Path) -> None:
+    other = tmp_path / "other" / "Words"
+    write_parquet(other / TEST, ["something", "else"])
+    write_parquet(other / TRAIN, ["more"])
+    assert scan([tmp_path / "other"], [toy_card(env)]) == []
+
+
+def test_registry_avoids_hashing_again(env: dict[str, Path], monkeypatch) -> None:
+    registry = Registry()
+    copies = scan([env["root"]], [toy_card(env)], registry)
+    registry.update(copies, [env["root"]])
+    registry.save()
+    calls = []
+    monkeypatch.setattr(scanner, "sha256_file", lambda p: calls.append(p) or "0" * 64)
+    again = Registry()
+    (copy,) = scan([env["root"]], [toy_card(env)], again)
+    assert calls == [] and copy.complete
+    os.utime(env["copy"] / TEST, ns=(1, 1))  # a changed time: hashed again
+    (copy,) = scan([env["root"]], [toy_card(env)], again)
+    assert len(calls) == 1 and copy.changed == [TEST]
+
+
+def test_registry_update_replaces_copies_under_scanned_roots(env: dict[str, Path]) -> None:
+    registry = Registry()
+    registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+    assert len(registry.copies) == 1
+    registry.update([], [env["root"]])
+    assert registry.copies == {}
+
+
+def test_load_dataset(env: dict[str, Path]) -> None:
+    registry = Registry()
+    registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+    registry.save()
+    data = load_dataset("lab/Toy-STR@v1", split="test")
+    assert data.column_names == ["sample_id", "image", "text"]
+    assert len(data) == 3
+    assert data[0] == {"sample_id": "test/0", "image": b"pixels-CAT", "text": "CAT"}
+    assert data["sample_id"] == ["test/0", "test/1", "test/2"]
+
+
+def test_load_dataset_offline(env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    registry = Registry()
+    registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+    registry.save()
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setenv("HF_DATASETS_OFFLINE", "1")
+    assert len(load_dataset("lab/Toy-STR@v1", split="train")) == 2
+
+
+def test_load_dataset_errors(env: dict[str, Path]) -> None:
+    with pytest.raises(DataNotFoundError, match="tysirai data scan"):
+        load_dataset("lab/Toy-STR@v1", split="test")
+    with pytest.raises(DataNotFoundError, match="no split"):
+        load_dataset("lab/Toy-STR@v1", split="valid")
+    registry = Registry()
+    registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+    registry.save()
+    with pytest.warns(UnpinnedDatasetWarning):
+        load_dataset("lab/Toy-STR", split="test")
+    write_parquet(env["copy"] / TEST, ["changed"])
+    with pytest.raises(ScanError, match="does not match"):
+        load_dataset("lab/Toy-STR@v1", split="test")
+    (env["copy"] / TEST).unlink()
+    with pytest.raises(ScanError, match="missing"):
+        load_dataset("lab/Toy-STR@v1", split="test")
+
+
+def test_cli_scan_and_list(env: dict[str, Path]) -> None:
+    runner = CliRunner()
+    result = runner.invoke(app, ["data", "scan", "--json"])  # data_roots of the configuration
+    assert result.exit_code == 0, result.output
+    (copy,) = json.loads(result.output)["copies"]
+    assert copy["name"] == "lab/Toy-STR" and sorted(copy["splits_ok"]) == ["test", "train"]
+    assert (env["home"] / "data.json").is_file()
+    result = runner.invoke(app, ["data", "list", "--json"])
+    assert result.exit_code == 0, result.output
+    rows = {r["name"]: r for r in json.loads(result.output)}
+    assert rows["lab/Toy-STR@v1"]["local"] == ["test", "train"]
+    assert "tysirai/IIIT5K-STR@v1" in rows
+    write_parquet(env["copy"] / TEST, ["changed"])
+    result = runner.invoke(app, ["data", "scan", str(env["root"])])
+    assert result.exit_code == 1
+
+
+def test_cli_scan_needs_a_folder(env: dict[str, Path]) -> None:
+    (env["home"] / "config.yaml").write_text("{}", encoding="utf-8")
+    result = CliRunner().invoke(app, ["data", "scan"])
+    assert result.exit_code == 2
+    result = CliRunner().invoke(app, ["data", "scan", str(env["root"] / "absent")])
+    assert result.exit_code == 2
+
+
+def test_scan_from_inside_a_copy(env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(env["copy"])
+    (copy,) = scan([Path(".")], [toy_card(env)])
+    assert Path(copy.root) == env["copy"].resolve() and copy.complete
+
+
+def test_scan_stops_on_unreadable_folder(env: dict[str, Path], monkeypatch) -> None:
+    def walk(root, onerror=None):
+        onerror(PermissionError("denied"))
+        yield from ()
+
+    monkeypatch.setattr(scanner.os, "walk", walk)
+    with pytest.raises(PermissionError):
+        scan([env["root"]], [toy_card(env)])
+
+
+def test_registry_lock(env: dict[str, Path]) -> None:
+    with Registry.locked() as registry:
+        registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+        registry.save()
+        assert (env["home"] / "data.json.lock").exists()
+    assert len(Registry().copies) == 1
+
+
+def test_lost_copies_are_reported(env: dict[str, Path]) -> None:
+    runner = CliRunner()
+    assert runner.invoke(app, ["data", "scan"]).exit_code == 0
+    write_parquet(env["copy"] / TEST, ["changed"])
+    write_parquet(env["copy"] / TRAIN, ["changed"])  # no file matches: not a copy any more
+    result = runner.invoke(app, ["data", "scan", "--json"])
+    assert result.exit_code == 1
+    report = json.loads(result.output)
+    assert report["copies"] == [] and report["lost"][0]["name"] == "lab/Toy-STR"
+
+
+def test_rehash_ignores_the_registry(env: dict[str, Path], monkeypatch) -> None:
+    registry = Registry()
+    registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+    registry.save()
+    calls = []
+    real = scanner.sha256_file
+    monkeypatch.setattr(scanner, "sha256_file", lambda p: calls.append(p) or real(p))
+    load_dataset("lab/Toy-STR@v1", split="test")
+    assert calls == []
+    load_dataset("lab/Toy-STR@v1", split="test", rehash=True)
+    assert len(calls) == 1

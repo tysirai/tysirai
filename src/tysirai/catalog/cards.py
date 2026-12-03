@@ -160,7 +160,7 @@ class Variant(_Strict):
     format: NonEmpty
     """File format, for example `parquet`."""
     columns: dict[str, NonEmpty] = Field(min_length=1)
-    """Media or layer name of the card to its column in the files."""
+    """Media or layer name of the card to its column in the files; one field per column."""
     splits: dict[str, list[NonEmpty]] = Field(min_length=1)
     """Split name to its files, in reading order."""
     files: dict[str, str] = Field(min_length=1)
@@ -181,6 +181,11 @@ class Variant(_Strict):
                 check_relative(rel)
             except IntegrityError as exc:
                 problems.append(f"files: {exc}")
+        shared = sorted(
+            {c for c in self.columns.values() if list(self.columns.values()).count(c) > 1}
+        )
+        if shared:
+            problems.append(f"columns: {shared} are mapped to more than one field")
         for split, names in self.splits.items():
             if not names:
                 problems.append(f"splits.{split}: no file")
