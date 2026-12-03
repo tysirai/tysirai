@@ -1,1 +1,292 @@
-"""Local scanner: signatures, variants, manifests, data registry."""
+"""Data scanner: find local copies of datasets and check them against their cards.
+
+The project hosts no data. A user obtains a dataset, puts it under a folder, and
+`tysirai data scan FOLDER` recognizes it: every file of a card variant has a relative path
+(`data/test-00000-of-00001.parquet`), and a folder that holds files at those paths is a copy of
+that variant. Every file found is checked against its SHA-256. A copy is recorded in the local
+data registry (`~/.tysirai/data.json`) with the splits whose files are all present and correct;
+`load_dataset` reads only those.
+
+Hashing large copies is slow, so the registry keeps the size, modification time and SHA-256 of
+every file: a file whose size and time did not change is not hashed again.
+
+The registry is local: it holds paths of this machine and is never published.
+
+Built on: hashlib (through `tysirai.hosts.integrity`), os.walk.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from filelock import FileLock
+
+from tysirai.catalog.cards import DatasetCard, Variant
+from tysirai.hosts.config import home
+from tysirai.hosts.integrity import sha256_file
+
+__all__ = [
+    "REGISTRY_FILE",
+    "Copy",
+    "Registry",
+    "ScanError",
+    "scan",
+    "verify_split",
+]
+
+REGISTRY_FILE = "data.json"
+REGISTRY_SCHEMA = "data-registry/1"
+
+
+class ScanError(RuntimeError):
+    """A copy cannot be used: a file is missing or does not match its card."""
+
+
+@dataclass
+class FileRecord:
+    """What the registry knows about one file of a copy."""
+
+    size: int
+    mtime_ns: int
+    sha256: str
+
+
+@dataclass
+class Copy:
+    """One local copy of a card variant, as found by a scan."""
+
+    name: str
+    version: str
+    variant: str
+    root: str
+    """Folder that holds the files of the variant at their relative paths."""
+    splits_ok: list[str] = field(default_factory=list)
+    """Splits whose files are all present and match their SHA-256."""
+    missing: list[str] = field(default_factory=list)
+    changed: list[str] = field(default_factory=list)
+    """Files present whose SHA-256 differs from the card."""
+    extra: list[str] = field(default_factory=list)
+    """Files next to the files of the variant, with the same suffix, that the card does not list."""
+    files: dict[str, FileRecord] = field(default_factory=dict)
+    scanned: str = ""
+
+    @property
+    def key(self) -> tuple[str, str, str, str]:
+        return (self.name, self.version, self.variant, self.root)
+
+    @property
+    def complete(self) -> bool:
+        return not self.missing and not self.changed
+
+    def summary(self) -> dict[str, Any]:
+        """The copy without its file records, for reports."""
+        data = asdict(self)
+        del data["files"]
+        return data
+
+
+class Registry:
+    """The local data registry: copies found by scans, in `<home>/data.json`."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path if path is not None else home() / REGISTRY_FILE
+        self.copies: dict[tuple[str, str, str, str], Copy] = {}
+        self._files: dict[str, FileRecord] | None = None
+        if self.path.is_file():
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+            if data.get("schema") != REGISTRY_SCHEMA:
+                raise ScanError(f"{self.path}: unknown registry schema {data.get('schema')!r}")
+            for item in data["copies"]:
+                files = {k: FileRecord(**v) for k, v in item.pop("files").items()}
+                copy = Copy(**item, files=files)
+                self.copies[copy.key] = copy
+
+    def known(self, path: Path) -> FileRecord | None:
+        """The record of a file of any copy, if its size and time did not change."""
+        try:
+            record = self._index().get(str(path.resolve()))
+            stat = path.stat()
+        except OSError:
+            return None
+        if record is not None and (record.size, record.mtime_ns) == (
+            stat.st_size,
+            stat.st_mtime_ns,
+        ):
+            return record
+        return None
+
+    def _index(self) -> dict[str, FileRecord]:
+        """Resolved file path to its record, built once per state of the copies."""
+        if self._files is None:
+            self._files = {
+                str((Path(copy.root) / rel).resolve()): record
+                for copy in self.copies.values()
+                for rel, record in copy.files.items()
+            }
+        return self._files
+
+    @classmethod
+    @contextmanager
+    def locked(cls, path: Path | None = None) -> Iterator[Registry]:
+        """The registry, read, updated and saved under an exclusive lock of its file.
+
+        Two scans that run at the same time then do not lose each other's copies.
+        """
+        file = path if path is not None else home() / REGISTRY_FILE
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(file.with_name(file.name + ".lock"))):
+            yield cls(file)
+
+    def update(self, copies: list[Copy], roots: list[Path]) -> list[Copy]:
+        """Replace the copies under the scanned roots by the copies found.
+
+        Returns the copies that were registered under those roots and were not found again
+        (files removed, or none of them matching the card any more), so they can be reported.
+        """
+        scanned = [r.resolve() for r in roots]
+        found = {c.key for c in copies}
+        lost = []
+        for key, copy in list(self.copies.items()):
+            here = Path(copy.root).resolve()
+            if any(here == r or r in here.parents for r in scanned):
+                del self.copies[key]
+                if key not in found:
+                    lost.append(copy)
+        for copy in copies:
+            self.copies[copy.key] = copy
+        self._files = None
+        return lost
+
+    def find(self, name: str, version: str, split: str) -> list[Copy]:
+        """Copies of `name@version` where `split` is complete."""
+        return [
+            c
+            for c in self.copies.values()
+            if c.name == name and c.version == version and split in c.splits_ok
+        ]
+
+    def save(self) -> Path:
+        """Write the registry through a temporary file."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        data = {
+            "schema": REGISTRY_SCHEMA,
+            "copies": [asdict(c) for c in sorted(self.copies.values(), key=lambda c: c.key)],
+        }
+        tmp = self.path.with_name(f".{self.path.name}.{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8", newline="\n")
+            os.replace(tmp, self.path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        return self.path
+
+
+def _record(path: Path, registry: Registry | None) -> FileRecord:
+    """Size, time and SHA-256 of a file; the registry record if size and time did not change."""
+    known = registry.known(path) if registry is not None else None
+    if known is not None:
+        return known
+    stat = path.stat()
+    return FileRecord(stat.st_size, stat.st_mtime_ns, sha256_file(path))
+
+
+def check_copy(
+    card: DatasetCard, key: str, variant: Variant, root: Path, registry: Registry | None = None
+) -> Copy:
+    """Check the files of one variant under `root`: missing, changed, extra, complete splits."""
+    copy = Copy(card.name, card.version, key, str(root))
+    for rel, sha in variant.files.items():
+        path = root / rel
+        if not path.is_file():
+            copy.missing.append(rel)
+            continue
+        record = _record(path, registry)
+        copy.files[rel] = record
+        if record.sha256 != sha:
+            copy.changed.append(rel)
+    bad = set(copy.missing) | set(copy.changed)
+    copy.splits_ok = [s for s, names in variant.splits.items() if not set(names) & bad]
+    listed = set(variant.files)
+    folders = {PurePosixPath(rel).parent for rel in variant.files}
+    suffixes = {PurePosixPath(rel).suffix for rel in variant.files}
+    for folder in sorted(folders):
+        here = root / folder
+        if not here.is_dir():
+            continue
+        for path in sorted(here.iterdir()):
+            rel = (folder / path.name).as_posix()
+            if path.is_file() and path.suffix in suffixes and rel not in listed:
+                copy.extra.append(rel)
+    copy.scanned = datetime.now(UTC).isoformat(timespec="seconds")
+    return copy
+
+
+def scan(
+    roots: list[Path], cards: list[DatasetCard], registry: Registry | None = None
+) -> list[Copy]:
+    """Find and check every copy of a card variant under `roots`.
+
+    A folder is a candidate copy of a variant when it holds at least one file of the variant at
+    its relative path. Each candidate is checked file by file, and is kept only if at least one
+    file matches its SHA-256: file names such as `data/test-00000-of-00001.parquet` are shared
+    by many datasets, so a name alone does not identify a copy.
+    """
+    by_name: dict[str, list[tuple[DatasetCard, str, Variant, str]]] = defaultdict(list)
+    for card in cards:
+        for key, variant in card.variants.items():
+            for rel in variant.files:
+                by_name[PurePosixPath(rel).name].append((card, key, variant, rel))
+    candidates: dict[tuple[str, str, str], tuple[DatasetCard, str, Variant, Path]] = {}
+    for root in [Path(r).resolve() for r in roots]:  # absolute: copy roots do not depend on cwd
+        for folder, _dirs, names in os.walk(root, onerror=_raise):
+            for name in names:
+                path = Path(folder) / name
+                for card, key, variant, rel in by_name.get(name, []):
+                    parts = PurePosixPath(rel).parts
+                    if len(path.parts) <= len(parts) or path.parts[-len(parts) :] != parts:
+                        continue
+                    base = Path(*path.parts[: -len(parts)])
+                    candidates[(card.name, key, str(base))] = (card, key, variant, base)
+    copies = []
+    for card, key, variant, base in candidates.values():
+        copy = check_copy(card, key, variant, base, registry)
+        if len(copy.files) > len(copy.changed):  # at least one file matches its SHA-256
+            copies.append(copy)
+    return copies
+
+
+def _raise(error: OSError) -> None:
+    """Stop a scan on a folder that cannot be read: a partial scan would drop copies."""
+    raise error
+
+
+def verify_split(
+    copy: Copy, card: DatasetCard, split: str, registry: Registry, *, rehash: bool = False
+) -> list[Path]:
+    """The files of `split` in `copy`, checked again.
+
+    By default a file is hashed again only if its size or time changed, which detects ordinary
+    changes of a copy. `rehash=True` hashes every file. Neither binds the later read to the
+    checked bytes: the checks protect against accidental changes of the user's own data, not
+    against another party that can write the files while they are read.
+    """
+    variant = card.variants[copy.variant]
+    paths = []
+    for rel in variant.splits[split]:
+        path = Path(copy.root) / rel
+        if not path.is_file():
+            raise ScanError(f"{card.name}@{card.version}: {path} is missing; scan again")
+        if _record(path, None if rehash else registry).sha256 != variant.files[rel]:
+            raise ScanError(f"{card.name}@{card.version}: {path} does not match its SHA-256")
+        paths.append(path)
+    return paths

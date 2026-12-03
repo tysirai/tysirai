@@ -6,8 +6,15 @@ Logical names are resolved through the hosts of `~/.tysirai/config.yaml`, in ord
       - {name: local, kind: filesystem, root: ~/.tysirai/store}
       - {name: hf, kind: huggingface, namespace: tysirai}
 
+The same file lists the dataset catalogs searched before the core catalog, and the folders
+where local copies of datasets are looked for:
+
+    catalogs: [~/my_catalog]
+    data_roots: [/data/datasets, ~/datasets]
+
 `TYSIRAI_HOME` replaces `~/.tysirai`. Without a configuration file, these two hosts are the
-default. The cache of fetched items lives in the user cache folder given by `platformdirs`.
+default, with no extra catalog and no data root. The cache of fetched items lives in the user
+cache folder given by `platformdirs`.
 
 Built on: pydantic, PyYAML, platformdirs.
 """
@@ -53,11 +60,15 @@ class HostConfig(BaseModel):
 
 
 class UserConfig(BaseModel):
-    """The user configuration: hosts in resolution order."""
+    """The user configuration: hosts in resolution order, catalogs and data roots."""
 
     model_config = ConfigDict(extra="forbid")
 
     hosts: list[HostConfig] = Field(default_factory=list)
+    catalogs: list[str] = Field(default_factory=list)
+    """Folders of dataset cards, searched in order before the core catalog."""
+    data_roots: list[str] = Field(default_factory=list)
+    """Folders scanned for local copies of datasets by `tysirai data scan`."""
 
     @model_validator(mode="after")
     def _unique_names(self) -> UserConfig:
@@ -115,4 +126,6 @@ def load_config(path: str | Path | None = None) -> UserConfig:
     for host in config.hosts:
         if host.root and "://" not in host.root:
             host.root = str(Path(host.root).expanduser())
+    config.catalogs = [str(Path(p).expanduser()) for p in config.catalogs]
+    config.data_roots = [str(Path(p).expanduser()) for p in config.data_roots]
     return config

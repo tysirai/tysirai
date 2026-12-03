@@ -16,7 +16,7 @@ from typing import Annotated, Any
 import typer
 from rich.console import Console
 from rich.markup import escape
-from rich.table import Table
+from rich.table import Column, Table
 
 from tysirai import __version__
 
@@ -275,3 +275,125 @@ def models_check(
     failing = ", ".join(r.name for r in report.failures)
     errors.print(f"[bold red]fidelity check failed[/]: {escape(failing)}")
     raise typer.Exit(1)
+
+
+data_app = typer.Typer(help="Find and check local copies of datasets.", no_args_is_help=True)
+app.add_typer(data_app, name="data")
+
+
+@data_app.command("scan")
+def data_scan(
+    paths: Annotated[
+        list[Path] | None,
+        typer.Argument(help="Folders to scan (default: data_roots of the configuration)."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Recognize copies of the catalog datasets, check their files, record them locally."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import Registry, ScanError, scan
+    from tysirai.catalog.tiers import list_cards
+    from tysirai.hosts.config import ConfigError, load_config
+
+    try:
+        roots = list(paths) if paths else [Path(p) for p in load_config().data_roots]
+        if not roots:
+            errors.print(
+                "[bold red]error[/]: give a folder, or set data_roots in the configuration"
+            )
+            raise typer.Exit(2)
+        absent = [str(r) for r in roots if not r.is_dir()]
+        if absent:
+            errors.print(f"[bold red]error[/]: not a folder: {escape(', '.join(absent))}")
+            raise typer.Exit(2)
+        cards = [found.card for found in list_cards().values()]
+        with Registry.locked() as registry:
+            copies = scan(roots, cards, registry)
+            lost = registry.update(copies, roots)
+            registry.save()
+    except (CardError, ConfigError, ScanError, OSError, ValueError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+    bad = any(c.changed for c in copies) or bool(lost)
+    if as_json:
+        typer.echo(
+            json.dumps(
+                {
+                    "copies": [c.summary() for c in copies],
+                    "lost": [c.summary() for c in lost],
+                },
+                indent=2,
+            )
+        )
+        raise typer.Exit(1 if bad else 0)
+    table = Table(
+        Column("Dataset", no_wrap=True), "Folder", "Complete splits", "Missing", "Changed", "Extra"
+    )
+    for c in sorted(copies, key=lambda c: c.key):
+        changed = f"[bold red]{len(c.changed)}[/]" if c.changed else "0"
+        table.add_row(
+            escape(f"{c.name}@{c.version}"),
+            escape(c.root),
+            escape(", ".join(c.splits_ok) or "-"),
+            str(len(c.missing)),
+            changed,
+            str(len(c.extra)),
+        )
+    console.print(table)
+    console.print(f"{len(copies)} copies found; recorded in {escape(str(registry.path))}")
+    for c in copies:
+        for rel in c.changed:
+            errors.print(f"[bold red]changed[/]: {escape(c.name)}: {escape(rel)}")
+    for c in lost:
+        errors.print(
+            f"[bold red]no longer found[/]: {escape(c.name)}@{escape(c.version)} in "
+            f"{escape(c.root)}; its files were removed or changed"
+        )
+    if bad:
+        raise typer.Exit(1)
+
+
+@data_app.command("list")
+def data_list(
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """List the datasets of the catalogs, their terms, and the splits available locally."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import Registry, ScanError
+    from tysirai.catalog.tiers import list_cards
+
+    try:
+        found = list_cards()
+        registry = Registry()
+    except (CardError, ScanError, OSError, ValueError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+    rows: list[dict[str, Any]] = []
+    for name, item in sorted(found.items()):
+        card = item.card
+        copies = [
+            c for c in registry.copies.values() if (c.name, c.version) == (name, card.version)
+        ]
+        local = sorted({s for c in copies for s in c.splits_ok})
+        rows.append(
+            {
+                "name": f"{name}@{card.version}",
+                "splits": {k: v.size for k, v in card.splits.items()},
+                "license": card.license.name,
+                "allowed_uses": card.governance.allowed_uses,
+                "local": local,
+            }
+        )
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    table = Table(Column("Dataset", no_wrap=True), "Splits", "Terms", "Local splits")
+    for row in rows:
+        splits = ", ".join(f"{k} ({v})" for k, v in row["splits"].items())
+        table.add_row(
+            escape(row["name"]),
+            escape(splits),
+            escape(row["license"]),
+            escape(", ".join(row["local"]) or "-"),
+        )
+    console.print(table)
