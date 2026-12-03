@@ -2,7 +2,7 @@
 
 **One framework from research to deployment.** TysirAI loads the major datasets of a field in a uniform way, runs old and new models (including vision-language models) under one protocol, trains new methods with little code, and reports results that are traceable to their predictions.
 
-> **Status:** early development. v0.0.2 adds hosts, model cards and the first published models: 10 scene text recognition models that load by name. Evaluation, datasets and training come in the next releases.
+> **Status:** early development. v0.0.3 adds dataset cards, evaluation and the first leaderboard: 10 scene text recognition models evaluated on 18 test sets, shown on the [STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard). Training comes in a later release.
 
 ## Install
 
@@ -43,6 +43,20 @@ The published models are listed in the collection
 [TysirAI STR models](https://huggingface.co/collections/tysirai/tysirai-str-models-6b109b8f57307b60fc08e4b9).
 Each card cites the original paper and code and gives the licenses. `tysirai models check NAME`
 runs a model on its fidelity set.
+
+## Evaluate on the STR benchmark
+
+```bash
+pip install "tysirai[vision,data,text]"
+tysirai data scan /path/to/your/str-datasets     # find and check your local copies
+tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --device cuda
+```
+
+TysirAI hosts no data: the dataset cards say where each dataset comes from and under which
+terms ([docs/data.md](docs/data.md)). A run keeps every prediction and is identified by what
+was evaluated ([docs/evaluation.md](docs/evaluation.md)). The results of the 10 models are on
+the [STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard)
+([docs/str-results.md](docs/str-results.md)).
 
 ## Quickstart
 
