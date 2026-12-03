@@ -39,6 +39,7 @@ __all__ = [
     "Copy",
     "Registry",
     "ScanError",
+    "damaged",
     "scan",
     "verify_split",
 ]
@@ -246,7 +247,7 @@ def scan(
         for key, variant in card.variants.items():
             for rel in variant.files:
                 by_name[PurePosixPath(rel).name].append((card, key, variant, rel))
-    candidates: dict[tuple[str, str, str], tuple[DatasetCard, str, Variant, Path]] = {}
+    candidates: dict[tuple[str, str, str, str], tuple[DatasetCard, str, Variant, Path]] = {}
     for root in [Path(r).resolve() for r in roots]:  # absolute: copy roots do not depend on cwd
         for folder, _dirs, names in os.walk(root, onerror=_raise):
             for name in names:
@@ -256,13 +257,41 @@ def scan(
                     if len(path.parts) <= len(parts) or path.parts[-len(parts) :] != parts:
                         continue
                     base = Path(*path.parts[: -len(parts)])
-                    candidates[(card.name, key, str(base))] = (card, key, variant, base)
+                    candidates[(card.name, card.version, key, str(base))] = (
+                        card,
+                        key,
+                        variant,
+                        base,
+                    )
     copies = []
     for card, key, variant, base in candidates.values():
         copy = check_copy(card, key, variant, base, registry)
         if len(copy.files) > len(copy.changed):  # at least one file matches its SHA-256
             copies.append(copy)
     return copies
+
+
+def damaged(copies: list[Copy]) -> list[Copy]:
+    """Copies with changed files, except where the folder is a complete copy of another version
+    of the same dataset that holds exactly those files.
+
+    Versions of one dataset can share file paths: a folder that holds v2 also matches some files
+    of v1. Such a v1 copy is kept (its matching splits can be loaded) but is not damage.
+    """
+    complete = [c for c in copies if c.complete]
+
+    def covered(copy: Copy) -> bool:  # every changed file is a correct file of the sibling
+        return any(
+            (o.name, o.root) == (copy.name, copy.root)
+            and o.version != copy.version
+            and all(
+                rel in o.files and o.files[rel].sha256 == copy.files[rel].sha256
+                for rel in copy.changed
+            )
+            for o in complete
+        )
+
+    return [c for c in copies if c.changed and not covered(c)]
 
 
 def _raise(error: OSError) -> None:

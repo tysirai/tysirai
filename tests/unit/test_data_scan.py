@@ -246,7 +246,8 @@ def test_lost_copies_are_reported(env: dict[str, Path]) -> None:
     result = runner.invoke(app, ["data", "scan", "--json"])
     assert result.exit_code == 1
     report = json.loads(result.output)
-    assert report["copies"] == [] and report["lost"][0]["name"] == "lab/Toy-STR"
+    assert report["copies"] == report["damaged"] == []
+    assert report["lost"][0]["name"] == "lab/Toy-STR"
 
 
 def test_rehash_ignores_the_registry(env: dict[str, Path], monkeypatch) -> None:
@@ -260,3 +261,42 @@ def test_rehash_ignores_the_registry(env: dict[str, Path], monkeypatch) -> None:
     assert calls == []
     load_dataset("lab/Toy-STR@v1", split="test", rehash=True)
     assert len(calls) == 1
+
+
+def test_a_later_catalog_gives_the_requested_version(env: dict[str, Path], tmp_path: Path) -> None:
+    card = toy_card(env)
+    newer = tmp_path / "newer"
+    card.model_copy(update={"version": "v2"}).save(newer / "Toy-STR")
+    dirs = [newer, env["catalog"]]
+    assert find_card("lab/Toy-STR@v1", dirs).catalog == env["catalog"]
+    assert find_card("lab/Toy-STR@v2", dirs).catalog == newer
+    assert find_card("lab/Toy-STR", dirs).card.version == "v2"
+    with pytest.raises(CatalogError, match="the catalogs have"):
+        find_card("lab/Toy-STR@v3", dirs)
+
+
+def test_scan_knows_every_version_of_every_catalog(env: dict[str, Path], tmp_path: Path) -> None:
+    from tysirai.catalog.tiers import all_cards
+
+    newer = tmp_path / "newer"
+    toy_card(env).model_copy(update={"version": "v2"}).save(newer / "Toy-STR")
+    cards = all_cards([newer, env["catalog"]])
+    assert {("lab/Toy-STR", "v1"), ("lab/Toy-STR", "v2")} <= {(c.name, c.version) for c in cards}
+    found = {c.version for c in scan([env["root"]], cards)}
+    assert found == {"v1", "v2"}  # same files: a copy of both versions
+
+
+def test_sibling_versions_are_kept_but_not_damage(env: dict[str, Path]) -> None:
+    from tysirai.catalog.scanner import damaged
+
+    card = toy_card(env)
+    variant = card.variants["parquet"].model_copy(deep=True)
+    variant.files[TRAIN] = "f" * 64  # v2 shares the test file and expects another train file
+    sibling = card.model_copy(update={"version": "v2", "variants": {"parquet": variant}})
+    copies = {c.version: c for c in scan([env["root"]], [card, sibling])}
+    assert copies["v1"].complete
+    assert copies["v2"].changed == [TRAIN] and copies["v2"].splits_ok == ["test"]  # loadable
+    assert damaged(list(copies.values())) == []
+    assert damaged([copies["v2"]]) == [copies["v2"]]  # without the complete v1: damage
+    copies["v2"].files[TRAIN] = copies["v2"].files[TRAIN].__class__(1, 1, "e" * 64)
+    assert damaged(list(copies.values())) == [copies["v2"]]  # v1 does not hold that file
