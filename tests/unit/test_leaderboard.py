@@ -93,7 +93,7 @@ def test_build_writes_rows_and_predictions_without_labels(env: dict[str, Any]) -
     out = env["tmp"] / "board"
     board = json.loads((out / "board.json").read_text(encoding="utf-8"))
     assert board["schema"] == BOARD_RESULTS and board["averaged"] == ["A", "B"]
-    lines = (out / "predictions/toy/B.jsonl").read_text(encoding="utf-8").splitlines()
+    lines = (out / "predictions/lab/toy/v1/B.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(lines[2]) == {"sample_id": "b/2", "prediction": "DOG"}
     assert all("label" not in json.loads(x) for x in lines)
     text = "".join(p.read_text(encoding="utf-8") for p in out.rglob("*") if p.is_file())
@@ -177,7 +177,10 @@ def test_rows_are_ranked_by_the_primary_value(env: dict[str, Any]) -> None:  # n
     rows = build(env, env["tmp"] / "board", board, models=cards.__getitem__).rows
     assert [r["run"] for r in rows] == [better.id, worse.id]
     assert [r["rank"] for r in rows] == [1, 2]
-    assert sorted(p.name for p in (env["tmp"] / "board/predictions").iterdir()) == ["toy", "worse"]
+    assert sorted(p.name for p in (env["tmp"] / "board/predictions/lab").iterdir()) == [
+        "toy",
+        "worse",
+    ]
 
 
 def test_an_unrelated_output_folder_is_not_replaced(env: dict[str, Any]) -> None:  # noqa: F811
@@ -263,3 +266,47 @@ def test_cli_reports_every_missing_run(tmp_path: Path, monkeypatch: pytest.Monke
     )
     assert result.exit_code == 1
     assert result.output.count(": no run") == 10
+
+
+def test_a_protocol_without_averaged_dataset_is_refused(env: dict[str, Any]) -> None:  # noqa: F811
+    data = env["protocol"].model_dump(mode="json")
+    data["groups"]["all"]["average"] = False
+    with pytest.raises(BoardError, match="no averaged dataset"):
+        build(env, env["tmp"] / "board", protocol=Protocol.parse(data))
+
+
+def test_copies_of_one_run_in_two_stores(env: dict[str, Any]) -> None:  # noqa: F811
+    """The later copy is taken whatever the order of the stores."""
+    import shutil
+
+    as_published(env)
+    made = run(env)
+    other = RunStore(env["tmp"] / "other")
+    other.root.mkdir()
+    shutil.copytree(made.path, other.path(made.id))
+    record = json.loads((other.path(made.id) / "run.json").read_text(encoding="utf-8"))
+    record["finished"] = "2999-01-01T00:00:00+00:00"
+    (other.path(made.id) / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    picks = []
+    for stores in ([env["store"], other], [other, env["store"]]):
+        out = env["tmp"] / f"board{len(picks)}"
+        build_board(spec(), stores, out, models=published(), protocol=env["protocol"])
+        picks.append(files_of(out))
+    assert picks[0] == picks[1]
+
+
+def test_two_versions_keep_their_own_predictions(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    env["model"].loaded_from = "lab/toy@v2"
+    env["model"].provenance = {**env["model"].provenance, "name": "lab/toy@v2"}
+    with torch.no_grad():
+        env["model"].executor.state_dict()["nodes.reader.shift"].add_(1.0)
+    run(env)
+    board = spec(models=["lab/toy@v1", "lab/toy@v2"])
+    build(env, env["tmp"] / "board", board)
+    folders = sorted(p.name for p in (env["tmp"] / "board/predictions/lab/toy").iterdir())
+    assert folders == ["v1", "v2"]
+    one = (env["tmp"] / "board/predictions/lab/toy/v1/A.jsonl").read_text(encoding="utf-8")
+    two = (env["tmp"] / "board/predictions/lab/toy/v2/A.jsonl").read_text(encoding="utf-8")
+    assert one != two

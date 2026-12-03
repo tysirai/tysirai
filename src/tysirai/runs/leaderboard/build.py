@@ -11,14 +11,16 @@ For each model of the specification, the build takes a run of the run stores tha
 3. covers every sample (no `limit`) and is complete (its files match its record).
 
 When several runs qualify (for example made with two framework versions), the run made with
-the newest framework version is taken, then the one finished last. A model without such a
+the newest framework version is taken, then the one finished last; the id and the files
+break ties, so the choice does not depend on the order of the stores. A model without such a
 run makes the build fail; every problem is reported.
 
 The output folder:
 
     board.json                          the specification, the protocol and its hash
     results.jsonl                       one row per model, ranked by the primary value
-    predictions/<model>/<dataset>.jsonl sample_id, prediction (no label: the labels belong
+    predictions/<org>/<name>/<version>/<dataset>.jsonl
+                                        sample_id, prediction (no label: the labels belong
                                         to the datasets, whose terms do not allow
                                         redistribution)
 
@@ -115,21 +117,31 @@ def _framework(run: Run) -> Version:
 
 
 def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
-    """Every readable run of the stores (one per id), and the folders that are not."""
-    runs: dict[str, Run] = {}
+    """Every readable run of the stores, and the folders that are not.
+
+    A run id found in several stores is kept once per store: two evaluations of the same
+    identity have the same id but may differ (finish time, predictions on other hardware), so
+    `_choose` compares every copy.
+    """
+    runs: list[Run] = []
     skipped: list[str] = []
     for store in stores:
         for rid in store.ids():
-            if rid in runs:
-                continue
             try:
                 run = store.get(rid)
             except (RunError, OSError, ValueError) as exc:
                 skipped.append(f"{rid}: {exc}")
                 continue
             if run is not None:
-                runs[rid] = run
-    return sorted(runs.values(), key=lambda r: r.id), skipped
+                runs.append(run)
+    return runs, skipped
+
+
+def _order(run: Run) -> tuple[Version, str, str, str]:
+    """Newest framework version, then last finished; the id and files break ties, so the
+    choice does not depend on the order of the stores."""
+    files = canonical_hash(run.record.get("files") or {})
+    return (_framework(run), str(run.record.get("finished", "")), run.id, files)
 
 
 def _choose(
@@ -161,8 +173,7 @@ def _choose(
             usable.append(r)
     if not usable:
         return None, f"{name}: no usable run of {spec.protocol}: " + "; ".join(why)
-    usable.sort(key=lambda r: (_framework(r), str(r.record.get("finished", ""))))
-    return usable[-1], None
+    return max(usable, key=_order), None
 
 
 def _row(
@@ -203,6 +214,12 @@ def _row(
         "code": card.lineage.original_code,
         "licenses": card.licenses.model_dump(mode="json"),
     }
+
+
+def _prediction_folder(name: str) -> str:
+    """`org/name/v1` for `org/name@v1`: distinct for every pinned model."""
+    repo, version = name.rsplit("@", 1)
+    return f"{repo}/{version}"
 
 
 def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
@@ -246,6 +263,8 @@ def build_board(
         )
     protocol_sha = canonical_hash(protocol.model_dump(mode="json"))
     averaged = [d.name for d in protocol.datasets if protocol.groups[d.group].average]
+    if not averaged:
+        raise BoardError([f"{spec.protocol} has no averaged dataset to rank the rows"])
     runs, skipped = _collect(stores)
     problems: list[str] = []
     chosen: list[tuple[str, PublishedModel, Run]] = []
@@ -283,7 +302,7 @@ def build_board(
         )
         _write_jsonl(tmp / "results.jsonl", rows)
         for name, _, run in chosen:
-            folder = tmp / "predictions" / name.rsplit("@", 1)[0].split("/", 1)[1]
+            folder = tmp / "predictions" / _prediction_folder(name)
             for entry in protocol.datasets:
                 records = run.predictions(entry.name)
                 if len(records) != run.metrics["datasets"][entry.name]["n"]:

@@ -47,17 +47,19 @@ For each model, the build reads the run stores (`--runs`, repeatable; default: t
 3. covers every sample (no `--limit`), and is complete (its files match its record).
 
 When several runs qualify, the run made with the newest TysirAI version is taken, then the one
-finished last. When a model has no such run, the build fails and lists, for every model, why
-(no run, runs of other protocols, limited runs, runs of other files). A run folder that cannot
+finished last (a run found in several stores is compared copy by copy; the run id and its files
+break ties, so the choice does not depend on the order of `--runs`). When a model has no such
+run, the build fails and lists, for every model, why (no run, runs of other protocols, limited
+runs, runs of other files). A run folder that cannot
 be read is reported and skipped.
 
 ## 3. Output
 
 ```
-<out>/board.json                            the specification, the protocol and its hash,
-                                            the averaged datasets
-<out>/results.jsonl                         one row per model, ranked
-<out>/predictions/<model>/<dataset>.jsonl   sample_id, prediction
+<out>/board.json                                    the specification, the protocol and
+                                                    its hash, the averaged datasets
+<out>/results.jsonl                                 one row per model, ranked
+<out>/predictions/<org>/<name>/<version>/<dataset>.jsonl   sample_id, prediction
 ```
 
 A row of `results.jsonl` holds: `rank`, `model`, `version`, `run` (the run id), `tysirai` (the
