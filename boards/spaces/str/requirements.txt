@@ -1,0 +1,2 @@
+pandas>=2.2
+huggingface_hub>=1.0
