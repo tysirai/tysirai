@@ -35,6 +35,7 @@ dependencies = [
     "packaging>=24.0",
     "platformdirs>=4.0",
     "picklescan>=1.0.4",
+    "filelock>=3.12",
 ]
 
 [project.urls]

@@ -6,8 +6,6 @@ import json
 import os
 from pathlib import Path
 
-import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
 from typer.testing import CliRunner
 
@@ -20,6 +18,8 @@ from tysirai.data.loaders import DataNotFoundError, UnpinnedDatasetWarning, load
 from tysirai.hosts.integrity import sha256_file
 
 datasets = pytest.importorskip("datasets")
+pa = pytest.importorskip("pyarrow")
+pq = pytest.importorskip("pyarrow.parquet")
 
 TEST = "data/test-00000-of-00001.parquet"
 TRAIN = "data/train-00000-of-00001.parquet"
@@ -212,3 +212,27 @@ def test_cli_scan_needs_a_folder(env: dict[str, Path]) -> None:
     assert result.exit_code == 2
     result = CliRunner().invoke(app, ["data", "scan", str(env["root"] / "absent")])
     assert result.exit_code == 2
+
+
+def test_scan_from_inside_a_copy(env: dict[str, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(env["copy"])
+    (copy,) = scan([Path(".")], [toy_card(env)])
+    assert Path(copy.root) == env["copy"].resolve() and copy.complete
+
+
+def test_scan_stops_on_unreadable_folder(env: dict[str, Path], monkeypatch) -> None:
+    def walk(root, onerror=None):
+        onerror(PermissionError("denied"))
+        yield from ()
+
+    monkeypatch.setattr(scanner.os, "walk", walk)
+    with pytest.raises(PermissionError):
+        scan([env["root"]], [toy_card(env)])
+
+
+def test_registry_lock(env: dict[str, Path]) -> None:
+    with Registry.locked() as registry:
+        registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+        registry.save()
+        assert (env["home"] / "data.json.lock").exists()
+    assert len(Registry().copies) == 1

@@ -306,11 +306,11 @@ def data_scan(
         if absent:
             errors.print(f"[bold red]error[/]: not a folder: {escape(', '.join(absent))}")
             raise typer.Exit(2)
-        registry = Registry()
         cards = [found.card for found in list_cards().values()]
-        copies = scan(roots, cards, registry)
-        registry.update(copies, roots)
-        registry.save()
+        with Registry.locked() as registry:
+            copies = scan(roots, cards, registry)
+            registry.update(copies, roots)
+            registry.save()
     except (CardError, ConfigError, ScanError, OSError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None

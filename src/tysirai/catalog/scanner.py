@@ -21,10 +21,14 @@ import json
 import os
 import uuid
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
+
+from filelock import FileLock
 
 from tysirai.catalog.cards import DatasetCard, Variant
 from tysirai.hosts.config import home
@@ -96,6 +100,7 @@ class Registry:
     def __init__(self, path: Path | None = None) -> None:
         self.path = path if path is not None else home() / REGISTRY_FILE
         self.copies: dict[tuple[str, str, str, str], Copy] = {}
+        self._files: dict[str, FileRecord] | None = None
         if self.path.is_file():
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if data.get("schema") != REGISTRY_SCHEMA:
@@ -120,11 +125,26 @@ class Registry:
         return None
 
     def _index(self) -> dict[str, FileRecord]:
-        return {
-            str((Path(copy.root) / rel).resolve()): record
-            for copy in self.copies.values()
-            for rel, record in copy.files.items()
-        }
+        """Resolved file path to its record, built once per state of the copies."""
+        if self._files is None:
+            self._files = {
+                str((Path(copy.root) / rel).resolve()): record
+                for copy in self.copies.values()
+                for rel, record in copy.files.items()
+            }
+        return self._files
+
+    @classmethod
+    @contextmanager
+    def locked(cls, path: Path | None = None) -> Iterator[Registry]:
+        """The registry, read, updated and saved under an exclusive lock of its file.
+
+        Two scans that run at the same time then do not lose each other's copies.
+        """
+        file = path if path is not None else home() / REGISTRY_FILE
+        file.parent.mkdir(parents=True, exist_ok=True)
+        with FileLock(str(file.with_name(file.name + ".lock"))):
+            yield cls(file)
 
     def update(self, copies: list[Copy], roots: list[Path]) -> None:
         """Replace the copies under the scanned roots by the copies found."""
@@ -135,6 +155,7 @@ class Registry:
                 del self.copies[key]
         for copy in copies:
             self.copies[copy.key] = copy
+        self._files = None
 
     def find(self, name: str, version: str, split: str) -> list[Copy]:
         """Copies of `name@version` where `split` is complete."""
@@ -216,8 +237,8 @@ def scan(
             for rel in variant.files:
                 by_name[PurePosixPath(rel).name].append((card, key, variant, rel))
     candidates: dict[tuple[str, str, str], tuple[DatasetCard, str, Variant, Path]] = {}
-    for root in roots:
-        for folder, _dirs, names in os.walk(root):
+    for root in [Path(r).resolve() for r in roots]:  # absolute: copy roots do not depend on cwd
+        for folder, _dirs, names in os.walk(root, onerror=_raise):
             for name in names:
                 path = Path(folder) / name
                 for card, key, variant, rel in by_name.get(name, []):
@@ -232,6 +253,11 @@ def scan(
         if len(copy.files) > len(copy.changed):  # at least one file matches its SHA-256
             copies.append(copy)
     return copies
+
+
+def _raise(error: OSError) -> None:
+    """Stop a scan on a folder that cannot be read: a partial scan would drop copies."""
+    raise error
 
 
 def verify_split(copy: Copy, card: DatasetCard, split: str, registry: Registry) -> list[Path]:

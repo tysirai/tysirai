@@ -213,3 +213,10 @@ def test_documentation_example_loads() -> None:
     example = text.split("## 2. Example", 1)[1].split("```yaml\n", 1)[1].split("```", 1)[0]
     card = DatasetCard.parse(yaml.safe_load(example))
     assert card.name == "tysirai/Toy-STR"
+
+
+def test_one_field_per_column() -> None:
+    data = toy()
+    data["layers"]["transcription"] = {"type": "text.labels", "scheme": "x"}
+    data["variants"]["hf-mirror"]["columns"]["transcription"] = "text"
+    assert "mapped to more than one field" in errors(data)
