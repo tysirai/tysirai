@@ -43,7 +43,7 @@ class FakeApi:
 
 @pytest.fixture
 def folder(tmp_path: Path) -> Path:
-    for name in ("README.md", "app.py", "board_data.py"):
+    for name in ("README.md", "index.html", "board_data.py"):
         (tmp_path / name).write_text("x", encoding="utf-8")
     (tmp_path / "__pycache__").mkdir()
     (tmp_path / "__pycache__" / "app.cpython-312.pyc").write_bytes(b"x")
@@ -52,7 +52,7 @@ def folder(tmp_path: Path) -> Path:
 
 def run(monkeypatch: pytest.MonkeyPatch, api: FakeApi, folder: Path, *flags: str) -> None:
     monkeypatch.setattr(publish, "HfApi", lambda: api)
-    monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "app.py", "board_data.py"})
+    monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "index.html", "board_data.py"})
     monkeypatch.setattr(publish, "changed", lambda f: [])
     monkeypatch.setattr(publish, "head", lambda f: "c0ffee" * 7)
     monkeypatch.setattr(publish, "committed", lambda f, rev, name: f"{rev[:6]}:{name}".encode())
@@ -63,12 +63,18 @@ def run(monkeypatch: pytest.MonkeyPatch, api: FakeApi, folder: Path, *flags: str
 def test_a_new_space_is_created_public(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
     api = FakeApi(None)
     run(monkeypatch, api, folder)
-    assert api.created == [{"repo_type": "space", "space_sdk": "gradio", "private": False}]
+    assert api.created == [{"repo_type": "space", "space_sdk": "static", "private": False}]
     assert api.parents == ["created1"]  # bound to the revision just created
     (operations,) = api.commits
-    assert sorted(op.path_in_repo for op in operations) == ["README.md", "app.py", "board_data.py"]
+    assert sorted(op.path_in_repo for op in operations) == [
+        "README.md",
+        "board_data.py",
+        "index.html",
+    ]
     contents = {op.path_in_repo: op.path_or_fileobj for op in operations}
-    assert contents["app.py"] == b"c0ffee:app.py"  # read from the commit, not the working tree
+    assert (
+        contents["index.html"] == b"c0ffee:index.html"
+    )  # read from the commit, not the working tree
 
 
 def test_other_files_stop_the_publication(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
@@ -107,7 +113,7 @@ def test_only_tracked_regular_files_are_published(
 
 def test_the_space_folder_is_tracked_by_git() -> None:
     names = publish.tracked(Path(__file__).parents[2] / "boards" / "spaces" / "str")
-    assert {"README.md", "app.py", "board_data.py", "requirements.txt"} <= names
+    assert {"README.md", "index.html", "board.js", "app.js", "style.css"} <= names
 
 
 def test_git_variables_of_the_caller_are_ignored(
@@ -115,11 +121,11 @@ def test_git_variables_of_the_caller_are_ignored(
 ) -> None:
     monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "other-index"))
     names = publish.tracked(Path(__file__).parents[2] / "boards" / "spaces" / "str")
-    assert "board_data.py" in names
+    assert "board.js" in names
 
 
 def test_required_files_must_be_published(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
-    api = FakeApi(["README.md", "app.py"])
+    api = FakeApi(["README.md", "index.html"])
     monkeypatch.setattr(publish, "HfApi", lambda: api)
     monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "board_data.py"})
     monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder), "--prune"])
@@ -131,8 +137,8 @@ def test_required_files_must_be_published(monkeypatch: pytest.MonkeyPatch, folde
 def test_local_changes_stop_the_publication(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
     api = FakeApi(None)
     monkeypatch.setattr(publish, "HfApi", lambda: api)
-    monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "app.py"})
-    monkeypatch.setattr(publish, "changed", lambda f: ["app.py"])
+    monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "index.html"})
+    monkeypatch.setattr(publish, "changed", lambda f: ["index.html"])
     monkeypatch.setattr(publish, "head", lambda f: "c0ffee" * 7)
     monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder)])
     with pytest.raises(SystemExit, match="differ from the last commit"):
@@ -143,4 +149,4 @@ def test_local_changes_stop_the_publication(monkeypatch: pytest.MonkeyPatch, fol
 def test_committed_reads_a_file_at_a_commit() -> None:
     folder = Path(__file__).parents[2] / "boards" / "spaces" / "str"
     revision = publish.head(folder)
-    assert b"import gradio" in publish.committed(folder, revision, "app.py")
+    assert b"title: STR Leaderboard" in publish.committed(folder, revision, "README.md")

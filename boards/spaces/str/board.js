@@ -1,0 +1,183 @@
+// Data logic of the STR Leaderboard page: no DOM here, so it is tested with Node.
+//
+// The board is the dataset tysirai/STR-Leaderboard-results, written by
+// `tysirai leaderboard build`: board.json and results.jsonl. The live board is its main
+// branch; a snapshot is a tag such as 2026.1. The page only reads these files.
+
+"use strict";
+
+const RESULTS_REPO = "tysirai/STR-Leaderboard-results";
+const HUB = "https://huggingface.co";
+const LIVE = "live";
+const GROUP_TITLES = { classic: "Classic", harder: "Harder", u14m: "Union14M" };
+const SNAPSHOT = /^\d{4}\.\d+$/;
+
+/** The live board, then the snapshot tags, newest first; other tags are ignored. */
+function editions(tags) {
+  const key = (t) => t.split(".").map(Number);
+  const snapshots = tags.filter((t) => SNAPSHOT.test(t));
+  snapshots.sort((a, b) => {
+    const [ya, na] = key(a);
+    const [yb, nb] = key(b);
+    return yb - ya || nb - na;
+  });
+  return [LIVE, ...snapshots];
+}
+
+function revision(edition) {
+  return edition === LIVE ? "main" : edition;
+}
+
+/** A file of the results at one revision (a commit SHA, or a snapshot tag). */
+function fileUrl(rev, name) {
+  return `${HUB}/datasets/${RESULTS_REPO}/resolve/${encodeURIComponent(rev)}/${name}`;
+}
+
+/** The commit of an edition, so both files of a load come from the same commit. */
+function revisionUrl(edition) {
+  return `${HUB}/api/datasets/${RESULTS_REPO}/revision/${encodeURIComponent(revision(edition))}`;
+}
+
+function refsUrl() {
+  return `${HUB}/api/datasets/${RESULTS_REPO}/refs`;
+}
+
+function parseJsonl(text) {
+  const rows = text
+    .split("\n")
+    .filter((line) => line.trim())
+    .map((line) => JSON.parse(line));
+  return rows.sort((a, b) => a.rank - b.rank);
+}
+
+function pct(value) {
+  return value === null || value === undefined ? null : Math.round(10000 * value) / 100;
+}
+
+function scaled(value, unit) {
+  return value === null || value === undefined ? null : Math.round((100 * value) / unit) / 100;
+}
+
+/** Groups of the rows: the known groups first (classic, harder, u14m), then the others. */
+function groupOrder(rows) {
+  const present = rows.length ? Object.keys(rows[0].groups) : [];
+  const known = Object.keys(GROUP_TITLES).filter((g) => present.includes(g));
+  return [...known, ...present.filter((g) => !(g in GROUP_TITLES)).sort()];
+}
+
+/** Datasets in protocol order: the averaged ones as board.json lists them, then the others. */
+function datasetOrder(board, rows) {
+  const present = rows.length ? Object.keys(rows[0].datasets) : [];
+  const averaged = (board.averaged || []).filter((d) => present.includes(d));
+  return [...averaged, ...present.filter((d) => !averaged.includes(d)).sort()];
+}
+
+function groupTitle(group) {
+  return GROUP_TITLES[group] || group;
+}
+
+function modelCell(row) {
+  return { text: row.model.split("/").pop(), href: `${HUB}/${row.model}` };
+}
+
+function paperCell(row) {
+  if (row.arxiv) return { text: `arXiv:${row.arxiv}`, href: `https://arxiv.org/abs/${row.arxiv}` };
+  const paper = row.paper || "";
+  return { text: paper.startsWith("[CITATION NEEDED]") ? "" : paper };
+}
+
+function num(value) {
+  return { text: value === null ? "" : value.toFixed(2), value };
+}
+
+/** The leaderboard: headers and rows of cells ({text, href?, value?}); accuracies in percent. */
+function table(board, rows, everyDataset) {
+  const groups = groupOrder(rows);
+  const datasets = everyDataset ? datasetOrder(board, rows) : [];
+  const headers = [
+    "Rank", "Model", "Average", ...groups.map(groupTitle), ...datasets,
+    "1 - NED", "Parameters (M)", "GFLOPs", "Size (MB)", "Year", "Paper", "License",
+  ];
+  const cells = rows.map((r) => {
+    const c = r.complexity || {};
+    return [
+      { text: String(r.rank), value: r.rank },
+      modelCell(r),
+      num(pct(r.primary)),
+      ...groups.map((g) => num(pct(r.groups[g].word_accuracy))),
+      ...datasets.map((d) => num(pct(r.datasets[d].word_accuracy))),
+      num(pct(r.average.one_minus_ned)),
+      num(scaled(c.parameters, 1e6)),
+      num(scaled(c.flops, 1e9)),
+      num(scaled(c.weights_bytes, 2 ** 20)),
+      { text: r.year ? String(r.year) : "", value: r.year },
+      paperCell(r),
+      { text: (r.licenses || {}).weights || "" },
+    ];
+  });
+  return { headers, rows: cells };
+}
+
+/** The models ranked on one dataset. */
+function datasetTable(rows, dataset) {
+  const ranked = [...rows].sort(
+    (a, b) =>
+      b.datasets[dataset].word_accuracy - a.datasets[dataset].word_accuracy ||
+      a.model.localeCompare(b.model),
+  );
+  const headers = ["Rank", "Model", "Word accuracy", "1 - NED", "Samples", "Board rank"];
+  const cells = ranked.map((r, i) => {
+    const d = r.datasets[dataset];
+    return [
+      { text: String(i + 1), value: i + 1 },
+      modelCell(r),
+      num(pct(d.word_accuracy)),
+      num(pct(d.one_minus_ned)),
+      { text: String(d.n), value: d.n },
+      { text: String(r.rank), value: r.rank },
+    ];
+  });
+  return { headers, rows: cells };
+}
+
+const X_AXES = {
+  "Parameters (M)": ["parameters", 1e6],
+  GFLOPs: ["flops", 1e9],
+  "Size (MB)": ["weights_bytes", 2 ** 20],
+  Year: ["year", 1],
+};
+
+function yAxes(rows) {
+  return ["Average", ...groupOrder(rows).map(groupTitle)];
+}
+
+/** One point per model with a known x value: {model, x, y} (accuracy in percent). */
+function points(rows, x, y) {
+  const [key, unit] = X_AXES[x];
+  const byTitle = Object.fromEntries(groupOrder(rows).map((g) => [groupTitle(g), g]));
+  const out = [];
+  for (const r of rows) {
+    const raw = key === "year" ? r.year : (r.complexity || {})[key];
+    if (raw === null || raw === undefined) continue;
+    const value = y === "Average" ? r.primary : r.groups[byTitle[y]].word_accuracy;
+    out.push({ model: r.model.split("/").pop(), x: scaled(raw, unit), y: pct(value) });
+  }
+  return out;
+}
+
+function summary(board, rows, edition) {
+  const where = edition === LIVE ? "live board" : `snapshot ${edition}`;
+  return (
+    `${rows.length} models on ${board.protocol.ref}, ranked by the mean word accuracy ` +
+    `over ${board.averaged.length} datasets (${where}).`
+  );
+}
+
+const Board = {
+  RESULTS_REPO, LIVE, GROUP_TITLES, X_AXES, editions, revision, fileUrl, revisionUrl, refsUrl,
+  parseJsonl,
+  groupOrder, datasetOrder, table, datasetTable, yAxes, points, summary,
+};
+
+if (typeof module !== "undefined") module.exports = Board;
+else globalThis.Board = Board;
