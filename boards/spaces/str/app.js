@@ -54,8 +54,11 @@ function drawTable(container, data) {
   for (const h of data.headers) {
     const th = el("th", { scope: "col" });
     if (h === active) {
-      const rankLike = h === "Rank" || h === "Board rank";  // ranks sort low to high first
-      th.setAttribute("aria-sort", rankLike !== sort.reverse ? "ascending" : "descending");
+      // Ranks (low to high) and text (A to Z) sort ascending first; other numbers descending.
+      const column = data.headers.indexOf(h);
+      const numeric = data.rows.some((r) => r[column].value !== undefined);
+      const ascendingFirst = h === "Rank" || h === "Board rank" || !numeric;
+      th.setAttribute("aria-sort", ascendingFirst !== sort.reverse ? "ascending" : "descending");
     }
     const button = el("button", { type: "button", class: "sort", title: `Sort by ${h}` }, h);
     button.addEventListener("click", () => {
