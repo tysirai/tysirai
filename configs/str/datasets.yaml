@@ -1,0 +1,348 @@
+# The STR datasets of the TysirAI catalog: the facts we checked for each dataset. The cards in
+# catalog/datasets/<name>/card.yaml are built from this file and from a copy of the data by
+# scripts/str_datasets.py (revision-pinned file checksums and split sizes).
+#
+# Fields:
+#   title       name of the dataset as its authors write it
+#   lineage     paper (checked reference), source (official page), images (origin of the
+#               images when another collection provides them)
+#   license     the terms as the official source states them; name "unknown" and no url when
+#               no terms were found; redistribution and commercial: allowed, forbidden or
+#               unstated; checked: date the sources were read
+#   acquire     how to obtain the data from its official source
+#   governance  allowed uses: research, plus no_redistribution unless the terms allow it, and
+#               no_commercial when the terms or a part of the data forbid it
+#   scheme      what the text label is
+#   splits      splits described by the card (official, note); sizes come from the copy
+#   expect      split sizes stated in the DTR study, checked against the copy
+#   variant     false: the card describes no copy of the data
+#   notes       facts a user should know, one line each
+#
+# Checked on 2026-12-03 on the official pages. "unstated" means that no terms were found on the
+# pages listed, not that the data is free to use. The papers are those cited by the DTR study.
+
+schema: str-datasets/1
+checked: &checked 2026-12-03
+unknown_terms: &unknown_terms
+  name: unknown
+  redistribution: unstated
+  commercial: unstated
+  checked: *checked
+research: &research
+  access: public
+  allowed_uses: [research, no_redistribution]
+research_nc: &research_nc
+  access: public
+  allowed_uses: [research, no_redistribution, no_commercial]
+case_scheme: &case_scheme word transcription of the crop, with the case of the copy
+datasets:
+  IIIT5K-STR:
+    title: IIIT 5K-Word
+    lineage:
+      paper: Mishra, Alahari and Jawahar, "Scene Text Recognition Using Higher Order Language
+        Priors", BMVC 2012, https://doi.org/10.5244/C.26.127
+      source: https://cvit.iiit.ac.in/research/projects/cvit-projects/the-iiit-5k-word-dataset
+    license: *unknown_terms
+    acquire:
+      access: unknown
+      source: https://cvit.iiit.ac.in/research/projects/cvit-projects/the-iiit-5k-word-dataset
+      instructions: The official page did not load on 2026-12-03.
+    governance: *research
+    scheme: *case_scheme
+    splits:
+      train:
+      test:
+    expect: {test: 3000}
+    notes:
+    - The labels are the original ones, with known errors (for example GEORGR, CHRUCH); PARSeq
+      released corrected labels, which are not used here.
+
+  SVT-STR:
+    title: Street View Text (SVT)
+    lineage:
+      paper: Wang, Babenko and Belongie, "End-to-End Scene Text Recognition", ICCV 2011,
+        https://doi.org/10.1109/ICCV.2011.6126402
+      source: https://vision.ucsd.edu/node/175
+      images: Google Street View
+    license: *unknown_terms
+    acquire:
+      access: unknown
+      source: https://vision.ucsd.edu/node/175
+      instructions: The official page describes the dataset but has no download link.
+    governance: *research
+    scheme: *case_scheme
+    splits:
+      train:
+      test:
+    expect: {test: 647}
+
+  IC03-STR:
+    title: ICDAR 2003 Robust Reading, word recognition
+    lineage:
+      paper: 'Lucas et al., "ICDAR 2003 Robust Reading Competitions: Entries, Results, and
+        Future Directions", IJDAR 7, 2005, https://doi.org/10.1007/s10032-004-0134-3'
+    license: *unknown_terms
+    acquire:
+      access: unknown
+      instructions: No live official page was found on 2026-12-03.
+    governance: *research
+    scheme: *case_scheme
+    splits:
+      train:
+      test:
+    expect: {test: 1110}
+    notes:
+    - 'test: the 1110-word version.'
+
+  IC13-STR:
+    title: ICDAR 2013 Focused Scene Text, word recognition
+    lineage:
+      paper: Karatzas et al., "ICDAR 2013 Robust Reading Competition", ICDAR 2013,
+        https://doi.org/10.1109/ICDAR.2013.221
+      source: https://rrc.cvc.uab.es/?ch=2&com=downloads
+    license: *unknown_terms
+    acquire:
+      access: credentialed
+      source: https://rrc.cvc.uab.es/?ch=2&com=downloads
+      instructions: Register on the Robust Reading Competition site to open the downloads.
+    governance: *research
+    scheme: *case_scheme
+    splits:
+      train:
+      test:
+    expect: {test: 1095}
+    notes:
+    - The terms, if any, are shown only to registered users of the Robust Reading Competition
+      site; they were not read.
+    - 'test: the 1095-word version; several papers use a filtered version of 857 words.'
+
+  IC15-STR:
+    title: ICDAR 2015 Incidental Scene Text, word recognition
+    lineage:
+      paper: Karatzas et al., "ICDAR 2015 Competition on Robust Reading", ICDAR 2015,
+        https://doi.org/10.1109/ICDAR.2015.7333942
+      source: https://rrc.cvc.uab.es/?ch=4&com=downloads
+    license: *unknown_terms
+    acquire:
+      access: credentialed
+      source: https://rrc.cvc.uab.es/?ch=4&com=downloads
+      instructions: Register on the Robust Reading Competition site to open the downloads.
+    governance: *research
+    scheme: *case_scheme
+    splits:
+      train:
+      test:
+    expect: {test: 2077}
+    notes:
+    - The terms, if any, are shown only to registered users of the Robust Reading Competition
+      site; they were not read.
+    - 'test: the 2077-word version; several papers use a filtered version of 1811 words.'
+
+  SVTP-STR:
+    title: SVT-Perspective (SVTP)
+    lineage:
+      paper: Phan, Shivakumara, Tian and Tan, "Recognizing Text with Perspective Distortion in
+        Natural Scenes", ICCV 2013, https://doi.org/10.1109/ICCV.2013.76
+    license: *unknown_terms
+    acquire:
+      access: unknown
+      instructions: No official page was found on 2026-12-03.
+    governance: *research
+    scheme: *case_scheme
+    splits:
+      test:
+    expect: {test: 645}
+
+  CUTE80-STR:
+    title: CUTE80
+    lineage:
+      paper: Risnumawan, Shivakumara, Chan and Tan, "A Robust Arbitrary Text Detection System for
+        Natural Scene Images", Expert Systems with Applications 41(18), 2014,
+        https://doi.org/10.1016/j.eswa.2014.07.008
+      source: http://www.cs-chan.com/downloads_CUTE80_dataset.html
+    license:
+      name: non-commercial use (stated on the official page)
+      url: http://www.cs-chan.com/downloads_CUTE80_dataset.html
+      redistribution: unstated
+      commercial: forbidden
+      checked: *checked
+    acquire:
+      access: open
+      source: http://www.cs-chan.com/downloads_CUTE80_dataset.html
+    governance: *research_nc
+    scheme: *case_scheme
+    splits:
+      test:
+    expect: {test: 288}
+
+  SVHN-STR:
+    title: Street View House Numbers (SVHN), cropped digits
+    lineage:
+      paper: Netzer et al., "Reading Digits in Natural Images with Unsupervised Feature
+        Learning", NIPS Workshop on Deep Learning and Unsupervised Feature Learning 2011
+      source: http://ufldl.stanford.edu/housenumbers/
+      images: Google Street View
+    license:
+      name: non-commercial use only (stated on the official page)
+      url: http://ufldl.stanford.edu/housenumbers/
+      redistribution: unstated
+      commercial: forbidden
+      checked: *checked
+    acquire:
+      access: open
+      source: http://ufldl.stanford.edu/housenumbers/
+    governance: *research_nc
+    scheme: one digit per crop, as a string; the copy labels the digit 0 as "10"
+    splits:
+      train:
+      test:
+      extra:
+    expect: {test: 26032}
+    notes:
+    - The cropped digits (format 2) label the digit 0 as 10; protocols map it to "0".
+
+  COCO-Text-V2-STR:
+    title: COCO-Text V2
+    lineage:
+      paper: 'Veit, Matera, Neumann, Matas and Belongie, "COCO-Text: Dataset and Benchmark for
+        Text Detection and Recognition in Natural Images", arXiv 2016,
+        https://arxiv.org/abs/1601.07140'
+      source: https://bgshih.github.io/cocotext/
+      images: MS COCO 2014 (Flickr images), https://cocodataset.org/#termsofuse
+    license:
+      name: CC-BY-4.0 (annotations)
+      url: https://bgshih.github.io/cocotext/
+      redistribution: unstated
+      commercial: unstated
+      checked: *checked
+    acquire:
+      access: open
+      source: https://bgshih.github.io/cocotext/
+      instructions: Annotations from the official page, images from MS COCO 2014.
+    governance: *research
+    scheme: *case_scheme
+    splits:
+      train:
+      valid:
+        note: the labelled split used for testing, since no test labels are released
+    expect: {valid: 13697}
+    notes:
+    - The annotations are under CC BY 4.0; the images are not owned by COCO and follow the
+      Flickr Terms of Use, so redistribution and commercial use of the crops are not cleared.
+
+  TextZoom-STR:
+    title: TextZoom
+    lineage:
+      paper: Wang et al., "Scene Text Image Super-Resolution in the Wild", ECCV 2020,
+        https://doi.org/10.1007/978-3-030-58607-2_38
+      source: https://github.com/JasonBoy1/TextZoom
+      images: SR-RAW and RealSR
+    license: *unknown_terms
+    acquire:
+      access: open
+      source: https://github.com/JasonBoy1/TextZoom
+    governance: *research
+    scheme: *case_scheme
+    splits:
+      test:
+        note: the high-resolution crops of the easy, medium and hard test sets
+    expect: {test: 4371}
+    notes:
+    - The copy holds 4371 of the 4373 test crops; 2 easy crops are missing.
+
+  Union14M-L-STR:
+    title: Union14M-L and Union14M-Benchmark
+    lineage:
+      paper: 'Jiang, Wang, Peng, Liu and Jin, "Revisiting Scene Text Recognition: A Data
+        Perspective", ICCV 2023, https://doi.org/10.1109/ICCV51070.2023.01878'
+      source: https://github.com/Mountchicken/Union14M
+      images: 14 public datasets, listed with their licenses in docs/source_dataset.md of the
+        official repository
+    license:
+      name: unknown (MIT for the code only)
+      url: https://github.com/Mountchicken/Union14M
+      redistribution: unstated
+      commercial: unstated
+      checked: *checked
+    acquire:
+      access: open
+      source: https://github.com/Mountchicken/Union14M
+    governance: *research_nc
+    scheme: *case_scheme
+    splits:
+      train:
+      benchmark_artistic:
+      benchmark_contextless:
+      benchmark_curve:
+      benchmark_incomplete:
+        note: the label is the visible, truncated text, not the full word
+      benchmark_incomplete_ori:
+        official: false
+        note: the same words before truncation, in separate crops; not one of the 7 categories
+          of the paper
+      benchmark_multi_oriented:
+      benchmark_multi_words:
+      benchmark_salient:
+    expect:
+      benchmark_artistic: 900
+      benchmark_contextless: 779
+      benchmark_curve: 2426
+      benchmark_incomplete: 1495
+      benchmark_incomplete_ori: 1495
+      benchmark_multi_oriented: 1369
+      benchmark_multi_words: 829
+      benchmark_salient: 1585
+    notes:
+    - The source datasets include parts under non-commercial and share-alike licenses, so
+      commercial use of the whole set is not cleared.
+    - The copy also has test and valid splits of 400000 crops each, with identical files; they
+      are not described here.
+
+  MJSynth-STR:
+    title: MJSynth (Synth90k)
+    lineage:
+      paper: Jaderberg, Simonyan, Vedaldi and Zisserman, "Synthetic Data and Artificial Neural
+        Networks for Natural Scene Text Recognition", arXiv 2014, https://arxiv.org/abs/1406.2227
+      source: https://www.robots.ox.ac.uk/~vgg/data/text/
+    license: *unknown_terms
+    acquire:
+      access: open
+      source: https://www.robots.ox.ac.uk/~vgg/data/text/
+    governance: *research
+    scheme: *case_scheme
+    splits:
+      train:
+      valid:
+      test:
+    notes:
+    - The sizes are those of the copy; they were not checked against the official annotation
+      lists.
+
+  SynthText-STR:
+    title: SynthText in the Wild, word crops
+    lineage:
+      paper: Gupta, Vedaldi and Zisserman, "Synthetic Data for Text Localisation in Natural
+        Images", CVPR 2016, https://doi.org/10.1109/CVPR.2016.254
+      source: https://www.robots.ox.ac.uk/~vgg/data/scenetext/
+    license:
+      name: VGG Terms of Access, dataset group 2
+      url: https://www.robots.ox.ac.uk/~vgg/terms/dataset-group-2-access.html
+      redistribution: forbidden
+      commercial: forbidden
+      checked: *checked
+    acquire:
+      access: license_agreement
+      source: https://www.robots.ox.ac.uk/~vgg/data/scenetext/
+      instructions: The official page says its download links are no longer available.
+    governance:
+      access: licensed
+      allowed_uses: [research, no_redistribution, no_commercial]
+    scheme: *case_scheme
+    variant: false
+    splits:
+      train:
+        official: false
+        note: word crops cut from the scene images; the size of the copy used in the DTR study
+    notes:
+    - The terms grant a non-commercial research licence for 12 months, after which the content
+      must be deleted, and forbid making it available to third parties.

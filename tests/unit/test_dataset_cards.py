@@ -1,0 +1,181 @@
+"""Dataset cards: validation, round trip, catalog loading, and the cards of the STR catalog."""
+
+from __future__ import annotations
+
+import copy
+from pathlib import Path
+
+import pytest
+import yaml
+
+from tysirai.catalog.cards import CARD_FILE, DatasetCard, load_catalog
+from tysirai.models.cards import CITATION_NEEDED, CardError
+
+ROOT = Path(__file__).resolve().parents[2]
+SHA = "0" * 64
+
+TOY = {
+    "name": "tysirai/Toy-STR",
+    "version": "v1",
+    "title": "Toy words",
+    "tasks": ["str/recognition"],
+    "license": {
+        "name": "CC-BY-4.0",
+        "url": "https://example.org/terms",
+        "redistribution": "allowed",
+        "commercial": "allowed",
+        "checked": "2026-12-03",
+    },
+    "acquire": {"access": "open", "source": "https://example.org"},
+    "governance": {"access": "public", "allowed_uses": ["research"]},
+    "samples": {"id": "{split}/{row}", "media": {"image": "image"}},
+    "layers": {"text": {"type": "text.labels", "scheme": "word transcription"}},
+    "splits": {"test": {"size": 2}},
+    "variants": {
+        "hf-mirror": {
+            "host": "huggingface",
+            "repo": "org/toy",
+            "revision": "abc",
+            "format": "parquet",
+            "columns": {"image": "image", "text": "text"},
+            "splits": {"test": ["data/test-00000-of-00001.parquet"]},
+            "files": {"data/test-00000-of-00001.parquet": SHA},
+        }
+    },
+}
+
+
+def toy(**changes: object) -> dict:
+    data = copy.deepcopy(TOY)
+    data.update(changes)
+    return data
+
+
+def errors(data: dict) -> str:
+    with pytest.raises(CardError) as info:
+        DatasetCard.parse(data)
+    return "; ".join(info.value.errors)
+
+
+def test_valid_card_and_defaults() -> None:
+    card = DatasetCard.parse(toy())
+    assert card.card == "dataset-card/1"
+    assert card.short_name == "Toy-STR"
+    assert card.lineage.paper == CITATION_NEEDED
+    assert card.layers["text"].level == "sample" and card.layers["text"].coverage == 1.0
+    assert card.splits["test"].official is True
+    assert card.governance.status == "active"
+
+
+def test_round_trip(tmp_path: Path) -> None:
+    card = DatasetCard.parse(toy(notes=["one fact"]))
+    path = card.save(tmp_path / "Toy-STR")
+    assert path.name == CARD_FILE
+    assert DatasetCard.load(path.parent) == card
+    assert b"\r\n" not in path.read_bytes()
+    assert "notes" not in DatasetCard.parse(toy()).to_yaml()
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"name": "Toy-STR"}, "name"),
+        ({"name": "tysirai/Toy-STR@v1"}, "without a version"),
+        ({"version": "1"}, "version"),
+        ({"tasks": []}, "tasks"),
+        ({"splits": {"test": {"size": 0}}}, "splits.test.size"),
+        ({"extra": 1}, "extra"),
+        ({"notes": ["two\nlines"]}, "notes"),
+    ],
+)
+def test_invalid_fields(change: dict, message: str) -> None:
+    assert message in errors(toy(**change))
+
+
+def test_license_terms_are_closed() -> None:
+    data = toy()
+    data["license"]["redistribution"] = "maybe"
+    assert "license.redistribution" in errors(data)
+
+
+def test_variant_checks() -> None:
+    data = toy()
+    data["variants"]["hf-mirror"]["files"] = {"data/test-00000-of-00001.parquet": "abc"}
+    assert "not a SHA-256" in errors(data)
+    data = toy()
+    data["variants"]["hf-mirror"]["splits"]["test"] = ["data/other.parquet"]
+    assert "not in files" in errors(data)
+    data = toy()
+    data["variants"]["hf-mirror"]["files"] = {"../escape.parquet": SHA}
+    data["variants"]["hf-mirror"]["splits"]["test"] = ["../escape.parquet"]
+    assert "files" in errors(data)
+
+
+def test_variant_location_is_optional_but_complete() -> None:
+    data = toy()
+    for key in ("host", "repo", "revision"):
+        del data["variants"]["hf-mirror"][key]
+    assert DatasetCard.parse(data).variants["hf-mirror"].repo is None
+    data = toy()
+    del data["variants"]["hf-mirror"]["repo"]
+    assert "host and repo" in errors(data)
+    data = toy()
+    del data["variants"]["hf-mirror"]["host"]
+    del data["variants"]["hf-mirror"]["repo"]
+    assert "revision needs host" in errors(data)
+
+
+def test_card_without_variants() -> None:
+    assert DatasetCard.parse(toy(variants={})).variants == {}
+
+
+def test_variant_must_match_the_card() -> None:
+    data = toy()
+    data["variants"]["hf-mirror"]["splits"]["train"] = ["data/test-00000-of-00001.parquet"]
+    assert "not splits of the card" in errors(data)
+    data = toy()
+    del data["variants"]["hf-mirror"]["columns"]["text"]
+    assert "no column for ['text']" in errors(data)
+    data = toy()
+    data["variants"]["hf-mirror"]["columns"]["label"] = "label"
+    assert "not media or layers" in errors(data)
+
+
+def test_layers_and_media_do_not_share_names() -> None:
+    data = toy()
+    data["layers"]["image"] = {"type": "text.labels", "scheme": "x"}
+    assert "also media names" in errors(data)
+
+
+def test_load_catalog(tmp_path: Path) -> None:
+    DatasetCard.parse(toy()).save(tmp_path / "Toy-STR")
+    other = toy(name="tysirai/Other-STR")
+    DatasetCard.parse(other).save(tmp_path / "Other-STR")
+    assert sorted(load_catalog(tmp_path)) == ["tysirai/Other-STR", "tysirai/Toy-STR"]
+
+
+def test_load_catalog_reports_every_problem(tmp_path: Path) -> None:
+    DatasetCard.parse(toy()).save(tmp_path / "Wrong-Folder")
+    (tmp_path / "Broken").mkdir()
+    (tmp_path / "Broken" / CARD_FILE).write_text(yaml.safe_dump({"name": 1}), encoding="utf-8")
+    with pytest.raises(CardError) as info:
+        load_catalog(tmp_path)
+    text = str(info.value)
+    assert "does not match" in text and "Broken" in text
+
+
+def test_str_catalog() -> None:
+    """The cards of the STR catalog are valid and follow the catalog rules."""
+    cards = load_catalog(ROOT / "catalog" / "datasets")
+    assert cards, "the STR catalog is empty"
+    for name, card in cards.items():
+        assert name.startswith("tysirai/") and name.endswith("-STR"), name
+        assert card.tasks == ["str/recognition"], name
+        for variant in card.variants.values():  # cards name only official sources
+            assert variant.host is None and variant.repo is None, name
+        if card.license.name != "unknown":
+            assert card.license.url, f"{name}: the terms must have a source"
+        if card.license.redistribution != "allowed":
+            assert "no_redistribution" in card.governance.allowed_uses, name
+        if card.license.commercial == "forbidden":
+            assert "no_commercial" in card.governance.allowed_uses, name

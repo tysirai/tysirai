@@ -3,6 +3,8 @@
 - [Quickstart](quickstart.md): install, write a graph, validate, run, save and load.
 - [The graph format](graph-format.md): every field, input types, node kinds, ports, versions.
 - [Model cards](model-cards.md): `tysirai_card.yaml`, its fields and its checks.
+- [Dataset cards](dataset-cards.md): `card.yaml` of a dataset, its fields and its checks; the STR catalog.
+- [STR dataset licenses](str-dataset-licenses.md): the terms of the 13 STR datasets, from their official sources.
 - [Fidelity sets](fidelity.md): published inputs and expected outputs, and `tysirai models check`.
 - [Rebuild repositories](rebuild.md): weight maps that produce the weights of a model locally from its original checkpoint.
 - [DTR configurations](dtr.md): converting DTR `PipelineConfig` files and weights to TysirAI.

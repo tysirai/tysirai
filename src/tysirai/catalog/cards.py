@@ -1,4 +1,312 @@
-"""Dataset cards: layers, schemes, fingerprints.
+"""Dataset cards: `card.yaml`, the description of one dataset in a catalog.
 
-Built on: pydantic, PyYAML.
+A card states what a dataset is (name, version, tasks), where it comes from (lineage), under
+which terms (license, governance), how to obtain it (acquire), what a sample is and which
+labels it carries (samples, layers), its splits with their sizes, and the known copies of the
+data (variants), each with the SHA-256 of every file. The project hosts no data: a card points
+to the copies, and the data scanner recognizes a local copy from its variant.
+
+A catalog is a folder with one sub-folder per dataset, named after the dataset
+(`<catalog>/<name>/card.yaml`); `load_catalog` reads and checks all of them.
+
+Built on: pydantic, pyyaml.
 """
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import re
+import uuid
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from tysirai.hosts.integrity import IntegrityError, check_relative
+from tysirai.hosts.names import RefError, check_version, parse_ref
+from tysirai.models.cards import CITATION_NEEDED, CardError
+
+__all__ = [
+    "CARD_FILE",
+    "DATASET_CARD_SCHEMA",
+    "Acquire",
+    "DatasetCard",
+    "DatasetLicense",
+    "DatasetLineage",
+    "Governance",
+    "Layer",
+    "Samples",
+    "Split",
+    "Variant",
+    "load_catalog",
+]
+
+CARD_FILE = "card.yaml"
+DATASET_CARD_SCHEMA: Literal["dataset-card/1"] = "dataset-card/1"
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+NonEmpty = Annotated[str, Field(min_length=1)]
+Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
+"""One line of plain text, not blank."""
+Terms = Literal["allowed", "forbidden", "unstated"]
+"""What the terms of a dataset say about a use: `unstated` when they say nothing."""
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class DatasetLicense(_Strict):
+    """The terms of the data, as the official source states them, and when they were read."""
+
+    name: NonEmpty
+    """SPDX identifier, short name of the terms, or `unknown`."""
+    url: NonEmpty | None = None
+    """Page where the terms were read."""
+    redistribution: Terms
+    commercial: Terms
+    checked: dt.date
+    """Date the terms were last read at `url`."""
+
+
+class DatasetLineage(_Strict):
+    """Where the dataset comes from. Unknown references stay `[CITATION NEEDED]`."""
+
+    paper: NonEmpty = CITATION_NEEDED
+    source: NonEmpty = CITATION_NEEDED
+    """Official page of the dataset."""
+    images: NonEmpty | None = None
+    """Origin of the images when another dataset or collection provides them."""
+
+
+class Acquire(_Strict):
+    """How a user obtains the data from its official source."""
+
+    access: Literal["open", "request_form", "license_agreement", "credentialed", "unknown"]
+    """`unknown` when no official way to obtain the data was found."""
+    source: NonEmpty = CITATION_NEEDED
+    """Official page to obtain the data from."""
+    instructions: Line | None = None
+
+
+class Governance(_Strict):
+    """Status of the dataset and the uses its terms allow."""
+
+    status: Literal["active", "deprecated", "withdrawn", "restricted"] = "active"
+    access: Literal["public", "licensed", "credentialed", "local_only"]
+    allowed_uses: list[NonEmpty] = Field(min_length=1)
+    """For example `research`, `no_redistribution`, `no_commercial`."""
+    personal_data: list[NonEmpty] = Field(default_factory=list)
+    """Kinds of personal data in the samples: `faces`, `voice`, `location`, ..."""
+
+
+class Samples(_Strict):
+    """What one sample is: its stable id and its media."""
+
+    id: NonEmpty
+    """Rule that gives the `sample_id`, for example `{split}/{row}`."""
+    media: dict[str, NonEmpty] = Field(min_length=1)
+    """Media name to its data type, for example `{"image": "image"}`."""
+
+
+class Layer(_Strict):
+    """One kind of label."""
+
+    level: Literal[
+        "sample", "instance", "frame", "segment", "track", "region",
+        "point", "pixel", "voxel", "pair", "group",
+    ] = "sample"  # fmt: skip
+    type: NonEmpty
+    """Semantic type, for example `text.labels`."""
+    scheme: Line
+    """What exactly was annotated and how."""
+    coverage: float = Field(default=1.0, ge=0.0, le=1.0)
+    """Share of the samples that carry the label."""
+    sensitive: bool = False
+
+
+class Split(_Strict):
+    """One split of the dataset and its number of samples."""
+
+    size: int = Field(ge=1)
+    official: bool = True
+    """`True` if the authors of the dataset define the split."""
+    note: Line | None = None
+
+
+class Variant(_Strict):
+    """One known copy of the data: its files, how they map to the card, and where it is.
+
+    The location (`host`, `repo`, `revision`) is optional: a variant without one is known
+    only by its files, so the scanner recognizes a local copy without the card naming a
+    place to download it from.
+    """
+
+    host: NonEmpty | None = None
+    """Kind of host backend: `huggingface`, `filesystem`, ..."""
+    repo: NonEmpty | None = None
+    """Repository or folder on that host, for example `org/name`."""
+    revision: NonEmpty | None = None
+    """Host revision of the files (a commit), when the host has one."""
+    format: NonEmpty
+    """File format, for example `parquet`."""
+    columns: dict[str, NonEmpty] = Field(min_length=1)
+    """Media or layer name of the card to its column in the files."""
+    splits: dict[str, list[NonEmpty]] = Field(min_length=1)
+    """Split name to its files, in reading order."""
+    files: dict[str, str] = Field(min_length=1)
+    """SHA-256 of every data file of the variant."""
+
+    @model_validator(mode="after")
+    def _check(self) -> Variant:
+        if (self.host is None) != (self.repo is None):
+            raise ValueError("host and repo are given together")
+        if self.revision is not None and self.host is None:
+            raise ValueError("revision needs host and repo")
+        bad = sorted(k for k, v in self.files.items() if not _SHA256.fullmatch(v))
+        if bad:
+            raise ValueError(f"files: not a SHA-256 for {bad}")
+        for rel in self.files:
+            try:
+                check_relative(rel)
+            except IntegrityError as exc:
+                raise ValueError(f"files: {exc}") from None
+        for split, names in self.splits.items():
+            if not names:
+                raise ValueError(f"splits.{split}: no file")
+            missing = sorted(set(names) - set(self.files))
+            if missing:
+                raise ValueError(f"splits.{split}: {missing} are not in files")
+        return self
+
+
+class DatasetCard(_Strict):
+    """The card of one dataset version."""
+
+    card: Literal["dataset-card/1"] = DATASET_CARD_SCHEMA
+    name: NonEmpty
+    """Logical name `org/name`."""
+    version: NonEmpty
+    """Frozen version `v1`, `v2`, ..."""
+    title: Line
+    """Name of the dataset as its authors write it."""
+    tasks: list[NonEmpty] = Field(min_length=1)
+    """Tasks the dataset serves, for example `str/recognition`."""
+    lineage: DatasetLineage = Field(default_factory=DatasetLineage)
+    license: DatasetLicense
+    acquire: Acquire
+    governance: Governance
+    samples: Samples
+    layers: dict[str, Layer] = Field(min_length=1)
+    splits: dict[str, Split] = Field(min_length=1)
+    variants: dict[str, Variant] = Field(default_factory=dict)
+    """Known copies of the data; none when no copy can be described."""
+    notes: list[Line] = Field(default_factory=list)
+    """Facts a user should know (fixes, quirks of a copy, terms), one line each."""
+
+    @model_validator(mode="after")
+    def _check(self) -> DatasetCard:
+        try:
+            ref = parse_ref(self.name)
+        except RefError as exc:
+            raise ValueError(f"name: {exc}") from None
+        if ref.kind != "logical" or ref.version is not None:
+            raise ValueError(f"name: expected 'org/name' without a version, got {self.name!r}")
+        try:
+            check_version(self.version)
+        except RefError as exc:
+            raise ValueError(f"version: {exc}") from None
+        clash = sorted(set(self.samples.media) & set(self.layers))
+        if clash:
+            raise ValueError(f"layers: {clash} are also media names")
+        fields = set(self.samples.media) | set(self.layers)
+        for key, variant in self.variants.items():
+            unknown = sorted(set(variant.splits) - set(self.splits))
+            if unknown:
+                raise ValueError(f"variants.{key}.splits: {unknown} are not splits of the card")
+            unmapped = sorted(fields - set(variant.columns))
+            if unmapped:
+                raise ValueError(f"variants.{key}.columns: no column for {unmapped}")
+            extra = sorted(set(variant.columns) - fields)
+            if extra:
+                raise ValueError(f"variants.{key}.columns: {extra} are not media or layers")
+        return self
+
+    @property
+    def short_name(self) -> str:
+        """The name without its organization: `IIIT5K-STR` for `tysirai/IIIT5K-STR`."""
+        return self.name.split("/", 1)[1]
+
+    def to_yaml(self) -> str:
+        """The card as YAML, in field order."""
+        data = self.model_dump(mode="json", exclude_none=True)
+        if not data["notes"]:
+            del data["notes"]
+        return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
+
+    def save(self, folder: str | Path) -> Path:
+        """Write `card.yaml` into `folder` (created if needed), through a temporary file."""
+        folder = Path(folder)
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / CARD_FILE
+        tmp = path.with_name(f".{CARD_FILE}.{uuid.uuid4().hex}.tmp")
+        try:
+            tmp.write_text(self.to_yaml(), encoding="utf-8", newline="\n")
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+        return path
+
+    @classmethod
+    def load(cls, path: str | Path) -> DatasetCard:
+        """Read a card file, or `card.yaml` of a folder. Raises `CardError`."""
+        path = Path(path)
+        if path.is_dir():
+            path = path / CARD_FILE
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+            raise CardError([f"cannot read the card: {exc}"], str(path)) from None
+        return cls.parse(data, source=str(path))
+
+    @classmethod
+    def parse(cls, data: Any, source: str | None = None) -> DatasetCard:
+        """Validate card data; every problem is listed with its field path."""
+        if not isinstance(data, dict):
+            raise CardError(["the card must be a mapping"], source)
+        try:
+            return cls.model_validate(data)
+        except ValidationError as exc:
+            errors = [
+                f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['msg']}"
+                for e in exc.errors()
+            ]
+            raise CardError(errors, source) from None
+
+
+def load_catalog(folder: str | Path) -> dict[str, DatasetCard]:
+    """Read every card of a catalog folder: `<folder>/<name>/card.yaml`, keyed by full name.
+
+    Each sub-folder must be named after its dataset, and names must be unique. Raises
+    `CardError` listing the problems of every card.
+    """
+    folder = Path(folder)
+    cards: dict[str, DatasetCard] = {}
+    problems: list[str] = []
+    for path in sorted(folder.glob(f"*/{CARD_FILE}")):
+        try:
+            card = DatasetCard.load(path)
+        except CardError as exc:
+            problems.append(str(exc))
+            continue
+        if card.short_name != path.parent.name:
+            problems.append(f"{path}: folder {path.parent.name!r} does not match {card.name!r}")
+        elif card.name in cards:
+            problems.append(f"{path}: {card.name!r} is defined twice")
+        else:
+            cards[card.name] = card
+    if problems:
+        raise CardError(problems, str(folder))
+    return cards
