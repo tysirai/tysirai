@@ -71,7 +71,7 @@ Node classes declare their ports; the document only binds them.
 
 ## 5. Node kinds
 
-| Kind | Purpose | Reference executor in v0.0.1 |
+| Kind | Purpose | Reference executor in v0.0.2 |
 |---|---|---|
 | `module` | a step of the forward pass | runs |
 | `split` | one item to many (faces in an image, patches) | validated only |
