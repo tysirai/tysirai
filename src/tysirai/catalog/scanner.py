@@ -267,7 +267,10 @@ def scan(
         copy = check_copy(card, key, variant, base, registry)
         if len(copy.files) > len(copy.changed):  # at least one file matches its SHA-256
             copies.append(copy)
-    return copies
+    # Versions of one dataset can share files: in a folder that is a complete copy of one
+    # version, the other versions of the same name are not reported as changed copies.
+    complete = {(c.name, c.root) for c in copies if c.complete}
+    return [c for c in copies if c.complete or (c.name, c.root) not in complete]
 
 
 def _raise(error: OSError) -> None:

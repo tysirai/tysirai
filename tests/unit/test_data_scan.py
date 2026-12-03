@@ -283,3 +283,12 @@ def test_scan_knows_every_version_of_every_catalog(env: dict[str, Path], tmp_pat
     assert {("lab/Toy-STR", "v1"), ("lab/Toy-STR", "v2")} <= {(c.name, c.version) for c in cards}
     found = {c.version for c in scan([env["root"]], cards)}
     assert found == {"v1", "v2"}  # same files: a copy of both versions
+
+
+def test_a_complete_version_hides_changed_sibling_versions(env: dict[str, Path], tmp_path) -> None:
+    card = toy_card(env)
+    variant = card.variants["parquet"].model_copy(deep=True)
+    variant.files[TRAIN] = "f" * 64  # v2 shares the test file and expects another train file
+    sibling = card.model_copy(update={"version": "v2", "variants": {"parquet": variant}})
+    (copy,) = scan([env["root"]], [card, sibling])
+    assert copy.version == "v1" and copy.complete
