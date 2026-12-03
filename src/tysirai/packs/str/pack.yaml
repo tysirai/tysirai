@@ -1,3 +1,3 @@
 name: str
 task: text/recognition/scene
-requires: [vision, text]
+requires: [vision, data, text]

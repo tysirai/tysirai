@@ -2,6 +2,27 @@
 
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.0.3] - 2026-12-04
+
+Datasets, evaluation and the first leaderboard: the 10 STR models are evaluated on 18 test sets,
+and the results are published with their predictions and shown on a public board.
+
+### Added
+
+- Dataset cards (`dataset-card/1`) and the STR catalog of 13 datasets, packaged with the wheel: license (redistribution and commercial use stated separately), how to acquire the data from its official source, governance, splits with their sizes, and the SHA-256 of the files of known copies. TysirAI hosts no data.
+- `tysirai data scan` and `tysirai data list`: find local copies of cataloged datasets by their checksums, check them, and record them in a local registry; `tysirai.load_dataset` reads a split of a local copy, built on `datasets`.
+- Protocols (`protocol/1`): pinned datasets in table order, groups and their averages, label maps, and text normalization. `str/benchmark@v1`: the classic suite, three harder real-world sets and the Union14M-Benchmark, scored with word accuracy and 1 - NED (equal to DTR's metrics).
+- `tysirai.evaluate` and `tysirai evaluate NAME --protocol P`: one evaluation loop for all models, writing a run identified by a hash of the model (graph and weights), the protocol, the data, the limit and the framework version. Runs hold every prediction, the scores, the environment and the complexity (parameters and FLOPs); an interrupted run resumes. `tysirai runs list` and `tysirai runs merge` (runs from several machines, checked against their checksums).
+- Leaderboards: specification `board/1` and `tysirai leaderboard build SPEC --out DIR`, which checks one run per model (the published files of the model version, the protocol content, no limit) and writes `board.json`, `results.jsonl` and the predictions without labels. The same runs give the same files.
+- The STR board (`boards/str.yaml`): the 10 models ranked by the mean word accuracy over 17 test sets. Results and predictions are published in [tysirai/STR-Leaderboard-results](https://huggingface.co/datasets/tysirai/STR-Leaderboard-results) (CC BY 4.0; snapshot `2026.1`) and shown in the Space [tysirai/STR-Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard), with a ranking per test set and accuracy against cost.
+- Extras `data` (`datasets`) and `text` (`rapidfuzz`); evaluating the STR models needs `tysirai[vision,data,text]`.
+- Issue template "Request a model".
+- Documentation: dataset cards, STR dataset licenses, data access, protocols, evaluation and runs, measured results of the STR models (and the causes of their differences with the DTR study), leaderboards.
+
+### Fixed
+
+- The FLOP count failed on models that feed a parameter to a module (SRN): parameters stop requiring a gradient during the count.
+
 ## [0.0.2] - 2026-12-03
 
 Hosts, model cards and the first published models: 10 scene text recognition (STR) models load by name from Hugging Face.
