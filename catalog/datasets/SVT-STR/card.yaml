@@ -1,0 +1,58 @@
+card: dataset-card/1
+name: tysirai/SVT-STR
+version: v1
+title: Street View Text (SVT)
+tasks:
+- str/recognition
+lineage:
+  paper: Wang, Babenko and Belongie, "End-to-End Scene Text Recognition", ICCV 2011, https://doi.org/10.1109/ICCV.2011.6126402
+  source: https://vision.ucsd.edu/node/175
+  images: Google Street View
+license:
+  name: unknown
+  redistribution: unstated
+  commercial: unstated
+  checked: '2026-12-03'
+acquire:
+  access: unknown
+  source: https://vision.ucsd.edu/node/175
+  instructions: The official page describes the dataset but has no download link.
+governance:
+  status: active
+  access: public
+  allowed_uses:
+  - research
+  - no_redistribution
+  personal_data: []
+samples:
+  id: '{split}/{row}'
+  media:
+    image: image
+layers:
+  text:
+    level: sample
+    type: text.labels
+    scheme: word transcription of the crop, with the case of the copy
+    coverage: 1.0
+    sensitive: false
+splits:
+  train:
+    size: 257
+    official: true
+  test:
+    size: 647
+    official: true
+variants:
+  parquet:
+    format: parquet
+    columns:
+      image: image
+      text: text
+    splits:
+      train:
+      - data/train-00000-of-00001-a03326bd51408eb8.parquet
+      test:
+      - data/test-00000-of-00001-6be831af3395fbf6.parquet
+    files:
+      data/train-00000-of-00001-a03326bd51408eb8.parquet: 73eb6956279701a00af41dad887df60ee4dd66c74134f6b102f40bb1b49ef4bf
+      data/test-00000-of-00001-6be831af3395fbf6.parquet: 33e589665288546c4cd28cede42ec3c41916183893ef9252eacb5e0eb82a967a

@@ -1,0 +1,61 @@
+card: dataset-card/1
+name: tysirai/IC13-STR
+version: v1
+title: ICDAR 2013 Focused Scene Text, word recognition
+tasks:
+- str/recognition
+lineage:
+  paper: Karatzas et al., "ICDAR 2013 Robust Reading Competition", ICDAR 2013, https://doi.org/10.1109/ICDAR.2013.221
+  source: https://rrc.cvc.uab.es/?ch=2&com=downloads
+license:
+  name: unknown
+  redistribution: unstated
+  commercial: unstated
+  checked: '2026-12-03'
+acquire:
+  access: credentialed
+  source: https://rrc.cvc.uab.es/?ch=2&com=downloads
+  instructions: Register on the Robust Reading Competition site to open the downloads.
+governance:
+  status: active
+  access: public
+  allowed_uses:
+  - research
+  - no_redistribution
+  personal_data: []
+samples:
+  id: '{split}/{row}'
+  media:
+    image: image
+layers:
+  text:
+    level: sample
+    type: text.labels
+    scheme: word transcription of the crop, with the case of the copy
+    coverage: 1.0
+    sensitive: false
+splits:
+  train:
+    size: 848
+    official: true
+  test:
+    size: 1095
+    official: true
+variants:
+  parquet:
+    format: parquet
+    columns:
+      image: image
+      text: text
+    splits:
+      train:
+      - data/train-00000-of-00001.parquet
+      test:
+      - data/test-00000-of-00001.parquet
+    files:
+      data/train-00000-of-00001.parquet: e32b7e9c0e6e56a43f2b54d9ae1353fd687670fa0b856bf5a5471b80dc2f1998
+      data/test-00000-of-00001.parquet: 00c0ae7098f55382835ad76e1a8ae5e8a470e06889ceb40dbea7a5cf1381dcb2
+notes:
+- The terms, if any, are shown only to registered users of the Robust Reading Competition site; they were
+  not read.
+- 'test: the 1095-word version; several papers use a filtered version of 857 words.'

@@ -1,0 +1,61 @@
+card: dataset-card/1
+name: tysirai/IIIT5K-STR
+version: v1
+title: IIIT 5K-Word
+tasks:
+- str/recognition
+lineage:
+  paper: Mishra, Alahari and Jawahar, "Scene Text Recognition Using Higher Order Language Priors", BMVC
+    2012, https://doi.org/10.5244/C.26.127
+  source: https://cvit.iiit.ac.in/research/projects/cvit-projects/the-iiit-5k-word-dataset
+license:
+  name: unknown
+  redistribution: unstated
+  commercial: unstated
+  checked: '2026-12-03'
+acquire:
+  access: unknown
+  source: https://cvit.iiit.ac.in/research/projects/cvit-projects/the-iiit-5k-word-dataset
+  instructions: The official page did not load on 2026-12-03.
+governance:
+  status: active
+  access: public
+  allowed_uses:
+  - research
+  - no_redistribution
+  personal_data: []
+samples:
+  id: '{split}/{row}'
+  media:
+    image: image
+layers:
+  text:
+    level: sample
+    type: text.labels
+    scheme: word transcription of the crop, with the case of the copy
+    coverage: 1.0
+    sensitive: false
+splits:
+  train:
+    size: 2000
+    official: true
+  test:
+    size: 3000
+    official: true
+variants:
+  parquet:
+    format: parquet
+    columns:
+      image: image
+      text: text
+    splits:
+      train:
+      - data/train-00000-of-00001-4d60805e03c4975c.parquet
+      test:
+      - data/test-00000-of-00001-38205aae07e3f425.parquet
+    files:
+      data/train-00000-of-00001-4d60805e03c4975c.parquet: e2afa9608871c63c8991e945a74631fc1900d268a5d127d218f59960e9c93ff1
+      data/test-00000-of-00001-38205aae07e3f425.parquet: 32fe40f1fb4594651237660ba800dd9ee7c1265789a2b8545dafd6c5d86764a3
+notes:
+- The labels are the original ones, with known errors (for example GEORGR, CHRUCH); PARSeq released corrected
+  labels, which are not used here.
