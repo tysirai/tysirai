@@ -54,6 +54,8 @@ def run(monkeypatch: pytest.MonkeyPatch, api: FakeApi, folder: Path, *flags: str
     monkeypatch.setattr(publish, "HfApi", lambda: api)
     monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "app.py", "board_data.py"})
     monkeypatch.setattr(publish, "changed", lambda f: [])
+    monkeypatch.setattr(publish, "head", lambda f: "c0ffee" * 7)
+    monkeypatch.setattr(publish, "committed", lambda f, rev, name: f"{rev[:6]}:{name}".encode())
     monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder), *flags])
     publish.main()
 
@@ -65,6 +67,8 @@ def test_a_new_space_is_created_public(monkeypatch: pytest.MonkeyPatch, folder: 
     assert api.parents == ["created1"]  # bound to the revision just created
     (operations,) = api.commits
     assert sorted(op.path_in_repo for op in operations) == ["README.md", "app.py", "board_data.py"]
+    contents = {op.path_in_repo: op.path_or_fileobj for op in operations}
+    assert contents["app.py"] == b"c0ffee:app.py"  # read from the commit, not the working tree
 
 
 def test_other_files_stop_the_publication(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
@@ -129,7 +133,14 @@ def test_local_changes_stop_the_publication(monkeypatch: pytest.MonkeyPatch, fol
     monkeypatch.setattr(publish, "HfApi", lambda: api)
     monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "app.py"})
     monkeypatch.setattr(publish, "changed", lambda f: ["app.py"])
+    monkeypatch.setattr(publish, "head", lambda f: "c0ffee" * 7)
     monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder)])
     with pytest.raises(SystemExit, match="differ from the last commit"):
         publish.main()
     assert api.commits == [] and api.created == []
+
+
+def test_committed_reads_a_file_at_a_commit() -> None:
+    folder = Path(__file__).parents[2] / "boards" / "spaces" / "str"
+    revision = publish.head(folder)
+    assert b"import gradio" in publish.committed(folder, revision, "app.py")

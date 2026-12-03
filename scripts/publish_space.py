@@ -3,8 +3,9 @@
     python scripts/publish_space.py [--folder boards/spaces/str] [--space tysirai/STR-Leaderboard]
                                     [--prune] [--dry-run]
 
-The files of the folder tracked by git are uploaded, from a clean working tree (a file that
-differs from the last commit stops the publication) (its README.md holds the Space
+The files of the folder tracked by git are uploaded as they are in the last commit (read with
+`git show`, not from the working tree), and a file that differs from that commit stops the
+publication; the commit is named in the message of the Space commit (its README.md holds the Space
 configuration); untracked and ignored files and symbolic links are never uploaded. The commit
 is bound to the Space revision that was listed, so it fails if the Space changed meanwhile.
 The Space is created public (Gradio) if it does not exist. Files of the Space that are not
@@ -36,13 +37,27 @@ REQUIRED = {"README.md", "app.py"}
 """Files a Space folder must publish (configuration and application)."""
 
 
-def _git(folder: Path, *args: str) -> str:
+def _git_bytes(folder: Path, *args: str) -> bytes:
     """Run git in the folder, without the GIT_* variables of the caller (which could point
     git at another index or repository)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     return subprocess.run(
         ["git", *args], cwd=folder, env=env, capture_output=True, check=True
-    ).stdout.decode("utf-8")
+    ).stdout
+
+
+def _git(folder: Path, *args: str) -> str:
+    return _git_bytes(folder, *args).decode("utf-8")
+
+
+def head(folder: Path) -> str:
+    """The commit that is published."""
+    return _git(folder, "rev-parse", "HEAD").strip()
+
+
+def committed(folder: Path, revision: str, name: str) -> bytes:
+    """The content of a file of the folder at a commit (not the working tree)."""
+    return _git_bytes(folder, "show", f"{revision}:./{name}")
 
 
 def tracked(folder: Path) -> set[str]:
@@ -78,6 +93,7 @@ def main() -> None:
     missing = sorted(REQUIRED - set(files))
     if missing:
         parser.error(f"{args.folder}: required files not tracked by git: {', '.join(missing)}")
+    revision = head(args.folder)  # the contents are read from this commit
     edited = changed(args.folder)
     if edited:  # only the committed revision is published
         sys.exit(f"stopped: files differ from the last commit: {', '.join(edited)}")
@@ -107,10 +123,10 @@ def main() -> None:
     commit = api.create_commit(
         repo_id=args.space,
         repo_type="space",
-        commit_message=args.message,
+        commit_message=f"{args.message} (tysirai {revision[:12]})",
         parent_commit=parent,
         operations=[
-            *(CommitOperationAdd(path, args.folder / path) for path in files),
+            *(CommitOperationAdd(path, committed(args.folder, revision, path)) for path in files),
             *(CommitOperationDelete(path) for path in extra),
         ],
     )
