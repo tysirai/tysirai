@@ -1,2 +1,1 @@
-"""Board tables, statistics, snapshots.
-"""
+"""Board tables, statistics, snapshots."""

@@ -1,2 +1,1 @@
-"""Leaderboards from org models run by us.
-"""
+"""Leaderboards from org models run by us."""

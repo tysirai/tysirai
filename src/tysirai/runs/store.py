@@ -109,7 +109,9 @@ def check_run(folder: Path) -> dict[str, Any]:
     actual = _files(folder)
     if actual != record.get("files"):
         changed = sorted(set(actual.items()) ^ set(record.get("files", {}).items()))
-        raise RunError(f"{folder.name}: files differ from the record: {sorted({k for k, _ in changed})}")
+        raise RunError(
+            f"{folder.name}: files differ from the record: {sorted({k for k, _ in changed})}"
+        )
     return record
 
 
@@ -138,7 +140,9 @@ class RunStore:
         """Ids of the run folders of the store (complete runs only)."""
         if not self.root.is_dir():
             return []
-        return sorted(p.name for p in self.root.iterdir() if p.is_dir() and not p.name.startswith("."))
+        return sorted(
+            p.name for p in self.root.iterdir() if p.is_dir() and not p.name.startswith(".")
+        )
 
     def partial(self, rid: str) -> Path:
         """The work folder of a run being made (kept between attempts, so a run can resume)."""
@@ -168,7 +172,9 @@ def write_json(path: Path, value: Any) -> None:
     """Write JSON through a temporary file, with LF line ends."""
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
-        tmp.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+        tmp.write_text(
+            json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
+        )
         os.replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)

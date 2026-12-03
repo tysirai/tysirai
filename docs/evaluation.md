@@ -53,7 +53,8 @@ the Python and library versions, the operating system, the processor and the GPU
 Complexity is measured once per model and kept in `<store>/.complexity/`: parameters, bytes of
 the weights, and the FLOPs of one forward pass on the first sample of the protocol, counted by
 `torch.utils.flop_counter` (operations outside PyTorch, such as Pillow resizing, are not
-counted).
+counted). The count depends on the PyTorch version, which is recorded with it
+(`flops_counter`).
 
 ## 3. Several machines
 

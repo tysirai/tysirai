@@ -2,6 +2,8 @@
 
 FLOPs are counted by `torch.utils.flop_counter` on one sample, with the input of the protocol;
 operations it does not count (for example Pillow resizing in a processor node) are not included.
+The count depends on the PyTorch version (its rules per operation change), so the version is
+recorded with it.
 
 Built on: torch.utils.flop_counter.
 """
@@ -30,4 +32,9 @@ def complexity(model: nn.Module, inputs: dict[str, Any]) -> dict[str, Any]:
     counter = FlopCounterMode(display=False)
     with torch.inference_mode(), counter:
         model(**inputs)
-    return {"parameters": parameters, "weights_bytes": size, "flops": counter.get_total_flops()}
+    return {
+        "parameters": parameters,
+        "weights_bytes": size,
+        "flops": counter.get_total_flops(),
+        "flops_counter": f"torch {torch.__version__}",  # the count depends on the version
+    }
