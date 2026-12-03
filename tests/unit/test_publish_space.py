@@ -24,11 +24,13 @@ class FakeApi:
         self.parents: list[str | None] = []
 
     def space_info(self, repo: str) -> Any:
-        if self.remote is None:
+        if self.remote is None and not self.created:
             error = publish.RepositoryNotFoundError
             raise error.__new__(error)  # its constructor needs an HTTP response
-        siblings = [type("Sibling", (), {"rfilename": name})() for name in self.remote]
-        return type("Info", (), {"sha": "parent1", "siblings": siblings})()
+        names = self.remote if self.remote is not None else [".gitattributes"]
+        siblings = [type("Sibling", (), {"rfilename": name})() for name in names]
+        sha = "parent1" if self.remote is not None else "created1"
+        return type("Info", (), {"sha": sha, "siblings": siblings})()
 
     def create_repo(self, repo: str, **kwargs: Any) -> None:
         self.created.append(kwargs)
@@ -51,6 +53,7 @@ def folder(tmp_path: Path) -> Path:
 def run(monkeypatch: pytest.MonkeyPatch, api: FakeApi, folder: Path, *flags: str) -> None:
     monkeypatch.setattr(publish, "HfApi", lambda: api)
     monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "app.py", "board_data.py"})
+    monkeypatch.setattr(publish, "changed", lambda f: [])
     monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder), *flags])
     publish.main()
 
@@ -59,6 +62,7 @@ def test_a_new_space_is_created_public(monkeypatch: pytest.MonkeyPatch, folder: 
     api = FakeApi(None)
     run(monkeypatch, api, folder)
     assert api.created == [{"repo_type": "space", "space_sdk": "gradio", "private": False}]
+    assert api.parents == ["created1"]  # bound to the revision just created
     (operations,) = api.commits
     assert sorted(op.path_in_repo for op in operations) == ["README.md", "app.py", "board_data.py"]
 
@@ -100,3 +104,32 @@ def test_only_tracked_regular_files_are_published(
 def test_the_space_folder_is_tracked_by_git() -> None:
     names = publish.tracked(Path(__file__).parents[2] / "boards" / "spaces" / "str")
     assert {"README.md", "app.py", "board_data.py", "requirements.txt"} <= names
+
+
+def test_git_variables_of_the_caller_are_ignored(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("GIT_INDEX_FILE", str(tmp_path / "other-index"))
+    names = publish.tracked(Path(__file__).parents[2] / "boards" / "spaces" / "str")
+    assert "board_data.py" in names
+
+
+def test_required_files_must_be_published(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    api = FakeApi(["README.md", "app.py"])
+    monkeypatch.setattr(publish, "HfApi", lambda: api)
+    monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "board_data.py"})
+    monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder), "--prune"])
+    with pytest.raises(SystemExit):
+        publish.main()
+    assert api.commits == []
+
+
+def test_local_changes_stop_the_publication(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    api = FakeApi(None)
+    monkeypatch.setattr(publish, "HfApi", lambda: api)
+    monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "app.py"})
+    monkeypatch.setattr(publish, "changed", lambda f: ["app.py"])
+    monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder)])
+    with pytest.raises(SystemExit, match="differ from the last commit"):
+        publish.main()
+    assert api.commits == [] and api.created == []

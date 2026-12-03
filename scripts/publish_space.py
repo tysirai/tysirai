@@ -3,7 +3,8 @@
     python scripts/publish_space.py [--folder boards/spaces/str] [--space tysirai/STR-Leaderboard]
                                     [--prune] [--dry-run]
 
-The files of the folder tracked by git are uploaded (its README.md holds the Space
+The files of the folder tracked by git are uploaded, from a clean working tree (a file that
+differs from the last commit stops the publication) (its README.md holds the Space
 configuration); untracked and ignored files and symbolic links are never uploaded. The commit
 is bound to the Space revision that was listed, so it fails if the Space changed meanwhile.
 The Space is created public (Gradio) if it does not exist. Files of the Space that are not
@@ -21,6 +22,7 @@ Built on: huggingface_hub.
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -30,14 +32,28 @@ from huggingface_hub.errors import RepositoryNotFoundError
 
 KEPT = {".gitattributes"}
 """Files of the Hub that are never deleted."""
+REQUIRED = {"README.md", "app.py"}
+"""Files a Space folder must publish (configuration and application)."""
+
+
+def _git(folder: Path, *args: str) -> str:
+    """Run git in the folder, without the GIT_* variables of the caller (which could point
+    git at another index or repository)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return subprocess.run(
+        ["git", *args], cwd=folder, env=env, capture_output=True, check=True
+    ).stdout.decode("utf-8")
 
 
 def tracked(folder: Path) -> set[str]:
     """Files of the folder tracked by git, relative to the folder."""
-    out = subprocess.run(
-        ["git", "ls-files", "-z", "--", "."], cwd=folder, capture_output=True, check=True
-    ).stdout
-    return {name for name in out.decode("utf-8").split(chr(0)) if name}
+    return {name for name in _git(folder, "ls-files", "-z", "--", ".").split(chr(0)) if name}
+
+
+def changed(folder: Path) -> list[str]:
+    """Files of the folder that differ from the last commit (modified, added or untracked)."""
+    lines = _git(folder, "status", "--porcelain", "--untracked-files=no", "--", ".")
+    return sorted(line[3:] for line in lines.splitlines() if line.strip())
 
 
 def local_files(folder: Path) -> list[str]:
@@ -58,9 +74,13 @@ def main() -> None:
     parser.add_argument("--prune", action="store_true", help="Delete Space files not in folder.")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    if not (args.folder / "README.md").is_file() or not (args.folder / "app.py").is_file():
-        parser.error(f"{args.folder} has no README.md and app.py")
     files = local_files(args.folder)
+    missing = sorted(REQUIRED - set(files))
+    if missing:
+        parser.error(f"{args.folder}: required files not tracked by git: {', '.join(missing)}")
+    edited = changed(args.folder)
+    if edited:  # only the committed revision is published
+        sys.exit(f"stopped: files differ from the last commit: {', '.join(edited)}")
     api = HfApi()
     try:
         info = api.space_info(args.space)
@@ -79,6 +99,11 @@ def main() -> None:
         sys.exit("stopped: the Space has files that are not in the folder (--prune deletes them)")
     if remote is None:
         api.create_repo(args.space, repo_type="space", space_sdk="gradio", private=False)
+        info = api.space_info(args.space)
+        extra = sorted({s.rfilename for s in info.siblings or []} - set(files) - KEPT)
+        if extra and not args.prune:
+            sys.exit(f"stopped: the new Space already has other files: {', '.join(extra)}")
+        parent = info.sha  # the first commit is bound to the revision just created
     commit = api.create_commit(
         repo_id=args.space,
         repo_type="space",
