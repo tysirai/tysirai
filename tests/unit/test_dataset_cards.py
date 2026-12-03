@@ -179,3 +179,37 @@ def test_str_catalog() -> None:
             assert "no_redistribution" in card.governance.allowed_uses, name
         if card.license.commercial == "forbidden":
             assert "no_commercial" in card.governance.allowed_uses, name
+
+
+def test_independent_problems_are_reported_apart() -> None:
+    data = toy(name="Toy-STR", version="1")
+    data["layers"]["image"] = {"type": "text.labels", "scheme": "x"}
+    with pytest.raises(CardError) as info:
+        DatasetCard.parse(data)
+    found = info.value.errors
+    assert [e.split(":", 1)[0] for e in found] == ["name", "version", "layers"]
+    data = toy()
+    data["variants"]["hf-mirror"]["files"] = {"data/test-00000-of-00001.parquet": "abc"}
+    del data["variants"]["hf-mirror"]["repo"]
+    with pytest.raises(CardError) as info:
+        DatasetCard.parse(data)
+    found = info.value.errors
+    assert "variants.hf-mirror.host: host and repo are given together" in found
+    assert any(e.startswith("variants.hf-mirror.files: not a SHA-256") for e in found)
+
+
+def test_catalog_keeps_one_entry_per_problem(tmp_path: Path) -> None:
+    bad = toy(tasks=[], splits={"test": {"size": 0}})
+    (tmp_path / "Toy-STR").mkdir()
+    (tmp_path / "Toy-STR" / CARD_FILE).write_text(yaml.safe_dump(bad), encoding="utf-8")
+    with pytest.raises(CardError) as info:
+        load_catalog(tmp_path)
+    assert len(info.value.errors) == 2
+    assert all(str(tmp_path / "Toy-STR" / CARD_FILE) in e for e in info.value.errors)
+
+
+def test_documentation_example_loads() -> None:
+    text = (ROOT / "docs" / "dataset-cards.md").read_text(encoding="utf-8")
+    example = text.split("## 2. Example", 1)[1].split("```yaml\n", 1)[1].split("```", 1)[0]
+    card = DatasetCard.parse(yaml.safe_load(example))
+    assert card.name == "tysirai/Toy-STR"

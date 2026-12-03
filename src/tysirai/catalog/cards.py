@@ -57,6 +57,14 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class _Problems(ValueError):
+    """Several independent problems of one model, each `field: message`, reported apart."""
+
+    def __init__(self, problems: list[str]) -> None:
+        self.problems = problems
+        super().__init__("; ".join(problems))
+
+
 class DatasetLicense(_Strict):
     """The terms of the data, as the official source states them, and when they were read."""
 
@@ -160,24 +168,27 @@ class Variant(_Strict):
 
     @model_validator(mode="after")
     def _check(self) -> Variant:
+        problems = []
         if (self.host is None) != (self.repo is None):
-            raise ValueError("host and repo are given together")
+            problems.append("host: host and repo are given together")
         if self.revision is not None and self.host is None:
-            raise ValueError("revision needs host and repo")
+            problems.append("revision: revision needs host and repo")
         bad = sorted(k for k, v in self.files.items() if not _SHA256.fullmatch(v))
         if bad:
-            raise ValueError(f"files: not a SHA-256 for {bad}")
+            problems.append(f"files: not a SHA-256 for {bad}")
         for rel in self.files:
             try:
                 check_relative(rel)
             except IntegrityError as exc:
-                raise ValueError(f"files: {exc}") from None
+                problems.append(f"files: {exc}")
         for split, names in self.splits.items():
             if not names:
-                raise ValueError(f"splits.{split}: no file")
+                problems.append(f"splits.{split}: no file")
             missing = sorted(set(names) - set(self.files))
             if missing:
-                raise ValueError(f"splits.{split}: {missing} are not in files")
+                problems.append(f"splits.{split}: {missing} are not in files")
+        if problems:
+            raise _Problems(problems)
         return self
 
 
@@ -207,30 +218,34 @@ class DatasetCard(_Strict):
 
     @model_validator(mode="after")
     def _check(self) -> DatasetCard:
+        problems = []
         try:
             ref = parse_ref(self.name)
         except RefError as exc:
-            raise ValueError(f"name: {exc}") from None
-        if ref.kind != "logical" or ref.version is not None:
-            raise ValueError(f"name: expected 'org/name' without a version, got {self.name!r}")
+            problems.append(f"name: {exc}")
+        else:
+            if ref.kind != "logical" or ref.version is not None:
+                problems.append(f"name: expected 'org/name' without a version, got {self.name!r}")
         try:
             check_version(self.version)
         except RefError as exc:
-            raise ValueError(f"version: {exc}") from None
+            problems.append(f"version: {exc}")
         clash = sorted(set(self.samples.media) & set(self.layers))
         if clash:
-            raise ValueError(f"layers: {clash} are also media names")
+            problems.append(f"layers: {clash} are also media names")
         fields = set(self.samples.media) | set(self.layers)
         for key, variant in self.variants.items():
             unknown = sorted(set(variant.splits) - set(self.splits))
             if unknown:
-                raise ValueError(f"variants.{key}.splits: {unknown} are not splits of the card")
+                problems.append(f"variants.{key}.splits: {unknown} are not splits of the card")
             unmapped = sorted(fields - set(variant.columns))
             if unmapped:
-                raise ValueError(f"variants.{key}.columns: no column for {unmapped}")
+                problems.append(f"variants.{key}.columns: no column for {unmapped}")
             extra = sorted(set(variant.columns) - fields)
             if extra:
-                raise ValueError(f"variants.{key}.columns: {extra} are not media or layers")
+                problems.append(f"variants.{key}.columns: {extra} are not media or layers")
+        if problems:
+            raise _Problems(problems)
         return self
 
     @property
@@ -279,10 +294,14 @@ class DatasetCard(_Strict):
         try:
             return cls.model_validate(data)
         except ValidationError as exc:
-            errors = [
-                f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['msg']}"
-                for e in exc.errors()
-            ]
+            errors: list[str] = []
+            for e in exc.errors():
+                where = ".".join(str(p) for p in e["loc"])
+                found = e.get("ctx", {}).get("error")
+                if isinstance(found, _Problems):  # semantic checks: one entry per problem
+                    errors += [f"{where}.{p}" if where else p for p in found.problems]
+                else:
+                    errors.append(f"{where or '<root>'}: {e['msg']}")
             raise CardError(errors, source) from None
 
 
@@ -299,7 +318,7 @@ def load_catalog(folder: str | Path) -> dict[str, DatasetCard]:
         try:
             card = DatasetCard.load(path)
         except CardError as exc:
-            problems.append(str(exc))
+            problems += [f"{path}: {e}" for e in exc.errors]
             continue
         if card.short_name != path.parent.name:
             problems.append(f"{path}: folder {path.parent.name!r} does not match {card.name!r}")
