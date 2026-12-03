@@ -1,0 +1,120 @@
+"""Protocols: the schema, the STR benchmark, scoring with label fixes, and group averages."""
+
+from __future__ import annotations
+
+import copy
+
+import pytest
+import yaml
+
+from tysirai.eval.metrics.text import TextScores
+from tysirai.eval.protocol import (
+    Protocol,
+    ProtocolError,
+    load_protocol,
+    protocol_path,
+)
+
+pytest.importorskip("rapidfuzz")
+
+
+def base() -> dict:
+    path = protocol_path("str/benchmark@v1")
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def errors(data: dict) -> list[str]:
+    with pytest.raises(ProtocolError) as info:
+        Protocol.parse(data)
+    return info.value.errors
+
+
+def test_str_benchmark() -> None:
+    p = load_protocol("str/benchmark@v1")
+    assert p.ref == "str/benchmark@v1" and p.primary == "word_accuracy"
+    assert len(p.datasets) == 18
+    groups = {g: [d.name for d in p.datasets if d.group == g] for g in p.groups}
+    assert groups["classic"] == ["IIIT5K", "SVT", "IC03", "IC13", "IC15", "SVTP", "CUTE80"]
+    assert groups["harder"] == ["SVHN", "COCO-Text-V2", "TextZoom"]
+    assert len(groups["u14m"]) == 7 and groups["u14m_extra"] == ["incomplete-ori"]
+    assert not p.groups["u14m_extra"].average
+    assert p.check_datasets() == []  # every card, split, target and media exists
+
+
+def test_check_datasets_reports_problems() -> None:
+    data = base()
+    data["datasets"][0]["split"] = "nothing"
+    data["datasets"][1]["dataset"] = "tysirai/Nothing-STR@v1"
+    data["target"] = "label"
+    problems = Protocol.parse(data).check_datasets()
+    assert any("no split 'nothing'" in p for p in problems)
+    assert any("Nothing-STR" in p for p in problems)
+    assert any("no layer 'label'" in p for p in problems)
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: d.update(name="benchmark"), "name"),
+        (lambda d: d.update(version="1"), "version"),
+        (lambda d: d.update(primary="one_minus_ned", metrics=["word_accuracy"]), "primary"),
+        (lambda d: d["datasets"].append(dict(d["datasets"][0])), "repeated"),
+        (lambda d: d["datasets"][0].update(group="nope"), "not a group"),
+        (lambda d: d["groups"].update(extra={"title": "x"}), "no dataset"),
+        (lambda d: d["datasets"][0].update(dataset="tysirai/IIIT5K-STR"), "pin a version"),
+        (lambda d: d["datasets"][0].update(dataset="tysirai/IIIT5K-STR@latest"), "pin a version"),
+        (lambda d: d.update(metrics=["accuracy"]), "metrics"),
+        (lambda d: d.update(unknown=1), "unknown"),
+    ],
+)
+def test_invalid(change, message: str) -> None:
+    data = copy.deepcopy(base())
+    change(data)
+    assert any(message in e for e in errors(data))
+
+
+def test_independent_problems_are_reported_apart() -> None:
+    data = base()
+    data["name"] = "benchmark"
+    data["version"] = "1"
+    found = errors(data)
+    assert any(e.startswith("name:") for e in found) and any(
+        e.startswith("version:") for e in found
+    )
+
+
+def test_score_applies_label_map_then_normalization() -> None:
+    p = load_protocol("str/benchmark@v1")
+    svhn = next(d for d in p.datasets if d.name == "SVHN")
+    scores = p.score(svhn, ["0", "5", "1"], ["10", "5", "7"])
+    assert scores.correct == (True, True, False)
+    iiit = p.datasets[0]
+    assert p.score(iiit, ["molly's"], ["MOLLYS"]).word_accuracy == 1.0
+    assert p.score(iiit, ["0"], ["10"]).word_accuracy == 0.0  # no label map outside SVHN
+
+
+def fake(n: int, acc: float, ned: float) -> TextScores:
+    return TextScores(n, acc, ned, (), ())
+
+
+def test_averages() -> None:
+    p = load_protocol("str/benchmark@v1")
+    scores = {d.name: fake(10, 0.5, 0.8) for d in p.datasets}
+    scores["IIIT5K"] = fake(30, 1.0, 1.0)
+    avg = p.averages(scores)
+    assert set(avg) == {"classic", "harder", "u14m"}
+    assert avg["classic"]["word_accuracy"] == pytest.approx((1.0 + 6 * 0.5) / 7)
+    assert avg["classic"]["word_accuracy_weighted"] == pytest.approx((30 + 60 * 0.5) / 90)
+    assert avg["harder"]["one_minus_ned"] == pytest.approx(0.8)
+    del scores["SVT"]
+    with pytest.raises(ProtocolError, match="SVT"):
+        p.averages(scores)
+
+
+def test_protocol_names() -> None:
+    with pytest.raises(ProtocolError, match="expected"):
+        protocol_path("str/benchmark")
+    with pytest.raises(ProtocolError):
+        protocol_path("str/benchmark@1")
+    with pytest.raises(ProtocolError, match="not found"):
+        load_protocol("str/nothing@v1")

@@ -1,0 +1,489 @@
+{
+  "source": "DTR scripts/paper_data.py: alnum and ned (nltk.edit_distance)",
+  "cases": [
+    {
+      "prediction": "PRIVATE",
+      "label": "PRIVATE",
+      "normalized": [
+        "private",
+        "private"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "private",
+      "label": "PRIVATE",
+      "normalized": [
+        "private",
+        "private"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "Private",
+      "label": "PRIVATE",
+      "normalized": [
+        "private",
+        "private"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "PRIVAT",
+      "label": "PRIVATE",
+      "normalized": [
+        "privat",
+        "private"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.8571428571428572
+    },
+    {
+      "prediction": "PRIVATTE",
+      "label": "PRIVATE",
+      "normalized": [
+        "privatte",
+        "private"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.875
+    },
+    {
+      "prediction": "PRlVATE",
+      "label": "PRIVATE",
+      "normalized": [
+        "prlvate",
+        "private"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.8571428571428572
+    },
+    {
+      "prediction": "",
+      "label": "PRIVATE",
+      "normalized": [
+        "",
+        "private"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.0
+    },
+    {
+      "prediction": "PRIVATE",
+      "label": "",
+      "normalized": [
+        "private",
+        ""
+      ],
+      "correct": false,
+      "one_minus_ned": 0.0
+    },
+    {
+      "prediction": "",
+      "label": "",
+      "normalized": [
+        "",
+        ""
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "",
+      "label": "!!",
+      "normalized": [
+        "",
+        ""
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "!",
+      "label": "?",
+      "normalized": [
+        "",
+        ""
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "a",
+      "label": "!!",
+      "normalized": [
+        "a",
+        ""
+      ],
+      "correct": false,
+      "one_minus_ned": 0.0
+    },
+    {
+      "prediction": "molly's",
+      "label": "MOLLYS",
+      "normalized": [
+        "mollys",
+        "mollys"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "mollys",
+      "label": "molly's",
+      "normalized": [
+        "mollys",
+        "mollys"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "Statale J.C.",
+      "label": "Statale\"J.C.",
+      "normalized": [
+        "statalejc",
+        "statalejc"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "royal tea",
+      "label": "royaltea",
+      "normalized": [
+        "royaltea",
+        "royaltea"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "café",
+      "label": "CAFE",
+      "normalized": [
+        "caf",
+        "cafe"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.75
+    },
+    {
+      "prediction": "cafe",
+      "label": "café",
+      "normalized": [
+        "cafe",
+        "caf"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.75
+    },
+    {
+      "prediction": "CAFÉ",
+      "label": "café",
+      "normalized": [
+        "caf",
+        "caf"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "Straße",
+      "label": "STRASSE",
+      "normalized": [
+        "strae",
+        "strasse"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.7142857142857143
+    },
+    {
+      "prediction": "İstanbul",
+      "label": "istanbul",
+      "normalized": [
+        "istanbul",
+        "istanbul"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "东京",
+      "label": "东京",
+      "normalized": [
+        "",
+        ""
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "东京1",
+      "label": "1",
+      "normalized": [
+        "1",
+        "1"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "0",
+      "label": "10",
+      "normalized": [
+        "0",
+        "10"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.5
+    },
+    {
+      "prediction": "10",
+      "label": "10",
+      "normalized": [
+        "10",
+        "10"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "5",
+      "label": "5",
+      "normalized": [
+        "5",
+        "5"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "20029",
+      "label": "20029",
+      "normalized": [
+        "20029",
+        "20029"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "2O029",
+      "label": "20029",
+      "normalized": [
+        "2o029",
+        "20029"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.8
+    },
+    {
+      "prediction": "QU04029757",
+      "label": "QU04029757",
+      "normalized": [
+        "qu04029757",
+        "qu04029757"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "QU0402975",
+      "label": "QU04029757",
+      "normalized": [
+        "qu0402975",
+        "qu04029757"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.9
+    },
+    {
+      "prediction": "discombobulated",
+      "label": "discombobulated",
+      "normalized": [
+        "discombobulated",
+        "discombobulated"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "discombobulatd",
+      "label": "discombobulated",
+      "normalized": [
+        "discombobulatd",
+        "discombobulated"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.9333333333333333
+    },
+    {
+      "prediction": "dlscomboulated",
+      "label": "discombobulated",
+      "normalized": [
+        "dlscomboulated",
+        "discombobulated"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.8666666666666667
+    },
+    {
+      "prediction": "kitten",
+      "label": "sitting",
+      "normalized": [
+        "kitten",
+        "sitting"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.5714285714285714
+    },
+    {
+      "prediction": "sitting",
+      "label": "kitten",
+      "normalized": [
+        "sitting",
+        "kitten"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.5714285714285714
+    },
+    {
+      "prediction": "flaw",
+      "label": "lawn",
+      "normalized": [
+        "flaw",
+        "lawn"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.5
+    },
+    {
+      "prediction": "abc",
+      "label": "xyz",
+      "normalized": [
+        "abc",
+        "xyz"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.0
+    },
+    {
+      "prediction": "abcdefghijklmnopqrstuvwxyz0123456789",
+      "label": "abcdefghijklmnopqrstuvwxyz0123456789",
+      "normalized": [
+        "abcdefghijklmnopqrstuvwxyz0123456789",
+        "abcdefghijklmnopqrstuvwxyz0123456789"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+      "label": "abcdefghijklmnopqrstuvwxyz",
+      "normalized": [
+        "abcdefghijklmnopqrstuvwxyz",
+        "abcdefghijklmnopqrstuvwxyz"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "a b c",
+      "label": "abc",
+      "normalized": [
+        "abc",
+        "abc"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "a\tb",
+      "label": "ab",
+      "normalized": [
+        "ab",
+        "ab"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "PIZZA!!!",
+      "label": "Pizza",
+      "normalized": [
+        "pizza",
+        "pizza"
+      ],
+      "correct": true,
+      "one_minus_ned": 1.0
+    },
+    {
+      "prediction": "GEORGR",
+      "label": "GEORGE",
+      "normalized": [
+        "georgr",
+        "george"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.8333333333333334
+    },
+    {
+      "prediction": "CHRUCH",
+      "label": "CHURCH",
+      "normalized": [
+        "chruch",
+        "church"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.6666666666666667
+    },
+    {
+      "prediction": "ﬁne",
+      "label": "fine",
+      "normalized": [
+        "ne",
+        "fine"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.5
+    },
+    {
+      "prediction": "Ⅻ",
+      "label": "xii",
+      "normalized": [
+        "",
+        "xii"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.0
+    },
+    {
+      "prediction": "½",
+      "label": "12",
+      "normalized": [
+        "",
+        "12"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.0
+    },
+    {
+      "prediction": "²",
+      "label": "2",
+      "normalized": [
+        "",
+        "2"
+      ],
+      "correct": false,
+      "one_minus_ned": 0.0
+    }
+  ],
+  "mean": {
+    "word_accuracy": 0.5,
+    "one_minus_ned": 0.7593005952380952
+  }
+}
