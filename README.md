@@ -2,7 +2,7 @@
 
 **One framework from research to deployment.** TysirAI loads the major datasets of a field in a uniform way, runs old and new models (including vision-language models) under one protocol, trains new methods with little code, and reports results that are traceable to their predictions.
 
-> **Status:** early development. v0.0.1 provides the graph format, validation, the reference executor and local save and load. Models, datasets, hosts and training come in the next releases.
+> **Status:** early development. v0.0.2 adds hosts, model cards and the first published models: 10 scene text recognition models that load by name. Evaluation, datasets and training come in the next releases.
 
 ## Install
 
@@ -23,6 +23,26 @@ With uv, run `uv sync` instead, and prefix the commands below with `uv run` (for
 `uv run tysirai --version`), or activate `.venv` first.
 
 Python 3.11 or newer and PyTorch 2.4 or newer.
+
+## Load a published model
+
+```bash
+pip install "tysirai[vision]"
+```
+
+```python
+import torch
+import tysirai
+
+model = tysirai.load("tysirai/CRNN-STR@v1")  # from huggingface.co/tysirai, checksums checked
+images = torch.randint(0, 256, (1, 3, 32, 100), dtype=torch.uint8)  # a batch of images (B, C, H, W)
+print(model(images=images)["text:labels"])
+```
+
+The published models are listed in the collection
+[TysirAI STR models](https://huggingface.co/collections/tysirai/tysirai-str-models-6b109b8f57307b60fc08e4b9).
+Each card cites the original paper and code and gives the licenses. `tysirai models check NAME`
+runs a model on its fidelity set.
 
 ## Quickstart
 
