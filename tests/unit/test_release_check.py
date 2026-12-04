@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 SCRIPT = Path(__file__).parents[2] / "scripts" / "release_check.py"
 _spec = importlib.util.spec_from_file_location("release_check", SCRIPT)
 assert _spec is not None and _spec.loader is not None
@@ -22,6 +24,7 @@ def row(model: str = "lab/a", **changes: Any) -> dict[str, Any]:
         "run": "r1",
         "primary": 0.5,
         "average": {"word_accuracy": 0.5, "one_minus_ned": 0.8},
+        "groups": {"classic": {"word_accuracy": 0.5}},
         "datasets": {"A": {"n": 3, "word_accuracy": 0.5, "one_minus_ned": 0.8}},
     }
     return {**base, **changes}
@@ -64,3 +67,18 @@ def test_published_rows_are_read_from_a_folder(tmp_path: Path) -> None:
         "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8"
     )
     assert set(release._rows(tmp_path)) == {"lab/a@v1", "lab/b@v1"}
+
+
+def test_a_changed_group_average_is_found() -> None:
+    other = row(groups={"classic": {"word_accuracy": 0.6}})
+    (problem,) = release.compare(board(other), board(row()))
+    assert problem.startswith("lab/a@v1: groups changed")
+
+
+def test_a_model_published_twice_is_refused(tmp_path: Path) -> None:
+    rows = [row(), row(run="r9")]
+    (tmp_path / "results.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8"
+    )
+    with pytest.raises(SystemExit, match="more than once"):
+        release._rows(tmp_path)

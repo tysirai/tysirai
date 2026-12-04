@@ -9,9 +9,10 @@ version, from the same runs, and must give the same rows. The published board is
 `main`; the dataset is `tysirai/<NAME>-Leaderboard-results` unless `--repo` is given).
 
 For every model, the rows are compared on what both builds hold: the run, the primary value,
-the averages and the scores of every dataset; the confidence interval and the rank group too
-when both builds have them (`board-results/2`). A missing or extra model, or any difference,
-is printed and the script exits with 1. Rows are rebuilt into a temporary folder, which is
+the averages, the group averages and the scores of every dataset; the confidence interval and
+the rank group too when both builds have them (`board-results/2`). A missing or extra model,
+or any difference, is printed and the script exits with 1; so is a published board that lists
+a model twice. Rows are rebuilt into a temporary folder, which is
 removed.
 
 A results dataset exists only on Hugging Face, so this maintainer script calls huggingface_hub
@@ -33,14 +34,19 @@ from typing import Any
 from tysirai.runs.leaderboard import build_board, load_board
 from tysirai.runs.store import RunStore
 
-COMPARED = ("run", "primary", "average", "datasets", "ci", "rank_group")
+COMPARED = ("run", "primary", "average", "groups", "datasets", "ci", "rank_group")
 """Fields of a row that must not change; `ci` and `rank_group` only when both rows have them."""
 
 
 def _rows(folder: Path) -> dict[str, dict[str, Any]]:
+    """The published rows by model; a model listed twice is an error, not a match."""
     text = (folder / "results.jsonl").read_text(encoding="utf-8")
     rows = [json.loads(line) for line in text.splitlines() if line.strip()]
-    return {f"{r['model']}@{r['version']}": r for r in rows}
+    keys = [f"{r['model']}@{r['version']}" for r in rows]
+    repeated = sorted({k for k in keys if keys.count(k) > 1})
+    if repeated:
+        raise SystemExit(f"the published board lists these models more than once: {repeated}")
+    return dict(zip(keys, rows, strict=True))
 
 
 def _published(args: argparse.Namespace, name: str) -> Path:

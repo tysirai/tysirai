@@ -14,14 +14,26 @@ from pathlib import Path
 import pytest
 
 from tysirai.models.fidelity import check_model
-from tysirai.runs.leaderboard import load_board
 
+ENABLED = os.environ.get("TYSIRAI_ZOO") == "1"
 BOARDS = sorted((Path(__file__).parents[2] / "boards").glob("*.yaml"))
-MODELS = sorted({name for path in BOARDS for name in load_board(path).models})
+
+
+def _models() -> list[str]:
+    """The models of every board; read only when the zoo test is enabled, so a broken board
+    specification cannot stop the other test jobs."""
+    if not ENABLED:
+        return []
+    from tysirai.runs.leaderboard import load_board
+
+    return sorted({name for path in BOARDS for name in load_board(path).models})
+
+
+MODELS = _models()
 
 pytestmark = [
     pytest.mark.network,
-    pytest.mark.skipif(os.environ.get("TYSIRAI_ZOO") != "1", reason="set TYSIRAI_ZOO=1"),
+    pytest.mark.skipif(not ENABLED, reason="set TYSIRAI_ZOO=1"),
 ]
 
 
@@ -29,7 +41,7 @@ def test_the_boards_have_models() -> None:
     assert BOARDS and MODELS
 
 
-@pytest.mark.parametrize("name", MODELS)
+@pytest.mark.parametrize("name", MODELS or ["<disabled>"])
 def test_published_model_matches_its_fidelity_set(name: str) -> None:
     card, report = check_model(name)
     assert card.fidelity is not None
