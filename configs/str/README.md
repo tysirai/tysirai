@@ -7,4 +7,4 @@ This folder holds the graphs of the scene text recognition (STR) models that Tys
 
 No weights are stored here. `scripts/str_models.py` builds the model folders from these files: the weights converted from the Hub, the license file of the original repository, the fidelity set (expected outputs from DTR) and the card.
 
-ASTER and LMIM are not in this release.
+LMIM is not published: its weights come from MAE-style pretraining, and its recognition decoder was never fine-tuned.
