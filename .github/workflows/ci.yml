@@ -45,3 +45,23 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv sync --extra dev --extra vision --extra data --extra text --extra vlm --extra report --frozen
       - run: uv run pytest --cov=tysirai --cov-report=term-missing
+
+  zoo:
+    name: Zoo (published models against their fidelity sets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TYSIRAI_ZOO: "1"
+      TYSIRAI_CACHE: ${{ github.workspace }}/.zoo-cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      - run: uv sync --extra dev --extra vision --extra data --extra text --frozen
+      - uses: actions/cache@v4
+        with:
+          path: .zoo-cache
+          key: zoo-${{ hashFiles('boards/*.yaml') }}
+      - run: uv run pytest tests/zoo -p no:cacheprovider

@@ -1,0 +1,66 @@
+"""The release check of a board: rebuilt rows against published rows."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any
+
+SCRIPT = Path(__file__).parents[2] / "scripts" / "release_check.py"
+_spec = importlib.util.spec_from_file_location("release_check", SCRIPT)
+assert _spec is not None and _spec.loader is not None
+release = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(release)
+
+
+def row(model: str = "lab/a", **changes: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "model": model,
+        "version": "v1",
+        "rank": 1,
+        "run": "r1",
+        "primary": 0.5,
+        "average": {"word_accuracy": 0.5, "one_minus_ned": 0.8},
+        "datasets": {"A": {"n": 3, "word_accuracy": 0.5, "one_minus_ned": 0.8}},
+    }
+    return {**base, **changes}
+
+
+def board(*rows: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {f"{r['model']}@{r['version']}": r for r in rows}
+
+
+def test_same_rows_agree_and_rank_is_not_compared() -> None:
+    assert release.compare(board(row()), board(row(rank=2))) == []
+
+
+def test_statistics_are_compared_only_when_both_have_them() -> None:
+    new = row(ci=[0.4, 0.6], rank_group=1)
+    assert release.compare(board(new), board(row())) == []  # published board-results/1
+    changed = release.compare(board(new), board(row(ci=[0.4, 0.61], rank_group=1)))
+    assert changed == ["lab/a@v1: ci changed: [0.4, 0.61] -> [0.4, 0.6]"]
+
+
+def test_changes_and_missing_models_are_listed() -> None:
+    rebuilt = board(row(run="r2"), row("lab/new"))
+    published = board(row(), row("lab/old"))
+    assert release.compare(rebuilt, published) == [
+        "lab/new@v1: not on the published board",
+        "lab/old@v1: not rebuilt",
+        "lab/a@v1: run changed: 'r1' -> 'r2'",
+    ]
+
+
+def test_a_changed_dataset_score_is_found() -> None:
+    other = row(datasets={"A": {"n": 3, "word_accuracy": 0.5 + 1e-9, "one_minus_ned": 0.8}})
+    (problem,) = release.compare(board(other), board(row()))
+    assert problem.startswith("lab/a@v1: datasets changed")
+
+
+def test_published_rows_are_read_from_a_folder(tmp_path: Path) -> None:
+    rows = [row(), row("lab/b")]
+    (tmp_path / "results.jsonl").write_text(
+        "".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8"
+    )
+    assert set(release._rows(tmp_path)) == {"lab/a@v1", "lab/b@v1"}

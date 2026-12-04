@@ -1,0 +1,117 @@
+"""Release test of a board: rebuild it from the runs and compare it with the published board.
+
+    python scripts/release_check.py boards/str.yaml --runs RUNS [--runs RUNS2]
+                                    [--published DIR | --revision main] [--repo ORG/NAME]
+
+TYSIR.md 5.10, item 4: before a release, the board is built again with the new framework
+version, from the same runs, and must give the same rows. The published board is a folder
+(`--published`) or a revision of its results dataset on Hugging Face (`--revision`, default
+`main`; the dataset is `tysirai/<NAME>-Leaderboard-results` unless `--repo` is given).
+
+For every model, the rows are compared on what both builds hold: the run, the primary value,
+the averages and the scores of every dataset; the confidence interval and the rank group too
+when both builds have them (`board-results/2`). A missing or extra model, or any difference,
+is printed and the script exits with 1. Rows are rebuilt into a temporary folder, which is
+removed.
+
+A results dataset exists only on Hugging Face, so this maintainer script calls huggingface_hub
+directly, as `publish_space.py` does.
+
+Built on: tysirai.runs.leaderboard, huggingface_hub.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from tysirai.runs.leaderboard import build_board, load_board
+from tysirai.runs.store import RunStore
+
+COMPARED = ("run", "primary", "average", "datasets", "ci", "rank_group")
+"""Fields of a row that must not change; `ci` and `rank_group` only when both rows have them."""
+
+
+def _rows(folder: Path) -> dict[str, dict[str, Any]]:
+    text = (folder / "results.jsonl").read_text(encoding="utf-8")
+    rows = [json.loads(line) for line in text.splitlines() if line.strip()]
+    return {f"{r['model']}@{r['version']}": r for r in rows}
+
+
+def _published(args: argparse.Namespace, name: str) -> Path:
+    if args.published:
+        return Path(args.published)
+    from huggingface_hub import snapshot_download
+
+    repo = args.repo or f"tysirai/{name.upper()}-Leaderboard-results"
+    return Path(
+        snapshot_download(
+            repo,
+            repo_type="dataset",
+            revision=args.revision,
+            allow_patterns=["board.json", "results.jsonl"],
+        )
+    )
+
+
+def _same(a: Any, b: Any) -> bool:
+    if isinstance(a, float) or isinstance(b, float):
+        return (
+            isinstance(a, (int, float))
+            and isinstance(b, (int, float))
+            and math.isclose(a, b, rel_tol=0, abs_tol=1e-12)
+        )
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
+    return bool(a == b)
+
+
+def compare(rebuilt: dict[str, dict[str, Any]], published: dict[str, dict[str, Any]]) -> list[str]:
+    """The differences between two boards, as lines; empty when they agree."""
+    problems = [f"{m}: not on the published board" for m in sorted(set(rebuilt) - set(published))]
+    problems += [f"{m}: not rebuilt" for m in sorted(set(published) - set(rebuilt))]
+    for model in sorted(set(rebuilt) & set(published)):
+        new, old = rebuilt[model], published[model]
+        for key in COMPARED:
+            if key not in new or key not in old:
+                if key in ("ci", "rank_group"):
+                    continue  # boards of board-results/1 have no statistics
+                problems.append(f"{model}: {key} missing")
+            elif not _same(new[key], old[key]):
+                problems.append(f"{model}: {key} changed: {old[key]!r} -> {new[key]!r}")
+    return problems
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("spec", type=Path, help="board specification, e.g. boards/str.yaml")
+    parser.add_argument("--runs", type=Path, action="append", required=True, help="run store")
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--published", type=Path, help="folder of the published board")
+    where.add_argument("--revision", default="main", help="revision of the results dataset")
+    parser.add_argument(
+        "--repo", help="results dataset (default tysirai/<NAME>-Leaderboard-results)"
+    )
+    args = parser.parse_args(argv)
+
+    spec = load_board(args.spec)
+    with tempfile.TemporaryDirectory() as tmp:
+        report = build_board(spec, [RunStore(r) for r in args.runs], Path(tmp) / "board")
+        rebuilt = {f"{r['model']}@{r['version']}": r for r in report.rows}
+    published = _rows(_published(args, spec.name))
+    problems = compare(rebuilt, published)
+    for line in problems:
+        print(line)
+    print(f"{len(rebuilt)} rows rebuilt, {len(problems)} differences")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
