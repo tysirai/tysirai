@@ -84,8 +84,8 @@ batch size 64 and the same framework version (0.0.3), so the same run id:
 
 | Comparison | What differs | Predictions that differ | Classic | Harder | Union14M |
 |---|---|---:|---|---|---|
-| A and B | the GPU | 106 of 63,840 | 73.37 and 73.37 | 48.119 and 48.116 | 22.232 and 22.216 |
-| B and C | the PyTorch version | 36 of 63,840 | 73.37 and 73.37 | 48.116 and 48.114 | 22.216 and 22.216 |
+| A and B | the GPU and its software stack (ROCm 7.2.1 against CUDA 12.8) | 106 of 63,840 | 73.37 and 73.37 | 48.119 and 48.116 | 22.232 and 22.216 |
+| B and C | the PyTorch version and its CUDA version (12.8 against 13.2) | 36 of 63,840 | 73.37 and 73.37 | 48.116 and 48.114 | 22.216 and 22.216 |
 
 The run of A with framework version 0.0.2 (Section 1) has the same predictions as A. The
 differing predictions are on hard samples, where two characters are close in score; the group
