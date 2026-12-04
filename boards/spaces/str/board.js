@@ -11,7 +11,10 @@ const HUB = "https://huggingface.co";
 const LIVE = "live";
 const GROUP_TITLES = { classic: "Classic", harder: "Harder", u14m: "Union14M" };
 const SNAPSHOT = /^\d{4}\.\d+$/;
-const TYPE_TITLES = { specialized: "Specialized", vlm: "VLM", foundation: "Foundation" };
+const TYPE_TITLES = {
+  classical: "Classical", specialized: "Specialized", foundation: "Foundation", vlm: "VLM",
+  llm: "LLM", generalist: "Generalist", hybrid: "Hybrid",
+};
 const ALL = "all";
 
 /** The live board, then the snapshot tags, newest first; other tags are ignored. */

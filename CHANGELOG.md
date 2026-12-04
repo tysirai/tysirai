@@ -18,7 +18,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - `tysirai/ASTER-STR@v1`: ASTER (the left-to-right decoder of the aster.pytorch reimplementation, MIT), converted from the v1.0 release and checked against DTR; it joins the STR board. LMIM is not published: its recognition decoder was never fine-tuned.
 - The seven VLMs of the DTR study on the STR board, published as `tysirai/<name>@v1` without weights: Florence-2-large, GOT-OCR 2.0, Qwen3-VL-2B, Qwen3-VL-8B, Qwen2.5-VL-7B, LLaVA-NeXT (Mistral 7B) and InternVL3-8B, with the settings of the study (`configs/str/vlms.yaml`, `scripts/str_vlms.py`).
 - `vlm.External@1`: `input_mode` (`chat`, `prompt`, `image_only`), `stop_strings` and `max_batch`. `str.WordParser@1`: mode `trim` (DTR's post-processing).
-- Model cards: `model_type` (`specialized`, `vlm`, `foundation`) and `external` (the repository, commit and license of models that `external` nodes load), checked against the graph. The Hugging Face README of a VLM lists them and is tagged `vlm`.
+- Model cards: `model_type` (the facet of the taxonomy: `classical`, `specialized`, `foundation`, `vlm`, `llm`, `generalist`, `hybrid`) and `external` (the repository, commit and license of models that `external` nodes load), checked against the graph. The Hugging Face README of a VLM lists them and is tagged `vlm`.
 - Nodes can accept a list of inputs of different shapes (`Node.ragged`); the evaluator then passes a batch of images in dataset order without grouping by size.
 - Boards: a `type` per row (from the card); the STR Space shows the type and filters the models by type.
 

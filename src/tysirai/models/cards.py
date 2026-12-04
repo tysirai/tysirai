@@ -155,6 +155,12 @@ class Rebuild(_Strict):
         return self
 
 
+ModelType = Literal["classical", "specialized", "foundation", "vlm", "llm", "generalist", "hybrid"]
+"""Values of the `model_type` facet (TAXONOMY.md, Section 3): classical, a model of one task,
+a foundation model, a vision-language model, a language model, a generalist model, or a model
+with classical and deep parts."""
+
+
 class ExternalModel(_Strict):
     """A model that an `external` node of the graph loads from its own repository."""
 
@@ -183,9 +189,8 @@ class ModelCard(_Strict):
     files: dict[str, str] = Field(default_factory=dict)
     """SHA-256 of every model file: not the card, the host `manifest.json` or `README.md`."""
     fidelity: Fidelity | None = None
-    model_type: Literal["specialized", "vlm", "foundation"] = "specialized"
-    """Facet of TYSIR.md 5.9: a model of one task, a vision-language model, or a foundation
-    model."""
+    model_type: ModelType = "specialized"
+    """The `model_type` facet of the taxonomy (TAXONOMY.md, Section 3)."""
     external: list[ExternalModel] = Field(default_factory=list)
     """Models that `external` nodes load from their own repositories (VLMs): every such node
     of the graph must load one of them, at that commit."""
@@ -276,7 +281,7 @@ def make_card(
     fidelity: Fidelity | dict[str, Any] | None = None,
     rebuild: Rebuild | dict[str, Any] | None = None,
     notes: list[str] | None = None,
-    model_type: Literal["specialized", "vlm", "foundation"] = "specialized",
+    model_type: ModelType = "specialized",
     external: list[ExternalModel] | list[dict[str, Any]] | None = None,
 ) -> ModelCard:
     """A card for a model folder you made: task and interface from its graph, files hashed.

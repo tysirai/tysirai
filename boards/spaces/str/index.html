@@ -61,6 +61,11 @@
       <li><strong>Rows.</strong> Each row is a model of the <code>tysirai</code> organization at a
         pinned version. Its run must use exactly the published files of that version, the
         protocol with the same content, and every sample of every test set.</li>
+      <li><strong>Model types.</strong> Specialized STR models, and vision-language models (VLMs)
+        used zero-shot with a fixed instruction, greedy decoding and at most 16 new tokens. A VLM
+        row loads the weights from the repository of the VLM at a pinned commit; the answer is
+        cut of white space and of the characters <code>"'.,!?</code> at both ends, as in the
+        study the board comes from. Use the Models selector to show one type.</li>
       <li><strong>Ranking.</strong> The unweighted mean word accuracy over the 17 averaged test
         sets (<code>incomplete-ori</code> is reported but not averaged). Classic, Harder and
         Union14M are the unweighted means of their groups. Click a column header to sort.</li>

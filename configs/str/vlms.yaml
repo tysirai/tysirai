@@ -51,7 +51,7 @@ models:
     input_mode: chat
   Qwen3-VL-8B-STR:
     version: v2  # v1 generated 16 images at once, which does not fit in a 24 GB GPU
-    max_batch: 4
+    max_batch: 2  # 4 of the largest benchmark images do not fit in 24 GB; 2 peak at 19 GB
     repository: Qwen/Qwen3-VL-8B-Instruct
     revision: 0c351dd01ed87e9c1b53cbc748cba10e6187ff3b
     license: Apache-2.0

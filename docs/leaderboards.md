@@ -73,7 +73,8 @@ be read is reported and skipped.
 version that made the run), `revision` (the host revision of the model), `primary`, `average`
 (each metric over the averaged datasets), `groups` (the group averages of the protocol),
 `datasets` (per dataset: `n` and each metric), `complexity` (parameters, bytes of the weights,
-FLOPs and the counter that measured them), and from the model card: `task`, `paper`, `arxiv`,
+FLOPs and the counter that measured them), and from the model card: `task`, `type` (the model
+type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
 `year`, `code` and `licenses`. `arxiv` and `year` are read from the free-text `paper` of the
 card (`null` when absent).
 
@@ -130,7 +131,8 @@ host. Column headers sort the tables. When a page opens, it lists the live board
 snapshot tag, so a new snapshot appears without a change of code. Its tabs:
 
 1. **Leaderboard**: the ranked rows, with the rank group and the 95% interval of the average
-   (boards built with `board-results/2`), the group averages, 1 - NED, parameters, FLOPs, size,
+   (boards built with `board-results/2`), the model type (with a selector that shows one type
+   in every tab, when the board has more than one), the group averages, 1 - NED, parameters, FLOPs, size,
    year, paper and license; "Show every test set" adds one column per dataset.
 2. **Per dataset**: the models ranked on one test set, with the sample count and the board rank.
 3. **Analysis**: accuracy against parameters, FLOPs, size or year.

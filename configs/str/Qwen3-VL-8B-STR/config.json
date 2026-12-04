@@ -22,7 +22,7 @@
         "max_new_tokens": 16,
         "dtype": "bfloat16",
         "input_mode": "chat",
-        "max_batch": 4
+        "max_batch": 2
       },
       "inputs": {
         "chat": "prompt:chat"
