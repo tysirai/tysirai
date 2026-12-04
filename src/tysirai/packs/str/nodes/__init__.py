@@ -1,5 +1,6 @@
 """STR nodes ported from DTR (DeepTextRecognition): processing, feature extraction,
-transformation, sequence modeling, prediction, tokenizers and glue.
+transformation, sequence modeling, prediction, tokenizers and glue; and the parser of VLM
+answers.
 
 This module is the `str` entry point of the `tysirai.nodes` group: importing it registers the
 `str.*` node types. The node classes keep the names and the submodule attribute names of
@@ -26,6 +27,7 @@ from tysirai.packs.str.nodes.tokenizers import (
     SRNTokenizer,
 )
 from tysirai.packs.str.nodes.transformation import TPSModel
+from tysirai.packs.str.nodes.vlm import WordParser
 
 __all__ = [
     "ASTERSequenceModelingWrapper",
@@ -54,4 +56,5 @@ __all__ = [
     "TextRecognitionAttentionModel",
     "TransformerEncoderv1",
     "VGGModel",
+    "WordParser",
 ]

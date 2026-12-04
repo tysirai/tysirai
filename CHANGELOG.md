@@ -2,6 +2,15 @@
 
 All notable changes are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- VLM nodes: `vlm.ChatPrompt@1` (images and a fixed instruction to chat conversations), `vlm.External@1` (greedy generation with a `transformers` image-text-to-text model loaded from its own repository at a pinned commit) and `str.WordParser@1` (one word per answer, and whether the answer was clean). The prompt, the model commit, the generation settings and the parsing rules are part of the graph, so they are part of the run identity.
+- Extra `vlm` (`transformers`).
+- The reference executor runs `external` nodes in-process.
+- Complexity reports count the parameters and weights of models that `external` nodes load.
+
 ## [0.0.3] - 2026-12-04
 
 Datasets, evaluation and the first leaderboard: the 10 STR models are evaluated on 18 test sets,

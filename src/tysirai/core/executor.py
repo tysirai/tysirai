@@ -1,6 +1,7 @@
 """Reference executor.
 
-Runs `module` nodes in topological order on one device. Its outputs define what a graph
+Runs `module` and `external` nodes in topological order on one device; an `external` node
+(text generation) calls its engine in-process (TYSIR.md 7.6). Its outputs define what a graph
 computes; faster executors must reproduce them.
 
 Built on: torch.
@@ -17,6 +18,9 @@ from torch import nn
 
 from tysirai.core.graph import Graph
 from tysirai.core.node import Node
+
+RUNNABLE = frozenset({"module", "external"})
+"""Node kinds the reference executor runs; `split`, `merge`, `loop` and `graph` come later."""
 
 
 class ExecutionError(RuntimeError):
@@ -48,11 +52,12 @@ class Executor(nn.Module):
                 raise ValueError(f"unknown producer key {key!r}")
         wanted = graph.wanted_outputs(self.extra_outputs)
         self.order = [n for n in graph.order if wanted[n]]
-        unsupported = [n for n in self.order if graph.nodes[n].cls.kind != "module"]
+        unsupported = [n for n in self.order if graph.nodes[n].cls.kind not in RUNNABLE]
         if unsupported:
             kinds = {n: graph.nodes[n].cls.kind for n in unsupported}
             raise NotImplementedError(
-                f"the reference executor runs 'module' nodes only in this version; got {kinds}"
+                f"the reference executor runs {sorted(RUNNABLE)} nodes only in this version; "
+                f"got {kinds}"
             )
         self.nodes = nn.ModuleDict()
         self.keys = _module_keys(self.order)

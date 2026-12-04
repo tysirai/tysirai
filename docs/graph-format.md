@@ -71,14 +71,14 @@ Node classes declare their ports; the document only binds them.
 
 ## 5. Node kinds
 
-| Kind | Purpose | Reference executor in v0.0.2 |
+| Kind | Purpose | Reference executor |
 |---|---|---|
 | `module` | a step of the forward pass | runs |
 | `split` | one item to many (faces in an image, patches) | validated only |
 | `merge` | many items back to one | validated only |
 | `loop` | iterative computation | validated only |
 | `graph` | a sub-graph | not supported yet (comes with composition) |
-| `external` | a call to an external engine (VLM generation) | validated only |
+| `external` | a call to an external engine (VLM generation) | runs, in-process (since v0.0.4; see [VLMs](vlm.md)) |
 
 ## 6. Versions
 

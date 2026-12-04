@@ -22,7 +22,7 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.13"
-      - run: uv sync --extra dev --extra vision --extra data --extra text --frozen
+      - run: uv sync --extra dev --extra vision --extra data --extra text --extra vlm --frozen
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
@@ -43,5 +43,5 @@ jobs:
         with:
           enable-cache: true
           python-version: ${{ matrix.python }}
-      - run: uv sync --extra dev --extra vision --extra data --extra text --frozen
+      - run: uv sync --extra dev --extra vision --extra data --extra text --extra vlm --frozen
       - run: uv run pytest --cov=tysirai --cov-report=term-missing

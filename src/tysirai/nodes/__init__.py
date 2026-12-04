@@ -5,5 +5,6 @@ its nodes.
 """
 
 from tysirai.nodes import heads
+from tysirai.vlm import generate, prompts
 
-__all__ = ["heads"]
+__all__ = ["generate", "heads", "prompts"]
