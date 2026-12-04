@@ -165,12 +165,13 @@ After a snapshot is published, the scores of its rows are written into the `mode
 the model cards on Hugging Face, so that the model pages show them:
 
 ```bash
-python scripts/board_cards.py BOARD_FOLDER --snapshot 2026.2 [--apply]
+python scripts/board_cards.py tysirai/STR-Leaderboard-results --snapshot 2026.2 [--apply]
 ```
 
-`BOARD_FOLDER` is the built board of that snapshot. Each model gets one result per dataset and
-metric (percentages, 2 decimals) and the board average, citing the snapshot and the run; the
-values come from `results.jsonl`, never from hand. Without `--apply` the script lists the READMEs
-that would change; every changed README passes the Hub's metadata check first. Only the README
-at the head of the model repository changes: the tags, and so the published versions, stay the
-same. A model whose latest version is not the one on the board is skipped.
+The board is read from the results dataset at the snapshot tag. Each model gets one result per
+dataset and metric (percentages, 2 decimals) and the board average, citing the snapshot and the
+run; the values come from `results.jsonl`, never from hand. Without `--apply` the script lists
+the READMEs that would change; every changed README passes the Hub's metadata check first. Only
+the README at the head of the model repository changes, in a commit whose parent is the head
+the script read: the tags, and so the published versions, stay the same, and a concurrent
+commit makes the upload fail. A model whose head is not the version on the board is skipped.
