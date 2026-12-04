@@ -71,7 +71,32 @@ devices can be compared prediction by prediction.
 
 CRNN-STR on the GPU above and on the CPU of the same machine (batch size 64)
 give the same run: all 63,840 predictions are equal, so the metrics and the SHA-256 of every
-file of the run are equal too. A second GPU (another vendor or model) is still to be checked (#73).
+file of the run are equal too.
+
+CRNN-STR on a GPU of another vendor (an NVIDIA L4, PyTorch 2.15 with CUDA 13.2, batch size 64)
+gives a different run id only because the framework version differs (0.0.3; the run above was
+made with 0.0.2); graph, weights, protocol and data are the same. 107 of the 63,840 predictions
+differ (0.17%), on hard samples where two characters are close in score:
+
+| Dataset | Predictions that differ | Word accuracy (L4 minus first GPU) |
+|---|---:|---:|
+| COCO-Text-V2 | 30 | -0.007 |
+| SVHN | 27 | -0.008 |
+| curve | 13 | 0.000 |
+| salient | 13 | 0.000 |
+| artistic | 4 | -0.111 |
+| IC15 | 4 | 0.000 |
+| multi-oriented | 4 | 0.000 |
+| TextZoom | 4 | 0.000 |
+| contextless | 3 | 0.000 |
+| multi-words | 3 | 0.000 |
+| IIIT5K | 1 | 0.000 |
+| incomplete | 1 | 0.000 |
+
+The group means move by at most 0.016 points (Classic 73.37 on both, Harder 48.119 and 48.114,
+Union14M 22.232 and 22.216). The kernels of two GPU vendors round differently, so a prediction
+whose two best characters are nearly tied can flip; the board therefore names the run of each
+row, and a result is reproduced exactly only on the same kind of device.
 
 ## 6. Reproduce
 
