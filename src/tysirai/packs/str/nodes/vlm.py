@@ -21,12 +21,14 @@ __all__ = ["CLEAN", "WordParser", "parse_word"]
 
 CLEAN = register_tag("text.clean")
 """Semantic tag of a flag per answer: the VLM answered with one word, as the prompt asked."""
-MODES = frozenset({"strip", "extract"})
+MODES = frozenset({"strip", "trim", "extract"})
+TRIM = "\"'.,!?"
+"""Default characters that `trim` removes at both ends (as DTR's `VLMRecognizer`)."""
 _QUOTED = re.compile(r"\"([^\"]+)\"|\u201c([^\u201d]+)\u201d|`([^`]+)`|\*\*([^*]+)\*\*|'([^']+)'")
 _EDGES = ".,;:!?\"'`*()[]{}\u201c\u201d\u2018\u2019"
 
 
-def parse_word(text: str, mode: str = "extract") -> tuple[str, bool]:
+def parse_word(text: str, mode: str = "extract", chars: str = TRIM) -> tuple[str, bool]:
     """The word of one answer and whether the answer was clean.
 
     An answer is clean when, after removing the surrounding white space, it is one non-empty
@@ -34,6 +36,8 @@ def parse_word(text: str, mode: str = "extract") -> tuple[str, bool]:
 
     - `strip`: the answer without the surrounding white space (the protocol's normalization
       does the rest);
+    - `trim`: the answer without the surrounding white space, then without the characters of
+      `chars` at both ends (DTR's post-processing of VLM answers);
     - `extract`: the first non-empty line; in it, the first quoted span (`"..."`, `“...”`,
       `` `...` ``, `**...**`, `'...'`) if there is one, else the text after the last colon;
       then without the punctuation at both ends.
@@ -41,6 +45,8 @@ def parse_word(text: str, mode: str = "extract") -> tuple[str, bool]:
     raw = text.strip()
     if mode == "strip":
         word = raw
+    elif mode == "trim":
+        word = raw.strip(chars)
     elif mode == "extract":
         line = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")
         quoted = _QUOTED.search(line)
@@ -70,14 +76,15 @@ class WordParser(Node):
         "clean": Tensor("B", dtype="bool", semantic=CLEAN),
     }
 
-    def __init__(self, mode: str = "extract") -> None:
+    def __init__(self, mode: str = "extract", chars: str = TRIM) -> None:
         super().__init__()
         if mode not in MODES:
             raise ValueError(f"unknown mode {mode!r}; known: {sorted(MODES)}")
         self.mode = mode
+        self.chars = chars
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
-        parsed = [parse_word(t, self.mode) for t in inputs["text"]]
+        parsed = [parse_word(t, self.mode, self.chars) for t in inputs["text"]]
         return {
             "labels": [word for word, _ in parsed],
             "clean": torch.tensor([clean for _, clean in parsed], dtype=torch.bool),

@@ -296,3 +296,50 @@ def test_notes_are_lines_of_text(folder: Path) -> None:
     for bad in ("", "   ", "two\nlines"):
         with pytest.raises(CardError, match=r"notes\.0"):
             make_card(folder, name="tysirai/toy", version="v1", licenses=LICENSES, notes=[bad])
+
+
+def vlm_folder(tmp_path: Path) -> Path:
+    doc = {
+        "schema": "graph/1",
+        "task": "str/recognition",
+        "inputs": {"images": "image"},
+        "nodes": {
+            "prompt": {
+                "type": "vlm.ChatPrompt@1",
+                "args": {"text": "Read the word."},
+                "inputs": {"images": "images"},
+            },
+            "generate": {
+                "type": "vlm.External@1",
+                "args": {"model": "org/vlm", "revision": "a" * 40},
+                "inputs": {"chat": "prompt:chat"},
+            },
+            "parse": {"type": "str.WordParser@1", "inputs": {"text": "generate:text"}},
+        },
+        "outputs": {"text:labels": "parse:labels"},
+    }
+    return GraphModel(doc).save_pretrained(tmp_path / "vlm")
+
+
+def test_a_vlm_card_lists_the_model_its_graph_loads(tmp_path: Path) -> None:
+    folder = vlm_folder(tmp_path)
+    source = {"repository": "org/vlm", "revision": "a" * 40, "license": "Apache-2.0"}
+    card = make_card(
+        folder,
+        name="tysirai/vlm",
+        version="v1",
+        licenses=LICENSES,
+        model_type="vlm",
+        external=[source],
+    )
+    card.save(folder)
+    assert card.kind == "hosted" and card.model_type == "vlm"
+    assert check_card(folder) == card
+    edit(folder, lambda d: d["external"][0].update(revision="b" * 40))
+    with pytest.raises(CardError) as info:
+        check_card(folder)
+    assert any("does not list" in e for e in info.value.errors)
+    assert any("does not load it" in e for e in info.value.errors)
+    edit(folder, lambda d: d.pop("external"))
+    with pytest.raises(CardError, match="does not list"):
+        check_card(folder)

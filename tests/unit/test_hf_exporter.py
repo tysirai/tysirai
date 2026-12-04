@@ -12,7 +12,7 @@ from test_huggingface_host import FakeHub
 from tysirai.core.model import GraphModel
 from tysirai.hosts.exporters.huggingface import GENERATED, check_readme, export_readme
 from tysirai.hosts.huggingface import HuggingFaceHost
-from tysirai.models.cards import CardError, ModelCard, check_card, make_card
+from tysirai.models.cards import CardError, ExternalModel, ModelCard, check_card, make_card
 
 LICENSES = {"code": "Apache-2.0", "weights": "Apache-2.0", "training_data": "mixed"}
 
@@ -64,7 +64,7 @@ def test_other_license_and_undisclosed_data(card: ModelCard) -> None:
         }
     )
     meta = HubCard(export_readme(other)).data.to_dict()
-    assert meta["license"] == "other" and meta["license_name"] == "Research only"
+    assert meta["license"] == "other" and meta["license_name"] == "research-only"
     assert "datasets" not in meta
 
 
@@ -340,3 +340,21 @@ def test_board_results_become_the_model_index(card: ModelCard) -> None:
     assert len(again) == len(results)
     assert check_readme(text, card) == []  # the results do not change what the card gives
     assert export_readme(card, []) == export_readme(card)
+
+
+def test_a_vlm_readme_lists_its_external_weights(card: ModelCard) -> None:
+    source = {"repository": "org/vlm", "revision": "a" * 40, "license": "Apache-2.0"}
+    vlm = card.model_copy(update={"model_type": "vlm", "external": [ExternalModel(**source)]})
+    text = export_readme(vlm)
+    assert "vlm" in HubCard(text).data.to_dict()["tags"]
+    assert "| <https://huggingface.co/org/vlm> | `" + "a" * 40 + "` | Apache-2.0 |" in text
+    assert check_readme(text, vlm) == []
+    assert "## External weights" not in export_readme(card)  # a specialized model: unchanged
+    assert "vlm" not in HubCard(export_readme(card)).data.to_dict()["tags"]
+
+
+def test_license_name_uses_the_characters_the_hub_allows(card: ModelCard) -> None:
+    licenses = card.licenses.model_copy(update={"weights": "other (Qwen license)"})
+    text = export_readme(card.model_copy(update={"licenses": licenses}))
+    meta = HubCard(text).data.to_dict()
+    assert meta["license"] == "other" and meta["license_name"] == "other-qwen-license"

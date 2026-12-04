@@ -11,6 +11,8 @@ const HUB = "https://huggingface.co";
 const LIVE = "live";
 const GROUP_TITLES = { classic: "Classic", harder: "Harder", u14m: "Union14M" };
 const SNAPSHOT = /^\d{4}\.\d+$/;
+const TYPE_TITLES = { specialized: "Specialized", vlm: "VLM", foundation: "Foundation" };
+const ALL = "all";
 
 /** The live board, then the snapshot tags, newest first; other tags are ignored. */
 function editions(tags) {
@@ -90,6 +92,26 @@ function num(value) {
   return { text: value === null ? "" : value.toFixed(2), value };
 }
 
+function typeOf(row) {
+  return row.type || "specialized";
+}
+
+/** Model types present in the rows, the known ones first. */
+function types(rows) {
+  const present = [...new Set(rows.map(typeOf))];
+  const known = Object.keys(TYPE_TITLES).filter((t) => present.includes(t));
+  return [...known, ...present.filter((t) => !(t in TYPE_TITLES)).sort()];
+}
+
+function typeTitle(type) {
+  return TYPE_TITLES[type] || type;
+}
+
+/** The rows of one model type, or all rows; ranks stay those of the whole board. */
+function filterRows(rows, type) {
+  return type === ALL ? rows : rows.filter((r) => typeOf(r) === type);
+}
+
 /** Header of the interval column, for example "95% CI"; null for boards without intervals
  * (board-results/1). */
 function ciHeader(board, rows) {
@@ -110,8 +132,10 @@ function table(board, rows, everyDataset) {
   const groups = groupOrder(rows);
   const datasets = everyDataset ? datasetOrder(board, rows) : [];
   const ci = ciHeader(board, rows);
+  const typed = rows.some((r) => r.type !== undefined);
   const headers = [
-    "Rank", ...(ci ? ["Group"] : []), "Model", "Average", ...(ci ? [ci] : []),
+    "Rank", ...(ci ? ["Group"] : []), "Model", ...(typed ? ["Type"] : []), "Average",
+    ...(ci ? [ci] : []),
     ...groups.map(groupTitle), ...datasets,
     "1 - NED", "Parameters (M)", "GFLOPs", "Size (MB)", "Year", "Paper", "License",
   ];
@@ -122,6 +146,7 @@ function table(board, rows, everyDataset) {
       { text: String(r.rank), value: r.rank },
       ...(ci ? [{ text: group === null ? "" : String(group), value: group ?? undefined }] : []),
       modelCell(r),
+      ...(typed ? [{ text: typeTitle(typeOf(r)) }] : []),
       num(pct(r.primary)),
       ...(ci ? [ciCell(r)] : []),
       ...groups.map((g) => num(pct(r.groups[g].word_accuracy))),
@@ -200,9 +225,9 @@ function summary(board, rows, edition) {
 const ASCENDING = ["Rank", "Group", "Board rank"];
 
 const Board = {
-  RESULTS_REPO, LIVE, GROUP_TITLES, X_AXES, ASCENDING, editions, revision, fileUrl, revisionUrl,
-  refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, table, datasetTable, yAxes, points,
-  summary,
+  RESULTS_REPO, LIVE, ALL, GROUP_TITLES, X_AXES, ASCENDING, editions, revision, fileUrl,
+  revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
+  filterRows, table, datasetTable, yAxes, points, summary,
 };
 
 if (typeof module !== "undefined") module.exports = Board;
