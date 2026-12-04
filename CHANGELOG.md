@@ -10,6 +10,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Extra `vlm` (`transformers`).
 - The reference executor runs `external` nodes in-process.
 - Complexity reports count the parameters and weights of models that `external` nodes load.
+- Leaderboards: a percentile bootstrap interval of the primary value (`ci`) and rank groups for rows whose paired difference is not significant (`rank_group`), computed from the per-sample scores with the seed and settings of the new `statistics` field of `board/1`. Built boards use `board-results/2`. The STR Space shows the group and the interval, and still reads boards of version 1.
+- Extra `report` (`scipy`, `rapidfuzz`), needed to build a board.
 
 ## [0.0.3] - 2026-12-04
 

@@ -63,6 +63,10 @@
       <li><strong>Ranking.</strong> The unweighted mean word accuracy over the 17 averaged test
         sets (<code>incomplete-ori</code> is reported but not averaged). Classic, Harder and
         Union14M are the unweighted means of their groups. Click a column header to sort.</li>
+      <li><strong>Uncertainty.</strong> The interval of the average is a 95% percentile bootstrap:
+        the samples of each test set are resampled, 1,000 times. Rows share a group when the
+        paired bootstrap interval of their difference with the first row of the group contains
+        0, so a small difference is not shown as a win.</li>
       <li><strong>Cost.</strong> Parameters, size of the weights, and FLOPs of one forward pass on
         one image, counted by <code>torch.utils.flop_counter</code>.</li>
       <li><strong>Predictions.</strong> Published for every row, without labels: the labels belong

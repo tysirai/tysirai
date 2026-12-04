@@ -94,6 +94,9 @@ def test_build_writes_rows_and_predictions_without_labels(env: dict[str, Any]) -
     out = env["tmp"] / "board"
     board = json.loads((out / "board.json").read_text(encoding="utf-8"))
     assert board["schema"] == BOARD_RESULTS and board["averaged"] == ["A", "B"]
+    assert board["statistics"]["confidence"] == 0.95 and board["statistics"]["seed"] == 0
+    low, high = row["ci"]
+    assert low <= row["primary"] <= high and row["rank_group"] == 1
     lines = (out / "predictions/lab/toy/v1/B.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(lines[2]) == {"sample_id": "b/2", "prediction": "DOG"}
     assert all("label" not in json.loads(x) for x in lines)
@@ -178,6 +181,8 @@ def test_rows_are_ranked_by_the_primary_value(env: dict[str, Any]) -> None:  # n
     rows = build(env, env["tmp"] / "board", board, models=cards.__getitem__).rows
     assert [r["run"] for r in rows] == [better.id, worse.id]
     assert [r["rank"] for r in rows] == [1, 2]
+    assert rows[0]["rank_group"] == 1 and rows[1]["rank_group"] in (1, 2)
+    assert all(len(r["ci"]) == 2 for r in rows)
     assert sorted(p.name for p in (env["tmp"] / "board/predictions/lab").iterdir()) == [
         "toy",
         "worse",
@@ -214,6 +219,9 @@ def test_an_unreadable_run_is_skipped(env: dict[str, Any]) -> None:  # noqa: F81
         ({"protocol": "toy/bench"}, "pinned to a version"),
         ({"primary": {"metric": "word_accuracy", "aggregate": "median"}}, "primary.aggregate"),
         ({"extra": 1}, "extra"),
+        ({"statistics": {"confidence": 1.5}}, "statistics.confidence"),
+        ({"statistics": {"resamples": 10}}, "statistics.resamples"),
+        ({"statistics": {"seed": -1}}, "statistics.seed"),
     ],
 )
 def test_invalid_specifications(changes: dict[str, Any], message: str) -> None:
@@ -288,7 +296,8 @@ def test_copies_of_one_run_in_two_stores(env: dict[str, Any]) -> None:  # noqa: 
     shutil.copytree(made.path, other.path(made.id))
     later = other.path(made.id)
     lines = (later / "predictions/A.jsonl").read_text(encoding="utf-8").splitlines()
-    lines[0] = json.dumps({**json.loads(lines[0]), "prediction": "LATER"})
+    first_record = json.loads(lines[0])  # "!" is dropped by the normalization: same scores
+    lines[0] = json.dumps({**first_record, "prediction": first_record["prediction"] + "!"})
     (later / "predictions/A.jsonl").write_text("".join(x + "\n" for x in lines), encoding="utf-8")
     record = json.loads((later / "run.json").read_text(encoding="utf-8"))
     record["finished"] = "2999-01-01T00:00:00+00:00"
@@ -298,7 +307,7 @@ def test_copies_of_one_run_in_two_stores(env: dict[str, Any]) -> None:  # noqa: 
         out = env["tmp"] / f"board{i}"
         build_board(spec(), stores, out, models=published(), protocol=env["protocol"])
         first = (out / "predictions/lab/toy/v1/A.jsonl").read_text(encoding="utf-8").splitlines()[0]
-        assert json.loads(first)["prediction"] == "LATER"  # the later copy, in both orders
+        assert json.loads(first)["prediction"].endswith("!")  # the later copy, in both orders
 
 
 def test_two_versions_keep_their_own_predictions(env: dict[str, Any]) -> None:  # noqa: F811
@@ -316,3 +325,67 @@ def test_two_versions_keep_their_own_predictions(env: dict[str, Any]) -> None:  
     one = (env["tmp"] / "board/predictions/lab/toy/v1/A.jsonl").read_text(encoding="utf-8")
     two = (env["tmp"] / "board/predictions/lab/toy/v2/A.jsonl").read_text(encoding="utf-8")
     assert one != two
+
+
+def test_predictions_that_disagree_with_the_scores_fail(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    made = run(env)
+    path = made.path / "predictions/A.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    lines[0] = json.dumps({**json.loads(lines[0]), "prediction": "WRONG"})
+    path.write_text("".join(x + "\n" for x in lines), encoding="utf-8")
+    record = json.loads((made.path / "run.json").read_text(encoding="utf-8"))
+    record["files"]["predictions/A.jsonl"] = sha256_file(path)
+    (made.path / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(BoardError, match="from its predictions"):
+        build(env, env["tmp"] / "board")
+
+
+def test_an_earlier_build_of_version_1_is_replaced(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    out = env["tmp"] / "board"
+    out.mkdir()
+    (out / "board.json").write_text(json.dumps({"schema": "board-results/1"}), encoding="utf-8")
+    build(env, out)
+    board = json.loads((out / "board.json").read_text(encoding="utf-8"))
+    assert board["schema"] == BOARD_RESULTS
+
+
+def test_rows_with_other_samples_fail(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    second = {**CARD, "name": "lab/other"}
+    env["model"].loaded_from = "lab/other@v1"
+    env["model"].provenance = {**env["model"].provenance, "name": "lab/other@v1"}
+    with torch.no_grad():  # other weights: another run
+        env["model"].executor.state_dict()["nodes.reader.shift"].add_(1.0)
+    other = run(env)
+    path = other.path / "predictions/A.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    lines[0] = json.dumps({**json.loads(lines[0]), "sample_id": "elsewhere"})  # same scores
+    path.write_text("".join(x + "\n" for x in lines), encoding="utf-8")
+    record = json.loads((other.path / "run.json").read_text(encoding="utf-8"))
+    record["files"]["predictions/A.jsonl"] = sha256_file(path)
+    (other.path / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    cards = {
+        "lab/toy@v1": PublishedModel(ModelCard.parse(CARD), dict(FILES)),
+        "lab/other@v1": PublishedModel(ModelCard.parse(second), dict(FILES)),
+    }
+    board = spec(models=["lab/toy@v1", "lab/other@v1"])
+    with pytest.raises(BoardError, match="other samples"):
+        build(env, env["tmp"] / "board", board, models=cards.__getitem__)
+
+
+def test_repeated_sample_ids_fail(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    made = run(env)
+    path = made.path / "predictions/A.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    lines[1] = json.dumps({**json.loads(lines[1]), "sample_id": json.loads(lines[0])["sample_id"]})
+    path.write_text("".join(x + "\n" for x in lines), encoding="utf-8")
+    record = json.loads((made.path / "run.json").read_text(encoding="utf-8"))
+    record["files"]["predictions/A.jsonl"] = sha256_file(path)
+    (made.path / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(BoardError, match="repeats sample ids"):
+        build(env, env["tmp"] / "board")

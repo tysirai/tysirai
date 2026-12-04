@@ -55,7 +55,7 @@ vlm = ["transformers>=5.18", "torchvision>=0.19", "pillow>=10.1"]
 train = []
 classical = []
 data = ["datasets>=3.0"]
-report = []
+report = ["scipy>=1.15", "rapidfuzz>=3.0"]  # rapidfuzz: the predictions are scored again
 jax = []
 tensorflow = []
 onnx = []

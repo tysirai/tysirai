@@ -40,7 +40,7 @@ function drawTable(container, data) {
         if (x.value !== undefined || y.value !== undefined) {
           const vx = x.value ?? -Infinity;
           const vy = y.value ?? -Infinity;
-          const order = sort.header === "Rank" || sort.header === "Board rank" ? vx - vy : vy - vx;
+          const order = B.ASCENDING.includes(sort.header) ? vx - vy : vy - vx;
           return sort.reverse ? -order : order;
         }
         const order = x.text.localeCompare(y.text);
@@ -57,7 +57,7 @@ function drawTable(container, data) {
       // Ranks (low to high) and text (A to Z) sort ascending first; other numbers descending.
       const column = data.headers.indexOf(h);
       const numeric = data.rows.some((r) => r[column].value !== undefined);
-      const ascendingFirst = h === "Rank" || h === "Board rank" || !numeric;
+      const ascendingFirst = B.ASCENDING.includes(h) || !numeric;
       th.setAttribute("aria-sort", ascendingFirst !== sort.reverse ? "ascending" : "descending");
     }
     const button = el("button", { type: "button", class: "sort", title: `Sort by ${h}` }, h);

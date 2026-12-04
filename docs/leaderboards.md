@@ -19,6 +19,10 @@ protocol: str/benchmark@v1
 primary:
   metric: word_accuracy
   aggregate: mean_over_datasets
+statistics:                 # optional; these are the defaults
+  confidence: 0.95
+  resamples: 1000
+  seed: 0
 models:
   - tysirai/CRNN-STR@v1
   - tysirai/DAN-STR@v1
@@ -30,6 +34,7 @@ models:
 | `name`, `title` | Short name (lowercase letters, digits, `-`, `_`) and title. |
 | `protocol` | The protocol with its version. |
 | `primary` | The metric that ranks the rows, and its aggregation. `mean_over_datasets`: the unweighted mean over the datasets of the averaged groups of the protocol. |
+| `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
 | `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). |
 
 The STR board is [boards/str.yaml](../boards/str.yaml): the 10 STR models on
@@ -57,12 +62,14 @@ be read is reported and skipped.
 
 ```
 <out>/board.json                                    the specification, the protocol and
-                                                    its hash, the averaged datasets
+                                                    its hash, the averaged datasets, and
+                                                    the statistics settings
 <out>/results.jsonl                                 one row per model, ranked
 <out>/predictions/<org>/<name>/<version>/<dataset>.jsonl   sample_id, prediction
 ```
 
-A row of `results.jsonl` holds: `rank`, `model`, `version`, `run` (the run id), `tysirai` (the
+`board.json` has the schema `board-results/2` (version 1 had no statistics). A row of
+`results.jsonl` holds: `rank`, `rank_group`, `ci` (Section 4), `model`, `version`, `run` (the run id), `tysirai` (the
 version that made the run), `revision` (the host revision of the model), `primary`, `average`
 (each metric over the averaged datasets), `groups` (the group averages of the protocol),
 `datasets` (per dataset: `n` and each metric), `complexity` (parameters, bytes of the weights,
@@ -79,7 +86,34 @@ twice from the same runs gives the same files. `--out` must be a new folder, an 
 an earlier build, which is replaced under a lock (the earlier build is kept until the new one
 is in place); any other folder is left as it is.
 
-## 4. Publication and the Space
+## 4. Confidence intervals and rank groups
+
+The statistics follow TYSIR.md 9.4.5 and are computed from the per-sample scores of the
+predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
+
+1. **Interval.** `ci` is the percentile bootstrap interval of the primary value: the samples of
+   each averaged dataset are resampled with replacement, separately, and the unweighted mean
+   over the datasets is computed again, `resamples` times.
+2. **Rank groups.** Rows are taken in rank order. A row joins the group of the row before it
+   when the bootstrap interval of its paired difference (per sample, on the same samples) with
+   the first row of that group contains 0; otherwise it starts a new group. Comparing with the
+   first row of the group, not with the row just above, keeps a group from chaining rows that
+   differ.
+3. **Same files.** The resamples come from a generator seeded by `seed`: the same runs, settings
+   and library versions give the same intervals and groups.
+4. **Check.** The per-sample scores are recomputed from the predictions; when their mean differs
+   from the run's score, the build fails.
+
+5. **Paired by sample.** The per-sample scores of every row are put in sample id order, and the
+   build fails when two rows do not hold the same samples of a dataset.
+6. **Fixed datasets.** A dataset whose per-sample scores are all equal (one sample, for example)
+   has the same mean in every resample; it enters the mean as a fixed value.
+
+Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` to
+score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is
+replaced.
+
+## 5. Publication and the Space
 
 The built STR board is published as the dataset
 [tysirai/STR-Leaderboard-results](https://huggingface.co/datasets/tysirai/STR-Leaderboard-results)
@@ -95,7 +129,8 @@ layout; every value from the results is written as text, and no script comes fro
 host. Column headers sort the tables. When a page opens, it lists the live board and every
 snapshot tag, so a new snapshot appears without a change of code. Its tabs:
 
-1. **Leaderboard**: the ranked rows, with the group averages, 1 - NED, parameters, FLOPs, size,
+1. **Leaderboard**: the ranked rows, with the rank group and the 95% interval of the average
+   (boards built with `board-results/2`), the group averages, 1 - NED, parameters, FLOPs, size,
    year, paper and license; "Show every test set" adds one column per dataset.
 2. **Per dataset**: the models ranked on one test set, with the sample count and the board rank.
 3. **Analysis**: accuracy against parameters, FLOPs, size or year.
