@@ -15,6 +15,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Zoo test: every model of the boards is checked against its fidelity set, from its host, in a CI job on every pull request.
 - `scripts/release_check.py`: rebuilds a board from the runs and compares it with the published board before a release.
 - `scripts/board_cards.py`: writes the scores of a board snapshot into the `model-index` of the model cards on Hugging Face, from the built board (`board_results` in `tysirai.hosts.exporters.huggingface`).
+- `tysirai/ASTER-STR@v1`: ASTER (the left-to-right decoder of the aster.pytorch reimplementation, MIT), converted from the v1.0 release and checked against DTR; it joins the STR board. LMIM is not published: its recognition decoder was never fine-tuned.
 
 ## [0.0.3] - 2026-12-04
 

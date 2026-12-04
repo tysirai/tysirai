@@ -354,3 +354,39 @@ models:
       - >-
         str.SRNTokenizer@1 keeps DTR's decoding: a predicted end class is written as the text
         [s] (issue 45).
+
+  ASTER-STR:
+    kind: hosted
+    hub: Bekhouche/ASTER-STR
+    case_sensitive: true
+    fixes: {}
+    card_notes:
+      - >-
+        An unofficial PyTorch reimplementation of ASTER (the original is in TensorFlow,
+        bgshih/aster). It has the left-to-right attention decoder only; the bidirectional
+        decoder of the paper is not included.
+      - >-
+        The README of the original repository states: "Although this software is licensed
+        under MIT, our intention is to make it free for academic research purposes."
+    paper: >-
+      Shi et al., "ASTER: An Attentional Scene Text Recognizer with Flexible Rectification",
+      IEEE TPAMI 41(9), 2019
+    code: https://github.com/ayumiymk/aster.pytorch
+    code_license: MIT
+    weights_license: MIT
+    copyright: Copyright (c) 2019 Mingkun Yang
+    weights_license_note: >-
+      Released on the release page of the repository (v1.0), which is under MIT; no separate
+      license is stated for the weights. The DTR checkpoint (the repository in `hub`) is
+      identical to demo.pth.tar, tensor for tensor (checked 2026-12-02).
+    originals:
+      - file: demo.pth.tar
+    download:
+      - url: https://github.com/ayumiymk/aster.pytorch/releases/download/v1.0/demo.pth.tar
+        label: release v1.0
+    training_data: [MJSynth, SynthText]
+    training_data_note: >-
+      The training script of the repository (scripts/stn_att_rec.sh) reads SynthText (CVPR
+      2016) and MJSynth (NIPS 2014); the README does not say which data trained demo.pth.tar.
+    dtr_notes: []
+    notes: []

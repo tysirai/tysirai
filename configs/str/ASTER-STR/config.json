@@ -1,0 +1,195 @@
+{
+  "schema": "graph/1",
+  "task": "str/recognition",
+  "inputs": {
+    "images": "image"
+  },
+  "nodes": {
+    "feature_extraction": {
+      "type": "str.ResNetModel@1",
+      "args": {
+        "input_channel": 3,
+        "n_group": 1,
+        "variant": "ASTER",
+        "with_lstm": true
+      },
+      "inputs": {
+        "images": "rectification:images"
+      },
+      "build": "class"
+    },
+    "preprocessing": {
+      "type": "str.ImageProcessor@1",
+      "args": {
+        "channels_size": 3,
+        "image_size": [
+          32,
+          128
+        ],
+        "normalize": [
+          0.5,
+          0.5
+        ],
+        "resize_method": "bilinear"
+      },
+      "inputs": {
+        "images": "images"
+      },
+      "build": "class"
+    },
+    "rectification": {
+      "type": "str.ASTERTPSModel@1",
+      "args": {
+        "F": 20,
+        "I_channel_num": 3,
+        "I_r_size": [
+          32,
+          100
+        ],
+        "I_size": [
+          32,
+          128
+        ]
+      },
+      "inputs": {
+        "images": "preprocessing:pixels"
+      },
+      "build": "class"
+    },
+    "sequence_modeling": {
+      "type": "str.ASTERSequenceModelingWrapper@1",
+      "args": {
+        "model": {
+          "config": {
+            "args": {
+              "attention_dim": 512,
+              "hidden_size": 512,
+              "input_size": 512,
+              "max_length": 25,
+              "num_classes": 97,
+              "variant": "ASTER"
+            }
+          },
+          "type": "DeepTextRecognition.TextRecognitionAttentionModel"
+        }
+      },
+      "inputs": {
+        "features": "feature_extraction:features"
+      },
+      "build": "class"
+    },
+    "tokenizer": {
+      "type": "str.ASTERTokenizer@1",
+      "args": {
+        "characters": [
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "a",
+          "b",
+          "c",
+          "d",
+          "e",
+          "f",
+          "g",
+          "h",
+          "i",
+          "j",
+          "k",
+          "l",
+          "m",
+          "n",
+          "o",
+          "p",
+          "q",
+          "r",
+          "s",
+          "t",
+          "u",
+          "v",
+          "w",
+          "x",
+          "y",
+          "z",
+          "A",
+          "B",
+          "C",
+          "D",
+          "E",
+          "F",
+          "G",
+          "H",
+          "I",
+          "J",
+          "K",
+          "L",
+          "M",
+          "N",
+          "O",
+          "P",
+          "Q",
+          "R",
+          "S",
+          "T",
+          "U",
+          "V",
+          "W",
+          "X",
+          "Y",
+          "Z",
+          "!",
+          "\"",
+          "#",
+          "$",
+          "%",
+          "&",
+          "'",
+          "(",
+          ")",
+          "*",
+          "+",
+          ",",
+          "-",
+          ".",
+          "/",
+          ":",
+          ";",
+          "<",
+          "=",
+          ">",
+          "?",
+          "@",
+          "[",
+          "\\",
+          "]",
+          "^",
+          "_",
+          "`",
+          "{",
+          "|",
+          "}",
+          "~",
+          "EOS",
+          "PADDING",
+          "UNKNOWN"
+        ],
+        "max_length": 25
+      },
+      "inputs": {
+        "probabilities": "sequence_modeling:probabilities"
+      },
+      "build": "class"
+    }
+  },
+  "outputs": {
+    "text:labels": "tokenizer:labels"
+  },
+  "params": {}
+}
