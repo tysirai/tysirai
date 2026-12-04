@@ -5,13 +5,15 @@
     title: Scene text recognition
     protocol: str/benchmark@v1
     primary: {metric: word_accuracy, aggregate: mean_over_datasets}
+    statistics: {confidence: 0.95, resamples: 1000, seed: 0}   # optional, these defaults
     models:
       - tysirai/CRNN-STR@v1
 
 A board is generated from runs by its specification, never edited (TYSIR.md, decision 19).
 Every model is pinned to a version; the protocol is pinned to a version too. `primary` names
 the metric that ranks the rows and how it is aggregated: `mean_over_datasets` is the
-unweighted mean over the datasets of the averaged groups of the protocol.
+unweighted mean over the datasets of the averaged groups of the protocol. `statistics` sets
+the bootstrap of the confidence intervals and rank groups (`tysirai.eval.stats`).
 
 Built on: pydantic.
 """
@@ -26,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from tysirai.hosts.names import RefError, check_version, parse_ref
 
-__all__ = ["BOARD_SCHEMA", "BoardError", "BoardSpec", "Primary", "load_board"]
+__all__ = ["BOARD_SCHEMA", "BoardError", "BoardSpec", "Primary", "Statistics", "load_board"]
 
 BOARD_SCHEMA: Literal["board/1"] = "board/1"
 
@@ -51,6 +53,14 @@ class Primary(_Strict):
     aggregate: Literal["mean_over_datasets"] = "mean_over_datasets"
 
 
+class Statistics(_Strict):
+    """Bootstrap of the intervals and rank groups: confidence level, resamples and seed."""
+
+    confidence: Annotated[float, Field(gt=0.5, lt=1)] = 0.95
+    resamples: Annotated[int, Field(ge=100, le=100_000)] = 1000
+    seed: Annotated[int, Field(ge=0)] = 0
+
+
 class BoardSpec(_Strict):
     """A versioned board specification."""
 
@@ -60,6 +70,7 @@ class BoardSpec(_Strict):
     protocol: Annotated[str, Field(min_length=1)]
     """Protocol with its version, for example `str/benchmark@v1`."""
     primary: Primary
+    statistics: Statistics = Statistics()
     models: list[str] = Field(min_length=1)
     """Published models, each pinned to a version (`org/name@v1`), distinct ignoring case."""
 

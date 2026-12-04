@@ -90,20 +90,40 @@ function num(value) {
   return { text: value === null ? "" : value.toFixed(2), value };
 }
 
-/** The leaderboard: headers and rows of cells ({text, href?, value?}); accuracies in percent. */
+/** Header of the interval column, for example "95% CI"; null for boards without intervals
+ * (board-results/1). */
+function ciHeader(board, rows) {
+  if (!rows.some((r) => Array.isArray(r.ci))) return null;
+  const confidence = (board.statistics || {}).confidence;
+  return confidence ? `${Math.round(100 * confidence)}% CI` : "CI";
+}
+
+function ciCell(row) {
+  if (!Array.isArray(row.ci)) return { text: "" };
+  const [low, high] = row.ci.map(pct);
+  return { text: `${low.toFixed(2)} to ${high.toFixed(2)}`, value: low };
+}
+
+/** The leaderboard: headers and rows of cells ({text, href?, value?}); accuracies in percent.
+ * Boards with statistics (board-results/2) add the rank group and the interval of the average. */
 function table(board, rows, everyDataset) {
   const groups = groupOrder(rows);
   const datasets = everyDataset ? datasetOrder(board, rows) : [];
+  const ci = ciHeader(board, rows);
   const headers = [
-    "Rank", "Model", "Average", ...groups.map(groupTitle), ...datasets,
+    "Rank", ...(ci ? ["Group"] : []), "Model", "Average", ...(ci ? [ci] : []),
+    ...groups.map(groupTitle), ...datasets,
     "1 - NED", "Parameters (M)", "GFLOPs", "Size (MB)", "Year", "Paper", "License",
   ];
   const cells = rows.map((r) => {
     const c = r.complexity || {};
+    const group = r.rank_group ?? null;
     return [
       { text: String(r.rank), value: r.rank },
+      ...(ci ? [{ text: group === null ? "" : String(group), value: group ?? undefined }] : []),
       modelCell(r),
       num(pct(r.primary)),
+      ...(ci ? [ciCell(r)] : []),
       ...groups.map((g) => num(pct(r.groups[g].word_accuracy))),
       ...datasets.map((d) => num(pct(r.datasets[d].word_accuracy))),
       num(pct(r.average.one_minus_ned)),
@@ -167,16 +187,22 @@ function points(rows, x, y) {
 
 function summary(board, rows, edition) {
   const where = edition === LIVE ? "live board" : `snapshot ${edition}`;
+  const groups = ciHeader(board, rows)
+    ? " Rows in one group do not differ significantly from the first row of the group (paired bootstrap)."
+    : "";
   return (
     `${rows.length} models on ${board.protocol.ref}, ranked by the mean word accuracy ` +
-    `over ${board.averaged.length} datasets (${where}).`
+    `over ${board.averaged.length} datasets (${where}).${groups}`
   );
 }
 
+/** Headers whose ascending order comes first when clicked: ranks, groups and text. */
+const ASCENDING = ["Rank", "Group", "Board rank"];
+
 const Board = {
-  RESULTS_REPO, LIVE, GROUP_TITLES, X_AXES, editions, revision, fileUrl, revisionUrl, refsUrl,
-  parseJsonl,
-  groupOrder, datasetOrder, table, datasetTable, yAxes, points, summary,
+  RESULTS_REPO, LIVE, GROUP_TITLES, X_AXES, ASCENDING, editions, revision, fileUrl, revisionUrl,
+  refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, table, datasetTable, yAxes, points,
+  summary,
 };
 
 if (typeof module !== "undefined") module.exports = Board;
