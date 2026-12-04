@@ -24,8 +24,8 @@ MODELS: dict[str, dict[str, Any]] = yaml.safe_load(
 def test_one_folder_per_model() -> None:
     folders = sorted(p.name for p in CONFIGS.iterdir() if p.is_dir())
     assert folders == sorted(MODELS)
-    assert len(MODELS) == 10
-    assert {"ASTER-STR", "LMIM-STR"}.isdisjoint(MODELS)
+    assert len(MODELS) == 11
+    assert "ASTER-STR" in MODELS and "LMIM-STR" not in MODELS
     for name in MODELS:
         files = {p.name for p in (CONFIGS / name).iterdir()}
         assert "config.json" in files and files <= {"config.json", "weight_map.yaml"}
@@ -55,7 +55,8 @@ def test_config_is_the_converted_dtr_config(name: str) -> None:
 @pytest.mark.parametrize("name", sorted(MODELS))
 def test_models_read_their_training_range(name: str) -> None:
     doc = load_document(CONFIGS / name / "config.json")
-    normalize = doc.nodes["processing"].args.get("normalize")
+    (processor,) = [n for n in doc.nodes.values() if n.type == "str.ImageProcessor@1"]
+    normalize = processor.args.get("normalize")
     if name == "DAN-STR":
         assert normalize is None  # trained on [0, 1]
         assert any("[0, 1]" in note for note in MODELS[name]["notes"])

@@ -19,3 +19,4 @@ models:
   - tysirai/TPS-ResNet-BiLSTM-Attn-CS-STR@v1
   - tysirai/MORAN-STR@v1
   - tysirai/DAN-STR@v1
+  - tysirai/ASTER-STR@v1
