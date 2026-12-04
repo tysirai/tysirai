@@ -85,7 +85,11 @@ instead. The README metadata carries:
 1. `license`: the license of the weights, as a Hub license id, or `other` with `license_name`;
 2. `tags`: `tysirai`, the kind and the task;
 3. `datasets`: the training datasets, when the lineage discloses them;
-4. `library_name: tysirai`, and a `tysirai` block with name, version, kind, task and licenses.
+4. `library_name: tysirai`, and a `tysirai` block with name, version, kind, task and licenses;
+5. `model-index`, once the model is on a board snapshot: its scores on every dataset and the
+   board average, written by `scripts/board_cards.py` (see
+   [leaderboards.md](leaderboards.md), Section 7). A new publish regenerates the README
+   without them, until the script runs again.
 
 The body starts with how to load and run the model, built from the interface of the card: the
 call with every input, each output read by name, and one line giving the type of each input.
