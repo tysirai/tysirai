@@ -8,7 +8,10 @@ Hub) carries:
 - `tags`: `tysirai`, the kind and the task;
 - `datasets`: the training datasets of the lineage, when disclosed;
 - `library_name: tysirai`;
-- `tysirai`: name, version, kind, task, and the licenses of code, weights and training data.
+- `tysirai`: name, version, kind, task, and the licenses of code, weights and training data;
+- `model-index`, when board results are given (`board_results`): the scores of the model's
+  board row on every dataset and the board average, with the run and the board snapshot as
+  source. The values come from the built board, never from hand.
 
 The body shows how to load and run the model (from the interface of the card), and lists the
 interface, the lineage, the licenses, the notes and the fidelity tolerances.
@@ -25,10 +28,11 @@ import re
 import unicodedata
 from typing import TYPE_CHECKING, Any
 
+from huggingface_hub import EvalResult, ModelCardData
 from huggingface_hub import ModelCard as HubCard
-from huggingface_hub import ModelCardData
 
 if TYPE_CHECKING:
+    from tysirai.eval.protocol import Protocol
     from tysirai.models.cards import ModelCard
 
 README_NAME = "README.md"
@@ -151,9 +155,66 @@ def readme_metadata(card: ModelCard) -> dict[str, Any]:
     return meta
 
 
-def export_readme(card: ModelCard) -> str:
-    """The Hugging Face `README.md` of a card: metadata header and generated body."""
-    data = ModelCardData(**readme_metadata(card))
+HUB_TASKS = {"str/recognition": "image-to-text"}
+"""Hub task of a TysirAI task, for `model-index`; other tasks keep their own name."""
+METRIC_NAMES = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED"}
+
+
+def board_results(
+    row: dict[str, Any], protocol: Protocol, *, board: str, repo: str, snapshot: str
+) -> list[EvalResult]:
+    """The `model-index` results of one row of a built board.
+
+    One result per dataset of the protocol and metric, then the board average (the mean over
+    the averaged datasets) with the results dataset `repo` at the tag `snapshot` as dataset.
+    Values are percentages rounded to 2 decimals, as on the board page. `board` names the
+    board (`str`); every result cites the snapshot and the run of the row.
+    """
+    common = {
+        "task_type": HUB_TASKS.get(row["task"], row["task"]),
+        "source_name": f"TysirAI {board} board {snapshot}, run {row['run']}",
+        "source_url": f"https://huggingface.co/datasets/{repo}/tree/{snapshot}",
+    }
+    results = []
+    for entry in protocol.datasets:
+        dataset, _, version = entry.dataset.partition("@")
+        for metric in protocol.metrics:
+            results.append(
+                EvalResult(
+                    dataset_type=dataset,
+                    dataset_name=entry.name,
+                    dataset_split=entry.split,
+                    dataset_revision=version or None,
+                    metric_type=metric,
+                    metric_name=METRIC_NAMES.get(metric, metric),
+                    metric_value=round(100 * row["datasets"][entry.name][metric], 2),
+                    **common,
+                )
+            )
+    for metric in protocol.metrics:
+        results.append(
+            EvalResult(
+                dataset_type=repo,
+                dataset_name=f"{protocol.ref} average",
+                dataset_revision=snapshot,
+                metric_type=metric,
+                metric_name=f"{METRIC_NAMES.get(metric, metric)}, average",
+                metric_value=round(100 * row["average"][metric], 2),
+                **common,
+            )
+        )
+    return results
+
+
+def export_readme(card: ModelCard, results: list[EvalResult] | None = None) -> str:
+    """The Hugging Face `README.md` of a card: metadata header and generated body.
+
+    `results` (from `board_results`) adds the `model-index` of the card's board scores.
+    """
+    extra: dict[str, Any] = {}
+    if results:
+        extra = {"model_name": card.name, "eval_results": results}
+    data = ModelCardData(**readme_metadata(card), **extra)
     return f"---\n{data.to_yaml()}\n---\n\n{_body(card)}"
 
 
