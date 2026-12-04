@@ -17,6 +17,7 @@ Built on: transformers (`AutoModelForImageTextToText`, `AutoProcessor`, `generat
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any, ClassVar
 
 import torch
@@ -85,6 +86,12 @@ class External(Node):
         """The model and the processor, loaded once and kept on the node's device."""
         device = self.anchor.device
         if self._loaded is None:
+            if Path(self.model_id).exists():
+                # transformers reads a local folder before the Hub, and ignores `revision` then
+                raise ValueError(
+                    f"{self.model_id!r} is a local path; vlm.External loads a repository at a "
+                    "pinned commit only, so that the graph identifies the weights"
+                )
             from transformers import AutoModelForImageTextToText, AutoProcessor
 
             with torch.inference_mode(False):  # normal tensors, even when called for inference
@@ -130,7 +137,16 @@ class External(Node):
             processor_kwargs={"padding": True},
         ).to(model.device)
         out = model.generate(
-            **batch, max_new_tokens=self.max_new_tokens, do_sample=False, num_beams=1
+            **batch,
+            max_new_tokens=self.max_new_tokens,
+            do_sample=False,
+            num_beams=1,
+            return_dict_in_generate=False,  # a tensor, whatever the repository's configuration
         )
-        answers = out[:, batch["input_ids"].shape[1] :]
+        # A decoder-only model returns the prompt and the answer; an encoder-decoder model
+        # returns the answer only.
+        start = (
+            0 if getattr(model.config, "is_encoder_decoder", False) else batch["input_ids"].shape[1]
+        )
+        answers = out[:, start:]
         return {"text": processor.batch_decode(answers, skip_special_tokens=True)}

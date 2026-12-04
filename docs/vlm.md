@@ -43,7 +43,7 @@ pip install "tysirai[vlm]"
 4. `str.WordParser` turns an answer into one word:
    - `strip`: the answer without the surrounding white space; the protocol's normalization does the rest.
    - `extract`: the first non-empty line; in it, the first quoted span (`"..."`, curly double quotes, `` `...` ``, `**...**`, `'...'`) if there is one, else the text after the last colon; then without the punctuation at both ends.
-5. `clean` is true when the answer, without the surrounding white space, is one non-empty token without quotes or punctuation at its ends. Its rate over a dataset is the rate of answers that did not follow the prompt.
+5. `clean` is true when the answer, without the surrounding white space, is one non-empty token without quotes or punctuation at its ends. The rate of false values over a dataset is the rate of answers that did not follow the prompt.
 
 ## 3. Run identity
 

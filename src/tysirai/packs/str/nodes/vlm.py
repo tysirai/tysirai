@@ -60,7 +60,8 @@ class WordParser(Node):
     """One word per answer (`labels`) and whether the answer was clean (`clean`).
 
     `clean` is false when the answer was empty or had to be cut (a sentence, quotes, more
-    lines): its rate over a dataset is the rate of answers that did not follow the prompt.
+    lines): the rate of false values over a dataset is the rate of answers that did not
+    follow the prompt.
     """
 
     inputs: ClassVar[dict[str, Port]] = {"text": Text("B", semantic="text")}

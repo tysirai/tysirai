@@ -147,3 +147,51 @@ def test_tiny_vlm_end_to_end_on_cpu() -> None:
     assert first["text:clean"].shape == (20,)
     measured = complexity(model, {"images": images[:1]})
     assert measured["parameters"] > 0 and measured["weights_bytes"] > 0 and measured["flops"] > 0
+
+
+class _Batch(dict):  # type: ignore[type-arg]
+    def to(self, device: Any) -> _Batch:
+        return self
+
+
+class _Processor:
+    def apply_chat_template(self, chats: list[Any], **kwargs: Any) -> _Batch:
+        assert kwargs["return_tensors"] == "pt"
+        return _Batch(input_ids=torch.full((len(chats), 3), 7))  # a 3-token prompt
+
+    def batch_decode(self, ids: torch.Tensor, skip_special_tokens: bool) -> list[str]:
+        return [" ".join(str(int(i)) for i in row) for row in ids]
+
+
+class _Model:
+    device = torch.device("cpu")
+
+    def __init__(self, encoder_decoder: bool) -> None:
+        self.config = type("Config", (), {"is_encoder_decoder": encoder_decoder})()
+        self.calls: list[dict[str, Any]] = []
+
+    def generate(self, **kwargs: Any) -> torch.Tensor:
+        self.calls.append(kwargs)
+        b = kwargs["input_ids"].shape[0]
+        answer = torch.tensor([[1, 2]]).repeat(b, 1)
+        if self.config.is_encoder_decoder:
+            return answer  # the decoder tokens only
+        return torch.cat([kwargs["input_ids"], answer], dim=1)
+
+
+@pytest.mark.parametrize("encoder_decoder", [False, True])
+def test_external_keeps_the_whole_answer(encoder_decoder: bool) -> None:
+    node = External(model=TINY, revision=TINY_REVISION)
+    fake = _Model(encoder_decoder)
+    node._loaded = (fake, _Processor())
+    assert node(chat=[[], []])["text"] == ["1 2", "1 2"]
+    (call,) = fake.calls
+    assert call["do_sample"] is False and call["return_dict_in_generate"] is False
+
+
+def test_external_refuses_a_local_folder(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "org" / "model").mkdir(parents=True)
+    monkeypatch.chdir(tmp_path)
+    node = External(model="org/model", revision=TINY_REVISION)
+    with pytest.raises(ValueError, match="local path"):
+        node.load()
