@@ -302,3 +302,41 @@ def test_literal_is_exact(name: str) -> None:
 
     text = _literal(name)
     assert ast.literal_eval(text) == name and text.isascii()
+
+
+def test_board_results_become_the_model_index(card: ModelCard) -> None:
+    from huggingface_hub.repocard_data import model_index_to_eval_results
+
+    from tysirai.eval.protocol import load_protocol
+    from tysirai.hosts.exporters.huggingface import board_results
+
+    protocol = load_protocol("str/benchmark@v1")
+    scores = {"word_accuracy": 0.12345, "one_minus_ned": 0.5}
+    row = {
+        "run": "r1",
+        "task": "str/recognition",
+        "datasets": {d.name: dict(scores) for d in protocol.datasets},
+        "average": {"word_accuracy": 0.9, "one_minus_ned": 0.95},
+    }
+    results = board_results(
+        row, protocol, board="str", repo="tysirai/STR-Leaderboard-results", snapshot="2026.2"
+    )
+    assert len(results) == 2 * len(protocol.datasets) + 2
+    text = export_readme(card, results)
+    data = HubCard(text).data
+    assert data.model_name == card.name and len(data.eval_results) == len(results)
+    first, average = data.eval_results[0], data.eval_results[-2]
+    assert (first.dataset_type, first.dataset_name, first.dataset_split) == (
+        "tysirai/IIIT5K-STR",
+        "IIIT5K",
+        "test",
+    )
+    assert first.dataset_revision == "v1" and first.metric_value == 12.35
+    assert first.task_type == "image-to-text" and "run r1" in first.source_name
+    assert average.dataset_type == "tysirai/STR-Leaderboard-results"
+    assert average.dataset_revision == "2026.2" and average.metric_value == 90.0
+    assert average.source_url.endswith("/datasets/tysirai/STR-Leaderboard-results/tree/2026.2")
+    _, again = model_index_to_eval_results(HubCard(text).data.to_dict()["model-index"])
+    assert len(again) == len(results)
+    assert check_readme(text, card) == []  # the results do not change what the card gives
+    assert export_readme(card, []) == export_readme(card)

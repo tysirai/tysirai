@@ -158,3 +158,20 @@ For every model, the run, the primary value, the averages, the group averages an
 every dataset must be the same; the interval and the rank group too, when both boards have them. The script lists
 every difference and exits with 1 when there is one. The published board is read from its
 results dataset (`--revision`, default `main`) or from a folder (`--published`).
+
+## 7. Results on the model cards
+
+After a snapshot is published, the scores of its rows are written into the `model-index` of
+the model cards on Hugging Face, so that the model pages show them:
+
+```bash
+python scripts/board_cards.py tysirai/STR-Leaderboard-results --snapshot 2026.2 [--apply]
+```
+
+The board is read from the results dataset at the snapshot tag. Each model gets one result per
+dataset and metric (percentages, 2 decimals) and the board average, citing the snapshot and the
+run; the values come from `results.jsonl`, never from hand. Without `--apply` the script lists
+the READMEs that would change; every changed README passes the Hub's metadata check first. Only
+the README at the head of the model repository changes, in a commit whose parent is the head
+the script read: the tags, and so the published versions, stay the same, and a concurrent
+commit makes the upload fail. A model whose head is not the version on the board is skipped.
