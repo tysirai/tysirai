@@ -248,6 +248,8 @@ def _per_sample(
             entries[dataset], [r["prediction"] for r in records], [r["label"] for r in records]
         )
         ids.append([str(r["sample_id"]) for r in records])
+        if len(set(ids[-1])) != len(ids[-1]):  # the pairing by sample id must be unambiguous
+            raise BoardError([f"{name}: run {run.id} repeats sample ids in {dataset}"])
         values.append([float(v) for v in getattr(scores, PER_SAMPLE[metric])])
     again = sum(sum(v) / len(v) for v in values) / len(values)
     if abs(again - primary) > 1e-9:

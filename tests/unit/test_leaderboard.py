@@ -375,3 +375,17 @@ def test_rows_with_other_samples_fail(env: dict[str, Any]) -> None:  # noqa: F81
     board = spec(models=["lab/toy@v1", "lab/other@v1"])
     with pytest.raises(BoardError, match="other samples"):
         build(env, env["tmp"] / "board", board, models=cards.__getitem__)
+
+
+def test_repeated_sample_ids_fail(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    made = run(env)
+    path = made.path / "predictions/A.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    lines[1] = json.dumps({**json.loads(lines[1]), "sample_id": json.loads(lines[0])["sample_id"]})
+    path.write_text("".join(x + "\n" for x in lines), encoding="utf-8")
+    record = json.loads((made.path / "run.json").read_text(encoding="utf-8"))
+    record["files"]["predictions/A.jsonl"] = sha256_file(path)
+    (made.path / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(BoardError, match="repeats sample ids"):
+        build(env, env["tmp"] / "board")
