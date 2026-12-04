@@ -72,6 +72,19 @@ assert.strictEqual(noArxiv.rows[0][noArxiv.headers.indexOf("Paper")].text, "");
 const parsed = B.parseJsonl(rows.slice().reverse().map((r) => JSON.stringify(r)).join("\n") + "\n");
 assert.deepStrictEqual(parsed.map((r) => r.rank), [1, 2]);
 assert.ok(B.summary(board, rows, "2026.1").endsWith("(snapshot 2026.1)."));
+assert.strictEqual(B.ciHeader(board, rows), null);  // board-results/1: no statistics
+
+const board2 = { ...board, statistics: { confidence: 0.95, resamples: 1000, seed: 0 } };
+const rows2 = [
+  row(1, "tysirai/A-STR", 0.9, 0.5, { rank_group: 1, ci: [0.69, 0.71] }),
+  row(2, "tysirai/B-STR", 0.8, 0.6, { rank_group: 1, ci: [0.6812, 0.7188] }),
+];
+const t2 = B.table(board2, rows2, false);
+assert.deepStrictEqual(t2.headers.slice(0, 5), ["Rank", "Group", "Model", "Average", "95% CI"]);
+assert.deepStrictEqual(t2.rows[1][1], { text: "1", value: 1 });
+assert.deepStrictEqual(t2.rows[1][4], { text: "68.12 to 71.88", value: 68.12 });
+assert.ok(B.summary(board2, rows2, "live").endsWith("(paired bootstrap)."));
+assert.ok(B.ASCENDING.includes("Group"));
 console.log("ok");
 """
 

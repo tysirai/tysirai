@@ -575,11 +575,15 @@ def leaderboard_build(
     if as_json:
         typer.echo(json.dumps({"out": str(report.out), "rows": report.rows}, indent=2))
         return
-    table = Table("Rank", "Model", Column("Primary", justify="right"), "Run")
+    table = Table(
+        "Rank", "Group", "Model", Column("Primary", justify="right"),
+        Column("Interval", justify="right"), "Run",
+    )  # fmt: skip
     for row in report.rows:
+        low, high = row["ci"]
         table.add_row(
-            str(row["rank"]), escape(f"{row['model']}@{row['version']}"),
-            f"{100 * row['primary']:.2f}", row["run"],
+            str(row["rank"]), str(row["rank_group"]), escape(f"{row['model']}@{row['version']}"),
+            f"{100 * row['primary']:.2f}", f"{100 * low:.2f} to {100 * high:.2f}", row["run"],
         )  # fmt: skip
     console.print(table)
     console.print(f"{len(report.rows)} rows written to {escape(str(report.out))}")

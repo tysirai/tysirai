@@ -1,0 +1,71 @@
+"""Bootstrap intervals and rank groups."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+pytest.importorskip("scipy")
+
+from tysirai.eval.stats import mean_of_means_ci, rank_groups
+
+
+def correct(n: int, accuracy: float, seed: int) -> list[float]:
+    """`n` per-sample 0/1 values with the given accuracy, in a shuffled order."""
+    k = round(n * accuracy)
+    values = np.array([1.0] * k + [0.0] * (n - k))
+    np.random.default_rng(seed).shuffle(values)
+    return values.tolist()
+
+
+def test_interval_contains_the_value_and_is_reproducible() -> None:
+    data = [correct(400, 0.8, 1), correct(100, 0.5, 2)]
+    value = (0.8 + 0.5) / 2  # unweighted mean over datasets
+    low, high = mean_of_means_ci(data, resamples=500, seed=3)
+    assert low < value < high
+    assert (low, high) == mean_of_means_ci(data, resamples=500, seed=3)
+    assert (low, high) != mean_of_means_ci(data, resamples=500, seed=4)
+
+
+def test_interval_narrows_with_more_samples() -> None:
+    small = mean_of_means_ci([correct(100, 0.7, 1)], resamples=500)
+    large = mean_of_means_ci([correct(10_000, 0.7, 1)], resamples=500)
+    assert large[1] - large[0] < small[1] - small[0]
+
+
+def test_constant_values_give_a_point_interval() -> None:
+    assert mean_of_means_ci([[1.0, 1.0], [0.0]]) == (0.5, 0.5)
+
+
+def test_empty_dataset_is_refused() -> None:
+    with pytest.raises(ValueError, match="at least one"):
+        mean_of_means_ci([[1.0], []])
+
+
+def test_equal_rows_share_a_group() -> None:
+    row = [correct(300, 0.6, 1), correct(300, 0.4, 2)]
+    assert rank_groups([row, row, row], resamples=300) == [1, 1, 1]
+
+
+def test_clear_differences_give_new_groups() -> None:
+    rows = [[correct(2000, a, i)] for i, a in enumerate([0.9, 0.6, 0.3])]
+    assert rank_groups(rows, resamples=300) == [1, 2, 3]
+
+
+def test_groups_do_not_chain() -> None:
+    """B is close to A and C is close to B, but C differs from A: C starts a new group."""
+    base = np.array(correct(4000, 0.5, 7))
+    flip = np.flatnonzero(base == 0)
+
+    def row(extra: int) -> list[list[float]]:
+        values = base.copy()
+        values[flip[:extra]] = 1.0  # the same samples, `extra` more of them correct
+        return [values.tolist()]
+
+    assert rank_groups([row(6), row(3), row(0)], resamples=1000) == [1, 1, 2]
+    assert rank_groups([row(3), row(0)], resamples=1000) == [1, 1]  # B and C alone: one group
+
+
+def test_rows_must_hold_the_same_samples() -> None:
+    with pytest.raises(ValueError, match="same datasets"):
+        rank_groups([[[1.0, 0.0]], [[1.0]]])

@@ -17,16 +17,23 @@ run makes the build fail; every problem is reported.
 
 The output folder:
 
-    board.json                          the specification, the protocol and its hash
-    results.jsonl                       one row per model, ranked by the primary value
+    board.json                          the specification, the protocol and its hash, and
+                                        how the statistics were computed
+    results.jsonl                       one row per model, ranked by the primary value, with
+                                        its confidence interval (`ci`) and rank group
     predictions/<org>/<name>/<version>/<dataset>.jsonl
                                         sample_id, prediction (no label: the labels belong
                                         to the datasets, whose terms do not allow
                                         redistribution)
 
+Each row has the percentile bootstrap interval of its primary value (`ci`, [low, high]) and
+a rank group (`rank_group`): rows whose paired difference with the first row of the group is
+not significant share it (TYSIR.md 9.4.5; `tysirai.eval.stats`). Both are computed from the
+per-sample scores of the predictions, with the seed of the specification.
+
 The files hold no time, path or machine: the same runs give the same files.
 
-Built on: the run store, the protocol, the model cards and the hosts.
+Built on: the run store, the protocol, the model cards, the hosts and `tysirai.eval.stats`.
 """
 
 from __future__ import annotations
@@ -45,6 +52,7 @@ from filelock import FileLock
 from packaging.version import InvalidVersion, Version
 
 from tysirai.eval.protocol import Protocol, load_protocol
+from tysirai.eval.stats import mean_of_means_ci, rank_groups
 from tysirai.models.cards import ModelCard
 from tysirai.runs.leaderboard.spec import BoardError, BoardSpec
 from tysirai.runs.store import Run, RunError, RunStore, canonical_hash
@@ -58,8 +66,14 @@ __all__ = [
     "published_model",
 ]
 
-BOARD_RESULTS = "board-results/1"
-"""Schema of `board.json` in a built board."""
+BOARD_RESULTS = "board-results/2"
+"""Schema of `board.json` in a built board (2: rows have `ci` and `rank_group`)."""
+PER_SAMPLE = {"word_accuracy": "correct", "one_minus_ned": "ned"}
+"""Field of `TextScores` that holds the per-sample values of each metric."""
+STATISTICS_METHOD = (
+    "percentile bootstrap, samples resampled within each dataset; rank groups by paired "
+    "bootstrap of the difference with the first row of the group"
+)
 
 
 @dataclass(frozen=True)
@@ -217,6 +231,27 @@ def _row(
     }
 
 
+def _per_sample(
+    name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
+) -> list[list[float]]:
+    """Per-sample values of `metric` on each averaged dataset, scored again from the
+    predictions; their mean of means must be the primary value of the row."""
+    entries = {d.name: d for d in protocol.datasets}
+    values: list[list[float]] = []
+    for dataset in averaged:
+        records = run.predictions(dataset)
+        scores = protocol.score(
+            entries[dataset], [r["prediction"] for r in records], [r["label"] for r in records]
+        )
+        values.append([float(v) for v in getattr(scores, PER_SAMPLE[metric])])
+    again = sum(sum(v) / len(v) for v in values) / len(values)
+    if abs(again - primary) > 1e-9:
+        raise BoardError(
+            [f"{name}: run {run.id} scores {again} from its predictions, not {primary}"]
+        )
+    return values
+
+
 def _prediction_folder(name: str) -> str:
     """`org/name/v1` for `org/name@v1`: distinct for every pinned model."""
     repo, version = name.rsplit("@", 1)
@@ -254,6 +289,10 @@ def build_board(
     """
     out = Path(out)
     _check_out(out)
+    try:
+        import scipy.stats  # noqa: F401  (the statistics of the rows)
+    except ImportError:
+        raise BoardError(['building a board needs scipy: pip install "tysirai[report]"']) from None
     if protocol is None:
         protocol = load_protocol(spec.protocol)
     elif protocol.ref != spec.protocol:
@@ -283,9 +322,28 @@ def build_board(
     if problems:
         raise BoardError(problems, spec.name)
     rows = [_row(name, model, run, protocol, spec, averaged) for name, model, run in chosen]
-    rows.sort(key=lambda r: (-r["primary"], r["model"]))
-    for rank, row in enumerate(rows, 1):
+    order = sorted(range(len(rows)), key=lambda i: (-rows[i]["primary"], rows[i]["model"]))
+    rows = [rows[i] for i in order]
+    chosen = [chosen[i] for i in order]
+    stats = spec.statistics
+    if spec.primary.metric not in PER_SAMPLE:
+        raise BoardError([f"no per-sample values for the metric {spec.primary.metric!r}"])
+    samples = [
+        _per_sample(name, run, protocol, averaged, spec.primary.metric, row["primary"])
+        for (name, _, run), row in zip(chosen, rows, strict=True)
+    ]
+    settings = {"confidence": stats.confidence, "resamples": stats.resamples, "seed": stats.seed}
+    groups = rank_groups(
+        samples, confidence=stats.confidence, resamples=stats.resamples, seed=stats.seed
+    )
+    for rank, (row, values, group) in enumerate(zip(rows, samples, groups, strict=True), 1):
         row["rank"] = rank
+        row["rank_group"] = group
+        row["ci"] = list(
+            mean_of_means_ci(
+                values, confidence=stats.confidence, resamples=stats.resamples, seed=stats.seed
+            )
+        )
 
     tmp = out.parent / f".{out.name}.{uuid.uuid4().hex}.tmp"
     try:
@@ -295,6 +353,7 @@ def build_board(
             "spec": spec.model_dump(mode="json"),
             "protocol": {"ref": protocol.ref, "sha256": protocol_sha},
             "averaged": averaged,
+            "statistics": {"method": STATISTICS_METHOD, **settings},
         }
         (tmp / "board.json").write_text(
             json.dumps(board, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
