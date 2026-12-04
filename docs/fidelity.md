@@ -50,3 +50,14 @@ from tysirai.models.fidelity import check_model
 card, report = check_model("tysirai/toy@v1")
 print(report.ok, [r.name for r in report.failures])
 ```
+
+## 4. Zoo test
+
+The zoo test (`tests/zoo/test_zoo.py`) checks every model of every board specification
+(`boards/*.yaml`) against its fidelity set, from its host at its pinned version. A change of
+the core or of a node that changes an output of a published model fails it.
+
+1. It runs in the `zoo` job of CI on every pull request, on CPU, with the downloads kept in the
+   CI cache (about 1.2 GB for the 10 STR models; one minute without the cache).
+2. Locally it runs with `TYSIRAI_ZOO=1 pytest tests/zoo`; without the variable it is skipped,
+   so the other test jobs do not download the models.
