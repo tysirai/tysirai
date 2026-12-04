@@ -144,3 +144,17 @@ and a file that differs from that commit stops the publication. To restore an ea
 the page, check out the commit of the repository that held it and run the script again (a
 static Space needs no other tooling). New models are requested with the issue
 template "Request a model"; we port, check, publish and evaluate them ourselves.
+
+## 6. Release check
+
+Before a release, the board is built again with the new version, from the same runs, and
+compared with the published board (TYSIR.md 5.10, item 4):
+
+```bash
+python scripts/release_check.py boards/str.yaml --runs RUNS [--revision main | --published DIR]
+```
+
+For every model, the run, the primary value, the averages, the group averages and the scores of
+every dataset must be the same; the interval and the rank group too, when both boards have them. The script lists
+every difference and exits with 1 when there is one. The published board is read from its
+results dataset (`--revision`, default `main`) or from a folder (`--published`).
