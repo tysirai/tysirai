@@ -1,0 +1,84 @@
+"""Parser of VLM answers for scene text recognition: generated text to one word.
+
+The rules are declared by the `mode` argument, so they are part of the graph and saved with
+every run (the DTR lesson of TYSIR.md, Appendix B.3: post-processing must be visible).
+
+Built on: re.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, ClassVar
+
+import torch
+
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor, Text, register_tag
+
+__all__ = ["CLEAN", "WordParser", "parse_word"]
+
+CLEAN = register_tag("text.clean")
+"""Semantic tag of a flag per answer: the VLM answered with one word, as the prompt asked."""
+MODES = frozenset({"strip", "extract"})
+_QUOTED = re.compile(r"\"([^\"]+)\"|\u201c([^\u201d]+)\u201d|`([^`]+)`|\*\*([^*]+)\*\*|'([^']+)'")
+_EDGES = ".,;:!?\"'`*()[]{}\u201c\u201d\u2018\u2019"
+
+
+def parse_word(text: str, mode: str = "extract") -> tuple[str, bool]:
+    """The word of one answer and whether the answer was clean.
+
+    An answer is clean when, after removing the surrounding white space, it is one non-empty
+    token without quotes or punctuation at its ends, whatever the mode. The word is:
+
+    - `strip`: the answer without the surrounding white space (the protocol's normalization
+      does the rest);
+    - `extract`: the first non-empty line; in it, the first quoted span (`"..."`, `“...”`,
+      `` `...` ``, `**...**`, `'...'`) if there is one, else the text after the last colon;
+      then without the punctuation at both ends.
+    """
+    raw = text.strip()
+    if mode == "strip":
+        word = raw
+    elif mode == "extract":
+        line = next((ln.strip() for ln in raw.splitlines() if ln.strip()), "")
+        quoted = _QUOTED.search(line)
+        if quoted:
+            line = next(g for g in quoted.groups() if g is not None)
+        elif ":" in line:
+            line = line.rsplit(":", 1)[1]
+        word = line.strip().strip(_EDGES).strip()
+    else:
+        raise ValueError(f"unknown mode {mode!r}; known: {sorted(MODES)}")
+    clean = bool(raw) and raw.strip(_EDGES) == raw and not any(c.isspace() for c in raw)
+    return word, clean
+
+
+@register_node("str.WordParser@1")
+class WordParser(Node):
+    """One word per answer (`labels`) and whether the answer was clean (`clean`).
+
+    `clean` is false when the answer was empty or had to be cut (a sentence, quotes, more
+    lines): the rate of false values over a dataset is the rate of answers that did not
+    follow the prompt.
+    """
+
+    inputs: ClassVar[dict[str, Port]] = {"text": Text("B", semantic="text")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "labels": Text("B", semantic="text"),
+        "clean": Tensor("B", dtype="bool", semantic=CLEAN),
+    }
+
+    def __init__(self, mode: str = "extract") -> None:
+        super().__init__()
+        if mode not in MODES:
+            raise ValueError(f"unknown mode {mode!r}; known: {sorted(MODES)}")
+        self.mode = mode
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        parsed = [parse_word(t, self.mode) for t in inputs["text"]]
+        return {
+            "labels": [word for word, _ in parsed],
+            "clean": torch.tensor([clean for _, clean in parsed], dtype=torch.bool),
+        }
