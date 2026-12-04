@@ -42,6 +42,14 @@ def complexity(model: nn.Module, inputs: dict[str, Any]) -> dict[str, Any]:
     finally:
         for p, flag in requires:
             p.requires_grad_(flag)
+    # Nodes that load a model from its own repository (`vlm.External`) keep it out of the
+    # state dict; they report its size themselves. Its FLOPs are counted above like any other.
+    for module in model.modules():
+        external = getattr(module, "external_size", None)
+        if callable(external):
+            extra = external()
+            parameters += extra["parameters"]
+            size += extra["weights_bytes"]
     return {
         "parameters": parameters,
         "weights_bytes": size,
