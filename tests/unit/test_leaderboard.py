@@ -339,3 +339,39 @@ def test_predictions_that_disagree_with_the_scores_fail(env: dict[str, Any]) -> 
     (made.path / "run.json").write_text(json.dumps(record), encoding="utf-8")
     with pytest.raises(BoardError, match="from its predictions"):
         build(env, env["tmp"] / "board")
+
+
+def test_an_earlier_build_of_version_1_is_replaced(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    out = env["tmp"] / "board"
+    out.mkdir()
+    (out / "board.json").write_text(json.dumps({"schema": "board-results/1"}), encoding="utf-8")
+    build(env, out)
+    board = json.loads((out / "board.json").read_text(encoding="utf-8"))
+    assert board["schema"] == BOARD_RESULTS
+
+
+def test_rows_with_other_samples_fail(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    second = {**CARD, "name": "lab/other"}
+    env["model"].loaded_from = "lab/other@v1"
+    env["model"].provenance = {**env["model"].provenance, "name": "lab/other@v1"}
+    with torch.no_grad():  # other weights: another run
+        env["model"].executor.state_dict()["nodes.reader.shift"].add_(1.0)
+    other = run(env)
+    path = other.path / "predictions/A.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    lines[0] = json.dumps({**json.loads(lines[0]), "sample_id": "elsewhere"})  # same scores
+    path.write_text("".join(x + "\n" for x in lines), encoding="utf-8")
+    record = json.loads((other.path / "run.json").read_text(encoding="utf-8"))
+    record["files"]["predictions/A.jsonl"] = sha256_file(path)
+    (other.path / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    cards = {
+        "lab/toy@v1": PublishedModel(ModelCard.parse(CARD), dict(FILES)),
+        "lab/other@v1": PublishedModel(ModelCard.parse(second), dict(FILES)),
+    }
+    board = spec(models=["lab/toy@v1", "lab/other@v1"])
+    with pytest.raises(BoardError, match="other samples"):
+        build(env, env["tmp"] / "board", board, models=cards.__getitem__)

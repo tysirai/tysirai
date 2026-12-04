@@ -25,10 +25,6 @@ import numpy as np
 __all__ = ["mean_of_means_ci", "rank_groups"]
 
 
-def _mean_of_means(*samples: Any, axis: int = -1) -> Any:
-    return np.mean([s.mean(axis=axis) for s in samples], axis=0)
-
-
 def mean_of_means_ci(
     datasets: Sequence[Sequence[float] | np.ndarray[Any, Any]],
     *,
@@ -39,19 +35,26 @@ def mean_of_means_ci(
     """Percentile bootstrap interval of the unweighted mean over datasets of per-sample values.
 
     Each dataset is resampled on its own (stratified bootstrap). A dataset needs at least one
-    sample.
+    sample. A dataset whose values are all equal (one sample, for example) gives the same mean
+    in every resample: it enters as a fixed value, with its weight in the mean over datasets.
     """
     from scipy.stats import bootstrap
 
     data = [np.asarray(d, dtype=np.float64) for d in datasets]
     if not data or any(d.ndim != 1 or d.size == 0 for d in data):
         raise ValueError("every dataset needs at least one per-sample value")
-    if all(np.all(d == d[0]) for d in data):  # no variation: the interval is the value
-        value = float(_mean_of_means(*data))
+    varying = [d for d in data if not np.all(d == d[0])]
+    fixed = sum(float(d[0]) for d in data if np.all(d == d[0]))
+    if not varying:  # no variation: the interval is the value
+        value = fixed / len(data)
         return value, value
+
+    def statistic(*samples: Any, axis: int = -1) -> Any:
+        return (fixed + np.sum([s.mean(axis=axis) for s in samples], axis=0)) / len(data)
+
     result = bootstrap(
-        data,
-        _mean_of_means,
+        varying,
+        statistic,
         n_resamples=resamples,
         batch=max(1, min(resamples, 100)),
         vectorized=True,

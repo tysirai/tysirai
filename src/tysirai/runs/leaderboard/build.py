@@ -68,6 +68,8 @@ __all__ = [
 
 BOARD_RESULTS = "board-results/2"
 """Schema of `board.json` in a built board (2: rows have `ci` and `rank_group`)."""
+BUILT_SCHEMAS = frozenset({"board-results/1", BOARD_RESULTS})
+"""Schemas of earlier builds that a new build may replace."""
 PER_SAMPLE = {"word_accuracy": "correct", "one_minus_ned": "ned"}
 """Field of `TextScores` that holds the per-sample values of each metric."""
 STATISTICS_METHOD = (
@@ -233,23 +235,26 @@ def _row(
 
 def _per_sample(
     name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
-) -> list[list[float]]:
-    """Per-sample values of `metric` on each averaged dataset, scored again from the
-    predictions; their mean of means must be the primary value of the row."""
+) -> tuple[list[list[str]], list[list[float]]]:
+    """Sample ids and per-sample values of `metric` on each averaged dataset, in sample id
+    order (so the rows are paired by sample, whatever the reading order of their runs), scored
+    again from the predictions; their mean of means must be the primary value of the row."""
     entries = {d.name: d for d in protocol.datasets}
+    ids: list[list[str]] = []
     values: list[list[float]] = []
     for dataset in averaged:
-        records = run.predictions(dataset)
+        records = sorted(run.predictions(dataset), key=lambda r: str(r["sample_id"]))
         scores = protocol.score(
             entries[dataset], [r["prediction"] for r in records], [r["label"] for r in records]
         )
+        ids.append([str(r["sample_id"]) for r in records])
         values.append([float(v) for v in getattr(scores, PER_SAMPLE[metric])])
     again = sum(sum(v) / len(v) for v in values) / len(values)
     if abs(again - primary) > 1e-9:
         raise BoardError(
             [f"{name}: run {run.id} scores {again} from its predictions, not {primary}"]
         )
-    return values
+    return ids, values
 
 
 def _prediction_folder(name: str) -> str:
@@ -269,7 +274,7 @@ def _is_board(folder: Path) -> bool:
         data = json.loads((folder / "board.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return False
-    return isinstance(data, dict) and data.get("schema") == BOARD_RESULTS
+    return isinstance(data, dict) and data.get("schema") in BUILT_SCHEMAS
 
 
 def build_board(
@@ -328,10 +333,19 @@ def build_board(
     stats = spec.statistics
     if spec.primary.metric not in PER_SAMPLE:
         raise BoardError([f"no per-sample values for the metric {spec.primary.metric!r}"])
-    samples = [
+    scored = [
         _per_sample(name, run, protocol, averaged, spec.primary.metric, row["primary"])
         for (name, _, run), row in zip(chosen, rows, strict=True)
     ]
+    differ = [
+        f"{name}: run {run.id} has other samples than run {chosen[0][2].id} on {dataset}"
+        for (name, _, run), (ids, _) in zip(chosen, scored, strict=True)
+        for dataset, own, first in zip(averaged, ids, scored[0][0], strict=True)
+        if own != first
+    ]
+    if differ:  # the rank groups compare rows sample by sample
+        raise BoardError(differ, spec.name)
+    samples = [values for _, values in scored]
     settings = {"confidence": stats.confidence, "resamples": stats.resamples, "seed": stats.seed}
     groups = rank_groups(
         samples, confidence=stats.confidence, resamples=stats.resamples, seed=stats.seed

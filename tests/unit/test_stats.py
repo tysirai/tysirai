@@ -37,6 +37,12 @@ def test_constant_values_give_a_point_interval() -> None:
     assert mean_of_means_ci([[1.0, 1.0], [0.0]]) == (0.5, 0.5)
 
 
+def test_a_dataset_of_one_sample_is_a_fixed_value() -> None:
+    data = [[1.0], correct(200, 0.5, 1)]
+    low, high = mean_of_means_ci(data, resamples=300)
+    assert 0.5 < low < 0.75 < high < 1.0  # the mean of 1.0 and about 0.5, with its weight
+
+
 def test_empty_dataset_is_refused() -> None:
     with pytest.raises(ValueError, match="at least one"):
         mean_of_means_ci([[1.0], []])

@@ -104,7 +104,14 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
 4. **Check.** The per-sample scores are recomputed from the predictions; when their mean differs
    from the run's score, the build fails.
 
-Building needs the extra `report` (`pip install "tysirai[report]"`, for `scipy`).
+5. **Paired by sample.** The per-sample scores of every row are put in sample id order, and the
+   build fails when two rows do not hold the same samples of a dataset.
+6. **Fixed datasets.** A dataset whose per-sample scores are all equal (one sample, for example)
+   has the same mean in every resample; it enters the mean as a fixed value.
+
+Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` to
+score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is
+replaced.
 
 ## 5. Publication and the Space
 

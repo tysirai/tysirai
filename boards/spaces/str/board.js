@@ -188,7 +188,7 @@ function points(rows, x, y) {
 function summary(board, rows, edition) {
   const where = edition === LIVE ? "live board" : `snapshot ${edition}`;
   const groups = ciHeader(board, rows)
-    ? " Rows in one group do not differ significantly (paired bootstrap)."
+    ? " Rows in one group do not differ significantly from the first row of the group (paired bootstrap)."
     : "";
   return (
     `${rows.length} models on ${board.protocol.ref}, ranked by the mean word accuracy ` +
