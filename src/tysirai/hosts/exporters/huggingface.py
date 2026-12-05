@@ -20,6 +20,9 @@ interface, the lineage, the models loaded from other repositories (with their co
 license), the licenses, the notes and the fidelity tolerances.
 `check_readme` reports every disagreement between a README and its card.
 
+`export_dataset_readme` does the same for a dataset card (`card.yaml`): a dataset repository of
+TysirAI holds the card and this README, never the data.
+
 Built on: huggingface_hub (ModelCard, ModelCardData).
 """
 
@@ -31,10 +34,11 @@ import re
 import unicodedata
 from typing import TYPE_CHECKING, Any
 
-from huggingface_hub import EvalResult, ModelCardData
+from huggingface_hub import DatasetCardData, EvalResult, ModelCardData
 from huggingface_hub import ModelCard as HubCard
 
 if TYPE_CHECKING:
+    from tysirai.catalog.cards import DatasetCard
     from tysirai.eval.protocol import Protocol
     from tysirai.models.cards import ModelCard
 
@@ -44,6 +48,7 @@ _MARKDOWN = re.compile(r"[\\`*_{}\[\]<>|#!~]")
 _URL = re.compile(r"https?://[^\s<>`\"'\\]+")
 """A value that is exactly one web address, written as an autolink `<...>`."""
 GENERATED = "<!-- Generated from tysirai_card.yaml by TysirAI. Do not edit: edit the card. -->"
+DATASET_GENERATED = "<!-- Generated from card.yaml by TysirAI. Do not edit: edit the card. -->"
 
 HUB_LICENSES = frozenset(
     {
@@ -137,13 +142,7 @@ they are; any other license becomes `other` with its name."""
 
 def readme_metadata(card: ModelCard) -> dict[str, Any]:
     """The YAML header of the README for a card."""
-    weights = card.licenses.weights
-    meta: dict[str, Any] = {}
-    if weights.lower() in HUB_LICENSES:
-        meta["license"] = weights.lower()
-    else:
-        meta["license"] = "other"
-        meta["license_name"] = re.sub(r"[^a-z0-9.]+", "-", weights.lower()).strip("-.") or "other"
+    meta: dict[str, Any] = _hub_license(card.licenses.weights)
     meta["library_name"] = "tysirai"
     meta["tags"] = ["tysirai", card.kind, card.task]
     if card.model_type != "specialized":
@@ -158,6 +157,16 @@ def readme_metadata(card: ModelCard) -> dict[str, Any]:
         "licenses": card.licenses.model_dump(),
     }
     return meta
+
+
+def _hub_license(name: str) -> dict[str, str]:
+    """`license` (a Hub id), or `other` with `license_name` in the characters the Hub allows."""
+    if name.lower() in HUB_LICENSES:
+        return {"license": name.lower()}
+    return {
+        "license": "other",
+        "license_name": re.sub(r"[^a-z0-9.]+", "-", name.lower()).strip("-.") or "other",
+    }
 
 
 HUB_TASKS = {"str/recognition": "image-to-text"}
@@ -221,6 +230,77 @@ def export_readme(card: ModelCard, results: list[EvalResult] | None = None) -> s
         extra = {"model_name": card.name, "eval_results": results}
     data = ModelCardData(**readme_metadata(card), **extra)
     return f"---\n{data.to_yaml()}\n---\n\n{_body(card)}"
+
+
+def export_dataset_readme(card: DatasetCard) -> str:
+    """The Hugging Face `README.md` of a dataset card: metadata header and generated body.
+
+    The repository holds the card only: the body says so, and where the data comes from.
+    """
+    license = _hub_license(card.license.name)
+    data = DatasetCardData(
+        license=license["license"],
+        license_name=license.get("license_name"),  # None is left out of the header
+        pretty_name=card.title,
+        task_categories=sorted({HUB_TASKS.get(t, t) for t in card.tasks}),
+        tags=["tysirai", *card.tasks],
+        tysirai={"name": card.name, "version": card.version},
+    )
+    lines = [DATASET_GENERATED, "", f"# {_text(card.title)}", ""]
+    lines += [
+        f"The TysirAI dataset card of {_text(card.title)} ({_code(card.name + '@' + card.version)}"
+        ", file `card.yaml`). This repository holds the card only, not the data: TysirAI hosts no"
+        " data. The card says where the data comes from, under which terms, and how TysirAI reads"
+        " a local copy of it.",
+        "",
+        "## Source",
+        "",
+        f"- Paper: {_text(card.lineage.paper)}",
+        f"- Source: {_link(card.lineage.source)}",
+    ]
+    if card.lineage.images:
+        lines.append(f"- Images: {_text(card.lineage.images)}")
+    lic = card.license
+    lines += ["", "## License", "", f"- License: {_text(lic.name)}"]
+    if lic.url:
+        lines.append(f"- Terms: {_link(lic.url)}")
+    lines += [
+        f"- Redistribution: {lic.redistribution}",
+        f"- Commercial use: {lic.commercial}",
+        f"- Checked: {lic.checked.isoformat()}",
+        "",
+        "## Access",
+        "",
+        f"- Access: {card.acquire.access}",
+        f"- Source: {_link(card.acquire.source)}",
+    ]
+    if card.acquire.instructions:
+        lines.append(f"- Instructions: {_text(card.acquire.instructions)}")
+    lines += ["", "## Splits", "", "| Split | Samples | Official | Note |", "|---|---:|---|---|"]
+    lines += [
+        f"| {_cell(_code(name))} | {s.size} | {'yes' if s.official else 'no'} |"
+        f" {_cell(_text(s.note or ''))} |"
+        for name, s in card.splits.items()
+    ]
+    lines += ["", "## Labels", "", "| Layer | Type | Scheme |", "|---|---|---|"]
+    lines += [
+        f"| {_cell(_code(name))} | {_cell(_code(layer.type))} | {_cell(_text(layer.scheme))} |"
+        for name, layer in card.layers.items()
+    ]
+    if card.notes:
+        lines += ["", "## Notes", "", *[f"- {_text(n)}" for n in card.notes]]
+    lines += [
+        "",
+        "## Use",
+        "",
+        "With a local copy of the data, TysirAI finds it from its files:",
+        "",
+        "```bash",
+        "tysirai data scan /path/to/datasets",
+        "```",
+        "",
+    ]
+    return f"---\n{data.to_yaml()}\n---\n\n" + "\n".join(lines)
 
 
 def check_readme(text: str, card: ModelCard) -> list[str]:

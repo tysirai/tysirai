@@ -67,3 +67,19 @@ The cards of the STR catalog describe the parquet copies used in the DTR study: 
 `data/<split>-00000-of-00001*.parquet` files. Their terms are in
 [STR dataset licenses](str-dataset-licenses.md); none clearly allows redistribution, and
 SynthText describes no copy.
+
+## 5. Cards on Hugging Face
+
+Every card of the catalog is also published as a dataset repository of the `tysirai`
+organization (for example
+[tysirai/IIIT5K-STR](https://huggingface.co/datasets/tysirai/IIIT5K-STR)), tagged with its
+version. The repository holds the card (`card.yaml`) and a README generated from it, never the
+data. The model cards cite these repositories in their results (`model-index`).
+
+```bash
+python scripts/publish_dataset_cards.py [catalog/datasets] [--apply]
+```
+
+Without `--apply` the script only lists what it would publish. A published version is frozen: if
+the card at the version tag differs from the catalog's card, the script stops, and the card
+needs a new version. Only the README on the main branch is written again when it changes.

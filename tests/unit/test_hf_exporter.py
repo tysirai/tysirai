@@ -358,3 +358,27 @@ def test_license_name_uses_the_characters_the_hub_allows(card: ModelCard) -> Non
     text = export_readme(card.model_copy(update={"licenses": licenses}))
     meta = HubCard(text).data.to_dict()
     assert meta["license"] == "other" and meta["license_name"] == "other-qwen-license"
+
+
+def test_dataset_readme_is_the_card_without_data() -> None:
+    from huggingface_hub import DatasetCard
+
+    from tysirai.catalog.cards import load_catalog
+    from tysirai.hosts.exporters.huggingface import export_dataset_readme
+
+    catalog = Path(__file__).parents[2] / "catalog" / "datasets"
+    cards = load_catalog(catalog)
+    for dataset in cards.values():  # every card of the catalog passes the Hub's own check
+        DatasetCard(export_dataset_readme(dataset)).validate(repo_type="dataset")
+    card = cards["tysirai/IIIT5K-STR"]
+    text = export_dataset_readme(card)
+    meta = DatasetCard(text).data.to_dict()
+    assert meta["license"] == "unknown" and meta["task_categories"] == ["image-to-text"]
+    assert meta["tysirai"] == {"name": "tysirai/IIIT5K-STR", "version": "v1"}
+    assert "holds the card only, not the data" in text
+    assert "| `test` | 3000 | yes |" in text
+    other = card.model_copy(
+        update={"license": card.license.model_copy(update={"name": "VGG Terms of Access"})}
+    )
+    meta = DatasetCard(export_dataset_readme(other)).data.to_dict()
+    assert meta["license"] == "other" and meta["license_name"] == "vgg-terms-of-access"
