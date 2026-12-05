@@ -225,10 +225,14 @@ class CLIP4STRModel(Node):
             # the cloze mask; as in the original, content_mask is the same tensor
             query_mask[torch.triu(torch.ones_like(query_mask, dtype=torch.bool), 2)] = 0
             bos = torch.full((bs, 1), vis.bos_id, dtype=torch.long, device=device)
-            n = logits.shape[1]  # the decoded steps (fewer than num_steps after an early stop)
-            content = content_mask[:n, :n]
-            for _ in range(self.refine_iters):
+            # an image decoded alone stops at its own end: in a longer batch, the cross tokens
+            # after that step are hidden from the first refinement, so they are never read
+            ends = logits.argmax(-1) == vis.eos_id
+            alone = torch.where(ends.any(-1), ends.int().argmax(-1) + 1, logits.shape[1])
+            for i in range(self.refine_iters):
                 tgt_in = torch.cat([bos, logits[:, :-1].argmax(-1)], dim=1)
+                n = tgt_in.shape[1]  # the decoded steps, then num_steps after a refinement
+                content = content_mask[:n, :n]
                 logits = vis.head(
                     vis.decode(
                         tgt_in, memory, content, _padding(tgt_in, vis.eos_id),
@@ -236,10 +240,14 @@ class CLIP4STRModel(Node):
                     )
                 )  # fmt: skip
                 tgt_in = torch.cat([bos, cross_logits[:, :-1].argmax(-1)], dim=1)
+                padding = _padding(tgt_in, crs.eos_id)
+                if i == 0:
+                    after = torch.arange(n, device=device)[None] >= alone[:, None]
+                    padding = padding.masked_fill(after, float("-inf"))
                 cross_logits = crs.head(
                     crs.decode(
-                        tgt_in, self.cross_memory(logits, memory), content,
-                        _padding(tgt_in, crs.eos_id), tgt_query=crs_pos,
+                        tgt_in, self.cross_memory(logits, memory), content, padding,
+                        tgt_query=crs_pos,
                         tgt_query_mask=query_mask[:, : tgt_in.shape[1]],
                     )
                 )  # fmt: skip

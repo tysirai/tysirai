@@ -38,6 +38,18 @@ def test_reads_the_state_dict_and_runs_no_pickled_code(tmp_path: Path) -> None:
     assert data["hp"] == {"a": 1}
 
 
+def test_a_legacy_file_runs_no_pickled_code_in_its_header(tmp_path: Path) -> None:
+    """The non-ZIP format reads its header (the magic number) with the pickle module's `load`."""
+    import pickle
+
+    path = tmp_path / "legacy.ckpt"
+    path.write_bytes(pickle.dumps(Payload()))
+    CALLS.clear()
+    with pytest.raises(Exception):  # noqa: B017  # not a checkpoint: refused after reading
+        str_original.lightning_checkpoint(path)
+    assert CALLS == []
+
+
 def test_refuses_a_state_dict_with_other_values(tmp_path: Path) -> None:
     path = tmp_path / "x.ckpt"
     torch.save({"state_dict": {"w": Payload()}}, path)

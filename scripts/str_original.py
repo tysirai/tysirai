@@ -150,7 +150,8 @@ def lightning_checkpoint(path: Path) -> dict[str, Any]:
 
     restricted = types.ModuleType("pickle")
     restricted.Unpickler = Unpickler  # type: ignore[attr-defined]
-    restricted.load = pickle.load  # type: ignore[attr-defined]
+    # the legacy (non-ZIP) format reads its header with `load`: restricted too
+    restricted.load = lambda file, **kwargs: Unpickler(file, **kwargs).load()  # type: ignore[attr-defined]
     data = torch.load(path, map_location="cpu", weights_only=False, pickle_module=restricted)
     state = data["state_dict"]
     if not all(isinstance(k, str) and isinstance(v, torch.Tensor) for k, v in state.items()):

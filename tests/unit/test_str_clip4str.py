@@ -89,19 +89,29 @@ def test_forward_gives_the_cross_decoder_logits(refine_iters: int) -> None:
     assert out.shape[0] == 2 and 1 <= out.shape[1] <= 5 and out.shape[2] == len(node.itos)
 
 
-@pytest.mark.parametrize("dec_depth", [1, 2])
-def test_each_image_is_decoded_on_its_own(dec_depth: int) -> None:
-    """The batch stops at its longest image; the refinement masks the tokens from the end on and
-    reads only the decoded steps, so the logits do not depend on the batch."""
+# the end bias that makes these random weights stop at different steps
+@pytest.mark.parametrize(
+    ("dec_depth", "refine_iters", "end_bias"), [(1, 1, 4.5), (2, 1, 0.2), (2, 2, 0.2)]
+)
+def test_each_image_is_decoded_on_its_own(
+    dec_depth: int, refine_iters: int, end_bias: float
+) -> None:
+    """The batch stops at its longest image; the refinement reads only the steps that the image
+    decodes alone, so the logits do not depend on the batch, also when the cross decoder does
+    not end where the visual one does."""
     torch.manual_seed(0)
-    node = small(dec_depth=dec_depth)
+    node = small(dec_depth=dec_depth, refine_iters=refine_iters)
     for p in node.parameters():
         torch.nn.init.normal_(p, std=0.5)
     with torch.no_grad():
-        node.visual_decoder.head.bias[0] += 2.0  # ends at different steps
-        node.cross_decoder.head.bias[0] += 2.0
+        node.visual_decoder.head.bias[0] += end_bias  # ends at different steps
+        node.cross_decoder.head.bias[0] -= 10.0  # never ends: its later tokens must stay hidden
     images = torch.rand(6, 3, 32, 32)
     with torch.inference_mode():
+        node.refine_iters = 0  # the steps each image decodes alone, before the refinement
+        stops = {node(images=images[i : i + 1])["logits"].shape[1] for i in range(6)}
+        node.refine_iters = refine_iters
+        assert len(stops) > 1  # the batch stops after some of its images
         batch = node(images=images)["logits"]
         alone = [node(images=images[i : i + 1])["logits"] for i in range(6)]
     for i, single in enumerate(alone):
