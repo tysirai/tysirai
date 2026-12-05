@@ -196,6 +196,9 @@ class ModelCard(_Strict):
     taxonomy: TaxonomyRecord | None = None
     """The taxonomy record, derived from the graph. Absent in a card read from `model-card/2`
     or older: `check_card` derives it."""
+    blueprint_note: Line | None = None
+    """Why the model does not fit the blueprint of its task, when it does not (TYSIR.md 5.9.3,
+    item 2): a model that does not fit is allowed and marked, never hidden."""
     model_type: ModelType = "specialized"
     """The `model_type` facet of the taxonomy (TAXONOMY.md, Section 3)."""
     external: list[ExternalModel] = Field(default_factory=list)
@@ -430,6 +433,8 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
             card = card.model_copy(update={"taxonomy": record})
         elif card.taxonomy != record:
             problems.append("taxonomy: the record differs from the one derived from the graph")
+        if record.misfit and card.blueprint_note is None:
+            problems += [f"taxonomy: {m}; give the reason in blueprint_note" for m in record.misfit]
     expected = Interface.from_graph(graph)
     for part in ("inputs", "outputs", "params"):
         got, want = getattr(card.interface, part), getattr(expected, part)

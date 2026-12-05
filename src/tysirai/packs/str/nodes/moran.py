@@ -74,7 +74,7 @@ class MORN(nn.Module):
         return rectified
 
 
-@register_node("str.CustomMORNModel@1")
+@register_node("str.CustomMORNModel@1", roles={"transformation": "morn"}, method="moran")
 class CustomMORNModel(Node):
     """MORN rectification in MORAN's test mode: the image resized to `targetH x targetW`
     gives vertical offsets of the sampling grid, the input is sampled there, and each of
@@ -244,7 +244,11 @@ class ASRN(nn.Module):
             self.attention = Attention(nh, nh, nclass, 256)
 
 
-@register_node("str.CustomASRNModel@1")
+@register_node(
+    "str.CustomASRNModel@1",
+    roles={"backbone": "resnet", "sequence": "bilstm", "prediction": "attention"},
+    method="moran",
+)
 class CustomASRNModel(Node):
     """ASRN of MORAN with greedy decoding, as DTR ran it at evaluation: ResNet features of
     height 1, two bidirectional LSTMs, and an attention decoder (GRU cell, class embeddings)

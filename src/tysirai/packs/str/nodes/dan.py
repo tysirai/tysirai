@@ -52,7 +52,7 @@ class BasicBlock(nn.Module):
         return self.relu(out + residual)
 
 
-@register_node("str.ResNet45Model@1")
+@register_node("str.ResNet45Model@1", roles={"backbone": "resnet"}, method="dan")
 class ResNet45Model(Node):
     """ResNet-45 of DAN: a 3x3 convolution and 5 stages of basic blocks `[3, 4, 6, 6, 3]` with
     32 to 512 channels; `strides` gives the stride of the first convolution and of each stage
@@ -145,7 +145,7 @@ def _conv_bn_relu(
     )
 
 
-@register_node("str.CAMModel@1")
+@register_node("str.CAMModel@1", roles={"prediction": "decoupled"}, method="dan")
 class CAMModel(Node):
     """Convolutional alignment module of DAN: predicts `maxT` attention maps from the
     multi-scale features of `ResNet45Model`.
@@ -242,7 +242,7 @@ class CAMModel(Node):
         return {"attention": self.deconvs[-1](x)}
 
 
-@register_node("str.DTDModel@1")
+@register_node("str.DTDModel@1", roles={"prediction": "decoupled"}, method="dan")
 class DTDModel(Node):
     """Decoupled text decoder of DAN with greedy decoding, as DTR ran it at evaluation.
 

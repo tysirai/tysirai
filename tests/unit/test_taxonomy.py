@@ -19,7 +19,7 @@ TOY: dict[str, Any] = {
     "tasks": {
         "cls/toy": {
             "aliases": ["toy/old"],
-            "roles": {"backbone": ["mlp"], "head": ["linear", "ordinal"]},
+            "roles": {"backbone": ["mlp"], "head": ["linear", "ordinal", "mlp"]},
         }
     },
     "methods": ["toynet"],
@@ -92,7 +92,7 @@ def test_a_graph_without_a_task(classifier_doc: dict) -> None:
     doc = {k: v for k, v in classifier_doc.items() if k != "task"}
     record = toy().record(graph(doc, None))
     dumped = record.model_dump(mode="json", exclude_none=True)
-    assert dumped == {"roles": {}} and TaxonomyRecord.model_validate(dumped) == record
+    assert dumped == {"roles": {}, "misfit": []} and TaxonomyRecord.model_validate(dumped) == record
 
 
 def test_a_task_outside_the_taxonomy_is_marked_not_refused(classifier_doc: dict) -> None:
@@ -128,3 +128,88 @@ def test_a_name_belongs_to_one_task(tmp_path: Path) -> None:
         taxonomy.add(path)
     with pytest.raises(TaxonomyError, match="cannot read"):
         taxonomy.add(tmp_path / "missing.yaml")
+
+
+BLUEPRINT: dict[str, Any] = {
+    "schema": "blueprint/1",
+    "blueprint": "cls/toy",
+    "version": 1,
+    "roles": {
+        "backbone": {"required": True, "families": ["mlp"]},
+        "head": {"required": True, "families": ["linear"]},
+    },
+}
+
+
+def with_blueprint(blueprint: dict[str, Any] = BLUEPRINT) -> Taxonomy:
+    taxonomy = toy()
+    taxonomy.add_blueprint(blueprint)
+    return taxonomy
+
+
+def test_a_model_that_fits_its_blueprint(classifier_doc: dict) -> None:
+    built = graph(classifier_doc, {"backbone": "mlp", "head": "linear"}, "toynet")
+    record = with_blueprint().record(built)
+    assert (record.blueprint, record.misfit) == ("cls/toy@1", [])
+
+
+def test_a_model_that_does_not_fit_is_marked(classifier_doc: dict) -> None:
+    record = with_blueprint().record(graph(classifier_doc, {"head": "ordinal"}))
+    assert record.blueprint is None
+    assert any("required role 'backbone' is missing" in m for m in record.misfit)
+    assert any("'ordinal' does not fit the role 'head'" in m for m in record.misfit)
+
+
+def test_roles_out_of_order(classifier_doc: dict) -> None:
+    doc = copy.deepcopy(classifier_doc)
+    doc["nodes"]["proj"]["type"] = "test.Head2@1"
+    doc["nodes"]["proj"]["args"] = {"in_features": 16, "num_classes": 8}
+    doc["nodes"]["proj"]["inputs"] = {"features": "x"}
+    doc["nodes"]["act"]["inputs"] = {"x": "proj:logits"}
+    registry = Registry()
+    registry.register("test.Head2@1", Whole, roles={"head": "linear"})
+    registry.register("test.Head@1", Bare, roles={"backbone": "mlp"})
+    doc["nodes"]["head"]["type"] = "test.Head@1"
+    record = with_blueprint().record(Graph.build(doc, registry))
+    assert any("come after a later role" in m for m in record.misfit)
+
+
+def test_a_coupled_role_follows_its_role(classifier_doc: dict) -> None:
+    blueprint = copy.deepcopy(BLUEPRINT)
+    blueprint["roles"]["head"] = {"required": True, "coupled_with": "backbone"}
+    built = graph(classifier_doc, {"backbone": "mlp", "head": "mlp"})
+    assert with_blueprint(blueprint).record(built).misfit == []
+    built = graph(classifier_doc, {"backbone": "mlp", "head": "linear"})
+    assert with_blueprint(blueprint).record(built).misfit
+    blueprint["roles"]["head"]["coupled_with"] = "neck"
+    with pytest.raises(TaxonomyError, match="unknown role"):
+        with_blueprint(blueprint)
+    with pytest.raises(TaxonomyError, match="already registered"):
+        taxonomy = with_blueprint()
+        taxonomy.add_blueprint(BLUEPRINT)
+
+
+def test_every_str_model_fits_its_blueprint() -> None:
+    """The 25 models of the STR board: 18 fit text/str, the 7 VLMs fit vlm."""
+    root = Path(__file__).resolve().parents[2] / "configs" / "str"
+    fits = {}
+    for path in sorted(root.glob("*-STR/config.json")):
+        record = taxonomy_record(Graph.build(path))
+        assert record.task == "text/str" and record.misfit == [], (path.parent.name, record)
+        fits[path.parent.name] = record.blueprint
+    assert len(fits) == 25
+    assert sum(b == "vlm@1" for b in fits.values()) == 7
+    assert sum(b == "text/str@1" for b in fits.values()) == 18
+
+
+def test_the_age_taxonomy_and_blueprints_load() -> None:
+    pack = Path(__file__).resolve().parents[2] / "src" / "tysirai" / "packs" / "age"
+    taxonomy = Taxonomy()
+    taxonomy.add(pack / "taxonomy.yaml")
+    for path in sorted((pack / "blueprints").glob("*.yaml")):
+        taxonomy.add_blueprint(path)
+    assert [taxonomy.task(f"face/age/{t}") for t in ("real", "apparent", "group")] == [
+        "face/age/real",
+        "face/age/apparent",
+        "face/age/group",
+    ]
