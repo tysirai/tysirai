@@ -27,6 +27,7 @@
   <div role="tablist" class="tabs">
     <button role="tab" aria-selected="true" aria-controls="tab-board">Leaderboard</button>
     <button role="tab" aria-selected="false" aria-controls="tab-dataset">Per dataset</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-datasets">Datasets</button>
     <button role="tab" aria-selected="false" aria-controls="tab-analysis">Analysis</button>
     <button role="tab" aria-selected="false" aria-controls="tab-about">About</button>
   </div>
@@ -40,8 +41,20 @@
   </section>
 
   <section id="tab-dataset" role="tabpanel" hidden>
-    <div class="controls"><label>Test set <select id="dataset"></select></label></div>
+    <div class="controls">
+      <label>Test set <select id="dataset"></select></label>
+      <a id="dataset-card" target="_blank" rel="noopener" hidden>Dataset card</a>
+    </div>
     <div id="dataset-table" class="table-wrap"></div>
+  </section>
+
+  <section id="tab-datasets" role="tabpanel" hidden>
+    <p>
+      The test sets of <code>str/benchmark@v1</code>, as their dataset cards describe them: source,
+      paper and the terms of the data. Each name links to its card on Hugging Face. The board
+      publishes no images and no labels: the data stays with its authors.
+    </p>
+    <div id="datasets-table" class="table-wrap"></div>
   </section>
 
   <section id="tab-analysis" role="tabpanel" hidden>

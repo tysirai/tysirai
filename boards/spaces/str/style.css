@@ -75,3 +75,6 @@ td.num { text-align: right; }
 #plot .tick, #plot .label { fill: var(--muted); font-size: 11px; }
 #plot .axis { fill: var(--fg); font-size: 13px; }
 #plot .dot { fill: var(--accent); fill-opacity: 0.85; }
+th:has(a.card-link) button.sort { width: auto; padding-right: 2px; }
+th a.card-link { padding-right: 10px; font-weight: normal; text-decoration: none; }
+#dataset-card { align-self: center; }

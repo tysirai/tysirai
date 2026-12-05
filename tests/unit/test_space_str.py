@@ -97,6 +97,42 @@ assert.strictEqual(B.filterRows(typed, B.ALL).length, 2);
 const tt = B.table(board, typed, false);
 assert.deepStrictEqual(tt.headers.slice(0, 4), ["Rank", "Model", "Type", "Average"]);
 assert.strictEqual(tt.rows[1][2].text, "VLM");
+
+const withCards = { ...board, datasets: [
+  { name: "IIIT5K", card: "tysirai/IIIT5K-STR@v1", split: "test", group: "classic",
+    averaged: true, title: "IIIT 5K-Word", samples: 3000, paper: "Mishra et al., BMVC 2012",
+    arxiv: null, year: 2012, source: "https://cvit.iiit.ac.in/x", license: "unknown",
+    redistribution: "unstated", commercial: "forbidden" },
+  { name: "incomplete-ori", card: "tysirai/Union14M-L-STR@v1", split: "benchmark_incomplete_ori",
+    group: "u14m_extra", averaged: false, title: "Union14M-L", samples: null,
+    paper: "[CITATION NEEDED]", arxiv: "2307.08723", year: 2023, source: "[CITATION NEEDED]",
+    license: "MIT", redistribution: "allowed", commercial: "allowed" },
+] };
+const ds = B.datasetsTable(withCards);
+const iiit = Object.fromEntries(ds.headers.map((h, i) => [h, ds.rows[0][i]]));
+assert.deepStrictEqual(iiit["Test set"],
+  { text: "IIIT5K", href: "https://huggingface.co/datasets/tysirai/IIIT5K-STR" });
+assert.strictEqual(iiit.Group.text, "Classic");
+assert.deepStrictEqual(iiit.Samples, { text: "3000", value: 3000 });
+assert.deepStrictEqual(iiit.Source, { text: "cvit.iiit.ac.in", href: "https://cvit.iiit.ac.in/x" });
+assert.strictEqual(iiit.Paper.text, "Mishra et al., BMVC 2012");
+assert.strictEqual(iiit.Redistribution.text, "not stated");
+assert.strictEqual(iiit["Commercial use"].text, "not allowed");
+const ori = Object.fromEntries(ds.headers.map((h, i) => [h, ds.rows[1][i]]));
+assert.strictEqual(ori.Averaged.text, "no");
+assert.strictEqual(ori.Samples.text, "");
+assert.deepStrictEqual(ori.Source, { text: "" });  // not a link
+assert.strictEqual(ori.Paper.href, "https://arxiv.org/abs/2307.08723");
+assert.strictEqual(ori.Group.text, "Union14M (not averaged)");
+assert.deepStrictEqual(B.datasetsTable(board).rows, []);  // an edition without dataset details
+const badUrl = B.datasetsTable({ datasets: [{ ...withCards.datasets[0],
+  source: "https://example.org:bad/dataset" }] });
+assert.deepStrictEqual(badUrl.rows[0][badUrl.headers.indexOf("Source")], { text: "" });
+const linked = B.table(withCards, rows, true);
+assert.strictEqual(linked.links.IIIT5K, "https://huggingface.co/datasets/tysirai/IIIT5K-STR");
+assert.strictEqual(linked.links["incomplete-ori"],
+  "https://huggingface.co/datasets/tysirai/Union14M-L-STR");
+assert.deepStrictEqual(B.table(board, rows, true).links, {});
 console.log("ok");
 """
 

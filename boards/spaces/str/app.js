@@ -74,6 +74,13 @@ function drawTable(container, data) {
       }
     });
     th.appendChild(button);
+    const card = (data.links || {})[h];
+    if (card) {  // a dataset column: a link to its card next to the sort button
+      th.appendChild(el("a", {
+        href: card, target: "_blank", rel: "noopener", class: "card-link",
+        title: `Card of ${h}`, "aria-label": `Card of ${h}`,
+      }, "↗"));
+    }
     head.appendChild(th);
   }
   table.appendChild(el("thead")).appendChild(head);
@@ -96,7 +103,20 @@ function drawDataset() {
   const current = names.includes(select.value) ? select.value : names[0];
   select.replaceChildren(...names.map((n) => el("option", { value: n }, n)));
   select.value = current;
+  const card = B.datasetLinks(state.board)[current];
+  const link = $("dataset-card");
+  link.hidden = !card;
+  if (card) link.setAttribute("href", card);
   drawTable($("dataset-table"), B.datasetTable(shown(), current));
+}
+
+function drawDatasets() {
+  const data = B.datasetsTable(state.board);
+  if (!data.rows.length) {
+    $("datasets-table").replaceChildren(el("p", {}, "This edition has no dataset details."));
+    return;
+  }
+  drawTable($("datasets-table"), data);
 }
 
 /** A scatter plot in SVG, with a label per point. */
@@ -171,6 +191,7 @@ function drawAll() {
   setYAxes();
   drawLeaderboard();
   drawDataset();
+  drawDatasets();
   drawPlot();
 }
 
