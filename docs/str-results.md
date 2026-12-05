@@ -358,11 +358,12 @@ percent; the test sets of the README are named as there, with their sizes.
    one image at a time on all the 63,840 samples. So the converted models reproduce the released
    checkpoints with the released decoding.
 4. The cause of the other differences with the README is not known. The largest are SVTP, SVT
-   and IIIT5K of the MJ+ST model (1.1, 0.9 and 0.9 point). Part of them may come from the batches: on these
-   test sets, the original code in batches of 64 scores up to 0.3 point more than one image at a
-   time (IC15 of the MJ+ST model). Our copies of the test sets are the DTR mirrors, which may
-   differ from those of the README, and the README scores may come from another evaluation (its
-   label filtering) than ours.
+   and IIIT5K of the MJ+ST model (1.1, 0.9 and 0.9 point). Part of them may come from the
+   batches: we ran the original code both ways, and on these test sets it scores up to 0.3
+   point more in batches of 64 than one image at a time (IC15 of the MJ+ST model). Two other
+   possible causes are not verified: our copies of the test sets are the DTR mirrors, which may
+   differ from those of the README, and the README scores may come from another evaluation
+   (its label filtering).
 
 ## 9. Reproduce
 
