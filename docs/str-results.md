@@ -21,6 +21,7 @@ the unweighted averages of the protocol groups.
 | ASTER-STR | 93.0 | 87.5 | 89.4 | 91.1 | 73.9 | 78.0 | 81.2 | 54.0 | 52.4 | 85.5 | 29.9 | 10.2 | 25.7 | 29.0 | 45.3 | 25.7 | 90.2 | 96.5 | 84.9 | 64.0 | 36.6 |
 | MGP-STR-Base-STR | 96.2 | 95.7 | 94.8 | 95.0 | 83.7 | 90.2 | 89.2 | 64.8 | 67.5 | 91.1 | 55.2 | 14.0 | 52.9 | 48.4 | 65.2 | 48.1 | 90.6 | 99.8 | 92.1 | 74.4 | 53.5 |
 | MGP-STR-Base-Union14M-STR | 98.1 | 98.3 | 98.1 | 98.3 | 90.0 | 95.5 | 97.9 | 87.2 | 86.9 | 95.1 | 95.3 | 92.9 | 87.7 | 89.9 | 91.7 | 86.6 | 96.6 | 100.0 | 96.6 | 89.7 | 91.5 |
+| PARSeq-STR | 98.4 | 97.5 | 97.7 | 98.3 | 89.6 | 94.7 | 98.6 | 87.5 | 81.2 | 95.3 | 92.4 | 90.9 | 82.9 | 89.2 | 86.7 | 86.9 | 98.1 | 100.0 | 96.4 | 88.0 | 89.6 |
 | Florence-2-large-STR | 71.3 | 54.4 | 56.9 | 62.2 | 30.7 | 29.8 | 50.3 | 31.2 | 17.7 | 43.4 | 29.3 | 11.6 | 23.9 | 23.1 | 14.9 | 54.6 | 55.1 | 76.5 | 50.8 | 30.8 | 30.4 |
 | GOT-OCR-2.0-STR | 96.7 | 93.2 | 95.0 | 95.6 | 84.4 | 87.4 | 92.7 | 80.0 | 72.3 | 91.4 | 72.8 | 40.7 | 60.8 | 73.0 | 70.7 | 83.8 | 92.6 | 99.5 | 92.2 | 81.2 | 70.6 |
 | Qwen3-VL-2B-STR | 95.4 | 92.7 | 94.2 | 92.1 | 81.8 | 87.6 | 93.1 | 59.0 | 67.4 | 87.8 | 87.0 | 80.2 | 75.3 | 73.8 | 65.9 | 81.5 | 40.4 | 98.6 | 91.0 | 71.4 | 72.0 |
@@ -36,7 +37,9 @@ each; the VLMs use the batch size of their configuration (`max_batch`). The runs
 MGP-STR models were made with the same setup and the code of the next release (the runs record
 0.0.3, the version of the installed package metadata); their predictions equal those of the
 original code (AlibabaResearch/AdvancedLiterateMachinery, its `test_final.py` decoding) on
-99.96% of the samples, and the accuracies of the two differ by at most 0.07 point per dataset. Every model is named
+99.96% of the samples, and the accuracies of the two differ by at most 0.07 point per dataset.
+The run of PARSeq-STR was made the same way; its predictions equal those of the original code
+(baudm/parseq v1.0.0, decoded as its `read.py`) on 99.989% of the samples. Every model is named
 `tysirai/<name>` at the version of [boards/str.yaml](../boards/str.yaml) (`@v2` for Qwen3-VL-8B,
 Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, `@v1` for the others). The table is written by
 `scripts/str_compare.py --markdown OUT` from the run store.
@@ -63,6 +66,7 @@ weights.
 | ASTER-STR | 20.99 | 1.82 |
 | MGP-STR-Base-STR | 147.95 | 49.75 |
 | MGP-STR-Base-Union14M-STR | 147.95 | 49.75 |
+| PARSeq-STR | 23.83 | 6.58 |
 | Florence-2-large-STR | 776.51 | 1717.04 |
 | GOT-OCR-2.0-STR | 560.53 | 1163.09 |
 | Qwen3-VL-2B-STR | 2127.53 | 460.02 |
@@ -288,7 +292,33 @@ are named as there.
    its scores may come from another checkpoint or decoding than those released. The largest is
    SVTP for the Union14M model (1.7 points, 11 images).
 
-## 7. Reproduce
+## 7. PARSeq against the published results
+
+The README of the original (baudm/parseq, commit 315d19b) reports the word accuracy of the
+released `parseq` model on the 36-character set with its `test.py`. The values are in percent;
+the test sets of the README are named as there.
+
+| Model | Dataset (README) | README | TysirAI | Our test set |
+|---|---|---|---|---|
+| PARSeq-STR | IIIT5k | 99.00 | 98.4 | IIIT5K (3000) |
+| PARSeq-STR | SVT | 97.84 | 97.5 | SVT (647) |
+| PARSeq-STR | IC13_1015 | 98.13 | 98.3 | IC13 (1095) |
+| PARSeq-STR | IC15_2077 | 89.22 | 89.6 | IC15 (2077) |
+| PARSeq-STR | SVTP | 96.90 | 94.7 | SVTP (645) |
+| PARSeq-STR | CUTE80 | 98.61 | 98.6 | CUTE80 (288) |
+
+1. IC13_1015 of the README is another subset than IC13 of `str/benchmark@v1` (1095 images), so
+   that row is not comparable.
+2. On the same images, the predictions of the converted model equal those of the original code
+   with the decoding of its `read.py` on 99.989% of the 63,840 samples (Section 1). So the
+   converted model reproduces the released checkpoint with the released decoding.
+3. The cause of the other differences with the README is not known. The largest is SVTP (2.2
+   points, 14 images): the images that our run reads wrongly are read wrongly by the original
+   code too. Our SVTP copy is the DTR mirror, whose card does not name its source, so it may
+   differ from the copy of the README; the README scores may also come from another checkpoint
+   or evaluation than those released.
+
+## 8. Reproduce
 
 ```bash
 tysirai data scan /path/to/str-datasets
