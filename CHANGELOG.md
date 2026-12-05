@@ -20,6 +20,7 @@ are written into the model cards on Hugging Face. The board snapshot of this rel
 - Extra `report` (`scipy`, `rapidfuzz`), needed to build a board.
 - Zoo test: every model of the boards is checked against its fidelity set, from its host, in a CI job on every pull request.
 - `scripts/release_check.py`: rebuilds a board from the runs and compares it with the published board before a release.
+- The dataset cards of the catalog on Hugging Face, one card-only dataset repository each (`tysirai/<name>-STR`, tagged with the card version), with a README generated from the card (`export_dataset_readme`, `scripts/publish_dataset_cards.py`); the `model-index` of the model cards cites them.
 - `scripts/board_cards.py`: writes the scores of a board snapshot into the `model-index` of the model cards on Hugging Face, from the built board (`board_results` in `tysirai.hosts.exporters.huggingface`).
 - `tysirai/ASTER-STR@v1`: ASTER (the left-to-right decoder of the aster.pytorch reimplementation, MIT), converted from the v1.0 release and checked against DTR; it joins the STR board. LMIM is not published: its recognition decoder was never fine-tuned.
 - The seven VLMs of the DTR study on the STR board, published without weights: Florence-2-large, GOT-OCR 2.0 and Qwen3-VL-2B at `@v1`; Qwen3-VL-8B, Qwen2.5-VL-7B, LLaVA-NeXT (Mistral 7B) and InternVL3-8B at `@v2` (smaller batches than their `@v1`, to fit on a 24 GB GPU), with the settings of the study (`configs/str/vlms.yaml`, `scripts/str_vlms.py`).
