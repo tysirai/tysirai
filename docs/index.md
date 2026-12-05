@@ -9,6 +9,7 @@
 - [Evaluation and runs](evaluation.md): `tysirai evaluate`, run ids, run folders, `tysirai runs merge`.
 - [STR models: measured results](str-results.md): the 18 STR models and the 7 VLMs on `str/benchmark@v1`, complexity, and the differences with DTR.
 - [Leaderboards](leaderboards.md): board specifications, `tysirai leaderboard build`, and the files of a built board.
+- [Age dataset licenses](age-dataset-licenses.md): the terms of the age datasets, from their official sources.
 - [STR dataset licenses](str-dataset-licenses.md): the terms of the 13 STR datasets, from their official sources.
 - [Fidelity sets](fidelity.md): published inputs and expected outputs, and `tysirai models check`.
 - [Rebuild repositories](rebuild.md): weight maps that produce the weights of a model locally from its original checkpoint.
