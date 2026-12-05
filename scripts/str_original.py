@@ -119,9 +119,10 @@ _LIGHTNING_ALLOWED = {
 }  # fmt: skip
 
 
-def lightning_checkpoint(path: Path) -> dict[str, Any]:
-    """A PyTorch Lightning checkpoint (CLIP4STR), which `torch.load(weights_only=True)` refuses
-    (it also holds the optimizer and the hyperparameters). The unpickler resolves only the tensor
+def training_checkpoint(path: Path) -> dict[str, Any]:
+    """A training checkpoint of PyTorch Lightning (CLIP4STR) or MMEngine (MAERec), which
+    `torch.load(weights_only=True)` refuses (it also holds the optimizer, the hyperparameters
+    or the message hub). The unpickler resolves only the tensor
     rebuild functions, the storages and plain containers; every other name becomes an inert
     stand-in, so no pickled code runs. The `state_dict` is checked to hold only tensors."""
     import pickle
@@ -159,9 +160,9 @@ def lightning_checkpoint(path: Path) -> dict[str, Any]:
     return dict(data)
 
 
-def lightning_state(path: Path) -> dict[str, torch.Tensor]:
-    """The `state_dict` of a PyTorch Lightning checkpoint (`lightning_checkpoint`)."""
-    return dict(lightning_checkpoint(path)["state_dict"])
+def training_state(path: Path) -> dict[str, torch.Tensor]:
+    """The `state_dict` of a training checkpoint (`training_checkpoint`)."""
+    return dict(training_checkpoint(path)["state_dict"])
 
 
 def _training_stubs() -> None:
@@ -271,7 +272,7 @@ def clip4str(src: Path, checkpoint: Path, device: str = "cpu") -> Predict:
     sys.path.insert(0, str(src))
     clip = importlib.import_module("strhub.clip.clip")
     system = importlib.import_module("strhub.models.vl_str.system")
-    data = lightning_checkpoint(checkpoint)
+    data = training_checkpoint(checkpoint)
     state = data["state_dict"]
     clip_state = {k[11:]: v for k, v in state.items() if k.startswith("clip_model.")}
     clip.load = lambda name, device="cpu", **kwargs: (clip.build_model(dict(clip_state)), None)
@@ -289,6 +290,168 @@ def clip4str(src: Path, checkpoint: Path, device: str = "cpu") -> Predict:
         with torch.inference_mode():
             pixels = _pixels(process, images, device)
             labels, _ = model.tokenizer.decode(model(pixels).softmax(-1))
+        return {"text:labels": labels}
+
+    return predict
+
+
+IMAGENET_MEAN = [0.485, 0.456, 0.406]
+IMAGENET_STD = [0.229, 0.224, 0.225]
+
+
+def _load_source(name: str, path: Path) -> Any:
+    """Import one file of the original code as module `name` (its package must exist)."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _mmocr_stubs(root: Path) -> None:
+    """Stand-ins for the parts of mmengine and MMOCR that the MAERec files import: the
+    registries (the decorators return the class; `build` makes the GELU of the decoder
+    layers), `BaseModule`, `ModuleList`, `list_from_file`, the data sample class, and the base
+    classes of the decoder and the postprocessor (the dictionary of the decoder, and the
+    padding index that the postprocessor skips)."""
+    import types
+
+    from torch import nn
+
+    class Registry:
+        def register_module(self, *args: Any, **kwargs: Any) -> Callable[[Any], Any]:
+            return lambda cls: cls
+
+        def build(self, cfg: dict[str, Any]) -> nn.Module:
+            if cfg.get("type") not in ("mmengine.GELU", "GELU"):
+                raise ValueError(f"no stand-in for {cfg!r}")
+            return nn.GELU()
+
+    class BaseModule(nn.Module):
+        def __init__(self, *args: Any, init_cfg: Any = None, **kwargs: Any) -> None:
+            super().__init__()
+
+    def module(name: str, **attrs: Any) -> types.ModuleType:
+        m = types.ModuleType(name)
+        m.__path__ = []  # type: ignore[attr-defined]  # a package, so submodules import
+        m.__dict__.update(attrs)
+        sys.modules[name] = m
+        return m
+
+    registry = Registry()
+    module("mmengine")
+    module("mmengine.model", BaseModule=BaseModule, ModuleList=nn.ModuleList)
+    for name in ("mmocr", "mmocr.models", "mmocr.models.textrecog"):
+        module(name)
+    module("mmocr.registry", MODELS=registry, TASK_UTILS=registry)
+    module("mmocr.structures", TextRecogDataSample=object)
+    module(
+        "mmocr.utils",
+        list_from_file=lambda path, **kw: [
+            line.rstrip("\n\r") for line in Path(path).read_text(encoding="utf-8").splitlines()
+        ],
+    )
+    base = root / "mmocr" / "models"
+    common = module("mmocr.models.common")
+    module("mmocr.models.common.modules")
+    modules = _load_source(
+        "mmocr.models.common.modules.transformer_module",
+        base / "common" / "modules" / "transformer_module.py",
+    )
+    sys.modules["mmocr.models.common.modules"].__dict__.update(vars(modules))
+    layers = _load_source(
+        "mmocr.models.common.layers", base / "common" / "layers" / "transformer_layers.py"
+    )
+    module("mmocr.models.common.dictionary")
+    dictionary = _load_source(
+        "mmocr.models.common.dictionary.dictionary",
+        base / "common" / "dictionary" / "dictionary.py",
+    )
+    sys.modules["mmocr.models.common.dictionary"].Dictionary = dictionary.Dictionary  # type: ignore[attr-defined]
+    common.PositionalEncoding = modules.PositionalEncoding  # type: ignore[attr-defined]
+    common.TFDecoderLayer = layers.TFDecoderLayer  # type: ignore[attr-defined]
+
+    class BaseDecoder(nn.Module):
+        def __init__(self, dictionary: Any = None, max_seq_len: int = 40, **kwargs: Any) -> None:
+            super().__init__()
+            args = {k: v for k, v in dictionary.items() if k != "type"}
+            self.dictionary = sys.modules["mmocr.models.common.dictionary"].Dictionary(**args)
+            self.max_seq_len = max_seq_len
+
+    class BaseTextRecogPostprocessor:
+        def __init__(self, dictionary: Any) -> None:
+            self.dictionary = dictionary
+            self.ignore_indexes = [dictionary.padding_idx]  # ignore_chars=['padding']
+
+    module("mmocr.models.textrecog.decoders")
+    module("mmocr.models.textrecog.decoders.base", BaseDecoder=BaseDecoder)
+    module("mmocr.models.textrecog.postprocessors")
+    module(
+        "mmocr.models.textrecog.postprocessors.base",
+        BaseTextRecogPostprocessor=BaseTextRecogPostprocessor,
+    )
+    module("mmocr.models.common.backbones")
+
+
+def maerec(src: Path, checkpoint: Path, device: str = "cpu") -> Predict:
+    """MAERec-B of Mountchicken/Union14M (`mmocr-dev-1.x`): the ViT backbone, `MAERecDecoder`
+    (all `max_seq_len` steps of its `forward_test`) and `AttentionPostprocessor`, with the
+    settings of `configs/textrecog/maerec/maerec_b_union14m.py`, on stand-ins for mmengine
+    and the MMOCR registries (`_mmocr_stubs`). The images are processed as the MMOCR test
+    pipeline: BGR, resized bilinearly to 32 x 128 without antialiasing, normalized with the
+    ImageNet statistics."""
+    from tysirai.packs.str.nodes.processing import ImageProcessor
+
+    root = src / "mmocr-dev-1.x"
+    _mmocr_stubs(root)
+    models = root / "mmocr" / "models"
+    vit = _load_source("mmocr.models.common.backbones.vit", models / "common/backbones/vit.py")
+    decoders = _load_source(
+        "mmocr.models.textrecog.decoders.maerec_decoder",
+        models / "textrecog/decoders/maerec_decoder.py",
+    )
+    post = _load_source(
+        "mmocr.models.textrecog.postprocessors.attn_postprocessor",
+        models / "textrecog/postprocessors/attn_postprocessor.py",
+    )
+    backbone = vit.VisionTransformer(
+        img_size=(32, 128), patch_size=4, embed_dim=768, depth=12, num_heads=12,
+        mlp_ratio=4.0, qkv_bias=True, pretrained=None,
+    )  # fmt: skip
+    dictionary = {
+        "dict_file": str(root / "dicts" / "english_digits_symbols_space.txt"),
+        "with_padding": True, "with_unknown": True, "same_start_end": True,
+        "with_start": True, "with_end": True,
+    }  # fmt: skip
+    decoder = decoders.MAERecDecoder(
+        n_layers=6, d_embedding=768, n_head=8, d_model=768, d_inner=3072, d_k=96, d_v=96,
+        max_seq_len=48, dictionary=dictionary,
+    )  # fmt: skip
+    state = training_state(checkpoint)
+    for part, prefix in ((backbone, "backbone."), (decoder, "decoder.")):
+        part.load_state_dict(
+            {k[len(prefix) :]: v for k, v in state.items() if k.startswith(prefix)}
+        )
+        part.eval().to(device)
+    postprocessor = post.AttentionPostprocessor(decoder.dictionary)
+    process = ImageProcessor(
+        image_size=(32, 128), channels_size=3, resize_method="bilinear_cv2",
+        channel_order="bgr", normalize=[IMAGENET_MEAN, IMAGENET_STD],
+    )  # fmt: skip
+
+    class Sample(dict):  # the data sample of MMOCR: valid_ratio 1 (resized, not padded)
+        pass
+
+    def predict(images: torch.Tensor | list[torch.Tensor]) -> dict[str, Any]:
+        with torch.inference_mode():
+            pixels = _pixels(process, images, device)
+            samples = [Sample(valid_ratio=1.0) for _ in range(pixels.shape[0])]
+            probs = decoder.forward_test(backbone(pixels), None, samples)
+        labels = []
+        for p in probs:
+            index, _ = postprocessor.get_single_prediction(p)
+            labels.append(decoder.dictionary.idx2str(index))
         return {"text:labels": labels}
 
     return predict

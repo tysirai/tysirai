@@ -24,6 +24,8 @@ DTR = sorted(n for n, s in MODELS.items() if "hub" in s)
 ORIGINAL = sorted(set(MODELS) - set(DTR))
 CLIP_MEAN = [0.48145466, 0.4578275, 0.40821073]
 CLIP_STD = [0.26862954, 0.26130258, 0.27577711]
+IMAGENET_MEAN = [0.485, 0.456, 0.406]
+IMAGENET_STD = [0.229, 0.224, 0.225]
 
 
 VLMS: dict[str, dict[str, Any]] = yaml.safe_load(
@@ -35,7 +37,7 @@ def test_one_folder_per_model() -> None:
     folders = sorted(p.name for p in CONFIGS.iterdir() if p.is_dir())
     assert folders == sorted([*MODELS, *VLMS])
     assert set(MODELS).isdisjoint(VLMS)
-    assert len(MODELS) == 16 and len(DTR) == 11
+    assert len(MODELS) == 17 and len(DTR) == 11
     assert "ASTER-STR" in MODELS and "LMIM-STR" not in MODELS
     for name in MODELS:
         files = {p.name for p in (CONFIGS / name).iterdir()}
@@ -72,6 +74,8 @@ def test_models_read_their_training_range(name: str) -> None:
         assert normalize is None  # trained on [0, 1]
         if name == "DAN-STR":
             assert any("[0, 1]" in note for note in MODELS[name]["notes"])
+    elif name.startswith("MAERec"):
+        assert normalize == [IMAGENET_MEAN, IMAGENET_STD]  # MMOCR's data preprocessor
     elif name.startswith("CLIP4STR"):
         assert normalize == [CLIP_MEAN, CLIP_STD]  # the CLIP statistics of its test.py
     else:

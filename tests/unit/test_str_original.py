@@ -32,9 +32,9 @@ def test_reads_the_state_dict_and_runs_no_pickled_code(tmp_path: Path) -> None:
     weight = torch.arange(6.0).view(2, 3)
     torch.save({"state_dict": {"w": weight}, "optimizer": Payload(), "hp": {"a": 1}}, path)
     CALLS.clear()
-    data = str_original.lightning_checkpoint(path)
+    data = str_original.training_checkpoint(path)
     assert CALLS == []
-    assert torch.equal(str_original.lightning_state(path)["w"], weight)
+    assert torch.equal(str_original.training_state(path)["w"], weight)
     assert data["hp"] == {"a": 1}
 
 
@@ -45,8 +45,9 @@ def test_a_legacy_file_runs_no_pickled_code_in_its_header(tmp_path: Path) -> Non
     path = tmp_path / "legacy.ckpt"
     path.write_bytes(pickle.dumps(Payload()))
     CALLS.clear()
-    with pytest.raises(Exception):  # noqa: B017  # not a checkpoint: refused after reading
-        str_original.lightning_checkpoint(path)
+    with pytest.raises(Exception) as refused:  # not a checkpoint: refused after reading
+        str_original.training_checkpoint(path)
+    assert not isinstance(refused.value, AttributeError)  # the reader ran
     assert CALLS == []
 
 
@@ -54,4 +55,4 @@ def test_refuses_a_state_dict_with_other_values(tmp_path: Path) -> None:
     path = tmp_path / "x.ckpt"
     torch.save({"state_dict": {"w": Payload()}}, path)
     with pytest.raises(ValueError, match="other than tensors"):
-        str_original.lightning_checkpoint(path)
+        str_original.training_checkpoint(path)
