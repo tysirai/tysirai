@@ -206,24 +206,33 @@ class Registry:
 
 
 _plugins_loaded = False
-_plugins_lock = threading.RLock()  # reentrant: a plugin import may resolve or derive records
+_loading = threading.local()
 
 
 def load_plugins() -> None:
     """Import every module of the `tysirai.nodes` entry point group, once per process.
 
     A plugin that fails to import is logged and skipped; the others are still loaded.
+
+    No lock of ours is held across the imports: a thread that calls this while another thread
+    loads imports the same modules, and the import locks of Python make it wait until each
+    plugin is registered (and break the cycle of two threads that import each other's plugin).
+    A plugin that resolves a node at import time calls this again in the same thread: that
+    call returns at once.
     """
     global _plugins_loaded
-    with _plugins_lock:  # another thread waits until every plugin is registered
-        if _plugins_loaded:
-            return
-        _plugins_loaded = True
+    if _plugins_loaded or getattr(_loading, "active", False):
+        return
+    _loading.active = True
+    try:
         for ep in entry_points(group=ENTRY_POINT_GROUP):
             try:
                 ep.load()
             except Exception:  # a broken plugin must not break the others
                 logger.exception("failed to load node plugin %r (%s)", ep.name, ep.value)
+    finally:
+        _loading.active = False
+    _plugins_loaded = True
 
 
 def import_string(path: str) -> Any:
