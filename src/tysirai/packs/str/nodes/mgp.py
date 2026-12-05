@@ -7,17 +7,18 @@ Sources:
   Group). The original checkpoints load into it after renaming (`configs/str/<name>/`); the
   final `norm` and the `head` of the original backbone are not used by its forward pass and
   are dropped.
-- The decoders and the fusion follow `MgpstrProcessor.batch_decode` of `transformers`
-  (Apache-2.0): per head, the best token at each step after the first, cut at the end token;
-  the confidence is the product of the step probabilities up to the end token (0 when the
-  head never emits it); the fused answer is the one of the most confident head, the first on
-  ties (characters, BPE, WordPiece).
+- The decoders and the fusion follow the test of the original (`test_final.py` and the
+  `TokenLabelConverter` of `utils.py`, Apache-2.0): per head, the best token at each step
+  after the first, cut at the end string; the confidence is the product of the step
+  probabilities up to the end (0 when there is none); the fused answer is the one of the most
+  confident head, the first on ties (characters, BPE, WordPiece), and empty when no head has a
+  confidence above 0.
 
 The BPE (GPT-2) and WordPiece (BERT) heads are decoded with the tokenizers of their own
 repositories, loaded at a pinned commit by `str.MGPSTRSubwordDecoder@1` (an `external` node):
 the graph identifies them by repository and commit, as `vlm.External@1` does for VLMs.
 
-Built on: transformers (`MgpstrConfig`, `MgpstrForSceneTextRecognition`, `AutoTokenizer`),
+Built on: transformers (`MgpstrConfig`, `MgpstrForSceneTextRecognition`, `AutoTokenizer`, slow),
 torch.
 """
 
@@ -119,19 +120,28 @@ class MGPSTRModel(Node):
 
 
 def decode_head(
-    logits: torch.Tensor, decode: Callable[[list[list[int]]], list[str]], end_id: int, end: str
+    logits: torch.Tensor,
+    decode: Callable[[list[int]], str],
+    end: str,
+    end_id: int | None = None,
 ) -> tuple[list[str], torch.Tensor]:
-    """The strings and confidences of one head, as `MgpstrProcessor._decode_helper` computes
-    them: `decode` turns token ids (the steps after the first) into strings, which are cut at
-    the end string `end`; the confidence multiplies the step probabilities up to the end token
-    `end_id`, included, and is 0 when the head never emits it."""
-    ids = logits.argmax(dim=-1)[:, 1:]
+    """The strings and confidences of one head, as the test of the original computes them.
+
+    `decode` turns the token ids of one image (the steps after the first) into a string, cut
+    at the end string `end` (when there is none, `find` gives -1 and the last character is
+    dropped, as in the original). The confidence multiplies the step probabilities up to the
+    end: up to the token `end_id`, included, or, without `end_id`, up to the position of `end`
+    in the string (the character head of the original). It is 0 when nothing is left.
+    """
+    ids = logits.argmax(dim=-1)[:, 1:].tolist()
     probs = torch.softmax(logits.float(), dim=-1).amax(dim=-1)[:, 1:]
     texts, scores = [], []
-    for text, row, prob in zip(decode(ids.tolist()), ids.tolist(), probs, strict=True):
+    for row, prob in zip(ids, probs, strict=True):
+        text = decode(row)
         cut = text.find(end)
-        texts.append(text[:cut])  # as the original: -1 (no end) drops the last character
-        last = row.index(end_id) if end_id in row else -1
+        texts.append(text[:cut])
+        token_end = row.index(end_id) if end_id is not None and end_id in row else -1
+        last = cut if end_id is None else token_end
         kept = prob[: last + 1]
         scores.append(kept.prod() if kept.numel() else prob.new_zeros(()))
     return texts, torch.stack(scores) if scores else logits.new_zeros((0,))
@@ -150,26 +160,27 @@ class MGPSTRCharDecoder(Node):
         self.vocab = ["[GO]", "[s]", *self.characters]
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
-        def decode(rows: list[list[int]]) -> list[str]:
-            return ["".join(self.vocab[i] for i in row) for row in rows]
+        def decode(row: list[int]) -> str:
+            return "".join(self.vocab[i] for i in row)
 
-        texts, scores = decode_head(inputs["logits"], decode, 1, "[s]")
+        texts, scores = decode_head(inputs["logits"], decode, "[s]")
         return {"labels": texts, "scores": scores}
 
 
 @register_node("str.MGPSTRSubwordDecoder@1")
 class MGPSTRSubwordDecoder(Node):
     """Decodes a subword head with the tokenizer of `model` at the commit `revision`: the BPE
-    head with GPT-2's (`end_id` 2) and the WordPiece head with BERT's (`end_id` 102). The end
-    string is the tokenizer's text of `end_id`. The tokenizer is loaded on the first call;
-    no code of the repository is run.
+    head with GPT-2's (`end_id` 2) and the WordPiece head with BERT's (`end_id` 102, and
+    `remove_spaces`, since the original joins the decoded words). The end string is the
+    tokenizer's text of `end_id`. The tokenizer is the slow one, as in the original, loaded on
+    the first call; no code of the repository is run.
     """
 
     kind: ClassVar[str] = "external"
     inputs: ClassVar[dict[str, Port]] = {"logits": _LOGITS}
     outputs: ClassVar[dict[str, Port]] = {"labels": _LABELS, "scores": _SCORES}
 
-    def __init__(self, model: str, revision: str, end_id: int) -> None:
+    def __init__(self, model: str, revision: str, end_id: int, remove_spaces: bool = False) -> None:
         super().__init__()
         if not COMMIT.match(revision):
             raise ValueError(
@@ -180,6 +191,7 @@ class MGPSTRSubwordDecoder(Node):
         self.model_id = model
         self.revision = revision
         self.end_id = end_id
+        self.remove_spaces = remove_spaces
         self._tokenizer: Any = None
 
     def load(self) -> Any:
@@ -191,7 +203,7 @@ class MGPSTRSubwordDecoder(Node):
                     "repository at a pinned commit only"
                 )
             self._tokenizer = _transformers().AutoTokenizer.from_pretrained(
-                self.model_id, revision=self.revision, trust_remote_code=False
+                self.model_id, revision=self.revision, use_fast=False, trust_remote_code=False
             )
         return self._tokenizer
 
@@ -201,15 +213,21 @@ class MGPSTRSubwordDecoder(Node):
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         tokenizer = self.load()
-        end = tokenizer.decode([self.end_id])
-        texts, scores = decode_head(inputs["logits"], tokenizer.batch_decode, self.end_id, end)
+
+        def decode(row: list[int]) -> str:
+            text: str = tokenizer.decode(row)
+            return "".join(text.split()) if self.remove_spaces else text
+
+        end = decode([self.end_id])
+        texts, scores = decode_head(inputs["logits"], decode, end, self.end_id)
         return {"labels": texts, "scores": scores}
 
 
 @register_node("str.MGPSTRFusion@1")
 class MGPSTRFusion(Node):
     """The answer of the most confident head, per image; on ties the first of characters,
-    BPE, WordPiece. `scores` is the confidence of the chosen answer."""
+    BPE, WordPiece. When no head has a confidence above 0 the answer is empty (the original
+    has none). `scores` is the confidence of the chosen answer."""
 
     inputs: ClassVar[dict[str, Port]] = {
         "char_labels": _LABELS,
@@ -225,5 +243,9 @@ class MGPSTRFusion(Node):
         heads = ("char", "bpe", "wp")
         scores = torch.stack([inputs[f"{h}_scores"].float() for h in heads], dim=1)
         best = scores.argmax(dim=1)  # the first maximum on ties
-        labels = [inputs[f"{heads[k]}_labels"][i] for i, k in enumerate(best.tolist())]
-        return {"labels": labels, "scores": scores.gather(1, best[:, None]).squeeze(1)}
+        chosen = scores.gather(1, best[:, None]).squeeze(1)
+        labels = [
+            inputs[f"{heads[k]}_labels"][i] if chosen[i] > 0 else ""
+            for i, k in enumerate(best.tolist())
+        ]
+        return {"labels": labels, "scores": chosen}
