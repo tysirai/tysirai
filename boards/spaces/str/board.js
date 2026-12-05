@@ -111,8 +111,15 @@ function datasetLinks(board) {
 
 const TERMS = { allowed: "allowed", forbidden: "not allowed", unstated: "not stated" };
 
+/** A link to an http(s) source, shown by its host; any other value, or a URL that does not
+ * parse, gives an empty cell (a card value must not stop the page). */
 function linkCell(url) {
-  return /^https?:\/\//.test(url || "") ? { text: new URL(url).hostname, href: url } : { text: "" };
+  if (!/^https?:\/\//.test(url || "")) return { text: "" };
+  try {
+    return { text: new URL(url).hostname, href: url };
+  } catch {
+    return { text: "" };
+  }
 }
 
 /** The test sets of the protocol with the details of their cards. */

@@ -125,6 +125,9 @@ assert.deepStrictEqual(ori.Source, { text: "" });  // not a link
 assert.strictEqual(ori.Paper.href, "https://arxiv.org/abs/2307.08723");
 assert.strictEqual(ori.Group.text, "Union14M (not averaged)");
 assert.deepStrictEqual(B.datasetsTable(board).rows, []);  // an edition without dataset details
+const badUrl = B.datasetsTable({ datasets: [{ ...withCards.datasets[0],
+  source: "https://example.org:bad/dataset" }] });
+assert.deepStrictEqual(badUrl.rows[0][badUrl.headers.indexOf("Source")], { text: "" });
 const linked = B.table(withCards, rows, true);
 assert.strictEqual(linked.links.IIIT5K, "https://huggingface.co/datasets/tysirai/IIIT5K-STR");
 assert.strictEqual(linked.links["incomplete-ori"],
