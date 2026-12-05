@@ -62,8 +62,9 @@ be read is reported and skipped.
 
 ```
 <out>/board.json                                    the specification, the protocol and
-                                                    its hash, the averaged datasets, and
-                                                    the statistics settings
+                                                    its hash, the averaged datasets, the
+                                                    datasets with the details of their
+                                                    cards, and the statistics settings
 <out>/results.jsonl                                 one row per model, ranked
 <out>/predictions/<org>/<name>/<version>/<dataset>.jsonl   sample_id, prediction
 ```
@@ -77,6 +78,14 @@ FLOPs and the counter that measured them), and from the model card: `task`, `typ
 type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
 `year`, `code` and `licenses`. `arxiv` and `year` are read from the free-text `paper` of the
 card (`null` when absent).
+
+`board.json` lists in `datasets` every dataset of the protocol, in table order, with the
+details of its dataset card: `name` (the column), `card` (the pinned card, for example
+`tysirai/IIIT5K-STR@v1`), `split`, `group`, `averaged`, and from the card `title`, `samples`
+(the size of the split), `paper`, `arxiv`, `year`, `source`, `license`, `redistribution` and
+`commercial` (`allowed`, `forbidden` or `unstated`). The build looks the cards up in the
+catalogs; a dataset without a card stops the build. Boards built before this list have none,
+and the Space then shows no dataset details.
 
 The predictions have no label: the labels belong to the datasets, and no STR dataset clearly
 allows their redistribution (see [STR dataset licenses](str-dataset-licenses.md)). Anyone with
@@ -133,10 +142,15 @@ snapshot tag, so a new snapshot appears without a change of code. Its tabs:
 1. **Leaderboard**: the ranked rows, with the rank group and the 95% interval of the average
    (boards built with `board-results/2`), the model type (with a selector that shows one type
    in every tab, when the board has more than one), the group averages, 1 - NED, parameters, FLOPs, size,
-   year, paper and license; "Show every test set" adds one column per dataset.
-2. **Per dataset**: the models ranked on one test set, with the sample count and the board rank.
-3. **Analysis**: accuracy against parameters, FLOPs, size or year.
-4. **About**: how the board is made, and how to request a model.
+   year, paper and license; "Show every test set" adds one column per dataset, whose header
+   links to the dataset card.
+2. **Per dataset**: the models ranked on one test set, with the sample count, the board rank
+   and a link to the dataset card.
+3. **Datasets**: the test sets of the protocol from `datasets` of `board.json`: name (a link
+   to the card on Hugging Face), title, group, split, samples, whether it is averaged, paper,
+   year, source, license, and whether the terms allow redistribution and commercial use.
+4. **Analysis**: accuracy against parameters, FLOPs, size or year.
+5. **About**: how the board is made, and how to request a model.
 
 The Space is published from the repository with `python scripts/publish_space.py` (the token
 is read from `HF_TOKEN`). A new Space is created public. Files of the Space that are not in the

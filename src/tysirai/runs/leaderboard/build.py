@@ -51,6 +51,7 @@ from typing import Any
 from filelock import FileLock
 from packaging.version import InvalidVersion, Version
 
+from tysirai.catalog.cards import DatasetCard
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.stats import mean_of_means_ci, rank_groups
 from tysirai.models.cards import ModelCard
@@ -124,6 +125,46 @@ def paper_links(paper: str) -> dict[str, Any]:
         "arxiv": match.group(1) if match else None,
         "year": int(year.group(1)) if year else None,
     }
+
+
+def dataset_card(ref: str) -> DatasetCard:
+    """The card of a pinned dataset (`org/name@v1`) from the catalogs."""
+    from tysirai.catalog.tiers import find_card
+
+    return find_card(ref).card
+
+
+def _datasets(
+    protocol: Protocol, averaged: list[str], cards: Callable[[str], DatasetCard]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """The datasets of the protocol, in table order, with the details of their cards."""
+    entries: list[dict[str, Any]] = []
+    problems: list[str] = []
+    for d in protocol.datasets:
+        try:
+            card = cards(d.dataset)
+        except Exception as exc:  # a catalog error names the dataset; the build reports all
+            problems.append(f"{d.name}: {exc}")
+            continue
+        split = card.splits.get(d.split)
+        entries.append(
+            {
+                "name": d.name,
+                "card": d.dataset,
+                "split": d.split,
+                "group": d.group,
+                "averaged": d.name in averaged,
+                "title": card.title,
+                "samples": split.size if split else None,
+                "paper": card.lineage.paper,
+                **paper_links(card.lineage.paper),
+                "source": card.lineage.source,
+                "license": card.license.name,
+                "redistribution": card.license.redistribution,
+                "commercial": card.license.commercial,
+            }
+        )
+    return entries, problems
 
 
 def _framework(run: Run) -> Version:
@@ -287,13 +328,15 @@ def build_board(
     *,
     models: Callable[[str], PublishedModel] | None = None,
     protocol: Protocol | None = None,
+    cards: Callable[[str], DatasetCard] | None = None,
 ) -> BoardReport:
     """Build the board of `spec` from the runs of `stores` into the folder `out`.
 
     `out` must not exist, or hold an earlier build: it is then replaced under a lock, and the
     earlier build is kept until the new one is in place. `models` gives the
     card and files of a published model version (the hosts by default). `protocol` replaces
-    the loading of `spec.protocol` (its name and version must be the same).
+    the loading of `spec.protocol` (its name and version must be the same). `cards` gives the
+    card of a pinned dataset of the protocol (the catalogs by default).
     """
     out = Path(out)
     _check_out(out)
@@ -314,7 +357,7 @@ def build_board(
     if not averaged:
         raise BoardError([f"{spec.protocol} has no averaged dataset to rank the rows"])
     runs, skipped = _collect(stores)
-    problems: list[str] = []
+    datasets, problems = _datasets(protocol, averaged, cards or dataset_card)
     chosen: list[tuple[str, PublishedModel, Run]] = []
     for name in spec.models:
         try:
@@ -370,6 +413,7 @@ def build_board(
             "spec": spec.model_dump(mode="json"),
             "protocol": {"ref": protocol.ref, "sha256": protocol_sha},
             "averaged": averaged,
+            "datasets": datasets,
             "statistics": {"method": STATISTICS_METHOD, **settings},
         }
         (tmp / "board.json").write_text(
