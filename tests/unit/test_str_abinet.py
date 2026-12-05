@@ -51,3 +51,5 @@ def test_each_image_is_decoded_on_its_own() -> None:
 def test_invalid_arguments() -> None:
     with pytest.raises(ValueError, match="iter_size"):
         ABINetModel(iter_size=-1)
+    with pytest.raises(ValueError, match="d_model"):
+        ABINetModel(d_model=256)

@@ -419,8 +419,11 @@ of the paper are named as there.
    than the means by at most one standard deviation (by 0.0, 0.1 and 0.5 point, for standard
    deviations of 0.2, 0.8 and 0.7). On IIIT5k (0.5 point lower, about 16 images, standard
    deviation 0.2) and SVT (0.4 point lower, about 3 images, standard deviation 0.3) they are
-   lower by more. The cause of these two is not known: the released checkpoint may be a weaker run than
-   the mean, or our copies of the test sets may differ from those of the paper.
+   lower by more. The cause of these two is not established. The released PARSeq, from the same
+   authors and evaluated on the same copies, is lower than its README by a similar amount on
+   the same two sets (0.6 point on IIIT5K, 0.3 on SVT; Section 7), which points to our copies
+   of the test sets (the paper reconciles the annotations of IIIT5k and SVT by hand) more than
+   to the checkpoint; this is not verified.
 3. On the same images, the predictions of the converted model equal those of the original code
    (run as a black box, Section 3 of [STR nodes](str-nodes.md)) on 99.983% of the 63,840
    samples. So the converted model reproduces the released checkpoint with the released

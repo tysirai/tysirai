@@ -288,6 +288,8 @@ class ABINetModel(Node):
         super().__init__()
         if iter_size < 0 or max_length < 2:
             raise ValueError("iter_size must be >= 0 and max_length >= 2")
+        if d_model != 512:  # the ResNet of the vision model gives 512 channels
+            raise ValueError("d_model must be 512, the width of the ResNet")
         self.vision = Vision(max_length, num_classes, d_model, nhead, d_inner, vision_layers)
         self.language = Language(max_length, num_classes, d_model, nhead, d_inner, language_layers)
         self.alignment = Alignment(num_classes, d_model)
