@@ -11,6 +11,7 @@ import torch
 from test_evaluator import env, run  # noqa: F401  (fixtures shared with the evaluator tests)
 from typer.testing import CliRunner
 
+from tysirai.catalog.tiers import find_card
 from tysirai.cli.main import app
 from tysirai.eval.evaluator import evaluate
 from tysirai.eval.protocol import Protocol
@@ -64,6 +65,10 @@ def as_published(env: dict[str, Any], files: dict[str, str] = FILES) -> None:  #
     env["model"].provenance = {"name": "lab/toy@v1", "host": "fs", "revision": "r1", "files": files}
 
 
+def catalog(env: dict[str, Any]) -> Any:  # noqa: F811
+    return lambda ref: find_card(ref, env["catalogs"]).card
+
+
 def build(env: dict[str, Any], out: Path, board: BoardSpec | None = None, **kw: Any) -> Any:  # noqa: F811
     return build_board(
         board or spec(),
@@ -71,6 +76,7 @@ def build(env: dict[str, Any], out: Path, board: BoardSpec | None = None, **kw: 
         out,
         models=kw.pop("models", published()),
         protocol=kw.pop("protocol", env["protocol"]),
+        cards=kw.pop("cards", catalog(env)),
         **kw,
     )
 
@@ -95,6 +101,13 @@ def test_build_writes_rows_and_predictions_without_labels(env: dict[str, Any]) -
     board = json.loads((out / "board.json").read_text(encoding="utf-8"))
     assert board["schema"] == BOARD_RESULTS and board["averaged"] == ["A", "B"]
     assert board["statistics"]["confidence"] == 0.95 and board["statistics"]["seed"] == 0
+    assert [d["name"] for d in board["datasets"]] == ["A", "B"]
+    assert board["datasets"][1] == {
+        "name": "B", "card": "lab/Toy-STR@v1", "split": "b", "group": "all", "averaged": True,
+        "title": "Toy", "samples": 3, "paper": "[CITATION NEEDED]", "arxiv": None, "year": None,
+        "source": "[CITATION NEEDED]", "license": "unknown", "redistribution": "unstated",
+        "commercial": "unstated",
+    }  # fmt: skip
     low, high = row["ci"]
     assert low <= row["primary"] <= high and row["rank_group"] == 1
     lines = (out / "predictions/lab/toy/v1/B.jsonl").read_text(encoding="utf-8").splitlines()
@@ -102,6 +115,17 @@ def test_build_writes_rows_and_predictions_without_labels(env: dict[str, Any]) -
     assert all("label" not in json.loads(x) for x in lines)
     text = "".join(p.read_text(encoding="utf-8") for p in out.rglob("*") if p.is_file())
     assert str(env["tmp"]) not in text and str(env["tmp"]).replace("\\", "/") not in text
+
+
+def test_a_dataset_without_card_fails_the_build(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+
+    def missing(ref: str) -> Any:
+        raise LookupError(f"{ref} is in no catalog")
+
+    with pytest.raises(BoardError, match="A: lab/Toy-STR@v1 is in no catalog"):
+        build(env, env["tmp"] / "board", cards=missing)
 
 
 def test_same_runs_give_the_same_files(env: dict[str, Any]) -> None:  # noqa: F811
@@ -305,7 +329,9 @@ def test_copies_of_one_run_in_two_stores(env: dict[str, Any]) -> None:  # noqa: 
     (later / "run.json").write_text(json.dumps(record), encoding="utf-8")
     for i, stores in enumerate(([env["store"], other], [other, env["store"]])):
         out = env["tmp"] / f"board{i}"
-        build_board(spec(), stores, out, models=published(), protocol=env["protocol"])
+        build_board(
+            spec(), stores, out, models=published(), protocol=env["protocol"], cards=catalog(env)
+        )
         first = (out / "predictions/lab/toy/v1/A.jsonl").read_text(encoding="utf-8").splitlines()[0]
         assert json.loads(first)["prediction"].endswith("!")  # the later copy, in both orders
 

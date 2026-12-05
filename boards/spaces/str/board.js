@@ -9,7 +9,9 @@
 const RESULTS_REPO = "tysirai/STR-Leaderboard-results";
 const HUB = "https://huggingface.co";
 const LIVE = "live";
-const GROUP_TITLES = { classic: "Classic", harder: "Harder", u14m: "Union14M" };
+const GROUP_TITLES = {
+  classic: "Classic", harder: "Harder", u14m: "Union14M", u14m_extra: "Union14M (not averaged)",
+};
 const SNAPSHOT = /^\d{4}\.\d+$/;
 const TYPE_TITLES = {
   classical: "Classical", specialized: "Specialized", foundation: "Foundation", vlm: "VLM",
@@ -91,6 +93,58 @@ function paperCell(row) {
   return { text: paper.startsWith("[CITATION NEEDED]") ? "" : paper };
 }
 
+/** The card of each dataset of the board, by name: board.json lists them from
+ * board-results/2 builds that have dataset details; older editions give an empty map. */
+function datasetCards(board) {
+  return Object.fromEntries((board.datasets || []).map((d) => [d.name, d]));
+}
+
+/** The page of a dataset card on the Hub (the card is pinned, `org/name@v1`). */
+function cardUrl(entry) {
+  return `${HUB}/datasets/${entry.card.split("@")[0]}`;
+}
+
+/** Links from dataset names to their cards. */
+function datasetLinks(board) {
+  return Object.fromEntries((board.datasets || []).map((d) => [d.name, cardUrl(d)]));
+}
+
+const TERMS = { allowed: "allowed", forbidden: "not allowed", unstated: "not stated" };
+
+/** A link to an http(s) source, shown by its host; any other value, or a URL that does not
+ * parse, gives an empty cell (a card value must not stop the page). */
+function linkCell(url) {
+  if (!/^https?:\/\//.test(url || "")) return { text: "" };
+  try {
+    return { text: new URL(url).hostname, href: url };
+  } catch {
+    return { text: "" };
+  }
+}
+
+/** The test sets of the protocol with the details of their cards. */
+function datasetsTable(board) {
+  const headers = [
+    "Test set", "Title", "Group", "Split", "Samples", "Averaged", "Paper", "Year", "Source",
+    "License", "Redistribution", "Commercial use",
+  ];
+  const cells = (board.datasets || []).map((d) => [
+    { text: d.name, href: cardUrl(d) },
+    { text: d.title },
+    { text: groupTitle(d.group) },
+    { text: d.split },
+    { text: d.samples === null ? "" : String(d.samples), value: d.samples },
+    { text: d.averaged ? "yes" : "no" },
+    paperCell(d),
+    { text: d.year ? String(d.year) : "", value: d.year },
+    linkCell(d.source),
+    { text: d.license },
+    { text: TERMS[d.redistribution] || d.redistribution },
+    { text: TERMS[d.commercial] || d.commercial },
+  ]);
+  return { headers, rows: cells };
+}
+
 function num(value) {
   return { text: value === null ? "" : value.toFixed(2), value };
 }
@@ -163,7 +217,7 @@ function table(board, rows, everyDataset) {
       { text: (r.licenses || {}).weights || "" },
     ];
   });
-  return { headers, rows: cells };
+  return { headers, rows: cells, links: datasetLinks(board) };
 }
 
 /** The models ranked on one dataset. */
@@ -230,7 +284,8 @@ const ASCENDING = ["Rank", "Group", "Board rank"];
 const Board = {
   RESULTS_REPO, LIVE, ALL, GROUP_TITLES, X_AXES, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
-  filterRows, table, datasetTable, yAxes, points, summary,
+  filterRows, table, datasetTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
+  datasetsTable,
 };
 
 if (typeof module !== "undefined") module.exports = Board;
