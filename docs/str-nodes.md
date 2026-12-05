@@ -1,6 +1,6 @@
 # STR nodes
 
-The STR pack registers the node types of the DTR (DeepTextRecognition) STR models, so that a converted DTR configuration (see [DTR configurations](dtr.md)) runs with TysirAI's own nodes. This page lists the types of the 12 DTR models: the CLOVA family (CRNN, VGG and ResNet with CTC, TPS-ResNet-BiLSTM with CTC or attention), ASTER, DAN, LMIM, MORAN and ResNet-TEncoder-SRN, and the types of MGP-STR and PARSeq, which were never in DTR (Sections 1.4 and 1.5).
+The STR pack registers the node types of the DTR (DeepTextRecognition) STR models, so that a converted DTR configuration (see [DTR configurations](dtr.md)) runs with TysirAI's own nodes. This page lists the types of the 12 DTR models: the CLOVA family (CRNN, VGG and ResNet with CTC, TPS-ResNet-BiLSTM with CTC or attention), ASTER, DAN, LMIM, MORAN and ResNet-TEncoder-SRN, and the types of MGP-STR, PARSeq and CLIP4STR, which were never in DTR (Sections 1.4 to 1.6).
 
 The nodes are registered by the `str` entry point of the `tysirai.nodes` group (`tysirai.packs.str.nodes`) and need the `vision` extra (torchvision, Pillow, timm):
 
@@ -18,7 +18,7 @@ Ports are listed in the order of DTR's positional routing. `B` is the batch.
 
 | Type | Inputs | Outputs | Arguments |
 |---|---|---|---|
-| `str.ImageProcessor@1` | `images (B, C_in, H_in, W_in)` | `pixels (B, C, H, W)` [image] | `image_size` (height, width), `channels_size` (1 or 3), `normalize` (mean, std) or none, `resize_method` (`bilinear`, `nearest`, `bicubic`, `lanczos`; default `bilinear`) |
+| `str.ImageProcessor@1` | `images (B, C_in, H_in, W_in)` | `pixels (B, C, H, W)` [image] | `image_size` (height, width), `channels_size` (1 or 3), `normalize` (mean, std), each a number or one number per channel, or none, `resize_method` (`bilinear`, `nearest`, `bicubic`, `lanczos`; default `bilinear`) |
 | `str.CustomCNNv1@1` | `images (B, C, H, W)` | `features (B, D, h, w)` [features] | `nc`, `nh` (unused), `leakyRelu` (default false) |
 | `str.VGGModel@1` | `images (B, C, H, W)` | `features (B, D, h, w)` [features] | `variant` (`DTRB` only), `input_channel` (1), `output_channel` (512) |
 | `str.ResNetModel@1` | `images (B, C, H, W)` | `features (B, ...)` [features] | `variant` (`DTRB` or `ASTER`), `input_channel` (1), `output_channel` (512, `DTRB`), `n_group` (1, unused), `with_lstm` (false, `ASTER`) |
@@ -54,7 +54,7 @@ The tag `text.confidence` (a confidence per text, in [0, 1]) is registered by th
 
 ### 1.3 Notes
 
-1. `ImageProcessor` processes every image of the batch, per image as DTR did for one image tensor: float32, divided by 255 if its maximum is above 1, converted to a Pillow image, to mode `L` or `RGB`, resized with the Pillow filter, back to a tensor, then `(x - mean) / std`. DTR given a 4D batch processed only its first image. DTR's `padding` was never applied and is not an argument. `keep_ratio`, `channel_order`, per-channel `normalize` and `bilinear_cv2` are not ported.
+1. `ImageProcessor` processes every image of the batch, per image as DTR did for one image tensor: float32, divided by 255 if its maximum is above 1, converted to a Pillow image, to mode `L` or `RGB`, resized with the Pillow filter, back to a tensor, then `(x - mean) / std`. DTR given a 4D batch processed only its first image. DTR's `padding` was never applied and is not an argument. `keep_ratio`, `channel_order` and `bilinear_cv2` are not ported; a per-channel `normalize` (for CLIP4STR) is not in DTR.
 2. With `use_sequence_first`, `BiLSTMModel` takes and returns `(T, B, D)`, as CRNN does after its permute. `bidirectional`, `dropout` and `num_layers` (in the LMIM configuration) were ignored by DTR and are ignored here.
 3. The decoders decode greedily, as DTR did at evaluation: `TextRecognitionAttentionModel` from `[GO]` for `max_length + 1` steps (DTR always ran 26); `ASTERSequenceModelingWrapper` from `<BOS>` (class `num_classes`) for `max_length + 1` steps, with the softmax of each step as output; `DTDModel` from class 0 until every image has predicted class 0 or `maxT` steps; `CustomASRNModel` for `max_length` steps (DTR: always 20) with the left-to-right decoder only. Training with teacher forcing is not ported.
 4. `ResNetModel` variant `ASTER` takes 3 channels (`input_channel` must be 3) and outputs the sequence of columns `(B, w, 512)`, after a 2-layer bidirectional LSTM if `with_lstm`. Because of this variant, the output port of `ResNetModel` is `(B, ...)`; for `DTRB` it is still `(B, output_channel, 1, w)`. DTR's `FPN` variant is not ported.
@@ -92,6 +92,16 @@ pip install "tysirai[vision,vlm]"
 1. `PARSeqModel` is ported from baudm/parseq v1.0.0 (Apache-2.0): the encoder is timm's `VisionTransformer` without class token, and the decoder and the test-time forward pass are the original's. With `decode_ar` it decodes one step at a time, then refines `refine_iters` times with the cloze mask; as in the original, the content stream of the refinement uses that mask too. The original stops decoding when every image of the batch has an end, so the refinement reads as many steps as the longest answer of the batch. The earlier steps do not depend on the later ones, and the refinement masks the tokens from the first end on, so each image gets the same logits in any batch (`tests/unit/test_str_parseq.py`). The refinement cuts the content mask to the steps decoded; the original passes it at full length, which only the released depth of 1 (no content stream in the last layer) never reads.
 2. `PARSeqTokenizer`: class 0 is the end, class `i` is `characters[i - 1]`; the text is cut at the first end, and the confidence is the product of the step probabilities up to the end, included.
 3. The released model and its fidelity set come from the original release and code (`scripts/str_original.py`, runner `parseq`); the original needs timm 0.4.12.
+
+### 1.6 CLIP4STR
+
+| Type | Inputs | Outputs | Arguments |
+|---|---|---|---|
+| `str.CLIP4STRModel@1` (external) | `images (B, 3, 224, 224)` normalized with the CLIP statistics | `logits (B, steps, num_classes)` | `model`, `revision` (the CLIP tokenizer repository at a full commit SHA), the CLIP sizes (`image_size` 224, `patch_size` 16, `vision_width` 768, `vision_layers` 12, `vision_heads` 12, `embed_dim` 512, `text_width` 512, `text_layers` 12, `text_heads` 8, `vocab_size` 49408, `text_positions` 77), `context_length` (16), `characters` (the 94 of PARSeq), `caption_charset` (`0-9a-z`), `max_label_length` (25), `dec_num_heads`, `dec_mlp_ratio`, `dec_depth` (1), `refine_iters` (1) |
+
+1. `CLIP4STRModel` is ported from VamosC/CLIP4STR 1.0.0 (`VL4STR`, Apache-2.0). The encoders are `CLIPModel` of transformers with the changes of CLIP4STR: the image features are every token after the final norm and the projection, and the text features are every token of a 16-token context. The two decoders are `PARSeqDecoding` (Section 1.5). The forward pass is the original's at test time: autoregressive decoding with the visual decoder, then with the cross-modal decoder (image features and the text features of the visual answer) for as many steps, then `refine_iters` refinements of both; the output is the logits of the cross-modal decoder, read with `str.PARSeqTokenizer@1`. The original stops the visual decoding when every image of the batch has an end, and runs the cross-modal decoder for as many steps; its first refinement can then read cross-modal tokens that an image decoded alone never has. The node hides, in that refinement, the cross-modal tokens after the steps of each image's own visual decoding, so each image gets the logits it gets alone, in any batch. The released models refine once, at decoder depth 1.
+2. The captions are the visual answers cut at the end, in lower case and without the characters outside `caption_charset` (the charset adapter of the original), tokenized with the slow CLIP tokenizer of `model` and padded with zeros. The node is `external`: it loads that tokenizer (`pip install "tysirai[vision,vlm]"`).
+3. The released checkpoints are PyTorch Lightning files; `scripts/str_original.py` reads their state dict with a restricted unpickler (`lightning_checkpoint`) that runs no pickled code. The released models and their fidelity sets come from the original release and code (runner `clip4str`).
 
 ## 2. Differences from DTR
 

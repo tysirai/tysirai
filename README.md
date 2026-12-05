@@ -54,7 +54,7 @@ tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --device cuda
 
 TysirAI hosts no data: the dataset cards say where each dataset comes from and under which
 terms ([docs/data.md](docs/data.md)). A run keeps every prediction and is identified by what
-was evaluated ([docs/evaluation.md](docs/evaluation.md)). The results of the 21 models (14 STR models and 7 VLMs) are on
+was evaluated ([docs/evaluation.md](docs/evaluation.md)). The results of the 23 models (16 STR models and 7 VLMs) are on
 the [STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard)
 ([docs/str-results.md](docs/str-results.md)).
 
