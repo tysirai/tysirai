@@ -91,7 +91,8 @@ def test_forward_gives_the_cross_decoder_logits(refine_iters: int) -> None:
 
 # the end bias that makes these random weights stop at different steps
 @pytest.mark.parametrize(
-    ("dec_depth", "refine_iters", "end_bias"), [(1, 1, 4.5), (2, 1, 0.2), (2, 2, 0.2)]
+    ("dec_depth", "refine_iters", "end_bias"),
+    [(1, 0, 4.5), (1, 1, 4.5), (2, 1, 0.2), (2, 2, 0.2)],
 )
 def test_each_image_is_decoded_on_its_own(
     dec_depth: int, refine_iters: int, end_bias: float
@@ -117,3 +118,5 @@ def test_each_image_is_decoded_on_its_own(
     for i, single in enumerate(alone):
         steps = min(single.shape[1], batch.shape[1])
         assert torch.allclose(batch[i, :steps], single[0, :steps], atol=1e-5)
+        assert (batch[i, steps:].argmax(-1) == 0).all()  # the steps it never decodes alone end
+        assert node.captions(batch[i : i + 1]) == node.captions(single)

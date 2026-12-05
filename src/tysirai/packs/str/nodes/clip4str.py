@@ -221,14 +221,14 @@ class CLIP4STRModel(Node):
             if j < crs_steps:
                 tgt_in[:, j] = p_i[:, 0].argmax(-1)
         cross_logits = torch.cat(cross, dim=1)
+        # an image decoded alone stops at its own end: in a longer batch, the cross tokens after
+        # that step are hidden from the first refinement and replaced by the end in the output
+        ends = logits.argmax(-1) == vis.eos_id
+        alone = torch.where(ends.any(-1), ends.int().argmax(-1) + 1, logits.shape[1])
         if self.refine_iters:
             # the cloze mask; as in the original, content_mask is the same tensor
             query_mask[torch.triu(torch.ones_like(query_mask, dtype=torch.bool), 2)] = 0
             bos = torch.full((bs, 1), vis.bos_id, dtype=torch.long, device=device)
-            # an image decoded alone stops at its own end: in a longer batch, the cross tokens
-            # after that step are hidden from the first refinement, so they are never read
-            ends = logits.argmax(-1) == vis.eos_id
-            alone = torch.where(ends.any(-1), ends.int().argmax(-1) + 1, logits.shape[1])
             for i in range(self.refine_iters):
                 tgt_in = torch.cat([bos, logits[:, :-1].argmax(-1)], dim=1)
                 n = tgt_in.shape[1]  # the decoded steps, then num_steps after a refinement
@@ -251,7 +251,10 @@ class CLIP4STRModel(Node):
                         tgt_query_mask=query_mask[:, : tgt_in.shape[1]],
                     )
                 )  # fmt: skip
-        return {"logits": cross_logits}
+        after = torch.arange(cross_logits.shape[1], device=device)[None] >= alone[:, None]
+        end = torch.full_like(cross_logits[0, 0], float("-inf"))
+        end[crs.eos_id] = 0
+        return {"logits": torch.where(after[..., None], end, cross_logits)}
 
 
 def _padding(tgt_in: T, eos_id: int) -> T:
