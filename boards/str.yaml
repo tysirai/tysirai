@@ -25,6 +25,8 @@ models:
   - tysirai/MGP-STR-Base-STR@v1
   - tysirai/MGP-STR-Base-Union14M-STR@v1
   - tysirai/PARSeq-STR@v1
+  - tysirai/CLIP4STR-B-STR@v1
+  - tysirai/CLIP4STR-B-Synth-STR@v1
   # VLMs of the DTR study, zero-shot (their weights stay in their own repositories)
   - tysirai/Florence-2-large-STR@v1
   - tysirai/GOT-OCR-2.0-STR@v1

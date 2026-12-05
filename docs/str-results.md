@@ -1,6 +1,6 @@
 # STR models: measured results
 
-The 14 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
+The 16 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
 (see [Protocols](protocols.md)), one run per model. The VLMs are zero-shot (see [VLMs](vlm.md)). The values are word accuracy in percent; `classic`, `harder` and `u14m` are
 the unweighted averages of the protocol groups.
 
@@ -325,6 +325,7 @@ tysirai data scan /path/to/str-datasets
 for m in VGG-CTC-STR CRNN-STR VGG-BiLSTM-CTC-STR ResNet-CTC-STR ResNet-TEncoder-SRN-STR \
          TPS-ResNet-BiLSTM-CTC-STR TPS-ResNet-BiLSTM-Attn-STR TPS-ResNet-BiLSTM-Attn-CS-STR \
          MORAN-STR DAN-STR ASTER-STR MGP-STR-Base-STR MGP-STR-Base-Union14M-STR PARSeq-STR \
+         CLIP4STR-B-STR CLIP4STR-B-Synth-STR \
          Florence-2-large-STR GOT-OCR-2.0-STR Qwen3-VL-2B-STR; do
   tysirai evaluate tysirai/$m@v1 --protocol str/benchmark@v1 --device cuda
 done

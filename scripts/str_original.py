@@ -163,6 +163,11 @@ def lightning_state(path: Path) -> dict[str, torch.Tensor]:
     return dict(lightning_checkpoint(path)["state_dict"])
 
 
+def _missing(module: str) -> bool:
+    """Neither installed nor already replaced by a stand-in (a second runner in one process)."""
+    return module not in sys.modules and importlib.util.find_spec(module) is None
+
+
 def _training_stubs() -> None:
     """Stand-ins for the training libraries that the PARSeq code imports at module level
     (pytorch_lightning 1.4, nltk): the test-time forward pass uses only `save_hyperparameters`
