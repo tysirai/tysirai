@@ -114,6 +114,16 @@ pip install "tysirai[vision,vlm]"
 2. `MAERecTokenizer` is MMOCR's `AttentionPostprocessor` with the dictionary `english_digits_symbols_space.txt`: classes 0 to 90 are the characters, 91 the start and end, 92 the padding (skipped), 93 the unknown (written `<UKN>`). The score is the mean of the character probabilities, as MMOCR's inferencer reports it, and 0 for an empty text.
 3. The checkpoint is an MMEngine training file, read with the restricted unpickler of `scripts/str_original.py` (`training_checkpoint`). The released model and its fidelity set come from the original release and code (runner `maerec`, which loads the original MMOCR files on stand-ins for the mmengine and MMOCR registries).
 
+### 1.8 ABINet
+
+| Type | Inputs | Outputs | Arguments |
+|---|---|---|---|
+| `str.ABINetModel@1` | `images (B, 3, 32, 128)` in [-1, 1] | `logits (B, max_length, num_classes)` | `num_classes` (95), `max_length` (26), `d_model` (512), `nhead` (8), `d_inner` (2048), `vision_layers` (3), `language_layers` (4), `iter_size` (3), `eos_id` (0) |
+
+1. `ABINetModel` is written here (Section 3): the vision model (a ResNet of 45 layers, three Transformer encoder layers and position attention), the bidirectional cloze language model and the gated fusion, with `iter_size` refinements of the language model and the fusion at test time. The output is the logits of the last fusion, read with `str.PARSeqTokenizer@1` (class 0 is the end, then the 94 characters of PARSeq).
+2. The language model reads the softmax of the last prediction up to its length (the first end, included; at least 2); each image is computed on its own, so its labels do not depend on the batch.
+3. The released model is the ABINet of the PARSeq release (baudm/parseq v1.0.0, trained on the real data of PARSeq). Its fidelity set comes from the original code run as a black box (`scripts/str_original.py`, runner `abinet`, which gives the original decoder layers the attribute and arguments that recent PyTorch expects).
+
 ## 2. Differences from DTR
 
 1. **MORN.** DTR's `CustomMORNModel` called MORN in its training mode at evaluation: with probability 1/2 it returned the input resized to the target size, otherwise one rectification pass without refinement. Its output was random. `str.CustomMORNModel@1` runs MORAN's test mode with `enhance` refinement passes. The default, `enhance=0`, computes exactly the rectifying branch of DTR, the deterministic part of what DTR computed; `enhance=1` is MORAN's own default. The accuracy that DTR measured for MORAN-STR mixed the two branches, so the converted graph cannot reproduce it exactly.
@@ -124,10 +134,11 @@ pip install "tysirai[vision,vlm]"
 
 ## 3. Rewritten modules
 
-Two DTR sources could not be ported under Apache-2.0, so the nodes are written here instead:
+Three sources could not be ported under Apache-2.0 (two of DTR, one of baudm/parseq), so the nodes are written here instead:
 
 1. **SRN** (`TransformerEncoderv1`, `SRNDecoder`). DTR took them from chenjun2hao/SRN.pytorch, which has no license (all rights reserved). They are written from the SRN paper (Yu et al., "Towards Accurate Scene Text Recognition with Semantic Reasoning Networks", CVPR 2020, arXiv:2003.12294) and the Transformer encoder layer (Vaswani et al., "Attention Is All You Need", NeurIPS 2017), with standard PyTorch layers. Neither SRN.pytorch nor DTR's copy of it was read. The parameter names and shapes come from the published checkpoint `Bekhouche/ResNet-TEncoder-SRN-STR`; the remaining details (post-norm layers, a final layer normalization of epsilon 1e-6, the fusion `g + s`, which has no gate weights in the checkpoint) were fixed by comparing outputs with DTR's modules run as a black box. The outputs match DTR at full size (largest difference 1e-6).
 2. **LMIM encoder** (`MAEEncoderModel`). DTR's version follows the encoder of facebookresearch/mae (CC BY-NC 4.0, non-commercial) as used by zhangyifei01/LMIM (no license). The node is the standard ViT encoder (Dosovitskiy et al., ICLR 2021) built from timm's `PatchEmbed` and `Block`, with the position embedding computed by timm's `build_sincos2d_pos_embed` and reordered to the layout of the checkpoint. The outputs match DTR exactly; the computed position embedding differs from DTR's by 2e-6 (float32 instead of float64), and the checkpoint stores its own.
+3. **ABINet** (`ABINetModel`). The ABINet code of baudm/parseq (`strhub/models/abinet`, all files but `system.py`) is under the license of FangShancheng/ABINet, which is for non-commercial purposes, so it is not ported. The node is written from the ABINet paper (Fang et al., "Read Like Humans: Autonomous, Bidirectional and Iterative Language Modeling for Scene Text Recognition", CVPR 2021, arXiv:2103.06495) with standard PyTorch layers (`nn.TransformerEncoderLayer`, `nn.MultiheadAttention`). The parameter names and shapes come from the released checkpoint `abinet-1d1e373e.pt` and the hyperparameters from `configs/model/abinet.yaml`; `system.py` (Apache-2.0) gives the end class and the output. The remaining details (the strides of the ResNet, the U-Net of the position attention, the masks of the language model, the length rule) were fixed by running the original as a black box and comparing the outputs of its modules. Of the original ABINet files, only one call line was seen, in an error traceback. The outputs match the original (largest logit difference 3e-6; the same labels on 64 of 64 IIIT5K images and on the fidelity set).
 
 ## 4. Sources and licenses
 
@@ -142,5 +153,6 @@ Two DTR sources could not be ported under Apache-2.0, so the nodes are written h
 | `CustomMORNModel`, `CustomASRNModel`, `AttentionTokenizerModel` | DTR, from Canjie-Luo/MORAN_v2 | Apache-2.0 (DTR), MIT (MORAN_v2) |
 | `MAEEncoderModel` | written here with timm (Section 3) | Apache-2.0 (timm, a dependency) |
 | `TransformerEncoderv1`, `SRNDecoder` | written here from the SRN paper (Section 3) | Apache-2.0 |
+| `ABINetModel` | written here from the ABINet paper (Section 3) | Apache-2.0 |
 
-`ResNet45Model` comes from DAN, not from FangShancheng/ABINet, whose license is for non-commercial use. The third-party notices are in the `NOTICE` file. `ResNetModel` uses the `BasicBlock` of torchvision.
+`ResNet45Model` comes from DAN, and the ResNet of `ABINetModel` is written here, not taken from FangShancheng/ABINet, whose license is for non-commercial use. The third-party notices are in the `NOTICE` file. `ResNetModel` uses the `BasicBlock` of torchvision.
