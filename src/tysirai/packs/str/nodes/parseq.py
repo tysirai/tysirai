@@ -137,9 +137,9 @@ def vit_encoder(
     except ImportError as exc:  # pragma: no cover - depends on the environment
         raise ImportError("the PARSeq nodes need timm: pip install 'tysirai[vision]'") from exc
     return VisionTransformer(
-        img_size=tuple(img_size), patch_size=tuple(patch_size), embed_dim=embed_dim, depth=depth,
-        num_heads=num_heads, mlp_ratio=mlp_ratio, qkv_bias=True, class_token=False,
-        global_pool="", num_classes=0,
+        img_size=(img_size[0], img_size[1]), patch_size=(patch_size[0], patch_size[1]),
+        embed_dim=embed_dim, depth=depth, num_heads=num_heads, mlp_ratio=mlp_ratio,
+        qkv_bias=True, class_token=False, global_pool="", num_classes=0,
     )  # fmt: skip
 
 
@@ -278,7 +278,7 @@ class PARSeqModel(Node):
         )  # fmt: skip
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
-        memory = self.encoder.forward_features(inputs["images"])
+        memory = self.encoder.forward_features(inputs["images"])  # type: ignore[operator]
         return {"logits": self.parseq(memory)}
 
 
