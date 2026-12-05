@@ -19,6 +19,8 @@ the unweighted averages of the protocol groups.
 | MORAN-STR | 91.1 | 84.5 | 91.2 | 88.8 | 69.2 | 75.5 | 79.5 | 49.2 | 55.2 | 82.6 | 16.4 | 1.2 | 32.3 | 27.5 | 24.4 | 28.6 | 90.4 | 96.4 | 82.8 | 62.3 | 31.5 |
 | DAN-STR | 90.3 | 88.7 | 89.8 | 88.1 | 71.6 | 79.4 | 84.0 | 53.6 | 55.1 | 82.5 | 33.4 | 3.7 | 38.7 | 31.3 | 42.0 | 25.1 | 92.2 | 98.3 | 84.6 | 63.7 | 38.1 |
 | ASTER-STR | 93.0 | 87.5 | 89.4 | 91.1 | 73.9 | 78.0 | 81.2 | 54.0 | 52.4 | 85.5 | 29.9 | 10.2 | 25.7 | 29.0 | 45.3 | 25.7 | 90.2 | 96.5 | 84.9 | 64.0 | 36.6 |
+| MGP-STR-Base-STR | 96.2 | 95.7 | 94.8 | 95.0 | 83.7 | 90.2 | 89.2 | 64.8 | 67.5 | 91.1 | 55.2 | 14.0 | 52.9 | 48.4 | 65.2 | 48.1 | 90.6 | 99.8 | 92.1 | 74.4 | 53.5 |
+| MGP-STR-Base-Union14M-STR | 98.1 | 98.3 | 98.1 | 98.3 | 90.0 | 95.5 | 97.9 | 87.2 | 86.9 | 95.1 | 95.3 | 92.9 | 87.7 | 89.9 | 91.7 | 86.6 | 96.6 | 100.0 | 96.6 | 89.7 | 91.5 |
 | Florence-2-large-STR | 71.3 | 54.4 | 56.9 | 62.2 | 30.7 | 29.8 | 50.3 | 31.2 | 17.7 | 43.4 | 29.3 | 11.6 | 23.9 | 23.1 | 14.9 | 54.6 | 55.1 | 76.5 | 50.8 | 30.8 | 30.4 |
 | GOT-OCR-2.0-STR | 96.7 | 93.2 | 95.0 | 95.6 | 84.4 | 87.4 | 92.7 | 80.0 | 72.3 | 91.4 | 72.8 | 40.7 | 60.8 | 73.0 | 70.7 | 83.8 | 92.6 | 99.5 | 92.2 | 81.2 | 70.6 |
 | Qwen3-VL-2B-STR | 95.4 | 92.7 | 94.2 | 92.1 | 81.8 | 87.6 | 93.1 | 59.0 | 67.4 | 87.8 | 87.0 | 80.2 | 75.3 | 73.8 | 65.9 | 81.5 | 40.4 | 98.6 | 91.0 | 71.4 | 72.0 |
@@ -30,7 +32,11 @@ the unweighted averages of the protocol groups.
 The runs of the first 10 models were made with TysirAI 0.0.2, PyTorch 2.9.1 (ROCm 7.2.1) on one
 AMD Radeon RX 7900 XTX, batch size 64. The runs of ASTER-STR and of the VLMs were made with
 TysirAI 0.0.3 (with the VLM nodes of this release), PyTorch 2.15.0 (CUDA 13.2) on one NVIDIA L4
-each; the VLMs use the batch size of their configuration (`max_batch`). Every model is named
+each; the VLMs use the batch size of their configuration (`max_batch`). The runs of the two
+MGP-STR models were made with the same setup and the code of the next release (the runs record
+0.0.3, the version of the installed package metadata); their predictions equal those of the
+original code (AlibabaResearch/AdvancedLiterateMachinery, its `test_final.py` decoding) on
+99.96% of the samples, and the accuracies of the two differ by at most 0.07 point per dataset. Every model is named
 `tysirai/<name>` at the version of [boards/str.yaml](../boards/str.yaml) (`@v2` for Qwen3-VL-8B,
 Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, `@v1` for the others). The table is written by
 `scripts/str_compare.py --markdown OUT` from the run store.
@@ -55,6 +61,8 @@ weights.
 | MORAN-STR | 20.34 | 1.54 |
 | DAN-STR | 18.21 | 7.49 |
 | ASTER-STR | 20.99 | 1.82 |
+| MGP-STR-Base-STR | 147.95 | 49.75 |
+| MGP-STR-Base-Union14M-STR | 147.95 | 49.75 |
 | Florence-2-large-STR | 776.51 | 1717.04 |
 | GOT-OCR-2.0-STR | 560.53 | 1163.09 |
 | Qwen3-VL-2B-STR | 2127.53 | 460.02 |
