@@ -1,6 +1,6 @@
 # STR models: measured results
 
-The 11 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
+The 13 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
 (see [Protocols](protocols.md)), one run per model. The VLMs are zero-shot (see [VLMs](vlm.md)). The values are word accuracy in percent; `classic`, `harder` and `u14m` are
 the unweighted averages of the protocol groups.
 
@@ -19,6 +19,8 @@ the unweighted averages of the protocol groups.
 | MORAN-STR | 91.1 | 84.5 | 91.2 | 88.8 | 69.2 | 75.5 | 79.5 | 49.2 | 55.2 | 82.6 | 16.4 | 1.2 | 32.3 | 27.5 | 24.4 | 28.6 | 90.4 | 96.4 | 82.8 | 62.3 | 31.5 |
 | DAN-STR | 90.3 | 88.7 | 89.8 | 88.1 | 71.6 | 79.4 | 84.0 | 53.6 | 55.1 | 82.5 | 33.4 | 3.7 | 38.7 | 31.3 | 42.0 | 25.1 | 92.2 | 98.3 | 84.6 | 63.7 | 38.1 |
 | ASTER-STR | 93.0 | 87.5 | 89.4 | 91.1 | 73.9 | 78.0 | 81.2 | 54.0 | 52.4 | 85.5 | 29.9 | 10.2 | 25.7 | 29.0 | 45.3 | 25.7 | 90.2 | 96.5 | 84.9 | 64.0 | 36.6 |
+| MGP-STR-Base-STR | 96.2 | 95.7 | 94.8 | 95.0 | 83.7 | 90.2 | 89.2 | 64.8 | 67.5 | 91.1 | 55.2 | 14.0 | 52.9 | 48.4 | 65.2 | 48.1 | 90.6 | 99.8 | 92.1 | 74.4 | 53.5 |
+| MGP-STR-Base-Union14M-STR | 98.1 | 98.3 | 98.1 | 98.3 | 90.0 | 95.5 | 97.9 | 87.2 | 86.9 | 95.1 | 95.3 | 92.9 | 87.7 | 89.9 | 91.7 | 86.6 | 96.6 | 100.0 | 96.6 | 89.7 | 91.5 |
 | Florence-2-large-STR | 71.3 | 54.4 | 56.9 | 62.2 | 30.7 | 29.8 | 50.3 | 31.2 | 17.7 | 43.4 | 29.3 | 11.6 | 23.9 | 23.1 | 14.9 | 54.6 | 55.1 | 76.5 | 50.8 | 30.8 | 30.4 |
 | GOT-OCR-2.0-STR | 96.7 | 93.2 | 95.0 | 95.6 | 84.4 | 87.4 | 92.7 | 80.0 | 72.3 | 91.4 | 72.8 | 40.7 | 60.8 | 73.0 | 70.7 | 83.8 | 92.6 | 99.5 | 92.2 | 81.2 | 70.6 |
 | Qwen3-VL-2B-STR | 95.4 | 92.7 | 94.2 | 92.1 | 81.8 | 87.6 | 93.1 | 59.0 | 67.4 | 87.8 | 87.0 | 80.2 | 75.3 | 73.8 | 65.9 | 81.5 | 40.4 | 98.6 | 91.0 | 71.4 | 72.0 |
@@ -30,7 +32,11 @@ the unweighted averages of the protocol groups.
 The runs of the first 10 models were made with TysirAI 0.0.2, PyTorch 2.9.1 (ROCm 7.2.1) on one
 AMD Radeon RX 7900 XTX, batch size 64. The runs of ASTER-STR and of the VLMs were made with
 TysirAI 0.0.3 (with the VLM nodes of this release), PyTorch 2.15.0 (CUDA 13.2) on one NVIDIA L4
-each; the VLMs use the batch size of their configuration (`max_batch`). Every model is named
+each; the VLMs use the batch size of their configuration (`max_batch`). The runs of the two
+MGP-STR models were made with the same setup and the code of the next release (the runs record
+0.0.3, the version of the installed package metadata); their predictions equal those of the
+original code (AlibabaResearch/AdvancedLiterateMachinery, its `test_final.py` decoding) on
+99.96% of the samples, and the accuracies of the two differ by at most 0.07 point per dataset. Every model is named
 `tysirai/<name>` at the version of [boards/str.yaml](../boards/str.yaml) (`@v2` for Qwen3-VL-8B,
 Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, `@v1` for the others). The table is written by
 `scripts/str_compare.py --markdown OUT` from the run store.
@@ -55,6 +61,8 @@ weights.
 | MORAN-STR | 20.34 | 1.54 |
 | DAN-STR | 18.21 | 7.49 |
 | ASTER-STR | 20.99 | 1.82 |
+| MGP-STR-Base-STR | 147.95 | 49.75 |
+| MGP-STR-Base-Union14M-STR | 147.95 | 49.75 |
 | Florence-2-large-STR | 776.51 | 1717.04 |
 | GOT-OCR-2.0-STR | 560.53 | 1163.09 |
 | Qwen3-VL-2B-STR | 2127.53 | 460.02 |
@@ -248,13 +256,46 @@ by a few predictions; the board names the run of each row, with its device and v
 
 </details>
 
-## 6. Reproduce
+## 6. MGP-STR against the published results
+
+The README of the original (OCR/MGP-STR, commit fb6187e) reports the fused answer ("Fuse") of
+each released model. The values below are word accuracy in percent; the test sets of the README
+are named as there.
+
+| Model | Dataset (README) | README | TysirAI | Our test set |
+|---|---|---|---|---|
+| MGP-STR-Base-STR | IIIT | 96.2 | 96.2 | IIIT5K (3000) |
+| MGP-STR-Base-STR | SVT | 94.9 | 95.7 | SVT (647) |
+| MGP-STR-Base-STR | IC13_857 | 97.6 | 95.0 | IC13 (1095) |
+| MGP-STR-Base-STR | IC15_1811 | 87.9 | 83.7 | IC15 (2077) |
+| MGP-STR-Base-STR | SVTP | 90.2 | 90.2 | SVTP (645) |
+| MGP-STR-Base-STR | CUTE | 89.2 | 89.2 | CUTE80 (288) |
+| MGP-STR-Base-Union14M-STR | IIIT | 98.5 | 98.1 | IIIT5K (3000) |
+| MGP-STR-Base-Union14M-STR | SVT | 98.5 | 98.3 | SVT (647) |
+| MGP-STR-Base-Union14M-STR | IC13_1015 | 98.6 | 98.3 | IC13 (1095) |
+| MGP-STR-Base-Union14M-STR | IC15_2077 | 89.9 | 90.0 | IC15 (2077) |
+| MGP-STR-Base-Union14M-STR | SVTP | 97.2 | 95.5 | SVTP (645) |
+| MGP-STR-Base-Union14M-STR | CUTE | 98.3 | 97.9 | CUTE80 (288) |
+
+1. IC13 and IC15 of the README are other subsets (857, 1015 and 1811 images) than those of
+   `str/benchmark@v1` (1095 and 2077), so these rows are not comparable, except IC15_2077 of the
+   Union14M model (89.9 against 90.0).
+2. On the same images, the predictions of the converted models equal those of the original
+   code with the decoding of its `test_final.py` on 99.96% of the 63,840 samples (Section 1).
+   So the converted models reproduce the released checkpoints with the released decoding.
+   The cause of the other differences with the README is not known: the test data or the
+   evaluation of the README may differ (its copies of the test sets, its label filtering), or
+   its scores may come from another checkpoint or decoding than those released. The largest is
+   SVTP for the Union14M model (1.7 points, 11 images).
+
+## 7. Reproduce
 
 ```bash
 tysirai data scan /path/to/str-datasets
 for m in VGG-CTC-STR CRNN-STR VGG-BiLSTM-CTC-STR ResNet-CTC-STR ResNet-TEncoder-SRN-STR \
          TPS-ResNet-BiLSTM-CTC-STR TPS-ResNet-BiLSTM-Attn-STR TPS-ResNet-BiLSTM-Attn-CS-STR \
-         MORAN-STR DAN-STR ASTER-STR Florence-2-large-STR GOT-OCR-2.0-STR Qwen3-VL-2B-STR; do
+         MORAN-STR DAN-STR ASTER-STR MGP-STR-Base-STR MGP-STR-Base-Union14M-STR \
+         Florence-2-large-STR GOT-OCR-2.0-STR Qwen3-VL-2B-STR; do
   tysirai evaluate tysirai/$m@v1 --protocol str/benchmark@v1 --device cuda
 done
 for m in Qwen3-VL-8B-STR Qwen2.5-VL-7B-STR LLaVA-NeXT-Mistral-7B-STR InternVL3-8B-STR; do

@@ -13,6 +13,12 @@ from tysirai.packs.str.nodes.backbones import CustomCNNv1, ResNetModel, VGGModel
 from tysirai.packs.str.nodes.dan import CAMModel, DTDModel, ResNet45Model
 from tysirai.packs.str.nodes.glue import AdaptiveAvgPoolModule, PermuteModule, SqueezeModule
 from tysirai.packs.str.nodes.lmim import MAEEncoderModel
+from tysirai.packs.str.nodes.mgp import (
+    MGPSTRCharDecoder,
+    MGPSTRFusion,
+    MGPSTRModel,
+    MGPSTRSubwordDecoder,
+)
 from tysirai.packs.str.nodes.moran import CustomASRNModel, CustomMORNModel
 from tysirai.packs.str.nodes.prediction import TextRecognitionAttentionModel
 from tysirai.packs.str.nodes.processing import ImageProcessor
@@ -46,6 +52,10 @@ __all__ = [
     "DTDModel",
     "ImageProcessor",
     "MAEEncoderModel",
+    "MGPSTRCharDecoder",
+    "MGPSTRFusion",
+    "MGPSTRModel",
+    "MGPSTRSubwordDecoder",
     "PermuteModule",
     "ResNet45Model",
     "ResNetModel",

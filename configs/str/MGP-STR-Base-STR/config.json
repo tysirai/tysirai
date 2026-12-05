@@ -1,0 +1,81 @@
+{
+  "schema": "graph/1",
+  "task": "str/recognition",
+  "inputs": {
+    "images": "image"
+  },
+  "nodes": {
+    "processing": {
+      "type": "str.ImageProcessor@1",
+      "args": {
+        "channels_size": 3,
+        "image_size": [
+          32,
+          128
+        ],
+        "resize_method": "bicubic"
+      },
+      "inputs": {
+        "images": "images"
+      },
+      "build": "class"
+    },
+    "model": {
+      "type": "str.MGPSTRModel@1",
+      "args": {},
+      "inputs": {
+        "images": "processing:pixels"
+      },
+      "build": "class"
+    },
+    "char": {
+      "type": "str.MGPSTRCharDecoder@1",
+      "args": {},
+      "inputs": {
+        "logits": "model:char_logits"
+      },
+      "build": "class"
+    },
+    "bpe": {
+      "type": "str.MGPSTRSubwordDecoder@1",
+      "args": {
+        "model": "openai-community/gpt2",
+        "revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+        "end_id": 2
+      },
+      "inputs": {
+        "logits": "model:bpe_logits"
+      },
+      "build": "class"
+    },
+    "wp": {
+      "type": "str.MGPSTRSubwordDecoder@1",
+      "args": {
+        "model": "google-bert/bert-base-uncased",
+        "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+        "end_id": 102,
+        "remove_spaces": true
+      },
+      "inputs": {
+        "logits": "model:wp_logits"
+      },
+      "build": "class"
+    },
+    "fusion": {
+      "type": "str.MGPSTRFusion@1",
+      "inputs": {
+        "char_labels": "char:labels",
+        "char_scores": "char:scores",
+        "bpe_labels": "bpe:labels",
+        "bpe_scores": "bpe:scores",
+        "wp_labels": "wp:labels",
+        "wp_scores": "wp:scores"
+      },
+      "build": "class"
+    }
+  },
+  "outputs": {
+    "text:labels": "fusion:labels"
+  },
+  "params": {}
+}

@@ -59,7 +59,7 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.13"
-      - run: uv sync --extra dev --extra vision --extra data --extra text --frozen
+      - run: uv sync --extra dev --extra vision --extra data --extra text --extra vlm --frozen
       - uses: actions/cache@v4
         with:
           path: .zoo-cache

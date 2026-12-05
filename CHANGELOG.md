@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- MGP-STR nodes: `str.MGPSTRModel@1` (the `MgpstrForSceneTextRecognition` of `transformers`, with the LayerNorm epsilon of the original blocks, `block_norm_eps`), `str.MGPSTRCharDecoder@1`, `str.MGPSTRSubwordDecoder@1` (an `external` node: the slow GPT-2 or BERT tokenizer of its repository at a pinned commit) and `str.MGPSTRFusion@1`, with the decoding and fusion of the original test code.
+- `tysirai/MGP-STR-Base-STR@v1` (trained on MJSynth and SynthText) and `tysirai/MGP-STR-Base-Union14M-STR@v1` (MJSynth, SynthText, the real data of PARSeq and Union14M-L), Apache-2.0, converted from the original release; they join the STR board. On str/benchmark@v1 their predictions equal those of the original code on 99.96% of the 63,840 samples.
+- `scripts/str_models.py` converts models that were never in DTR from their original checkpoint (`configs/str/<name>/weight_map.yaml`), and its `reference` stage makes their fidelity sets from the original code (`scripts/str_original.py`, `ORIGINAL_SRC`).
+
 ## [0.0.4] - 2026-12-05
 
 VLMs and statistics on the board: the STR board has 18 models (11 STR models, among them ASTER,

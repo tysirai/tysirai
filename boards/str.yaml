@@ -21,6 +21,9 @@ models:
   - tysirai/MORAN-STR@v1
   - tysirai/DAN-STR@v1
   - tysirai/ASTER-STR@v1
+  # converted from their original release, not from DTR
+  - tysirai/MGP-STR-Base-STR@v1
+  - tysirai/MGP-STR-Base-Union14M-STR@v1
   # VLMs of the DTR study, zero-shot (their weights stay in their own repositories)
   - tysirai/Florence-2-large-STR@v1
   - tysirai/GOT-OCR-2.0-STR@v1

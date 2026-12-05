@@ -19,6 +19,9 @@ FIXTURES = ROOT / "tests" / "fixtures" / "dtr"
 MODELS: dict[str, dict[str, Any]] = yaml.safe_load(
     (CONFIGS / "models.yaml").read_text(encoding="utf-8")
 )["models"]
+DTR = sorted(n for n, s in MODELS.items() if "hub" in s)
+"""Models converted from DTR; the others are converted from their original release."""
+ORIGINAL = sorted(set(MODELS) - set(DTR))
 
 
 VLMS: dict[str, dict[str, Any]] = yaml.safe_load(
@@ -30,7 +33,7 @@ def test_one_folder_per_model() -> None:
     folders = sorted(p.name for p in CONFIGS.iterdir() if p.is_dir())
     assert folders == sorted([*MODELS, *VLMS])
     assert set(MODELS).isdisjoint(VLMS)
-    assert len(MODELS) == 11
+    assert len(MODELS) == 13 and len(DTR) == 11
     assert "ASTER-STR" in MODELS and "LMIM-STR" not in MODELS
     for name in MODELS:
         files = {p.name for p in (CONFIGS / name).iterdir()}
@@ -46,7 +49,7 @@ def fixed(name: str) -> dict[str, Any]:
     return config
 
 
-@pytest.mark.parametrize("name", sorted(MODELS))
+@pytest.mark.parametrize("name", DTR)
 def test_config_is_the_converted_dtr_config(name: str) -> None:
     conversion = from_dtr(fixed(name))
     text = (CONFIGS / name / "config.json").read_text(encoding="utf-8")
@@ -63,19 +66,20 @@ def test_models_read_their_training_range(name: str) -> None:
     doc = load_document(CONFIGS / name / "config.json")
     (processor,) = [n for n in doc.nodes.values() if n.type == "str.ImageProcessor@1"]
     normalize = processor.args.get("normalize")
-    if name == "DAN-STR":
+    if name == "DAN-STR" or name.startswith("MGP-STR"):
         assert normalize is None  # trained on [0, 1]
-        assert any("[0, 1]" in note for note in MODELS[name]["notes"])
+        if name == "DAN-STR":
+            assert any("[0, 1]" in note for note in MODELS[name]["notes"])
     else:
         assert normalize == [0.5, 0.5]  # trained on [-1, 1]
-    if MODELS[name]["fixes"]:
+    if MODELS[name].get("fixes"):
         assert any(note.startswith("Input range") for note in MODELS[name]["card_notes"])
 
 
 @pytest.mark.parametrize("name", sorted(MODELS))
 def test_metadata(name: str) -> None:
     spec = MODELS[name]
-    assert spec["hub"] == f"Bekhouche/{name}"
+    assert spec.get("hub", f"Bekhouche/{name}") == f"Bekhouche/{name}"
     assert spec["kind"] in ("hosted", "rebuild")
     assert spec["code"].startswith("https://github.com/")
     assert spec["download"] and all(d["url"].startswith("https://") for d in spec["download"])
@@ -92,7 +96,28 @@ def test_metadata(name: str) -> None:
         assert any("has no license" in n for n in spec["card_notes"])
     else:
         assert spec["weights_license"] in ("Apache-2.0", "MIT")
-        assert spec["copyright"].startswith("Copyright (c) ")
+        assert spec["copyright"].startswith("Copyright ")
+
+
+@pytest.mark.parametrize("name", ORIGINAL)
+def test_model_outside_dtr_has_a_weight_map_and_a_reference(name: str) -> None:
+    """A model that was never in DTR is converted from its original checkpoint with its weight
+    map, and its fidelity set comes from the original code (scripts/str_original.py)."""
+    import importlib.util
+
+    from tysirai.models.remap import WeightMap
+
+    WeightMap.parse(yaml.safe_load((CONFIGS / name / "weight_map.yaml").read_text("utf-8")))
+    reference = MODELS[name]["reference"]
+    assert len(reference["commit"]) == 40
+    path = ROOT / "scripts" / "str_original.py"
+    spec = importlib.util.spec_from_file_location("str_original", path)
+    assert spec is not None and spec.loader is not None
+    runners = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(runners)
+    assert callable(getattr(runners, reference["runner"]))
+    pytest.importorskip("transformers")
+    Graph.build(load_document(CONFIGS / name / "config.json"))
 
 
 def test_every_model_is_hosted() -> None:
