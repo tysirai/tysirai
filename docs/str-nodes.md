@@ -1,6 +1,6 @@
 # STR nodes
 
-The STR pack registers the node types of the DTR (DeepTextRecognition) STR models, so that a converted DTR configuration (see [DTR configurations](dtr.md)) runs with TysirAI's own nodes. This page lists the types of the 12 DTR models: the CLOVA family (CRNN, VGG and ResNet with CTC, TPS-ResNet-BiLSTM with CTC or attention), ASTER, DAN, LMIM, MORAN and ResNet-TEncoder-SRN.
+The STR pack registers the node types of the DTR (DeepTextRecognition) STR models, so that a converted DTR configuration (see [DTR configurations](dtr.md)) runs with TysirAI's own nodes. This page lists the types of the 12 DTR models: the CLOVA family (CRNN, VGG and ResNet with CTC, TPS-ResNet-BiLSTM with CTC or attention), ASTER, DAN, LMIM, MORAN and ResNet-TEncoder-SRN, and the types of MGP-STR, which was never in DTR (Section 1.4).
 
 The nodes are registered by the `str` entry point of the `tysirai.nodes` group (`tysirai.packs.str.nodes`) and need the `vision` extra (torchvision, Pillow, timm):
 
@@ -51,6 +51,20 @@ Ports are listed in the order of DTR's positional routing. `B` is the batch.
 | `str.SRNTokenizer@1` | `logits (B, T, K)` | `labels` text [text] | `characters`, `max_length` (not used to decode), `pad_token` (36) |
 
 The tag `text.confidence` (a confidence per text, in [0, 1]) is registered by the pack.
+
+### 1.4 MGP-STR
+
+| Type | Inputs | Outputs | Arguments |
+|---|---|---|---|
+| `str.MGPSTRModel@1` | `images (B, C, 32, 128)` in [0, 1] | `char_logits`, `bpe_logits`, `wp_logits`, each `(B, max_token_length, labels)` | those of `MgpstrConfig` of `transformers` (defaults: MGP-STR-Base), and `block_norm_eps` (1e-6) |
+| `str.MGPSTRCharDecoder@1` | `logits (B, T, K)` | `labels` text [text], `scores (B,)` [text.confidence] | `characters` (the 36 of the released models) |
+| `str.MGPSTRSubwordDecoder@1` (external) | `logits (B, T, K)` | `labels`, `scores` | `model`, `revision` (full commit SHA), `end_id`, `remove_spaces` (false) |
+| `str.MGPSTRFusion@1` | `labels` and `scores` of the three heads | `labels`, `scores` | none |
+
+1. `MGPSTRModel` wraps `MgpstrForSceneTextRecognition` of `transformers`. `transformers` uses one LayerNorm epsilon for the whole model; the original uses 1e-6 in the transformer blocks and 1e-5 in the A3 modules, so `block_norm_eps` sets the epsilon of the blocks. With it, the logits of the original and of the node agree within 3e-4 on MGP-STR-Base.
+2. The decoders follow the test of the original (`test_final.py`): the best class at each step after the first, cut at the end string; the confidence is the product of the step probabilities up to the end, and 0 when the end is missing or nothing is left. The character head ends at `[s]` (class 1). The BPE head is decoded with the slow GPT-2 tokenizer (`openai-community/gpt2`, `end_id` 2) and the WordPiece head with the slow BERT tokenizer (`google-bert/bert-base-uncased`, `end_id` 102, `remove_spaces`), each at a pinned commit and without running code of the repository.
+3. `MGPSTRFusion` keeps the answer of the most confident head, the first of characters, BPE, WordPiece on ties; the answer is empty when no head has a confidence above 0.
+4. The converted models come from the original release with `configs/str/<name>/weight_map.yaml`, and their fidelity sets from the original code (`scripts/str_models.py reference`, `scripts/str_original.py`), not from DTR.
 
 ### 1.3 Notes
 

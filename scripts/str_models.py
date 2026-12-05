@@ -604,6 +604,7 @@ def cmd_card(options: argparse.Namespace) -> None:
             lineage=draft["lineage"],
             fidelity=draft["fidelity"],
             notes=draft["notes"],
+            external=models[name].get("external"),
         )
         # The fidelity set is checked before the card is written: a folder whose model fails
         # its set never gets a card, so it cannot be published by mistake.

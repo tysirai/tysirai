@@ -4,7 +4,8 @@
 # Fields:
 #   kind             hosted (the converted weights are published) or rebuild (produced locally
 #                    from the original files)
-#   hub              DTR repository of the converted weights and configuration (Hugging Face)
+#   hub              DTR repository of the converted weights and configuration (Hugging Face);
+#                    absent for a model that was never in DTR (converted from `originals`)
 #   case_sensitive   true if the model outputs upper and lower case
 #   paper            checked reference ([CITATION NEEDED] if not checked)
 #   code             original code repository
@@ -17,6 +18,9 @@
 #   training_data    datasets named by the original repository
 #   fixes            arguments of the DTR configuration changed before conversion
 #                    (module.argument: value)
+#   external         repositories that external nodes of the graph load (card field external)
+#   reference        models outside DTR: runner (scripts/str_original.py) and commit of the
+#                    original code whose outputs make the fidelity set
 #   card_notes       notes of the card, besides the conversion note that the script writes
 #   dtr_notes        Conversion.notes of from_dtr for the DTR configuration
 #   notes            other differences and fixes
@@ -397,11 +401,19 @@ models:
     reference:
       runner: mgp_str
       commit: fb6187ebe5374d5682ac0bc05f31e3639ab6fb15
+    external: &mgp_external
+      - repository: openai-community/gpt2
+        revision: 607a30d783dfa663caf39e06633721c8d4cfcd7e
+        license: MIT
+      - repository: google-bert/bert-base-uncased
+        revision: 86b5e0934494bd15c9632b12f734a8a67f723594
+        license: Apache-2.0
     card_notes: &mgp_card_notes
       - >-
-        Not in DTR: converted from the original release with weight_map.yaml (the final norm
-        and head of the original backbone are not used by its forward pass and are dropped)
-        and checked against the original code and the decoding of its test_final.py.
+        Not in DTR. The weight map is configs/str/<name>/weight_map.yaml of the TysirAI
+        repository; the final norm and head of the original backbone are not used by its
+        forward pass and are dropped. The fidelity set holds the outputs of the original model
+        with the fused decoding of its test_final.py.
       - >-
         The transformer blocks keep the LayerNorm epsilon of the original (1e-6,
         block_norm_eps); the A3 modules use 1e-5, as in the original.
@@ -438,6 +450,7 @@ models:
     reference:
       runner: mgp_str
       commit: fb6187ebe5374d5682ac0bc05f31e3639ab6fb15
+    external: *mgp_external
     card_notes: *mgp_card_notes
     paper: *mgp_paper
     code: *mgp_code
