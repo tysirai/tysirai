@@ -1,19 +1,27 @@
 """Runners of the original code, for the `reference` stage of `str_models.py`.
 
-A runner is `run(src, checkpoint, images) -> {output: list}`: `src` is the folder of the original
-code (`ORIGINAL_SRC`, never stored), `checkpoint` the original weight file, `images` the fidelity
-inputs (`(B, 3, H, W)`, values in [0, 255]). It returns the graph outputs that the fidelity set
-compares, computed by the original model and decoding. Only the resizing comes from TysirAI
-(`str.ImageProcessor@1`), so the check covers the network and the decoding.
+A runner is `runner(src, checkpoint, device) -> predict`: `src` is the folder of the original
+code (`ORIGINAL_SRC`, never stored), `checkpoint` the original weight file, `device` where the
+model runs (CPU for the fidelity sets). `predict(images)` takes a batch `(B, 3, H, W)`, or a
+list of `(3, H, W)`, with values in [0, 255] (the fidelity inputs, or benchmark images), and
+returns the graph outputs that the fidelity set compares, `{output: list}`, computed by the
+original model and decoding.
+Only the resizing comes from TysirAI (`str.ImageProcessor@1`), so the check covers the network
+and the decoding.
 
-Built on: torch, transformers (the slow GPT-2 and BERT tokenizers of the original), the original
-code.
+The PARSeq code needs timm 0.4.12 (its requirements.txt), first on the path; its training
+libraries are replaced by stand-ins (`_training_stubs`).
+
+Built on: torch, transformers (the slow GPT-2 and BERT tokenizers of MGP-STR), timm 0.4.12
+(PARSeq), the original code.
 """
 
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +35,17 @@ def _cumprod_last(p: torch.Tensor) -> float:
     return float(p.cumprod(dim=0)[-1]) if p.numel() else 0.0
 
 
-def mgp_str(src: Path, checkpoint: Path, images: torch.Tensor) -> dict[str, Any]:
+Predict = Callable[[torch.Tensor | list[torch.Tensor]], dict[str, Any]]
+
+
+def _pixels(process: Any, images: torch.Tensor | list[torch.Tensor], device: str) -> torch.Tensor:
+    """The processed batch; a list of images of different sizes is processed image by image."""
+    if isinstance(images, list):
+        return torch.cat([process(images=t[None])["pixels"] for t in images]).to(device)
+    return process(images=images)["pixels"].to(device)
+
+
+def mgp_str(src: Path, checkpoint: Path, device: str = "cpu") -> Predict:
     """MGP-STR-Base: `modules/mgp_str.py` of OCR/MGP-STR, and the fused decoding of its
     `test_final.py` (the answer of the most confident head, strictly above the previous one)."""
     from transformers import BertTokenizer, GPT2Tokenizer
@@ -44,15 +62,26 @@ def mgp_str(src: Path, checkpoint: Path, images: torch.Tensor) -> dict[str, Any]
     model.reset_classifier(38)
     state = load_checkpoint(checkpoint)
     model.load_state_dict({k.removeprefix("module.mgp_str."): v for k, v in state.items()})
-    model.eval()
+    model.eval().to(device)
     bpe = GPT2Tokenizer.from_pretrained(GPT2[0], revision=GPT2[1])
     wp = BertTokenizer.from_pretrained(BERT[0], revision=BERT[1])
     character = ["[GO]", "[s]", *"0123456789abcdefghijklmnopqrstuvwxyz"]
-    pixels = ImageProcessor(image_size=(32, 128), channels_size=3, resize_method="bicubic")(
-        images=images
-    )["pixels"]
-    with torch.inference_mode():
-        _, char, bpe_logits, wp_logits = model(pixels, is_eval=True)
+    process = ImageProcessor(image_size=(32, 128), channels_size=3, resize_method="bicubic")
+
+    def predict(images: torch.Tensor | list[torch.Tensor]) -> dict[str, Any]:
+        with torch.inference_mode():
+            pixels = _pixels(process, images, device)
+            _, char, bpe_logits, wp_logits = model(pixels, is_eval=True)
+        return {"text:labels": _mgp_fuse(character, bpe, wp, char, bpe_logits, wp_logits)}
+
+    return predict
+
+
+def _mgp_fuse(
+    character: list[str], bpe: Any, wp: Any, char: torch.Tensor, bpe_logits: torch.Tensor,
+    wp_logits: torch.Tensor,
+) -> list[str]:  # fmt: skip
+    """The fused answers of `test_final.py` (most confident head, strictly above the last)."""
 
     def head(logits: torch.Tensor) -> tuple[list[list[int]], torch.Tensor]:
         return logits.argmax(-1)[:, 1:].tolist(), torch.softmax(logits, 2).amax(2)[:, 1:]
@@ -75,4 +104,90 @@ def mgp_str(src: Path, checkpoint: Path, images: torch.Tensor) -> dict[str, Any]
             if score > best:
                 best, answer = score, text
         labels.append(answer)
-    return {"text:labels": labels}
+    return labels
+
+
+def _missing(module: str) -> bool:
+    """Neither installed nor already replaced by a stand-in (a second runner in one process)."""
+    return module not in sys.modules and importlib.util.find_spec(module) is None
+
+
+def _training_stubs() -> None:
+    """Stand-ins for the training libraries that the PARSeq code imports at module level
+    (pytorch_lightning 1.4, nltk): the test-time forward pass uses only `save_hyperparameters`
+    and `device` of `LightningModule`, so they replace any installed version (pytorch_lightning
+    2 no longer has the names the code imports)."""
+    import types
+
+    from torch import nn
+
+    if True:  # one block, so the stand-ins stay together
+
+        class LightningModule(nn.Module):
+            def save_hyperparameters(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            @property
+            def device(self) -> torch.device:
+                return next(self.parameters()).device
+
+        pl = types.ModuleType("pytorch_lightning")
+        pl.LightningModule = LightningModule  # type: ignore[attr-defined]
+        pl.__path__ = []  # a package, so its submodules import
+        types_ = types.ModuleType("pytorch_lightning.utilities.types")
+        types_.EPOCH_OUTPUT = types_.STEP_OUTPUT = Any  # type: ignore[attr-defined]
+        saving = types.ModuleType("pytorch_lightning.core.saving")
+        saving.ModelIO = object  # type: ignore[attr-defined]  # Lightning checkpoints only
+        sys.modules.update(
+            {
+                "pytorch_lightning": pl,
+                "pytorch_lightning.utilities": types.ModuleType("pytorch_lightning.utilities"),
+                "pytorch_lightning.utilities.types": types_,
+                "pytorch_lightning.core": types.ModuleType("pytorch_lightning.core"),
+                "pytorch_lightning.core.saving": saving,
+            }
+        )
+    if _missing("nltk"):
+        nltk = types.ModuleType("nltk")
+        nltk.edit_distance = None  # type: ignore[attr-defined]  # used for metrics only
+        sys.modules["nltk"] = nltk
+
+
+def _strhub_model(src: Path, checkpoint: Path, model: str, experiment: str | None = None) -> Any:
+    """A model of baudm/parseq built as its `hubconf.py` does, with the released weights; needs
+    timm 0.4.12 (the version of its requirements.txt)."""
+    import yaml
+
+    from tysirai.models.safety import load_checkpoint
+
+    _training_stubs()
+    sys.path.insert(0, str(src))
+    config = yaml.safe_load((src / "configs" / "main.yaml").read_text())["model"]
+    config.update(yaml.safe_load((src / "configs/charset/94_full.yaml").read_text())["model"])
+    config.update(yaml.safe_load((src / f"configs/model/{model}.yaml").read_text()))
+    if experiment:
+        path = src / f"configs/experiment/{experiment}.yaml"
+        config.update(yaml.safe_load(path.read_text())["model"])
+    module, _, name = config.pop("_target_").rpartition(".")
+    system = getattr(importlib.import_module(module), name)(**config)
+    system.load_state_dict(load_checkpoint(checkpoint))
+    return system.eval()
+
+
+def parseq(src: Path, checkpoint: Path, device: str = "cpu") -> Predict:
+    """PARSeq of baudm/parseq v1.0.0, decoded as its `read.py`: bicubic 32 x 128, normalized
+    to [-1, 1], autoregressive decoding with one refinement, `tokenizer.decode` of the softmax."""
+    from tysirai.packs.str.nodes.processing import ImageProcessor
+
+    model = _strhub_model(src, checkpoint, "parseq").to(device)
+    process = ImageProcessor(
+        image_size=(32, 128), channels_size=3, resize_method="bicubic", normalize=[0.5, 0.5]
+    )
+
+    def predict(images: torch.Tensor | list[torch.Tensor]) -> dict[str, Any]:
+        with torch.inference_mode():
+            pixels = _pixels(process, images, device)
+            labels, _ = model.tokenizer.decode(model(pixels).softmax(-1))
+        return {"text:labels": labels}
+
+    return predict

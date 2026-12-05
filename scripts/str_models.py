@@ -1,4 +1,4 @@
-"""Model folders, fidelity sets and card drafts of the STR models (issue 45).
+r"""Model folders, fidelity sets and card drafts of the STR models (issue 45).
 
 The models are listed in `configs/str/models.yaml`; each has a graph in
 `configs/str/<name>/config.json`. The stages run in this order:
@@ -40,10 +40,14 @@ hand, `stage` converts its original checkpoint (`--originals ORIG`, the files of
 with `configs/str/<name>/weight_map.yaml`, and the reference outputs come from the original
 code instead of DTR:
 
-    ORIGINAL_SRC=... python scripts/str_models.py reference --staging DIR --originals ORIG
+    ORIGINAL_SRC=MGP python scripts/str_models.py reference --staging DIR --originals ORIG \
+        --model MGP-STR-Base-STR --model MGP-STR-Base-Union14M-STR
+    ORIGINAL_SRC=PARSEQ python scripts/str_models.py reference --staging DIR --originals ORIG \
+        --model PARSeq-STR
 
-`ORIGINAL_SRC` is the folder of the original code (at the commit of `reference.commit`); the
-runner of each model is in `scripts/str_original.py` (field `reference.runner`). It writes
+`ORIGINAL_SRC` is the folder of the original code of the selected models (at the commit of
+their `reference.commit`), so one run selects only models of one repository; the runner of
+each model is in `scripts/str_original.py` (field `reference.runner`). It writes
 `DIR/.work/<name>/reference.json`, which `fidelity` then uses in place of `dtr.json`.
 
 A `rebuild` model (none at present: every model of `models.yaml` is hosted) has a later
@@ -268,6 +272,12 @@ def license_text(spec: dict[str, Any]) -> tuple[str, str]:
     return text, f"{spec['code']}/blob/HEAD/{data['path']}"
 
 
+def clear_stale(work: Path) -> None:
+    """Remove the outputs made from an earlier staging, which must be made again from this one."""
+    for stale in (REFERENCE, "dtr.json", DRAFT):
+        (work / stale).unlink(missing_ok=True)
+
+
 def cmd_stage(options: argparse.Namespace) -> None:
     from tysirai.hosts.integrity import sha256_file
     from tysirai.models.fidelity import run
@@ -293,6 +303,7 @@ def cmd_stage(options: argparse.Namespace) -> None:
         model.save_pretrained(folder)
         work = staging / WORK / name
         work.mkdir(parents=True, exist_ok=True)
+        clear_stale(work)
         if spec["kind"] == "hosted" and spec["code_license"] != "unknown":
             text, source = license_text(spec)
             (folder / "LICENSE").write_bytes(text.encode("utf-8"))
@@ -380,8 +391,9 @@ def cmd_reference(options: argparse.Namespace) -> None:
         work = staging / WORK / name
         (checkpoint,) = original_paths(spec, Path(options.originals))
         images = load_file(work / "inputs.safetensors")["images"]
-        run = getattr(runners, spec["reference"]["runner"])
-        outputs = run(Path(src), checkpoint, images)
+        predict = getattr(runners, spec["reference"]["runner"])(Path(src), checkpoint)
+        outputs = predict(images)
+        del predict  # the next model loads only after this one is released
         text = json.dumps(outputs, indent=2) + "\n"
         (work / REFERENCE).write_text(text, encoding="utf-8")
         print(f"{name}: original labels {outputs['text:labels']}")

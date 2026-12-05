@@ -1,6 +1,6 @@
 # STR nodes
 
-The STR pack registers the node types of the DTR (DeepTextRecognition) STR models, so that a converted DTR configuration (see [DTR configurations](dtr.md)) runs with TysirAI's own nodes. This page lists the types of the 12 DTR models: the CLOVA family (CRNN, VGG and ResNet with CTC, TPS-ResNet-BiLSTM with CTC or attention), ASTER, DAN, LMIM, MORAN and ResNet-TEncoder-SRN, and the types of MGP-STR, which was never in DTR (Section 1.4).
+The STR pack registers the node types of the DTR (DeepTextRecognition) STR models, so that a converted DTR configuration (see [DTR configurations](dtr.md)) runs with TysirAI's own nodes. This page lists the types of the 12 DTR models: the CLOVA family (CRNN, VGG and ResNet with CTC, TPS-ResNet-BiLSTM with CTC or attention), ASTER, DAN, LMIM, MORAN and ResNet-TEncoder-SRN, and the types of MGP-STR and PARSeq, which were never in DTR (Sections 1.4 and 1.5).
 
 The nodes are registered by the `str` entry point of the `tysirai.nodes` group (`tysirai.packs.str.nodes`) and need the `vision` extra (torchvision, Pillow, timm):
 
@@ -81,6 +81,17 @@ pip install "tysirai[vision,vlm]"
 2. The decoders follow the test of the original (`test_final.py`): the best class at each step after the first, cut at the end string; the confidence is the product of the step probabilities up to the end, and 0 when the end is missing or nothing is left. The character head ends at `[s]` (class 1). The BPE head is decoded with the slow GPT-2 tokenizer (`openai-community/gpt2`, `end_id` 2) and the WordPiece head with the slow BERT tokenizer (`google-bert/bert-base-uncased`, `end_id` 102, `remove_spaces`), each at a pinned commit and without running code of the repository.
 3. `MGPSTRFusion` keeps the answer of the most confident head, the first of characters, BPE, WordPiece on ties; the answer is empty when no head has a confidence above 0.
 4. The converted models come from the original release with `configs/str/<name>/weight_map.yaml`, and their fidelity sets from the original code (`scripts/str_models.py reference`, `scripts/str_original.py`), not from DTR.
+
+### 1.5 PARSeq
+
+| Type | Inputs | Outputs | Arguments |
+|---|---|---|---|
+| `str.PARSeqModel@1` | `images (B, 3, 32, 128)` in [-1, 1] | `logits (B, steps, num_classes)` | `img_size`, `patch_size` (4, 8), `num_classes` (95), `max_label_length` (25), `embed_dim` (384), `enc_num_heads`, `enc_mlp_ratio`, `enc_depth`, `dec_num_heads`, `dec_mlp_ratio`, `dec_depth` (1), `decode_ar` (true), `refine_iters` (1) |
+| `str.PARSeqTokenizer@1` | `logits (B, T, K)` | `labels` text [text], `scores (B,)` [text.confidence] | `characters` (the 94 of the release) |
+
+1. `PARSeqModel` is ported from baudm/parseq v1.0.0 (Apache-2.0): the encoder is timm's `VisionTransformer` without class token, and the decoder and the test-time forward pass are the original's. With `decode_ar` it decodes one step at a time, then refines `refine_iters` times with the cloze mask; as in the original, the content stream of the refinement uses that mask too. The original stops decoding when every image of the batch has an end, so the refinement reads as many steps as the longest answer of the batch. The earlier steps do not depend on the later ones, and the refinement masks the tokens from the first end on, so each image gets the same logits in any batch (`tests/unit/test_str_parseq.py`). The refinement cuts the content mask to the steps decoded; the original passes it at full length, which only the released depth of 1 (no content stream in the last layer) never reads.
+2. `PARSeqTokenizer`: class 0 is the end, class `i` is `characters[i - 1]`; the text is cut at the first end, and the confidence is the product of the step probabilities up to the end, included.
+3. The released model and its fidelity set come from the original release and code (`scripts/str_original.py`, runner `parseq`); the original needs timm 0.4.12.
 
 ## 2. Differences from DTR
 

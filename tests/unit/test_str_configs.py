@@ -33,7 +33,7 @@ def test_one_folder_per_model() -> None:
     folders = sorted(p.name for p in CONFIGS.iterdir() if p.is_dir())
     assert folders == sorted([*MODELS, *VLMS])
     assert set(MODELS).isdisjoint(VLMS)
-    assert len(MODELS) == 13 and len(DTR) == 11
+    assert len(MODELS) == 14 and len(DTR) == 11
     assert "ASTER-STR" in MODELS and "LMIM-STR" not in MODELS
     for name in MODELS:
         files = {p.name for p in (CONFIGS / name).iterdir()}
