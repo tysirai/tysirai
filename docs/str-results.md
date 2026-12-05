@@ -24,6 +24,7 @@ the unweighted averages of the protocol groups.
 | PARSeq-STR | 98.4 | 97.5 | 97.7 | 98.3 | 89.6 | 94.7 | 98.6 | 87.5 | 81.2 | 95.3 | 92.4 | 90.9 | 82.9 | 89.2 | 86.7 | 86.9 | 98.1 | 100.0 | 96.4 | 88.0 | 89.6 |
 | CLIP4STR-B-STR | 98.7 | 98.0 | 97.6 | 98.2 | 90.5 | 96.6 | 99.0 | 87.5 | 83.1 | 95.1 | 96.3 | 95.8 | 86.4 | 92.4 | 90.7 | 88.2 | 95.6 | 99.8 | 96.9 | 88.6 | 92.2 |
 | CLIP4STR-B-Synth-STR | 96.8 | 94.4 | 95.3 | 95.2 | 83.5 | 90.4 | 94.4 | 68.7 | 68.9 | 92.1 | 70.7 | 26.0 | 62.8 | 65.9 | 77.7 | 65.0 | 91.4 | 99.9 | 92.9 | 76.6 | 65.6 |
+| MAERec-B-STR | 98.4 | 97.5 | 97.2 | 98.5 | 89.2 | 94.1 | 99.0 | 88.0 | 83.1 | 95.2 | 93.3 | 90.1 | 87.2 | 93.1 | 90.9 | 91.4 | 97.1 | 99.9 | 96.3 | 88.8 | 91.9 |
 | Florence-2-large-STR | 71.3 | 54.4 | 56.9 | 62.2 | 30.7 | 29.8 | 50.3 | 31.2 | 17.7 | 43.4 | 29.3 | 11.6 | 23.9 | 23.1 | 14.9 | 54.6 | 55.1 | 76.5 | 50.8 | 30.8 | 30.4 |
 | GOT-OCR-2.0-STR | 96.7 | 93.2 | 95.0 | 95.6 | 84.4 | 87.4 | 92.7 | 80.0 | 72.3 | 91.4 | 72.8 | 40.7 | 60.8 | 73.0 | 70.7 | 83.8 | 92.6 | 99.5 | 92.2 | 81.2 | 70.6 |
 | Qwen3-VL-2B-STR | 95.4 | 92.7 | 94.2 | 92.1 | 81.8 | 87.6 | 93.1 | 59.0 | 67.4 | 87.8 | 87.0 | 80.2 | 75.3 | 73.8 | 65.9 | 81.5 | 40.4 | 98.6 | 91.0 | 71.4 | 72.0 |
@@ -43,7 +44,9 @@ original code (AlibabaResearch/AdvancedLiterateMachinery, its `test_final.py` de
 The run of PARSeq-STR was made the same way; its predictions equal those of the original code
 (baudm/parseq v1.0.0, decoded as its `read.py`) on 99.989% of the samples. The runs of the two CLIP4STR models were made the same way; their predictions equal those of
 the original code (VamosC/CLIP4STR, decoded as its `test.py`, one image at a time) on all the
-samples (Section 8). Every model is named
+samples (Section 8). The run of MAERec-B-STR was made the same way; its predictions equal those of
+the original code (Mountchicken/Union14M on MMOCR 1.x, its test pipeline and attention
+postprocessor) on 99.984% of the samples (Section 9). Every model is named
 `tysirai/<name>` at the version of [boards/str.yaml](../boards/str.yaml) (`@v2` for Qwen3-VL-8B,
 Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, `@v1` for the others). The table is written by
 `scripts/str_compare.py --markdown OUT` from the run store.
@@ -73,6 +76,7 @@ weights.
 | PARSeq-STR | 23.83 | 6.58 |
 | CLIP4STR-B-STR | 158.26 | 42.15 |
 | CLIP4STR-B-Synth-STR | 158.26 | 42.15 |
+| MAERec-B-STR | 142.11 | 78.96 |
 | Florence-2-large-STR | 776.51 | 1717.04 |
 | GOT-OCR-2.0-STR | 560.53 | 1163.09 |
 | Qwen3-VL-2B-STR | 2127.53 | 460.02 |
@@ -365,7 +369,29 @@ percent; the test sets of the README are named as there, with their sizes.
    differ from those of the README, and the README scores may come from another evaluation
    (its label filtering).
 
-## 9. Reproduce
+## 9. MAERec against the published results
+
+The README of the original (Mountchicken/Union14M, commit 7fbb89a) reports two averages of the
+released MAERec-B: the word accuracy over six common benchmarks and over the Union14M-Benchmark.
+The values are in percent.
+
+| Model | Average (README) | README | TysirAI | Our test sets |
+|---|---|---|---|---|
+| MAERec-B-STR | Common benchmarks | 96.2 | 96.1 | IIIT5K, SVT, IC13, IC15, SVTP, CUTE80 |
+| MAERec-B-STR | Union14M-Benchmarks | 85.2 | 91.9 | the 7 subsets of `u14m` |
+
+1. The README does not list the test sets of its averages in its text. Its other table names
+   IC13 of 1,015 images, while IC13 of `str/benchmark@v1` has 1,095, so the first row is not
+   exactly comparable. Our value is the unweighted mean of our six sets.
+2. On the same images, the predictions of the converted model equal those of the original code
+   (its test pipeline and decoding) on 99.984% of the 63,840 samples, and the accuracies of the
+   two differ by at most 0.07 point per dataset. So the converted model reproduces the released
+   checkpoint with the released decoding.
+3. The cause of the difference on the Union14M-Benchmark (6.7 points) is not known. The README
+   does not state which subsets enter its average or how they are weighted; it may include
+   other subsets than the seven of `u14m`, or another copy of them. This is not verified.
+
+## 10. Reproduce
 
 ```bash
 tysirai data scan /path/to/str-datasets
