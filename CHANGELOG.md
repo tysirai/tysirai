@@ -4,6 +4,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- Face nodes of the age prefix: `face.YuNetDetector@1` (YuNet through OpenCV's `FaceDetectorYN`; the model file of opencv_zoo at a pinned commit, checked against its SHA-256; one face per image, `largest` or `center`) and `face.Align5@1` (similarity transform to the 5-point template of OpenCV's `alignCrop`, crop size and margin as arguments). A missing face is an output (`found`), not an error.
+- The `face` extra installs `opencv-python-headless`.
+
 ## [0.0.5] - 2026-12-05
 
 Seven more STR models on the board: MGP-STR (two models), PARSeq, CLIP4STR-B (two models),
