@@ -40,8 +40,10 @@ hand, `stage` converts its original checkpoint (`--originals ORIG`, the files of
 with `configs/str/<name>/weight_map.yaml`, and the reference outputs come from the original
 code instead of DTR:
 
-    ORIGINAL_SRC=MGP python scripts/str_models.py reference --staging DIR --originals ORIG         --model MGP-STR-Base-STR --model MGP-STR-Base-Union14M-STR
-    ORIGINAL_SRC=PARSEQ python scripts/str_models.py reference --staging DIR --originals ORIG         --model PARSeq-STR
+    MODELS="--model MGP-STR-Base-STR --model MGP-STR-Base-Union14M-STR"
+    ORIGINAL_SRC=MGP python scripts/str_models.py reference --staging DIR --originals O $MODELS
+    MODELS="--model PARSeq-STR"
+    ORIGINAL_SRC=PARSEQ python scripts/str_models.py reference --staging DIR --originals O $MODELS
 
 `ORIGINAL_SRC` is the folder of the original code of the selected models (at the commit of
 their `reference.commit`), so one run selects only models of one repository; the runner of
