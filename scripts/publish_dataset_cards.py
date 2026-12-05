@@ -15,7 +15,8 @@ Versions are frozen: when the tag exists, the card at the tag must be the catalo
 for byte, or the script stops (a changed card needs a new version). Only the README on the main
 branch is written again when the generated text changed (it is host metadata, outside the card),
 and only when the card on main is this card too, so an older catalog never replaces the README
-of a newer version.
+of a newer version. Main is read at one commit, and the README is committed with that commit as
+parent: if main moved in between, the upload fails instead of replacing the newer files.
 
 A repository is published only when it is new, or public and holding nothing but the files of a
 card (`card.yaml`, `README.md`, `.gitattributes`): an interrupted earlier run. Any other existing
@@ -88,11 +89,12 @@ def main() -> None:
         if tags is not None and card.version in tags:
             if _remote(name, CARD_FILE, card.version) != card_bytes:
                 sys.exit(f"{name}@{card.version} is published with another card; bump the version")
-            if _remote(name, README_NAME, "main") == readme.encode("utf-8"):
+            head = str(api.dataset_info(name).sha)  # main, read once: card and README at it
+            if _remote(name, CARD_FILE, head) != card_bytes:
+                sys.exit(f"{name}: main holds another card than {card.version}; not written")
+            if _remote(name, README_NAME, head) == readme.encode("utf-8"):
                 print(f"same {name}@{card.version}")
                 continue
-            if _remote(name, CARD_FILE, "main") != card_bytes:
-                sys.exit(f"{name}: main holds another card than {card.version}; not written")
             print(f"{'write' if args.apply else 'would write'} the README of {name}")
             if args.apply:
                 api.upload_file(
@@ -101,6 +103,7 @@ def main() -> None:
                     repo_id=name,
                     repo_type="dataset",
                     commit_message=f"README of {name}@{card.version}",
+                    parent_commit=head,  # fails if main moved since it was read
                 )
             continue
         if tags is not None:  # exists without this version: only a public card-only repository
