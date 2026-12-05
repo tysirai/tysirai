@@ -1,0 +1,57 @@
+{
+  "schema": "graph/1",
+  "task": "str/recognition",
+  "inputs": {
+    "images": "image"
+  },
+  "nodes": {
+    "processing": {
+      "type": "str.ImageProcessor@1",
+      "args": {
+        "channel_order": "bgr",
+        "channels_size": 3,
+        "image_size": [
+          32,
+          128
+        ],
+        "normalize": [
+          [
+            0.485,
+            0.456,
+            0.406
+          ],
+          [
+            0.229,
+            0.224,
+            0.225
+          ]
+        ],
+        "resize_method": "bilinear_cv2"
+      },
+      "inputs": {
+        "images": "images"
+      },
+      "build": "class"
+    },
+    "model": {
+      "type": "str.MAERecModel@1",
+      "args": {},
+      "inputs": {
+        "images": "processing:pixels"
+      },
+      "build": "class"
+    },
+    "tokenizer": {
+      "type": "str.MAERecTokenizer@1",
+      "args": {},
+      "inputs": {
+        "logits": "model:logits"
+      },
+      "build": "class"
+    }
+  },
+  "outputs": {
+    "text:labels": "tokenizer:labels"
+  },
+  "params": {}
+}

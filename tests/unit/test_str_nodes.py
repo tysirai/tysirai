@@ -194,7 +194,7 @@ def test_image_processor_normalizes_per_channel() -> None:
             "normalize",
         ),
         ({"image_size": [32, 100], "channels_size": 1, "normalize": [True, 0.5]}, "normalize"),
-        ({"image_size": [32, 100], "channels_size": 1, "resize_method": "bilinear_cv2"}, "resize"),
+        ({"image_size": [32, 100], "channels_size": 1, "resize_method": "area"}, "resize"),
     ],
 )
 def test_image_processor_rejects_options_that_are_not_ported(

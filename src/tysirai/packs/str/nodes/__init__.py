@@ -14,6 +14,7 @@ from tysirai.packs.str.nodes.clip4str import CLIP4STRModel
 from tysirai.packs.str.nodes.dan import CAMModel, DTDModel, ResNet45Model
 from tysirai.packs.str.nodes.glue import AdaptiveAvgPoolModule, PermuteModule, SqueezeModule
 from tysirai.packs.str.nodes.lmim import MAEEncoderModel
+from tysirai.packs.str.nodes.maerec import MAERecModel, MAERecTokenizer
 from tysirai.packs.str.nodes.mgp import (
     MGPSTRCharDecoder,
     MGPSTRFusion,
@@ -55,6 +56,8 @@ __all__ = [
     "DTDModel",
     "ImageProcessor",
     "MAEEncoderModel",
+    "MAERecModel",
+    "MAERecTokenizer",
     "MGPSTRCharDecoder",
     "MGPSTRFusion",
     "MGPSTRModel",

@@ -128,10 +128,10 @@ class TokenEmbedding(nn.Module):
 
 def vit_encoder(
     img_size: Sequence[int], patch_size: Sequence[int], embed_dim: int, depth: int,
-    num_heads: int, mlp_ratio: float,
+    num_heads: int, mlp_ratio: float, class_token: bool = False,
 ) -> nn.Module:  # fmt: skip
-    """timm's ViT without class token and head: `forward_features` gives the normalized patch
-    tokens, as the encoder of the original."""
+    """timm's ViT without head (and without class token, unless `class_token`):
+    `forward_features` gives the normalized tokens, as the encoder of the original."""
     try:
         from timm.models.vision_transformer import VisionTransformer
     except ImportError as exc:  # pragma: no cover - depends on the environment
@@ -139,7 +139,7 @@ def vit_encoder(
     return VisionTransformer(
         img_size=(img_size[0], img_size[1]), patch_size=(patch_size[0], patch_size[1]),
         embed_dim=embed_dim, depth=depth, num_heads=num_heads, mlp_ratio=mlp_ratio,
-        qkv_bias=True, class_token=False, global_pool="", num_classes=0,
+        qkv_bias=True, class_token=class_token, global_pool="", num_classes=0,
     )  # fmt: skip
 
 

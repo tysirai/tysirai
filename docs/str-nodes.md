@@ -1,6 +1,6 @@
 # STR nodes
 
-The STR pack registers the node types of the DTR (DeepTextRecognition) STR models, so that a converted DTR configuration (see [DTR configurations](dtr.md)) runs with TysirAI's own nodes. This page lists the types of the 12 DTR models: the CLOVA family (CRNN, VGG and ResNet with CTC, TPS-ResNet-BiLSTM with CTC or attention), ASTER, DAN, LMIM, MORAN and ResNet-TEncoder-SRN, and the types of MGP-STR, PARSeq and CLIP4STR, which were never in DTR (Sections 1.4 to 1.6).
+The STR pack registers the node types of the DTR (DeepTextRecognition) STR models, so that a converted DTR configuration (see [DTR configurations](dtr.md)) runs with TysirAI's own nodes. This page lists the types of the 12 DTR models: the CLOVA family (CRNN, VGG and ResNet with CTC, TPS-ResNet-BiLSTM with CTC or attention), ASTER, DAN, LMIM, MORAN and ResNet-TEncoder-SRN, and the types of MGP-STR, PARSeq, CLIP4STR and MAERec, which were never in DTR (Sections 1.4 to 1.7).
 
 The nodes are registered by the `str` entry point of the `tysirai.nodes` group (`tysirai.packs.str.nodes`) and need the `vision` extra (torchvision, Pillow, timm):
 
@@ -18,7 +18,7 @@ Ports are listed in the order of DTR's positional routing. `B` is the batch.
 
 | Type | Inputs | Outputs | Arguments |
 |---|---|---|---|
-| `str.ImageProcessor@1` | `images (B, C_in, H_in, W_in)` | `pixels (B, C, H, W)` [image] | `image_size` (height, width), `channels_size` (1 or 3), `normalize` (mean, std), each a number or one number per channel, or none, `resize_method` (`bilinear`, `nearest`, `bicubic`, `lanczos`; default `bilinear`) |
+| `str.ImageProcessor@1` | `images (B, C_in, H_in, W_in)` | `pixels (B, C, H, W)` [image] | `image_size` (height, width), `channels_size` (1 or 3), `normalize` (mean, std), each a number or one number per channel, or none, `resize_method` (`bilinear`, `nearest`, `bicubic`, `lanczos`, `bilinear_cv2`; default `bilinear`), `channel_order` (`rgb` or `bgr`; default `rgb`) |
 | `str.CustomCNNv1@1` | `images (B, C, H, W)` | `features (B, D, h, w)` [features] | `nc`, `nh` (unused), `leakyRelu` (default false) |
 | `str.VGGModel@1` | `images (B, C, H, W)` | `features (B, D, h, w)` [features] | `variant` (`DTRB` only), `input_channel` (1), `output_channel` (512) |
 | `str.ResNetModel@1` | `images (B, C, H, W)` | `features (B, ...)` [features] | `variant` (`DTRB` or `ASTER`), `input_channel` (1), `output_channel` (512, `DTRB`), `n_group` (1, unused), `with_lstm` (false, `ASTER`) |
@@ -54,7 +54,7 @@ The tag `text.confidence` (a confidence per text, in [0, 1]) is registered by th
 
 ### 1.3 Notes
 
-1. `ImageProcessor` processes every image of the batch, per image as DTR did for one image tensor: float32, divided by 255 if its maximum is above 1, converted to a Pillow image, to mode `L` or `RGB`, resized with the Pillow filter, back to a tensor, then `(x - mean) / std`. DTR given a 4D batch processed only its first image. DTR's `padding` was never applied and is not an argument. `keep_ratio`, `channel_order` and `bilinear_cv2` are not ported; a per-channel `normalize` (for CLIP4STR) is not in DTR.
+1. `ImageProcessor` processes every image of the batch, per image as DTR did for one image tensor: float32, divided by 255 if its maximum is above 1, converted to a Pillow image, to mode `L` or `RGB`, resized with the Pillow filter, back to a tensor, then `(x - mean) / std`. DTR given a 4D batch processed only its first image. DTR's `padding` was never applied and is not an argument. `keep_ratio` is not ported. Three options are written here, not ported: a per-channel `normalize` (CLIP4STR), `channel_order="bgr"` and `resize_method="bilinear_cv2"` (MAERec). `bilinear_cv2` resizes the 8-bit image as OpenCV's `INTER_LINEAR` (half-pixel centres, no antialiasing), computed with torch and rounded to 8 bits; on 64 IIIT5K images it differs from OpenCV 5.1 by at most one grey level.
 2. With `use_sequence_first`, `BiLSTMModel` takes and returns `(T, B, D)`, as CRNN does after its permute. `bidirectional`, `dropout` and `num_layers` (in the LMIM configuration) were ignored by DTR and are ignored here.
 3. The decoders decode greedily, as DTR did at evaluation: `TextRecognitionAttentionModel` from `[GO]` for `max_length + 1` steps (DTR always ran 26); `ASTERSequenceModelingWrapper` from `<BOS>` (class `num_classes`) for `max_length + 1` steps, with the softmax of each step as output; `DTDModel` from class 0 until every image has predicted class 0 or `maxT` steps; `CustomASRNModel` for `max_length` steps (DTR: always 20) with the left-to-right decoder only. Training with teacher forcing is not ported.
 4. `ResNetModel` variant `ASTER` takes 3 channels (`input_channel` must be 3) and outputs the sequence of columns `(B, w, 512)`, after a 2-layer bidirectional LSTM if `with_lstm`. Because of this variant, the output port of `ResNetModel` is `(B, ...)`; for `DTRB` it is still `(B, output_channel, 1, w)`. DTR's `FPN` variant is not ported.
@@ -101,7 +101,18 @@ pip install "tysirai[vision,vlm]"
 
 1. `CLIP4STRModel` is ported from VamosC/CLIP4STR 1.0.0 (`VL4STR`, Apache-2.0). The encoders are `CLIPModel` of transformers with the changes of CLIP4STR: the image features are every token after the final norm and the projection, and the text features are every token of a 16-token context. The two decoders are `PARSeqDecoding` (Section 1.5). The forward pass is the original's at test time: autoregressive decoding with the visual decoder, then with the cross-modal decoder (image features and the text features of the visual answer) for as many steps, then `refine_iters` refinements of both; the output is the logits of the cross-modal decoder, read with `str.PARSeqTokenizer@1`. The original stops the visual decoding when every image of the batch has an end, and runs the cross-modal decoder for as many steps; its first refinement can then read cross-modal tokens that an image decoded alone never has. The node hides, in that refinement, the cross-modal tokens after the steps of each image's own visual decoding, so each image gets the logits it gets alone, in any batch. The released models refine once, at decoder depth 1.
 2. The captions are the visual answers cut at the end, in lower case and without the characters outside `caption_charset` (the charset adapter of the original), tokenized with the slow CLIP tokenizer of `model` and padded with zeros. The node is `external`: it loads that tokenizer (`pip install "tysirai[vision,vlm]"`).
-3. The released checkpoints are PyTorch Lightning files; `scripts/str_original.py` reads their state dict with a restricted unpickler (`lightning_checkpoint`) that runs no pickled code. The released models and their fidelity sets come from the original release and code (runner `clip4str`).
+3. The released checkpoints are PyTorch Lightning files; `scripts/str_original.py` reads their state dict with a restricted unpickler (`training_checkpoint`) that runs no pickled code. The released models and their fidelity sets come from the original release and code (runner `clip4str`).
+
+### 1.7 MAERec
+
+| Type | Inputs | Outputs | Arguments |
+|---|---|---|---|
+| `str.MAERecModel@1` | `images (B, 3, 32, 128)`, BGR, normalized with the ImageNet statistics | `logits (B, steps, num_classes)` | `img_size`, `patch_size` (4, 4), `embed_dim` (768), `depth` (12), `num_heads` (12), `mlp_ratio` (4), `characters` (the 91 of the release), `n_layers` (6), `n_head` (8), `d_inner` (3072), `d_k`, `d_v` (96), `max_seq_len` (48), `n_position` (200) |
+| `str.MAERecTokenizer@1` | `logits (B, T, K)` | `labels` text [text], `scores (B,)` [text.confidence] | `characters` (the 91 of the release) |
+
+1. `MAERecModel` is ported from Mountchicken/Union14M (MIT), whose `mmocr-dev-1.x` builds MAERec on MMOCR 1.x (Apache-2.0). The encoder is timm's `VisionTransformer` with its class token (as the original, which subclasses it). The decoder is `MAERecDecoder` with MMOCR's `TFDecoderLayer` (pre-norm, GELU), `MultiHeadAttention` (no bias) and the sinusoidal position table of the checkpoint. The original attends over the whole padded sequence at each of its 48 steps; the node attends over the tokens up to the step, which the causal mask makes equal, and stops when every image has an end, which changes no earlier step.
+2. `MAERecTokenizer` is MMOCR's `AttentionPostprocessor` with the dictionary `english_digits_symbols_space.txt`: classes 0 to 90 are the characters, 91 the start and end, 92 the padding (skipped), 93 the unknown (written `<UKN>`). The score is the mean of the character probabilities, as MMOCR's inferencer reports it, and 0 for an empty text.
+3. The checkpoint is an MMEngine training file, read with the restricted unpickler of `scripts/str_original.py` (`training_checkpoint`). The released model and its fidelity set come from the original release and code (runner `maerec`, which loads the original MMOCR files on stand-ins for the mmengine and MMOCR registries).
 
 ## 2. Differences from DTR
 

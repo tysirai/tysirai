@@ -16,8 +16,9 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 
-RESIZE_METHODS = ("bilinear", "nearest", "bicubic", "lanczos")
-"""Pillow resampling filters accepted by `resize_method`, as in DTR."""
+RESIZE_METHODS = ("bilinear", "nearest", "bicubic", "lanczos", "bilinear_cv2")
+"""Pillow resampling filters accepted by `resize_method`, as in DTR, and `bilinear_cv2`."""
+CHANNEL_ORDERS = ("rgb", "bgr")
 
 
 def _vision() -> tuple[Any, Any]:
@@ -56,15 +57,19 @@ class ImageProcessor(Node):
     For each image of the batch (`C, H, W`): convert to float32, divide by 255 if its
     maximum is above 1, convert to a Pillow image (`to_pil_image`), then to mode `L`
     (`channels_size=1`) or `RGB` (`channels_size=3`), resize to `image_size` (height, width)
-    with the Pillow filter `resize_method`, convert back with `to_tensor` and, if `normalize`
-    is `(mean, std)`, compute `(x - mean) / std`. `mean` and `std` are numbers, or lists of
-    one number per channel (for example the CLIP statistics). The output is on the device of
+    with the Pillow filter `resize_method`, convert back with `to_tensor`, reverse the
+    channels if `channel_order` is `bgr` and, if `normalize` is `(mean, std)`, compute
+    `(x - mean) / std`. `mean` and `std` are numbers, or lists of
+    one number per channel (for example the CLIP statistics). `resize_method="bilinear_cv2"`
+    resizes the 8-bit image as OpenCV's `INTER_LINEAR` does (half-pixel centres, no
+    antialiasing; the pipelines of MMOCR), computed with torch and rounded to 8 bits; it can
+    differ from OpenCV's fixed-point result by one grey level. The output is on the device of
     the input.
 
     Differences from DTR: DTR given a 4D batch tensor processed only its first image; this
     node processes every image of the batch. DTR's `padding` argument was never applied and
-    is not accepted. The options `keep_ratio`, `channel_order` and
-    `resize_method="bilinear_cv2"` are not ported (no STR model of this pack uses them).
+    is not accepted. The option `keep_ratio` is not ported (no STR model of this pack uses
+    it); `channel_order` and `bilinear_cv2` are written here (DTR used OpenCV).
 
     Source: DTR `ImageProcessor`, Apache-2.0.
     """
@@ -79,6 +84,7 @@ class ImageProcessor(Node):
         channels_size: int,
         normalize: Sequence[float | Sequence[float]] | None = None,
         resize_method: str = "bilinear",
+        channel_order: str = "rgb",
     ) -> None:
         super().__init__()
         if len(image_size) != 2:
@@ -96,6 +102,12 @@ class ImageProcessor(Node):
             raise ValueError(
                 f"resize_method must be one of {RESIZE_METHODS}, got {resize_method!r}"
             )
+        if channel_order not in CHANNEL_ORDERS or (channel_order == "bgr" and channels_size != 3):
+            raise ValueError(
+                f"channel_order must be one of {CHANNEL_ORDERS} (bgr with 3 channels), got "
+                f"{channel_order!r}"
+            )
+        self.channel_order = channel_order
         self.image_size = (int(image_size[0]), int(image_size[1]))
         self.channels_size = channels_size
         self.normalize: tuple[Any, Any] | None = None
@@ -108,7 +120,8 @@ class ImageProcessor(Node):
         if images.dim() != 4:
             raise ValueError(f"expected a batch of images (B, C, H, W), got {images.dim()}D")
         pil, functional = _vision()
-        resample = getattr(pil.Resampling, self.resize_method.upper())
+        cv2_like = self.resize_method == "bilinear_cv2"
+        resample = None if cv2_like else getattr(pil.Resampling, self.resize_method.upper())
         height, width = self.image_size
         out = []
         for image in images.detach().cpu():
@@ -121,8 +134,16 @@ class ImageProcessor(Node):
                 picture = picture.convert("L")
             elif picture.mode != "RGB":
                 picture = picture.convert("RGB")
-            picture = picture.resize((width, height), resample)
-            x = functional.to_tensor(picture)
+            if cv2_like:
+                x = functional.pil_to_tensor(picture).float()[None]
+                x = torch.nn.functional.interpolate(
+                    x, size=(height, width), mode="bilinear", align_corners=False
+                )
+                x = x[0].round().clamp(0, 255) / 255.0
+            else:
+                x = functional.to_tensor(picture.resize((width, height), resample))
+            if self.channel_order == "bgr":
+                x = x.flip(0)
             if self.normalize is not None:
                 mean, std = self.normalize
                 x = x.sub_(mean).div_(std)
