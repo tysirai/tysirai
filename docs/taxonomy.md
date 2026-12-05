@@ -41,8 +41,7 @@ method it implements, if any. A node that is a whole model declares several role
 
 ```python
 @register_node("cls.ToyNet@1", roles={"backbone": "mlp", "head": "linear"}, method="toynet")
-class ToyNet(Node):
-    ...
+class ToyNet(Node): ...
 ```
 
 A node without a declaration, such as glue or a plain `torch.nn` module, is not in the record.
