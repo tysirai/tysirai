@@ -28,6 +28,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, register_tag
 from tysirai.hosts.config import cache_dir
+from tysirai.hosts.integrity import IntegrityError, check_relative
 
 LANDMARKS = register_tag("face.landmarks")
 FOUND = register_tag("face.found")
@@ -52,6 +53,7 @@ eye on the left of the image, the other eye, the nose tip, then the mouth corner
 right. YuNet gives the landmarks in this order."""
 
 KEEP = ("largest", "center")
+_REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _IMAGES = Tensor("B", 3, "H", "W", dtype="uint8", semantic="image")
@@ -75,6 +77,13 @@ def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path
         raise ValueError(f"revision must be a full commit SHA, got {revision!r}")
     if not _SHA256.match(sha256):
         raise ValueError(f"sha256 must be 64 hex characters, got {sha256!r}")
+    if not _REPOSITORY.match(repository):
+        raise ValueError(f"repository must be 'owner/name', got {repository!r}")
+    try:  # the file stays inside the cache folder of the commit
+        check_relative(repository)
+        check_relative(path)
+    except IntegrityError as exc:
+        raise ValueError(f"{repository}/{path}: {exc}") from None
     target = cache_dir() / "external" / repository / revision / path
     if not target.is_file():
         url = f"https://github.com/{repository}/raw/{revision}/{path}"
@@ -176,7 +185,8 @@ class YuNetDetector(Node):
         if faces is None:
             return np.zeros((0, 15), np.float32)
         faces = faces.astype(np.float32).copy()
-        faces[:, :14] /= scale
+        faces[:, 0:14:2] *= w / array.shape[1]  # x, w and the x of the landmarks
+        faces[:, 1:14:2] *= h / array.shape[0]  # y, h and the y of the landmarks
         return faces
 
     def choose(self, faces: np.ndarray, height: int, width: int) -> int | None:

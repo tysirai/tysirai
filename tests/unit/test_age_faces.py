@@ -100,3 +100,30 @@ def test_invalid_arguments() -> None:
         Align5(template=[(0, 0)])
     with pytest.raises(ValueError, match="uint8 RGB"):
         YuNetDetector().detect(torch.zeros(1, 10, 10))
+
+
+def test_the_cache_path_stays_in_the_cache() -> None:
+    from tysirai.packs.age.faces import YUNET_REVISION, YUNET_SHA256, fetch_pinned
+
+    for repo, path in [("../x", "a.onnx"), ("a/b", "../../a.onnx"), ("a/b", "/etc/a"), ("a", "f")]:
+        with pytest.raises(ValueError):
+            fetch_pinned(repo, YUNET_REVISION, path, YUNET_SHA256)
+
+
+def test_coordinates_are_restored_per_axis(monkeypatch: pytest.MonkeyPatch) -> None:
+    node = YuNetDetector(max_size=64)
+    seen = {}
+
+    class Fake:
+        def setInputSize(self, size):
+            seen["size"] = size
+
+        def detect(self, array):
+            return 1, np.array([row(10, 20, 30, 10)], np.float32)
+
+    monkeypatch.setattr(node, "load", lambda: Fake())
+    faces = node.detect(torch.zeros(3, 333, 1000, dtype=torch.uint8))
+    sx, sy = 1000 / seen["size"][0], 333 / seen["size"][1]
+    assert seen["size"] == (64, 21)
+    assert np.allclose(faces[0, :4], [10 * sx, 20 * sy, 30 * sx, 10 * sy])
+    assert np.allclose(faces[0, 4:6], [0, 1 * sy]) and faces[0, 14] == pytest.approx(0.9)
