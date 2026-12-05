@@ -10,6 +10,7 @@ DTR, so that DTR weights (`pipeline_modules.<node>.*`) map one to one to ours
 
 from tysirai.packs.str.nodes.aster import ASTERSequenceModelingWrapper, ASTERTPSModel
 from tysirai.packs.str.nodes.backbones import CustomCNNv1, ResNetModel, VGGModel
+from tysirai.packs.str.nodes.clip4str import CLIP4STRModel
 from tysirai.packs.str.nodes.dan import CAMModel, DTDModel, ResNet45Model
 from tysirai.packs.str.nodes.glue import AdaptiveAvgPoolModule, PermuteModule, SqueezeModule
 from tysirai.packs.str.nodes.lmim import MAEEncoderModel
@@ -45,6 +46,7 @@ __all__ = [
     "AttentionTokenizerModel",
     "BiLSTMModel",
     "CAMModel",
+    "CLIP4STRModel",
     "CTCTokenizer",
     "CustomASRNModel",
     "CustomCNNv1",

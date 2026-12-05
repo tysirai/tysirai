@@ -169,12 +169,31 @@ def test_image_processor_keeps_every_image_and_the_device() -> None:
     assert out[0].max() == 0 and out[1].min() == 1
 
 
+def test_image_processor_normalizes_per_channel() -> None:
+    build = REGISTRY.resolve("str.ImageProcessor@1").build
+    images = torch.rand(2, 3, 4, 6)
+    args = {"image_size": [4, 6], "channels_size": 3}
+    plain = build(args)(images=images)["pixels"]
+    same = build({**args, "normalize": [[0.5] * 3, [0.5] * 3]})(images=images)["pixels"]
+    torch.testing.assert_close(
+        same, build({**args, "normalize": [0.5, 0.5]})(images=images)["pixels"]
+    )
+    out = build({**args, "normalize": [[0.1, 0.2, 0.3], [0.5, 0.25, 2.0]]})(images=images)["pixels"]
+    mean = torch.tensor([0.1, 0.2, 0.3]).view(1, 3, 1, 1)
+    std = torch.tensor([0.5, 0.25, 2.0]).view(1, 3, 1, 1)
+    torch.testing.assert_close(out, (plain - mean) / std)
+
+
 @pytest.mark.parametrize(
     ("args", "message"),
     [
         ({"image_size": [32], "channels_size": 1}, "image_size"),
         ({"image_size": [32, 100], "channels_size": 2}, "channels_size"),
-        ({"image_size": [32, 100], "channels_size": 1, "normalize": [[0.5], [0.5]]}, "normalize"),
+        (
+            {"image_size": [32, 100], "channels_size": 1, "normalize": [[0.5, 0.5], 0.5]},
+            "normalize",
+        ),
+        ({"image_size": [32, 100], "channels_size": 1, "normalize": [True, 0.5]}, "normalize"),
         ({"image_size": [32, 100], "channels_size": 1, "resize_method": "bilinear_cv2"}, "resize"),
     ],
 )

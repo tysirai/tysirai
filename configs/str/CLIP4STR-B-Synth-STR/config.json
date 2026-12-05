@@ -1,0 +1,59 @@
+{
+  "schema": "graph/1",
+  "task": "str/recognition",
+  "inputs": {
+    "images": "image"
+  },
+  "nodes": {
+    "processing": {
+      "type": "str.ImageProcessor@1",
+      "args": {
+        "channels_size": 3,
+        "image_size": [
+          224,
+          224
+        ],
+        "normalize": [
+          [
+            0.48145466,
+            0.4578275,
+            0.40821073
+          ],
+          [
+            0.26862954,
+            0.26130258,
+            0.27577711
+          ]
+        ],
+        "resize_method": "bicubic"
+      },
+      "inputs": {
+        "images": "images"
+      },
+      "build": "class"
+    },
+    "model": {
+      "type": "str.CLIP4STRModel@1",
+      "args": {
+        "model": "openai/clip-vit-base-patch16",
+        "revision": "57c216476eefef5ab752ec549e440a49ae4ae5f3"
+      },
+      "inputs": {
+        "images": "processing:pixels"
+      },
+      "build": "class"
+    },
+    "tokenizer": {
+      "type": "str.PARSeqTokenizer@1",
+      "args": {},
+      "inputs": {
+        "logits": "model:logits"
+      },
+      "build": "class"
+    }
+  },
+  "outputs": {
+    "text:labels": "tokenizer:labels"
+  },
+  "params": {}
+}

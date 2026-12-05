@@ -245,7 +245,11 @@ def converted_model(name: str, spec: dict[str, Any], weights: Path) -> Any:
         state = apply_map(load_file(weights), WeightMap.parse(weight_map(model.document)))
     else:
         wmap = WeightMap.parse(yaml.safe_load((CONFIGS / name / MAP_NAME).read_text("utf-8")))
-        state = apply_map(load_checkpoint(weights, key=wmap.key), wmap)
+        if spec.get("checkpoint_format") == "lightning":
+            tensors = importlib.import_module("str_original").lightning_state(weights)
+        else:
+            tensors = load_checkpoint(weights, key=wmap.key)
+        state = apply_map(tensors, wmap)
     problems = check_state(state, model.executor.state_dict())
     if problems:
         raise RemapError(problems)
