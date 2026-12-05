@@ -157,7 +157,9 @@ def cmd_stage(options: argparse.Namespace) -> None:
         model.save_pretrained(folder)
         model = model.to(options.device).eval()
         make_fidelity_set(model, {"images": images}, folder / FIDELITY)
-        expected = json.loads((folder / FIDELITY / "expected.json").read_text(encoding="utf-8"))
+        from safetensors.torch import load_file
+
+        expected = load_file(str(folder / FIDELITY / "expected.safetensors"))
         card = make_card(
             folder,
             name=f"{ORG}/{name}",
@@ -197,7 +199,7 @@ def cmd_stage(options: argparse.Namespace) -> None:
         )
         card.save(folder)
         check_card(folder)
-        print(f"{name}: {expected['age:years']}")
+        print(f"{name}: {expected['age:years'].tolist()}")
 
 
 def main() -> None:
