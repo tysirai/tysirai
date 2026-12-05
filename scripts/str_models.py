@@ -40,10 +40,12 @@ hand, `stage` converts its original checkpoint (`--originals ORIG`, the files of
 with `configs/str/<name>/weight_map.yaml`, and the reference outputs come from the original
 code instead of DTR:
 
-    ORIGINAL_SRC=... python scripts/str_models.py reference --staging DIR --originals ORIG
+    ORIGINAL_SRC=MGP python scripts/str_models.py reference --staging DIR --originals ORIG         --model MGP-STR-Base-STR --model MGP-STR-Base-Union14M-STR
+    ORIGINAL_SRC=PARSEQ python scripts/str_models.py reference --staging DIR --originals ORIG         --model PARSeq-STR
 
-`ORIGINAL_SRC` is the folder of the original code (at the commit of `reference.commit`); the
-runner of each model is in `scripts/str_original.py` (field `reference.runner`). It writes
+`ORIGINAL_SRC` is the folder of the original code of the selected models (at the commit of
+their `reference.commit`), so one run selects only models of one repository; the runner of
+each model is in `scripts/str_original.py` (field `reference.runner`). It writes
 `DIR/.work/<name>/reference.json`, which `fidelity` then uses in place of `dtr.json`.
 
 A `rebuild` model (none at present: every model of `models.yaml` is hosted) has a later
