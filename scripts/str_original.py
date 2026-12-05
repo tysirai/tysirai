@@ -13,6 +13,7 @@ code.
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import sys
 from pathlib import Path
 from typing import Any
@@ -75,4 +76,80 @@ def mgp_str(src: Path, checkpoint: Path, images: torch.Tensor) -> dict[str, Any]
             if score > best:
                 best, answer = score, text
         labels.append(answer)
+    return {"text:labels": labels}
+
+
+def _training_stubs() -> None:
+    """Stand-ins for the training libraries that the PARSeq code imports at module level
+    (pytorch_lightning 1.4, nltk): the test-time forward pass uses only `save_hyperparameters`
+    and `device` of `LightningModule`, so they replace any installed version (pytorch_lightning
+    2 no longer has the names the code imports)."""
+    import types
+
+    from torch import nn
+
+    if True:  # one block, so the stand-ins stay together
+
+        class LightningModule(nn.Module):
+            def save_hyperparameters(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            @property
+            def device(self) -> torch.device:
+                return next(self.parameters()).device
+
+        pl = types.ModuleType("pytorch_lightning")
+        pl.LightningModule = LightningModule  # type: ignore[attr-defined]
+        pl.__path__ = []  # a package, so its submodules import
+        types_ = types.ModuleType("pytorch_lightning.utilities.types")
+        types_.EPOCH_OUTPUT = types_.STEP_OUTPUT = Any  # type: ignore[attr-defined]
+        saving = types.ModuleType("pytorch_lightning.core.saving")
+        saving.ModelIO = object  # type: ignore[attr-defined]  # Lightning checkpoints only
+        sys.modules.update(
+            {
+                "pytorch_lightning": pl,
+                "pytorch_lightning.utilities": types.ModuleType("pytorch_lightning.utilities"),
+                "pytorch_lightning.utilities.types": types_,
+                "pytorch_lightning.core": types.ModuleType("pytorch_lightning.core"),
+                "pytorch_lightning.core.saving": saving,
+            }
+        )
+    if importlib.util.find_spec("nltk") is None:
+        nltk = types.ModuleType("nltk")
+        nltk.edit_distance = None  # type: ignore[attr-defined]  # used for metrics only
+        sys.modules["nltk"] = nltk
+
+
+def _strhub_model(src: Path, checkpoint: Path, model: str, experiment: str | None = None) -> Any:
+    """A model of baudm/parseq built as its `hubconf.py` does, with the released weights; needs
+    timm 0.4.12 (the version of its requirements.txt)."""
+    import yaml
+
+    from tysirai.models.safety import load_checkpoint
+
+    _training_stubs()
+    sys.path.insert(0, str(src))
+    config = yaml.safe_load((src / "configs" / "main.yaml").read_text())["model"]
+    config.update(yaml.safe_load((src / "configs/charset/94_full.yaml").read_text())["model"])
+    config.update(yaml.safe_load((src / f"configs/model/{model}.yaml").read_text()))
+    if experiment:
+        path = src / f"configs/experiment/{experiment}.yaml"
+        config.update(yaml.safe_load(path.read_text())["model"])
+    module, _, name = config.pop("_target_").rpartition(".")
+    system = getattr(importlib.import_module(module), name)(**config)
+    system.load_state_dict(load_checkpoint(checkpoint))
+    return system.eval()
+
+
+def parseq(src: Path, checkpoint: Path, images: torch.Tensor) -> dict[str, Any]:
+    """PARSeq of baudm/parseq v1.0.0, decoded as its `read.py`: bicubic 32 x 128, normalized
+    to [-1, 1], autoregressive decoding with one refinement, `tokenizer.decode` of the softmax."""
+    from tysirai.packs.str.nodes.processing import ImageProcessor
+
+    model = _strhub_model(src, checkpoint, "parseq")
+    pixels = ImageProcessor(
+        image_size=(32, 128), channels_size=3, resize_method="bicubic", normalize=[0.5, 0.5]
+    )(images=images)["pixels"]
+    with torch.inference_mode():
+        labels, _ = model.tokenizer.decode(model(pixels).softmax(-1))
     return {"text:labels": labels}

@@ -1,0 +1,6 @@
+# The released state dict (parseq-bb5792a6.pt) to the graph of config.json.
+schema: weight-map/1
+rules:
+  - rename: {match: 'encoder\.(.*)', to: 'nodes.model.encoder.\g<1>'}
+  - rename: {match: '(decoder|head|text_embed)\.(.*)', to: 'nodes.model.parseq.\g<1>.\g<2>'}
+  - rename: {match: 'pos_queries', to: 'nodes.model.parseq.pos_queries'}
