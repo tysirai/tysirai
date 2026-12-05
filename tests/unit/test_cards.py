@@ -345,12 +345,32 @@ def test_a_vlm_card_lists_the_model_its_graph_loads(tmp_path: Path) -> None:
         check_card(folder)
 
 
-def test_a_model_card_1_is_read_as_2(folder: Path) -> None:
+def test_older_cards_are_read_as_3(folder: Path) -> None:
     card = carded(folder)
-    assert card.card == "model-card/2"
-    old = card.model_dump(mode="json", exclude={"model_type", "external"}) | {
+    assert card.card == "model-card/3"
+    assert card.taxonomy is not None and card.taxonomy.task == "cls/toy"
+    two = card.model_dump(mode="json", exclude={"taxonomy"}) | {"card": "model-card/2"}
+    assert ModelCard.parse(two) == card.model_copy(update={"taxonomy": None})
+    one = card.model_dump(mode="json", exclude={"model_type", "external", "taxonomy"}) | {
         "card": "model-card/1"
     }
-    assert ModelCard.parse(old) == card  # the defaults of the two new fields
+    assert ModelCard.parse(one) == ModelCard.parse(two)  # the defaults of the fields of /2
     with pytest.raises(CardError, match="card"):
-        ModelCard.parse(old | {"card": "model-card/3"})
+        ModelCard.parse(two | {"card": "model-card/4"})
+
+
+def test_check_derives_the_record_of_a_card_2(folder: Path) -> None:
+    record = carded(folder).taxonomy
+    edit(folder, lambda d: d.pop("taxonomy") and d.update(card="model-card/2"))
+    assert check_card(folder).taxonomy == record
+    edit(folder, lambda d: d.update(card="model-card/3", taxonomy={"task": "cls/other"}))
+    with pytest.raises(CardError, match="taxonomy: the record differs"):
+        check_card(folder)
+
+
+def test_committed_json_schema_is_current() -> None:
+    path = Path(__file__).parents[2] / "docs" / "schema" / "model-card-3.json"
+    committed = json.loads(path.read_text(encoding="utf-8"))
+    assert committed == ModelCard.model_json_schema(), (
+        "regenerate docs/schema/model-card-3.json from ModelCard.model_json_schema()"
+    )

@@ -4,6 +4,16 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- Taxonomy registry (`tysirai.core.taxonomy`): a pack registers its `taxonomy.yaml` (`taxonomy/1`: tasks with their aliases, the families allowed in each role, methods) with `register_taxonomy`; the core merges the files and knows no topic.
+- Node declarations: `register_node(spec, roles={"prediction": "ctc"}, method="crnn")`; a node that is a whole model declares several roles.
+- The taxonomy record of a model (task, version of its taxonomy, nodes in each role with their family and method), derived from its graph. A term that the task does not know is an error; a task outside the taxonomy gives a record without a version. Every run records it under `taxonomy`.
+
+### Changed
+
+- Model cards are `model-card/3`, with the taxonomy record (`taxonomy`). A `model-card/2` card is read as `/3`, and `check_card` derives its record from the graph. JSON Schema: `docs/schema/model-card-3.json`.
+
 ## [0.0.5] - 2026-12-05
 
 Seven more STR models on the board: MGP-STR (two models), PARSeq, CLIP4STR-B (two models),
