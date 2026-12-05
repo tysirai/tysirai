@@ -107,6 +107,11 @@ def _mgp_fuse(
     return labels
 
 
+def _missing(module: str) -> bool:
+    """Neither installed nor already replaced by a stand-in (a second runner in one process)."""
+    return module not in sys.modules and importlib.util.find_spec(module) is None
+
+
 def _training_stubs() -> None:
     """Stand-ins for the training libraries that the PARSeq code imports at module level
     (pytorch_lightning 1.4, nltk): the test-time forward pass uses only `save_hyperparameters`
@@ -142,7 +147,7 @@ def _training_stubs() -> None:
                 "pytorch_lightning.core.saving": saving,
             }
         )
-    if importlib.util.find_spec("nltk") is None:
+    if _missing("nltk"):
         nltk = types.ModuleType("nltk")
         nltk.edit_distance = None  # type: ignore[attr-defined]  # used for metrics only
         sys.modules["nltk"] = nltk

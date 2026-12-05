@@ -212,7 +212,8 @@ class PARSeqDecoding(nn.Module):
                 if j < num_steps:
                     tgt_in[:, j] = p_i[:, 0].argmax(-1)
                     # the original stops when every image has an end; the earlier steps do
-                    # not depend on the later ones, so this changes no output
+                    # not depend on the later ones, and the refinement masks the tokens from
+                    # the end on, so this changes no output
                     if (tgt_in == self.eos_id).any(dim=-1).all():
                         break
             logits = torch.cat(steps, dim=1)
@@ -232,9 +233,10 @@ class PARSeqDecoding(nn.Module):
                 tgt_padding_mask = torch.zeros(pad.shape, device=device).masked_fill(
                     pad, float("-inf")
                 )
+                n = tgt_in.shape[1]  # fewer than num_steps after an early stop
                 tgt_out = self.decode(
-                    tgt_in, memory, tgt_mask, tgt_padding_mask, tgt_query=pos_queries,
-                    tgt_query_mask=query_mask[:, : tgt_in.shape[1]],
+                    tgt_in, memory, tgt_mask[:n, :n], tgt_padding_mask, tgt_query=pos_queries,
+                    tgt_query_mask=query_mask[:, :n],
                 )  # fmt: skip
                 logits = self.head(tgt_out)
         return logits

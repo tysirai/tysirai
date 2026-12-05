@@ -47,13 +47,17 @@ def tiny(**kwargs: object) -> PARSeqModel:
     return model.eval()
 
 
-def test_each_image_is_decoded_on_its_own() -> None:
-    """The early stop of the original depends on the batch; the logits must not."""
-    model = tiny()
-    images = torch.rand(3, 3, 32, 128)
+@pytest.mark.parametrize("dec_depth", [1, 2])
+def test_each_image_is_decoded_on_its_own(dec_depth: int) -> None:
+    """The early stop of the original depends on the batch; the logits must not, also after
+    the refinement (which masks the tokens from the end on)."""
+    model = tiny(dec_depth=dec_depth)
+    with torch.no_grad():
+        model.parseq.head.bias[0] += 2.0  # ends at different steps, so the batch stops early
+    images = torch.rand(6, 3, 32, 128)
     with torch.inference_mode():
         batch = model(images=images)["logits"]
-        alone = [model(images=images[i : i + 1])["logits"] for i in range(3)]
+        alone = [model(images=images[i : i + 1])["logits"] for i in range(6)]
     for i, single in enumerate(alone):
         steps = min(single.shape[1], batch.shape[1])
         assert torch.allclose(batch[i, :steps], single[0, :steps], atol=1e-5)
