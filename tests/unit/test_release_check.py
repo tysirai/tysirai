@@ -26,8 +26,14 @@ def row(model: str = "lab/a", **changes: Any) -> dict[str, Any]:
         "average": {"word_accuracy": 0.5, "one_minus_ned": 0.8},
         "groups": {"classic": {"word_accuracy": 0.5}},
         "datasets": {"A": {"n": 3, "word_accuracy": 0.5, "one_minus_ned": 0.8}},
+        "ci": [0.4, 0.6],
+        "rank_group": 1,
     }
     return {**base, **changes}
+
+
+def without_statistics(r: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in r.items() if k not in ("ci", "rank_group")}
 
 
 def board(*rows: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -38,11 +44,17 @@ def test_same_rows_agree_and_rank_is_not_compared() -> None:
     assert release.compare(board(row()), board(row(rank=2))) == []
 
 
-def test_statistics_are_compared_only_when_both_have_them() -> None:
-    new = row(ci=[0.4, 0.6], rank_group=1)
-    assert release.compare(board(new), board(row())) == []  # published board-results/1
-    changed = release.compare(board(new), board(row(ci=[0.4, 0.61], rank_group=1)))
+def test_statistics_are_compared_unless_the_published_board_has_none() -> None:
+    new, old = row(), without_statistics(row())
+    assert release.compare(board(new), board(old), statistics=False) == []  # board-results/1
+    changed = release.compare(board(new), board(row(ci=[0.4, 0.61])))
     assert changed == ["lab/a@v1: ci changed: [0.4, 0.61] -> [0.4, 0.6]"]
+    no_ci = {k: v for k, v in new.items() if k != "ci"}
+    assert release.compare(board(new), board(no_ci)) == ["lab/a@v1: ci missing"]
+    assert release.compare(board(old), board(new)) == [
+        "lab/a@v1: ci missing",
+        "lab/a@v1: rank_group missing",
+    ]
 
 
 def test_changes_and_missing_models_are_listed() -> None:

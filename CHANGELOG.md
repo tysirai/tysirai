@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.0.4] - 2026-12-05
+
+VLMs and statistics on the board: the STR board has 18 models (11 STR models, among them ASTER,
+and 7 VLMs evaluated zero-shot), each row with a 95% interval and a rank group, and the scores
+are written into the model cards on Hugging Face. The board snapshot of this release is `2026.2`.
+
 ### Added
 
 - VLM nodes: `vlm.ChatPrompt@1` (images and a fixed instruction to chat conversations), `vlm.External@1` (greedy generation with a `transformers` image-text-to-text model loaded from its own repository at a pinned commit) and `str.WordParser@1` (one word per answer, and whether the answer was clean). The prompt, the model commit, the generation settings and the parsing rules are part of the graph, so they are part of the run identity.
@@ -24,6 +30,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Fixed
 
+- `scripts/release_check.py` skipped a missing `ci` or `rank_group` on every board; now only a published `board-results/1` board may lack them.
 - The Hugging Face README wrote a license that is not a Hub id as `license_name` unchanged; the Hub accepts only lowercase letters, digits, `-` and `.` there, so it is now written in those characters.
 
 ## [0.0.3] - 2026-12-04
