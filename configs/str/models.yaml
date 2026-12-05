@@ -21,8 +21,9 @@
 #   external         repositories that external nodes of the graph load (card field external)
 #   reference        models outside DTR: runner (scripts/str_original.py) and commit of the
 #                    original code whose outputs make the fidelity set
-#   checkpoint_format  lightning for a PyTorch Lightning checkpoint (read by
-#                    scripts/str_original.py lightning_checkpoint); absent otherwise
+#   checkpoint_format  lightning or mmengine for a training checkpoint of PyTorch Lightning or
+#                    MMEngine (read by scripts/str_original.py training_checkpoint); absent
+#                    otherwise
 #   card_notes       notes of the card, besides the conversion note that the script writes
 #   dtr_notes        Conversion.notes of from_dtr for the DTR configuration
 #   notes            other differences and fixes
@@ -564,7 +565,7 @@ models:
       - >-
         The checkpoint is a PyTorch Lightning file, which torch.load(weights_only=True)
         refuses; stage reads its state_dict with the restricted unpickler of
-        scripts/str_original.py (lightning_checkpoint).
+        scripts/str_original.py (training_checkpoint).
 
   CLIP4STR-B-Synth-STR:
     kind: hosted
@@ -593,3 +594,50 @@ models:
     notes:
       - >-
         The checkpoint is a PyTorch Lightning file, read as for CLIP4STR-B-STR.
+
+  MAERec-B-STR:
+    kind: hosted
+    case_sensitive: true
+    reference:
+      runner: maerec
+      commit: 7fbb89a8e33b80e184d3aea8c3270f6d697827bf
+    checkpoint_format: mmengine
+    card_notes:
+      - >-
+        Not in DTR. The weight map is configs/str/<name>/weight_map.yaml of the TysirAI
+        repository. The fidelity set holds the outputs of the original model (the ViT
+        backbone, MAERecDecoder and AttentionPostprocessor of mmocr-dev-1.x in the
+        repository, with the settings of configs/textrecog/maerec/maerec_b_union14m.py).
+      - >-
+        The images are processed as the MMOCR test pipeline: BGR, resized to 32 x 128 with
+        bilinear interpolation without antialiasing (as OpenCV, computed with torch; at most
+        one grey level from OpenCV), normalized with the ImageNet statistics.
+      - >-
+        Predicts 91 characters (letters in both cases, digits, punctuation and space); the
+        protocol compares words in lower case without punctuation.
+    paper: >-
+      Jiang et al., "Revisiting Scene Text Recognition: A Data Perspective", ICCV 2023,
+      arXiv:2307.08723
+    code: https://github.com/Mountchicken/Union14M
+    code_license: MIT
+    weights_license: MIT
+    copyright: Copyright (c) 2023 Qing Jiang
+    copyright_note: From LICENSE of the repository (MIT).
+    weights_license_note: >-
+      Released on the release page of the repository (Checkpoint), which is under MIT; no
+      separate license is stated for the weights. The backbone was pre-trained with MAE on
+      Union14M-U before the training on Union14M-L.
+    originals:
+      - file: maerec_b_union14m.pth
+    download:
+      - url: https://github.com/Mountchicken/Union14M/releases/download/Checkpoint/maerec_b_union14m.pth
+        label: release Checkpoint
+    training_data: [Union14M-L]
+    training_data_note: >-
+      The README of the repository: MAERec fine-tuned on Union14M-L, after MAE pre-training of
+      the ViT backbone on Union14M-U (unlabelled).
+    notes:
+      - >-
+        The checkpoint is an MMEngine training file, which torch.load(weights_only=True)
+        refuses; stage reads its state_dict with the restricted unpickler of
+        scripts/str_original.py (training_checkpoint).

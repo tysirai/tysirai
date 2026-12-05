@@ -32,9 +32,9 @@ def test_reads_the_state_dict_and_runs_no_pickled_code(tmp_path: Path) -> None:
     weight = torch.arange(6.0).view(2, 3)
     torch.save({"state_dict": {"w": weight}, "optimizer": Payload(), "hp": {"a": 1}}, path)
     CALLS.clear()
-    data = str_original.lightning_checkpoint(path)
+    data = str_original.training_checkpoint(path)
     assert CALLS == []
-    assert torch.equal(str_original.lightning_state(path)["w"], weight)
+    assert torch.equal(str_original.training_state(path)["w"], weight)
     assert data["hp"] == {"a": 1}
 
 
@@ -54,4 +54,4 @@ def test_refuses_a_state_dict_with_other_values(tmp_path: Path) -> None:
     path = tmp_path / "x.ckpt"
     torch.save({"state_dict": {"w": Payload()}}, path)
     with pytest.raises(ValueError, match="other than tensors"):
-        str_original.lightning_checkpoint(path)
+        str_original.training_checkpoint(path)
