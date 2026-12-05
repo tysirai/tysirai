@@ -152,5 +152,5 @@ This product includes software ported from the following projects:
 
 - DTR (DeepTextRecognition), Copyright 2026 Salah Eddine Bekhouche, Apache License,
   Version 2.0: the STR nodes in src/tysirai/packs/str/nodes/ are ported from it, except
-  srn.py and lmim.py, which are written here, and mgp.py, parseq.py, clip4str.py and
-  maerec.py, which are not from DTR (see docs/str-nodes.md, Section 3).
+  srn.py and lmim.py, which are written here, and mgp.py, parseq.py, clip4str.py,
+  maerec.py and abinet.py, which are not from DTR (see docs/str-nodes.md, Section 3).
