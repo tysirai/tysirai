@@ -4,6 +4,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-05
+
+Seven more STR models on the board: MGP-STR (two models), PARSeq, CLIP4STR-B (two models),
+MAERec-B and ABINet, converted from their original releases and checked against the original
+code on the whole protocol. The STR board has 25 models (18 STR models and 7 VLMs). The board
+snapshot of this release is `2026.3`.
+
 ### Added
 
 - MGP-STR nodes: `str.MGPSTRModel@1` (the `MgpstrForSceneTextRecognition` of `transformers`, with the LayerNorm epsilon of the original blocks, `block_norm_eps`), `str.MGPSTRCharDecoder@1`, `str.MGPSTRSubwordDecoder@1` (an `external` node: the slow GPT-2 or BERT tokenizer of its repository at a pinned commit) and `str.MGPSTRFusion@1`, with the decoding and fusion of the original test code.
