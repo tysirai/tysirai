@@ -641,3 +641,50 @@ models:
         The checkpoint is an MMEngine training file, which torch.load(weights_only=True)
         refuses; stage reads its state_dict with the restricted unpickler of
         scripts/str_original.py (training_checkpoint).
+
+  ABINet-STR:
+    kind: hosted
+    case_sensitive: true
+    reference:
+      runner: abinet
+      commit: 315d19be8ef473a864950ab497a649a69e37c6a4
+    card_notes:
+      - >-
+        Not in DTR. The ABINet of the PARSeq release, retrained there on real data. The weight
+        map is configs/str/<name>/weight_map.yaml of the TysirAI repository. The fidelity set
+        holds the outputs of the original model (strhub/models/abinet of the repository, with
+        the settings of configs/model/abinet.yaml: three refinements of the language model and
+        the fusion).
+      - >-
+        The TysirAI nodes (str.ABINetModel@1) were written from the ABINet paper and the names
+        and shapes of the checkpoint, and checked against the original model run as a black
+        box. The ABINet code of the repository (strhub/models/abinet, all files but
+        system.py) is under the license of FangShancheng/ABINet, for non-commercial
+        purposes, and was not ported.
+      - >-
+        Predicts 94 characters (letters in both cases, digits and punctuation); the protocol
+        compares words in lower case without punctuation.
+    paper: >-
+      Fang et al., "Read Like Humans: Autonomous, Bidirectional and Iterative Language
+      Modeling for Scene Text Recognition", CVPR 2021, arXiv:2103.06495
+    code: https://github.com/baudm/parseq
+    code_license: Apache-2.0
+    code_license_note: >-
+      The repository is under Apache-2.0, except strhub/models/abinet (all files but
+      system.py), which is under the license of FangShancheng/ABINet ("ABINet for
+      non-commercial purposes"). TysirAI uses none of those files.
+    weights_license: Apache-2.0
+    copyright: *parseq_copyright
+    copyright_note: *parseq_copyright_note
+    weights_license_note: >-
+      Released on the release page of the repository (v1.0.0), which is under Apache-2.0; no
+      separate license is stated for the weights. They were trained with the ABINet code of
+      the repository (see code_license_note).
+    originals:
+      - file: abinet-1d1e373e.pt
+    download:
+      - url: https://github.com/baudm/parseq/releases/download/v1.0.0/abinet-1d1e373e.pt
+        label: release v1.0.0
+    training_data: *parseq_real
+    training_data_note: *parseq_real_note
+    notes: []

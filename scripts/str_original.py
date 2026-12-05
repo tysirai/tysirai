@@ -13,7 +13,7 @@ The PARSeq code needs timm 0.4.12 (its requirements.txt), first on the path; its
 libraries are replaced by stand-ins (`_training_stubs`).
 
 Built on: torch, transformers (the slow GPT-2 and BERT tokenizers of MGP-STR), timm 0.4.12
-(PARSeq), the original code.
+(PARSeq and its ABINet), the original code.
 """
 
 from __future__ import annotations
@@ -243,6 +243,44 @@ def parseq(src: Path, checkpoint: Path, device: str = "cpu") -> Predict:
     from tysirai.packs.str.nodes.processing import ImageProcessor
 
     model = _strhub_model(src, checkpoint, "parseq").to(device)
+    process = ImageProcessor(
+        image_size=(32, 128), channels_size=3, resize_method="bicubic", normalize=[0.5, 0.5]
+    )
+
+    def predict(images: torch.Tensor | list[torch.Tensor]) -> dict[str, Any]:
+        with torch.inference_mode():
+            pixels = _pixels(process, images, device)
+            labels, _ = model.tokenizer.decode(model(pixels).softmax(-1))
+        return {"text:labels": labels}
+
+    return predict
+
+
+def _old_decoder_layers(model: Any) -> None:
+    """The ABINet decoder layers have no `self_attn`, which `nn.TransformerDecoder` of recent
+    PyTorch reads, and take fewer arguments than it passes: give them both (no change to the
+    computation)."""
+    import inspect
+    import types
+
+    for module in model.modules():
+        if type(module).__name__ == "TransformerDecoderLayer" and not hasattr(module, "self_attn"):
+            object.__setattr__(module, "self_attn", types.SimpleNamespace(batch_first=False))
+            accepted = inspect.signature(module.forward).parameters
+            forward = module.forward
+            module.forward = lambda *a, _f=forward, _p=accepted, **k: _f(  # type: ignore[method-assign]
+                *a, **{n: v for n, v in k.items() if n in _p}
+            )
+
+
+def abinet(src: Path, checkpoint: Path, device: str = "cpu") -> Predict:
+    """ABINet of baudm/parseq v1.0.0 (run as a black box), as `parseq`: bicubic 32 x 128,
+    normalized to [-1, 1], the logits of the last alignment, `tokenizer.decode` of the softmax."""
+    from tysirai.packs.str.nodes.processing import ImageProcessor
+
+    model = _strhub_model(src, checkpoint, "abinet")
+    _old_decoder_layers(model)
+    model = model.to(device)
     process = ImageProcessor(
         image_size=(32, 128), channels_size=3, resize_method="bicubic", normalize=[0.5, 0.5]
     )

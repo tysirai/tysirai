@@ -1,0 +1,4 @@
+# The released state dict (abinet-1d1e373e.pt) to the graph of config.json.
+schema: weight-map/1
+rules:
+  - rename: {match: 'model\.(.*)', to: 'nodes.model.\g<1>'}

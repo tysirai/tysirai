@@ -58,6 +58,6 @@ The zoo test (`tests/zoo/test_zoo.py`) checks every model of every board specifi
 the core or of a node that changes an output of a published model fails it.
 
 1. It runs in the `zoo` job of CI on every pull request, on CPU, with the downloads kept in the
-   CI cache (about 4.4 GB for the 17 STR models and the tokenizers of MGP-STR and CLIP4STR, VLMs skipped).
+   CI cache (about 4.6 GB for the 18 STR models and the tokenizers of MGP-STR and CLIP4STR, VLMs skipped).
 2. Locally it runs with `TYSIRAI_ZOO=1 pytest tests/zoo`; without the variable it is skipped,
    so the other test jobs do not download the models.
