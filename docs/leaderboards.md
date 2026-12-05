@@ -157,7 +157,8 @@ python scripts/release_check.py boards/str.yaml --runs RUNS [--revision main | -
 ```
 
 For every model, the run, the primary value, the averages, the group averages and the scores of
-every dataset must be the same; the interval and the rank group too, when both boards have them. The script lists
+every dataset must be the same, and so must the interval and the rank group, which every row has unless
+the published board is of schema `board-results/1`. The script lists
 every difference and exits with 1 when there is one. The published board is read from its
 results dataset (`--revision`, default `main`) or from a folder (`--published`).
 

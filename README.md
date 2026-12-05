@@ -2,7 +2,7 @@
 
 **One framework from research to deployment.** TysirAI loads the major datasets of a field in a uniform way, runs old and new models (including vision-language models) under one protocol, trains new methods with little code, and reports results that are traceable to their predictions.
 
-> **Status:** early development. v0.0.3 adds dataset cards, evaluation and the first leaderboard: 10 scene text recognition models evaluated on 18 test sets, shown on the [STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard). Training comes in a later release.
+> **Status:** early development. v0.0.4 puts 18 scene text recognition models on the [STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard): 11 STR models and 7 vision-language models evaluated zero-shot on 18 test sets, with confidence intervals and rank groups. Training comes in a later release.
 
 ## Install
 

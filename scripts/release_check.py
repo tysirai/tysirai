@@ -35,7 +35,8 @@ from tysirai.runs.leaderboard import build_board, load_board
 from tysirai.runs.store import RunStore
 
 COMPARED = ("run", "primary", "average", "groups", "datasets", "ci", "rank_group")
-"""Fields of a row that must not change; `ci` and `rank_group` only when both rows have them."""
+"""Fields of a row that must not change; `ci` and `rank_group` only for a `board-results/2`
+published board (a `board-results/1` board has no statistics)."""
 
 
 def _rows(folder: Path) -> dict[str, dict[str, Any]]:
@@ -79,16 +80,25 @@ def _same(a: Any, b: Any) -> bool:
     return bool(a == b)
 
 
-def compare(rebuilt: dict[str, dict[str, Any]], published: dict[str, dict[str, Any]]) -> list[str]:
-    """The differences between two boards, as lines; empty when they agree."""
+def compare(
+    rebuilt: dict[str, dict[str, Any]],
+    published: dict[str, dict[str, Any]],
+    *,
+    statistics: bool = True,
+) -> list[str]:
+    """The differences between two boards, as lines; empty when they agree.
+
+    `statistics` is false when the published board has no statistics (`board-results/1`); then
+    `ci` and `rank_group` are not compared. Otherwise every row must have them.
+    """
     problems = [f"{m}: not on the published board" for m in sorted(set(rebuilt) - set(published))]
     problems += [f"{m}: not rebuilt" for m in sorted(set(published) - set(rebuilt))]
     for model in sorted(set(rebuilt) & set(published)):
         new, old = rebuilt[model], published[model]
         for key in COMPARED:
             if key not in new or key not in old:
-                if key in ("ci", "rank_group"):
-                    continue  # boards of board-results/1 have no statistics
+                if key in ("ci", "rank_group") and not statistics:
+                    continue
                 problems.append(f"{model}: {key} missing")
             elif not _same(new[key], old[key]):
                 problems.append(f"{model}: {key} changed: {old[key]!r} -> {new[key]!r}")
@@ -111,8 +121,9 @@ def main(argv: list[str] | None = None) -> int:
     with tempfile.TemporaryDirectory() as tmp:
         report = build_board(spec, [RunStore(r) for r in args.runs], Path(tmp) / "board")
         rebuilt = {f"{r['model']}@{r['version']}": r for r in report.rows}
-    published = _rows(_published(args, spec.name))
-    problems = compare(rebuilt, published)
+    folder = _published(args, spec.name)
+    schema = json.loads((folder / "board.json").read_text(encoding="utf-8"))["schema"]
+    problems = compare(rebuilt, _rows(folder), statistics=schema != "board-results/1")
     for line in problems:
         print(line)
     print(f"{len(rebuilt)} rows rebuilt, {len(problems)} differences")
