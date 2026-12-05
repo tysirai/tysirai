@@ -393,6 +393,7 @@ def cmd_reference(options: argparse.Namespace) -> None:
         images = load_file(work / "inputs.safetensors")["images"]
         predict = getattr(runners, spec["reference"]["runner"])(Path(src), checkpoint)
         outputs = predict(images)
+        del predict  # the next model loads only after this one is released
         text = json.dumps(outputs, indent=2) + "\n"
         (work / REFERENCE).write_text(text, encoding="utf-8")
         print(f"{name}: original labels {outputs['text:labels']}")
