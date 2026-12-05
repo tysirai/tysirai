@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -368,8 +369,8 @@ def test_dataset_readme_is_the_card_without_data() -> None:
 
     catalog = Path(__file__).parents[2] / "catalog" / "datasets"
     cards = load_catalog(catalog)
-    for dataset in cards.values():  # every card of the catalog passes the Hub's own check
-        DatasetCard(export_dataset_readme(dataset)).validate(repo_type="dataset")
+    for dataset in cards.values():  # every card of the catalog gives a readable header
+        assert DatasetCard(export_dataset_readme(dataset)).data.to_dict()["tysirai"]["name"]
     card = cards["tysirai/IIIT5K-STR"]
     text = export_dataset_readme(card)
     meta = DatasetCard(text).data.to_dict()
@@ -382,3 +383,15 @@ def test_dataset_readme_is_the_card_without_data() -> None:
     )
     meta = DatasetCard(export_dataset_readme(other)).data.to_dict()
     assert meta["license"] == "other" and meta["license_name"] == "vgg-terms-of-access"
+
+
+@pytest.mark.network
+@pytest.mark.skipif(os.environ.get("TYSIRAI_HF_TEST") != "1", reason="set TYSIRAI_HF_TEST=1")
+def test_dataset_readmes_pass_the_hub_check() -> None:
+    from huggingface_hub import DatasetCard
+
+    from tysirai.catalog.cards import load_catalog
+    from tysirai.hosts.exporters.huggingface import export_dataset_readme
+
+    for card in load_catalog(Path(__file__).parents[2] / "catalog" / "datasets").values():
+        DatasetCard(export_dataset_readme(card)).validate(repo_type="dataset")  # a Hub request
