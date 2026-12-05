@@ -256,7 +256,37 @@ by a few predictions; the board names the run of each row, with its device and v
 
 </details>
 
-## 6. Reproduce
+## 6. MGP-STR against the published results
+
+The README of the original (OCR/MGP-STR, commit fb6187e) reports the fused answer ("Fuse") of
+each released model. The values below are word accuracy in percent; the test sets of the README
+are named as there.
+
+| Model | Dataset (README) | README | TysirAI | Our test set |
+|---|---|---|---|---|
+| MGP-STR-Base-STR | IIIT | 96.2 | 96.2 | IIIT5K (3000) |
+| MGP-STR-Base-STR | SVT | 94.9 | 95.7 | SVT (647) |
+| MGP-STR-Base-STR | IC13_857 | 97.6 | 95.0 | IC13 (1095) |
+| MGP-STR-Base-STR | IC15_1811 | 87.9 | 83.7 | IC15 (2077) |
+| MGP-STR-Base-STR | SVTP | 90.2 | 90.2 | SVTP (645) |
+| MGP-STR-Base-STR | CUTE | 89.2 | 89.2 | CUTE80 (288) |
+| MGP-STR-Base-Union14M-STR | IIIT | 98.5 | 98.1 | IIIT5K (3000) |
+| MGP-STR-Base-Union14M-STR | SVT | 98.5 | 98.3 | SVT (647) |
+| MGP-STR-Base-Union14M-STR | IC13_1015 | 98.6 | 98.3 | IC13 (1095) |
+| MGP-STR-Base-Union14M-STR | IC15_2077 | 89.9 | 90.0 | IC15 (2077) |
+| MGP-STR-Base-Union14M-STR | SVTP | 97.2 | 95.5 | SVTP (645) |
+| MGP-STR-Base-Union14M-STR | CUTE | 98.3 | 97.9 | CUTE80 (288) |
+
+1. IC13 and IC15 of the README are other subsets (857, 1015 and 1811 images) than those of
+   `str/benchmark@v1` (1095 and 2077), so these rows are not comparable, except IC15_2077 of the
+   Union14M model (89.9 against 90.0).
+2. On the same images, the predictions of the converted models equal those of the original
+   code with the decoding of its `test_final.py` on 99.96% of the 63,840 samples (Section 1).
+   The other differences are therefore not in the model or the decoding, but in the test data
+   or the evaluation of the README (its copies of the test sets, its label filtering); we did
+   not find their cause. The largest is SVTP for the Union14M model (1.7 points, 11 images).
+
+## 7. Reproduce
 
 ```bash
 tysirai data scan /path/to/str-datasets
