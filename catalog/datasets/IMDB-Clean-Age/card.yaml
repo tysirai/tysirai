@@ -1,0 +1,81 @@
+card: dataset-card/2
+name: tysirai/IMDB-Clean-Age
+version: v1
+title: IMDB-Clean
+tasks:
+- face/age/real
+lineage:
+  paper: 'Lin, Shen, Wang and Pantic, "FP-Age: Leveraging Face Parsing Attention for Facial Age Estimation
+    in the Wild", IEEE Transactions on Image Processing, https://arxiv.org/abs/2106.11145'
+  source: https://github.com/yiminglin-ai/imdb-clean
+  images: IMDB-WIKI (Rothe, Timofte and Van Gool), https://data.vision.ee.ethz.ch/cvl/rrothe/imdb-wiki/
+license:
+  name: MIT (annotations); IMDB-WIKI terms (images, academic research only)
+  url: https://github.com/yiminglin-ai/imdb-clean
+  redistribution: unstated
+  commercial: forbidden
+  checked: '2026-12-05'
+acquire:
+  access: open
+  source: https://github.com/yiminglin-ai/imdb-clean
+  instructions: 'Run run_all.sh of the repository: it downloads the IMDB-WIKI images and writes the crops
+    of imdb-clean-1024.'
+governance:
+  status: active
+  access: public
+  allowed_uses:
+  - research
+  - no_redistribution
+  - no_commercial
+  personal_data:
+  - faces
+  - names
+samples:
+  id: '{filename}'
+  media:
+    image: image
+layers:
+  age:
+    level: sample
+    type: age.real
+    scheme: age in years (photo year minus birth year, cleaned), column age of csvs/imdb_<split>_new.csv
+    coverage: 1.0
+    sensitive: false
+  gender:
+    level: sample
+    type: face.gender
+    scheme: 'column gender: M or F'
+    coverage: 1.0
+    sensitive: false
+  box:
+    level: instance
+    type: det.boxes
+    scheme: face box x_min, y_min, x_max, y_max
+    coverage: 1.0
+    sensitive: false
+  identity:
+    level: sample
+    type: face.identity
+    scheme: IMDb person id, the first part of the file name
+    coverage: 1.0
+    sensitive: false
+splits:
+  train:
+    size: 183887
+    official: true
+  valid:
+    size: 45972
+    official: true
+  test:
+    size: 56087
+    official: true
+variants: {}
+notes:
+- Split sizes are the rows of csvs/imdb_<split>_new.csv at commit 08b455ad7d24ed2906d4c94aad6018c5e0b37ce9;
+  the paper gives 287,683 images of 7,046 subjects, the three files hold 285,946 rows of 7,041 ids.
+- The test set shares no identity with train and valid; train and valid share 5,303 identities.
+- 'SHA-256 of the split files at that commit: train 830998d724175397042720ecc3fbd1823eba4eba0b6424d971df2b8dc8f203c0,
+  valid 6b250e6b43d2906bf2227872885e003f17a6746af16052e48e6378d147751242, test 24279176790d3aabdc1b79c8dd65778f3c9fd8e1efb7ce52bdfb409355229eee.'
+- The MIT license covers the annotations only; the images keep the IMDB-WIKI terms, and their copyright
+  stays with their owners.
+- The IEEE TIP volume and DOI of the paper were not checked.
