@@ -380,8 +380,8 @@ def cmd_reference(options: argparse.Namespace) -> None:
         work = staging / WORK / name
         (checkpoint,) = original_paths(spec, Path(options.originals))
         images = load_file(work / "inputs.safetensors")["images"]
-        run = getattr(runners, spec["reference"]["runner"])
-        outputs = run(Path(src), checkpoint, images)
+        predict = getattr(runners, spec["reference"]["runner"])(Path(src), checkpoint)
+        outputs = predict(images)
         text = json.dumps(outputs, indent=2) + "\n"
         (work / REFERENCE).write_text(text, encoding="utf-8")
         print(f"{name}: original labels {outputs['text:labels']}")
