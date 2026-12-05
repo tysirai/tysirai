@@ -8,7 +8,7 @@ generated from it.
 
 | Field | Content |
 |---|---|
-| `card` | Card schema version, `model-card/1`. |
+| `card` | Card schema version, `model-card/2`. A `model-card/1` card (without `model_type` and `external`) is read as `/2` with their defaults. |
 | `name`, `version` | Logical name `org/name` and frozen version `v1`, `v2`, ... |
 | `kind` | `hosted` (the weights are in the repository) or `rebuild` (they are produced locally). |
 | `task` | Task of the graph, for example `str/recognition`. |
@@ -28,7 +28,7 @@ A reference that has not been checked is written `[CITATION NEEDED]`; it is the 
 ## 2. Example
 
 ```yaml
-card: model-card/1
+card: model-card/2
 name: tysirai/toy
 version: v1
 kind: hosted

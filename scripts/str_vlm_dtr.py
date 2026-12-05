@@ -29,7 +29,7 @@ import yaml
 
 from tysirai.eval.protocol import load_protocol
 from tysirai.runs.leaderboard import load_board
-from tysirai.runs.store import RunStore
+from tysirai.runs.store import RunError, RunStore
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -98,7 +98,12 @@ def main() -> None:
     pinned = {m.split("@")[0].split("/")[1]: m for m in load_board(ROOT / "boards/str.yaml").models}
     protocol = load_protocol("str/benchmark@v1")
     store = RunStore(options.runs)
-    runs = [store.get(rid) for rid in store.ids()]
+    runs = []
+    for rid in store.ids():
+        try:
+            runs.append(store.get(rid))
+        except (RunError, OSError, ValueError) as exc:  # a broken folder must not stop the rest
+            print(f"skipped {rid}: {type(exc).__name__}")
     rows = []
     for name, spec in vlms.items():
         model = pinned[name]
@@ -111,7 +116,8 @@ def main() -> None:
             print(f"{model}: no complete run")
             continue
         path = options.dtr / f"vlm_predictions_{spec['repository'].split('/')[1]}.jsonl"
-        result = compare(found[-1], dtr_predictions(path), protocol)
+        latest = max(found, key=lambda r: r.record["finished"])  # as str_compare.py
+        result = compare(latest, dtr_predictions(path), protocol)
         rows.append((model, result))
     if options.markdown:
         print("| Model | Samples | Identical | Same result | Ours | DTR | Difference |")

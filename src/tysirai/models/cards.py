@@ -31,7 +31,9 @@ from tysirai.models.fidelity import EXPECTED, EXPECTED_JSON, INPUTS
 from tysirai.models.remap import RemapError, WeightMap
 
 CARD_NAME = "tysirai_card.yaml"
-CARD_SCHEMA: Literal["model-card/1"] = "model-card/1"
+CARD_SCHEMA: Literal["model-card/2"] = "model-card/2"
+"""`model-card/2` adds `model_type` and `external`; a `model-card/1` card is read as `/2` with
+their defaults (`migrate_card`)."""
 CITATION_NEEDED = "[CITATION NEEDED]"
 """Placeholder for a reference that has not been checked yet."""
 
@@ -175,7 +177,7 @@ class ExternalModel(_Strict):
 class ModelCard(_Strict):
     """The card of one published model version."""
 
-    card: Literal["model-card/1"] = CARD_SCHEMA
+    card: Literal["model-card/2"] = CARD_SCHEMA
     name: NonEmpty
     """Logical name `org/name`."""
     version: NonEmpty
@@ -261,13 +263,24 @@ class ModelCard(_Strict):
         if not isinstance(data, dict):
             raise CardError(["the card must be a mapping"], source)
         try:
-            return cls.model_validate(data)
+            return cls.model_validate(migrate_card(data))
         except ValidationError as exc:
             errors = [
                 f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['msg']}"
                 for e in exc.errors()
             ]
             raise CardError(errors, source) from None
+
+
+def migrate_card(data: dict[str, Any]) -> dict[str, Any]:
+    """Card data of an older schema as `model-card/2`; other data is returned unchanged.
+
+    `model-card/1` has no `model_type` and no `external`, so their defaults apply. The VLM cards
+    published before `/2` existed are `/1` with these two fields; they are read the same way.
+    """
+    if data.get("card") == "model-card/1":
+        return {**data, "card": CARD_SCHEMA}
+    return data
 
 
 def make_card(

@@ -343,3 +343,14 @@ def test_a_vlm_card_lists_the_model_its_graph_loads(tmp_path: Path) -> None:
     edit(folder, lambda d: d.pop("external"))
     with pytest.raises(CardError, match="does not list"):
         check_card(folder)
+
+
+def test_a_model_card_1_is_read_as_2(folder: Path) -> None:
+    card = carded(folder)
+    assert card.card == "model-card/2"
+    old = card.model_dump(mode="json", exclude={"model_type", "external"}) | {
+        "card": "model-card/1"
+    }
+    assert ModelCard.parse(old) == card  # the defaults of the two new fields
+    with pytest.raises(CardError, match="card"):
+        ModelCard.parse(old | {"card": "model-card/3"})
