@@ -1,6 +1,6 @@
 # STR models: measured results
 
-The 11 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
+The 13 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
 (see [Protocols](protocols.md)), one run per model. The VLMs are zero-shot (see [VLMs](vlm.md)). The values are word accuracy in percent; `classic`, `harder` and `u14m` are
 the unweighted averages of the protocol groups.
 
