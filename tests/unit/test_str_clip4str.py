@@ -87,3 +87,23 @@ def test_forward_gives_the_cross_decoder_logits(refine_iters: int) -> None:
     with torch.inference_mode():
         out = node(images=torch.rand(2, 3, 32, 32))["logits"]
     assert out.shape[0] == 2 and 1 <= out.shape[1] <= 5 and out.shape[2] == len(node.itos)
+
+
+@pytest.mark.parametrize("dec_depth", [1, 2])
+def test_each_image_is_decoded_on_its_own(dec_depth: int) -> None:
+    """The batch stops at its longest image; the refinement masks the tokens from the end on and
+    reads only the decoded steps, so the logits do not depend on the batch."""
+    torch.manual_seed(0)
+    node = small(dec_depth=dec_depth)
+    for p in node.parameters():
+        torch.nn.init.normal_(p, std=0.5)
+    with torch.no_grad():
+        node.visual_decoder.head.bias[0] += 2.0  # ends at different steps
+        node.cross_decoder.head.bias[0] += 2.0
+    images = torch.rand(6, 3, 32, 32)
+    with torch.inference_mode():
+        batch = node(images=images)["logits"]
+        alone = [node(images=images[i : i + 1])["logits"] for i in range(6)]
+    for i, single in enumerate(alone):
+        steps = min(single.shape[1], batch.shape[1])
+        assert torch.allclose(batch[i, :steps], single[0, :steps], atol=1e-5)

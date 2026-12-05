@@ -225,18 +225,20 @@ class CLIP4STRModel(Node):
             # the cloze mask; as in the original, content_mask is the same tensor
             query_mask[torch.triu(torch.ones_like(query_mask, dtype=torch.bool), 2)] = 0
             bos = torch.full((bs, 1), vis.bos_id, dtype=torch.long, device=device)
+            n = logits.shape[1]  # the decoded steps (fewer than num_steps after an early stop)
+            content = content_mask[:n, :n]
             for _ in range(self.refine_iters):
                 tgt_in = torch.cat([bos, logits[:, :-1].argmax(-1)], dim=1)
                 logits = vis.head(
                     vis.decode(
-                        tgt_in, memory, content_mask, _padding(tgt_in, vis.eos_id),
+                        tgt_in, memory, content, _padding(tgt_in, vis.eos_id),
                         tgt_query=vis_pos, tgt_query_mask=query_mask[:, : tgt_in.shape[1]],
                     )
                 )  # fmt: skip
                 tgt_in = torch.cat([bos, cross_logits[:, :-1].argmax(-1)], dim=1)
                 cross_logits = crs.head(
                     crs.decode(
-                        tgt_in, self.cross_memory(logits, memory), content_mask,
+                        tgt_in, self.cross_memory(logits, memory), content,
                         _padding(tgt_in, crs.eos_id), tgt_query=crs_pos,
                         tgt_query_mask=query_mask[:, : tgt_in.shape[1]],
                     )
