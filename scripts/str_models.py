@@ -40,10 +40,10 @@ hand, `stage` converts its original checkpoint (`--originals ORIG`, the files of
 with `configs/str/<name>/weight_map.yaml`, and the reference outputs come from the original
 code instead of DTR:
 
-    MODELS="--model MGP-STR-Base-STR --model MGP-STR-Base-Union14M-STR"
-    ORIGINAL_SRC=MGP python scripts/str_models.py reference --staging DIR --originals O $MODELS
-    MODELS="--model PARSeq-STR"
-    ORIGINAL_SRC=PARSEQ python scripts/str_models.py reference --staging DIR --originals O $MODELS
+    M="--model MGP-STR-Base-STR --model MGP-STR-Base-Union14M-STR"
+    ORIGINAL_SRC=MGP python scripts/str_models.py reference --staging DIR --originals ORIG $M
+    M="--model PARSeq-STR"
+    ORIGINAL_SRC=PARSEQ python scripts/str_models.py reference --staging DIR --originals ORIG $M
 
 `ORIGINAL_SRC` is the folder of the original code of the selected models (at the commit of
 their `reference.commit`), so one run selects only models of one repository; the runner of
@@ -297,6 +297,9 @@ def cmd_stage(options: argparse.Namespace) -> None:
         model.save_pretrained(folder)
         work = staging / WORK / name
         work.mkdir(parents=True, exist_ok=True)
+        # outputs made from an earlier staging must be made again from this one
+        for stale in (REFERENCE, "dtr.json", DRAFT):
+            (work / stale).unlink(missing_ok=True)
         if spec["kind"] == "hosted" and spec["code_license"] != "unknown":
             text, source = license_text(spec)
             (folder / "LICENSE").write_bytes(text.encode("utf-8"))
