@@ -15,6 +15,7 @@
 - [Rebuild repositories](rebuild.md): weight maps that produce the weights of a model locally from its original checkpoint.
 - [DTR configurations](dtr.md): converting DTR `PipelineConfig` files and weights to TysirAI.
 - [VLMs](vlm.md): vision-language models as graphs: chat prompt, generation through `transformers`, and the STR word parser.
+- [Face nodes](face-nodes.md): YuNet detection and 5-point alignment, the prefix of the age protocols.
 - [STR nodes](str-nodes.md): the `str.*` node types ported from DTR, their ports, arguments, sources and licenses.
 - [Converting checkpoints](converting-checkpoints.md): reading pickle checkpoints safely, conversion to `safetensors`.
 - [JSON Schema of graph/1](schema/graph-1.json) and [of model-card/3](schema/model-card-3.json).

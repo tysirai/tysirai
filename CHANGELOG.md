@@ -14,6 +14,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Board rows carry the families of each role (`families`); the STR Space filters by prediction family.
 - The taxonomy record of a model (task, version of its taxonomy, nodes in each role with their family and method), derived from its graph. A term that the task does not know is an error; a task outside the taxonomy gives a record without a version. Every run records it under `taxonomy`.
 
+- Face nodes of the age prefix: `face.YuNetDetector@1` (YuNet through OpenCV's `FaceDetectorYN`; the model file of opencv_zoo at a pinned commit, checked against its SHA-256; one face per image, `largest` or `center`) and `face.Align5@1` (similarity transform to the 5-point template of OpenCV's `alignCrop`, crop size and margin as arguments). A missing face is an output (`found`), not an error.
+- The `face` extra installs `opencv-python-headless`.
+
 ### Changed
 
 - Model cards are `model-card/3`, with the taxonomy record (`taxonomy`). A `model-card/2` card is read as `/3`, and `check_card` derives its record from the graph. JSON Schema: `docs/schema/model-card-3.json`.
