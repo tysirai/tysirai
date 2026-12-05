@@ -282,7 +282,8 @@ def cmd_stage(options: argparse.Namespace) -> None:
             record: dict[str, Any] = {"hub": spec["hub"], "revision": revision}
         else:
             if not options.originals:
-                sys.exit(f"{name}: not a DTR model; give --originals")
+                print(f"{name}: not a DTR model; skipped (give --originals to stage it)")
+                continue
             (weights,) = original_paths(spec, Path(options.originals))
             record = {"original": weights.name, "sha256": sha256_file(weights)}
         model = converted_model(name, spec, weights)
@@ -333,6 +334,9 @@ def cmd_dtr(options: argparse.Namespace) -> None:
     staging = Path(options.staging)
     models = load_models()
     for name in select(models, options.model):
+        if "hub" not in models[name]:
+            print(f"{name}: not a DTR model; use the reference stage")
+            continue
         work = staging / WORK / name
         record = json.loads((work / "stage.json").read_text(encoding="utf-8"))
         hub, revision = record["hub"], record["revision"]
