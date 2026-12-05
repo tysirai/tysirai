@@ -4,6 +4,8 @@ fidelity set (TYSIR.md 13, step 0.6).
 A change of the core or of a node that changes an output of a published model fails here.
 The models are downloaded, so the test runs only with `TYSIRAI_ZOO=1` (the `zoo` job of CI,
 which keeps the downloads in its cache). It runs on CPU: the fidelity sets were made on CPU.
+VLMs are skipped: their weights are several gigabytes and their fidelity sets were made on a
+GPU, so they are checked on the lab GPU server.
 """
 
 from __future__ import annotations
@@ -43,6 +45,12 @@ def test_the_boards_have_models() -> None:
 
 @pytest.mark.parametrize("name", MODELS or ["<disabled>"])
 def test_published_model_matches_its_fidelity_set(name: str) -> None:
+    from tysirai.api import fetch
+    from tysirai.models.cards import ModelCard
+
+    folder, _ = fetch(name)
+    if ModelCard.load(folder).model_type == "vlm":
+        pytest.skip("a VLM: checked on the lab GPU server")
     card, report = check_model(name)
     assert card.fidelity is not None
     failures = [f"{r.name}: {r.detail}" for r in report.failures]

@@ -21,9 +21,15 @@ MODELS: dict[str, dict[str, Any]] = yaml.safe_load(
 )["models"]
 
 
+VLMS: dict[str, dict[str, Any]] = yaml.safe_load(
+    (CONFIGS / "vlms.yaml").read_text(encoding="utf-8")
+)["models"]
+
+
 def test_one_folder_per_model() -> None:
     folders = sorted(p.name for p in CONFIGS.iterdir() if p.is_dir())
-    assert folders == sorted(MODELS)
+    assert folders == sorted([*MODELS, *VLMS])
+    assert set(MODELS).isdisjoint(VLMS)
     assert len(MODELS) == 11
     assert "ASTER-STR" in MODELS and "LMIM-STR" not in MODELS
     for name in MODELS:
@@ -91,3 +97,24 @@ def test_metadata(name: str) -> None:
 
 def test_every_model_is_hosted() -> None:
     assert [n for n, s in MODELS.items() if s["kind"] != "hosted"] == []
+
+
+def test_vlm_graphs_are_those_of_vlms_yaml() -> None:
+    """Every VLM graph is the one `scripts/str_vlms.py configs` writes, and builds."""
+    import importlib.util
+
+    from tysirai.core.graph import Graph
+
+    spec = importlib.util.spec_from_file_location("str_vlms", ROOT / "scripts" / "str_vlms.py")
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    defaults, models = script.load_vlms()
+    assert len(models) == 7
+    for name, entry in models.items():
+        config = json.loads((CONFIGS / name / "config.json").read_text(encoding="utf-8"))
+        assert config == script.graph(defaults, entry), name
+        Graph.build(config)
+        args = config["nodes"]["generate"]["args"]
+        assert args["dtype"] == "bfloat16" and args["max_new_tokens"] == 16
+        assert config["nodes"]["parse"]["args"] == {"mode": "trim"}

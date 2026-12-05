@@ -33,23 +33,31 @@ pip install "tysirai[vlm]"
 
 | Type | Inputs | Outputs | Arguments |
 |---|---|---|---|
-| `vlm.ChatPrompt@1` | `images (B, C, H, W)` | `chat` [chat] | `text` (the instruction), `system` (optional system message), `name` (label of the prompt in reports) |
-| `vlm.External@1` (kind `external`) | `chat` [chat] | `text` [text] | `model` (repository id), `revision` (full commit SHA), `engine` (`transformers`), `max_new_tokens` (32), `dtype` (`float32`, `bfloat16`, `float16`; default `float32`), `padding_side` (`left`) |
-| `str.WordParser@1` | `text` [text] | `labels` [text], `clean (B)` bool [text.clean] | `mode` (`extract` or `strip`; default `extract`) |
+| `vlm.ChatPrompt@1` | `images (B, C, H, W)`, or a list of images of different sizes | `chat` [chat] | `text` (the instruction), `system` (optional system message), `name` (label of the prompt in reports) |
+| `vlm.External@1` (kind `external`) | `chat` [chat] | `text` [text] | `model` (repository id), `revision` (full commit SHA), `engine` (`transformers`), `max_new_tokens` (32), `dtype` (`float32`, `bfloat16`, `float16`; default `float32`), `padding_side` (`left`), `input_mode` (`chat`, `prompt`, `image_only`; default `chat`), `stop_strings` (optional), `max_batch` (optional) |
+| `str.WordParser@1` | `text` [text] | `labels` [text], `clean (B)` bool [text.clean] | `mode` (`extract`, `trim` or `strip`; default `extract`), `chars` (for `trim`; default `"'.,!?`) |
 
-1. `vlm.ChatPrompt` builds one conversation per image: the optional system message, then a user message with the image and the instruction. The chat template of the model is applied by its processor in `vlm.External`.
-2. `vlm.External` loads the model with `AutoModelForImageTextToText` and `AutoProcessor` from its own repository, at the given commit. Only `safetensors` weights are loaded and no code of the repository is run. Decoding is greedy (`do_sample=False`, one beam); the generation configuration of the repository, at that commit, applies otherwise.
+1. `vlm.ChatPrompt` builds one conversation per image: the optional system message, then a user message with the image and the instruction. The chat template of the model is applied by its processor in `vlm.External`. It handles each image on its own, so its input accepts a list of images of different sizes (`Node.ragged`): the evaluator then passes a batch of consecutive samples as they are, without grouping them by size.
+2. `vlm.External` loads the model with `AutoModelForImageTextToText` and `AutoProcessor` from its own repository, at the given commit. Only `safetensors` weights are loaded and no code of the repository is run. Decoding is greedy (`do_sample=False`, one beam); the generation configuration of the repository, at that commit, applies otherwise. A local folder with the name of the repository is refused, so the commit always applies.
+   - `input_mode`: `chat` applies the chat template of the processor (general VLMs); `prompt` sends the text of the user message as a plain prompt with the image (task tokens such as Florence-2's `<OCR>`); `image_only` sends the image alone, and the processor builds the prompt (GOT-OCR 2.0).
+   - `stop_strings` stops generation at a string; when it is one token, that token is also the end and padding token, so a batch answers like single images.
+   - `max_batch` splits a batch into chunks of at most that many conversations, in order. It bounds the memory; since the composition of a batch can change the numerics, it is part of the graph.
 3. The weights are loaded on the first call, on the device the graph was moved to. They are not part of the graph's state dict: the repository and the commit identify them. Complexity reports still count their parameters and bytes.
 4. `str.WordParser` turns an answer into one word:
    - `strip`: the answer without the surrounding white space; the protocol's normalization does the rest.
+   - `trim`: the answer without the surrounding white space, then without the characters of `chars` at both ends (the post-processing of the DTR study).
    - `extract`: the first non-empty line; in it, the first quoted span (`"..."`, curly double quotes, `` `...` ``, `**...**`, `'...'`) if there is one, else the text after the last colon; then without the punctuation at both ends.
 5. `clean` is true when the answer, without the surrounding white space, is one non-empty token without quotes or punctuation at its ends. The rate of false values over a dataset is the rate of answers that did not follow the prompt.
 
-## 3. Run identity
+## 3. The VLMs of the STR board
+
+The seven VLMs of the DTR study are published as `tysirai/<name>`, at `@v1` for Florence-2-large, GOT-OCR 2.0 and Qwen3-VL-2B and at `@v2` for the other four (`configs/str/vlms.yaml`, built with `scripts/str_vlms.py`): Florence-2-large, GOT-OCR 2.0, Qwen3-VL-2B, Qwen3-VL-8B, Qwen2.5-VL-7B, LLaVA-NeXT (Mistral 7B) and InternVL3-8B. Each is a graph of the three nodes with the settings of the study: the instruction "What word is written in this image? Reply with only the word, nothing else." (Florence-2: the task token `<OCR>`; GOT-OCR 2.0: the prompt of its processor), greedy decoding, at most 16 new tokens, `bfloat16` weights, batches of 16 images (4 for GOT-OCR 2.0, Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, and 2 for Qwen3-VL-8B; the `v2` of the four 7B and 8B models differs from their `v1` only by this setting, since 16 images do not fit in a 24 GB GPU: the batch sizes were measured on the largest images of the benchmark), and the parser in mode `trim`. The repositories hold no weights: their cards list the repository and commit of the VLM (`external`) with its license, and `model_type: vlm`.
+
+## 4. Run identity
 
 The run identity holds the hash of the graph (see [Evaluation and runs](evaluation.md)). For a VLM, the graph holds the prompt text, the repository and commit of the model, the generation settings and the parser mode: changing any of them gives another run.
 
-## 4. Not yet supported
+## 5. Not yet supported
 
 1. Serving engines (vLLM, SGLang) through the `runtime` section.
 2. Models that need code from their repository (`trust_remote_code`).
