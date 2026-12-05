@@ -486,6 +486,9 @@ def cmd_fidelity(options: argparse.Namespace) -> None:
     failed = []
     for name in select(models, options.model):
         folder, work = staging / name, staging / WORK / name
+        if not (work / "stage.json").is_file():
+            print(f"{name}: not staged; skipped")
+            continue
         original = "hub" not in models[name]
         source = "the original code" if original else "DTR"
         path = work / (REFERENCE if original else "dtr.json")
@@ -596,6 +599,9 @@ def cmd_card(options: argparse.Namespace) -> None:
             print(f"{name}: a rebuild model; its card is made by finalize")
             continue
         folder, work = staging / name, staging / WORK / name
+        if not (folder / DRAFT).exists() and not (work / DRAFT).exists():
+            print(f"{name}: no card draft (run fidelity first); skipped")
+            continue
         if (folder / DRAFT).exists():
             os.replace(folder / DRAFT, work / DRAFT)  # not a file of the model
         draft = yaml.safe_load((work / DRAFT).read_text(encoding="utf-8"))
