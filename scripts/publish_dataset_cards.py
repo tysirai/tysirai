@@ -89,6 +89,8 @@ def main() -> None:
         for variant in card.variants.values():
             if variant.manifest is None:
                 continue
+            if Path(variant.manifest.path).as_posix() in CARD_ONLY:
+                sys.exit(f"{name}: {variant.manifest.path} is a file name of the card repository")
             data = (args.folder / short / variant.manifest.path).read_bytes()
             if hashlib.sha256(data).hexdigest() != variant.manifest.sha256:
                 sys.exit(f"{name}: {variant.manifest.path} changed while it was read")
@@ -104,8 +106,8 @@ def main() -> None:
             published = {CARD_FILE: card_bytes, **manifests}
             if any(_remote(name, f, card.version) != b for f, b in published.items()):
                 sys.exit(f"{name}@{card.version} is published with another card; bump the version")
-            head = str(api.dataset_info(name).sha)  # main, read once: card and README at it
-            if _remote(name, CARD_FILE, head) != card_bytes:
+            head = str(api.dataset_info(name).sha)  # main, read once: card, manifests, README
+            if any(_remote(name, f, head) != b for f, b in published.items()):
                 sys.exit(f"{name}: main holds another card than {card.version}; not written")
             if _remote(name, README_NAME, head) == readme.encode("utf-8"):
                 print(f"same {name}@{card.version}")
