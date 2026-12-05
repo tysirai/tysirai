@@ -45,8 +45,9 @@ def test_a_legacy_file_runs_no_pickled_code_in_its_header(tmp_path: Path) -> Non
     path = tmp_path / "legacy.ckpt"
     path.write_bytes(pickle.dumps(Payload()))
     CALLS.clear()
-    with pytest.raises(Exception):  # noqa: B017  # not a checkpoint: refused after reading
-        str_original.lightning_checkpoint(path)
+    with pytest.raises(Exception) as refused:  # not a checkpoint: refused after reading
+        str_original.training_checkpoint(path)
+    assert not isinstance(refused.value, AttributeError)  # the reader ran
     assert CALLS == []
 
 

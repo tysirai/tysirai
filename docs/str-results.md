@@ -45,8 +45,8 @@ The run of PARSeq-STR was made the same way; its predictions equal those of the 
 (baudm/parseq v1.0.0, decoded as its `read.py`) on 99.989% of the samples. The runs of the two CLIP4STR models were made the same way; their predictions equal those of
 the original code (VamosC/CLIP4STR, decoded as its `test.py`, one image at a time) on all the
 samples (Section 8). The run of MAERec-B-STR was made the same way; its predictions equal those of
-the original code (Mountchicken/Union14M on MMOCR 1.x, its test pipeline and attention
-postprocessor) on 99.984% of the samples (Section 9). Every model is named
+the original code (Mountchicken/Union14M on MMOCR 1.x: its network and attention postprocessor,
+on the inputs of our image processor) on 99.984% of the samples (Section 9). Every model is named
 `tysirai/<name>` at the version of [boards/str.yaml](../boards/str.yaml) (`@v2` for Qwen3-VL-8B,
 Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, `@v1` for the others). The table is written by
 `scripts/str_compare.py --markdown OUT` from the run store.
@@ -384,9 +384,11 @@ The values are in percent.
    IC13 of 1,015 images, while IC13 of `str/benchmark@v1` has 1,095, so the first row is not
    exactly comparable. Our value is the unweighted mean of our six sets.
 2. On the same images, the predictions of the converted model equal those of the original code
-   (its test pipeline and decoding) on 99.984% of the 63,840 samples, and the accuracies of the
-   two differ by at most 0.07 point per dataset. So the converted model reproduces the released
-   checkpoint with the released decoding.
+   (its network and decoding, on inputs resized by `str.ImageProcessor@1` as the MMOCR test
+   pipeline: BGR, bilinear without antialiasing) on 99.984% of the 63,840 samples, and the
+   accuracies of the two differ by at most 0.07 point per dataset. So the converted model
+   reproduces the released checkpoint with the released decoding; the resize of the original
+   pipeline (OpenCV) is not part of this comparison.
 3. The cause of the difference on the Union14M-Benchmark (6.7 points) is not known. The README
    does not state which subsets enter its average or how they are weighted; it may include
    other subsets than the seven of `u14m`, or another copy of them. This is not verified.
