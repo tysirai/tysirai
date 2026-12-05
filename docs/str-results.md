@@ -282,9 +282,11 @@ are named as there.
    Union14M model (89.9 against 90.0).
 2. On the same images, the predictions of the converted models equal those of the original
    code with the decoding of its `test_final.py` on 99.96% of the 63,840 samples (Section 1).
-   The other differences are therefore not in the model or the decoding, but in the test data
-   or the evaluation of the README (its copies of the test sets, its label filtering); we did
-   not find their cause. The largest is SVTP for the Union14M model (1.7 points, 11 images).
+   So the converted models reproduce the released checkpoints with the released decoding.
+   The cause of the other differences with the README is not known: the test data or the
+   evaluation of the README may differ (its copies of the test sets, its label filtering), or
+   its scores may come from another checkpoint or decoding than those released. The largest is
+   SVTP for the Union14M model (1.7 points, 11 images).
 
 ## 7. Reproduce
 
@@ -292,7 +294,8 @@ are named as there.
 tysirai data scan /path/to/str-datasets
 for m in VGG-CTC-STR CRNN-STR VGG-BiLSTM-CTC-STR ResNet-CTC-STR ResNet-TEncoder-SRN-STR \
          TPS-ResNet-BiLSTM-CTC-STR TPS-ResNet-BiLSTM-Attn-STR TPS-ResNet-BiLSTM-Attn-CS-STR \
-         MORAN-STR DAN-STR ASTER-STR Florence-2-large-STR GOT-OCR-2.0-STR Qwen3-VL-2B-STR; do
+         MORAN-STR DAN-STR ASTER-STR MGP-STR-Base-STR MGP-STR-Base-Union14M-STR \
+         Florence-2-large-STR GOT-OCR-2.0-STR Qwen3-VL-2B-STR; do
   tysirai evaluate tysirai/$m@v1 --protocol str/benchmark@v1 --device cuda
 done
 for m in Qwen3-VL-8B-STR Qwen2.5-VL-7B-STR LLaVA-NeXT-Mistral-7B-STR InternVL3-8B-STR; do
