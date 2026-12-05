@@ -35,6 +35,17 @@ The models are listed in `configs/str/models.yaml`; each has a graph in
    `DIR/.work/<name>/`), then checks the card and the fidelity set (`check_model`). The folder
    is then ready to publish.
 
+A model that was never in DTR has no `hub` in `models.yaml`: its `config.json` is written by
+hand, `stage` converts its original checkpoint (`--originals ORIG`, the files of `originals`)
+with `configs/str/<name>/weight_map.yaml`, and the reference outputs come from the original
+code instead of DTR:
+
+    ORIGINAL_SRC=... python scripts/str_models.py reference --staging DIR --originals ORIG
+
+`ORIGINAL_SRC` is the folder of the original code (at the commit of `reference.commit`); the
+runner of each model is in `scripts/str_original.py` (field `reference.runner`). It writes
+`DIR/.work/<name>/reference.json`, which `fidelity` then uses in place of `dtr.json`.
+
 A `rebuild` model (none at present: every model of `models.yaml` is hosted) has a later
 stage, which needs the original checkpoints:
 
@@ -75,6 +86,8 @@ VERSION = "v1"
 WORK = ".work"
 FIDELITY = "fidelity"
 DRAFT = "card_draft.yaml"
+REFERENCE = "reference.json"
+"""Outputs of the original code on the fidelity inputs (models that were never in DTR)."""
 MAP_NAME = "weight_map.yaml"
 ATOL = 1e-5
 """Tolerance of the floating-point outputs (DAN confidences) against DTR's."""
@@ -146,6 +159,9 @@ def cmd_configs(options: argparse.Namespace) -> None:
     models = load_models()
     for name in select(models, options.model):
         spec = models[name]
+        if "hub" not in spec:
+            print(f"{name}: config.json is written by hand (not a DTR model)")
+            continue
         revision = hub_revision(spec["hub"])
         dtr = json.loads(hub_file(spec["hub"], "config.json", revision).read_text("utf-8"))
         conversion = from_dtr(fixed_dtr_config(spec, dtr))
@@ -211,14 +227,21 @@ def fidelity_words(spec: dict[str, Any]) -> tuple[list[str], list[str | None]]:
     return words + words, [None] * len(words) + list(HARD)
 
 
-def converted_model(name: str, weights: Path) -> Any:
-    """The graph of `configs/str/<name>` with the Hub weights, renamed and loaded strictly."""
+def converted_model(name: str, spec: dict[str, Any], weights: Path) -> Any:
+    """The graph of `configs/str/<name>` with converted weights, loaded strictly: the Hub
+    weights of a DTR model (DTR's weight map), or the original checkpoint of another model
+    (`configs/str/<name>/weight_map.yaml`)."""
     from tysirai.core.compat.dtr import weight_map
     from tysirai.core.model import GraphModel
     from tysirai.models.remap import RemapError, WeightMap, apply_map, check_state
+    from tysirai.models.safety import load_checkpoint
 
     model = GraphModel(CONFIGS / name / "config.json")
-    state = apply_map(load_file(weights), WeightMap.parse(weight_map(model.document)))
+    if "hub" in spec:
+        state = apply_map(load_file(weights), WeightMap.parse(weight_map(model.document)))
+    else:
+        wmap = WeightMap.parse(yaml.safe_load((CONFIGS / name / MAP_NAME).read_text("utf-8")))
+        state = apply_map(load_checkpoint(weights, key=wmap.key), wmap)
     problems = check_state(state, model.executor.state_dict())
     if problems:
         raise RemapError(problems)
@@ -253,15 +276,22 @@ def cmd_stage(options: argparse.Namespace) -> None:
     models = load_models()
     for name in select(models, options.model):
         spec = models[name]
-        revision = hub_revision(spec["hub"])
-        model = converted_model(name, hub_file(spec["hub"], "model.safetensors", revision))
+        if "hub" in spec:
+            revision = hub_revision(spec["hub"])
+            weights = hub_file(spec["hub"], "model.safetensors", revision)
+            record: dict[str, Any] = {"hub": spec["hub"], "revision": revision}
+        else:
+            if not options.originals:
+                sys.exit(f"{name}: not a DTR model; give --originals")
+            (weights,) = original_paths(spec, Path(options.originals))
+            record = {"original": weights.name, "sha256": sha256_file(weights)}
+        model = converted_model(name, spec, weights)
         folder = staging / name
         if folder.exists():
             shutil.rmtree(folder)
         model.save_pretrained(folder)
         work = staging / WORK / name
         work.mkdir(parents=True, exist_ok=True)
-        record: dict[str, Any] = {"hub": spec["hub"], "revision": revision}
         if spec["kind"] == "hosted" and spec["code_license"] != "unknown":
             text, source = license_text(spec)
             (folder / "LICENSE").write_bytes(text.encode("utf-8"))
@@ -329,6 +359,30 @@ def cmd_dtr(options: argparse.Namespace) -> None:
         print(f"{name}: DTR labels {outputs['text:labels']}")
 
 
+def cmd_reference(options: argparse.Namespace) -> None:
+    """The outputs of the original code on the fidelity inputs, for models without `hub`."""
+    src = os.environ.get("ORIGINAL_SRC")
+    if not src:
+        sys.exit("set ORIGINAL_SRC to the folder of the original code")
+    sys.path.insert(0, str(Path(__file__).parent))
+    runners = importlib.import_module("str_original")
+    staging = Path(options.staging)
+    models = load_models()
+    for name in select(models, options.model):
+        spec = models[name]
+        if "hub" in spec:
+            print(f"{name}: a DTR model; use the dtr stage")
+            continue
+        work = staging / WORK / name
+        (checkpoint,) = original_paths(spec, Path(options.originals))
+        images = load_file(work / "inputs.safetensors")["images"]
+        run = getattr(runners, spec["reference"]["runner"])
+        outputs = run(Path(src), checkpoint, images)
+        text = json.dumps(outputs, indent=2) + "\n"
+        (work / REFERENCE).write_text(text, encoding="utf-8")
+        print(f"{name}: original labels {outputs['text:labels']}")
+
+
 # Stage 4: fidelity -----------------------------------------------------------------------
 
 
@@ -368,8 +422,13 @@ def card_draft(name: str, spec: dict[str, Any], folder: Path, tolerances: dict) 
             f"Weights rebuilt locally from the original release ({url}) with the weight map "
             "of this repository; outputs "
         )
+    checked = (
+        f"the original implementation ({spec['code']})"
+        if "hub" not in spec
+        else "the DeepTextRecognition (DTR) implementation"
+    )
     draft["notes"] = [
-        first + "checked against the DeepTextRecognition (DTR) implementation.",
+        first + f"checked against {checked}.",
         *spec.get("card_notes", []),
     ]
     todo = ["files: SHA-256 of the model files (make_card: the card stage or finalize)"]
@@ -423,14 +482,17 @@ def cmd_fidelity(options: argparse.Namespace) -> None:
     failed = []
     for name in select(models, options.model):
         folder, work = staging / name, staging / WORK / name
-        reference = json.loads((work / "dtr.json").read_text(encoding="utf-8"))
+        original = "hub" not in models[name]
+        source = "the original code" if original else "DTR"
+        path = work / (REFERENCE if original else "dtr.json")
+        reference = json.loads(path.read_text(encoding="utf-8"))
         model = GraphModel.from_pretrained(folder)
         inputs = load_file(work / "inputs.safetensors")
         target = folder / FIDELITY
         make_fidelity_set(model, inputs, target)
         _, ours = load_set(target)
         if set(ours) != set(reference):
-            sys.exit(f"{name}: our outputs {sorted(ours)}, DTR's {sorted(reference)}")
+            sys.exit(f"{name}: our outputs {sorted(ours)}, {source}: {sorted(reference)}")
         texts, tensors, tolerances = {}, {}, {}
         report = []
         for output, value in sorted(reference.items()):
@@ -439,7 +501,7 @@ def cmd_fidelity(options: argparse.Namespace) -> None:
                 gap = float((ours[output].double() - want.double()).abs().max())
                 report.append(f"{output} max |diff| {gap:.3g}")
                 if gap > ATOL:
-                    failed.append(f"{name}: {output} differs from DTR by {gap:.3g}")
+                    failed.append(f"{name}: {output} differs from {source} by {gap:.3g}")
                 tensors[output] = want
                 tolerances[output] = {"atol": ATOL}
             else:
@@ -449,12 +511,13 @@ def cmd_fidelity(options: argparse.Namespace) -> None:
                 report.append(f"{output} {len(value) - len(differ)}/{len(value)} equal")
                 if differ:
                     failed.append(
-                        f"{name}: {output} differs from DTR on inputs {differ}: ours "
-                        f"{[ours[output][i] for i in differ]}, DTR {[value[i] for i in differ]}"
+                        f"{name}: {output} differs from {source} on inputs {differ}: ours "
+                        f"{[ours[output][i] for i in differ]}, {source} "
+                        f"{[value[i] for i in differ]}"
                     )
                 texts[output] = value
                 tolerances[output] = {}
-        # the expected outputs are DTR's
+        # the expected outputs are those of the reference (DTR or the original code)
         (target / EXPECTED).unlink(missing_ok=True)
         (target / EXPECTED_JSON).unlink(missing_ok=True)
         if tensors:
@@ -468,7 +531,10 @@ def cmd_fidelity(options: argparse.Namespace) -> None:
         draft = card_draft(name, models[name], folder, tolerances)
         draft["draft"]["published_weights_sha256"] = sha256_file(folder / "model.safetensors")
         stage = json.loads((work / "stage.json").read_text(encoding="utf-8"))
-        draft["draft"]["converted_from"] = f"{stage['hub']}@{stage['revision']}"
+        if original:
+            draft["draft"]["converted_from"] = f"{stage['original']}, SHA-256 {stage['sha256']}"
+        else:
+            draft["draft"]["converted_from"] = f"{stage['hub']}@{stage['revision']}"
         if "license_file" in stage:
             draft["draft"]["license_file"] += f", from {stage['license_file']}"
         (folder / DRAFT).write_bytes(
@@ -476,7 +542,7 @@ def cmd_fidelity(options: argparse.Namespace) -> None:
         )
         status = "passes" if checked.ok else "FAILS"
         right = correct(models[name], stage["words"], reference["text:labels"])
-        report.append(f"DTR reads {right}/{len(stage['words'])} correctly")
+        report.append(f"{source} reads {right}/{len(stage['words'])} correctly")
         print(f"{name}: {'; '.join(report)}; check_fidelity {status}")
     if failed:
         sys.exit("\n".join(failed))
@@ -616,6 +682,7 @@ def main() -> None:
         "configs": (cmd_configs, "configs/str/<name>/config.json from the DTR configs"),
         "stage": (cmd_stage, "model folders from the Hub weights, and the fidelity inputs"),
         "dtr": (cmd_dtr, "DTR's outputs on the fidelity inputs (needs DTR_SRC)"),
+        "reference": (cmd_reference, "outputs of the original code (needs ORIGINAL_SRC)"),
         "fidelity": (cmd_fidelity, "fidelity sets from DTR's outputs, and card drafts"),
         "card": (cmd_card, "cards of the hosted models"),
         "keys": (cmd_keys, "tensor names of the original files and of the graph"),
@@ -627,10 +694,12 @@ def main() -> None:
         sub.add_argument("--model", action="append", help="only this model (repeatable)")
         if command not in ("configs", "keys"):
             sub.add_argument("--staging", required=True, help="folder of the model folders")
-        if command in ("keys", "finalize"):
+        if command in ("keys", "finalize", "reference"):
             sub.add_argument(
                 "--originals", required=True, help="folder of the original files (not stored)"
             )
+        if command == "stage":
+            sub.add_argument("--originals", help="folder of the original files (not stored)")
         if command == "keys":
             sub.add_argument("--key", help="nested state dict of the files (state_dict)")
     options = parser.parse_args()

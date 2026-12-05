@@ -390,3 +390,69 @@ models:
       2016) and MJSynth (NIPS 2014); the README does not say which data trained demo.pth.tar.
     dtr_notes: []
     notes: []
+
+  MGP-STR-Base-STR:
+    kind: hosted
+    case_sensitive: false
+    reference:
+      runner: mgp_str
+      commit: fb6187ebe5374d5682ac0bc05f31e3639ab6fb15
+    card_notes: &mgp_card_notes
+      - >-
+        Not in DTR: converted from the original release with weight_map.yaml (the final norm
+        and head of the original backbone are not used by its forward pass and are dropped)
+        and checked against the original code and the decoding of its test_final.py.
+      - >-
+        The transformer blocks keep the LayerNorm epsilon of the original (1e-6,
+        block_norm_eps); the A3 modules use 1e-5, as in the original.
+      - >-
+        The BPE and WordPiece heads are decoded with the slow tokenizers of
+        openai-community/gpt2 (MIT) and google-bert/bert-base-uncased (Apache-2.0), loaded at
+        pinned commits; the answer is that of the most confident of the three heads.
+    paper: &mgp_paper >-
+      Wang et al., "Multi-Granularity Prediction for Scene Text Recognition", ECCV 2022,
+      arXiv:2209.03592
+    code: &mgp_code https://github.com/AlibabaResearch/AdvancedLiterateMachinery
+    code_license: Apache-2.0
+    weights_license: Apache-2.0
+    copyright: &mgp_copyright Copyright 2022 Alibaba
+    copyright_note: &mgp_copyright_note >-
+      From the header of OCR/MGP-STR/modules/mgp_str.py; LICENSE is the Apache-2.0 text
+      without a copyright line.
+    weights_license_note: &mgp_weights >-
+      Released on the release page of the repository (V1.0.1-ECCV2022-model), which is under
+      Apache-2.0; no separate license is stated for the weights.
+    originals:
+      - file: mgp_str_base_patch4_32_128.pth
+    download:
+      - url: https://github.com/AlibabaResearch/AdvancedLiterateMachinery/releases/download/V1.0.1-ECCV2022-model/mgp_str_base_patch4_32_128.pth
+        label: release V1.0.1-ECCV2022-model
+    training_data: [MJSynth, SynthText]
+    training_data_note: >-
+      The README of OCR/MGP-STR lists this checkpoint under "Trained on MJ+ST data".
+    notes: []
+
+  MGP-STR-Base-Union14M-STR:
+    kind: hosted
+    case_sensitive: false
+    reference:
+      runner: mgp_str
+      commit: fb6187ebe5374d5682ac0bc05f31e3639ab6fb15
+    card_notes: *mgp_card_notes
+    paper: *mgp_paper
+    code: *mgp_code
+    code_license: Apache-2.0
+    weights_license: Apache-2.0
+    copyright: *mgp_copyright
+    copyright_note: *mgp_copyright_note
+    weights_license_note: *mgp_weights
+    originals:
+      - file: mgp_str_base_union14.pth
+    download:
+      - url: https://github.com/AlibabaResearch/AdvancedLiterateMachinery/releases/download/V1.0.1-ECCV2022-model/mgp_str_base_union14.pth
+        label: release V1.0.1-ECCV2022-model
+    training_data: [MJSynth, SynthText, Real, Union14M-L]
+    training_data_note: >-
+      The README of OCR/MGP-STR lists this checkpoint under "Trained on
+      MJ+ST+Real+Union14M-L data"; Real is the real-data training set of PARSeq.
+    notes: []
