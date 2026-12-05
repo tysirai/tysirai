@@ -1,0 +1,18 @@
+# The concept DOI from Zenodo is added here after the first archived release.
+cff-version: 1.2.0
+message: "If you use TysirAI, please cite it as below."
+type: software
+title: TysirAI
+abstract: "One framework for the datasets and models of a field: load, evaluate, train, compose."
+authors:
+  - family-names: Bekhouche
+    given-names: Salah Eddine
+license: Apache-2.0
+repository-code: "https://github.com/tysirai/tysirai"
+url: "https://tysirai.com"
+keywords:
+  - deep learning
+  - computer vision
+  - benchmark
+  - graph
+  - pytorch
