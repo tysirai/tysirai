@@ -34,3 +34,13 @@ def test_unstaged_models_are_skipped(
     lines = capsys.readouterr().out.splitlines()
     assert [line.split(":")[0] for line in lines] == list(MODELS)
     assert all(message in line for line in lines)
+
+
+def test_restaging_removes_the_outputs_of_the_earlier_staging(tmp_path: Path) -> None:
+    kept = ["inputs.safetensors", "stage.json"]
+    stale = [str_models.REFERENCE, "dtr.json", str_models.DRAFT]
+    for name in kept + stale:
+        (tmp_path / name).write_text("x", encoding="utf-8")
+    str_models.clear_stale(tmp_path)
+    str_models.clear_stale(tmp_path)  # nothing left to remove: no error
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted(kept)

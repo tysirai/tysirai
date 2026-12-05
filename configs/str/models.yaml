@@ -469,3 +469,42 @@ models:
       The README of OCR/MGP-STR lists this checkpoint under "Trained on
       MJ+ST+Real+Union14M-L data"; Real is the real-data training set of PARSeq.
     notes: []
+
+  PARSeq-STR:
+    kind: hosted
+    case_sensitive: true
+    reference:
+      runner: parseq
+      commit: 315d19be8ef473a864950ab497a649a69e37c6a4
+    card_notes:
+      - >-
+        Not in DTR. The weight map is configs/str/<name>/weight_map.yaml of the TysirAI
+        repository. The fidelity set holds the outputs of the original model, decoded as its
+        read.py (autoregressive decoding with one refinement).
+      - >-
+        Predicts 94 characters (letters in both cases, digits and punctuation); the protocol
+        compares words in lower case without punctuation.
+    paper: >-
+      Bautista and Atienza, "Scene Text Recognition with Permuted Autoregressive Sequence
+      Models", ECCV 2022, arXiv:2207.06966
+    code: https://github.com/baudm/parseq
+    code_license: Apache-2.0
+    weights_license: Apache-2.0
+    copyright: &parseq_copyright Copyright 2022 Darwin Bautista
+    copyright_note: &parseq_copyright_note >-
+      From NOTICE of the repository; LICENSE is the Apache-2.0 text.
+    weights_license_note: &parseq_weights >-
+      Released on the release page of the repository (v1.0.0), which is under Apache-2.0; no
+      separate license is stated for the weights.
+    originals:
+      - file: parseq-bb5792a6.pt
+    download:
+      - url: https://github.com/baudm/parseq/releases/download/v1.0.0/parseq-bb5792a6.pt
+        label: release v1.0.0
+    training_data: &parseq_real
+      [COCO-Text, RCTW17, Uber-Text, ArT, LSVT, MLT19, ReCTS, TextOCR, OpenVINO]
+    training_data_note: &parseq_real_note >-
+      The notes of release v1.0.0 list the training datasets of the released weights (the
+      real data of the paper, its Appendix F): COCO, RCTW17, Uber, ArT, LSVT, MLT19, ReCTS,
+      TextOCR and OpenVINO.
+    notes: []
