@@ -21,6 +21,8 @@
 #   external         repositories that external nodes of the graph load (card field external)
 #   reference        models outside DTR: runner (scripts/str_original.py) and commit of the
 #                    original code whose outputs make the fidelity set
+#   checkpoint_format  lightning for a PyTorch Lightning checkpoint (read by
+#                    scripts/str_original.py lightning_checkpoint); absent otherwise
 #   card_notes       notes of the card, besides the conversion note that the script writes
 #   dtr_notes        Conversion.notes of from_dtr for the DTR configuration
 #   notes            other differences and fixes
@@ -508,3 +510,86 @@ models:
       real data of the paper, its Appendix F): COCO, RCTW17, Uber, ArT, LSVT, MLT19, ReCTS,
       TextOCR and OpenVINO.
     notes: []
+
+  CLIP4STR-B-STR:
+    kind: hosted
+    case_sensitive: true
+    reference:
+      runner: clip4str
+      commit: 893ed626136284d00bbabb87d707cd89fd5fad54
+    checkpoint_format: lightning
+    external: &clip4str_external
+      - repository: openai/clip-vit-base-patch16
+        revision: 57c216476eefef5ab752ec549e440a49ae4ae5f3
+        license: MIT
+    card_notes: &clip4str_card_notes
+      - >-
+        Not in DTR. The weight map is configs/str/<name>/weight_map.yaml of the TysirAI
+        repository; the CLIP encoders are CLIPModel of transformers (the fused attention
+        projections of OpenAI CLIP split into q, k and v). The fidelity set holds the outputs
+        of the original model (VL4STR), decoded as its test.py without the charset adapter.
+      - >-
+        The captions of the cross-modal decoder are tokenized with the slow CLIP tokenizer of
+        openai/clip-vit-base-patch16, loaded at a pinned commit. That repository states no
+        license on the Hub; CLIP (openai/CLIP), where the tokenizer comes from, is under MIT.
+      - >-
+        Predicts 94 characters (letters in both cases, digits and punctuation); the protocol
+        compares words in lower case without punctuation.
+    paper: &clip4str_paper >-
+      Zhao et al., "CLIP4STR: A Simple Baseline for Scene Text Recognition with Pre-trained
+      Vision-Language Model", arXiv:2305.14014
+    code: &clip4str_code https://github.com/VamosC/CLIP4STR
+    code_license: Apache-2.0
+    weights_license: Apache-2.0
+    copyright: &clip4str_copyright Copyright the CLIP4STR authors (VamosC/CLIP4STR)
+    copyright_note: &clip4str_copyright_note >-
+      LICENSE is the Apache-2.0 text with the template copyright line unfilled; the repository
+      names no copyright holder; the line credits the authors (Zhao, Wang, Zhu and Yang, the
+      authors of the paper).
+    weights_license_note: &clip4str_weights >-
+      Released on the release page of the repository (1.0.0), which is under Apache-2.0; no
+      separate license is stated for the weights. They contain the fine-tuned weights of CLIP
+      ViT-B/16 (openai/CLIP, MIT).
+    originals:
+      - file: clip4str_base16x16_d70bde1f2d.ckpt
+    download:
+      - url: https://github.com/VamosC/CLIP4STR/releases/download/1.0.0/clip4str_base16x16_d70bde1f2d.ckpt
+        label: release 1.0.0
+    training_data: [COCO-Text, RCTW17, Uber-Text, ArT, LSVT, MLT19, ReCTS, TextOCR, OpenVINO]
+    training_data_note: >-
+      The README of the repository lists this checkpoint (d70bde1f2d) under "Real(3.3M)" and
+      points to the datasets of PARSeq (its Datasets.md); the real training data of PARSeq is
+      COCO, RCTW17, Uber, ArT, LSVT, MLT19, ReCTS, TextOCR and OpenVINO.
+    notes:
+      - >-
+        The checkpoint is a PyTorch Lightning file, which torch.load(weights_only=True)
+        refuses; stage reads its state_dict with the restricted unpickler of
+        scripts/str_original.py (lightning_checkpoint).
+
+  CLIP4STR-B-Synth-STR:
+    kind: hosted
+    case_sensitive: true
+    reference:
+      runner: clip4str
+      commit: 893ed626136284d00bbabb87d707cd89fd5fad54
+    checkpoint_format: lightning
+    external: *clip4str_external
+    card_notes: *clip4str_card_notes
+    paper: *clip4str_paper
+    code: *clip4str_code
+    code_license: Apache-2.0
+    weights_license: Apache-2.0
+    copyright: *clip4str_copyright
+    copyright_note: *clip4str_copyright_note
+    weights_license_note: *clip4str_weights
+    originals:
+      - file: clip4str_base16x16_synth_a5e3386222.ckpt
+    download:
+      - url: https://github.com/VamosC/CLIP4STR/releases/download/1.0.0/clip4str_base16x16_synth_a5e3386222.ckpt
+        label: release 1.0.0
+    training_data: [MJSynth, SynthText]
+    training_data_note: >-
+      The README of the repository lists this checkpoint (a5e3386222) under "MJ+ST".
+    notes:
+      - >-
+        The checkpoint is a PyTorch Lightning file, read as for CLIP4STR-B-STR.

@@ -1,0 +1,27 @@
+# The state dict of the released Lightning checkpoint (clip4str_base16x16_d70bde1f2d.ckpt, read
+# by the restricted reader of scripts/str_original.py) to the graph of config.json. The CLIP
+# part is in the layout of OpenAI CLIP: the fused attention projections are split into q, k and
+# v, and the two output projections (x @ proj) are transposed into Linear weights.
+schema: weight-map/1
+rules:
+  - rename: {match: 'clip_model\.logit_scale', to: 'nodes.model.clip.logit_scale'}
+  - split: {match: 'clip_model\.(.*)\.attn\.in_proj_(weight|bias)', into: ['clip_model.\g<1>.attn.q_proj.\g<2>', 'clip_model.\g<1>.attn.k_proj.\g<2>', 'clip_model.\g<1>.attn.v_proj.\g<2>']}
+  - transpose: {match: 'clip_model\.(text_projection|visual\.proj)', dims: [0, 1]}
+  - rename: {match: 'clip_model\.visual\.transformer\.resblocks\.(.*)', to: 'nodes.model.clip.vision_model.encoder.layers.\g<1>'}
+  - rename: {match: 'clip_model\.transformer\.resblocks\.(.*)', to: 'nodes.model.clip.text_model.encoder.layers.\g<1>'}
+  - rename: {match: '(.*\.layers\.\d+)\.attn\.(.*)', to: '\g<1>.self_attn.\g<2>'}
+  - rename: {match: '(.*\.layers\.\d+)\.ln_(1|2)\.(.*)', to: '\g<1>.layer_norm\g<2>.\g<3>'}
+  - rename: {match: '(.*\.layers\.\d+)\.mlp\.c_fc\.(.*)', to: '\g<1>.mlp.fc1.\g<2>'}
+  - rename: {match: '(.*\.layers\.\d+)\.mlp\.c_proj\.(.*)', to: '\g<1>.mlp.fc2.\g<2>'}
+  - rename: {match: 'clip_model\.visual\.conv1\.weight', to: 'nodes.model.clip.vision_model.embeddings.patch_embedding.weight'}
+  - rename: {match: 'clip_model\.visual\.class_embedding', to: 'nodes.model.clip.vision_model.embeddings.class_embedding'}
+  - rename: {match: 'clip_model\.visual\.positional_embedding', to: 'nodes.model.clip.vision_model.embeddings.position_embedding.weight'}
+  - rename: {match: 'clip_model\.visual\.ln_pre\.(.*)', to: 'nodes.model.clip.vision_model.pre_layrnorm.\g<1>'}
+  - rename: {match: 'clip_model\.visual\.ln_post\.(.*)', to: 'nodes.model.clip.vision_model.post_layernorm.\g<1>'}
+  - rename: {match: 'clip_model\.visual\.proj', to: 'nodes.model.clip.visual_projection.weight'}
+  - rename: {match: 'clip_model\.token_embedding\.weight', to: 'nodes.model.clip.text_model.embeddings.token_embedding.weight'}
+  - rename: {match: 'clip_model\.positional_embedding', to: 'nodes.model.clip.text_model.embeddings.position_embedding.weight'}
+  - rename: {match: 'clip_model\.ln_final\.(.*)', to: 'nodes.model.clip.text_model.final_layer_norm.\g<1>'}
+  - rename: {match: 'clip_model\.text_projection', to: 'nodes.model.clip.text_projection.weight'}
+  - rename: {match: '(visual|cross)_decoder\.(layers|norm)\.(.*)', to: 'nodes.model.\g<1>_decoder.decoder.\g<2>.\g<3>'}
+  - rename: {match: '(visual|cross)_decoder\.(head|text_embed|pos_queries)(.*)', to: 'nodes.model.\g<1>_decoder.\g<2>\g<3>'}

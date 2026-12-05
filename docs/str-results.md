@@ -1,6 +1,6 @@
 # STR models: measured results
 
-The 14 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
+The 16 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
 (see [Protocols](protocols.md)), one run per model. The VLMs are zero-shot (see [VLMs](vlm.md)). The values are word accuracy in percent; `classic`, `harder` and `u14m` are
 the unweighted averages of the protocol groups.
 
@@ -22,6 +22,8 @@ the unweighted averages of the protocol groups.
 | MGP-STR-Base-STR | 96.2 | 95.7 | 94.8 | 95.0 | 83.7 | 90.2 | 89.2 | 64.8 | 67.5 | 91.1 | 55.2 | 14.0 | 52.9 | 48.4 | 65.2 | 48.1 | 90.6 | 99.8 | 92.1 | 74.4 | 53.5 |
 | MGP-STR-Base-Union14M-STR | 98.1 | 98.3 | 98.1 | 98.3 | 90.0 | 95.5 | 97.9 | 87.2 | 86.9 | 95.1 | 95.3 | 92.9 | 87.7 | 89.9 | 91.7 | 86.6 | 96.6 | 100.0 | 96.6 | 89.7 | 91.5 |
 | PARSeq-STR | 98.4 | 97.5 | 97.7 | 98.3 | 89.6 | 94.7 | 98.6 | 87.5 | 81.2 | 95.3 | 92.4 | 90.9 | 82.9 | 89.2 | 86.7 | 86.9 | 98.1 | 100.0 | 96.4 | 88.0 | 89.6 |
+| CLIP4STR-B-STR | 98.7 | 98.0 | 97.6 | 98.2 | 90.5 | 96.6 | 99.0 | 87.5 | 83.1 | 95.1 | 96.3 | 95.8 | 86.4 | 92.4 | 90.7 | 88.2 | 95.6 | 99.8 | 96.9 | 88.6 | 92.2 |
+| CLIP4STR-B-Synth-STR | 96.8 | 94.4 | 95.3 | 95.2 | 83.5 | 90.4 | 94.4 | 68.7 | 68.9 | 92.1 | 70.7 | 26.0 | 62.8 | 65.9 | 77.7 | 65.0 | 91.4 | 99.9 | 92.9 | 76.6 | 65.6 |
 | Florence-2-large-STR | 71.3 | 54.4 | 56.9 | 62.2 | 30.7 | 29.8 | 50.3 | 31.2 | 17.7 | 43.4 | 29.3 | 11.6 | 23.9 | 23.1 | 14.9 | 54.6 | 55.1 | 76.5 | 50.8 | 30.8 | 30.4 |
 | GOT-OCR-2.0-STR | 96.7 | 93.2 | 95.0 | 95.6 | 84.4 | 87.4 | 92.7 | 80.0 | 72.3 | 91.4 | 72.8 | 40.7 | 60.8 | 73.0 | 70.7 | 83.8 | 92.6 | 99.5 | 92.2 | 81.2 | 70.6 |
 | Qwen3-VL-2B-STR | 95.4 | 92.7 | 94.2 | 92.1 | 81.8 | 87.6 | 93.1 | 59.0 | 67.4 | 87.8 | 87.0 | 80.2 | 75.3 | 73.8 | 65.9 | 81.5 | 40.4 | 98.6 | 91.0 | 71.4 | 72.0 |
@@ -39,7 +41,9 @@ MGP-STR models were made with the same setup and the code of the next release (t
 original code (AlibabaResearch/AdvancedLiterateMachinery, its `test_final.py` decoding) on
 99.96% of the samples, and the accuracies of the two differ by at most 0.07 point per dataset.
 The run of PARSeq-STR was made the same way; its predictions equal those of the original code
-(baudm/parseq v1.0.0, decoded as its `read.py`) on 99.989% of the samples. Every model is named
+(baudm/parseq v1.0.0, decoded as its `read.py`) on 99.989% of the samples. The runs of the two CLIP4STR models were made the same way; their predictions equal those of
+the original code (VamosC/CLIP4STR, decoded as its `test.py`, one image at a time) on all the
+samples (Section 8). Every model is named
 `tysirai/<name>` at the version of [boards/str.yaml](../boards/str.yaml) (`@v2` for Qwen3-VL-8B,
 Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, `@v1` for the others). The table is written by
 `scripts/str_compare.py --markdown OUT` from the run store.
@@ -67,6 +71,8 @@ weights.
 | MGP-STR-Base-STR | 147.95 | 49.75 |
 | MGP-STR-Base-Union14M-STR | 147.95 | 49.75 |
 | PARSeq-STR | 23.83 | 6.58 |
+| CLIP4STR-B-STR | 158.26 | 42.15 |
+| CLIP4STR-B-Synth-STR | 158.26 | 42.15 |
 | Florence-2-large-STR | 776.51 | 1717.04 |
 | GOT-OCR-2.0-STR | 560.53 | 1163.09 |
 | Qwen3-VL-2B-STR | 2127.53 | 460.02 |
@@ -318,13 +324,55 @@ the test sets of the README are named as there.
    differ from the copy of the README; the README scores may also come from another checkpoint
    or evaluation than those released.
 
-## 8. Reproduce
+## 8. CLIP4STR against the published results
+
+The README of the original (VamosC/CLIP4STR, commit 893ed62) reports the word accuracy of the
+released CLIP4STR-B models, trained on MJSynth and SynthText (MJ+ST, `tysirai/CLIP4STR-B-Synth-STR`)
+and on the real data of PARSeq (Real(3.3M), `tysirai/CLIP4STR-B-STR`). The values are in
+percent; the test sets of the README are named as there, with their sizes.
+
+| Model | Dataset (README) | README | TysirAI | Our test set |
+|---|---|---|---|---|
+| CLIP4STR-B-Synth-STR | IIIT5K (3,000) | 97.70 | 96.8 | IIIT5K (3000) |
+| CLIP4STR-B-Synth-STR | SVT (647) | 95.36 | 94.4 | SVT (647) |
+| CLIP4STR-B-Synth-STR | IC13 (1,015) | 96.06 | 95.2 | IC13 (1095) |
+| CLIP4STR-B-Synth-STR | IC15 (2,077) | 84.02 | 83.5 | IC15 (2077) |
+| CLIP4STR-B-Synth-STR | SVTP (645) | 91.47 | 90.4 | SVTP (645) |
+| CLIP4STR-B-Synth-STR | CUTE (288) | 94.44 | 94.4 | CUTE80 (288) |
+| CLIP4STR-B-STR | IIIT5K (3,000) | 99.20 | 98.7 | IIIT5K (3000) |
+| CLIP4STR-B-STR | SVT (647) | 98.30 | 98.0 | SVT (647) |
+| CLIP4STR-B-STR | IC13 (1,015) | 98.23 | 98.2 | IC13 (1095) |
+| CLIP4STR-B-STR | IC15 (2,077) | 90.61 | 90.5 | IC15 (2077) |
+| CLIP4STR-B-STR | SVTP (645) | 96.90 | 96.6 | SVTP (645) |
+| CLIP4STR-B-STR | CUTE (288) | 99.65 | 99.0 | CUTE80 (288) |
+
+1. IC13 of the README has 1,015 images, ours 1,095, so these rows are not comparable. The IC15
+   subset of 1,811 images of the README is not in `str/benchmark@v1`.
+2. The original code decodes a batch with its refinement over every step of the batch, so the
+   prediction of an image depends on the other images of its batch (a short word can read the
+   steps that a longer word of the batch adds). The converted model refines each image on its
+   own steps only. In batches of 64, the original code gives other predictions than ours on
+   0.24% (Real) and 0.56% (MJ+ST) of the samples; one image at a time, it gives ours on all of
+   them. So Section 1 compares with the original code one image at a time.
+3. On the same images, the predictions of the converted models equal those of the original code
+   one image at a time on all the 63,840 samples. So the converted models reproduce the released
+   checkpoints with the released decoding.
+4. The cause of the other differences with the README is not known. The largest are SVTP, SVT
+   and IIIT5K of the MJ+ST model (1.1, 0.9 and 0.9 point). Part of them may come from the
+   batches: we ran the original code both ways, and on these test sets it scores up to 0.3
+   point more in batches of 64 than one image at a time (IC15 of the MJ+ST model). Two other
+   possible causes are not verified: our copies of the test sets are the DTR mirrors, which may
+   differ from those of the README, and the README scores may come from another evaluation
+   (its label filtering).
+
+## 9. Reproduce
 
 ```bash
 tysirai data scan /path/to/str-datasets
 for m in VGG-CTC-STR CRNN-STR VGG-BiLSTM-CTC-STR ResNet-CTC-STR ResNet-TEncoder-SRN-STR \
          TPS-ResNet-BiLSTM-CTC-STR TPS-ResNet-BiLSTM-Attn-STR TPS-ResNet-BiLSTM-Attn-CS-STR \
          MORAN-STR DAN-STR ASTER-STR MGP-STR-Base-STR MGP-STR-Base-Union14M-STR PARSeq-STR \
+         CLIP4STR-B-STR CLIP4STR-B-Synth-STR \
          Florence-2-large-STR GOT-OCR-2.0-STR Qwen3-VL-2B-STR; do
   tysirai evaluate tysirai/$m@v1 --protocol str/benchmark@v1 --device cuda
 done

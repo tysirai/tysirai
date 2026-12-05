@@ -114,7 +114,13 @@ This product includes software ported from the following projects:
   Used in src/tysirai/packs/str/nodes/parseq.py (PARSeq: the two-stream decoder layer, the
   decoder and the test-time decoding).
 
+- CLIP4STR (https://github.com/VamosC/CLIP4STR), release 1.0.0
+  Copyright the CLIP4STR authors (the LICENSE file names no copyright holder)
+  Licensed under the Apache License, Version 2.0.
+  Used in src/tysirai/packs/str/nodes/clip4str.py (CLIP4STR: the test-time decoding with
+  the visual and cross-modal decoders, and the caption encoding).
+
 - DTR (DeepTextRecognition), Copyright 2026 Salah Eddine Bekhouche, Apache License,
   Version 2.0: the STR nodes in src/tysirai/packs/str/nodes/ are ported from it, except
-  srn.py and lmim.py, which are written here, and mgp.py and parseq.py, which are not from
-  DTR (see docs/str-nodes.md, Section 3).
+  srn.py and lmim.py, which are written here, and mgp.py, parseq.py and clip4str.py,
+  which are not from DTR (see docs/str-nodes.md, Section 3).

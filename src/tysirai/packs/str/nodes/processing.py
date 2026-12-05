@@ -32,6 +32,23 @@ def _vision() -> tuple[Any, Any]:
     return Image, functional
 
 
+def _statistic(value: Any, channels: int) -> bool:
+    """A number, or a list of one number per channel."""
+    if isinstance(value, int | float) and not isinstance(value, bool):
+        return True
+    return (
+        isinstance(value, list | tuple)
+        and len(value) == channels
+        and all(isinstance(v, int | float) and not isinstance(v, bool) for v in value)
+    )
+
+
+def _as_statistic(value: Any) -> float | torch.Tensor:
+    if isinstance(value, int | float):
+        return float(value)
+    return torch.tensor([float(v) for v in value]).view(-1, 1, 1)
+
+
 @register_node("str.ImageProcessor@1")
 class ImageProcessor(Node):
     """Converts a batch of images to the input of an STR model, as DTR did for a tensor.
@@ -40,11 +57,13 @@ class ImageProcessor(Node):
     maximum is above 1, convert to a Pillow image (`to_pil_image`), then to mode `L`
     (`channels_size=1`) or `RGB` (`channels_size=3`), resize to `image_size` (height, width)
     with the Pillow filter `resize_method`, convert back with `to_tensor` and, if `normalize`
-    is `(mean, std)`, compute `(x - mean) / std`. The output is on the device of the input.
+    is `(mean, std)`, compute `(x - mean) / std`. `mean` and `std` are numbers, or lists of
+    one number per channel (for example the CLIP statistics). The output is on the device of
+    the input.
 
     Differences from DTR: DTR given a 4D batch tensor processed only its first image; this
     node processes every image of the batch. DTR's `padding` argument was never applied and
-    is not accepted. The options `keep_ratio`, `channel_order`, per-channel `normalize` and
+    is not accepted. The options `keep_ratio`, `channel_order` and
     `resize_method="bilinear_cv2"` are not ported (no STR model of this pack uses them).
 
     Source: DTR `ImageProcessor`, Apache-2.0.
@@ -58,7 +77,7 @@ class ImageProcessor(Node):
         self,
         image_size: Sequence[int],
         channels_size: int,
-        normalize: Sequence[float] | None = None,
+        normalize: Sequence[float | Sequence[float]] | None = None,
         resize_method: str = "bilinear",
     ) -> None:
         super().__init__()
@@ -67,16 +86,21 @@ class ImageProcessor(Node):
         if channels_size not in (1, 3):
             raise ValueError(f"channels_size must be 1 or 3, got {channels_size!r}")
         if normalize is not None and (
-            len(normalize) != 2 or not all(isinstance(v, int | float) for v in normalize)
+            len(normalize) != 2 or not all(_statistic(v, channels_size) for v in normalize)
         ):
-            raise ValueError(f"normalize must be (mean, std) numbers or None, got {normalize!r}")
+            raise ValueError(
+                "normalize must be (mean, std), each a number or one number per channel, or "
+                f"None; got {normalize!r}"
+            )
         if resize_method not in RESIZE_METHODS:
             raise ValueError(
                 f"resize_method must be one of {RESIZE_METHODS}, got {resize_method!r}"
             )
         self.image_size = (int(image_size[0]), int(image_size[1]))
         self.channels_size = channels_size
-        self.normalize = None if normalize is None else (float(normalize[0]), float(normalize[1]))
+        self.normalize: tuple[Any, Any] | None = None
+        if normalize is not None:
+            self.normalize = (_as_statistic(normalize[0]), _as_statistic(normalize[1]))
         self.resize_method = resize_method
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
