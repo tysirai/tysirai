@@ -49,6 +49,22 @@ class Reader(Node):
         return {"labels": [WORDS[int(i) % len(WORDS)] for i in index]}
 
 
+@register_node("evaltest.RaggedReader@1")
+class RaggedReader(Reader):
+    """The reader, taking a list of images of different sizes; it records the batches."""
+
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})
+    batches: ClassVar[list[list[tuple[int, ...]]]] = []
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        images = inputs["images"]
+        RaggedReader.batches.append([tuple(img.shape) for img in images])
+        labels = [
+            super(RaggedReader, self).forward(images=img[None])["labels"][0] for img in images
+        ]
+        return {"labels": labels}
+
+
 GRAPH = {
     "schema": "graph/1",
     "task": "str/recognition",
@@ -345,3 +361,20 @@ def test_dataset_names_differ_ignoring_case(env: dict[str, Any]) -> None:
     data["datasets"][1]["name"] = "a"
     with pytest.raises(ProtocolError, match="repeated"):
         Protocol.parse(data)
+
+
+def test_a_ragged_input_gets_the_batch_in_order(env: dict[str, Any]) -> None:
+    doc = {
+        **GRAPH,
+        "nodes": {"reader": {**GRAPH["nodes"]["reader"], "type": "evaltest.RaggedReader@1"}},
+    }
+    model = GraphModel(doc)
+    assert model.graph.accepts_ragged("images") and not GraphModel(GRAPH).graph.accepts_ragged(
+        "images"
+    )
+    RaggedReader.batches.clear()
+    result = run({**env, "model": model}, batch_size=4)
+    assert result.metrics["datasets"]["A"]["word_accuracy"] == 1.0
+    first = RaggedReader.batches[0]
+    assert first == [(3, 4, 8), (3, 4, 8), (3, 3, 6), (3, 4, 8)]  # one batch of mixed sizes
+    assert result.predictions("B") == run(env, batch_size=4).predictions("B")

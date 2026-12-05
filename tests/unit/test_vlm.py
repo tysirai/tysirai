@@ -165,6 +165,7 @@ class _Processor:
 
 class _Model:
     device = torch.device("cpu")
+    dtype = torch.float32
 
     def __init__(self, encoder_decoder: bool) -> None:
         self.config = type("Config", (), {"is_encoder_decoder": encoder_decoder})()
@@ -195,3 +196,78 @@ def test_external_refuses_a_local_folder(tmp_path: Any, monkeypatch: pytest.Monk
     node = External(model="org/model", revision=TINY_REVISION)
     with pytest.raises(ValueError, match="local path"):
         node.load()
+
+
+class _PlainProcessor(_Processor):
+    """A processor called without a chat template, as Florence-2 and GOT-OCR 2.0 are."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, dict[str, Any]]] = []
+        self.tokenizer = type(
+            "Tok",
+            (),
+            {
+                "unk_token_id": 0,
+                "pad_token_id": None,
+                "convert_tokens_to_ids": staticmethod(lambda s: 9),
+            },
+        )()
+
+    def __call__(self, *args: Any, **kwargs: Any) -> _Batch:
+        self.calls.append((args, kwargs))
+        images = kwargs.get("images", args[0] if args else None)
+        n = len(images)
+        return _Batch(input_ids=torch.full((n, 3), 7), pixel_values=torch.zeros(n, 3, 2, 2))
+
+
+def _chats(n: int) -> list[Any]:
+    node = ChatPrompt("<OCR>")
+    return node(images=torch.zeros((n, 3, 8, 8), dtype=torch.uint8))["chat"]
+
+
+def test_prompt_mode_sends_the_text_and_images_without_template() -> None:
+    node = External(model=TINY, revision=TINY_REVISION, input_mode="prompt")
+    processor, fake = _PlainProcessor(), _Model(encoder_decoder=True)
+    node._loaded = (fake, processor)
+    assert node(chat=_chats(2))["text"] == ["1 2", "1 2"]
+    ((args, kwargs),) = processor.calls
+    assert kwargs["text"] == ["<OCR>", "<OCR>"] and len(kwargs["images"]) == 2
+    assert kwargs["padding"] is True and not args
+
+
+def test_image_only_mode_and_stop_strings() -> None:
+    node = External(
+        model=TINY, revision=TINY_REVISION, input_mode="image_only", stop_strings="<|im_end|>"
+    )
+    processor, fake = _PlainProcessor(), _Model(encoder_decoder=False)
+    node._loaded = (fake, processor)
+    assert node(chat=_chats(2))["text"] == ["1 2", "1 2"]
+    ((args, _),) = processor.calls
+    assert len(args[0]) == 2  # images only: the processor builds the prompt
+    (call,) = fake.calls
+    assert call["stop_strings"] == "<|im_end|>" and call["tokenizer"] is processor.tokenizer
+    assert call["eos_token_id"] == 9 and call["pad_token_id"] == 9  # no pad token: the stop one
+
+
+def test_input_mode_and_stop_strings_are_checked() -> None:
+    with pytest.raises(ValueError, match="input_mode"):
+        External(model=TINY, revision=TINY_REVISION, input_mode="audio")
+    with pytest.raises(ValueError, match="stop_strings"):
+        External(model=TINY, revision=TINY_REVISION, stop_strings="")
+
+
+def test_trim_mode_is_the_dtr_post_processing() -> None:
+    assert parse_word(' "Coffee." ', "trim") == ("Coffee", False)
+    assert parse_word("two words!", "trim") == ("two words", False)
+    assert parse_word("(word)", "trim") == ("(word)", False)  # brackets are not trimmed
+    assert parse_word("--x--", "trim", chars="-") == ("x", True)  # clean: "-" is no edge mark
+
+
+def test_max_batch_splits_the_generation_in_order() -> None:
+    node = External(model=TINY, revision=TINY_REVISION, max_batch=2)
+    fake = _Model(encoder_decoder=True)
+    node._loaded = (fake, _Processor())
+    assert node(chat=[[]] * 5)["text"] == ["1 2"] * 5
+    assert [c["input_ids"].shape[0] for c in fake.calls] == [2, 2, 1]
+    with pytest.raises(ValueError, match="max_batch"):
+        External(model=TINY, revision=TINY_REVISION, max_batch=0)

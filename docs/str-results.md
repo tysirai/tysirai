@@ -1,7 +1,7 @@
 # STR models: measured results
 
-The 10 published STR models evaluated with `str/benchmark@v1` (see [Protocols](protocols.md)),
-one run per model. The values are word accuracy in percent; `classic`, `harder` and `u14m` are
+The 11 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
+(see [Protocols](protocols.md)), one run per model. The VLMs are zero-shot (see [VLMs](vlm.md)). The values are word accuracy in percent; `classic`, `harder` and `u14m` are
 the unweighted averages of the protocol groups.
 
 ## 1. Results
@@ -18,15 +18,29 @@ the unweighted averages of the protocol groups.
 | TPS-ResNet-BiLSTM-Attn-CS-STR | 90.7 | 86.7 | 92.6 | 92.3 | 72.8 | 77.8 | 74.0 | 62.5 | 59.7 | 86.9 | 11.0 | 1.2 | 34.4 | 39.9 | 21.2 | 34.4 | 89.2 | 94.3 | 83.8 | 69.7 | 33.1 |
 | MORAN-STR | 91.1 | 84.5 | 91.2 | 88.8 | 69.2 | 75.5 | 79.5 | 49.2 | 55.2 | 82.6 | 16.4 | 1.2 | 32.3 | 27.5 | 24.4 | 28.6 | 90.4 | 96.4 | 82.8 | 62.3 | 31.5 |
 | DAN-STR | 90.3 | 88.7 | 89.8 | 88.1 | 71.6 | 79.4 | 84.0 | 53.6 | 55.1 | 82.5 | 33.4 | 3.7 | 38.7 | 31.3 | 42.0 | 25.1 | 92.2 | 98.3 | 84.6 | 63.7 | 38.1 |
+| ASTER-STR | 93.0 | 87.5 | 89.4 | 91.1 | 73.9 | 78.0 | 81.2 | 54.0 | 52.4 | 85.5 | 29.9 | 10.2 | 25.7 | 29.0 | 45.3 | 25.7 | 90.2 | 96.5 | 84.9 | 64.0 | 36.6 |
+| Florence-2-large-STR | 71.3 | 54.4 | 56.9 | 62.2 | 30.7 | 29.8 | 50.3 | 31.2 | 17.7 | 43.4 | 29.3 | 11.6 | 23.9 | 23.1 | 14.9 | 54.6 | 55.1 | 76.5 | 50.8 | 30.8 | 30.4 |
+| GOT-OCR-2.0-STR | 96.7 | 93.2 | 95.0 | 95.6 | 84.4 | 87.4 | 92.7 | 80.0 | 72.3 | 91.4 | 72.8 | 40.7 | 60.8 | 73.0 | 70.7 | 83.8 | 92.6 | 99.5 | 92.2 | 81.2 | 70.6 |
+| Qwen3-VL-2B-STR | 95.4 | 92.7 | 94.2 | 92.1 | 81.8 | 87.6 | 93.1 | 59.0 | 67.4 | 87.8 | 87.0 | 80.2 | 75.3 | 73.8 | 65.9 | 81.5 | 40.4 | 98.6 | 91.0 | 71.4 | 72.0 |
+| Qwen3-VL-8B-STR | 94.3 | 94.1 | 92.2 | 90.8 | 83.6 | 90.2 | 92.0 | 34.7 | 66.2 | 86.0 | 89.5 | 84.4 | 78.3 | 78.4 | 70.8 | 82.4 | 57.7 | 99.2 | 91.0 | 62.3 | 77.4 |
+| Qwen2.5-VL-7B-STR | 95.3 | 93.5 | 93.3 | 93.0 | 85.7 | 91.9 | 94.4 | 43.4 | 64.5 | 87.3 | 85.9 | 81.2 | 73.4 | 69.4 | 67.7 | 47.4 | 45.8 | 98.9 | 92.5 | 65.1 | 67.3 |
+| LLaVA-NeXT-Mistral-7B-STR | 88.1 | 86.6 | 83.7 | 82.6 | 70.2 | 78.0 | 83.3 | 32.0 | 51.5 | 71.0 | 75.1 | 53.5 | 62.4 | 28.5 | 52.9 | 26.7 | 17.5 | 95.8 | 81.8 | 51.5 | 45.2 |
+| InternVL3-8B-STR | 92.1 | 91.3 | 90.1 | 91.1 | 77.6 | 84.0 | 89.6 | 29.9 | 58.0 | 83.5 | 83.3 | 61.5 | 69.1 | 70.9 | 67.1 | 81.7 | 73.8 | 98.7 | 88.0 | 57.2 | 72.5 |
 
-The runs were made with TysirAI 0.0.2, PyTorch 2.9.1 (ROCm 7.2.1) on one AMD Radeon RX 7900
-XTX, batch size 64. Every model is named `tysirai/<name>@v1`. The table is written by
+The runs of the first 10 models were made with TysirAI 0.0.2, PyTorch 2.9.1 (ROCm 7.2.1) on one
+AMD Radeon RX 7900 XTX, batch size 64. The runs of ASTER-STR and of the VLMs were made with
+TysirAI 0.0.3 (with the VLM nodes of this release), PyTorch 2.15.0 (CUDA 13.2) on one NVIDIA L4
+each; the VLMs use the batch size of their configuration (`max_batch`). Every model is named
+`tysirai/<name>` at the version of [boards/str.yaml](../boards/str.yaml) (`@v2` for Qwen3-VL-8B,
+Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, `@v1` for the others). The table is written by
 `scripts/str_compare.py --markdown OUT` from the run store.
 
 ## 2. Complexity
 
 Parameters and FLOPs of one forward pass on the first sample of the protocol (an IIIT5K crop),
-counted by `torch.utils.flop_counter` of PyTorch 2.9.1 (see [Evaluation](evaluation.md)).
+counted by `torch.utils.flop_counter` (see [Evaluation](evaluation.md)). For a VLM the forward
+pass is the whole greedy generation of the answer, and the parameters are those of the external
+weights.
 
 | Model | Parameters (M) | GFLOPs |
 |---|---|---|
@@ -40,6 +54,14 @@ counted by `torch.utils.flop_counter` of PyTorch 2.9.1 (see [Evaluation](evaluat
 | TPS-ResNet-BiLSTM-Attn-CS-STR | 49.63 | 10.72 |
 | MORAN-STR | 20.34 | 1.54 |
 | DAN-STR | 18.21 | 7.49 |
+| ASTER-STR | 20.99 | 1.82 |
+| Florence-2-large-STR | 776.51 | 1717.04 |
+| GOT-OCR-2.0-STR | 560.53 | 1163.09 |
+| Qwen3-VL-2B-STR | 2127.53 | 460.02 |
+| Qwen3-VL-8B-STR | 8767.12 | 1597.06 |
+| Qwen2.5-VL-7B-STR | 8292.17 | 803.79 |
+| LLaVA-NeXT-Mistral-7B-STR | 7566.75 | 18676.74 |
+| InternVL3-8B-STR | 7944.37 | 21461.09 |
 
 ## 3. Differences with the DTR study
 
@@ -57,6 +79,24 @@ and each difference has one of two causes, both fixes made when the models were 
    mode. DTR ran its random training mode, so its MORAN results cannot be reproduced exactly.
 
 DAN-STR had an input range fix too ([0, 1] instead of [-1, 1]); the DTR study already used it.
+
+The VLMs were compared with the DTR predictions sample by sample (`scripts/str_vlm_dtr.py`), on
+all 63,840 samples. `Identical` is the share of identical
+predictions, `Same result` the share of samples that are correct or wrong in both; `Ours` and
+`DTR` are the mean word accuracy over the 17 averaged datasets, both scored by the protocol.
+
+| Model | Identical (%) | Same result (%) | Ours | DTR | Difference |
+|---|---:|---:|---:|---:|---:|
+| Florence-2-large-STR | 98.37 | 99.66 | 38.85 | 38.87 | -0.01 |
+| GOT-OCR-2.0-STR | 99.27 | 99.75 | 81.36 | 81.33 | +0.03 |
+| Qwen3-VL-2B-STR | 96.70 | 99.37 | 79.73 | 79.78 | -0.05 |
+| Qwen3-VL-8B-STR | 97.63 | 99.16 | 80.33 | 80.34 | -0.01 |
+| Qwen2.5-VL-7B-STR | 97.29 | 99.23 | 77.26 | 77.32 | -0.07 |
+| LLaVA-NeXT-Mistral-7B-STR | 96.32 | 99.55 | 61.39 | 61.35 | +0.04 |
+| InternVL3-8B-STR | 98.26 | 99.59 | 76.15 | 76.11 | +0.04 |
+
+The predictions are not all identical to DTR's (both generate in bfloat16, on other GPUs and
+software versions); the mean differs by at most 0.07 point.
 
 ## 4. SRN tokenizer
 
@@ -214,8 +254,11 @@ by a few predictions; the board names the run of each row, with its device and v
 tysirai data scan /path/to/str-datasets
 for m in VGG-CTC-STR CRNN-STR VGG-BiLSTM-CTC-STR ResNet-CTC-STR ResNet-TEncoder-SRN-STR \
          TPS-ResNet-BiLSTM-CTC-STR TPS-ResNet-BiLSTM-Attn-STR TPS-ResNet-BiLSTM-Attn-CS-STR \
-         MORAN-STR DAN-STR; do
+         MORAN-STR DAN-STR ASTER-STR Florence-2-large-STR GOT-OCR-2.0-STR Qwen3-VL-2B-STR; do
   tysirai evaluate tysirai/$m@v1 --protocol str/benchmark@v1 --device cuda
+done
+for m in Qwen3-VL-8B-STR Qwen2.5-VL-7B-STR LLaVA-NeXT-Mistral-7B-STR InternVL3-8B-STR; do
+  tysirai evaluate tysirai/$m@v2 --protocol str/benchmark@v1 --device cuda
 done
 python scripts/str_compare.py --markdown results.md
 ```

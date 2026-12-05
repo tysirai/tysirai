@@ -24,12 +24,14 @@ class ChatPrompt(Node):
     image and the instruction `text`.
 
     `images` are `uint8` tensors `(C, H, W)` (RGB, as the evaluator feeds them), or float
-    tensors in [0, 1]. `name` labels the prompt in reports (for example `str_word_v1`); it does
-    not change the conversation.
+    tensors in [0, 1]: a batch tensor, or a list of images of different sizes (`ragged`).
+    `name` labels the prompt in reports (for example `str_word_v1`); it does not change the
+    conversation.
     """
 
     inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", "C", "H", "W")}
     outputs: ClassVar[dict[str, Port]] = {"chat": Chat("B", semantic="chat")}
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})  # each image is handled alone
 
     def __init__(self, text: str, system: str | None = None, name: str | None = None) -> None:
         super().__init__()

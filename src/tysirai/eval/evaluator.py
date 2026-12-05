@@ -13,7 +13,8 @@ whose predictions are not complete.
 
 Images are decoded as RGB, converted to `uint8` tensors `(C, H, W)` and batched by shape (the
 processor node of an STR model resizes each image on its own, so grouping does not change the
-outputs).
+outputs). When every node that reads the images accepts a list of images of different sizes
+(`Node.ragged`, a VLM prompt), the batch is passed as such a list, in dataset order.
 
 Built on: torch, torchvision (`pil_to_tensor`), datasets, the protocol and the run store.
 """
@@ -82,8 +83,12 @@ def _predict(
     for i, t in enumerate(tensors):
         groups.setdefault(tuple(t.shape), []).append(i)
     (input_name,) = protocol.inputs  # one model input in protocol/1 scoring
+    if model.graph.accepts_ragged(input_name):
+        groups = {(): list(range(len(tensors)))}  # one batch, in order: a list of images
     for indices in groups.values():
-        batch = torch.stack([tensors[i] for i in indices]).to(device)
+        items = [tensors[i] for i in indices]
+        ragged = not indices or len({tuple(t.shape) for t in items}) > 1
+        batch = [t.to(device) for t in items] if ragged else torch.stack(items).to(device)
         result = model(**{input_name: batch})
         if protocol.prediction not in result:
             raise EvaluationError(f"the model has no output {protocol.prediction!r}")

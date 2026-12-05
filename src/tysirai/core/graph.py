@@ -105,6 +105,17 @@ class Graph:
         doc = source if isinstance(source, GraphDocument) else load_document(source)
         return _Builder(doc, registry or REGISTRY).run()
 
+    def accepts_ragged(self, name: str) -> bool:
+        """True if every node input bound to the graph input `name` accepts a list of items
+        of different shapes (`Node.ragged`), so a batch need not be stacked."""
+        bound = [
+            (node, port)
+            for node, spec in self.nodes.items()
+            for port, ref in spec.inputs.items()
+            if ref == name
+        ]
+        return bool(bound) and all(port in self.nodes[node].cls.ragged for node, port in bound)
+
     def input_port(self, name: str) -> tuple[Port, str | None]:
         """Port type and unit of a graph input."""
         return _INPUT_TYPES[self.document.inputs[name]]

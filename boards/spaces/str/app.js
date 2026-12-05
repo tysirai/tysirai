@@ -4,7 +4,11 @@
 "use strict";
 
 const B = globalThis.Board;
-const state = { edition: B.LIVE, board: null, rows: [], every: false, sort: null, request: 0 };
+const state = {
+  edition: B.LIVE, board: null, rows: [], type: B.ALL, every: false, sort: null, request: 0,
+};
+/** The rows of the selected model type. */
+const shown = () => B.filterRows(state.rows, state.type);
 const $ = (id) => document.getElementById(id);
 
 function el(tag, attrs = {}, text = "") {
@@ -82,8 +86,8 @@ function drawTable(container, data) {
 }
 
 function drawLeaderboard() {
-  $("caption").textContent = B.summary(state.board, state.rows, state.edition);
-  drawTable($("board-table"), B.table(state.board, state.rows, state.every));
+  $("caption").textContent = B.summary(state.board, shown(), state.edition);
+  drawTable($("board-table"), B.table(state.board, shown(), state.every));
 }
 
 function drawDataset() {
@@ -92,14 +96,14 @@ function drawDataset() {
   const current = names.includes(select.value) ? select.value : names[0];
   select.replaceChildren(...names.map((n) => el("option", { value: n }, n)));
   select.value = current;
-  drawTable($("dataset-table"), B.datasetTable(state.rows, current));
+  drawTable($("dataset-table"), B.datasetTable(shown(), current));
 }
 
 /** A scatter plot in SVG, with a label per point. */
 function drawPlot() {
   const x = $("x-axis").value;
   const y = $("y-axis").value;
-  const pts = B.points(state.rows, x, y);
+  const pts = B.points(shown(), x, y);
   const W = 980, H = 440, L = 60, R = 170, T = 20, Bm = 50;
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
@@ -149,7 +153,21 @@ function setYAxes() {
   select.value = current;
 }
 
+/** The model type selector: shown only when the board has more than one type. */
+function setTypes() {
+  const select = $("type");
+  const names = B.types(state.rows);
+  if (!names.includes(state.type)) state.type = B.ALL;
+  select.replaceChildren(
+    el("option", { value: B.ALL }, "All models"),
+    ...names.map((t) => el("option", { value: t }, B.typeTitle(t))),
+  );
+  select.value = state.type;
+  $("type-control").hidden = names.length < 2;
+}
+
 function drawAll() {
+  setTypes();
   setYAxes();
   drawLeaderboard();
   drawDataset();
@@ -194,6 +212,10 @@ async function start() {
     $("edition").replaceChildren(el("option", { value: B.LIVE }, B.LIVE));
   }
   $("edition").addEventListener("change", (e) => load(e.target.value));
+  $("type").addEventListener("change", (e) => {
+    state.type = e.target.value;
+    drawAll();
+  });
   $("every").addEventListener("change", (e) => {
     state.every = e.target.checked;
     drawLeaderboard();

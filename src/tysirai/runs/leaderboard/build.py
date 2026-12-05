@@ -226,6 +226,7 @@ def _row(
             k: complexity.get(k) for k in ("parameters", "weights_bytes", "flops", "flops_counter")
         },
         "task": card.task,
+        "type": card.model_type,
         "paper": card.lineage.paper,
         **paper_links(card.lineage.paper),
         "code": card.lineage.original_code,

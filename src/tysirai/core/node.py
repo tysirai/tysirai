@@ -26,7 +26,9 @@ class Node(nn.Module):
     - `unit`: the unit of work counted by `B`, or `None` to inherit it from the inputs;
     - `kind`: one of `module`, `split`, `merge`, `loop`, `graph`, `external`;
     - `sizes`: symbolic dimension to the constructor argument that gives its size,
-      for example `{"D": "in_features"}`.
+      for example `{"D": "in_features"}`;
+    - `ragged`: input ports that also accept a list of per-item tensors of different shapes
+      (a batch of images of different sizes), because the node handles each item on its own.
 
     `forward` takes the bound inputs as keyword arguments and returns a dict of outputs.
     Optional outputs should be computed only when their name is in `self.wanted`.
@@ -37,6 +39,7 @@ class Node(nn.Module):
     unit: ClassVar[str | None] = None
     kind: ClassVar[str] = "module"
     sizes: ClassVar[dict[str, str]] = {}
+    ragged: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self) -> None:
         super().__init__()

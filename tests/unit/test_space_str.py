@@ -85,6 +85,18 @@ assert.deepStrictEqual(t2.rows[1][1], { text: "1", value: 1 });
 assert.deepStrictEqual(t2.rows[1][4], { text: "68.12 to 71.88", value: 68.12 });
 assert.ok(B.summary(board2, rows2, "live").endsWith("first row of the group (paired bootstrap)."));
 assert.ok(B.ASCENDING.includes("Group"));
+
+const typed = [
+  row(1, "tysirai/A-STR", 0.9, 0.5, { type: "specialized" }),
+  row(2, "tysirai/Qwen-VL", 0.8, 0.6, { type: "vlm" }),
+];
+assert.deepStrictEqual(B.types(typed), ["specialized", "vlm"]);
+assert.deepStrictEqual(B.types(rows), ["specialized"]);  // rows without type: specialized
+assert.deepStrictEqual(B.filterRows(typed, "vlm").map((r) => r.rank), [2]);
+assert.strictEqual(B.filterRows(typed, B.ALL).length, 2);
+const tt = B.table(board, typed, false);
+assert.deepStrictEqual(tt.headers.slice(0, 4), ["Rank", "Model", "Type", "Average"]);
+assert.strictEqual(tt.rows[1][2].text, "VLM");
 console.log("ok");
 """
 

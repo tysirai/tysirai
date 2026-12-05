@@ -32,6 +32,7 @@ COMMIT = re.compile(r"^[0-9a-f]{40}$")
 """A full commit SHA: the only revision that fixes the files of a repository."""
 DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}
 ENGINES = frozenset({"transformers"})
+INPUT_MODES = frozenset({"chat", "prompt", "image_only"})
 
 
 @register_node("vlm.External@1")
@@ -43,6 +44,21 @@ class External(Node):
     `padding_side` is the side the processor pads a batch on (`left` for generation).
     `engine` is `transformers`; serving engines (vLLM, SGLang) come later through the
     `runtime` section (TYSIR.md 7.6).
+
+    `input_mode` says how the conversations reach the model:
+
+    - `chat`: the processor's chat template (general VLMs: Qwen, LLaVA, InternVL);
+    - `prompt`: the text of the user message as a plain prompt with the image, no template
+      (task tokens such as Florence-2's `<OCR>`);
+    - `image_only`: the image alone; the processor builds the prompt (GOT-OCR 2.0).
+
+    `max_batch` is the most conversations generated at once (the batch is split in order);
+    none for all at once. It bounds the memory, and since batch composition can change the
+    numerics, it is part of the graph like the other settings.
+
+    `stop_strings` stops generation at a string (GOT-OCR 2.0: `<|im_end|>`); when it is one
+    token, that token also becomes the end and padding token, so a batch gives the same
+    answers as single images.
     """
 
     kind: ClassVar[str] = "external"
@@ -57,6 +73,9 @@ class External(Node):
         max_new_tokens: int = 32,
         dtype: str = "float32",
         padding_side: str = "left",
+        input_mode: str = "chat",
+        stop_strings: str | None = None,
+        max_batch: int | None = None,
     ) -> None:
         super().__init__()
         if not COMMIT.match(revision):
@@ -71,12 +90,21 @@ class External(Node):
             raise ValueError(f"unknown dtype {dtype!r}; known: {sorted(DTYPES)}")
         if padding_side not in ("left", "right"):
             raise ValueError("padding_side must be 'left' or 'right'")
+        if input_mode not in INPUT_MODES:
+            raise ValueError(f"unknown input_mode {input_mode!r}; known: {sorted(INPUT_MODES)}")
+        if max_batch is not None and max_batch < 1:
+            raise ValueError("max_batch must be positive")
+        if stop_strings is not None and not stop_strings:
+            raise ValueError("stop_strings is empty; leave it out instead")
         self.model_id = model
         self.revision = revision
         self.engine = engine
         self.max_new_tokens = max_new_tokens
         self.dtype = dtype
         self.padding_side = padding_side
+        self.input_mode = input_mode
+        self.stop_strings = stop_strings
+        self.max_batch = max_batch
         # Follows `.to(device)` of the graph and is not saved: it tells the lazy loader where
         # the model goes.
         self.register_buffer("anchor", torch.empty(0), persistent=False)
@@ -123,25 +151,60 @@ class External(Node):
             "weights_bytes": sum(t.numel() * t.element_size() for t in tensors.values()),
         }
 
+    def _batch(self, processor: Any, chats: list[Any]) -> Any:
+        if self.input_mode == "chat":
+            return processor.apply_chat_template(
+                chats,
+                add_generation_prompt=True,
+                tokenize=True,
+                return_dict=True,
+                return_tensors="pt",
+                processor_kwargs={"padding": True},
+            )
+        parts = [_image_and_text(chat) for chat in chats]
+        images = [image for image, _ in parts]
+        if self.input_mode == "prompt":
+            texts = [text for _, text in parts]
+            return processor(text=texts, images=images, return_tensors="pt", padding=True)
+        return processor(images, return_tensors="pt")
+
+    def _stop(self, processor: Any) -> dict[str, Any]:
+        """Generation arguments for `stop_strings`."""
+        if self.stop_strings is None:
+            return {}
+        tokenizer = processor.tokenizer
+        kwargs: dict[str, Any] = {"stop_strings": self.stop_strings, "tokenizer": tokenizer}
+        stop_id = tokenizer.convert_tokens_to_ids(self.stop_strings)
+        if isinstance(stop_id, int) and stop_id != tokenizer.unk_token_id:
+            # Without an end token, a sequence that already stopped keeps generating while the
+            # rest of the batch runs, so a batch would answer differently from single images.
+            kwargs["eos_token_id"] = stop_id
+            pad = tokenizer.pad_token_id
+            kwargs["pad_token_id"] = pad if pad is not None else stop_id
+        return kwargs
+
     def forward(self, **inputs: Any) -> dict[str, Any]:
         chats = list(inputs["chat"])
         if not chats:
             return {"text": []}
         model, processor = self.load()
-        batch = processor.apply_chat_template(
-            chats,
-            add_generation_prompt=True,
-            tokenize=True,
-            return_dict=True,
-            return_tensors="pt",
-            processor_kwargs={"padding": True},
-        ).to(model.device)
+        size = self.max_batch or len(chats)
+        texts: list[str] = []
+        for start in range(0, len(chats), size):
+            texts += self._generate(model, processor, chats[start : start + size])
+        return {"text": texts}
+
+    def _generate(self, model: Any, processor: Any, chats: list[Any]) -> list[str]:
+        batch = self._batch(processor, chats).to(model.device)
+        if self.input_mode != "chat":
+            batch["pixel_values"] = batch["pixel_values"].to(model.dtype)
         out = model.generate(
             **batch,
             max_new_tokens=self.max_new_tokens,
             do_sample=False,
             num_beams=1,
             return_dict_in_generate=False,  # a tensor, whatever the repository's configuration
+            **self._stop(processor),
         )
         # A decoder-only model returns the prompt and the answer; an encoder-decoder model
         # returns the answer only.
@@ -149,4 +212,20 @@ class External(Node):
             0 if getattr(model.config, "is_encoder_decoder", False) else batch["input_ids"].shape[1]
         )
         answers = out[:, start:]
-        return {"text": processor.batch_decode(answers, skip_special_tokens=True)}
+        return list(processor.batch_decode(answers, skip_special_tokens=True))
+
+
+def _image_and_text(chat: list[dict[str, Any]]) -> tuple[Any, str]:
+    """The image and the text of the last user message of a conversation."""
+    user = [m for m in chat if m.get("role") == "user"]
+    if not user:
+        raise ValueError("the conversation has no user message")
+    image, text = None, ""
+    for part in user[-1]["content"]:
+        if part.get("type") == "image":
+            image = part["image"]
+        elif part.get("type") == "text":
+            text = part["text"]
+    if image is None:
+        raise ValueError("the user message has no image")
+    return image, text

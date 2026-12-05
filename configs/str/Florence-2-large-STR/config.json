@@ -1,0 +1,45 @@
+{
+  "schema": "graph/1",
+  "task": "str/recognition",
+  "inputs": {
+    "images": "image"
+  },
+  "nodes": {
+    "prompt": {
+      "type": "vlm.ChatPrompt@1",
+      "args": {
+        "text": "<OCR>"
+      },
+      "inputs": {
+        "images": "images"
+      }
+    },
+    "generate": {
+      "type": "vlm.External@1",
+      "args": {
+        "model": "florence-community/Florence-2-large",
+        "revision": "4271c66b88cdbc05735372ec13b2360108de5317",
+        "max_new_tokens": 16,
+        "dtype": "bfloat16",
+        "input_mode": "prompt",
+        "max_batch": 16
+      },
+      "inputs": {
+        "chat": "prompt:chat"
+      }
+    },
+    "parse": {
+      "type": "str.WordParser@1",
+      "args": {
+        "mode": "trim"
+      },
+      "inputs": {
+        "text": "generate:text"
+      }
+    }
+  },
+  "outputs": {
+    "text:labels": "parse:labels",
+    "text:clean": "parse:clean"
+  }
+}

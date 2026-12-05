@@ -341,7 +341,7 @@ def card_draft(name: str, spec: dict[str, Any], folder: Path, tolerances: dict) 
     graph = Graph.build(folder / "config.json")
     hosted = spec["kind"] == "hosted"
     draft: dict[str, Any] = {
-        "card": "model-card/1",
+        "card": "model-card/2",
         "name": f"{ORG}/{name}",
         "version": VERSION,
         "kind": spec["kind"],

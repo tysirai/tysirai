@@ -31,7 +31,9 @@ from tysirai.models.fidelity import EXPECTED, EXPECTED_JSON, INPUTS
 from tysirai.models.remap import RemapError, WeightMap
 
 CARD_NAME = "tysirai_card.yaml"
-CARD_SCHEMA: Literal["model-card/1"] = "model-card/1"
+CARD_SCHEMA: Literal["model-card/2"] = "model-card/2"
+"""`model-card/2` adds `model_type` and `external`; a `model-card/1` card is read as `/2` with
+their defaults (`migrate_card`)."""
 CITATION_NEEDED = "[CITATION NEEDED]"
 """Placeholder for a reference that has not been checked yet."""
 
@@ -155,10 +157,27 @@ class Rebuild(_Strict):
         return self
 
 
+ModelType = Literal["classical", "specialized", "foundation", "vlm", "llm", "generalist", "hybrid"]
+"""Values of the `model_type` facet (TAXONOMY.md, Section 3): classical, a model of one task,
+a foundation model, a vision-language model, a language model, a generalist model, or a model
+with classical and deep parts."""
+
+
+class ExternalModel(_Strict):
+    """A model that an `external` node of the graph loads from its own repository."""
+
+    repository: NonEmpty
+    """Repository id on its host, for example `Qwen/Qwen2.5-VL-7B-Instruct`."""
+    revision: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
+    """Full commit SHA: the only revision that fixes the files."""
+    license: NonEmpty
+    """License of the weights of that repository."""
+
+
 class ModelCard(_Strict):
     """The card of one published model version."""
 
-    card: Literal["model-card/1"] = CARD_SCHEMA
+    card: Literal["model-card/2"] = CARD_SCHEMA
     name: NonEmpty
     """Logical name `org/name`."""
     version: NonEmpty
@@ -172,6 +191,11 @@ class ModelCard(_Strict):
     files: dict[str, str] = Field(default_factory=dict)
     """SHA-256 of every model file: not the card, the host `manifest.json` or `README.md`."""
     fidelity: Fidelity | None = None
+    model_type: ModelType = "specialized"
+    """The `model_type` facet of the taxonomy (TAXONOMY.md, Section 3)."""
+    external: list[ExternalModel] = Field(default_factory=list)
+    """Models that `external` nodes load from their own repositories (VLMs): every such node
+    of the graph must load one of them, at that commit."""
     rebuild: Rebuild | None = None
     """Required for a `rebuild` model, absent for a `hosted` one."""
     notes: list[Line] = Field(default_factory=list)
@@ -239,13 +263,24 @@ class ModelCard(_Strict):
         if not isinstance(data, dict):
             raise CardError(["the card must be a mapping"], source)
         try:
-            return cls.model_validate(data)
+            return cls.model_validate(migrate_card(data))
         except ValidationError as exc:
             errors = [
                 f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['msg']}"
                 for e in exc.errors()
             ]
             raise CardError(errors, source) from None
+
+
+def migrate_card(data: dict[str, Any]) -> dict[str, Any]:
+    """Card data of an older schema as `model-card/2`; other data is returned unchanged.
+
+    `model-card/1` has no `model_type` and no `external`, so their defaults apply. The VLM cards
+    published before `/2` existed are `/1` with these two fields; they are read the same way.
+    """
+    if data.get("card") == "model-card/1":
+        return {**data, "card": CARD_SCHEMA}
+    return data
 
 
 def make_card(
@@ -259,6 +294,8 @@ def make_card(
     fidelity: Fidelity | dict[str, Any] | None = None,
     rebuild: Rebuild | dict[str, Any] | None = None,
     notes: list[str] | None = None,
+    model_type: ModelType = "specialized",
+    external: list[ExternalModel] | list[dict[str, Any]] | None = None,
 ) -> ModelCard:
     """A card for a model folder you made: task and interface from its graph, files hashed.
 
@@ -288,6 +325,8 @@ def make_card(
             **({"fidelity": _dump(fidelity)} if fidelity is not None else {}),
             **({"rebuild": _dump(rebuild)} if rebuild is not None else {}),
             **({"notes": list(notes)} if notes else {}),
+            "model_type": model_type,
+            **({"external": [_dump(e) for e in external]} if external else {}),
         },
         source=str(folder),
     )
@@ -382,6 +421,16 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
                 problems.append(
                     f"interface.{part}.{key}: card says {got[key]!r}, graph says {want[key]!r}"
                 )
+    loaded = {
+        (str(spec.args.get("model")), str(spec.args.get("revision")))
+        for name, spec in graph.document.nodes.items()
+        if graph.nodes[name].cls.kind == "external"
+    }
+    declared = {(e.repository, e.revision) for e in card.external}
+    for repo, rev in sorted(loaded - declared):
+        problems.append(f"external: the graph loads {repo}@{rev}, which the card does not list")
+    for repo, rev in sorted(declared - loaded):
+        problems.append(f"external: {repo}@{rev} is listed but the graph does not load it")
     if card.fidelity is not None:
         unknown = sorted(set(card.fidelity.tolerances) - set(expected.outputs))
         if unknown:
