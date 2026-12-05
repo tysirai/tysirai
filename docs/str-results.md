@@ -1,6 +1,6 @@
 # STR models: measured results
 
-The 17 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
+The 18 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
 (see [Protocols](protocols.md)), one run per model. The VLMs are zero-shot (see [VLMs](vlm.md)). The values are word accuracy in percent; `classic`, `harder` and `u14m` are
 the unweighted averages of the protocol groups.
 
@@ -25,6 +25,7 @@ the unweighted averages of the protocol groups.
 | CLIP4STR-B-STR | 98.7 | 98.0 | 97.6 | 98.2 | 90.5 | 96.6 | 99.0 | 87.5 | 83.1 | 95.1 | 96.3 | 95.8 | 86.4 | 92.4 | 90.7 | 88.2 | 95.6 | 99.8 | 96.9 | 88.6 | 92.2 |
 | CLIP4STR-B-Synth-STR | 96.8 | 94.4 | 95.3 | 95.2 | 83.5 | 90.4 | 94.4 | 68.7 | 68.9 | 92.1 | 70.7 | 26.0 | 62.8 | 65.9 | 77.7 | 65.0 | 91.4 | 99.9 | 92.9 | 76.6 | 65.6 |
 | MAERec-B-STR | 98.4 | 97.5 | 97.2 | 98.5 | 89.2 | 94.1 | 99.0 | 88.0 | 83.1 | 95.2 | 93.3 | 90.1 | 87.2 | 93.1 | 90.9 | 91.4 | 97.1 | 99.9 | 96.3 | 88.8 | 91.9 |
+| ABINet-STR | 98.1 | 97.4 | 97.3 | 97.7 | 88.5 | 93.8 | 97.2 | 85.9 | 78.8 | 94.1 | 88.2 | 76.3 | 77.2 | 82.7 | 82.0 | 81.5 | 98.3 | 99.7 | 95.7 | 86.3 | 83.8 |
 | Florence-2-large-STR | 71.3 | 54.4 | 56.9 | 62.2 | 30.7 | 29.8 | 50.3 | 31.2 | 17.7 | 43.4 | 29.3 | 11.6 | 23.9 | 23.1 | 14.9 | 54.6 | 55.1 | 76.5 | 50.8 | 30.8 | 30.4 |
 | GOT-OCR-2.0-STR | 96.7 | 93.2 | 95.0 | 95.6 | 84.4 | 87.4 | 92.7 | 80.0 | 72.3 | 91.4 | 72.8 | 40.7 | 60.8 | 73.0 | 70.7 | 83.8 | 92.6 | 99.5 | 92.2 | 81.2 | 70.6 |
 | Qwen3-VL-2B-STR | 95.4 | 92.7 | 94.2 | 92.1 | 81.8 | 87.6 | 93.1 | 59.0 | 67.4 | 87.8 | 87.0 | 80.2 | 75.3 | 73.8 | 65.9 | 81.5 | 40.4 | 98.6 | 91.0 | 71.4 | 72.0 |
@@ -46,7 +47,9 @@ The run of PARSeq-STR was made the same way; its predictions equal those of the 
 the original code (VamosC/CLIP4STR, decoded as its `test.py`, one image at a time) on all the
 samples (Section 8). The run of MAERec-B-STR was made the same way; its predictions equal those of
 the original code (Mountchicken/Union14M on MMOCR 1.x: its network and attention postprocessor,
-on the inputs of our image processor) on 99.984% of the samples (Section 9). Every model is named
+on the inputs of our image processor) on 99.984% of the samples (Section 9). The run of
+ABINet-STR was made the same way; its predictions equal those of the original code (baudm/parseq
+v1.0.0, run as a black box, decoded as its `read.py`) on 99.983% of the samples (Section 10). Every model is named
 `tysirai/<name>` at the version of [boards/str.yaml](../boards/str.yaml) (`@v2` for Qwen3-VL-8B,
 Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, `@v1` for the others). The table is written by
 `scripts/str_compare.py --markdown OUT` from the run store.
@@ -77,6 +80,7 @@ weights.
 | CLIP4STR-B-STR | 158.26 | 42.15 |
 | CLIP4STR-B-Synth-STR | 158.26 | 42.15 |
 | MAERec-B-STR | 142.11 | 78.96 |
+| ABINet-STR | 36.86 | 14.56 |
 | Florence-2-large-STR | 776.51 | 1717.04 |
 | GOT-OCR-2.0-STR | 560.53 | 1163.09 |
 | Qwen3-VL-2B-STR | 2127.53 | 460.02 |
@@ -393,7 +397,38 @@ The values are in percent.
    does not state which subsets enter its average or how they are weighted; it may include
    other subsets than the seven of `u14m`, or another copy of them. This is not verified.
 
-## 10. Reproduce
+## 10. ABINet against the published results
+
+The README of baudm/parseq reports no accuracy of its ABINet. The PARSeq paper (Bautista and
+Atienza, ECCV 2022, arXiv:2207.06966v1, Table 6) reports ABINet trained on the same real data,
+36-character word accuracy, mean of four training runs. The values are in percent; the test sets
+of the paper are named as there.
+
+| Model | Dataset (paper) | Paper | TysirAI | Our test set |
+|---|---|---|---|---|
+| ABINet-STR | IIIT5k (3,000) | 98.6 | 98.1 | IIIT5K (3000) |
+| ABINet-STR | SVT (647) | 97.8 | 97.4 | SVT (647) |
+| ABINet-STR | IC13 (1,015) | 97.8 | 97.7 | IC13 (1095) |
+| ABINet-STR | IC15 (2,077) | 88.5 | 88.5 | IC15 (2077) |
+| ABINet-STR | SVTP (645) | 93.9 | 93.8 | SVTP (645) |
+| ABINet-STR | CUTE (288) | 97.7 | 97.2 | CUTE80 (288) |
+
+1. IC13 of the paper has 1,015 images, ours 1,095, so that row is not comparable.
+2. The paper reports the mean and standard deviation of four runs; the release has one
+   checkpoint, and which run it is is not stated. On IC15, SVTP and CUTE our values are lower
+   than the means by at most one standard deviation (by 0.0, 0.1 and 0.5 point, for standard
+   deviations of 0.2, 0.8 and 0.7). On IIIT5k (0.5 point lower, about 16 images, standard
+   deviation 0.2) and SVT (0.4 point lower, about 3 images, standard deviation 0.3) they are
+   lower by more. The cause of these two is not known: the released checkpoint may be a weaker run than
+   the mean, or our copies of the test sets may differ from those of the paper.
+3. On the same images, the predictions of the converted model equal those of the original code
+   (run as a black box, Section 3 of [STR nodes](str-nodes.md)) on 99.983% of the 63,840
+   samples. So the converted model reproduces the released checkpoint with the released
+   decoding.
+4. The paper counts 36.858 M parameters and 7.289 GFLOPs (fvcore, which counts one multiply-add
+   as one operation). We count 36.86 M parameters and 14.56 GFLOPs, two per multiply-add.
+
+## 11. Reproduce
 
 ```bash
 tysirai data scan /path/to/str-datasets
