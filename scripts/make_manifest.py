@@ -35,9 +35,19 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def manifest(root: Path, splits: list[tuple[str, str]], other: list[str]) -> list[tuple[str, str]]:
-    """`(split, path)` of every matched file, splits in the given order, paths sorted."""
-    paths = sorted(p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file())
+def manifest(
+    root: Path, splits: list[tuple[str, str]], other: list[str], out: Path | None = None
+) -> list[tuple[str, str]]:
+    """`(split, path)` of every matched file, splits in the given order, paths sorted.
+
+    `out`, the manifest being written, is never one of the files, even inside `root`.
+    """
+    skip = None if out is None else out.resolve()
+    paths = sorted(
+        p.relative_to(root).as_posix()
+        for p in root.rglob("*")
+        if p.is_file() and p.resolve() != skip
+    )
     rows: list[tuple[str, str]] = []
     owner: dict[str, str] = {}
     for name, pattern in splits:
@@ -47,10 +57,11 @@ def manifest(root: Path, splits: list[tuple[str, str]], other: list[str]) -> lis
                     raise SystemExit(f"{rel} is in the splits {owner[rel]!r} and {name!r}")
                 owner[rel] = name
                 rows.append((name, rel))
-    for pattern in other:
-        rows += [
-            ("", rel) for rel in paths if fnmatch.fnmatchcase(rel, pattern) and rel not in owner
-        ]
+    for pattern in other:  # a file matched by several patterns is listed once
+        for rel in paths:
+            if fnmatch.fnmatchcase(rel, pattern) and rel not in owner:
+                owner[rel] = ""
+                rows.append(("", rel))
     for name, pattern in splits:
         if not any(n == name for n, _ in rows):
             raise SystemExit(f"split {name!r}: no file matches {pattern!r}")
@@ -74,7 +85,7 @@ def main(argv: list[str] | None = None) -> int:
         splits.append((name, pattern))
     if not splits:
         parser.error("give at least one --split")
-    rows = manifest(args.root, splits, args.other)
+    rows = manifest(args.root, splits, args.other, args.out)
     lines = [HEADER] + [f"{s}\t{rel}\t{sha256(args.root / rel)}" for s, rel in rows]
     text = "\n".join(lines) + "\n"
     args.out.write_text(text, encoding="utf-8", newline="\n")
