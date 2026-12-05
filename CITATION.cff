@@ -7,6 +7,7 @@ abstract: "One framework for the datasets and models of a field: load, evaluate,
 authors:
   - family-names: Bekhouche
     given-names: Salah Eddine
+    orcid: "https://orcid.org/0000-0001-5538-7407"
 license: Apache-2.0
 repository-code: "https://github.com/tysirai/tysirai"
 url: "https://tysirai.com"
