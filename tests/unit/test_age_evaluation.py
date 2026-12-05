@@ -1,0 +1,210 @@
+"""Numeric evaluation end to end: a folder of images with a label reader, a protocol prefix, two
+splits read as one set, missing faces, and the run directory."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+import torch
+from torch import nn
+
+import tysirai.packs.age  # noqa: F401  (the face and age tags)
+from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.scanner import Registry, scan
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+from tysirai.data.loaders import load_dataset, register_labels
+from tysirai.eval import protocol as protocol_module
+from tysirai.eval.evaluator import evaluate
+from tysirai.eval.protocol import Protocol
+from tysirai.hosts.integrity import sha256_file
+from tysirai.runs.store import RunStore
+
+datasets = pytest.importorskip("datasets")
+pytest.importorskip("torchvision")
+PIL = pytest.importorskip("PIL.Image")
+
+
+@register_node("agetest.Crop@1")
+class Crop(Node):
+    """A fake face prefix: every image resized to 8 x 8; a black image has no face."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "faces": Tensor("B", 3, 8, 8, dtype="uint8", semantic="face"),
+        "found": Tensor("B", dtype="bool", semantic="face.found"),
+    }
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        images = inputs["images"]
+        faces = torch.stack(
+            [nn.functional.interpolate(i[None].float(), size=(8, 8))[0] for i in images]
+        )
+        found = torch.tensor([bool(i.float().mean() > 0) for i in images])
+        return {"faces": faces.to(torch.uint8), "found": found}
+
+
+@register_node("agetest.Age@1")
+class Age(Node):
+    """Predicts the age as half the mean pixel value of the face."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, 8, 8, dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"years": Tensor("B", semantic="age.real")}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.scale = nn.Parameter(torch.ones(1))
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"years": inputs["images"].float().mean(dim=(1, 2, 3)) / 2 * self.scale}
+
+
+def read_ages(root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
+    table = json.loads((root / "ages.json").read_text(encoding="utf-8"))
+    return {rel: {"age": table[Path(rel).name]} for rel in files if Path(rel).name in table}
+
+
+register_labels("agetest.ages", read_ages)
+
+# file, gray value (age predicted: value / 2), true age
+IMAGES = {
+    "f0": [("a.png", 40, 20), ("b.png", 60, 25), ("c.png", 0, 50)],  # c: no face
+    "f1": [("d.png", 100, 50), ("e.png", 20, 14)],
+}
+PREFIX = {
+    "schema": "graph/1",
+    "inputs": {"images": "image"},
+    "nodes": {"crop": {"type": "agetest.Crop@1", "inputs": {"images": "images"}}},
+    "outputs": {"faces": "crop:faces", "found": "crop:found"},
+}
+MODEL = {
+    "schema": "graph/1",
+    "task": "toy/age",
+    "inputs": {"images": "face"},
+    "nodes": {"age": {"type": "agetest.Age@1", "inputs": {"images": "images"}}},
+    "outputs": {"age:years": "age:years"},
+}
+
+
+@pytest.fixture
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    copy = tmp_path / "data" / "Faces"
+    ages = {}
+    for split, items in IMAGES.items():
+        for name, value, age in items:
+            (copy / split).mkdir(parents=True, exist_ok=True)
+            PIL.new("RGB", (12, 10), color=(value,) * 3).save(copy / split / name)
+            ages[name] = age
+    (copy / "ages.json").write_text(json.dumps(ages), encoding="utf-8")
+    rels = {s: [f"{s}/{n}" for n, _, _ in items] for s, items in IMAGES.items()}
+    files = {rel: sha256_file(copy / rel) for s in rels for rel in rels[s]}
+    card = DatasetCard.parse(
+        {
+            "name": "lab/Faces-Age",
+            "version": "v1",
+            "title": "Faces",
+            "tasks": ["toy/age"],
+            "license": {
+                "name": "unknown",
+                "redistribution": "unstated",
+                "commercial": "unstated",
+                "checked": "2026-12-05",
+            },
+            "acquire": {"access": "open", "source": "https://example.org"},
+            "governance": {"access": "public", "allowed_uses": ["research"]},
+            "samples": {"id": "{path}", "media": {"image": "image"}},
+            "layers": {"age": {"type": "age.real", "scheme": "years"}},
+            "splits": {"f0": {"size": 3}, "f1": {"size": 2}},
+            "variants": {
+                "folder": {
+                    "format": "image-folder",
+                    "labels": "agetest.ages",
+                    "columns": {"image": "path", "age": "age"},
+                    "splits": rels,
+                    "files": files,
+                }
+            },
+        }
+    )
+    catalog = tmp_path / "catalog"
+    card.save(catalog / "Faces-Age")
+    registry = Registry()
+    registry.update(scan([copy], [card], registry), [copy])
+    registry.save()
+    packs = tmp_path / "packs"
+    (packs / "toy" / "protocols" / "prefixes").mkdir(parents=True)
+    (packs / "toy" / "protocols" / "prefixes" / "crop.json").write_text(json.dumps(PREFIX))
+    monkeypatch.setattr(protocol_module, "PACKS", packs)
+    protocol = Protocol.parse(
+        {
+            "protocol": "protocol/2",
+            "name": "toy/age",
+            "version": "v1",
+            "title": "Toy ages",
+            "task": "toy/age",
+            "inputs": {"images": "image"},
+            "target": "age",
+            "prediction": "age:years",
+            "preprocessing": "none",
+            "prefix": {"graph": "prefixes/crop.json", "output": "faces", "found": "found"},
+            "clip": [0, 120],
+            "metrics": ["mae", "cs@5"],
+            "primary": "mae",
+            "age_groups": [0, 18],
+            "groups": {"all": {"title": "All"}},
+            "datasets": [
+                {
+                    "name": "both",
+                    "dataset": "lab/Faces-Age@v1",
+                    "split": ["f0", "f1"],
+                    "group": "all",
+                },
+                {"name": "second", "dataset": "lab/Faces-Age@v1", "split": "f1", "group": "all"},
+            ],
+        }
+    )
+    return {"protocol": protocol, "catalogs": [catalog], "store": RunStore(tmp_path / "runs")}
+
+
+def test_a_folder_of_images_with_its_labels(env: dict[str, Any]) -> None:
+    data = load_dataset("lab/Faces-Age@v1", "f0", catalogs=env["catalogs"])
+    assert data["sample_id"] == ["f0/a.png", "f0/b.png", "f0/c.png"]
+    assert data["age"] == [20, 25, 50]
+    assert data[0]["image"].size == (12, 10)
+
+
+def test_end_to_end(env: dict[str, Any]) -> None:
+    run = evaluate(
+        GraphModel(MODEL),
+        env["protocol"],
+        device="cpu",
+        batch_size=2,
+        catalogs=env["catalogs"],
+        store=env["store"],
+    )
+    both = run.metrics["datasets"]["both"]
+    # scored: a (20 vs 20), b (30 vs 25), d (50 vs 50), e (10 vs 14); c has no face
+    assert (both["n"], both["total"], both["no_face"], both["failures"]) == (4, 5, 1, 0)
+    assert both["mae"] == pytest.approx(9 / 4)
+    assert both["cs@5"] == 1.0
+    assert both["mae_by_group"] == {"0-17": {"n": 1, "mae": 4.0}, "18+": {"n": 3, "mae": 5 / 3}}
+    second = run.metrics["datasets"]["second"]
+    assert second["mae"] == pytest.approx(2.0)
+    assert run.metrics["averages"]["all"]["mae"] == pytest.approx((9 / 4 + 2) / 2)
+    lines = (run.path / "predictions" / "both.jsonl").read_text(encoding="utf-8").splitlines()
+    records = [json.loads(line) for line in lines]
+    assert [r["sample_id"] for r in records] == [
+        "f0/a.png", "f0/b.png", "f0/c.png", "f1/d.png", "f1/e.png"
+    ]  # fmt: skip
+    assert [r["found"] for r in records] == [True, True, False, True, True]
+    assert run.record["identity"]["protocol"]["prefix"]  # the prefix graph is in the identity
+    assert run.record["identity"]["data"][0]["split"] == ["f0", "f1"]
+    assert run.record["complexity"]["input_shape"] == [1, 3, 8, 8]  # measured on a face crop

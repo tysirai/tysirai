@@ -1,7 +1,8 @@
 # Protocols
 
 A protocol fixes every choice that changes a number: the datasets and their splits, the labels,
-the preprocessing, the normalization, the metrics and the averages. It is a versioned file of a
+the preprocessing (with a prefix graph run before every model), the normalization or the
+clipping, the metrics and the averages. It is a versioned file of a
 pack, `packs/<pack>/protocols/<name>-<version>.yaml`, named `<pack>/<name>@<version>`. A run
 records the protocol it used, and any change of a choice is a new version.
 
@@ -12,23 +13,30 @@ protocol = load_protocol("str/benchmark@v1")
 protocol.check_datasets()  # [] when every card, split, target and media exists
 ```
 
-## 1. Fields (`protocol/1`)
+## 1. Fields (`protocol/2`)
+
+A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `/2` (`prefix`,
+`clip`, `target_std`, `age_groups`, numeric metrics).
 
 | Field | Content |
 |---|---|
 | `name`, `version` | `<pack>/<name>` and `v1`, `v2`, ... |
 | `title`, `task` | Description and task, for example `str/recognition`. |
 | `inputs` | Model input to the media of the dataset that feeds it: `{images: image}`. |
-| `target` | Layer of the dataset that holds the label: `text`. |
-| `prediction` | Output of the model that is scored: `text:labels`. |
+| `target` | Layer of the dataset that holds the label: `text`, `age`. |
+| `target_std` | Layer with the standard deviation of the label (apparent age), needed by `epsilon_error`. |
+| `prediction` | Output of the model that is scored: `text:labels`, `age:years`. |
 | `preprocessing` | What happens to the data before the model, in one line. |
-| `normalization` | `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels. |
-| `metrics`, `primary` | Metrics computed (`word_accuracy`, `one_minus_ned`) and the one used for ranking. |
+| `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), and the output that marks the samples where the prefix found its object (`found`). |
+| `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels. |
+| `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
+| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`) or numeric (`mae`, `cs@k`, `epsilon_error`), not both. |
+| `age_groups` | Edges of the age groups of the MAE by group: `[0, 13, 20]` gives 0-12, 13-19 and 20+. |
 | `groups` | Groups of datasets, in table order; `average: false` reports a group without an average. |
-| `datasets` | In table order: `name` (column), `dataset` (card with a pinned version), `split`, `group`, and `label_map` (labels replaced before scoring). |
+| `datasets` | In table order: `name` (column), `dataset` (card with a pinned version), `split` (one split, or a list read as one set), `group`, and `label_map` (labels replaced before scoring). |
 | `notes` | Facts a reader of the results should know, one line each. |
 
-## 2. Metrics
+## 2. Text metrics
 
 Both metrics are computed on the normalized prediction and label.
 
@@ -60,3 +68,46 @@ The 18 test sets of the DTR study, with lowercase `[a-z0-9]` normalization:
 2. The original labels are used for every dataset.
 3. The images are given as stored, decoded as RGB; the processor node of each model converts and
    resizes them.
+
+## 4. Numeric metrics
+
+A sample is scored when it has a prediction. A sample where the prefix found no face
+(`no_face`), or whose prediction holds no number (`failures`, for example an answer of a VLM
+without a number), is counted and reported next to the metrics; it is never scored as a guess.
+Predictions are clipped first when the protocol gives `clip`.
+
+1. **MAE:** mean absolute error, in years.
+2. **CS@k:** share of samples with an absolute error of at most `k` years (`cs@5`).
+3. **Epsilon-error** (apparent age, ChaLearn LAP): the mean of
+   `1 - exp(-(x - mu)^2 / (2 sigma^2))`, with `mu` and `sigma` the mean and the standard deviation
+   of the votes. A sample with `sigma = 0` scores 0 when `x = mu` and 1 otherwise.
+4. **MAE by age group:** the MAE and the number of samples of each group of `age_groups`.
+
+The averages of a group follow Section 2; a dataset without a scored sample gives no average.
+
+## 5. Age protocols (`age/<dataset>@v1`)
+
+Every age protocol runs the same prefix (`prefixes/yunet-align5-v1.json`): YuNet keeps the
+largest face, and `face.Align5` maps its 5 landmarks to a 224 x 224 crop with a margin of 0.4
+([face nodes](face-nodes.md)). Predictions are clipped to [0, 120]. The metrics are MAE
+(primary), CS@5 and the MAE by age group (0-12, 13-19, then decades up to 70+).
+
+| Protocol | Test sets | Target |
+|---|---|---|
+| `age/agedb@v1` | test folders of the 5 subject-exclusive splits of Paplham and Franc | real age |
+| `age/utkface@v1` | test folders of the 5 splits of Paplham and Franc | real age |
+| `age/cacd@v1` | test folder of Paplham and Franc | real age |
+| `age/fg-net@v1` | all 1,002 images | real age |
+| `age/imdb-clean@v1` | official test split | real age |
+| `age/appa-real@v1` | official test split; epsilon-error too | apparent age |
+
+1. The splits come from the split files of Paplham and Franc (CVPR 2024), at a pinned commit of
+   their repository (MIT). For the datasets with 10 folders, split `k` tests the folders of its
+   `tst` entry in their README: [8, 9], [0, 1], [2, 3], [3, 4], [4, 5]. As written there, splits
+   2 and 3 share folder 3, and folders 6 and 7 are never tested. The average is the unweighted
+   mean over the 5 test sets.
+2. UTKFace has no identities (`no_subject_ids`), so its folders are not subject-exclusive.
+3. Their detector (RetinaFace) is not ours (YuNet), so the numbers are not equal to theirs.
+4. The models are not trained here, so leave-one-person-out on FG-NET reduces to testing on every
+   image once.
+5. FACES has age groups only; it gets a protocol with the age group models.

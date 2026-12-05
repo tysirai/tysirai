@@ -1,1 +1,15 @@
-"""Age estimation pack (task face/age)."""
+"""Age estimation pack (tasks face/age/real, face/age/apparent, face/age/group).
+
+Importing the pack registers its taxonomy, its blueprints and the label readers of the age
+datasets; the face nodes are in `faces`.
+"""
+
+from importlib.resources import files
+
+from tysirai.core.taxonomy import register_blueprint, register_taxonomy
+
+register_taxonomy(files("tysirai.packs.age") / "taxonomy.yaml")
+for _name in ("face-age-real", "face-age-apparent", "face-age-group"):
+    register_blueprint(files("tysirai.packs.age") / "blueprints" / f"{_name}.yaml")
+
+from tysirai.packs.age import labels as labels  # noqa: E402  (registers the label readers)

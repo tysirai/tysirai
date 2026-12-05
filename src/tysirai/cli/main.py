@@ -451,13 +451,24 @@ def evaluate_command(
     if as_json:
         typer.echo(json.dumps({"id": run.id, "reused": run.reused, **run.metrics}, indent=2))
         return
-    titles = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED"}
+    titles = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED", "mae": "MAE"}
+    titles |= {"epsilon_error": "Epsilon-error"}
     averages = run.metrics["averages"]
-    shown = [m for m in titles if any(m in v for v in averages.values())]
-    table = Table("Group", *(titles[m] for m in shown))
+    shown = sorted(
+        {m for v in averages.values() for m in v if not m.endswith("_weighted")},
+        key=lambda m: (list(titles).index(m) if m in titles else len(titles), m),
+    )
+
+    def cell(metric: str, value: float | None) -> str:
+        if value is None:
+            return "-"
+        if metric in ("mae", "epsilon_error"):  # years, and a fraction kept as it is
+            return f"{value:.3f}"
+        return f"{100 * value:.2f}"  # fractions shown as percentages
+
+    table = Table("Group", *(titles.get(m, m.upper()) for m in shown))
     for group, values in averages.items():
-        cells = [f"{100 * values[m]:.2f}" if m in values else "" for m in shown]
-        table.add_row(escape(group), *cells)
+        table.add_row(escape(group), *(cell(m, values[m]) if m in values else "" for m in shown))
     console.print(table)
     console.print(f"run {run.id}{' (reused)' if run.reused else ''}: {escape(str(run.path))}")
 

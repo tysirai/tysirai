@@ -118,7 +118,8 @@ card instead of in the card:
 variants:
   aligned:
     format: image-folder
-    columns: {image: image, age: age}
+    labels: age.utkface
+    columns: {image: path, age: age}
     manifest:
       path: manifests/aligned.tsv
       sha256: <SHA-256 of the manifest>
@@ -140,8 +141,23 @@ python scripts/make_manifest.py ROOT --out aligned.tsv --split all='UTKFace/*.jp
 Run it on a copy of the official release. A copy cropped, resized or renamed by another pipeline
 is not a variant of the card.
 
+The labels of a folder of images come from the label reader that the variant names (`labels`),
+registered by a pack with `tysirai.data.loaders.register_labels`. The media column is `path`
+(the image file); the layer columns are the fields of the reader.
+
 ## 6. The age catalog
 
 The age cards (`*-Age`) were written from the official sources read on 2026-12-05; the terms are
 listed in [Age dataset licenses](age-dataset-licenses.md). Split sizes come from the authors or
 from the official split files; a count from another source is said in the note of the split.
+
+The age pack reads the labels and the splits from pinned public files (`tysirai.packs.age.labels`):
+the split files of Paplham and Franc (CVPR 2024) for AgeDB, CACD, APPA-REAL, FG-NET and UTKFace,
+and the CSV files of IMDB-Clean. AgeDB and UTKFace have their 10 folders as splits (`folder0` to
+`folder9`), CACD their `train`, `valid` and `test` folders. The split of each image of a copy is
+written by the pack, then given to the manifest script:
+
+```bash
+python -m tysirai.packs.age.labels AgeDB > agedb-splits.tsv
+python scripts/make_manifest.py ROOT --out agedb.tsv --assign agedb-splits.tsv
+```

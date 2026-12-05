@@ -11,9 +11,14 @@ Standard library only, so it runs where the data is, without installing tysirai:
         --split valid='valid/*' --split test='test/*' --other 'gt_*.csv'
 
 `--split NAME=GLOB` gives the files of a split, in path order; a file matched by two splits is
-an error. `--other GLOB` adds files of no split, such as annotation files. Globs are matched
-against the path relative to ROOT, with `/` as separator. The script prints the SHA-256 of the
-manifest, for the card, and the number of files of each split.
+an error. `--assign FILE` gives the split of each file from a table, one `KEY<tab>SPLIT` per
+line, where KEY is the end of the path (the file name, or `folder/file`): for example the
+folders of a cross-validation split (`python -m tysirai.packs.age.labels AgeDB`). `--other
+GLOB` adds files of no split, such as annotation files. Globs are matched against the path
+relative to ROOT, with `/` as separator. The script prints the SHA-256 of the manifest, for the
+card, and the number of files of each split.
+
+    python make_manifest.py ROOT --out agedb.tsv --assign agedb-splits.tsv
 """
 
 from __future__ import annotations
@@ -36,11 +41,17 @@ def sha256(path: Path) -> str:
 
 
 def manifest(
-    root: Path, splits: list[tuple[str, str]], other: list[str], out: Path | None = None
+    root: Path,
+    splits: list[tuple[str, str]],
+    other: list[str],
+    out: Path | None = None,
+    assign: dict[str, str] | None = None,
 ) -> list[tuple[str, str]]:
     """`(split, path)` of every matched file, splits in the given order, paths sorted.
 
-    `out`, the manifest being written, is never one of the files, even inside `root`.
+    `assign` maps the end of a path (file name or `folder/file`) to its split; those files
+    follow the glob splits, in split then path order. `out`, the manifest being written, is
+    never one of the files, even inside `root`.
     """
     skip = None if out is None else out.resolve()
     paths = sorted(
@@ -57,6 +68,22 @@ def manifest(
                     raise SystemExit(f"{rel} is in the splits {owner[rel]!r} and {name!r}")
                 owner[rel] = name
                 rows.append((name, rel))
+    if assign:
+        depths = sorted({key.count("/") + 1 for key in assign})
+        found: dict[str, list[str]] = {}
+        for rel in paths:
+            hits = {assign[k] for d in depths if (k := "/".join(rel.split("/")[-d:])) in assign}
+            if len(hits) > 1:
+                raise SystemExit(f"{rel} is assigned to the splits {sorted(hits)}")
+            if hits:
+                name = hits.pop()
+                if rel in owner:
+                    raise SystemExit(f"{rel} is in the splits {owner[rel]!r} and {name!r}")
+                owner[rel] = name
+                found.setdefault(name, []).append(rel)
+        for name in sorted(found):
+            rows += [(name, rel) for rel in found[name]]
+            splits.append((name, "--assign"))
     for pattern in other:  # a file matched by several patterns is listed once
         for rel in paths:
             if fnmatch.fnmatchcase(rel, pattern) and rel not in owner:
@@ -76,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--split", action="append", default=[], metavar="NAME=GLOB")
     parser.add_argument("--other", action="append", default=[], metavar="GLOB")
+    parser.add_argument("--assign", type=Path, metavar="FILE", help="KEY<tab>SPLIT per line")
     args = parser.parse_args(argv)
     splits = []
     for item in args.split:
@@ -83,9 +111,17 @@ def main(argv: list[str] | None = None) -> int:
         if not sep or not name or not pattern:
             parser.error(f"--split expects NAME=GLOB, got {item!r}")
         splits.append((name, pattern))
-    if not splits:
-        parser.error("give at least one --split")
-    rows = manifest(args.root, splits, args.other, args.out)
+    assign = None
+    if args.assign is not None:
+        assign = {}
+        for line in args.assign.read_text(encoding="utf-8").splitlines():
+            key, sep, split = line.partition("	")
+            if not sep or not key or not split or key in assign:
+                parser.error(f"--assign: expected one KEY<tab>SPLIT per key, got {line!r}")
+            assign[key] = split
+    if not splits and not assign:
+        parser.error("give at least one --split or --assign")
+    rows = manifest(args.root, splits, args.other, args.out, assign)
     lines = [HEADER] + [f"{s}\t{rel}\t{sha256(args.root / rel)}" for s, rel in rows]
     text = "\n".join(lines) + "\n"
     args.out.write_text(text, encoding="utf-8", newline="\n")

@@ -1,0 +1,210 @@
+"""Labels and splits of the age datasets, read from pinned files of their public sources.
+
+The labels of a folder of images come from a label reader (`tysirai.data.loaders`), named by
+the variant of the card (`labels`). The readers of this pack read:
+
+- the split files of Paplham and Franc (CVPR 2024; repository
+  `paplhjak/Facial-Age-Estimation-Benchmark-Databases`, MIT) at a pinned commit, for AgeDB,
+  CACD, APPA-REAL, FG-NET and UTKFace: per image its age (for APPA-REAL the mean apparent age
+  and its standard deviation), its identity when the dataset has one, and its folder;
+- the CSV files of IMDB-Clean (repository `yiminglin-ai/imdb-clean`, MIT) at a pinned commit.
+
+Every file is downloaded once and checked against its SHA-256. An image is matched by the end
+of its path: the file name (Paplham and Franc), or the last folder and the file name
+(IMDB-Clean), so the copy may sit in any folder.
+
+The splits of the cards follow the same files (TYSIR.md decision 33): AgeDB and UTKFace have
+the 10 subject-exclusive folders of Paplham and Franc (`folder0` to `folder9`); CACD has their
+`train`, `valid` and `test` folders; APPA-REAL and IMDB-Clean have their official splits;
+FG-NET has one split `all` (its folders are the 82 subjects). `assignments` gives the split of
+every image, for the manifest of a copy (`scripts/make_manifest.py --assign`):
+
+    python -m tysirai.packs.age.labels AgeDB > agedb-splits.tsv
+
+Built on: the standard library (csv, json).
+"""
+
+from __future__ import annotations
+
+import csv
+import functools
+import json
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from tysirai.data.loaders import register_labels
+from tysirai.packs.age.faces import fetch_pinned
+
+__all__ = ["DATASETS", "IMDB_CLEAN", "PAPLHAM", "assignments", "read_labels"]
+
+PAPLHAM = "paplhjak/Facial-Age-Estimation-Benchmark-Databases"
+PAPLHAM_REVISION = "9be639bcd979c93db0e9c78002db78eb3f9167ab"
+IMDB_CLEAN = "yiminglin-ai/imdb-clean"
+IMDB_CLEAN_REVISION = "08b455ad7d24ed2906d4c94aad6018c5e0b37ce9"
+IMDB_CLEAN_FILES = {
+    "train": (
+        "csvs/imdb_train_new_1024.csv",
+        "984308987065825f28fd134e8ec4eab08e69bcd3a8ff9d1098e5b842fe3157f2",
+    ),
+    "valid": (
+        "csvs/imdb_valid_new_1024.csv",
+        "3e6d3f0870bf82074b40e21da02d5bb0a2fdbbef8aa8b06560d3b8ab2a4ba764",
+    ),
+    "test": (
+        "csvs/imdb_test_new_1024.csv",
+        "8ca2a7b67b9a0905e7fc115be46f23f47cdf7758da45addfbe9d8e2c5030d105",
+    ),
+}  # fmt: skip
+
+
+def _folders(names: list[str]) -> Callable[[int], str]:
+    return lambda folder: names[folder]
+
+
+def _ten(folder: int) -> str:
+    return f"folder{folder}"
+
+
+def _gender(value: str) -> str:
+    return {"m": "male", "f": "female"}[value.lower()]
+
+
+def _utkface(row: dict[str, Any]) -> dict[str, Any]:
+    """Gender and race from the file name `[age]_[gender]_[race]_[date&time].jpg`; 3 files
+    of the release have fewer fields, and get none."""
+    parts = Path(row["img_path"]).name.split("_")
+    fields: dict[str, Any] = {"age": float(row["age"]), "gender": None, "race": None}
+    if len(parts) == 4 and parts[1] in ("0", "1"):
+        fields |= {"gender": ("male", "female")[int(parts[1])], "race": parts[2]}
+    return fields
+
+
+DATASETS: dict[str, dict[str, Any]] = {
+    "AgeDB": {
+        "file": (
+            "AgeDB.json",
+            "bea9db2cf082a203763d2ea1f7f062cff67206bba608c505a5fd59323bbc17d8",
+        ),
+        "split": _ten,
+        "fields": lambda r: {
+            "age": float(r["age"]), "gender": _gender(r["gender"]), "identity": r["name"]
+        },
+    },
+    "CACD": {
+        "file": (
+            "CACD2000.json",
+            "f0d383dc1f41cdbec497ec51d27f2fb6b87db758d81f3f44e89a7b1c13c1c78b",
+        ),
+        "split": _folders(["train", "valid", "test"]),
+        "fields": lambda r: {"age": float(r["age"]), "identity": str(r["id_num"])},
+    },
+    "APPA-REAL": {
+        "file": (
+            "CLAP2016.json",
+            "a2db38eb3841b4ef8fac57f05f54c15332d858cdb2cb1cffa6aa3f460f467034",
+        ),
+        "split": _folders(["train", "valid", "test"]),
+        # shortcut: the real age is not in the split file; read it from the release files
+        # (gt_avg_*.csv) once their columns are checked on an official copy
+        "fields": lambda r: {
+            "age": None, "apparent": float(r["age"]), "apparent_std": float(r["std_age"])
+        },
+    },
+    "FG-NET": {
+        "file": (
+            "FG-Net.json",
+            "d22dacd8d0de05f2cb520040a288057ae9d5c1d3c37cb94c0a4aa5ee5fe1dec7",
+        ),
+        "split": lambda folder: "all",
+        "fields": lambda r: {"age": float(r["age"]), "identity": str(r["id_num"])},
+    },
+    "UTKFace": {
+        "file": (
+            "UTKFace.json",
+            "773bbef940c3d844b0d18d266f6f764dfae396a858355a18a9123ab2e79152c1",
+        ),
+        "split": _ten,
+        "fields": _utkface,
+    },
+}  # fmt: skip
+"""Per dataset: the split file of Paplham and Franc, its folder to the split of the card, and
+the fields of one image."""
+
+
+def _key(path: str, depth: int) -> str:
+    """The last `depth` parts of a path, with `/`."""
+    return "/".join(path.replace("\\", "/").split("/")[-depth:])
+
+
+def _paplham(dataset: str) -> list[dict[str, Any]]:
+    name, sha256 = DATASETS[dataset]["file"]
+    rows = json.loads(fetch_pinned(PAPLHAM, PAPLHAM_REVISION, name, sha256).read_bytes())
+    if not isinstance(rows, list):
+        raise ValueError(f"{name}: expected a list of images")
+    return rows
+
+
+def _imdb_clean() -> dict[str, tuple[str, dict[str, Any]]]:
+    """Image key (`<folder>/<file>`) to its split and fields."""
+    table: dict[str, tuple[str, dict[str, Any]]] = {}
+    for split, (path, sha256) in IMDB_CLEAN_FILES.items():
+        text = fetch_pinned(IMDB_CLEAN, IMDB_CLEAN_REVISION, path, sha256).read_text("utf-8")
+        for row in csv.DictReader(text.splitlines()):
+            box = [float(row[k]) for k in ("x_min", "y_min", "x_max", "y_max")]
+            fields = {
+                "age": float(row["age"]),
+                "gender": _gender(row["gender"]),
+                "box": box,
+                "identity": Path(row["filename"]).name.split("_")[0],  # the IMDb person id
+            }
+            table[_key(row["filename"], 2)] = (split, fields)
+    return table
+
+
+@functools.cache
+def _table(dataset: str) -> tuple[int, dict[str, tuple[str, dict[str, Any]]]]:
+    """Key depth, and key to split and fields, of every image of `dataset`."""
+    if dataset == "IMDB-Clean":
+        return 2, _imdb_clean()
+    spec = DATASETS[dataset]
+    table = {
+        _key(row["img_path"], 1): (spec["split"](int(row["folder"])), spec["fields"](row))
+        for row in _paplham(dataset)
+    }
+    return 1, table
+
+
+def assignments(dataset: str) -> dict[str, str]:
+    """The split of every image of `dataset`, keyed by the end of its path."""
+    _, table = _table(dataset)
+    return {key: split for key, (split, _) in table.items()}
+
+
+def read_labels(dataset: str, root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
+    """The fields of each file of a copy; files that the table does not know are left out."""
+    depth, table = _table(dataset)
+    out = {}
+    for rel in files:
+        found = table.get(_key(rel, depth))
+        if found is not None:
+            out[rel] = found[1]
+    return out
+
+
+def _reader(dataset: str) -> Callable[[Path, list[str]], dict[str, dict[str, Any]]]:
+    return lambda root, files: read_labels(dataset, root, files)
+
+
+for _dataset in [*DATASETS, "IMDB-Clean"]:
+    register_labels(f"age.{_dataset.lower()}", _reader(_dataset))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2 or sys.argv[1] not in [*DATASETS, "IMDB-Clean"]:
+        sys.exit(
+            f"usage: python -m tysirai.packs.age.labels {{{','.join([*DATASETS, 'IMDB-Clean'])}}}"
+        )
+    for key, split in sorted(assignments(sys.argv[1]).items()):
+        print(f"{key}\t{split}")

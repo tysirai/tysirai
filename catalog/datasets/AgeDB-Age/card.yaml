@@ -53,12 +53,58 @@ layers:
     coverage: 1.0
     sensitive: false
 splits:
-  all:
-    size: 16488
+  folder0:
+    size: 1701
     official: false
-    note: Count of the paper; it says the database was extended before release, so a copy may differ.
+    note: Folder 0 of the 10 subject-exclusive folders of the split files of Paplham and Franc (CVPR 2024),
+      github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
+  folder1:
+    size: 1721
+    official: false
+    note: Folder 1 of the 10 subject-exclusive folders of the split files of Paplham and Franc (CVPR 2024),
+      github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
+  folder2:
+    size: 1615
+    official: false
+    note: Folder 2 of the 10 subject-exclusive folders of the split files of Paplham and Franc (CVPR 2024),
+      github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
+  folder3:
+    size: 1619
+    official: false
+    note: Folder 3 of the 10 subject-exclusive folders of the split files of Paplham and Franc (CVPR 2024),
+      github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
+  folder4:
+    size: 1626
+    official: false
+    note: Folder 4 of the 10 subject-exclusive folders of the split files of Paplham and Franc (CVPR 2024),
+      github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
+  folder5:
+    size: 1643
+    official: false
+    note: Folder 5 of the 10 subject-exclusive folders of the split files of Paplham and Franc (CVPR 2024),
+      github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
+  folder6:
+    size: 1634
+    official: false
+    note: Folder 6 of the 10 subject-exclusive folders of the split files of Paplham and Franc (CVPR 2024),
+      github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
+  folder7:
+    size: 1596
+    official: false
+    note: Folder 7 of the 10 subject-exclusive folders of the split files of Paplham and Franc (CVPR 2024),
+      github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
+  folder8:
+    size: 1676
+    official: false
+    note: Folder 8 of the 10 subject-exclusive folders of the split files of Paplham and Franc (CVPR 2024),
+      github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
+  folder9:
+    size: 1657
+    official: false
+    note: Folder 9 of the 10 subject-exclusive folders of the split files of Paplham and Franc (CVPR 2024),
+      github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
 variants: {}
 notes:
 - The terms forbid redistribution of the images and the annotations; copies for internal use at one site
   of one organization are allowed.
-- The paper defines verification folds only, no age estimation split; the age splits come from the protocols.
+- The paper defines verification folds only; the age splits are the folders of Paplham and Franc.

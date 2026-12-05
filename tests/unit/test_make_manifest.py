@@ -50,3 +50,22 @@ def test_overlapping_patterns_and_the_output_inside_the_copy(tmp_path: Path) -> 
         assert make_manifest.main(args) == 0
         files, _ = read_manifest(out.read_text(encoding="utf-8"))
         assert sorted(files) == ["annotations/ages.csv", "img/a.jpg"]
+
+
+def test_splits_assigned_by_the_end_of_the_path(tmp_path: Path) -> None:
+    root = tmp_path / "copy"
+    for rel in ["AgeDB/1_A_20_m.jpg", "AgeDB/2_B_30_f.jpg", "AgeDB/3_C_40_m.jpg", "x/13/p.jpg"]:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(rel.encode())
+    table = tmp_path / "assign.tsv"
+    table.write_text("1_A_20_m.jpg\tfolder8\n3_C_40_m.jpg\tfolder0\n13/p.jpg\tfolder0\n")
+    out = tmp_path / "m.tsv"
+    assert make_manifest.main([str(root), "--out", str(out), "--assign", str(table)]) == 0
+    _, splits = read_manifest(out.read_text(encoding="utf-8"))
+    assert splits == {
+        "folder0": ["AgeDB/3_C_40_m.jpg", "x/13/p.jpg"],
+        "folder8": ["AgeDB/1_A_20_m.jpg"],
+    }
+    table.write_text("1_A_20_m.jpg\tfolder8\nAgeDB/1_A_20_m.jpg\tfolder1\n")
+    with pytest.raises(SystemExit, match="assigned to the splits"):
+        make_manifest.main([str(root), "--out", str(out), "--assign", str(table)])
