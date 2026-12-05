@@ -220,3 +220,22 @@ def test_registered_module_node_builds() -> None:
     assert node.module is module
     x = torch.randn(3, 2)
     torch.testing.assert_close(node(x=x)["out"], module(x))
+
+
+def test_a_plugin_that_resolves_at_import_does_not_load_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    class EP:
+        name, value = "nested", "pkg.nested"
+
+        def load(self) -> None:
+            calls.append("load")
+            registry.load_plugins()  # a plugin module that resolves a node at import time
+
+    monkeypatch.setattr(registry, "_plugins_loaded", False)
+    monkeypatch.setattr(registry, "entry_points", lambda group: [EP()])
+    registry.load_plugins()
+    registry.load_plugins()
+    assert calls == ["load"]
