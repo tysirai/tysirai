@@ -12,6 +12,7 @@ from __future__ import annotations
 import importlib
 import logging
 import re
+import threading
 import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -133,6 +134,11 @@ class Registry:
                 f"{spec} is already registered by {_qualname(existing.cls)}; "
                 "a released version is frozen, register a new version instead"
             )
+        if existing is not None and (dict(existing.roles), existing.method) != (roles, method):
+            raise RegistryError(
+                f"{spec} is already registered with other taxonomy roles or method; "
+                "a released version is frozen, register a new version instead"
+            )
         versions[tname.version] = _Entry(cls, VersionState(state), roles, method)
 
     def names(self) -> list[str]:
@@ -200,6 +206,7 @@ class Registry:
 
 
 _plugins_loaded = False
+_plugins_lock = threading.RLock()  # reentrant: a plugin import may resolve or derive records
 
 
 def load_plugins() -> None:
@@ -208,14 +215,15 @@ def load_plugins() -> None:
     A plugin that fails to import is logged and skipped; the others are still loaded.
     """
     global _plugins_loaded
-    if _plugins_loaded:
-        return
-    _plugins_loaded = True
-    for ep in entry_points(group=ENTRY_POINT_GROUP):
-        try:
-            ep.load()
-        except Exception:  # a broken plugin must not break the others
-            logger.exception("failed to load node plugin %r (%s)", ep.name, ep.value)
+    with _plugins_lock:  # another thread waits until every plugin is registered
+        if _plugins_loaded:
+            return
+        _plugins_loaded = True
+        for ep in entry_points(group=ENTRY_POINT_GROUP):
+            try:
+                ep.load()
+            except Exception:  # a broken plugin must not break the others
+                logger.exception("failed to load node plugin %r (%s)", ep.name, ep.value)
 
 
 def import_string(path: str) -> Any:

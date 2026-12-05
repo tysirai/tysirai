@@ -10,7 +10,7 @@ import pytest
 
 from tysirai.core.graph import Graph
 from tysirai.core.registry import Registry, RegistryError
-from tysirai.core.taxonomy import Taxonomy, TaxonomyError, taxonomy_record
+from tysirai.core.taxonomy import Taxonomy, TaxonomyError, TaxonomyRecord, taxonomy_record
 from tysirai.nodes.heads import LinearHead
 
 TOY: dict[str, Any] = {
@@ -76,7 +76,23 @@ def test_unknown_terms_are_errors(classifier_doc: dict) -> None:
     assert len(info.value.errors) == 3
     assert "'neck' is not a role" in str(info.value)
     assert "'ctc' is not a family" in str(info.value)
-    assert "'crnn' is not a known method" in str(info.value)
+    assert "'crnn' is not a method of cls/toy" in str(info.value)
+
+
+def test_a_method_belongs_to_the_file_of_its_task(classifier_doc: dict) -> None:
+    taxonomy = toy()
+    taxonomy.add(
+        {"schema": "taxonomy/1", "version": 1, "tasks": {"cls/b": {}}, "methods": ["crnn"]}
+    )
+    with pytest.raises(TaxonomyError, match="'crnn' is not a method of cls/toy"):
+        taxonomy.record(graph(classifier_doc, {"head": "linear"}, "crnn"))
+
+
+def test_a_graph_without_a_task(classifier_doc: dict) -> None:
+    doc = {k: v for k, v in classifier_doc.items() if k != "task"}
+    record = toy().record(graph(doc, None))
+    dumped = record.model_dump(mode="json", exclude_none=True)
+    assert dumped == {"roles": {}} and TaxonomyRecord.model_validate(dumped) == record
 
 
 def test_a_task_outside_the_taxonomy_is_marked_not_refused(classifier_doc: dict) -> None:
@@ -96,6 +112,10 @@ def test_declarations_are_terms() -> None:
         registry.register("test.A@1", Whole, roles={"head": "linear"}, method="Toy-Net")
     with pytest.raises(RegistryError, match="with the roles"):
         registry.register("test.A@1", Whole, method="toynet")
+    registry.register("test.A@1", Whole, roles={"head": "linear"})
+    registry.register("test.A@1", Whole, roles={"head": "linear"})  # the same declaration again
+    with pytest.raises(RegistryError, match="other taxonomy roles"):
+        registry.register("test.A@1", Whole)
 
 
 def test_a_name_belongs_to_one_task(tmp_path: Path) -> None:

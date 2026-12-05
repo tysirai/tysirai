@@ -307,6 +307,7 @@
               "type": "null"
             }
           ],
+          "default": null,
           "title": "Task"
         },
         "version": {
@@ -332,9 +333,6 @@
           "type": "object"
         }
       },
-      "required": [
-        "task"
-      ],
       "title": "TaxonomyRecord",
       "type": "object"
     },

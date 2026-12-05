@@ -86,8 +86,9 @@ class RoleEntry(_Strict):
 class TaxonomyRecord(_Strict):
     """The place of a model in the taxonomy, derived from its graph."""
 
-    task: str | None
-    """The task in the taxonomy, or the task of the graph when the taxonomy does not know it."""
+    task: str | None = None
+    """The task in the taxonomy, or the task of the graph when the taxonomy does not know it;
+    absent for a graph without a task."""
     version: int | None = None
     """Version of the taxonomy of the task; absent when the task is not in the taxonomy."""
     roles: dict[str, list[RoleEntry]] = Field(default_factory=dict)
@@ -98,10 +99,10 @@ class Taxonomy:
     """The merged taxonomy files of the packs."""
 
     def __init__(self) -> None:
-        self._tasks: dict[str, tuple[int, TaskSpec]] = {}
+        self._tasks: dict[str, tuple[int, TaskSpec, frozenset[str]]] = {}
+        """Task to the version, the spec and the methods of its file."""
         self._names: dict[str, str] = {}
         """Task name or alias to the task."""
-        self._methods: set[str] = set()
 
     def add(self, source: str | Path | Traversable | Mapping[str, Any]) -> None:
         """Merge one taxonomy file. A task, or an alias, belongs to one file only."""
@@ -122,9 +123,9 @@ class Taxonomy:
                 names[name] = task
         if problems:
             raise TaxonomyError(problems)
-        self._tasks.update({task: (file.version, spec) for task, spec in file.tasks.items()})
+        methods = frozenset(file.methods)
+        self._tasks.update({t: (file.version, spec, methods) for t, spec in file.tasks.items()})
         self._names.update(names)
-        self._methods.update(file.methods)
 
     def task(self, name: str | None) -> str | None:
         """The task with this name or alias, or None."""
@@ -135,7 +136,7 @@ class Taxonomy:
         task = self.task(graph.document.task)
         if task is None:
             return TaxonomyRecord(task=graph.document.task)
-        version, spec = self._tasks[task]
+        version, spec, methods = self._tasks[task]
         roles: dict[str, list[RoleEntry]] = {}
         problems = []
         for name in graph.order:
@@ -148,8 +149,8 @@ class Taxonomy:
                 roles.setdefault(role, []).append(
                     RoleEntry(node=name, family=family, method=node_type.method)
                 )
-            if node_type.method is not None and node_type.method not in self._methods:
-                problems.append(f"{name}: {node_type.method!r} is not a known method")
+            if node_type.method is not None and node_type.method not in methods:
+                problems.append(f"{name}: {node_type.method!r} is not a method of {task}")
         if problems:
             raise TaxonomyError(problems)
         return TaxonomyRecord(task=task, version=version, roles=roles)

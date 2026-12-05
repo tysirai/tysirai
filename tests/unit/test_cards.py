@@ -368,6 +368,28 @@ def test_check_derives_the_record_of_a_card_2(folder: Path) -> None:
         check_card(folder)
 
 
+def test_a_card_2_can_be_published(folder: Path) -> None:
+    from tysirai.hosts.huggingface import _card
+    from tysirai.hosts.integrity import manifest
+
+    carded(folder)
+    edit(folder, lambda d: d.pop("taxonomy") and d.update(card="model-card/2"))
+    read = _card(folder, manifest(folder), "tysirai/toy", "v1")
+    assert read is not None and read[1].taxonomy is None  # the uploaded card, as it is
+
+
+def test_a_record_round_trips_through_the_card_file(folder: Path) -> None:
+    from tysirai.core.taxonomy import RoleEntry
+
+    card = carded(folder)
+    assert card.taxonomy is not None
+    record = card.taxonomy.model_copy(
+        update={"version": 2, "roles": {"head": [RoleEntry(node="head", family="linear")]}}
+    )
+    full = card.model_copy(update={"taxonomy": record})
+    assert ModelCard.parse(yaml.safe_load(full.to_yaml())) == full
+
+
 def test_committed_json_schema_is_current() -> None:
     path = Path(__file__).parents[2] / "docs" / "schema" / "model-card-3.json"
     committed = json.loads(path.read_text(encoding="utf-8"))
