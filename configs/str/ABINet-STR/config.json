@@ -1,0 +1,48 @@
+{
+  "schema": "graph/1",
+  "task": "str/recognition",
+  "inputs": {
+    "images": "image"
+  },
+  "nodes": {
+    "processing": {
+      "type": "str.ImageProcessor@1",
+      "args": {
+        "channels_size": 3,
+        "image_size": [
+          32,
+          128
+        ],
+        "normalize": [
+          0.5,
+          0.5
+        ],
+        "resize_method": "bicubic"
+      },
+      "inputs": {
+        "images": "images"
+      },
+      "build": "class"
+    },
+    "model": {
+      "type": "str.ABINetModel@1",
+      "args": {},
+      "inputs": {
+        "images": "processing:pixels"
+      },
+      "build": "class"
+    },
+    "tokenizer": {
+      "type": "str.PARSeqTokenizer@1",
+      "args": {},
+      "inputs": {
+        "logits": "model:logits"
+      },
+      "build": "class"
+    }
+  },
+  "outputs": {
+    "text:labels": "tokenizer:labels"
+  },
+  "params": {}
+}
