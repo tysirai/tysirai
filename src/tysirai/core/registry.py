@@ -41,7 +41,7 @@ class RegistryError(LookupError):
 class _Entry:
     cls: type[Node]
     state: VersionState
-    roles: Mapping[str, str] = field(default_factory=dict)
+    roles: Mapping[str, str] = field(default_factory=dict, hash=False)
     method: str | None = None
 
 
@@ -61,7 +61,7 @@ class NodeType:
     registered: bool
     wraps: bool = False
     """True when `target` builds a plain module that is wrapped in `ModuleNode`."""
-    roles: Mapping[str, str] = field(default_factory=dict)
+    roles: Mapping[str, str] = field(default_factory=dict, hash=False)
     """Taxonomy roles of the node, each with its family (`core.taxonomy`)."""
     method: str | None = None
     """Taxonomy method of the node, if it implements one."""
@@ -111,11 +111,15 @@ class Registry:
         even one with the same qualified name (for example after `importlib.reload`).
         Registering the same class object again is allowed. `roles` (role to family) and
         `method` place the node in the taxonomy; the terms are checked against the taxonomy
-        of the task when a model's record is derived.
+        of the task when a model's record is derived. Registering a known version again without
+        them (for example to change its state) keeps its declaration.
         """
         tname = parse_type_name(spec)
         if tname.version is None:
             raise RegistryError(f"{spec!r}: a registered node type needs a version, e.g. @1")
+        existing = self._nodes.get(tname.name, {}).get(tname.version)
+        if existing is not None and roles is None and method is None:
+            roles, method = existing.roles, existing.method
         if tname.name.split(".", 1)[0] == "torch":
             # `torch.nn.X` names a PyTorch class by its path; a registration must not shadow it
             raise RegistryError(f"{spec!r}: the namespace 'torch' is reserved for PyTorch paths")
@@ -219,7 +223,9 @@ def load_plugins() -> None:
     loads imports the same modules, and the import locks of Python make it wait until each
     plugin is registered (and break the cycle of two threads that import each other's plugin).
     A plugin that resolves a node at import time calls this again in the same thread: that
-    call returns at once.
+    call returns at once. A plugin must not wait, while it is imported, on another thread that
+    loads plugins or resolves nodes: that thread waits on the import of the plugin, and neither
+    finishes.
     """
     global _plugins_loaded
     if _plugins_loaded or getattr(_loading, "active", False):

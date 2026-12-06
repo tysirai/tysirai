@@ -429,11 +429,12 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     except TaxonomyError as exc:
         problems += [f"taxonomy: {e}" for e in exc.errors]
     else:
-        if card.taxonomy is None:
+        legacy = card.taxonomy is None  # read from model-card/2 or older: no blueprint_note yet
+        if legacy:
             card = card.model_copy(update={"taxonomy": record})
         elif card.taxonomy != record:
             problems.append("taxonomy: the record differs from the one derived from the graph")
-        if record.misfit and card.blueprint_note is None:
+        if record.misfit and card.blueprint_note is None and not legacy:
             problems += [f"taxonomy: {m}; give the reason in blueprint_note" for m in record.misfit]
     expected = Interface.from_graph(graph)
     for part in ("inputs", "outputs", "params"):
