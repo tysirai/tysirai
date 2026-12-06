@@ -1,0 +1,65 @@
+card: dataset-card/2
+name: tysirai/AgeDB-Age
+version: v1
+title: AgeDB
+tasks:
+- face/age/real
+lineage:
+  paper: 'Moschoglou, Papaioannou, Sagonas, Deng, Kotsia and Zafeiriou, "AgeDB: The First Manually Collected,
+    In-the-Wild Age Database", CVPR Workshops 2017, https://doi.org/10.1109/CVPRW.2017.250'
+  source: https://ibug.doc.ic.ac.uk/resources/agedb/
+license:
+  name: AgeDB terms (non-commercial research)
+  url: https://ibug.doc.ic.ac.uk/resources/agedb/
+  redistribution: forbidden
+  commercial: forbidden
+  checked: '2026-12-05'
+acquire:
+  access: request_form
+  source: https://ibug.doc.ic.ac.uk/resources/agedb/
+  instructions: The archive is protected by a password that the maintainers send on request by email.
+governance:
+  status: active
+  access: licensed
+  allowed_uses:
+  - research
+  - no_redistribution
+  - no_commercial
+  personal_data:
+  - faces
+  - names
+samples:
+  id: '{path}'
+  media:
+    image: image
+layers:
+  age:
+    level: sample
+    type: age.real
+    scheme: age in whole years at the time of the photo, from the year of the photo and the birth year,
+      manually annotated
+    coverage: 1.0
+    sensitive: false
+  gender:
+    level: sample
+    type: face.gender
+    scheme: gender of the subject, manually annotated
+    coverage: 1.0
+    sensitive: false
+  identity:
+    level: sample
+    type: face.identity
+    scheme: identity of the subject (568 subjects in the paper)
+    coverage: 1.0
+    sensitive: false
+splits:
+  all:
+    size: 16488
+    official: false
+    note: Count of the paper; it says the database was extended before release, so a copy may differ.
+variants: {}
+notes:
+- The terms forbid further copying, publishing or distribution of the annotations and do not address the images
+  separately; redistribution is treated as forbidden for both. Copies of the dataset for internal use at a single
+  site of one organization are allowed.
+- The paper defines verification folds only, no age estimation split; the age splits come from the protocols.

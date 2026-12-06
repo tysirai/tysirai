@@ -59,7 +59,7 @@ def errors(data: dict) -> str:
 
 def test_valid_card_and_defaults() -> None:
     card = DatasetCard.parse(toy())
-    assert card.card == "dataset-card/1"
+    assert card.card == "dataset-card/2"
     assert card.short_name == "Toy-STR"
     assert card.lineage.paper == CITATION_NEEDED
     assert card.layers["text"].level == "sample" and card.layers["text"].coverage == 1.0
@@ -164,13 +164,18 @@ def test_load_catalog_reports_every_problem(tmp_path: Path) -> None:
     assert "does not match" in text and "Broken" in text
 
 
-def test_str_catalog() -> None:
-    """The cards of the STR catalog are valid and follow the catalog rules."""
+def test_catalog() -> None:
+    """The cards of the catalog (STR and age) are valid and follow the catalog rules."""
     cards = load_catalog(ROOT / "catalog" / "datasets")
-    assert cards, "the STR catalog is empty"
+    assert sum(n.endswith("-STR") for n in cards) == 13
+    assert sum(n.endswith("-Age") for n in cards) >= 7
     for name, card in cards.items():
-        assert name.startswith("tysirai/") and name.endswith("-STR"), name
-        assert card.tasks == ["str/recognition"], name
+        assert name.startswith("tysirai/") and name.endswith(("-STR", "-Age")), name
+        if name.endswith("-STR"):
+            assert card.tasks == ["str/recognition"], name
+        else:
+            assert all(t.startswith("face/age/") for t in card.tasks), name
+            assert "faces" in card.governance.personal_data, name
         for variant in card.variants.values():  # cards name only official sources
             assert variant.host is None and variant.repo is None, name
         if card.license.name != "unknown":
@@ -220,3 +225,49 @@ def test_one_field_per_column() -> None:
     data["layers"]["transcription"] = {"type": "text.labels", "scheme": "x"}
     data["variants"]["hf-mirror"]["columns"]["transcription"] = "text"
     assert "mapped to more than one field" in errors(data)
+
+
+def manifest_card(tmp_path: Path, text: str, sha: str | None = None) -> Path:
+    import hashlib
+
+    folder = tmp_path / "Toy-STR"
+    (folder / "manifests").mkdir(parents=True)
+    (folder / "manifests" / "images.tsv").write_text(text, encoding="utf-8", newline="\n")
+    variant = {
+        "format": "image-folder",
+        "columns": {"image": "image", "text": "text"},
+        "manifest": {
+            "path": "manifests/images.tsv",
+            "sha256": sha or hashlib.sha256(text.encode()).hexdigest(),
+        },
+    }
+    data = toy(card="dataset-card/1", variants={"local": variant})
+    (folder / CARD_FILE).write_text(yaml.safe_dump(data), encoding="utf-8")
+    return folder
+
+
+def test_a_manifest_gives_the_files_and_splits(tmp_path: Path) -> None:
+    text = f"split\tpath\tsha256\ntest\ta/2.jpg\t{SHA}\ntest\ta/1.jpg\t{SHA}\n\tlabels.csv\t{SHA}\n"
+    folder = manifest_card(tmp_path, text)
+    card = DatasetCard.load(folder)
+    variant = card.variants["local"]
+    assert variant.splits == {"test": ["a/2.jpg", "a/1.jpg"]}  # in the order of the manifest
+    assert set(variant.files) == {"a/2.jpg", "a/1.jpg", "labels.csv"}
+    written = yaml.safe_load(card.to_yaml())["variants"]["local"]
+    assert "files" not in written and "splits" not in written
+    card.save(folder)
+    assert DatasetCard.load(folder) == card
+
+
+def test_a_manifest_is_checked(tmp_path: Path) -> None:
+    good = f"split\tpath\tsha256\ntest\ta.jpg\t{SHA}\n"
+    with pytest.raises(CardError, match="does not match its SHA-256"):
+        DatasetCard.load(manifest_card(tmp_path / "1", good, sha=SHA))
+    with pytest.raises(CardError, match="first line"):
+        DatasetCard.load(manifest_card(tmp_path / "2", "path\tsha256\n"))
+    with pytest.raises(CardError, match="listed twice"):
+        DatasetCard.load(manifest_card(tmp_path / "3", good + f"test\ta.jpg\t{SHA}\n"))
+    folder = manifest_card(tmp_path / "4", good)
+    data = yaml.safe_load((folder / CARD_FILE).read_text(encoding="utf-8"))
+    with pytest.raises(CardError, match="folder of the card"):
+        DatasetCard.parse(data)

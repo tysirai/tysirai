@@ -12,7 +12,7 @@ A catalog is a folder with one sub-folder per dataset, named after the dataset:
 
 | Field | Content |
 |---|---|
-| `card` | Card schema version, `dataset-card/1`. |
+| `card` | Card schema version, `dataset-card/2`. A `dataset-card/1` card (without manifests) is read as `/2`. |
 | `name`, `version` | Logical name `org/name` and frozen version `v1`, `v2`, ... |
 | `title` | Name of the dataset as its authors write it. |
 | `tasks` | Tasks the dataset serves, for example `str/recognition`. |
@@ -23,7 +23,7 @@ A catalog is a folder with one sub-folder per dataset, named after the dataset:
 | `samples` | `id`, the rule of the stable `sample_id` (for example `{split}/{row}`), and `media`, the media names and their data types. |
 | `layers` | One entry per kind of label: `level` (`sample`, `instance`, ...), semantic `type` (for example `text.labels`), `scheme` (what was annotated and how), `coverage` (share of samples with the label), `sensitive`. |
 | `splits` | One entry per split: `size` (number of samples), `official` (defined by the authors) and an optional `note`. |
-| `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format`, `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file). |
+| `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format` (`parquet`, `image-folder`, ...), `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file), or a `manifest` that lists them (Section 5). |
 | `notes` | Facts a user should know, such as a fix applied when reading, a quirk of a copy, or terms of the authors: one line each (optional). |
 
 The checks report every problem with its field path. Besides the types and the closed values
@@ -38,7 +38,7 @@ data whose terms do not allow redistribution says `no_redistribution` in
 ## 2. Example
 
 ```yaml
-card: dataset-card/1
+card: dataset-card/2
 name: tysirai/Toy-STR
 version: v1
 title: Toy words
@@ -108,3 +108,40 @@ the size stated in the configuration; `--check` compares the cards in the catalo
 build.
 
 The terms of each dataset are listed in [STR dataset licenses](str-dataset-licenses.md).
+
+## 5. Manifests
+
+A variant with many files, such as a folder of images, lists them in a manifest next to the
+card instead of in the card:
+
+```yaml
+variants:
+  aligned:
+    format: image-folder
+    columns: {image: image, age: age}
+    manifest:
+      path: manifests/aligned.tsv
+      sha256: <SHA-256 of the manifest>
+```
+
+The manifest is a TSV file with the header `split`, `path`, `sha256` and one row per file, in
+reading order. A file of no split, such as an annotation file, has an empty split.
+`DatasetCard.load` checks the manifest against its SHA-256 and reads it into the files and the
+splits of the variant, so the scanner and the loaders see the same variant as with files listed
+in the card. A manifest holds file names and SHA-256 only, never image content.
+
+`scripts/make_manifest.py` writes the manifest of a local copy and prints its SHA-256. It needs
+only the Python standard library, so it runs where the data is:
+
+```bash
+python scripts/make_manifest.py ROOT --out aligned.tsv --split all='UTKFace/*.jpg'
+```
+
+Run it on a copy of the official release. A copy cropped, resized or renamed by another pipeline
+is not a variant of the card.
+
+## 6. The age catalog
+
+The age cards (`*-Age`) were written from the official sources read on 2026-12-05; the terms are
+listed in [Age dataset licenses](age-dataset-licenses.md). Split sizes come from the authors or
+from the official split files; a count from another source is said in the note of the split.

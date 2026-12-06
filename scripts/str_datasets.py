@@ -193,7 +193,11 @@ def main(argv: list[str] | None = None) -> int:
         target = CATALOG / card.short_name / CARD_FILE
         sizes = ", ".join(f"{k}={v.size}" for k, v in card.splits.items())
         if args.check:
-            same = target.is_file() and target.read_text(encoding="utf-8") == card.to_yaml()
+            # a card still written as dataset-card/1 is compared as read (migrated to /2)
+            same = target.is_file() and (
+                target.read_text(encoding="utf-8") == card.to_yaml()
+                or DatasetCard.load(target) == card
+            )
             print(f"{'ok  ' if same else 'DIFF'} {card.short_name}: {sizes}")
             status |= not same
         elif not problems:

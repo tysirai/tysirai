@@ -1,0 +1,65 @@
+card: dataset-card/2
+name: tysirai/UTKFace-Age
+version: v1
+title: UTKFace
+tasks:
+- face/age/real
+lineage:
+  paper: Zhang, Song and Qi, "Age Progression/Regression by Conditional Adversarial Autoencoder", CVPR
+    2017, https://doi.org/10.1109/CVPR.2017.463
+  source: https://susanqq.github.io/UTKFace/
+license:
+  name: UTKFace terms (non-commercial research)
+  url: https://susanqq.github.io/UTKFace/
+  redistribution: unstated
+  commercial: forbidden
+  checked: '2026-12-05'
+acquire:
+  access: open
+  source: https://susanqq.github.io/UTKFace/
+  instructions: Download the aligned and cropped faces (107 MB) from the Google Drive link of the page.
+governance:
+  status: active
+  access: public
+  allowed_uses:
+  - research
+  - no_redistribution
+  - no_commercial
+  personal_data:
+  - faces
+  - ethnicity
+samples:
+  id: '{path}'
+  media:
+    image: image
+layers:
+  age:
+    level: sample
+    type: age.real
+    scheme: age 0 to 116, first field of the file name [age]_[gender]_[race]_[date&time].jpg; estimated
+      by DEX and checked by a human
+    coverage: 1.0
+    sensitive: false
+  gender:
+    level: sample
+    type: face.gender
+    scheme: 'second field of the file name: 0 male, 1 female'
+    coverage: 1.0
+    sensitive: false
+  race:
+    level: sample
+    type: face.ethnicity
+    scheme: 'third field of the file name: 0 White, 1 Black, 2 Asian, 3 Indian, 4 Others'
+    coverage: 1.0
+    sensitive: true
+splits:
+  all:
+    size: 23708
+    official: false
+    note: The authors state over 20,000 images; 23,708 files were counted on a copy of the aligned faces.
+variants: {}
+notes:
+- The authors ask to cite the CVPR 2017 paper; the dataset has no paper of its own.
+- The images come from the web and their copyright stays with their owners; the authors remove images
+  on request.
+- The GitHub repository linked by the page (susanqq/UTKFace) returns 404; the README is at github.com/aicip/UTKFace.
