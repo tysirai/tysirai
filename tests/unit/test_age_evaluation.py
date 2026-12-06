@@ -208,3 +208,30 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     assert run.record["identity"]["protocol"]["prefix"]  # the prefix graph is in the identity
     assert run.record["identity"]["data"][0]["split"] == ["f0", "f1"]
     assert run.record["complexity"]["input_shape"] == [1, 3, 8, 8]  # measured on a face crop
+
+
+@register_node("agetest.Mean@1")
+class Mean(Node):
+    """A dense model of any image size: the age is half the mean pixel value."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"years": Tensor("B", semantic="age.real")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"years": inputs["images"].float().mean(dim=(1, 2, 3)) / 2}
+
+
+def test_images_of_several_sizes_without_a_prefix(env: dict[str, Any]) -> None:
+    from tysirai.eval.evaluator import _predict_numbers
+
+    model = GraphModel(
+        MODEL | {"nodes": {"age": {"type": "agetest.Mean@1", "inputs": {"images": "images"}}}}
+    )
+    protocol = env["protocol"].model_copy(update={"prefix": None})
+    images = [
+        PIL.new("RGB", size, color=(v,) * 3)
+        for size, v in [((4, 4), 20), ((6, 3), 40), ((4, 4), 60)]
+    ]
+    values, found, sample = _predict_numbers(model, None, protocol, images, torch.device("cpu"))
+    assert (values, found) == ([10.0, 20.0, 30.0], None)
+    assert sample is not None and tuple(sample.shape[1:]) == (3, 4, 4)

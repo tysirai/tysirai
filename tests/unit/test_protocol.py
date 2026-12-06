@@ -186,3 +186,9 @@ def test_averages_of_numbers() -> None:
     assert avg["mae_weighted"] == pytest.approx((0 + 2 + 6 + 12 + 20) / 15)
     scores["split0"] = score_numbers([None], [1.0], metrics=p.metrics)
     assert p.averages(scores)["splits"]["mae"] is None  # a test set without a scored sample
+
+
+def test_a_text_protocol_has_no_prefix() -> None:
+    data = base()
+    data.update(protocol="protocol/2", prefix={"graph": "p.json", "output": "x"})
+    assert any("do not run a prefix" in e for e in errors(data))

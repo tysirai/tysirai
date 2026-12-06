@@ -121,6 +121,11 @@ def score_numbers(
         raise ValueError("predictions, labels and found must have one entry per sample")
     if stds is not None and len(stds) != total:
         raise ValueError("stds must have one entry per sample")
+    if not np.isfinite(np.array(labels, dtype=float)).all() or (
+        stds is not None and not np.isfinite(np.array(stds, dtype=float)).all()
+    ):
+        raise ValueError("labels and stds must be finite numbers")
+    predictions = [None if p is None or not np.isfinite(p) else p for p in predictions]
     if "epsilon_error" in metrics and stds is None:
         raise ValueError("epsilon_error needs the standard deviations of the labels")
     face = found if found is not None else [True] * total

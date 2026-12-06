@@ -153,6 +153,11 @@ class Taxonomy:
             for role, spec in file.roles.items()
             if spec.coupled_with is not None and spec.coupled_with not in file.roles
         ]
+        problems += [
+            f"{file.blueprint}: {role}: coupled with itself"
+            for role, spec in file.roles.items()
+            if spec.coupled_with == role
+        ]
         if file.blueprint in self._blueprints:
             problems.append(f"the blueprint {file.blueprint!r} is already registered")
         if problems:
@@ -238,10 +243,13 @@ def check_blueprint(
         if spec is None:
             problems.append(f"{name}: {role!r} is not a role of the blueprint")
             continue
-        allowed = set(spec.families)
-        if spec.coupled_with is not None:
-            allowed |= {e.family for e in roles.get(spec.coupled_with, [])}
-        wrong = [e for e in entries if e.family not in allowed]
+        coupled = roles.get(spec.coupled_with, []) if spec.coupled_with is not None else []
+        wrong = []
+        for e in entries:
+            # a node in both roles couples with the other nodes of the role, when there are any
+            others = [c for c in coupled if c.node != e.node] or coupled
+            if e.family not in set(spec.families) | {c.family for c in others}:
+                wrong.append(e)
         problems += [
             f"{name}: {e.node}: {e.family!r} does not fit the role {role!r}" for e in wrong
         ]

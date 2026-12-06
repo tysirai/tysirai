@@ -207,6 +207,8 @@ class Protocol(_Strict):
             problems.append("protocol: prefix, clip, numeric metrics need protocol/2")
         if "epsilon_error" in self.metrics and self.target_std is None:
             problems.append("target_std: epsilon_error needs the layer of the label deviation")
+        if self.text and self.prefix is not None:
+            problems.append("prefix: text protocols do not run a prefix yet")
         if self.text and (self.clip or self.age_groups or self.target_std):
             problems.append("clip, age_groups and target_std are for numeric metrics")
         if self.clip is not None and self.clip[0] >= self.clip[1]:

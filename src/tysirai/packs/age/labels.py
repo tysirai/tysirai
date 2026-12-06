@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.data.loaders import register_labels
-from tysirai.packs.age.faces import fetch_pinned
+from tysirai.hosts.pinned import fetch_pinned
 
 __all__ = ["DATASETS", "IMDB_CLEAN", "PAPLHAM", "assignments", "read_labels"]
 
@@ -72,8 +72,8 @@ def _gender(value: str) -> str:
 
 
 def _utkface(row: dict[str, Any]) -> dict[str, Any]:
-    """Gender and race from the file name `[age]_[gender]_[race]_[date&time].jpg`; 3 files
-    of the release have fewer fields, and get none."""
+    """Gender and race from the file name `[age]_[gender]_[race]_[date&time].jpg`; 4 files
+    of the release have a missing or malformed field, and get none."""
     parts = Path(row["img_path"]).name.split("_")
     fields: dict[str, Any] = {"age": float(row["age"]), "gender": None, "race": None}
     if len(parts) == 4 and parts[1] in ("0", "1"):
@@ -197,8 +197,9 @@ def _reader(dataset: str) -> Callable[[Path, list[str]], dict[str, dict[str, Any
     return lambda root, files: read_labels(dataset, root, files)
 
 
-for _dataset in [*DATASETS, "IMDB-Clean"]:
-    register_labels(f"age.{_dataset.lower()}", _reader(_dataset))
+if __name__ != "__main__":  # run with -m, the package has already registered the readers
+    for _dataset in [*DATASETS, "IMDB-Clean"]:
+        register_labels(f"age.{_dataset.lower()}", _reader(_dataset))
 
 
 if __name__ == "__main__":

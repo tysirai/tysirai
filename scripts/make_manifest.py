@@ -81,6 +81,8 @@ def manifest(
                     raise SystemExit(f"{rel} is in the splits {owner[rel]!r} and {name!r}")
                 owner[rel] = name
                 found.setdefault(name, []).append(rel)
+        if not found:
+            raise SystemExit("--assign: no file matches a key of the table")
         for name in sorted(found):
             rows += [(name, rel) for rel in found[name]]
             splits.append((name, "--assign"))

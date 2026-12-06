@@ -190,7 +190,8 @@ function setTypes() {
 function setFamilies() {
   const select = $("family");
   const names = B.families(state.rows);
-  if (!names.includes(state.family)) state.family = B.ALL;
+  // a hidden filter must not hide rows
+  if (!names.includes(state.family) || names.length < 2) state.family = B.ALL;
   select.replaceChildren(
     el("option", { value: B.ALL }, "All families"),
     ...names.map((f) => el("option", { value: f }, f.replaceAll("_", " "))),
