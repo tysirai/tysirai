@@ -19,6 +19,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 - Model cards are `model-card/3`, with the taxonomy record (`taxonomy`). A `model-card/2` card is read as `/3`, and `check_card` derives its record from the graph. JSON Schema: `docs/schema/model-card-3.json`.
 
+### Fixed
+
+- The FLOP count of a model with grouped-query attention (fewer key and value heads than query heads, as in Qwen3-VL) failed with torch versions that assert equal head numbers, such as 2.9; the key and value heads are now counted as repeated for each query head, as the kernel does (#130).
+
 ## [0.0.5] - 2026-12-05
 
 Seven more STR models on the board: MGP-STR (two models), PARSeq, CLIP4STR-B (two models),
