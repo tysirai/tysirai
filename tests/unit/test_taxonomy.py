@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 from typing import Any
 
@@ -248,3 +249,21 @@ def test_resolved_roles_are_read_only() -> None:
     with pytest.raises(TypeError):
         roles["head"] = "mlp"  # type: ignore[index]
     registry.register("test.Head@1", Whole, roles={"head": "linear"})  # unchanged
+
+
+def test_a_vlm_of_an_unknown_task_meets_the_vlm_blueprint() -> None:
+    path = Path(__file__).resolve().parents[2] / "configs" / "str" / "Florence-2-large-STR"
+    doc = json.loads((path / "config.json").read_text(encoding="utf-8")) | {"task": "text/custom"}
+    record = taxonomy_record(Graph.build(doc))
+    assert (record.task, record.version, record.blueprint) == ("text/custom", None, "vlm@1")
+    del doc["nodes"]["parse"]
+    doc["outputs"] = {"text:labels": "generate:text"}
+    record = taxonomy_record(Graph.build(doc))
+    assert record.blueprint is None and any("parser" in m for m in record.misfit)
+
+
+def test_a_coupled_role_lists_no_families() -> None:
+    blueprint = copy.deepcopy(BLUEPRINT)
+    blueprint["roles"]["head"] = {"coupled_with": "backbone", "families": ["linear"]}
+    with pytest.raises(TaxonomyError, match="lists none"):
+        with_blueprint(blueprint)
