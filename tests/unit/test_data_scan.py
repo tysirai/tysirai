@@ -300,3 +300,14 @@ def test_sibling_versions_are_kept_but_not_damage(env: dict[str, Path]) -> None:
     assert damaged([copies["v2"]]) == [copies["v2"]]  # without the complete v1: damage
     copies["v2"].files[TRAIN] = copies["v2"].files[TRAIN].__class__(1, 1, "e" * 64)
     assert damaged(list(copies.values())) == [copies["v2"]]  # v1 does not hold that file
+
+
+def test_a_card_of_a_configured_catalog_needs_no_core_catalog(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.catalog.source import CatalogUnavailableError
+
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file:///no/such/catalog")  # unavailable
+    assert find_card("lab/Toy-STR@v1").catalog == env["catalog"]
+    with pytest.raises(CatalogUnavailableError):
+        find_card("tysirai/IIIT5K-STR@v1")

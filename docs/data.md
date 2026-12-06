@@ -63,7 +63,9 @@ A catalog is a folder of cards (`<name>/card.yaml`, see [Dataset cards](dataset-
 core catalog is not part of the package: it is the published item `tysirai/catalog` (dataset
 cards, protocols, boards and the graph configurations of the zoo), fetched through the hosts at
 the first use and kept in the cache. `catalog: file:///path/to/catalog` (or `TYSIRAI_CATALOG`)
-uses a local folder instead, for example the `catalog/` folder of a clone of the repository.
+uses a local folder instead, for example a clone of
+[github.com/tysirai/catalog](https://github.com/tysirai/catalog). A file without `hosts` uses the
+default hosts (a local store, then Hugging Face); `hosts: []` uses none.
 
 ```bash
 tysirai catalog status            # the setting, the version in use and the latest version

@@ -14,9 +14,10 @@ copies of datasets are looked for:
     catalogs: [~/my_catalog]
     data_roots: [/data/datasets, ~/datasets]
 
-`TYSIRAI_HOME` replaces `~/.tysirai`. Without a configuration file, these two hosts are the
-default, with no extra catalog and no data root. The cache of fetched items lives in the user
-cache folder given by `platformdirs`.
+`TYSIRAI_HOME` replaces `~/.tysirai`. Without a configuration file, or without `hosts` in it,
+these two hosts are the default (`hosts: []` means none); without a file, there is no extra
+catalog and no data root. The cache of fetched items lives in the user cache folder given by
+`platformdirs`.
 
 Built on: pydantic, PyYAML, platformdirs.
 """
@@ -128,6 +129,8 @@ def load_config(path: str | Path | None = None) -> UserConfig:
             f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['msg']}" for e in exc.errors()
         )
         raise ConfigError(f"{file}: {details}") from None
+    if "hosts" not in data:  # a file that sets only catalogs or data roots keeps the defaults
+        config.hosts = default_config().hosts
     for host in config.hosts:
         if host.root and "://" not in host.root:
             host.root = str(Path(host.root).expanduser())

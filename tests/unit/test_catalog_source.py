@@ -101,3 +101,15 @@ def test_cli_status_and_refresh(lab: FilesystemHost) -> None:
     assert result.exit_code == 0, result.output
     assert "tysirai/catalog@v1" in result.output
     assert source.in_use() == "tysirai/catalog@v1"
+
+
+def test_a_folder_does_not_shadow_a_board_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.cli.main import _board_file
+
+    folder = _catalog(tmp_path / "mine")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + folder.as_posix())
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "str").mkdir()
+    assert _board_file("str") == folder / "boards" / "str.yaml"

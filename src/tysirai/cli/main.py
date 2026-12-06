@@ -589,7 +589,7 @@ def catalog_refresh() -> None:
 def _board_file(spec: str) -> Path:
     """A board name of the catalog (`str` gives `<catalog>/boards/str.yaml`), or a file."""
     path = Path(spec)
-    if path.suffix in (".yaml", ".yml") or path.exists():
+    if path.suffix in (".yaml", ".yml") or path.is_file():
         return path
     from tysirai.catalog.source import core_root
 
@@ -630,7 +630,7 @@ def leaderboard_build(
         for problem in exc.errors:
             errors.print(f"[bold red]error[/]: {escape(problem)}")
         raise typer.Exit(1) from None
-    except (ProtocolError, OSError, RuntimeError, ValueError) as exc:
+    except (CatalogUnavailableError, ProtocolError, OSError, RuntimeError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None
     for problem in report.skipped:

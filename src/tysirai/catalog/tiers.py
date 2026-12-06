@@ -48,9 +48,14 @@ def core_catalog() -> Path:
     return core_root() / "datasets"
 
 
-def catalog_dirs(extra: list[Path] | None = None) -> list[Path]:
-    """Catalog folders in search order: `extra`, the configured catalogs, the core catalog."""
-    dirs = list(extra or []) + [Path(p) for p in load_config().catalogs] + [core_catalog()]
+def catalog_dirs(extra: list[Path] | None = None, *, core: bool = True) -> list[Path]:
+    """Catalog folders in search order: `extra`, the configured catalogs, the core catalog.
+
+    With `core=False` the core catalog is left out, so it is not fetched.
+    """
+    dirs = list(extra or []) + [Path(p) for p in load_config().catalogs]
+    if core:
+        dirs.append(core_catalog())
     return [d for d in dirs if d.is_dir()]
 
 
@@ -91,13 +96,23 @@ def find_card(name: str, dirs: list[Path] | None = None) -> Found:
         raise CatalogError(str(exc)) from None
     if ref.kind != "logical":
         raise CatalogError(f"{name!r}: a dataset is named 'org/name@v1'")
-    folders = dirs if dirs is not None else catalog_dirs()
-    found = [
-        Found(card, folder, ref.version is not None)
-        for folder in folders
-        for card in load_catalog(folder).values()
-        if card.name == ref.repo
-    ]
+
+    def search(folders: list[Path]) -> list[Found]:
+        return [
+            Found(card, folder, ref.version is not None)
+            for folder in folders
+            for card in load_catalog(folder).values()
+            if card.name == ref.repo
+        ]
+
+    if dirs is not None:
+        found = search(dirs)
+    else:  # the core catalog is fetched only when the earlier catalogs do not have the card
+        found = search(catalog_dirs(core=False))
+        latest = ref.version is None or ref.version == LATEST
+        if not (found and (latest or any(f.card.version == ref.version for f in found))):
+            core = core_catalog()
+            found += search([core] if core.is_dir() else [])
     if not found:
         raise CatalogError(f"{ref.repo} is in no catalog")
     if ref.version is None or ref.version == LATEST:

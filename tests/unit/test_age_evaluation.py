@@ -236,3 +236,20 @@ def test_images_of_several_sizes_without_a_prefix(env: dict[str, Any]) -> None:
     values, found, sample = _predict_numbers(model, None, protocol, images, torch.device("cpu"))
     assert (values, found) == ([10.0, 20.0, 30.0], None)
     assert sample is not None and tuple(sample.shape[1:]) == (3, 4, 4)
+
+
+def test_a_prefix_with_unregistered_code_is_refused(env: dict[str, Any]) -> None:
+    from tysirai.catalog.source import core_root
+    from tysirai.core.model import UntrustedCodeError
+
+    prefix = core_root() / "protocols" / "toy" / "prefixes" / "crop.json"
+    doc = PREFIX | {"nodes": {"crop": {"type": "os.system", "inputs": {"images": "images"}}}}
+    prefix.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(UntrustedCodeError, match=r"os\.system"):
+        evaluate(
+            GraphModel(MODEL),
+            env["protocol"],
+            device="cpu",
+            catalogs=env["catalogs"],
+            store=env["store"],
+        )
