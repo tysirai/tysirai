@@ -67,6 +67,46 @@ roles:
 A role, family or method that the task does not know is an error. A graph whose task is not in
 the taxonomy gets a record with its task and no version: it is marked, not refused.
 
+## 4. Blueprints
+
+A blueprint says how a model of a task is assembled: its roles in execution order, which are
+required, and the families allowed in each. A role can be coupled with another: the STR decoder
+follows the prediction family.
+
+```yaml
+schema: blueprint/1
+blueprint: text/str
+version: 1
+roles:
+  processor: {required: true, families: [resize, resize_pad]}
+  transformation: {required: false, families: [tps, morn, affine_stn]}
+  backbone: {required: true, families: [vgg, resnet, vit, foundation_encoder]}
+  sequence: {required: false, families: [bilstm, transformer_encoder]}
+  prediction: {required: true, families: [ctc, attention, srn, parallel_lm, decoupled, multi_granularity]}
+  decoder: {required: true, coupled_with: prediction}
+```
+
+A pack registers its blueprints with `register_blueprint`. The record of a model names the
+blueprint it fits (`blueprint: text/str@1`), or lists why it does not (`misfit`): a required
+role missing, a role the blueprint does not have, a family not allowed, or roles out of order.
+A graph with a `generate` role is a VLM and is checked against the generic `vlm` blueprint
+(prompt, generate, parser).
+
+A model that does not fit is allowed and marked: its card gives the reason in `blueprint_note`,
+and `check_card` reports a misfit without one. The blueprints of the packs:
+
+| Blueprint | Pack | Roles |
+|---|---|---|
+| `text/str` | str | processor, transformation, backbone, sequence, prediction, decoder |
+| `face/age/real`, `face/age/apparent`, `face/age/group` | age | backbone, neck, head |
+| `vlm` | core | prompt, generate, parser |
+
+All 25 models of the STR board fit: the 18 STR models fit `text/str` and the 7 VLMs fit `vlm`.
+The board rows carry the families of each role (`families`), and the Space filters the rows by
+prediction family.
+
+## 5. Deriving the record
+
 `taxonomy_record(graph)` in `tysirai.core.taxonomy` derives the record. It is written into the
 model card (`taxonomy`, see [Model cards](model-cards.md)) and into every run (`taxonomy` in
 `run.json`, see [Evaluation and runs](evaluation.md)).

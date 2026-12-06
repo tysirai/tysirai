@@ -1,0 +1,9 @@
+# The generic VLM blueprint (TYSIR.md 5.9.2): a chat prompt, the generation of an external
+# model, and the parser of the task. Each task taxonomy lists these roles and its parsers.
+schema: blueprint/1
+blueprint: vlm
+version: 1
+roles:
+  prompt: {required: true, families: [chat]}
+  generate: {required: true, families: [vlm]}
+  parser: {required: true, families: [word, integer]}

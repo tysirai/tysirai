@@ -138,7 +138,9 @@ class MAERecDecoding(nn.Module):
         return torch.stack(steps, dim=1)
 
 
-@register_node("str.MAERecModel@1")
+@register_node(
+    "str.MAERecModel@1", roles={"backbone": "vit", "prediction": "attention"}, method="maerec"
+)
 class MAERecModel(Node):
     """MAERec: images `(B, 3, 32, 128)`, BGR and normalized with the ImageNet statistics as
     the MMOCR data preprocessor of the original, to the logits of each decoding step
@@ -183,7 +185,7 @@ class MAERecModel(Node):
         return {"logits": self.decoder(memory)}
 
 
-@register_node("str.MAERecTokenizer@1")
+@register_node("str.MAERecTokenizer@1", roles={"decoder": "attention"}, method="maerec")
 class MAERecTokenizer(Node):
     """The `AttentionPostprocessor` of MMOCR: at each step the most probable class; padding is
     skipped, the text stops at the first end, the unknown class is written `<UKN>`. The score

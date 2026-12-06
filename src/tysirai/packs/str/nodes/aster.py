@@ -109,7 +109,7 @@ class ASTERGridGenerator(nn.Module):
         return 2.0 * grid - 1.0
 
 
-@register_node("str.ASTERTPSModel@1")
+@register_node("str.ASTERTPSModel@1", roles={"transformation": "tps"}, method="aster")
 class ASTERTPSModel(Node):
     """TPS rectification of ASTER: the STN head sees the image resized (bilinear, corners
     aligned) to 32 x 64 and predicts `F` control points in [0, 1]; the image is sampled on the
@@ -263,7 +263,9 @@ class ASTERAttentionDecoder(nn.Module):
         self.decoder = DecoderUnit(hidden_size, input_size, num_classes, attention_dim)
 
 
-@register_node("str.ASTERSequenceModelingWrapper@1")
+@register_node(
+    "str.ASTERSequenceModelingWrapper@1", roles={"prediction": "attention"}, method="aster"
+)
 class ASTERSequenceModelingWrapper(Node):
     """ASTER's attention decoder with greedy decoding, as DTR ran it at evaluation.
 

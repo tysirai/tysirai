@@ -396,3 +396,36 @@ def test_committed_json_schema_is_current() -> None:
     assert committed == ModelCard.model_json_schema(), (
         "regenerate docs/schema/model-card-3.json from ModelCard.model_json_schema()"
     )
+
+
+def test_a_card_2_needs_no_blueprint_note(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.models import cards as cards_module
+
+    carded(folder)
+    misfit = cards_module.taxonomy_record
+    monkeypatch.setattr(
+        cards_module,
+        "taxonomy_record",
+        lambda graph: misfit(graph).model_copy(update={"misfit": ["no parser"]}),
+    )
+    with pytest.raises(CardError, match="blueprint_note"):
+        check_card(folder)  # a model-card/3 card gives the reason
+    edit(folder, lambda d: d.pop("taxonomy") and d.update(card="model-card/2"))
+    assert check_card(folder).taxonomy.misfit == ["no parser"]  # a published card is kept
+
+
+def test_a_card_3_without_record_still_needs_the_note(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.models import cards as cards_module
+
+    carded(folder)
+    derive = cards_module.taxonomy_record
+    monkeypatch.setattr(
+        cards_module,
+        "taxonomy_record",
+        lambda graph: derive(graph).model_copy(update={"misfit": ["no parser"]}),
+    )
+    edit(folder, lambda d: d.pop("taxonomy"))  # still model-card/3
+    with pytest.raises(CardError, match="blueprint_note"):
+        check_card(folder)

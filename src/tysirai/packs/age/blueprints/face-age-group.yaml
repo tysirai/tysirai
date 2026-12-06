@@ -1,0 +1,8 @@
+# How an age model is assembled (TAXONOMY.md 8.3); the input is the face of the protocol prefix.
+schema: blueprint/1
+blueprint: face/age/group
+version: 1
+roles:
+  backbone: {required: true, families: [cnn, vit, face_pretrained, foundation_encoder]}
+  neck: {required: false, families: [pool, mlp]}
+  head: {required: true, families: [regression, expectation, ldl, mean_variance, ordinal, ranking, lightweight]}

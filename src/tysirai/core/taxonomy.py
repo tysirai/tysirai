@@ -12,6 +12,12 @@ method of each role, and the version of the task's taxonomy. A term that the tas
 know is an error. A graph whose task is not in the taxonomy gets a record without a version:
 it is marked, not refused (TYSIR.md 5.9.4, rule 3).
 
+A blueprint (schema `blueprint/1`) says how a model of a task is assembled: its roles in
+execution order, which are required, the families allowed in each, and the roles coupled with
+another (the decoder follows the prediction family). The record names the blueprint the model
+fits, or lists why it does not; a model that does not fit is allowed and marked. A graph with a
+`generate` role (a VLM) is checked against the generic `vlm` blueprint.
+
 Built on: pydantic, pyyaml.
 """
 
@@ -23,7 +29,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from tysirai.core.graph import Graph
 from tysirai.core.registry import TERM, load_plugins
@@ -34,6 +40,7 @@ __all__ = [
     "Taxonomy",
     "TaxonomyError",
     "TaxonomyRecord",
+    "register_blueprint",
     "register_taxonomy",
     "taxonomy_record",
 ]
@@ -75,6 +82,35 @@ class TaxonomyFile(_Strict):
     methods: list[Term] = Field(default_factory=list)
 
 
+class BlueprintRole(_Strict):
+    """One role of a blueprint."""
+
+    required: bool = False
+    families: list[Term] = Field(default_factory=list)
+    """The families allowed; empty when the role is coupled with another."""
+    coupled_with: Term | None = None
+    """A role whose families this role follows."""
+
+    @model_validator(mode="after")
+    def _coupled_has_no_families(self) -> BlueprintRole:
+        if self.coupled_with is not None and self.families:
+            raise ValueError("a role coupled with another takes its families, it lists none")
+        return self
+
+
+class BlueprintFile(_Strict):
+    """A blueprint file of a pack: `blueprint/1`."""
+
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    schema_: Literal["blueprint/1"] = Field(alias="schema")
+    blueprint: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*(/[a-z][a-z0-9_]*)*$")]
+    """The task it describes, or `vlm` for the generic VLM blueprint."""
+    version: Annotated[int, Field(ge=1)]
+    roles: dict[Term, BlueprintRole] = Field(min_length=1)
+    """In execution order."""
+
+
 class RoleEntry(_Strict):
     """A node of the graph in one role."""
 
@@ -93,6 +129,10 @@ class TaxonomyRecord(_Strict):
     """Version of the taxonomy of the task; absent when the task is not in the taxonomy."""
     roles: dict[str, list[RoleEntry]] = Field(default_factory=dict)
     """Role to the nodes in that role, in execution order."""
+    blueprint: str | None = None
+    """The blueprint the model fits, `name@version`."""
+    misfit: list[str] = Field(default_factory=list)
+    """Why the model does not fit the blueprint of its task, when it does not."""
 
 
 class Taxonomy:
@@ -103,6 +143,32 @@ class Taxonomy:
         """Task to the version, the spec and the methods of its file."""
         self._names: dict[str, str] = {}
         """Task name or alias to the task."""
+        self._blueprints: dict[str, BlueprintFile] = {}
+
+    def add_blueprint(self, source: str | Path | Traversable | Mapping[str, Any]) -> None:
+        """Add one blueprint file; a blueprint name belongs to one file only."""
+        data = source if isinstance(source, Mapping) else _read(source)
+        try:
+            file = BlueprintFile.model_validate(data)
+        except ValidationError as exc:
+            raise TaxonomyError(
+                [f"{'.'.join(str(p) for p in e['loc'])}: {e['msg']}" for e in exc.errors()]
+            ) from None
+        problems = [
+            f"{file.blueprint}: {role}: coupled with an unknown role {spec.coupled_with!r}"
+            for role, spec in file.roles.items()
+            if spec.coupled_with is not None and spec.coupled_with not in file.roles
+        ]
+        problems += [
+            f"{file.blueprint}: {role}: coupled with itself"
+            for role, spec in file.roles.items()
+            if spec.coupled_with == role
+        ]
+        if file.blueprint in self._blueprints:
+            problems.append(f"the blueprint {file.blueprint!r} is already registered")
+        if problems:
+            raise TaxonomyError(problems)
+        self._blueprints[file.blueprint] = file
 
     def add(self, source: str | Path | Traversable | Mapping[str, Any]) -> None:
         """Merge one taxonomy file. A task, or an alias, belongs to one file only."""
@@ -132,28 +198,77 @@ class Taxonomy:
         return None if name is None else self._names.get(name)
 
     def record(self, graph: Graph) -> TaxonomyRecord:
-        """The record of a graph. Raises `TaxonomyError` for a term its task does not know."""
+        """The record of a graph. Raises `TaxonomyError` for a term its task does not know.
+
+        A task outside the taxonomy gives a record without a version; a VLM graph (a node in
+        the role `generate`) is still checked against the generic `vlm` blueprint."""
         task = self.task(graph.document.task)
-        if task is None:
-            return TaxonomyRecord(task=graph.document.task)
-        version, spec, methods = self._tasks[task]
+        version, spec, methods = self._tasks[task] if task is not None else (None, None, None)
         roles: dict[str, list[RoleEntry]] = {}
         problems = []
         for name in graph.order:
             node_type = graph.nodes[name].node_type
             for role, family in node_type.roles.items():
-                if role not in spec.roles:
+                if spec is None:
+                    pass
+                elif role not in spec.roles:
                     problems.append(f"{name}: {role!r} is not a role of {task}")
                 elif family not in spec.roles[role]:
                     problems.append(f"{name}: {family!r} is not a family of {task} {role}")
                 roles.setdefault(role, []).append(
                     RoleEntry(node=name, family=family, method=node_type.method)
                 )
-            if node_type.method is not None and node_type.method not in methods:
+            if methods is not None and node_type.method not in (None, *methods):
                 problems.append(f"{name}: {node_type.method!r} is not a method of {task}")
         if problems:
             raise TaxonomyError(problems)
-        return TaxonomyRecord(task=task, version=version, roles=roles)
+        vlm = "generate" in roles
+        if task is None and not vlm:
+            return TaxonomyRecord(task=graph.document.task)
+        blueprint = self._blueprints.get("vlm" if vlm else str(task))
+        record = TaxonomyRecord(task=task or graph.document.task, version=version, roles=roles)
+        if blueprint is None:
+            return record
+        order = [graph.nodes[n].node_type.roles for n in graph.order]
+        misfit = check_blueprint(blueprint, roles, [r for r in order if r])
+        fit = None if misfit else f"{blueprint.blueprint}@{blueprint.version}"
+        return record.model_copy(update={"blueprint": fit, "misfit": misfit})
+
+
+def check_blueprint(
+    blueprint: BlueprintFile,
+    roles: Mapping[str, list[RoleEntry]],
+    nodes: list[Mapping[str, str]],
+) -> list[str]:
+    """Why a model does not fit `blueprint`: missing required roles, roles the blueprint does
+    not have, families not allowed or not coupled, roles out of order. `nodes` gives the roles
+    of each declared node, in execution order."""
+    name = blueprint.blueprint
+    missing = [r for r, spec in blueprint.roles.items() if spec.required and r not in roles]
+    problems = [f"{name}: the required role {r!r} is missing" for r in missing]
+    for role, entries in roles.items():
+        spec = blueprint.roles.get(role)
+        if spec is None:
+            problems.append(f"{name}: {role!r} is not a role of the blueprint")
+            continue
+        coupled = roles.get(spec.coupled_with, []) if spec.coupled_with is not None else []
+        wrong = []
+        for e in entries:
+            # a node in both roles couples with the other nodes of the role, when there are any
+            others = [c for c in coupled if c.node != e.node] or coupled
+            if e.family not in set(spec.families) | {c.family for c in others}:
+                wrong.append(e)
+        problems += [
+            f"{name}: {e.node}: {e.family!r} does not fit the role {role!r}" for e in wrong
+        ]
+    rank = {role: i for i, role in enumerate(blueprint.roles)}
+    reached = -1
+    for declared in nodes:
+        ranks = [rank[r] for r in declared if r in rank]
+        if ranks and min(ranks) < reached:
+            problems.append(f"{name}: the roles {sorted(declared)} come after a later role")
+        reached = max([reached, *ranks])
+    return problems
 
 
 def _read(path: str | Path | Traversable) -> Any:
@@ -170,6 +285,11 @@ TAXONOMY = Taxonomy()
 def register_taxonomy(source: str | Path | Traversable | Mapping[str, Any]) -> None:
     """Merge a pack's taxonomy file into the global taxonomy (call it from the node plugin)."""
     TAXONOMY.add(source)
+
+
+def register_blueprint(source: str | Path | Traversable | Mapping[str, Any]) -> None:
+    """Add a pack's blueprint file to the global taxonomy (call it from the node plugin)."""
+    TAXONOMY.add_blueprint(source)
 
 
 def taxonomy_record(graph: Graph, taxonomy: Taxonomy | None = None) -> TaxonomyRecord:

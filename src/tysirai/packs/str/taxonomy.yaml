@@ -1,1 +1,23 @@
-# Taxonomy entries of the STR pack
+# Taxonomy of the STR pack (TAXONOMY.md 7.2, after the four stages of Baek et al., ICCV 2019).
+# The VLM roles (prompt, generate, parser) are those of the generic vlm blueprint.
+schema: taxonomy/1
+version: 1
+tasks:
+  text/str:
+    aliases: [str/recognition]
+    roles:
+      processor: [resize, resize_pad]
+      transformation: [tps, morn, affine_stn]
+      backbone: [vgg, resnet, vit, foundation_encoder]
+      sequence: [bilstm, transformer_encoder]
+      prediction: [ctc, attention, srn, parallel_lm, decoupled, multi_granularity]
+      decoder: [ctc, attention, srn, parallel_lm, decoupled, multi_granularity]
+      prompt: [chat]
+      generate: [vlm]
+      parser: [word]
+# Methods, each with its paper (see docs/str-results.md):
+# crnn: Shi, Bai and Yao, TPAMI 2017. aster: Shi et al., TPAMI 2019. moran: Luo, Jin and Sun,
+# Pattern Recognition 2019. dan: Wang et al., AAAI 2020. srn: Yu et al., CVPR 2020.
+# abinet: Fang et al., CVPR 2021. parseq: Bautista and Atienza, ECCV 2022. mgp_str: Wang et al.,
+# ECCV 2022. clip4str: Zhao et al. maerec: Jiang et al., ICCV 2023 (Union14M).
+methods: [crnn, aster, moran, dan, srn, abinet, parseq, mgp_str, clip4str, maerec]
