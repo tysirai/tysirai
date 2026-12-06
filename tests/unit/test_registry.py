@@ -239,3 +239,14 @@ def test_a_plugin_that_resolves_at_import_does_not_load_again(
     registry.load_plugins()
     registry.load_plugins()
     assert calls == ["load"]
+
+
+def test_a_new_state_keeps_the_declaration() -> None:
+    reg = Registry()
+    reg.register("t.A@1", A1, roles={"head": "linear"}, method="toy")
+    reg.register("t.A@1", A1, VersionState.DEPRECATED)
+    resolved = reg.resolve("t.A@1")
+    assert (dict(resolved.roles), resolved.method) == ({"head": "linear"}, "toy")
+    assert hash(resolved) == hash(reg.resolve("t.A@1"))  # usable as a cache key
+    with pytest.raises(RegistryError, match="other taxonomy roles"):
+        reg.register("t.A@1", A1, roles={"head": "mlp"})
