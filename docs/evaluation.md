@@ -29,7 +29,8 @@ A run is identified by a hash of:
    new run, whatever name it was loaded under;
 2. the protocol: its name, version and content;
 3. the data: for each dataset of the protocol, the SHA-256 of its card, its version, its split,
-   and the SHA-256 of the files of the split;
+   the variant that was read (a derived copy such as `crops-2021` is named in the run), and the
+   SHA-256 of the files of the split;
 4. the limit, and the version of TysirAI.
 
 The device, the batch size and the machine are recorded but not hashed: the same evaluation
@@ -39,8 +40,9 @@ made on another machine has the same id. When the store already has a run with t
 ## 2. The run folder
 
 ```
-<store>/<id>/run.json                  identity, model name and provenance, settings,
-                                       environment, complexity, times, SHA-256 of every file
+<store>/<id>/run.json                  identity, model name and provenance, taxonomy
+                                       record, settings, environment, complexity,
+                                       times, SHA-256 of every file
 <store>/<id>/metrics.json              scores per dataset and averages per group
 <store>/<id>/predictions/<name>.jsonl  sample_id, prediction, label
 ```

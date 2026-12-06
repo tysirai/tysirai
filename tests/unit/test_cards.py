@@ -345,12 +345,87 @@ def test_a_vlm_card_lists_the_model_its_graph_loads(tmp_path: Path) -> None:
         check_card(folder)
 
 
-def test_a_model_card_1_is_read_as_2(folder: Path) -> None:
+def test_older_cards_are_read_as_3(folder: Path) -> None:
     card = carded(folder)
-    assert card.card == "model-card/2"
-    old = card.model_dump(mode="json", exclude={"model_type", "external"}) | {
+    assert card.card == "model-card/3"
+    assert card.taxonomy is not None and card.taxonomy.task == "cls/toy"
+    two = card.model_dump(mode="json", exclude={"taxonomy"}) | {"card": "model-card/2"}
+    assert ModelCard.parse(two) == card.model_copy(update={"taxonomy": None})
+    one = card.model_dump(mode="json", exclude={"model_type", "external", "taxonomy"}) | {
         "card": "model-card/1"
     }
-    assert ModelCard.parse(old) == card  # the defaults of the two new fields
+    assert ModelCard.parse(one) == ModelCard.parse(two)  # the defaults of the fields of /2
     with pytest.raises(CardError, match="card"):
-        ModelCard.parse(old | {"card": "model-card/3"})
+        ModelCard.parse(two | {"card": "model-card/4"})
+
+
+def test_check_derives_the_record_of_a_card_2(folder: Path) -> None:
+    record = carded(folder).taxonomy
+    edit(folder, lambda d: d.pop("taxonomy") and d.update(card="model-card/2"))
+    assert check_card(folder).taxonomy == record
+    edit(folder, lambda d: d.update(card="model-card/3", taxonomy={"task": "cls/other"}))
+    with pytest.raises(CardError, match="taxonomy: the record differs"):
+        check_card(folder)
+
+
+def test_a_card_2_can_be_published(folder: Path) -> None:
+    from tysirai.hosts.huggingface import _card
+    from tysirai.hosts.integrity import manifest
+
+    carded(folder)
+    edit(folder, lambda d: d.pop("taxonomy") and d.update(card="model-card/2"))
+    read = _card(folder, manifest(folder), "tysirai/toy", "v1")
+    assert read is not None and read[1].taxonomy is None  # the uploaded card, as it is
+
+
+def test_a_record_round_trips_through_the_card_file(folder: Path) -> None:
+    from tysirai.core.taxonomy import RoleEntry
+
+    card = carded(folder)
+    assert card.taxonomy is not None
+    record = card.taxonomy.model_copy(
+        update={"version": 2, "roles": {"head": [RoleEntry(node="head", family="linear")]}}
+    )
+    full = card.model_copy(update={"taxonomy": record})
+    assert ModelCard.parse(yaml.safe_load(full.to_yaml())) == full
+
+
+def test_committed_json_schema_is_current() -> None:
+    path = Path(__file__).parents[2] / "docs" / "schema" / "model-card-3.json"
+    committed = json.loads(path.read_text(encoding="utf-8"))
+    assert committed == ModelCard.model_json_schema(), (
+        "regenerate docs/schema/model-card-3.json from ModelCard.model_json_schema()"
+    )
+
+
+def test_a_card_2_needs_no_blueprint_note(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.models import cards as cards_module
+
+    carded(folder)
+    misfit = cards_module.taxonomy_record
+    monkeypatch.setattr(
+        cards_module,
+        "taxonomy_record",
+        lambda graph: misfit(graph).model_copy(update={"misfit": ["no parser"]}),
+    )
+    with pytest.raises(CardError, match="blueprint_note"):
+        check_card(folder)  # a model-card/3 card gives the reason
+    edit(folder, lambda d: d.pop("taxonomy") and d.update(card="model-card/2"))
+    assert check_card(folder).taxonomy.misfit == ["no parser"]  # a published card is kept
+
+
+def test_a_card_3_without_record_still_needs_the_note(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.models import cards as cards_module
+
+    carded(folder)
+    derive = cards_module.taxonomy_record
+    monkeypatch.setattr(
+        cards_module,
+        "taxonomy_record",
+        lambda graph: derive(graph).model_copy(update={"misfit": ["no parser"]}),
+    )
+    edit(folder, lambda d: d.pop("taxonomy"))  # still model-card/3
+    with pytest.raises(CardError, match="blueprint_note"):
+        check_card(folder)

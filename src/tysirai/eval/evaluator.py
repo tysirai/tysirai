@@ -5,9 +5,16 @@
 
 For each dataset of the protocol, the split is found in the local data registry, its files are
 checked against the card, and the model is run on batches of samples. The predictions are
-written per dataset (`predictions/<name>.jsonl`: `sample_id`, `prediction`, `label`), then
-scored by the protocol. The run is identified by a hash of the model, the protocol, the data,
-the limit and the framework version (`tysirai.runs.store`): when the store already has that
+written per dataset (`predictions/<name>.jsonl`: `sample_id`, `prediction`, `label`; `found`
+with a prefix, `label_std` with `target_std`), then scored by the protocol.
+
+A protocol with a prefix graph (age: face detection and alignment) runs it on the images of
+each batch; its output feeds the model, and its `found` output marks the samples that are
+scored. The prefix graph is part of the run identity. Numeric predictions are one number per
+sample (a tensor, or a list where `None` is an answer without a number).
+
+The run is identified by a hash of the model, the protocol, the data, the limit and the
+framework version (`tysirai.runs.store`): when the store already has that
 run, it is returned without evaluating again. An interrupted run resumes at the first dataset
 whose predictions are not complete.
 
@@ -23,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -32,6 +40,7 @@ import torch
 
 from tysirai.catalog.scanner import Registry
 from tysirai.core.model import GraphModel
+from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.loaders import SplitSource, read_split, resolve_split
 from tysirai.eval.complexity import complexity
 from tysirai.eval.protocol import Protocol, load_protocol
@@ -100,6 +109,63 @@ def _predict(
     return [x for x in out if x is not None]
 
 
+def _numbers(values: Any, n: int, name: str) -> list[float | None]:
+    """A model output as one number (or `None`) per sample."""
+    if isinstance(values, torch.Tensor):
+        values = values.detach().float().reshape(-1).tolist()
+    out = list(values)
+    if len(out) != n or not all(v is None or isinstance(v, int | float) for v in out):
+        raise EvaluationError(f"{name!r} is not one number per image")
+    # NaN and infinity are failures: counted, not scored, and never written as JSON numbers
+    return [None if v is None or not math.isfinite(v) else float(v) for v in out]
+
+
+def _predict_numbers(
+    model: GraphModel,
+    prefix: GraphModel | None,
+    protocol: Protocol,
+    images: list[Any],
+    device: torch.device,
+) -> tuple[list[float | None], list[bool] | None, torch.Tensor | None]:
+    """Numeric predictions for a list of images, after the prefix: the values, the samples
+    where the prefix found its object, and the model input (for the complexity)."""
+    (input_name,) = protocol.inputs
+    tensors = [_to_tensor(img).to(device) for img in images]
+    found = None
+    groups: list[tuple[list[int], Any]]
+    if prefix is not None and protocol.prefix is not None:
+        out = prefix(**{input_name: tensors})
+        crops = out[protocol.prefix.output]  # nodes such as Align5 make their crops on the CPU
+        crops = (
+            crops.to(device) if isinstance(crops, torch.Tensor) else [t.to(device) for t in crops]
+        )
+        groups = [(list(range(len(tensors))), crops)]
+        if protocol.prefix.found is not None:
+            found = [bool(f) for f in out[protocol.prefix.found]]
+    elif model.graph.accepts_ragged(input_name):
+        groups = [(list(range(len(tensors))), tensors)]
+    else:  # a dense model gets one stacked batch per image shape
+        by_shape: dict[tuple[int, ...], list[int]] = {}
+        for i, t in enumerate(tensors):
+            by_shape.setdefault(tuple(t.shape), []).append(i)
+        groups = [(idx, torch.stack([tensors[i] for i in idx])) for idx in by_shape.values()]
+    values: list[float | None] = [None] * len(tensors)
+    sample = None
+    for indices, batch in groups:
+        result = model(**{input_name: batch})
+        if protocol.prediction not in result:
+            raise EvaluationError(f"the model has no output {protocol.prediction!r}")
+        for i, v in zip(
+            indices,
+            _numbers(result[protocol.prediction], len(indices), protocol.prediction),
+            strict=True,
+        ):
+            values[i] = v
+        if sample is None and isinstance(batch, torch.Tensor):
+            sample = batch
+    return values, found, sample
+
+
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
@@ -130,34 +196,47 @@ def evaluate(
     if isinstance(protocol, str):
         protocol = load_protocol(protocol)
     if len(protocol.inputs) != 1:
-        raise EvaluationError("protocol/1 evaluation feeds exactly one model input")
+        raise EvaluationError("the evaluation feeds exactly one model input")
     if batch_size < 1 or (limit is not None and limit < 1):
         raise ValueError("batch_size and limit must be positive")
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     registry = registry if registry is not None else Registry()
     store = store if store is not None else RunStore()
-    sources: list[tuple[Any, SplitSource]] = []
+    sources: list[tuple[Any, list[SplitSource]]] = []
     for entry in protocol.datasets:
-        src = resolve_split(entry.dataset, entry.split, registry=registry, catalogs=catalogs)
-        sources.append((entry, src))
+        srcs = [
+            resolve_split(entry.dataset, split, registry=registry, catalogs=catalogs)
+            for split in entry.splits
+        ]
+        sources.append((entry, srcs))
     from tysirai import __version__
 
     model_id = model_identity(model)
+    prefix_path = protocol.prefix_path()
+    prefix_doc = None
+    if prefix_path is not None:
+        if not prefix_path.is_file():
+            raise EvaluationError(f"the prefix graph {protocol.prefix_path()} is missing")
+        prefix_doc = json.loads(prefix_path.read_text(encoding="utf-8"))
     identity: dict[str, Any] = {
         "model": model_id,
         "protocol": {
             "ref": protocol.ref,
             "sha256": canonical_hash(protocol.model_dump(mode="json")),
+            **({"prefix": canonical_hash(prefix_doc)} if prefix_doc is not None else {}),
         },
         "data": [
             {
                 "name": entry.name,
-                "dataset": f"{src.card.name}@{src.card.version}",
-                "card_sha256": canonical_hash(src.card.model_dump(mode="json")),
+                "dataset": f"{srcs[0].card.name}@{srcs[0].card.version}",
+                "card_sha256": canonical_hash(srcs[0].card.model_dump(mode="json")),
+                "variant": srcs[0].copy.variant,  # results on a derived copy carry its name
                 "split": entry.split,
-                "files": [[rel, sha] for rel, sha in src.files.items()],  # in reading order
+                "files": [  # in reading order
+                    [rel, sha] for src in srcs for rel, sha in src.files.items()
+                ],
             }
-            for entry, src in sources
+            for entry, srcs in sources
         ],
         "limit": limit,
         "tysirai": __version__,
@@ -174,7 +253,7 @@ def evaluate(
             return existing
         return _make_run(
             rid, identity, model, protocol, sources, registry, store, device, batch_size,
-            limit, model_id, say,
+            limit, model_id, say, prefix_doc,
         )  # fmt: skip
 
 
@@ -183,7 +262,7 @@ def _make_run(
     identity: dict[str, Any],
     model: GraphModel,
     protocol: Protocol,
-    sources: list[tuple[Any, SplitSource]],
+    sources: list[tuple[Any, list[SplitSource]]],
     registry: Registry,
     store: RunStore,
     device: str,
@@ -191,17 +270,22 @@ def _make_run(
     limit: int | None,
     model_id: dict[str, str],
     say: Callable[[str], None],
+    prefix_doc: dict[str, Any] | None,
 ) -> Run:
     """Evaluate into the work folder of the run, then complete it (called under the lock)."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
+    place = taxonomy_record(model.graph)  # an unknown term fails before the long part
     work = store.partial(rid)
     model = model.to(device).eval()
     torch_device = torch.device(device)
-    scores = {}
+    prefix = None if prefix_doc is None else GraphModel(prefix_doc).to(device).eval()
+    (input_name,) = protocol.inputs
+    media_name = protocol.inputs[input_name]
+    scores: dict[str, Any] = {}
     sample_input: dict[str, Any] | None = None
-    for entry, src in sources:
+    for entry, srcs in sources:
         target = work / "predictions" / f"{entry.name}.jsonl"
-        data = read_split(src, registry)
+        data = _read_all(srcs, registry)
         n = len(data) if limit is None else min(limit, len(data))
         if target.is_file() and len(_read_jsonl(target)) == n:
             records = _read_jsonl(target)
@@ -210,15 +294,31 @@ def _make_run(
             records = []
             for start in range(0, n, batch_size):
                 rows = data[start : min(start + batch_size, n)]
-                media = rows[protocol.inputs[next(iter(protocol.inputs))]]
+                media = rows[media_name]
+                if protocol.text:
+                    with torch.inference_mode():
+                        texts = _predict(model, protocol, media, torch_device)
+                    records += [
+                        {"sample_id": sid, "prediction": text, "label": label}
+                        for sid, text, label in zip(
+                            rows["sample_id"], texts, rows[protocol.target], strict=True
+                        )
+                    ]
+                    continue
                 with torch.inference_mode():
-                    texts = _predict(model, protocol, media, torch_device)
-                records += [
-                    {"sample_id": sid, "prediction": text, "label": label}
-                    for sid, text, label in zip(
-                        rows["sample_id"], texts, rows[protocol.target], strict=True
+                    values, found, batch = _predict_numbers(
+                        model, prefix, protocol, media, torch_device
                     )
-                ]
+                if sample_input is None and batch is not None and len(batch):
+                    sample_input = {input_name: batch[:1].clone()}
+                for i, sid in enumerate(rows["sample_id"]):
+                    record = {"sample_id": sid, "prediction": values[i]}
+                    record["label"] = rows[protocol.target][i]
+                    if protocol.target_std is not None:
+                        record["label_std"] = rows[protocol.target_std][i]
+                    if found is not None:
+                        record["found"] = found[i]
+                    records.append(record)
             tmp = target.with_suffix(".tmp")
             tmp.write_text(
                 "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records),
@@ -226,20 +326,40 @@ def _make_run(
                 newline="\n",
             )
             tmp.replace(target)
-        if sample_input is None and n:
-            first = data[0][protocol.inputs[next(iter(protocol.inputs))]]
-            sample_input = {
-                next(iter(protocol.inputs)): _to_tensor(first).unsqueeze(0).to(torch_device)
-            }
-        result = protocol.score(
-            entry, [r["prediction"] for r in records], [r["label"] for r in records]
+        if sample_input is None and n:  # predictions kept from an earlier attempt
+            first = _to_tensor(data[0][media_name]).to(torch_device)
+            if prefix is None or protocol.prefix is None:
+                sample_input = {input_name: first.unsqueeze(0)}
+            else:  # the model input of a prefixed protocol is the prefix output, never the media
+                with torch.inference_mode():
+                    crops = prefix(**{input_name: [first]})[protocol.prefix.output]
+                if isinstance(crops, torch.Tensor) and len(crops):
+                    sample_input = {input_name: crops[:1].to(torch_device).clone()}
+        if protocol.text:
+            result = protocol.score(
+                entry, [r["prediction"] for r in records], [r["label"] for r in records]
+            )
+            scores[entry.name] = result
+            say(f"{entry.name}: word accuracy {100 * result.word_accuracy:.2f} ({result.n})")
+            continue
+        numbers = protocol.score_numbers(
+            [r["prediction"] for r in records],
+            [float(r["label"]) for r in records],
+            found=[r["found"] for r in records] if protocol.prefix_found else None,
+            stds=[float(r["label_std"]) for r in records] if protocol.target_std else None,
         )
-        scores[entry.name] = result
-        say(f"{entry.name}: word accuracy {100 * result.word_accuracy:.2f} ({result.n} samples)")
+        scores[entry.name] = numbers
+        value = numbers.get(protocol.primary)
+        shown = "none" if value is None else f"{value:.4g}"
+        say(f"{entry.name}: {protocol.primary} {shown} ({numbers.n} of {numbers.total} scored)")
     metrics = {
         "protocol": protocol.ref,
         "datasets": {
-            name: {"n": s.n, "word_accuracy": s.word_accuracy, "one_minus_ned": s.one_minus_ned}
+            name: (
+                {"n": s.n, "word_accuracy": s.word_accuracy, "one_minus_ned": s.one_minus_ned}
+                if protocol.text
+                else s.as_dict()
+            )
             for name, s in scores.items()
         },
         "averages": protocol.averages(scores),
@@ -250,6 +370,7 @@ def _make_run(
         "run": RUN_SCHEMA,
         "identity": identity,
         "model": {"name": _public_name(model), "provenance": model.provenance},
+        "taxonomy": place.model_dump(mode="json", exclude_none=True),
         "protocol": protocol.ref,
         "settings": {"device": device, "batch_size": batch_size},
         "environment": environment(device),
@@ -258,6 +379,16 @@ def _make_run(
         "finished": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     return store.complete(rid, record)
+
+
+def _read_all(srcs: list[SplitSource], registry: Registry) -> Any:
+    """The splits of one entry, read one after the other as one set."""
+    parts = [read_split(src, registry) for src in srcs]
+    if len(parts) == 1:
+        return parts[0]
+    import datasets
+
+    return datasets.concatenate_datasets(parts)
 
 
 def _complexity(
