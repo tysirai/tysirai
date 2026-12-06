@@ -7,6 +7,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 
 - `CITATION.cff`: how to cite the framework (GitHub shows it as "Cite this repository"). Releases are archived on Zenodo, and the concept DOI is added to the file after the first archived release.
+- Face nodes of the age prefix: `face.YuNetDetector@1` (YuNet through OpenCV's `FaceDetectorYN`; the model file of opencv_zoo at a pinned commit, checked against its SHA-256; one face per image, `largest` or `center`) and `face.Align5@1` (similarity transform to the 5-point template of OpenCV's `alignCrop`, crop size and margin as arguments). A missing face is an output (`found`), not an error.
+- The `face` extra installs `opencv-python-headless`.
+- `tysirai.hosts.pinned.fetch_pinned`: one file of a GitHub repository at a pinned commit, checked against its SHA-256 before it enters the cache and when it is read from it.
 - Taxonomy registry (`tysirai.core.taxonomy`): a pack registers its `taxonomy.yaml` (`taxonomy/1`: tasks with their aliases, the families allowed in each role, methods) with `register_taxonomy`; the core merges the files and knows no topic.
 - Node declarations: `register_node(spec, roles={"prediction": "ctc"}, method="crnn")`; a node that is a whole model declares several roles.
 - Blueprints (`blueprint/1`): `text/str`, `face/age/real`, `face/age/apparent`, `face/age/group` and the generic `vlm` blueprint. The record names the blueprint a model fits or lists why it does not (`misfit`); a card marks a misfit with `blueprint_note`.
