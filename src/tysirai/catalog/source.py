@@ -34,6 +34,7 @@ __all__ = [
     "CatalogUnavailableError",
     "catalog_ref",
     "core_root",
+    "current",
     "in_use",
     "status",
 ]
@@ -53,7 +54,12 @@ def catalog_ref() -> str:
 
 
 def core_root(*, refresh: bool = False) -> Path:
-    """The local folder of the core catalog.
+    """The local folder of the core catalog (see `current`)."""
+    return current(refresh=refresh)[0]
+
+
+def current(*, refresh: bool = False) -> tuple[Path, str]:
+    """The local folder of the core catalog and its name as runs record it, from one state.
 
     A local folder is used as it is. A published catalog is taken from the cache when
     `catalog.json` records a fetched copy for the same setting; otherwise, or with `refresh`,
@@ -63,12 +69,12 @@ def core_root(*, refresh: bool = False) -> Path:
     parsed = parse_ref(ref)
     if parsed.kind == "file":
         assert parsed.path is not None
-        return _checked(Path(parsed.path).expanduser(), ref)
+        return _checked(Path(parsed.path).expanduser(), ref), "local folder"
     state = _read_state()
     if not refresh and state.get("ref") == ref:
         folder = Path(state.get("folder", ""))
         if (folder / MARKER).is_file():
-            return folder
+            return folder, str(state["name"])
     from tysirai.api import fetch  # the model loader; imported only when a fetch is needed
 
     wanted = ref if parsed.version is not None else str(parsed.with_version(LATEST))
@@ -84,7 +90,7 @@ def core_root(*, refresh: bool = False) -> Path:
     assert resolved is not None
     name = str(parsed.with_version(resolved.version))
     _write_state({"ref": ref, "name": name, "revision": resolved.revision, "folder": str(folder)})
-    return folder
+    return folder, name
 
 
 def in_use() -> str:
@@ -92,11 +98,7 @@ def in_use() -> str:
 
     A local path is never returned, since runs hold no local path.
     """
-    ref = catalog_ref()
-    if parse_ref(ref).kind == "file":
-        return "local folder"
-    core_root()
-    return str(_read_state()["name"])
+    return current()[1]
 
 
 def status(*, latest: bool = True) -> dict[str, Any]:

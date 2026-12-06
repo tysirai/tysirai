@@ -372,8 +372,8 @@ def _value(scores: TextScores | NumberScores, metric: str) -> float | None:
     return float(getattr(scores, metric))
 
 
-def protocol_path(name: str) -> Path:
-    """The file of `<pack>/<name>@<version>` in the core catalog."""
+def protocol_path(name: str, root: Path | None = None) -> Path:
+    """The file of `<pack>/<name>@<version>` in the core catalog (or the catalog `root`)."""
     base, sep, version = name.partition("@")
     if not sep or not _NAME.fullmatch(base):
         raise ProtocolError([f"expected '<pack>/<name>@v1', got {name!r}"])
@@ -382,18 +382,19 @@ def protocol_path(name: str) -> Path:
     except RefError as exc:
         raise ProtocolError([str(exc)]) from None
     pack, rest = base.split("/", 1)
-    return core_root() / "protocols" / pack / f"{rest}-{version}.yaml"
+    return (root or core_root()) / "protocols" / pack / f"{rest}-{version}.yaml"
 
 
 def load_protocol(name: str) -> Protocol:
     """Load `<pack>/<name>@<version>`, for example `str/benchmark@v1`."""
-    path = protocol_path(name)
+    from tysirai.catalog.source import current
+
+    root, catalog = current()  # one state: the name always matches the folder
+    path = protocol_path(name, root)
     if not path.is_file():
         raise ProtocolError([f"protocol {name} not found"])
     protocol = Protocol.load(path)
     if protocol.ref != name:
         raise ProtocolError([f"{path.name} describes {protocol.ref}, not {name}"], str(path))
-    from tysirai.catalog.source import in_use
-
-    protocol._catalog = in_use()
+    protocol._catalog = catalog
     return protocol
