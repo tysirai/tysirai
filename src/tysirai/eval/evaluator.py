@@ -288,7 +288,7 @@ def _make_run(
     if catalog is None:
         try:
             catalog = catalog_in_use()
-        except CatalogUnavailableError:  # provenance only: the run reads no core catalog
+        except (CatalogUnavailableError, OSError):  # provenance only: the run reads no core catalog
             catalog = None
     place = taxonomy_record(model.graph)  # an unknown term fails before the long part
     work = store.partial(rid)
