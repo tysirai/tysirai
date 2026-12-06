@@ -18,6 +18,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -39,6 +41,8 @@ jobs:
         python: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
@@ -55,6 +59,8 @@ jobs:
       TYSIRAI_CACHE: ${{ github.workspace }}/.zoo-cache
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
