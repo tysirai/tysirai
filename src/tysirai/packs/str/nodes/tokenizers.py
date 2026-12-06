@@ -41,7 +41,7 @@ MORAN_CHARACTERS = "0123456789abcdefghijklmnopqrstuvwxyz$"
 """DTR's default characters of `AttentionTokenizerModel` (MORAN's alphabet, `$` the end)."""
 
 
-@register_node("str.CTCTokenizer@1")
+@register_node("str.CTCTokenizer@1", roles={"prediction": "ctc", "decoder": "ctc"})
 class CTCTokenizer(Node):
     """Greedy CTC decoding: the best class at each step, repeats merged, blanks removed.
 
@@ -70,7 +70,7 @@ class CTCTokenizer(Node):
         return {"labels": texts}
 
 
-@register_node("str.AttentionTokenizer@1")
+@register_node("str.AttentionTokenizer@1", roles={"decoder": "attention"})
 class AttentionTokenizer(Node):
     """Decoding of attention scores: the best class at each of the first `max_length + 1`
     steps, cut at the first end token `[s]`.
@@ -99,7 +99,7 @@ class AttentionTokenizer(Node):
         return {"labels": texts}
 
 
-@register_node("str.ASTERTokenizer@1")
+@register_node("str.ASTERTokenizer@1", roles={"decoder": "attention"}, method="aster")
 class ASTERTokenizer(Node):
     """Decoding of ASTER: the best class at each step, cut at the end class.
 
@@ -133,7 +133,7 @@ class ASTERTokenizer(Node):
         return {"labels": texts}
 
 
-@register_node("str.DANTokenizer@1")
+@register_node("str.DANTokenizer@1", roles={"decoder": "decoupled"}, method="dan")
 class DANTokenizer(Node):
     """Decoding of DAN's packed scores (`DTDModel`): for each image, the softmax of its steps,
     the best class at each step, and a confidence, the geometric mean of the best
@@ -187,7 +187,7 @@ class DANTokenizer(Node):
         return {"labels": texts, "probabilities": torch.stack(confidence)}
 
 
-@register_node("str.SRNTokenizer@1")
+@register_node("str.SRNTokenizer@1", roles={"decoder": "srn"}, method="srn")
 class SRNTokenizer(Node):
     """Decoding of SRN, as DTR decoded: the best class at each step, stopped at the class
     `pad_token`, then the text cut at the first occurrence of the text of the second-to-last
@@ -229,7 +229,7 @@ class SRNTokenizer(Node):
         return {"labels": texts}
 
 
-@register_node("str.AttentionTokenizerModel@1")
+@register_node("str.AttentionTokenizerModel@1", roles={"decoder": "attention"})
 class AttentionTokenizerModel(Node):
     """Decoding of MORAN's scores (`CustomASRNModel`, `(B, max_length, K)`): the best class at
     each step of each image, written with the alphabet, cut at the first `$` (the end) and

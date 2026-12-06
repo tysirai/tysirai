@@ -270,7 +270,12 @@ def _card(
             [f"files: the card does not match the folder for {sorted({k for k, _ in changed})}"],
             str(folder / CARD_NAME),
         )
-    if check_card(folder) != card:  # task and interface against the graph, trust rule
+    checked = check_card(folder)  # task, interface and record against the graph, trust rule
+    # a card without a record (model-card/2) is checked with the record derived from its graph;
+    # a card with a record must carry the record that was checked
+    if card.taxonomy is None:
+        checked = checked.model_copy(update={"taxonomy": None})
+    if checked != card:
         raise IntegrityError(f"{CARD_NAME} changed while it was published")
     return data, card
 

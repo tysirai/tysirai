@@ -61,7 +61,7 @@ def parse_word(text: str, mode: str = "extract", chars: str = TRIM) -> tuple[str
     return word, clean
 
 
-@register_node("str.WordParser@1")
+@register_node("str.WordParser@1", roles={"parser": "word"})
 class WordParser(Node):
     """One word per answer (`labels`) and whether the answer was clean (`clean`).
 

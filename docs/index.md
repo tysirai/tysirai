@@ -3,6 +3,7 @@
 - [Quickstart](quickstart.md): install, write a graph, validate, run, save and load.
 - [The graph format](graph-format.md): every field, input types, node kinds, ports, versions.
 - [Model cards](model-cards.md): `tysirai_card.yaml`, its fields and its checks.
+- [Taxonomy](taxonomy.md): `taxonomy.yaml` of a pack, node declarations and the taxonomy record of a model.
 - [Dataset cards](dataset-cards.md): `card.yaml` of a dataset, its fields and its checks; the STR catalog.
 - [Datasets: local copies, scan and load](data.md): `tysirai data scan`, `tysirai data list`, `tysirai.load_dataset`.
 - [Protocols](protocols.md): `protocol/1`, the text metrics, and `str/benchmark@v1`.
@@ -17,5 +18,5 @@
 - [Face nodes](face-nodes.md): YuNet detection and 5-point alignment, the prefix of the age protocols.
 - [STR nodes](str-nodes.md): the `str.*` node types ported from DTR, their ports, arguments, sources and licenses.
 - [Converting checkpoints](converting-checkpoints.md): reading pickle checkpoints safely, conversion to `safetensors`.
-- [JSON Schema of graph/1](schema/graph-1.json).
+- [JSON Schema of graph/1](schema/graph-1.json) and [of model-card/3](schema/model-card-3.json).
 - [Examples](../examples): graphs that are validated and run by the test suite.
