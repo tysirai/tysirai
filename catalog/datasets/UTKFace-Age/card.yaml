@@ -128,5 +128,5 @@ notes:
   finds no face; the whole image when neither does). The crops are not distributed and cannot be rebuilt by others;
   results on this variant are not comparable with results on the official release.'
 - 'Variant crops-2021: made from the aligned and cropped faces (*.jpg.chip.jpg), cropped again, and named with the file
-  names of the in-the-wild images (the .chip.jpg suffix removed), so the labels of the split files match; all 23,708
-  aligned faces.'
+  names of the in-the-wild images (the .chip.jpg suffix removed), so the labels of the split files match; 23,704 of the
+  23,708 aligned faces. The 4 others are not in the split files (3 of them have malformed names).'

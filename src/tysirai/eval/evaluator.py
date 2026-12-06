@@ -230,6 +230,7 @@ def evaluate(
                 "name": entry.name,
                 "dataset": f"{srcs[0].card.name}@{srcs[0].card.version}",
                 "card_sha256": canonical_hash(srcs[0].card.model_dump(mode="json")),
+                "variant": srcs[0].copy.variant,  # results on a derived copy carry its name
                 "split": entry.split,
                 "files": [  # in reading order
                     [rel, sha] for src in srcs for rel, sha in src.files.items()
