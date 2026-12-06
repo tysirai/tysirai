@@ -128,3 +128,12 @@ def test_a_name_belongs_to_one_task(tmp_path: Path) -> None:
         taxonomy.add(path)
     with pytest.raises(TaxonomyError, match="cannot read"):
         taxonomy.add(tmp_path / "missing.yaml")
+
+
+def test_resolved_roles_are_read_only() -> None:
+    registry = Registry()
+    registry.register("test.Head@1", Whole, roles={"head": "linear"})
+    roles = registry.resolve("test.Head@1").roles
+    with pytest.raises(TypeError):
+        roles["head"] = "mlp"  # type: ignore[index]
+    registry.register("test.Head@1", Whole, roles={"head": "linear"})  # unchanged
