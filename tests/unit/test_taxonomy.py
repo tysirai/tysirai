@@ -115,7 +115,7 @@ def test_declarations_are_terms() -> None:
     registry.register("test.A@1", Whole, roles={"head": "linear"})
     registry.register("test.A@1", Whole, roles={"head": "linear"})  # the same declaration again
     with pytest.raises(RegistryError, match="other taxonomy roles"):
-        registry.register("test.A@1", Whole)
+        registry.register("test.A@1", Whole, roles={"head": "mlp"})
 
 
 def test_a_name_belongs_to_one_task(tmp_path: Path) -> None:
