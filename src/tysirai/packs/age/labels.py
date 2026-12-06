@@ -72,8 +72,8 @@ def _gender(value: str) -> str:
 
 
 def _utkface(row: dict[str, Any]) -> dict[str, Any]:
-    """Gender and race from the file name `[age]_[gender]_[race]_[date&time].jpg`; 3 files
-    of the release have fewer fields, and get none."""
+    """Gender and race from the file name `[age]_[gender]_[race]_[date&time].jpg`; 4 files
+    of the release have a missing or malformed field, and get none."""
     parts = Path(row["img_path"]).name.split("_")
     fields: dict[str, Any] = {"age": float(row["age"]), "gender": None, "race": None}
     if len(parts) == 4 and parts[1] in ("0", "1"):
