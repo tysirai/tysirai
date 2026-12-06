@@ -1,4 +1,4 @@
-"""The manifest paths that the card publisher reads from an earlier published card."""
+"""The manifests that the card publisher reads from an earlier published card."""
 
 from __future__ import annotations
 
@@ -17,9 +17,17 @@ publish = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(publish)
 
 
-def test_manifest_paths_of_an_earlier_card() -> None:
-    card = b"variants:\n  a:\n    manifest: {path: m/a.tsv, sha256: x}\n  b: {}\n  c: 3\n"
-    assert publish._manifest_paths(card) == {"m/a.tsv"}
-    assert publish._manifest_paths(None) == set()
-    assert publish._manifest_paths(b"name: x\n") == set()
-    assert publish._manifest_paths(b"variants: [1]\n") == set()
+def test_the_manifests_of_an_earlier_card() -> None:
+    card = (
+        b"version: v1\n"
+        b"variants:\n"
+        b"  a:\n"
+        b"    manifest: {path: ./m/a.tsv, sha256: x}\n"
+        b"  b: {}\n"
+        b"  c: 3\n"
+        b"  d: {manifest: {path: n.tsv}}\n"
+    )
+    assert publish._earlier_card(card) == ("v1", {"m/a.tsv": "x"})
+    assert publish._earlier_card(None) == (None, {})
+    assert publish._earlier_card(b"name: x\n") == (None, {})
+    assert publish._earlier_card(b"variants: [1]\n") == (None, {})
