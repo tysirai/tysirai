@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,8 @@ from tysirai.hosts import (
 from tysirai.hosts.config import ConfigError, default_config
 from tysirai.hosts.names import RefError, check_version, version_number
 
+WINDOWS = os.name == "nt"  # file:///C:/x is a drive path only on Windows
+
 
 @pytest.mark.parametrize(
     "text",
@@ -34,6 +37,19 @@ from tysirai.hosts.names import RefError, check_version, version_number
 )
 def test_names_round_trip(text: str) -> None:
     assert str(parse_ref(text)) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "path"),
+    [
+        ("file:///C:/data/model", "C:/data/model" if WINDOWS else "/C:/data/model"),
+        ("file:///c:\\data\\model", "c:\\data\\model" if WINDOWS else "/c:\\data\\model"),
+        ("file://C:/data/model", "C:/data/model"),
+        ("file:///data/models/crnn", "/data/models/crnn"),
+    ],
+)
+def test_file_address_with_a_drive_letter(text: str, path: str) -> None:
+    assert parse_ref(text).path == path
 
 
 def test_logical_parts() -> None:
