@@ -139,7 +139,8 @@ python scripts/make_manifest.py ROOT --out aligned.tsv --split all='UTKFace/*.jp
 ```
 
 Run it on a copy of the official release. A copy cropped, resized or renamed by another pipeline
-is not a variant of the card.
+is a variant only when the card states how it was derived, in a note that names the variant;
+results on such a variant are labelled with it and are not compared with results on the release.
 
 The labels of a folder of images come from the label reader that the variant names (`labels`),
 registered by a pack with `tysirai.data.loaders.register_labels`. The media column is `path`
@@ -161,3 +162,7 @@ written by the pack, then given to the manifest script:
 python -m tysirai.packs.age.labels AgeDB > agedb-splits.tsv
 python scripts/make_manifest.py ROOT --out agedb.tsv --assign agedb-splits.tsv
 ```
+
+The cards of AgeDB, FG-NET and UTKFace also list `crops-2021`: the maintainer's face crops, made
+following the protocol of Bekhouche et al. (Expert Systems with Applications 80, 297-310, 2017).
+Their notes say how the crops were made and which images they lack. The crops are not distributed.
