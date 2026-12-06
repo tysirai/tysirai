@@ -113,3 +113,16 @@ def test_a_folder_does_not_shadow_a_board_name(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "str").mkdir()
     assert _board_file("str") == folder / "boards" / "str.yaml"
+
+
+def test_a_protocol_records_the_catalog_that_gave_it(lab: FilesystemHost, tmp_path: Path) -> None:
+    from tysirai.eval.protocol import load_protocol
+
+    v2 = _catalog(tmp_path / "v2")
+    shutil.copytree(
+        Path(__file__).parents[2] / "catalog" / "protocols", v2 / "protocols", dirs_exist_ok=True
+    )
+    lab.publish(v2, "tysirai/catalog", "v2")
+    core_root(refresh=True)
+    protocol = load_protocol("str/benchmark@v1")
+    assert protocol.catalog == "tysirai/catalog@v2"

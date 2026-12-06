@@ -282,7 +282,8 @@ def _make_run(
 ) -> Run:
     """Evaluate into the work folder of the run, then complete it (called under the lock)."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
-    catalog = catalog_in_use()  # before the long part, and the version that gave the protocol
+    # the catalog that gave the protocol; else the one in use (before the long part)
+    catalog = protocol.catalog or catalog_in_use()
     place = taxonomy_record(model.graph)  # an unknown term fails before the long part
     work = store.partial(rid)
     model = model.to(device).eval()

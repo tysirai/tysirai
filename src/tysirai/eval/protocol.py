@@ -162,6 +162,7 @@ class Protocol(_Strict):
 
     _folder: Path | None = PrivateAttr(default=None)
     """The folder of the protocol file, where its prefix graph is; set by `load`."""
+    _catalog: str | None = PrivateAttr(default=None)
 
     protocol: Literal["protocol/1", "protocol/2"] = PROTOCOL_SCHEMA
     name: NonEmpty
@@ -294,6 +295,11 @@ class Protocol(_Strict):
             groups=self.age_groups or None, clip=self.clip,
         )  # fmt: skip
 
+    @property
+    def catalog(self) -> str | None:
+        """The catalog that gave the protocol (`load_protocol`), as runs record it."""
+        return self._catalog
+
     def prefix_path(self) -> Path | None:
         """The file of the prefix graph, next to the protocol file in the catalog."""
         if self.prefix is None:
@@ -387,4 +393,7 @@ def load_protocol(name: str) -> Protocol:
     protocol = Protocol.load(path)
     if protocol.ref != name:
         raise ProtocolError([f"{path.name} describes {protocol.ref}, not {name}"], str(path))
+    from tysirai.catalog.source import in_use
+
+    protocol._catalog = in_use()
     return protocol
