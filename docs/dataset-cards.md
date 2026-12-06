@@ -163,6 +163,9 @@ python -m tysirai.packs.age.labels AgeDB > agedb-splits.tsv
 python scripts/make_manifest.py ROOT --out agedb.tsv --assign agedb-splits.tsv
 ```
 
-The cards of AgeDB, FG-NET and UTKFace also list `crops-2021`: the maintainer's face crops, made
-following the protocol of Bekhouche et al. (Expert Systems with Applications 80, 297-310, 2017).
-Their notes say how the crops were made and which images they lack. The crops are not distributed.
+A derived copy that only its owner holds is declared in a private catalog (a catalog folder of
+the configuration, read before the core catalog): a copy of the card with the variant, its
+manifest and its notes. The maintainer's results labelled `crops-2021` on AgeDB, FG-NET and
+UTKFace were made this way, on face crops following the protocol of Bekhouche et al. (Expert
+Systems with Applications 80, 297-310, 2017); the public cards say so in a note. The crops and
+their manifests are not distributed.
