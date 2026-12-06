@@ -213,3 +213,12 @@ def test_the_age_taxonomy_and_blueprints_load() -> None:
         "face/age/apparent",
         "face/age/group",
     ]
+
+
+def test_resolved_roles_are_read_only() -> None:
+    registry = Registry()
+    registry.register("test.Head@1", Whole, roles={"head": "linear"})
+    roles = registry.resolve("test.Head@1").roles
+    with pytest.raises(TypeError):
+        roles["head"] = "mlp"  # type: ignore[index]
+    registry.register("test.Head@1", Whole, roles={"head": "linear"})  # unchanged
