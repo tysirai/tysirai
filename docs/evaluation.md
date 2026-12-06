@@ -39,8 +39,9 @@ made on another machine has the same id. When the store already has a run with t
 ## 2. The run folder
 
 ```
-<store>/<id>/run.json                  identity, model name and provenance, settings,
-                                       environment, complexity, times, SHA-256 of every file
+<store>/<id>/run.json                  identity, model name and provenance, taxonomy
+                                       record, settings, environment, complexity,
+                                       times, SHA-256 of every file
 <store>/<id>/metrics.json              scores per dataset and averages per group
 <store>/<id>/predictions/<name>.jsonl  sample_id, prediction, label
 ```

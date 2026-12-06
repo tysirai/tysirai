@@ -32,6 +32,7 @@ import torch
 
 from tysirai.catalog.scanner import Registry
 from tysirai.core.model import GraphModel
+from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.loaders import SplitSource, read_split, resolve_split
 from tysirai.eval.complexity import complexity
 from tysirai.eval.protocol import Protocol, load_protocol
@@ -194,6 +195,7 @@ def _make_run(
 ) -> Run:
     """Evaluate into the work folder of the run, then complete it (called under the lock)."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
+    place = taxonomy_record(model.graph)  # an unknown term fails before the long part
     work = store.partial(rid)
     model = model.to(device).eval()
     torch_device = torch.device(device)
@@ -250,6 +252,7 @@ def _make_run(
         "run": RUN_SCHEMA,
         "identity": identity,
         "model": {"name": _public_name(model), "provenance": model.provenance},
+        "taxonomy": place.model_dump(mode="json", exclude_none=True),
         "protocol": protocol.ref,
         "settings": {"device": device, "batch_size": batch_size},
         "environment": environment(device),

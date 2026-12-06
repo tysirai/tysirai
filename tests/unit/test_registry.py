@@ -220,3 +220,46 @@ def test_registered_module_node_builds() -> None:
     assert node.module is module
     x = torch.randn(3, 2)
     torch.testing.assert_close(node(x=x)["out"], module(x))
+
+
+def test_a_plugin_that_resolves_at_import_does_not_load_again(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    class EP:
+        name, value = "nested", "pkg.nested"
+
+        def load(self) -> None:
+            calls.append("load")
+            registry.load_plugins()  # a plugin module that resolves a node at import time
+
+    monkeypatch.setattr(registry, "_plugins_loaded", False)
+    monkeypatch.setattr(registry, "entry_points", lambda group: [EP()])
+    registry.load_plugins()
+    registry.load_plugins()
+    assert calls == ["load"]
+
+
+def test_a_new_state_keeps_the_declaration() -> None:
+    reg = Registry()
+    reg.register("t.A@1", A1, roles={"head": "linear"}, method="toy")
+    reg.register("t.A@1", A1, VersionState.DEPRECATED)
+    resolved = reg.resolve("t.A@1")
+    assert (dict(resolved.roles), resolved.method) == ({"head": "linear"}, "toy")
+    assert hash(resolved) == hash(reg.resolve("t.A@1"))  # usable as a cache key
+    with pytest.raises(RegistryError, match="other taxonomy roles"):
+        reg.register("t.A@1", A1, roles={"head": "mlp"})
+
+
+def test_resolved_roles_can_be_copied() -> None:
+    import copy
+    import pickle
+
+    reg = Registry()
+    reg.register("t.A@1", A1, roles={"head": "linear"})
+    resolved = reg.resolve("t.A@1")
+    for twin in (copy.deepcopy(resolved.roles), pickle.loads(pickle.dumps(resolved.roles))):
+        assert dict(twin) == {"head": "linear"} and twin == resolved.roles
+    with pytest.raises(TypeError):
+        resolved.roles["head"] = "mlp"  # type: ignore[index]
