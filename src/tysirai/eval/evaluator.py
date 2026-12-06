@@ -39,6 +39,7 @@ from typing import Any
 import torch
 
 from tysirai.catalog.scanner import Registry
+from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.source import in_use as catalog_in_use
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
@@ -282,8 +283,13 @@ def _make_run(
 ) -> Run:
     """Evaluate into the work folder of the run, then complete it (called under the lock)."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
-    # the catalog that gave the protocol; else the one in use (before the long part)
-    catalog = protocol.catalog or catalog_in_use()
+    # the catalog that gave the protocol; else the one in use (before the long part), if any
+    catalog = protocol.catalog
+    if catalog is None:
+        try:
+            catalog = catalog_in_use()
+        except CatalogUnavailableError:  # provenance only: the run reads no core catalog
+            catalog = None
     place = taxonomy_record(model.graph)  # an unknown term fails before the long part
     work = store.partial(rid)
     model = model.to(device).eval()

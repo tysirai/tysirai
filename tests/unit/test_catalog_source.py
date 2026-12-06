@@ -126,3 +126,10 @@ def test_a_protocol_records_the_catalog_that_gave_it(lab: FilesystemHost, tmp_pa
     core_root(refresh=True)
     protocol = load_protocol("str/benchmark@v1")
     assert protocol.catalog == "tysirai/catalog@v2"
+
+
+def test_a_protocol_file_records_a_local_file(tmp_path: Path) -> None:
+    from tysirai.eval.protocol import Protocol
+
+    path = Path(__file__).parents[2] / "catalog" / "protocols" / "str" / "benchmark-v1.yaml"
+    assert Protocol.load(path).catalog == "local file"

@@ -297,7 +297,8 @@ class Protocol(_Strict):
 
     @property
     def catalog(self) -> str | None:
-        """The catalog that gave the protocol (`load_protocol`), as runs record it."""
+        """The catalog that gave the protocol (`load_protocol`), or `local file`, as runs record
+        it; `None` for a protocol built in code."""
         return self._catalog
 
     def prefix_path(self) -> Path | None:
@@ -363,6 +364,7 @@ class Protocol(_Strict):
             raise ProtocolError([f"cannot read the protocol: {exc}"], str(path)) from None
         protocol = cls.parse(data, source=str(path))
         protocol._folder = path.parent
+        protocol._catalog = "local file"  # `load_protocol` replaces it with the catalog name
         return protocol
 
 
