@@ -1,0 +1,150 @@
+"""Where the core catalog comes from: a published item on the hosts, kept in the local cache.
+
+The core catalog (dataset cards and their manifests, protocols, boards and the graph
+configurations of the zoo) is not part of the package. It is the published item
+`tysirai/catalog`, fetched through the configured hosts like a model, or a local folder:
+
+    catalog: tysirai/catalog            # default: the latest version, kept until a refresh
+    catalog: tysirai/catalog@v3         # a pinned version
+    catalog: file:///path/to/catalog    # a local folder, for example a clone of the repository
+
+`TYSIRAI_CATALOG` replaces the setting of `config.yaml`. The version in use is written to
+`catalog.json` in the TysirAI folder; later sessions use it from the cache, without the network,
+and `tysirai catalog refresh` moves to the latest version. A catalog folder holds `catalog.yaml`
+(`schema: catalog/1`) at its root.
+
+Built on: the host backends and `tysirai.api.fetch`.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from tysirai.hosts.config import home, load_config
+from tysirai.hosts.names import LATEST, parse_ref
+
+__all__ = [
+    "DEFAULT_CATALOG",
+    "MARKER",
+    "CatalogUnavailableError",
+    "catalog_ref",
+    "core_root",
+    "in_use",
+    "status",
+]
+
+DEFAULT_CATALOG = "tysirai/catalog"
+MARKER = "catalog.yaml"
+STATE_FILE = "catalog.json"
+
+
+class CatalogUnavailableError(LookupError):
+    """The core catalog is neither in the cache nor reachable."""
+
+
+def catalog_ref() -> str:
+    """The catalog setting: `TYSIRAI_CATALOG`, else `catalog` of `config.yaml`, else the default."""
+    return os.environ.get("TYSIRAI_CATALOG") or load_config().catalog or DEFAULT_CATALOG
+
+
+def core_root(*, refresh: bool = False) -> Path:
+    """The local folder of the core catalog.
+
+    A local folder is used as it is. A published catalog is taken from the cache when
+    `catalog.json` records a fetched copy for the same setting; otherwise, or with `refresh`,
+    it is resolved and fetched through the hosts, and `catalog.json` is updated.
+    """
+    ref = catalog_ref()
+    parsed = parse_ref(ref)
+    if parsed.kind == "file":
+        assert parsed.path is not None
+        return _checked(Path(parsed.path).expanduser(), ref)
+    state = _read_state()
+    if not refresh and state.get("ref") == ref:
+        folder = Path(state.get("folder", ""))
+        if (folder / MARKER).is_file():
+            return folder
+    from tysirai.api import fetch  # the model loader; imported only when a fetch is needed
+
+    wanted = ref if parsed.version is not None else str(parsed.with_version(LATEST))
+    try:
+        folder, resolved = fetch(wanted)
+    except Exception as exc:  # network, host or cache errors all mean the same to the user
+        raise CatalogUnavailableError(
+            f"the catalog {ref} cannot be fetched ({exc}). Connect to the network and run "
+            "'tysirai catalog refresh', or set 'catalog: file:///path/to/catalog' in config.yaml "
+            "(or TYSIRAI_CATALOG)"
+        ) from exc
+    _checked(folder, ref)
+    assert resolved is not None
+    name = str(parsed.with_version(resolved.version))
+    _write_state({"ref": ref, "name": name, "revision": resolved.revision, "folder": str(folder)})
+    return folder
+
+
+def in_use() -> str:
+    """The catalog in use, for run records: `tysirai/catalog@v3`, or `local folder`.
+
+    A local path is never returned, since runs hold no local path.
+    """
+    ref = catalog_ref()
+    if parse_ref(ref).kind == "file":
+        return "local folder"
+    core_root()
+    return str(_read_state()["name"])
+
+
+def status(*, latest: bool = True) -> dict[str, Any]:
+    """The setting, the version in use (if fetched) and, with `latest`, the latest version."""
+    ref = catalog_ref()
+    parsed = parse_ref(ref)
+    saved = _read_state()
+    state = saved if saved.get("ref") == ref else {}
+    report: dict[str, Any] = {"setting": ref, "in_use": state.get("name")}
+    if parsed.kind == "file":
+        report["in_use"] = "local folder"
+    elif latest:
+        try:
+            if parsed.kind == "hf":
+                from tysirai.hosts.huggingface import HuggingFaceHost
+
+                assert parsed.org is not None
+                versions = HuggingFaceHost(f"hf://{parsed.org}", parsed.org).versions(parsed.repo)
+            else:
+                from tysirai.hosts.resolver import open_hosts, resolve
+
+                versions = [resolve(parsed.repo, None, open_hosts())[1].version]
+            report["latest"] = str(parsed.with_version(versions[-1])) if versions else None
+        except Exception as exc:
+            report["latest_error"] = str(exc)
+    return report
+
+
+def _checked(folder: Path, ref: str) -> Path:
+    marker = folder / MARKER
+    if not marker.is_file():
+        raise CatalogUnavailableError(f"{ref}: {folder.name or folder} has no {MARKER}")
+    data = yaml.safe_load(marker.read_text(encoding="utf-8")) or {}
+    if not isinstance(data, dict) or data.get("schema") != "catalog/1":
+        raise CatalogUnavailableError(f"{ref}: {MARKER} must have 'schema: catalog/1'")
+    return folder
+
+
+def _read_state() -> dict[str, Any]:
+    path = home() / STATE_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_state(data: dict[str, Any]) -> None:
+    path = home() / STATE_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")

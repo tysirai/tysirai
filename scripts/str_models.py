@@ -1,7 +1,7 @@
 r"""Model folders, fidelity sets and card drafts of the STR models (issue 45).
 
-The models are listed in `configs/str/models.yaml`; each has a graph in
-`configs/str/<name>/config.json`. The stages run in this order:
+The models are listed in `catalog/configs/str/models.yaml`; each has a graph in
+`catalog/configs/str/<name>/config.json`. The stages run in this order:
 
     python scripts/str_models.py configs                      # configs from the DTR configs
     python scripts/str_models.py stage    --staging DIR       # model folders from the Hub weights
@@ -37,7 +37,7 @@ The models are listed in `configs/str/models.yaml`; each has a graph in
 
 A model that was never in DTR has no `hub` in `models.yaml`: its `config.json` is written by
 hand, `stage` converts its original checkpoint (`--originals ORIG`, the files of `originals`)
-with `configs/str/<name>/weight_map.yaml`, and the reference outputs come from the original
+with `catalog/configs/str/<name>/weight_map.yaml`, and the reference outputs come from the original
 code instead of DTR:
 
     ORIGINAL_SRC=MGP python scripts/str_models.py reference --staging DIR --originals ORIG \
@@ -58,7 +58,8 @@ stage, which needs the original checkpoints:
 
 `ORIG` is a folder with the original files under the names of `models.yaml` (`originals`). Its
 path is used for this run only and never written to any file. `keys` prints the tensor names of
-the original files next to those of the graph, to write `configs/str/<name>/weight_map.yaml`.
+the original files next to those of the graph, to write
+`catalog/configs/str/<name>/weight_map.yaml`.
 `finalize` turns `DIR/<name>` into a `rebuild` repository: it hashes the original files, adds
 the weight map, moves `model.safetensors` out, makes the card with the `rebuild` sources, and
 checks that `rebuild` reproduces the weights and that the rebuilt model passes its fidelity set.
@@ -83,7 +84,7 @@ import yaml
 from safetensors.torch import load_file, save_file
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIGS = ROOT / "configs" / "str"
+CONFIGS = ROOT / "catalog" / "configs" / "str"
 MODELS_FILE = CONFIGS / "models.yaml"
 ORG = "tysirai"
 VERSION = "v1"
@@ -232,9 +233,9 @@ def fidelity_words(spec: dict[str, Any]) -> tuple[list[str], list[str | None]]:
 
 
 def converted_model(name: str, spec: dict[str, Any], weights: Path) -> Any:
-    """The graph of `configs/str/<name>` with converted weights, loaded strictly: the Hub
+    """The graph of `catalog/configs/str/<name>` with converted weights, loaded strictly: the Hub
     weights of a DTR model (DTR's weight map), or the original checkpoint of another model
-    (`configs/str/<name>/weight_map.yaml`)."""
+    (`catalog/configs/str/<name>/weight_map.yaml`)."""
     from tysirai.core.compat.dtr import weight_map
     from tysirai.core.model import GraphModel
     from tysirai.models.remap import RemapError, WeightMap, apply_map, check_state
@@ -665,7 +666,7 @@ def cmd_finalize(options: argparse.Namespace) -> None:
         folder, work = staging / name, staging / WORK / name
         wmap = CONFIGS / name / MAP_NAME
         if not wmap.is_file():
-            # TODO: write configs/str/<name>/weight_map.yaml from the original key names
+            # TODO: write catalog/configs/str/<name>/weight_map.yaml from the original key names
             # (python scripts/str_models.py keys ...), then run finalize again.
             sys.exit(f"{name}: TODO {wmap.relative_to(ROOT)} is missing; see the keys stage")
         WeightMap.load(wmap)
@@ -706,7 +707,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
     stages = {
-        "configs": (cmd_configs, "configs/str/<name>/config.json from the DTR configs"),
+        "configs": (cmd_configs, "catalog/configs/str/<name>/config.json from the DTR configs"),
         "stage": (cmd_stage, "model folders from the Hub weights, and the fidelity inputs"),
         "dtr": (cmd_dtr, "DTR's outputs on the fidelity inputs (needs DTR_SRC)"),
         "reference": (cmd_reference, "outputs of the original code (needs ORIGINAL_SRC)"),

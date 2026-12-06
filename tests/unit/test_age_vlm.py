@@ -60,7 +60,7 @@ def test_age_vlm_graphs_are_current_and_fit_the_vlm_blueprint() -> None:
     defaults, models = script.load_vlms()
     assert "GOT-OCR-2.0-Age" not in models  # it takes no instruction
     for name, spec in models.items():
-        path = ROOT / "configs" / "age" / name / "config.json"
+        path = ROOT / "catalog" / "configs" / "age" / name / "config.json"
         config = json.loads(path.read_text(encoding="utf-8"))
         assert config == script.graph(defaults, spec), f"{name}: run age_vlms.py configs"
         record = taxonomy_record(Graph.build(config))

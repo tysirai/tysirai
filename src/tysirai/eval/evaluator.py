@@ -39,6 +39,7 @@ from typing import Any
 import torch
 
 from tysirai.catalog.scanner import Registry
+from tysirai.catalog.source import in_use as catalog_in_use
 from tysirai.core.model import GraphModel
 from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.loaders import SplitSource, read_split, resolve_split
@@ -372,6 +373,7 @@ def _make_run(
         "model": {"name": _public_name(model), "provenance": model.provenance},
         "taxonomy": place.model_dump(mode="json", exclude_none=True),
         "protocol": protocol.ref,
+        "catalog": catalog_in_use(),  # not hashed: the card hashes of the identity fix the data
         "settings": {"device": device, "batch_size": batch_size},
         "environment": environment(device),
         "complexity": measured,

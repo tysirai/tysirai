@@ -4,7 +4,7 @@ Sources:
 
 - The model is `MgpstrForSceneTextRecognition` of `transformers` (Apache-2.0), the port of
   AlibabaResearch/AdvancedLiterateMachinery, OCR/MGP-STR (Apache-2.0, Copyright (c) Alibaba
-  Group). The original checkpoints load into it after renaming (`configs/str/<name>/`); the
+  Group). The original checkpoints load into it after renaming (`catalog/configs/str/<name>/`); the
   final `norm` and the `head` of the original backbone are not used by its forward pass and
   are dropped.
 - The decoders and the fusion follow the test of the original (`test_final.py` and the

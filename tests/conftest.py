@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -33,3 +34,13 @@ CLASSIFIER: dict[str, Any] = {
 def classifier_doc() -> dict[str, Any]:
     """A small valid classifier graph: Linear, ReLU, LinearHead."""
     return copy.deepcopy(CLASSIFIER)
+
+
+CATALOG = Path(__file__).resolve().parents[1] / "catalog"
+
+
+@pytest.fixture(autouse=True)
+def core_catalog_folder(monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The core catalog of the tests: the `catalog/` folder of the repository, never the hosts."""
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + CATALOG.as_posix())
+    return CATALOG

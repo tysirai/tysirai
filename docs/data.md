@@ -47,19 +47,31 @@ The result is a `datasets.Dataset` with `sample_id` and the media and layers of 
 files of the split are checked again before they are read: a file whose size or time changed is
 hashed, and a mismatch raises `ScanError`; `rehash=True` hashes every file of the split. These
 checks detect changes of your own copy; they do not protect files that another party can modify
-while they are read. A name without a version gives a warning. No network
-is used, so loading works offline.
+while they are read. A name without a version gives a warning. Loading uses no network
+once the core catalog is in the cache, so it works offline.
 
 ## 3. Configuration
 
 ```yaml
 # ~/.tysirai/config.yaml
+catalog: tysirai/catalog          # the core catalog (default); @v3 pins a version
 catalogs: [~/my_catalog]          # searched before the core catalog
 data_roots: [/data/datasets, ~/datasets]
 ```
 
 A catalog is a folder of cards (`<name>/card.yaml`, see [Dataset cards](dataset-cards.md)). The
-core catalog is part of the package.
+core catalog is not part of the package: it is the published item `tysirai/catalog` (dataset
+cards, protocols, boards and the graph configurations of the zoo), fetched through the hosts at
+the first use and kept in the cache. `catalog: file:///path/to/catalog` (or `TYSIRAI_CATALOG`)
+uses a local folder instead, for example the `catalog/` folder of a clone of the repository.
+
+```bash
+tysirai catalog status            # the setting, the version in use and the latest version
+tysirai catalog refresh           # move to the latest version
+```
+
+A run records the catalog version it used (`catalog` in `run.json`; `local folder` for a
+folder).
 
 ## 4. STR datasets
 

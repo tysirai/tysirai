@@ -19,7 +19,6 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.data.loaders import load_dataset, register_labels
-from tysirai.eval import protocol as protocol_module
 from tysirai.eval.evaluator import evaluate
 from tysirai.eval.protocol import Protocol
 from tysirai.hosts.integrity import sha256_file
@@ -139,10 +138,11 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     registry = Registry()
     registry.update(scan([copy], [card], registry), [copy])
     registry.save()
-    packs = tmp_path / "packs"
-    (packs / "toy" / "protocols" / "prefixes").mkdir(parents=True)
-    (packs / "toy" / "protocols" / "prefixes" / "crop.json").write_text(json.dumps(PREFIX))
-    monkeypatch.setattr(protocol_module, "PACKS", packs)
+    core = tmp_path / "core"  # a core catalog with the prefix graph of the toy protocol
+    (core / "protocols" / "toy" / "prefixes").mkdir(parents=True)
+    (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
+    (core / "protocols" / "toy" / "prefixes" / "crop.json").write_text(json.dumps(PREFIX))
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
     protocol = Protocol.parse(
         {
             "protocol": "protocol/2",

@@ -6,9 +6,11 @@ Logical names are resolved through the hosts of `~/.tysirai/config.yaml`, in ord
       - {name: local, kind: filesystem, root: ~/.tysirai/store}
       - {name: hf, kind: huggingface, namespace: tysirai}
 
-The same file lists the dataset catalogs searched before the core catalog, and the folders
-where local copies of datasets are looked for:
+The same file names the core catalog (`tysirai.catalog.source`; by default the latest
+`tysirai/catalog`), lists the dataset catalogs searched before it, and the folders where local
+copies of datasets are looked for:
 
+    catalog: tysirai/catalog
     catalogs: [~/my_catalog]
     data_roots: [/data/datasets, ~/datasets]
 
@@ -65,6 +67,9 @@ class UserConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     hosts: list[HostConfig] = Field(default_factory=list)
+    catalog: str | None = None
+    """The core catalog: a logical name (`tysirai/catalog`, `tysirai/catalog@v3`), an `hf://`
+    address or a `file://` folder; `None` for the default (`tysirai.catalog.source`)."""
     catalogs: list[str] = Field(default_factory=list)
     """Folders of dataset cards, searched in order before the core catalog."""
     data_roots: list[str] = Field(default_factory=list)

@@ -1,8 +1,9 @@
 """Catalog search: the user catalogs of the configuration, then the core catalog.
 
-The core catalog is `catalog/datasets/` of the repository; an installed package carries a copy
-(`tysirai/_catalog/datasets`). A card is found by its logical name and version
-(`tysirai/IIIT5K-STR@v1`); the first catalog in order that has the name gives the card.
+The core catalog is `datasets/` of the catalog folder given by `tysirai.catalog.source` (the
+published `tysirai/catalog`, kept in the cache, or a local folder). A card is found by its
+logical name and version (`tysirai/IIIT5K-STR@v1`); the first catalog in order that has the
+name gives the card.
 
 Built on: the dataset cards (`tysirai.catalog.cards`) and the user configuration.
 """
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tysirai.catalog.cards import DatasetCard, load_catalog
+from tysirai.catalog.source import core_root
 from tysirai.hosts.config import load_config
 from tysirai.hosts.names import LATEST, RefError, parse_ref
 
@@ -42,11 +44,8 @@ class Found:
 
 
 def core_catalog() -> Path:
-    """The core catalog: the copy in the installed package, or the repository folder."""
-    packaged = Path(__file__).resolve().parents[1] / "_catalog" / "datasets"
-    if packaged.is_dir():
-        return packaged
-    return Path(__file__).resolve().parents[3] / "catalog" / "datasets"
+    """The dataset cards of the core catalog (`<catalog>/datasets`)."""
+    return core_root() / "datasets"
 
 
 def catalog_dirs(extra: list[Path] | None = None) -> list[Path]:
