@@ -5,20 +5,16 @@
 output (`found`), not an error.
 
 Licenses: OpenCV is Apache-2.0. The YuNet model (Shiqi Yu, libfacedetection.train) is MIT; it is
-downloaded from opencv/opencv_zoo at a pinned commit and checked against its SHA-256.
+downloaded from opencv/opencv_zoo at a pinned commit and checked against its SHA-256
+(`tysirai.hosts.pinned`).
 
 Built on: OpenCV (opencv-python-headless), numpy, torch.
 """
 
 from __future__ import annotations
 
-import hashlib
-import os
 import re
-import urllib.request
-import uuid
 from collections.abc import Sequence
-from pathlib import Path
 from typing import Any, ClassVar
 
 import numpy as np
@@ -27,8 +23,7 @@ import torch
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, register_tag
-from tysirai.hosts.config import cache_dir
-from tysirai.hosts.integrity import IntegrityError, check_relative
+from tysirai.hosts.pinned import fetch_pinned
 
 LANDMARKS = register_tag("face.landmarks")
 FOUND = register_tag("face.found")
@@ -53,7 +48,6 @@ eye on the left of the image, the other eye, the nose tip, then the mouth corner
 right. YuNet gives the landmarks in this order."""
 
 KEEP = ("largest", "center")
-_REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _IMAGES = Tensor("B", 3, "H", "W", dtype="uint8", semantic="image")
@@ -68,36 +62,6 @@ def _cv2() -> Any:
     except ImportError as exc:  # pragma: no cover - depends on the environment
         raise ImportError("the face nodes need OpenCV: pip install 'tysirai[face]'") from exc
     return cv2
-
-
-def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path:
-    """A file of a GitHub repository at a commit, downloaded once into the cache and checked
-    against its SHA-256 (also when it is read from the cache)."""
-    if not _COMMIT.match(revision):
-        raise ValueError(f"revision must be a full commit SHA, got {revision!r}")
-    if not _SHA256.match(sha256):
-        raise ValueError(f"sha256 must be 64 hex characters, got {sha256!r}")
-    if not _REPOSITORY.match(repository):
-        raise ValueError(f"repository must be 'owner/name', got {repository!r}")
-    try:  # the file stays inside the cache folder of the commit
-        check_relative(repository)
-        check_relative(path)
-    except IntegrityError as exc:
-        raise ValueError(f"{repository}/{path}: {exc}") from None
-    target = cache_dir() / "external" / repository / revision / path
-    if not target.is_file():
-        url = f"https://github.com/{repository}/raw/{revision}/{path}"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
-        try:
-            with urllib.request.urlopen(url, timeout=60) as response:
-                tmp.write_bytes(response.read())
-            os.replace(tmp, target)
-        finally:
-            tmp.unlink(missing_ok=True)
-    if hashlib.sha256(target.read_bytes()).hexdigest() != sha256:
-        raise ValueError(f"{repository}@{revision}/{path} does not match its SHA-256")
-    return target
 
 
 def _bgr(image: torch.Tensor) -> np.ndarray:
