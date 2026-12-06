@@ -197,8 +197,9 @@ def _reader(dataset: str) -> Callable[[Path, list[str]], dict[str, dict[str, Any
     return lambda root, files: read_labels(dataset, root, files)
 
 
-for _dataset in [*DATASETS, "IMDB-Clean"]:
-    register_labels(f"age.{_dataset.lower()}", _reader(_dataset))
+if __name__ != "__main__":  # run with -m, the package has already registered the readers
+    for _dataset in [*DATASETS, "IMDB-Clean"]:
+        register_labels(f"age.{_dataset.lower()}", _reader(_dataset))
 
 
 if __name__ == "__main__":

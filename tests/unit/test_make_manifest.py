@@ -69,3 +69,6 @@ def test_splits_assigned_by_the_end_of_the_path(tmp_path: Path) -> None:
     table.write_text("1_A_20_m.jpg\tfolder8\nAgeDB/1_A_20_m.jpg\tfolder1\n")
     with pytest.raises(SystemExit, match="assigned to the splits"):
         make_manifest.main([str(root), "--out", str(out), "--assign", str(table)])
+    table.write_text("missing.jpg\tfolder0\n")
+    with pytest.raises(SystemExit, match="no file matches a key"):
+        make_manifest.main([str(root), "--out", str(out), "--assign", str(table)])
