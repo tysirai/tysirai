@@ -11,6 +11,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Fixed
 
 - On Windows, a `file://` address with a drive letter (`file:///C:/models/x`) now gives the drive path; the leading slash made the folder not found (#128).
+- The FLOP count of a model with grouped-query attention (fewer key and value heads than query heads, as in Qwen3-VL) failed with torch versions that assert equal head numbers, such as 2.9; the key and value heads are now counted as repeated for each query head, as the kernel does (#130).
 
 ## [0.0.5] - 2026-12-05
 
