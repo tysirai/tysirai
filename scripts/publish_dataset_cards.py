@@ -21,8 +21,10 @@ parent: if main moved in between, the upload fails instead of replacing the newe
 
 A repository is published only when it is new, or public and holding nothing but the files of a
 card (`card.yaml`, its manifests, `README.md`, `.gitattributes`): an interrupted earlier run, or
-an earlier version. A file named as a manifest must hold the manifest's bytes. The manifests of
-the earlier card that the new card no longer lists are removed from main; its tag keeps them.
+an earlier version. A file named as a manifest must hold the manifest's bytes; a manifest of the
+earlier card counts as one only with the bytes that card lists. Paths are compared as the Hub
+names them (`./m.tsv` is `m.tsv`). The manifests of the earlier card that the new card no longer
+lists are removed from main, and only when the tag of the earlier version exists to keep them.
 Any other existing repository stops the script, so it never tags a private repository or one
 with other files.
 
@@ -62,19 +64,24 @@ def _remote(repo: str, filename: str, revision: str) -> bytes | None:
     return Path(path).read_bytes()
 
 
-def _manifest_paths(card_bytes: bytes | None) -> set[str]:
-    """The manifest paths that a published `card.yaml` lists (none when there is no card)."""
+def _earlier_card(card_bytes: bytes | None) -> tuple[str | None, dict[str, str]]:
+    """The version of a published `card.yaml` and its manifests (canonical path to SHA-256);
+    nothing when there is no card."""
     data = yaml.safe_load(card_bytes) if card_bytes else None
-    variants = data.get("variants") if isinstance(data, dict) else None
-    if not isinstance(variants, dict):
-        return set()
-    return {
-        v["manifest"]["path"]
-        for v in variants.values()
-        if isinstance(v, dict)
-        and isinstance(v.get("manifest"), dict)
-        and isinstance(v["manifest"].get("path"), str)
-    }
+    if not isinstance(data, dict):
+        return None, {}
+    version = data.get("version") if isinstance(data.get("version"), str) else None
+    variants = data.get("variants")
+    manifests = {}
+    for v in variants.values() if isinstance(variants, dict) else []:
+        m = v.get("manifest") if isinstance(v, dict) else None
+        if (
+            isinstance(m, dict)
+            and isinstance(m.get("path"), str)
+            and isinstance(m.get("sha256"), str)
+        ):
+            manifests[Path(m["path"]).as_posix()] = m["sha256"]
+    return version, manifests
 
 
 def _tags(api: HfApi, repo: str) -> set[str] | None:
@@ -111,7 +118,7 @@ def main() -> None:
             data = (args.folder / short / variant.manifest.path).read_bytes()
             if hashlib.sha256(data).hexdigest() != variant.manifest.sha256:
                 sys.exit(f"{name}: {variant.manifest.path} changed while it was read")
-            manifests[variant.manifest.path] = data
+            manifests[Path(variant.manifest.path).as_posix()] = data  # as the Hub names it
         cards[name] = (card, card_bytes, manifests)
 
     api = HfApi()
@@ -146,7 +153,14 @@ def main() -> None:
             info = api.dataset_info(name, files_metadata=False)
             parent = str(info.sha)
             present = {s.rfilename for s in info.siblings or []}
-            old = _manifest_paths(_remote(name, CARD_FILE, parent)) - CARD_ONLY
+            earlier, listed = _earlier_card(_remote(name, CARD_FILE, parent))
+            old = {  # manifests of the earlier card, with the bytes that card lists
+                f
+                for f, digest in listed.items()
+                if f in present
+                and f not in CARD_ONLY
+                and hashlib.sha256(_remote(name, f, parent) or b"").hexdigest() == digest
+            }
             foreign = present - CARD_ONLY - old  # not written by an earlier card
             extra = sorted(foreign - set(manifests))
             # a file named as a manifest is the one of an interrupted run, or it is not ours
@@ -156,7 +170,9 @@ def main() -> None:
             if info.private or extra:
                 why = "private" if info.private else f"holds other files {extra}"
                 sys.exit(f"{name} exists and is {why}; not published")
-            obsolete = sorted(old & present - set(manifests))  # kept at the earlier tags
+            obsolete = sorted(old - set(manifests))
+            if obsolete and earlier not in tags:  # only a tag keeps them once main drops them
+                sys.exit(f"{name}: publish {earlier} again first, so its tag keeps {obsolete}")
         print(f"{'publish' if args.apply else 'would publish'} {name}@{card.version}")
         if not args.apply:
             continue
