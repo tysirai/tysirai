@@ -50,7 +50,7 @@ Issues = "https://github.com/tysirai/tysirai/issues"
 hf = []
 vision = ["torchvision>=0.19", "pillow>=10.1", "timm>=1.0"]
 text = ["rapidfuzz>=3.0"]
-face = []
+face = ["opencv-python-headless>=4.10"]
 vlm = ["transformers>=5.18", "torchvision>=0.19", "pillow>=10.1"]
 train = []
 classical = []
@@ -75,6 +75,7 @@ tysirai = "tysirai.cli.main:app"
 [project.entry-points."tysirai.nodes"]
 builtin = "tysirai.nodes"
 str = "tysirai.packs.str.nodes"
+age = "tysirai.packs.age.faces"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tysirai"]

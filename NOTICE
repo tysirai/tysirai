@@ -154,3 +154,18 @@ This product includes software ported from the following projects:
   Version 2.0: the STR nodes in src/tysirai/packs/str/nodes/ are ported from it, except
   srn.py and lmim.py, which are written here, and mgp.py, parseq.py, clip4str.py,
   maerec.py and abinet.py, which are not from DTR (see docs/str-nodes.md, Section 3).
+
+- OpenCV (https://github.com/opencv/opencv)
+  Copyright (C) 2000-2022 Intel Corporation and the other holders listed in its
+  COPYRIGHT file.
+  Licensed under the Apache License, Version 2.0.
+  Used in src/tysirai/packs/age/faces.py: the 5-point template of a 112 x 112 crop of
+  FaceRecognizerSF.alignCrop (modules/objdetect/src/face_recognize.cpp) and the order of the
+  values that FaceDetectorYN returns. OpenCV itself is a dependency of the face extra.
+
+- YuNet (https://github.com/ShiqiYu/libfacedetection.train), through opencv_zoo
+  (https://github.com/opencv/opencv_zoo)
+  Copyright (c) 2020 Shiqi Yu <shiqi.yu@gmail.com>
+  Licensed under the MIT License. The model file is not distributed with TysirAI:
+  face.YuNetDetector@1 downloads it from opencv_zoo at a pinned commit and checks its
+  SHA-256.
