@@ -33,7 +33,7 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`) or numeric (`mae`, `cs@k`, `epsilon_error`), not both. |
 | `age_groups` | Edges of the age groups of the MAE by group: `[0, 13, 20]` gives 0-12, 13-19 and 20+. |
 | `groups` | Groups of datasets, in table order; `average: false` reports a group without an average. |
-| `datasets` | In table order: `name` (column), `dataset` (card with a pinned version), `split` (one split, or a list read as one set), `group`, and `label_map` (labels replaced before scoring). |
+| `datasets` | In table order: `name` (column), `dataset` (card with a pinned version), `split` (one split, or a list read as one set), `group`, and `label_map` (text labels replaced before scoring; refused with numeric metrics). |
 | `notes` | Facts a reader of the results should know, one line each. |
 
 ## 2. Text metrics

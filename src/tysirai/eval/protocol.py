@@ -137,7 +137,8 @@ class DatasetEntry(_Strict):
     """A split of the card, or several splits read one after the other as one set."""
     group: NonEmpty
     label_map: dict[str, str] = Field(default_factory=dict)
-    """Labels replaced before scoring, for example `{"10": "0"}` for SVHN."""
+    """Text labels replaced before scoring, for example `{"10": "0"}` for SVHN; not allowed with
+    numeric metrics."""
 
     @model_validator(mode="after")
     def _pinned(self) -> DatasetEntry:
@@ -222,6 +223,8 @@ class Protocol(_Strict):
         for i, entry in enumerate(self.datasets):
             if entry.group not in self.groups:
                 problems.append(f"datasets.{i}.group: {entry.group!r} is not a group")
+            if entry.label_map and not self.text:
+                problems.append(f"datasets.{i}.label_map: replaces text labels only")
         empty = sorted(set(self.groups) - {d.group for d in self.datasets})
         if empty:
             problems.append(f"groups: {empty} have no dataset")

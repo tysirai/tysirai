@@ -88,7 +88,17 @@ def test_outputs_with_and_without_a_face(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_yunet_finds_no_face_in_a_plain_image() -> None:
-    """Runs the pinned YuNet file (downloaded once and checked against its SHA-256)."""
+    """Runs the pinned YuNet file (downloaded once and checked against its SHA-256); skipped
+    when it cannot be downloaded. A wrong file or a detector error still fails."""
+    import urllib.error
+
+    from tysirai.hosts.pinned import fetch_pinned
+    from tysirai.packs.age.faces import YUNET_FILE, YUNET_REPOSITORY, YUNET_REVISION, YUNET_SHA256
+
+    try:
+        fetch_pinned(YUNET_REPOSITORY, YUNET_REVISION, YUNET_FILE, YUNET_SHA256)
+    except (urllib.error.URLError, TimeoutError) as exc:
+        pytest.skip(f"the YuNet file cannot be downloaded: {exc}")
     out = YuNetDetector(max_size=64)(images=[torch.full((3, 120, 90), 128, dtype=torch.uint8)])
     assert out["found"].tolist() == [False]
 
