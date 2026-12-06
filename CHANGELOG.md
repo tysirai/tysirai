@@ -8,6 +8,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 - `CITATION.cff`: how to cite the framework (GitHub shows it as "Cite this repository"). Releases are archived on Zenodo, and the concept DOI is added to the file after the first archived release.
 
+### Fixed
+
+- The FLOP count of a model with grouped-query attention (fewer key and value heads than query heads, as in Qwen3-VL) failed with torch versions that assert equal head numbers, such as 2.9; the key and value heads are now counted as repeated for each query head, as the kernel does (#130).
+
 ## [0.0.5] - 2026-12-05
 
 Seven more STR models on the board: MGP-STR (two models), PARSeq, CLIP4STR-B (two models),
