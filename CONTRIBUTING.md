@@ -11,9 +11,15 @@
 ## Setup
 
 ```bash
+git submodule update --init   # catalog/, if the clone was made without --recurse-submodules
 uv sync --extra dev --extra vision
 uv run pre-commit install
 ```
+
+`catalog/` is a submodule: the core catalog, [tysirai/catalog](https://github.com/tysirai/catalog),
+at a pinned commit. The tests read it. A change of a card, protocol, board or model configuration
+is a pull request to that repository; a pull request here then moves the submodule to the new
+commit (`git -C catalog pull origin main`, then commit `catalog`).
 
 ## Checks
 
