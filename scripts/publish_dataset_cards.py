@@ -24,7 +24,8 @@ card (`card.yaml`, its manifests, `README.md`, `.gitattributes`): an interrupted
 an earlier version. A file named as a manifest must hold the manifest's bytes; a manifest of the
 earlier card counts as one only with the bytes that card lists. Paths are compared as the Hub
 names them (`./m.tsv` is `m.tsv`). The manifests of the earlier card that the new card no longer
-lists are removed from main, and only when the tag of the earlier version exists to keep them.
+lists are removed from main, and only when the tag of the earlier version holds the same card
+and the same bytes of them.
 Any other existing repository stops the script, so it never tags a private repository or one
 with other files.
 
@@ -171,8 +172,13 @@ def main() -> None:
                 why = "private" if info.private else f"holds other files {extra}"
                 sys.exit(f"{name} exists and is {why}; not published")
             obsolete = sorted(old - set(manifests))
-            if obsolete and earlier not in tags:  # only a tag keeps them once main drops them
-                sys.exit(f"{name}: publish {earlier} again first, so its tag keeps {obsolete}")
+            # only the tag keeps them once main drops them: it must hold the same card and bytes
+            kept = earlier in tags and all(
+                _remote(name, f, str(earlier)) == _remote(name, f, parent)
+                for f in [CARD_FILE, *obsolete]
+            )
+            if obsolete and not kept:
+                sys.exit(f"{name}: the tag {earlier} does not keep {obsolete} as main holds them")
         print(f"{'publish' if args.apply else 'would publish'} {name}@{card.version}")
         if not args.apply:
             continue
