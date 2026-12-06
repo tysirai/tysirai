@@ -207,6 +207,7 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     assert [r["found"] for r in records] == [True, True, False, True, True]
     assert run.record["identity"]["protocol"]["prefix"]  # the prefix graph is in the identity
     assert run.record["identity"]["data"][0]["split"] == ["f0", "f1"]
+    assert run.record["identity"]["data"][0]["variant"] == "folder"  # the copy that was read
     assert run.record["complexity"]["input_shape"] == [1, 3, 8, 8]  # measured on a face crop
 
 
