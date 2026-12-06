@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.data.loaders import register_labels
-from tysirai.packs.age.faces import fetch_pinned
+from tysirai.hosts.pinned import fetch_pinned
 
 __all__ = ["DATASETS", "IMDB_CLEAN", "PAPLHAM", "assignments", "read_labels"]
 
