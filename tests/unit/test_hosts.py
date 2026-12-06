@@ -36,6 +36,19 @@ def test_names_round_trip(text: str) -> None:
     assert str(parse_ref(text)) == text
 
 
+@pytest.mark.parametrize(
+    ("text", "path"),
+    [
+        ("file:///C:/data/model", "C:/data/model"),
+        ("file:///c:\\data\\model", "c:\\data\\model"),
+        ("file://C:/data/model", "C:/data/model"),
+        ("file:///data/models/crnn", "/data/models/crnn"),
+    ],
+)
+def test_file_address_with_a_drive_letter(text: str, path: str) -> None:
+    assert parse_ref(text).path == path
+
+
 def test_logical_parts() -> None:
     ref = parse_ref("tysirai/CRNN-STR@v3")
     assert (ref.kind, ref.org, ref.name, ref.version, ref.repo) == (
