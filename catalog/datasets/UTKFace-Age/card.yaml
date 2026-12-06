@@ -104,7 +104,14 @@ splits:
     official: false
     note: Folder 9 of the 10 folders of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
       at commit 9be639bc.
-variants: {}
+variants:
+  crops-2021:
+    format: image-folder
+    labels: age.utkface
+    columns: {image: path, age: age, gender: gender, race: race}
+    manifest:
+      path: manifests/crops-2021.tsv
+      sha256: bde8c46cc17f23d17e71d25751fbc03bd7d55f864f5be91e9c3991c05f001f78
 notes:
 - 4 of the 24,107 file names have no gender or race field (61_3_20170109150557335.jpg,
   61_1_20170109142408075.jpg, 39_1_20170116174525125.jpg, 53__0_20170116184028385.jpg); their gender and
@@ -116,3 +123,10 @@ notes:
 - 'no_subject_ids: the images carry no identity, so its folders cannot be subject-exclusive.'
 - The folders cover the 24,107 in-the-wild images (parts 1 to 3); the aligned and cropped faces are another
   set of files.
+- 'Variant crops-2021: the maintainer''s face crops, made following the protocol of Bekhouche et al., Expert
+  Systems with Applications 80, 297-310, 2017 (MTCNN of facenet-pytorch, 160 x 160 crops; dlib CNN detector when MTCNN
+  finds no face; the whole image when neither does). The crops are not distributed and cannot be rebuilt by others;
+  results on this variant are not comparable with results on the official release.'
+- 'Variant crops-2021: made from the aligned and cropped faces (*.jpg.chip.jpg), cropped again, and named with the file
+  names of the in-the-wild images (the .chip.jpg suffix removed), so the labels of the split files match; all 23,708
+  aligned faces.'

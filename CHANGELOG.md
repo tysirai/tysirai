@@ -32,6 +32,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Dataset cards are `dataset-card/2` (manifests); a `dataset-card/1` card is read as `/2`.
 - Protocols are `protocol/2`: a prefix graph run before every model (part of the run identity), numeric metrics with `clip`, `target_std` and `age_groups`, and an entry may read several splits as one set. A `protocol/1` file is read as `/2`.
 - The age cards have the splits of the age protocols: the 10 folders of Paplham and Franc for AgeDB and UTKFace (UTKFace now counts the 24,107 in-the-wild images), their train, valid and test folders for CACD.
+- A copy derived from a dataset (cropped, resized or renamed) can be a variant of its card when the card states how it was derived. AgeDB, FG-NET and UTKFace list `crops-2021`, the maintainer's face crops following Bekhouche et al. (ESWA 2017), with their manifests; the crops are not distributed.
 
 ## [0.0.5] - 2026-12-05
 
