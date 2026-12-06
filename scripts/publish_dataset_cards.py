@@ -20,9 +20,11 @@ of a newer version. Main is read at one commit, and the README is committed with
 parent: if main moved in between, the upload fails instead of replacing the newer files.
 
 A repository is published only when it is new, or public and holding nothing but the files of a
-card (`card.yaml`, its manifests, `README.md`, `.gitattributes`): an interrupted earlier run. Any
-other existing repository stops the script, so it never tags a private repository or one with
-other files.
+card (`card.yaml`, its manifests, `README.md`, `.gitattributes`): an interrupted earlier run, or
+an earlier version. A file named as a manifest must hold the manifest's bytes. The manifests of
+the earlier card that the new card no longer lists are removed from main; its tag keeps them.
+Any other existing repository stops the script, so it never tags a private repository or one
+with other files.
 
 Without `--apply` the script only says what it would do. The dataset repositories exist only on
 Hugging Face, so this maintainer script calls huggingface_hub directly, as `board_cards.py` and
@@ -39,7 +41,7 @@ import sys
 from pathlib import Path
 
 import yaml
-from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
+from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi, hf_hub_download
 from huggingface_hub import DatasetCard as HubCard
 from huggingface_hub.utils import EntryNotFoundError, RepositoryNotFoundError
 
@@ -58,6 +60,21 @@ def _remote(repo: str, filename: str, revision: str) -> bytes | None:
     except (EntryNotFoundError, RepositoryNotFoundError):
         return None
     return Path(path).read_bytes()
+
+
+def _manifest_paths(card_bytes: bytes | None) -> set[str]:
+    """The manifest paths that a published `card.yaml` lists (none when there is no card)."""
+    data = yaml.safe_load(card_bytes) if card_bytes else None
+    variants = data.get("variants") if isinstance(data, dict) else None
+    if not isinstance(variants, dict):
+        return set()
+    return {
+        v["manifest"]["path"]
+        for v in variants.values()
+        if isinstance(v, dict)
+        and isinstance(v.get("manifest"), dict)
+        and isinstance(v["manifest"].get("path"), str)
+    }
 
 
 def _tags(api: HfApi, repo: str) -> set[str] | None:
@@ -123,12 +140,23 @@ def main() -> None:
                     parent_commit=head,  # fails if main moved since it was read
                 )
             continue
+        obsolete: list[str] = []
+        parent = None
         if tags is not None:  # exists without this version: only a public card-only repository
             info = api.dataset_info(name, files_metadata=False)
-            extra = sorted({s.rfilename for s in info.siblings or []} - CARD_ONLY - set(manifests))
+            parent = str(info.sha)
+            present = {s.rfilename for s in info.siblings or []}
+            old = _manifest_paths(_remote(name, CARD_FILE, parent)) - CARD_ONLY
+            foreign = present - CARD_ONLY - old  # not written by an earlier card
+            extra = sorted(foreign - set(manifests))
+            # a file named as a manifest is the one of an interrupted run, or it is not ours
+            extra += sorted(
+                f for f in foreign & set(manifests) if _remote(name, f, parent) != manifests[f]
+            )
             if info.private or extra:
                 why = "private" if info.private else f"holds other files {extra}"
                 sys.exit(f"{name} exists and is {why}; not published")
+            obsolete = sorted(old & present - set(manifests))  # kept at the earlier tags
         print(f"{'publish' if args.apply else 'would publish'} {name}@{card.version}")
         if not args.apply:
             continue
@@ -140,8 +168,10 @@ def main() -> None:
                 CommitOperationAdd(CARD_FILE, card_bytes),
                 CommitOperationAdd(README_NAME, readme.encode("utf-8")),
                 *(CommitOperationAdd(path, data) for path, data in manifests.items()),
+                *(CommitOperationDelete(path) for path in obsolete),
             ],
             commit_message=f"Dataset card {name}@{card.version}",
+            parent_commit=parent,  # fails if main moved since it was checked
         )
         api.create_tag(name, tag=card.version, revision=commit.oid, repo_type="dataset")
 
