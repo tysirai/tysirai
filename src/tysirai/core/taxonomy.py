@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from tysirai.core.graph import Graph
 from tysirai.core.registry import TERM, load_plugins
@@ -90,6 +90,12 @@ class BlueprintRole(_Strict):
     """The families allowed; empty when the role is coupled with another."""
     coupled_with: Term | None = None
     """A role whose families this role follows."""
+
+    @model_validator(mode="after")
+    def _coupled_has_no_families(self) -> BlueprintRole:
+        if self.coupled_with is not None and self.families:
+            raise ValueError("a role coupled with another takes its families, it lists none")
+        return self
 
 
 class BlueprintFile(_Strict):
@@ -192,39 +198,41 @@ class Taxonomy:
         return None if name is None else self._names.get(name)
 
     def record(self, graph: Graph) -> TaxonomyRecord:
-        """The record of a graph. Raises `TaxonomyError` for a term its task does not know."""
+        """The record of a graph. Raises `TaxonomyError` for a term its task does not know.
+
+        A task outside the taxonomy gives a record without a version; a VLM graph (a node in
+        the role `generate`) is still checked against the generic `vlm` blueprint."""
         task = self.task(graph.document.task)
-        if task is None:
-            return TaxonomyRecord(task=graph.document.task)
-        version, spec, methods = self._tasks[task]
+        version, spec, methods = self._tasks[task] if task is not None else (None, None, None)
         roles: dict[str, list[RoleEntry]] = {}
         problems = []
         for name in graph.order:
             node_type = graph.nodes[name].node_type
             for role, family in node_type.roles.items():
-                if role not in spec.roles:
+                if spec is None:
+                    pass
+                elif role not in spec.roles:
                     problems.append(f"{name}: {role!r} is not a role of {task}")
                 elif family not in spec.roles[role]:
                     problems.append(f"{name}: {family!r} is not a family of {task} {role}")
                 roles.setdefault(role, []).append(
                     RoleEntry(node=name, family=family, method=node_type.method)
                 )
-            if node_type.method is not None and node_type.method not in methods:
+            if methods is not None and node_type.method not in (None, *methods):
                 problems.append(f"{name}: {node_type.method!r} is not a method of {task}")
         if problems:
             raise TaxonomyError(problems)
-        order = [n for n in graph.order if graph.nodes[n].node_type.roles]
-        blueprint = self._blueprints.get("vlm" if "generate" in roles else task)
+        vlm = "generate" in roles
+        if task is None and not vlm:
+            return TaxonomyRecord(task=graph.document.task)
+        blueprint = self._blueprints.get("vlm" if vlm else str(task))
+        record = TaxonomyRecord(task=task or graph.document.task, version=version, roles=roles)
         if blueprint is None:
-            return TaxonomyRecord(task=task, version=version, roles=roles)
-        misfit = check_blueprint(blueprint, roles, [graph.nodes[n].node_type.roles for n in order])
-        return TaxonomyRecord(
-            task=task,
-            version=version,
-            roles=roles,
-            blueprint=None if misfit else f"{blueprint.blueprint}@{blueprint.version}",
-            misfit=misfit,
-        )
+            return record
+        order = [graph.nodes[n].node_type.roles for n in graph.order]
+        misfit = check_blueprint(blueprint, roles, [r for r in order if r])
+        fit = None if misfit else f"{blueprint.blueprint}@{blueprint.version}"
+        return record.model_copy(update={"blueprint": fit, "misfit": misfit})
 
 
 def check_blueprint(
