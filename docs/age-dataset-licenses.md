@@ -11,7 +11,7 @@ where the terms forbid commercial use. All the datasets hold faces of real peopl
 
 | Dataset | Official source | Terms | Redistribution | Commercial use |
 |---|---|---|---|---|
-| AgeDB | [iBUG, Imperial College London](https://ibug.doc.ic.ac.uk/resources/agedb/) (archive password on request) | "non-commercial research purposes"; no copying or distribution of the data | forbidden | forbidden |
+| AgeDB | [iBUG, Imperial College London](https://ibug.doc.ic.ac.uk/resources/agedb/) (archive password on request) | "non-commercial research purposes only"; no further copying, publishing or distribution of the annotations; copies for internal use at a single site of one organization allowed; the images are not addressed separately | forbidden (annotations); treated as forbidden for the images | forbidden |
 | CACD | [project page](https://bcsiriuschen.github.io/CARC/) | "for academic research purpose only" | unstated | forbidden |
 | FG-NET | no live official page found | none found | unstated | unstated |
 | UTKFace | [project page](https://susanqq.github.io/UTKFace/) | "available for non-commercial research purposes only" (sic: "avaiable") | unstated | forbidden |

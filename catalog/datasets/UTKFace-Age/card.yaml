@@ -45,13 +45,13 @@ layers:
     level: sample
     type: face.gender
     scheme: 'second field of the file name: 0 male, 1 female'
-    coverage: 1.0
+    coverage: 0.9998
     sensitive: false
   race:
     level: sample
     type: face.ethnicity
     scheme: 'third field of the file name: 0 White, 1 Black, 2 Asian, 3 Indian, 4 Others'
-    coverage: 1.0
+    coverage: 0.9998
     sensitive: true
 splits:
   folder0:
@@ -106,6 +106,9 @@ splits:
       at commit 9be639bc.
 variants: {}
 notes:
+- 4 of the 24,107 file names have no gender or race field (61_3_20170109150557335.jpg,
+  61_1_20170109142408075.jpg, 39_1_20170116174525125.jpg, 53__0_20170116184028385.jpg); their gender and
+  race are missing.
 - The authors ask to cite the CVPR 2017 paper; the dataset has no paper of its own.
 - The images come from the web and their copyright stays with their owners; the authors remove images
   on request.

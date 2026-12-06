@@ -1,0 +1,63 @@
+"""Single files of a GitHub repository at a pinned commit, checked against their SHA-256.
+
+Packs reach GitHub only through `fetch_pinned` (model files such as YuNet, split files of
+published benchmarks). A file is downloaded once into the cache; its bytes are checked before
+they enter the cache and again when they are read from it. A cached file that no longer matches
+is removed, so the next call downloads it again.
+
+Built on: urllib, hashlib.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import urllib.request
+import uuid
+from pathlib import Path
+
+from tysirai.hosts.config import cache_dir
+from tysirai.hosts.integrity import IntegrityError, check_relative
+
+__all__ = ["fetch_pinned"]
+
+_REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+_COMMIT = re.compile(r"^[0-9a-f]{40}$")
+_SHA256 = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path:
+    """A file of a GitHub repository at a commit, downloaded once into the cache and checked
+    against its SHA-256 (also when it is read from the cache)."""
+    if not _COMMIT.match(revision):
+        raise ValueError(f"revision must be a full commit SHA, got {revision!r}")
+    if not _SHA256.match(sha256):
+        raise ValueError(f"sha256 must be 64 hex characters, got {sha256!r}")
+    if not _REPOSITORY.match(repository):
+        raise ValueError(f"repository must be 'owner/name', got {repository!r}")
+    try:  # the file stays inside the cache folder of the commit
+        check_relative(repository)
+        check_relative(path)
+    except IntegrityError as exc:
+        raise ValueError(f"{repository}/{path}: {exc}") from None
+    target = cache_dir() / "external" / repository / revision / path
+    if target.is_file() and _digest(target) == sha256:
+        return target
+    target.unlink(missing_ok=True)  # a damaged cache entry is downloaded again
+    url = f"https://github.com/{repository}/raw/{revision}/{path}"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            tmp.write_bytes(response.read())
+        if _digest(tmp) != sha256:
+            raise ValueError(f"{repository}@{revision}/{path} does not match its SHA-256")
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return target

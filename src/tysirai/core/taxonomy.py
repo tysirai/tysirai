@@ -153,6 +153,11 @@ class Taxonomy:
             for role, spec in file.roles.items()
             if spec.coupled_with is not None and spec.coupled_with not in file.roles
         ]
+        problems += [
+            f"{file.blueprint}: {role}: coupled with itself"
+            for role, spec in file.roles.items()
+            if spec.coupled_with == role
+        ]
         if file.blueprint in self._blueprints:
             problems.append(f"the blueprint {file.blueprint!r} is already registered")
         if problems:

@@ -3,6 +3,8 @@ choice of a face and the missing face."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 import torch
@@ -127,3 +129,27 @@ def test_coordinates_are_restored_per_axis(monkeypatch: pytest.MonkeyPatch) -> N
     assert seen["size"] == (64, 21)
     assert np.allclose(faces[0, :4], [10 * sx, 20 * sy, 30 * sx, 10 * sy])
     assert np.allclose(faces[0, 4:6], [0, 1 * sy]) and faces[0, 14] == pytest.approx(0.9)
+
+
+def test_a_pinned_file_is_checked_before_it_is_cached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+    import io
+
+    from tysirai.hosts import pinned
+
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path))
+    body = {"bytes": b"wrong"}
+    monkeypatch.setattr(
+        pinned.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(body["bytes"])
+    )
+    good = hashlib.sha256(b"right").hexdigest()
+    rev = "0" * 40
+    with pytest.raises(ValueError, match="SHA-256"):
+        pinned.fetch_pinned("a/b", rev, "f.bin", good)
+    body["bytes"] = b"right"  # the bad download was not cached
+    target = pinned.fetch_pinned("a/b", rev, "f.bin", good)
+    assert target.read_bytes() == b"right"
+    target.write_bytes(b"damaged")  # a damaged entry is downloaded again
+    assert pinned.fetch_pinned("a/b", rev, "f.bin", good).read_bytes() == b"right"

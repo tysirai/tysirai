@@ -192,6 +192,9 @@ def test_a_coupled_role_follows_its_role(classifier_doc: dict) -> None:
     blueprint["roles"]["head"]["coupled_with"] = "neck"
     with pytest.raises(TaxonomyError, match="unknown role"):
         with_blueprint(blueprint)
+    blueprint["roles"]["head"]["coupled_with"] = "head"
+    with pytest.raises(TaxonomyError, match="coupled with itself"):
+        with_blueprint(blueprint)
     with pytest.raises(TaxonomyError, match="already registered"):
         taxonomy = with_blueprint()
         taxonomy.add_blueprint(BLUEPRINT)
