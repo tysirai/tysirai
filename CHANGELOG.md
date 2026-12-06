@@ -7,11 +7,6 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 
 - `CITATION.cff`: how to cite the framework (GitHub shows it as "Cite this repository"). Releases are archived on Zenodo, and the concept DOI is added to the file after the first archived release.
-- Age dataset cards: AgeDB, CACD, FG-NET, UTKFace, APPA-REAL, IMDB-Clean and FACES (`catalog/datasets/*-Age`), with the terms as their official sources state them ([docs/age-dataset-licenses.md](docs/age-dataset-licenses.md)).
-- Manifests of variants: a variant can list its files and splits in a TSV next to the card (`manifest`, with its SHA-256), for folders of many files. `scripts/make_manifest.py` writes the manifest of a local copy with the standard library only.
-- Face nodes of the age prefix: `face.YuNetDetector@1` (YuNet through OpenCV's `FaceDetectorYN`; the model file of opencv_zoo at a pinned commit, checked against its SHA-256; one face per image, `largest` or `center`) and `face.Align5@1` (similarity transform to the 5-point template of OpenCV's `alignCrop`, crop size and margin as arguments). A missing face is an output (`found`), not an error.
-- The `face` extra installs `opencv-python-headless`.
-- `tysirai.hosts.pinned.fetch_pinned`: one file of a GitHub repository at a pinned commit, checked against its SHA-256 before it enters the cache and when it is read from it.
 - Taxonomy registry (`tysirai.core.taxonomy`): a pack registers its `taxonomy.yaml` (`taxonomy/1`: tasks with their aliases, the families allowed in each role, methods) with `register_taxonomy`; the core merges the files and knows no topic.
 - Node declarations: `register_node(spec, roles={"prediction": "ctc"}, method="crnn")`; a node that is a whole model declares several roles.
 - Blueprints (`blueprint/1`): `text/str`, `face/age/real`, `face/age/apparent`, `face/age/group` and the generic `vlm` blueprint. The record names the blueprint a model fits or lists why it does not (`misfit`); a card marks a misfit with `blueprint_note`.
@@ -19,11 +14,24 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Age taxonomy: `face/age/real`, `face/age/apparent`, `face/age/group`.
 - Board rows carry the families of each role (`families`); the STR Space filters by prediction family.
 - The taxonomy record of a model (task, version of its taxonomy, nodes in each role with their family and method), derived from its graph. A term that the task does not know is an error; a task outside the taxonomy gives a record without a version. Every run records it under `taxonomy`.
+- Face nodes of the age prefix: `face.YuNetDetector@1` (YuNet through OpenCV's `FaceDetectorYN`; the model file of opencv_zoo at a pinned commit, checked against its SHA-256; one face per image, `largest` or `center`) and `face.Align5@1` (similarity transform to the 5-point template of OpenCV's `alignCrop`, crop size and margin as arguments). A missing face is an output (`found`), not an error.
+- The `face` extra installs `opencv-python-headless`.
+- `tysirai.hosts.pinned.fetch_pinned`: one file of a GitHub repository at a pinned commit, checked against its SHA-256 before it enters the cache and when it is read from it.
+- Age dataset cards: AgeDB, CACD, FG-NET, UTKFace, APPA-REAL, IMDB-Clean and FACES (`catalog/datasets/*-Age`), with the terms as their official sources state them ([docs/age-dataset-licenses.md](docs/age-dataset-licenses.md)).
+- Manifests of variants: a variant can list its files and splits in a TSV next to the card (`manifest`, with its SHA-256), for folders of many files. `scripts/make_manifest.py` writes the manifest of a local copy with the standard library only.
+- Age protocols (`age/agedb@v1`, `age/utkface@v1`, `age/cacd@v1`, `age/fg-net@v1`, `age/imdb-clean@v1`, `age/appa-real@v1`): the test folders of the splits of Paplham and Franc (CVPR 2024) or the official test splits, a shared face prefix (YuNet and 5-point alignment to 224 x 224), predictions clipped to [0, 120].
+- Numeric metrics (`tysirai.eval.metrics.regression`): MAE, CS@k, the epsilon-error and the MAE by age group. Images without a face and predictions without a number are counted (`no_face`, `failures`) and not scored.
+- Label readers for folders of images (`register_labels`, the `labels` field of a variant) and the readers of the age datasets, from the pinned split files of Paplham and Franc and the CSV files of IMDB-Clean; `make_manifest.py --assign` gives the split of each file from a table.
+- The age pack registers its taxonomy and blueprints.
 
 ### Changed
 
-- Dataset cards are `dataset-card/2` (manifests); a `dataset-card/1` card is read as `/2`.
+- A run records the variant of each dataset it read (`identity.data[].variant`), so results on a derived copy such as `crops-2021` are labelled with it; run ids change.
 - Model cards are `model-card/3`, with the taxonomy record (`taxonomy`). A `model-card/2` card is read as `/3`, and `check_card` derives its record from the graph. JSON Schema: `docs/schema/model-card-3.json`.
+- Dataset cards are `dataset-card/2` (manifests); a `dataset-card/1` card is read as `/2`.
+- Protocols are `protocol/2`: a prefix graph run before every model (part of the run identity), numeric metrics with `clip`, `target_std` and `age_groups`, and an entry may read several splits as one set. A `protocol/1` file is read as `/2`.
+- The age cards have the splits of the age protocols: the 10 folders of Paplham and Franc for AgeDB and UTKFace (UTKFace now counts the 24,107 in-the-wild images), their train, valid and test folders for CACD.
+- A copy derived from a dataset (cropped, resized or renamed) can be a variant of its card when the card states how it was derived. A copy that only its owner holds is declared in a private catalog. The cards of AgeDB, CACD, FG-NET and UTKFace note that the maintainer's results labelled `crops-2021` were made on face crops following Bekhouche et al. (ESWA 2017); the crops and their manifests are not distributed.
 
 ### Fixed
 

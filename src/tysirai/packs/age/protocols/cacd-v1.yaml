@@ -1,0 +1,30 @@
+# CACD: the test folder of Paplham and Franc (CVPR 2024), with the face prefix. MAE (primary),
+# CS@5 and MAE by age group.
+protocol: protocol/2
+name: age/cacd
+version: v1
+title: CACD, test folder of Paplham and Franc
+task: face/age/real
+inputs:
+  images: image
+target: age
+prediction: age:years
+preprocessing: the images as stored in the copy, decoded as RGB; the prefix detects one face per image with YuNet (the largest face) and aligns it by its 5 landmarks to a 224 x 224 crop with a margin of 0.4; the model gets the uint8 crops
+prefix:
+  graph: prefixes/yunet-align5-v1.json
+  output: faces
+  found: found
+clip: [0, 120]
+metrics: [mae, cs@5]
+primary: mae
+age_groups: [0, 13, 20, 30, 40, 50, 60, 70]
+groups:
+  test:
+    title: Test set
+datasets:
+  - {name: CACD, dataset: tysirai/CACD-Age@v1, split: test, group: test}
+notes:
+  - Images where the prefix finds no face are not scored; their share is reported (no_face).
+  - Our detector (YuNet) differs from the one of Paplham and Franc (RetinaFace), so the results are not equal to theirs.
+  - Predictions are clipped to [0, 120] years before scoring.
+  - The ages of CACD are the year of the photo minus the year of birth; the authors say they are rough.

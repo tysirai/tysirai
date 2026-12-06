@@ -47,9 +47,21 @@ layers:
     coverage: 1.0
     sensitive: false
 splits:
-  all:
-    size: 163446
+  train:
+    size: 145275
     official: false
+    note: Folder 0 (train) of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+  valid:
+    size: 7600
+    official: false
+    note: Folder 1 (valid) of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+  test:
+    size: 10571
+    official: false
+    note: Folder 2 (test) of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
 variants: {}
 notes:
 - The authors state that the year labels are rough and not recommended for age estimation, and that the
@@ -57,3 +69,7 @@ notes:
 - The authors define validation (rank 1 to 2, 80 celebrities) and test (rank 3 to 5, 120 celebrities)
   sets for retrieval, not for age estimation.
 - The age and identity labels are in the metadata file (celebrityImageData), not in the file names.
+- 'The maintainer''s results labelled crops-2021 were made on face crops of this dataset, following the protocol
+  of Bekhouche et al., Expert Systems with Applications 80, 297-310, 2017 (MTCNN of facenet-pytorch, 160 x 160
+  crops; dlib CNN detector when MTCNN finds no face; the whole image when neither does). The crops and their
+  manifest are not distributed; results on them are not comparable with results on the official release.'
