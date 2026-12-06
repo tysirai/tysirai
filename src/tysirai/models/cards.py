@@ -196,6 +196,9 @@ class ModelCard(_Strict):
     taxonomy: TaxonomyRecord | None = None
     """The taxonomy record, derived from the graph. Absent in a card read from `model-card/2`
     or older: `check_card` derives it."""
+    blueprint_note: Line | None = None
+    """Why the model does not fit the blueprint of its task, when it does not (TYSIR.md 5.9.3,
+    item 2): a model that does not fit is allowed and marked, never hidden."""
     model_type: ModelType = "specialized"
     """The `model_type` facet of the taxonomy (TAXONOMY.md, Section 3)."""
     external: list[ExternalModel] = Field(default_factory=list)
@@ -253,14 +256,7 @@ class ModelCard(_Strict):
     @classmethod
     def load(cls, path: str | Path) -> ModelCard:
         """Read a card file, or `tysirai_card.yaml` of a folder. Raises `CardError`."""
-        path = Path(path)
-        if path.is_dir():
-            path = path / CARD_NAME
-        try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-            raise CardError([f"cannot read the card: {exc}"], str(path)) from None
-        return cls.parse(data, source=str(path))
+        return cls.parse(*_read_card(path))
 
     @classmethod
     def parse(cls, data: Any, source: str | None = None) -> ModelCard:
@@ -275,6 +271,17 @@ class ModelCard(_Strict):
                 for e in exc.errors()
             ]
             raise CardError(errors, source) from None
+
+
+def _read_card(path: str | Path) -> tuple[Any, str]:
+    """The data of a card file, or of `tysirai_card.yaml` of a folder, and its path."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / CARD_NAME
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8")), str(path)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise CardError([f"cannot read the card: {exc}"], str(path)) from None
 
 
 def migrate_card(data: dict[str, Any]) -> dict[str, Any]:
@@ -363,7 +370,9 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
         raise CardError([f"{CARD_NAME} cannot be resolved: {exc}"], source) from None
     if not inside:
         raise CardError([f"{CARD_NAME} is missing or points outside the folder"], source)
-    card = ModelCard.load(folder)  # an invalid card fails before the folder is hashed
+    data, _ = _read_card(folder)
+    card = ModelCard.parse(data, source)  # an invalid card fails before the folder is hashed
+    legacy = data.get("card") in ("model-card/1", "model-card/2")  # written before blueprint_note
     try:
         actual = _model_files(folder)
     except (IntegrityError, OSError) as exc:
@@ -430,6 +439,8 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
             card = card.model_copy(update={"taxonomy": record})
         elif card.taxonomy != record:
             problems.append("taxonomy: the record differs from the one derived from the graph")
+        if record.misfit and card.blueprint_note is None and not legacy:
+            problems += [f"taxonomy: {m}; give the reason in blueprint_note" for m in record.misfit]
     expected = Interface.from_graph(graph)
     for part in ("inputs", "outputs", "params"):
         got, want = getattr(card.interface, part), getattr(expected, part)

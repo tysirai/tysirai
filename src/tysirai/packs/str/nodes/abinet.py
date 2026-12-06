@@ -264,7 +264,11 @@ class Alignment(nn.Module):
         return self.cls(gate * vision + (1 - gate) * language)
 
 
-@register_node("str.ABINetModel@1")
+@register_node(
+    "str.ABINetModel@1",
+    roles={"backbone": "resnet", "sequence": "transformer_encoder", "prediction": "parallel_lm"},
+    method="abinet",
+)
 class ABINetModel(Node):
     """ABINet: images `(B, 3, 32, 128)` in [-1, 1] to the logits of the last fusion
     `(B, max_length, num_classes)`. The defaults are the ABINet of the PARSeq release (95

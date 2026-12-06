@@ -184,7 +184,7 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     assert record["protocol"] == "toy/bench@v1" and record["settings"]["batch_size"] == 2
     assert record["complexity"]["parameters"] == 1
     assert record["model"]["name"] is None
-    assert record["taxonomy"] == {"task": "str/recognition", "roles": {}}  # no STR taxonomy yet
+    assert record["taxonomy"]["task"] == "text/str"  # the alias str/recognition
     text = (result.path / "run.json").read_text(encoding="utf-8")
     assert str(env["tmp"]) not in text and str(env["tmp"]).replace("\\", "/") not in text
 
