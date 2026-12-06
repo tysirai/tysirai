@@ -103,22 +103,13 @@ splits:
     official: false
     note: Folder 9 of the 10 subject-exclusive folders of the split files of Paplham and Franc (CVPR 2024),
       github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
-variants:
-  crops-2021:
-    format: image-folder
-    labels: age.agedb
-    columns: {image: path, age: age, gender: gender, identity: identity}
-    manifest:
-      path: manifests/crops-2021.tsv
-      sha256: 6c6bbadbdee27d04baeb386b113c629ecc0fa65c7bd7a1806a8f3bc1d484c981
+variants: {}
 notes:
 - The terms forbid further copying, publishing or distribution of the annotations and do not address the images
   separately; redistribution is treated as forbidden for both. Copies of the dataset for internal use at a single
   site of one organization are allowed.
 - The paper defines verification folds only; the age splits are the folders of Paplham and Franc.
-- 'Variant crops-2021: the maintainer''s face crops, made following the protocol of Bekhouche et al., Expert
-  Systems with Applications 80, 297-310, 2017 (MTCNN of facenet-pytorch, 160 x 160 crops; dlib CNN detector when MTCNN
-  finds no face; the whole image when neither does). The crops are not distributed and cannot be rebuilt by others;
-  results on this variant are not comparable with results on the official release.'
-- 'Variant crops-2021: 16,356 of the 16,488 images; 5 subjects are missing (image numbers 5817 to 5838, 6429 to 6443,
-  7096 to 7124, 9750 to 9788 and 13213 to 13239).'
+- 'The maintainer''s results labelled crops-2021 were made on face crops of this dataset, following the protocol
+  of Bekhouche et al., Expert Systems with Applications 80, 297-310, 2017 (MTCNN of facenet-pytorch, 160 x 160
+  crops; dlib CNN detector when MTCNN finds no face; the whole image when neither does). The crops and their
+  manifest are not distributed; results on them are not comparable with results on the official release.'
