@@ -27,6 +27,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Changed
 
+- A run records the variant of each dataset it read (`identity.data[].variant`), so results on a derived copy such as `crops-2021` are labelled with it; run ids change.
 - Model cards are `model-card/3`, with the taxonomy record (`taxonomy`). A `model-card/2` card is read as `/3`, and `check_card` derives its record from the graph. JSON Schema: `docs/schema/model-card-3.json`.
 - Dataset cards are `dataset-card/2` (manifests); a `dataset-card/1` card is read as `/2`.
 - Protocols are `protocol/2`: a prefix graph run before every model (part of the run identity), numeric metrics with `clip`, `target_std` and `age_groups`, and an entry may read several splits as one set. A `protocol/1` file is read as `/2`.
