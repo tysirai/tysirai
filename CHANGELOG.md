@@ -8,6 +8,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 - `CITATION.cff`: how to cite the framework (GitHub shows it as "Cite this repository"). Releases are archived on Zenodo, and the concept DOI is added to the file after the first archived release.
 
+### Fixed
+
+- On Windows, a `file://` address with a drive letter (`file:///C:/models/x`) now gives the drive path; the leading slash made the folder not found (#128).
+
 ## [0.0.5] - 2026-12-05
 
 Seven more STR models on the board: MGP-STR (two models), PARSeq, CLIP4STR-B (two models),
