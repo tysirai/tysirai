@@ -13,4 +13,4 @@ tasks:
       parser: [integer]
   face/age/apparent: *age
   face/age/group: *age
-methods: []
+methods: [mivolo]
