@@ -34,6 +34,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The age cards have the splits of the age protocols: the 10 folders of Paplham and Franc for AgeDB and UTKFace (UTKFace now counts the 24,107 in-the-wild images), their train, valid and test folders for CACD.
 - A copy derived from a dataset (cropped, resized or renamed) can be a variant of its card when the card states how it was derived. A copy that only its owner holds is declared in a private catalog. The cards of AgeDB, CACD, FG-NET and UTKFace note that the maintainer's results labelled `crops-2021` were made on face crops following Bekhouche et al. (ESWA 2017); the crops and their manifests are not distributed.
 
+### Fixed
+
+- On Windows, a `file://` address with a drive letter (`file:///C:/models/x`) now gives the drive path; the leading slash made the folder not found (#128).
+- The FLOP count of a model with grouped-query attention (fewer key and value heads than query heads, as in Qwen3-VL) failed with torch versions that assert equal head numbers, such as 2.9; the key and value heads are now counted as repeated for each query head, as the kernel does (#130).
+
 ## [0.0.5] - 2026-12-05
 
 Seven more STR models on the board: MGP-STR (two models), PARSeq, CLIP4STR-B (two models),
