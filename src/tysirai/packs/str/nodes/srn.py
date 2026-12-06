@@ -133,7 +133,9 @@ class TransformerStack(nn.Module):
         return self.layer_norm(x)
 
 
-@register_node("str.TransformerEncoderv1@1")
+@register_node(
+    "str.TransformerEncoderv1@1", roles={"sequence": "transformer_encoder"}, method="srn"
+)
 class TransformerEncoderv1(Node):
     """Transformer units of the SRN backbone over a sequence of visual features `(B, T,
     d_model)`, `T <= n_position`: sinusoidal positions, `n_layers` post-norm encoder layers
@@ -217,7 +219,7 @@ class GSRM(nn.Module):
         return self.transformer_units(self.argmax_embed(visual_logits.argmax(dim=-1)))
 
 
-@register_node("str.SRNDecoder@1")
+@register_node("str.SRNDecoder@1", roles={"prediction": "srn"}, method="srn")
 class SRNDecoder(Node):
     """SRN decoder: PVAM aligns `N_max_character` features `g` from the `n_position` visual
     features; GSRM reasons over the embedding of their best classes and gives semantic

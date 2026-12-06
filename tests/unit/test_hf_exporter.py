@@ -395,3 +395,25 @@ def test_dataset_readmes_pass_the_hub_check() -> None:
 
     for card in load_catalog(Path(__file__).parents[2] / "catalog" / "datasets").values():
         DatasetCard(export_dataset_readme(card)).validate(repo_type="dataset")  # a Hub request
+
+
+def test_publish_refuses_a_record_changed_between_reads(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.hosts.huggingface as hfmod
+    from tysirai.hosts.integrity import IntegrityError
+
+    assert ModelCard.load(folder).taxonomy is not None
+    real = hfmod.check_card
+
+    def corrected(path: Path) -> ModelCard:  # the record on disk differs from the bytes read
+        checked = real(path)
+        assert checked.taxonomy is not None
+        record = checked.taxonomy.model_copy(update={"task": "cls/corrected"})
+        return checked.model_copy(update={"taxonomy": record})
+
+    monkeypatch.setattr(hfmod, "check_card", corrected)
+    with pytest.raises(IntegrityError, match="changed while it was published"):
+        HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=FakeHub()).publish(
+            folder, "tysirai/toy", "v1"
+        )

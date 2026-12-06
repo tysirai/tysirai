@@ -9,10 +9,26 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - `CITATION.cff`: how to cite the framework (GitHub shows it as "Cite this repository"). Releases are archived on Zenodo, and the concept DOI is added to the file after the first archived release.
 - Age dataset cards: AgeDB, CACD, FG-NET, UTKFace, APPA-REAL, IMDB-Clean and FACES (`catalog/datasets/*-Age`), with the terms as their official sources state them ([docs/age-dataset-licenses.md](docs/age-dataset-licenses.md)).
 - Manifests of variants: a variant can list its files and splits in a TSV next to the card (`manifest`, with its SHA-256), for folders of many files. `scripts/make_manifest.py` writes the manifest of a local copy with the standard library only.
+- Face nodes of the age prefix: `face.YuNetDetector@1` (YuNet through OpenCV's `FaceDetectorYN`; the model file of opencv_zoo at a pinned commit, checked against its SHA-256; one face per image, `largest` or `center`) and `face.Align5@1` (similarity transform to the 5-point template of OpenCV's `alignCrop`, crop size and margin as arguments). A missing face is an output (`found`), not an error.
+- The `face` extra installs `opencv-python-headless`.
+- `tysirai.hosts.pinned.fetch_pinned`: one file of a GitHub repository at a pinned commit, checked against its SHA-256 before it enters the cache and when it is read from it.
+- Taxonomy registry (`tysirai.core.taxonomy`): a pack registers its `taxonomy.yaml` (`taxonomy/1`: tasks with their aliases, the families allowed in each role, methods) with `register_taxonomy`; the core merges the files and knows no topic.
+- Node declarations: `register_node(spec, roles={"prediction": "ctc"}, method="crnn")`; a node that is a whole model declares several roles.
+- Blueprints (`blueprint/1`): `text/str`, `face/age/real`, `face/age/apparent`, `face/age/group` and the generic `vlm` blueprint. The record names the blueprint a model fits or lists why it does not (`misfit`); a card marks a misfit with `blueprint_note`.
+- STR taxonomy (`text/str`, alias of `str/recognition`): roles and families after Baek et al., methods checked against their papers; every `str.*` and `vlm.*` node declares its roles. All 25 models of the STR board fit their blueprint.
+- Age taxonomy: `face/age/real`, `face/age/apparent`, `face/age/group`.
+- Board rows carry the families of each role (`families`); the STR Space filters by prediction family.
+- The taxonomy record of a model (task, version of its taxonomy, nodes in each role with their family and method), derived from its graph. A term that the task does not know is an error; a task outside the taxonomy gives a record without a version. Every run records it under `taxonomy`.
 
 ### Changed
 
 - Dataset cards are `dataset-card/2` (manifests); a `dataset-card/1` card is read as `/2`.
+- Model cards are `model-card/3`, with the taxonomy record (`taxonomy`). A `model-card/2` card is read as `/3`, and `check_card` derives its record from the graph. JSON Schema: `docs/schema/model-card-3.json`.
+
+### Fixed
+
+- On Windows, a `file://` address with a drive letter (`file:///C:/models/x`) now gives the drive path; the leading slash made the folder not found (#128).
+- The FLOP count of a model with grouped-query attention (fewer key and value heads than query heads, as in Qwen3-VL) failed with torch versions that assert equal head numbers, such as 2.9; the key and value heads are now counted as repeated for each query head, as the kernel does (#130).
 
 ## [0.0.5] - 2026-12-05
 
