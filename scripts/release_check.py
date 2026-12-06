@@ -1,6 +1,6 @@
 """Release test of a board: rebuild it from the runs and compare it with the published board.
 
-    python scripts/release_check.py boards/str.yaml --runs RUNS [--runs RUNS2]
+    python scripts/release_check.py catalog/boards/str.yaml --runs RUNS [--runs RUNS2]
                                     [--published DIR | --revision main] [--repo ORG/NAME]
 
 TYSIR.md 5.10, item 4: before a release, the board is built again with the new framework
@@ -107,7 +107,7 @@ def compare(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("spec", type=Path, help="board specification, e.g. boards/str.yaml")
+    parser.add_argument("spec", type=Path, help="board specification, e.g. catalog/boards/str.yaml")
     parser.add_argument("--runs", type=Path, action="append", required=True, help="run store")
     where = parser.add_mutually_exclusive_group()
     where.add_argument("--published", type=Path, help="folder of the published board")

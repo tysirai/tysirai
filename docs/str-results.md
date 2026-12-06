@@ -50,7 +50,7 @@ the original code (Mountchicken/Union14M on MMOCR 1.x: its network and attention
 on the inputs of our image processor) on 99.984% of the samples (Section 9). The run of
 ABINet-STR was made the same way; its predictions equal those of the original code (baudm/parseq
 v1.0.0, run as a black box, decoded as its `read.py`) on 99.983% of the samples (Section 10). Every model is named
-`tysirai/<name>` at the version of [boards/str.yaml](../boards/str.yaml) (`@v2` for Qwen3-VL-8B,
+`tysirai/<name>` at the version of [catalog/boards/str.yaml](../catalog/boards/str.yaml) (`@v2` for Qwen3-VL-8B,
 Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, `@v1` for the others). The table is written by
 `scripts/str_compare.py --markdown OUT` from the run store.
 
@@ -94,7 +94,7 @@ weights.
 The same weights were evaluated with DTR in an earlier study. Two models give the same word
 accuracy as DTR on every dataset, within a few samples: CRNN-STR and DAN-STR. The other 8 differ,
 and each difference has one of two causes, both fixes made when the models were converted
-(`configs/str/models.yaml`, field `fixes` and `notes`, and the model cards):
+(`catalog/configs/str/models.yaml`, field `fixes` and `notes`, and the model cards):
 
 1. **Input range.** The clovaai models (VGG-CTC, VGG-BiLSTM-CTC, ResNet-CTC and the three TPS
    models) and SRN were trained on images normalized to [-1, 1]. The DTR configurations of the

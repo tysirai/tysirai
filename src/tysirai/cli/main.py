@@ -547,13 +547,64 @@ def runs_merge(
         raise typer.Exit(1)
 
 
+catalog_app = typer.Typer(
+    help="The core catalog: version in use and refresh.", no_args_is_help=True
+)
+app.add_typer(catalog_app, name="catalog")
+
+
+@catalog_app.command("status")
+def catalog_status(
+    offline: Annotated[bool, typer.Option(help="Do not look up the latest version.")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Show the catalog setting, the version in use and the latest version."""
+    from tysirai.catalog.source import status
+
+    report = status(latest=not offline)
+    if as_json:
+        typer.echo(json.dumps(report, indent=2))
+        return
+    console.print(f"setting: {escape(report['setting'])}")
+    console.print(f"in use:  {escape(str(report['in_use'] or 'not fetched yet'))}")
+    if "latest" in report:
+        console.print(f"latest:  {escape(str(report['latest']))}")
+    if "latest_error" in report:
+        errors.print(f"[yellow]latest unknown[/]: {escape(report['latest_error'])}")
+
+
+@catalog_app.command("refresh")
+def catalog_refresh() -> None:
+    """Fetch the latest version of the catalog (or the pinned one) and use it from now on."""
+    from tysirai.catalog.source import CatalogUnavailableError, core_root, in_use
+
+    try:
+        core_root(refresh=True)
+    except CatalogUnavailableError as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+    console.print(f"catalog in use: {escape(in_use())}")
+
+
+def _board_file(spec: str) -> Path:
+    """A board name of the catalog (`str` gives `<catalog>/boards/str.yaml`), or a file."""
+    path = Path(spec)
+    if path.suffix in (".yaml", ".yml") or path.is_file():
+        return path
+    from tysirai.catalog.source import core_root
+
+    return core_root() / "boards" / f"{spec}.yaml"
+
+
 leaderboard_app = typer.Typer(help="Build leaderboards from runs.", no_args_is_help=True)
 app.add_typer(leaderboard_app, name="leaderboard")
 
 
 @leaderboard_app.command("build")
 def leaderboard_build(
-    spec: Annotated[Path, typer.Argument(help="Board specification, e.g. boards/str.yaml.")],
+    spec: Annotated[
+        str, typer.Argument(help="Board of the catalog (e.g. str) or a specification file.")
+    ],
     out: Annotated[Path, typer.Option(help="Output folder (new, or an earlier build).")],
     runs: Annotated[
         list[Path] | None,
@@ -562,13 +613,14 @@ def leaderboard_build(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Build a board: check one run per model, write results.jsonl and the predictions."""
+    from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.eval.protocol import ProtocolError
     from tysirai.runs.leaderboard import BoardError, build_board, load_board
     from tysirai.runs.store import RunStore
 
     try:
-        board = load_board(spec)
-    except BoardError as exc:
+        board = load_board(_board_file(spec))
+    except (BoardError, CatalogUnavailableError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(2) from None
     stores = [RunStore(p) for p in runs] if runs else [RunStore()]
@@ -578,7 +630,7 @@ def leaderboard_build(
         for problem in exc.errors:
             errors.print(f"[bold red]error[/]: {escape(problem)}")
         raise typer.Exit(1) from None
-    except (ProtocolError, OSError, RuntimeError, ValueError) as exc:
+    except (CatalogUnavailableError, ProtocolError, OSError, RuntimeError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None
     for problem in report.skipped:

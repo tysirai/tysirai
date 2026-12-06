@@ -6,15 +6,18 @@ Logical names are resolved through the hosts of `~/.tysirai/config.yaml`, in ord
       - {name: local, kind: filesystem, root: ~/.tysirai/store}
       - {name: hf, kind: huggingface, namespace: tysirai}
 
-The same file lists the dataset catalogs searched before the core catalog, and the folders
-where local copies of datasets are looked for:
+The same file names the core catalog (`tysirai.catalog.source`; by default the latest
+`tysirai/catalog`), lists the dataset catalogs searched before it, and the folders where local
+copies of datasets are looked for:
 
+    catalog: tysirai/catalog
     catalogs: [~/my_catalog]
     data_roots: [/data/datasets, ~/datasets]
 
-`TYSIRAI_HOME` replaces `~/.tysirai`. Without a configuration file, these two hosts are the
-default, with no extra catalog and no data root. The cache of fetched items lives in the user
-cache folder given by `platformdirs`.
+`TYSIRAI_HOME` replaces `~/.tysirai`. Without a configuration file, or without `hosts` in it,
+these two hosts are the default (`hosts: []` means none); without a file, there is no extra
+catalog and no data root. The cache of fetched items lives in the user cache folder given by
+`platformdirs`.
 
 Built on: pydantic, PyYAML, platformdirs.
 """
@@ -65,6 +68,9 @@ class UserConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     hosts: list[HostConfig] = Field(default_factory=list)
+    catalog: str | None = None
+    """The core catalog: a logical name (`tysirai/catalog`, `tysirai/catalog@v3`), an `hf://`
+    address or a `file://` folder; `None` for the default (`tysirai.catalog.source`)."""
     catalogs: list[str] = Field(default_factory=list)
     """Folders of dataset cards, searched in order before the core catalog."""
     data_roots: list[str] = Field(default_factory=list)
@@ -123,6 +129,8 @@ def load_config(path: str | Path | None = None) -> UserConfig:
             f"{'.'.join(str(p) for p in e['loc']) or '<root>'}: {e['msg']}" for e in exc.errors()
         )
         raise ConfigError(f"{file}: {details}") from None
+    if "hosts" not in data:  # a file that sets only catalogs or data roots keeps the defaults
+        config.hosts = default_config().hosts
     for host in config.hosts:
         if host.root and "://" not in host.root:
             host.root = str(Path(host.root).expanduser())

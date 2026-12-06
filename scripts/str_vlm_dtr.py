@@ -4,9 +4,9 @@
 
 `DIR` holds DTR's prediction files `vlm_predictions_<model>.jsonl` (one line per sample:
 `dataset`, `index`, `prediction`), where `<model>` is the last part of the repository id of
-`configs/str/vlms.yaml`. For each VLM of `boards/str.yaml`, the run of its pinned version on
-`str/benchmark@v1` is read from the run store and its predictions are compared with DTR's, in
-dataset order:
+`catalog/configs/str/vlms.yaml`. For each VLM of `catalog/boards/str.yaml`, the run of its pinned
+version on `str/benchmark@v1` is read from the run store and its predictions are compared with
+DTR's, in dataset order:
 
 - identical: the prediction strings are equal;
 - same result: both are right or both are wrong under the protocol (word accuracy);
@@ -94,8 +94,13 @@ def main() -> None:
     parser.add_argument("--markdown", action="store_true", help="a Markdown table")
     options = parser.parse_args()
 
-    vlms = yaml.safe_load((ROOT / "configs/str/vlms.yaml").read_text(encoding="utf-8"))["models"]
-    pinned = {m.split("@")[0].split("/")[1]: m for m in load_board(ROOT / "boards/str.yaml").models}
+    vlms = yaml.safe_load((ROOT / "catalog/configs/str/vlms.yaml").read_text(encoding="utf-8"))[
+        "models"
+    ]
+    pinned = {
+        m.split("@")[0].split("/")[1]: m
+        for m in load_board(ROOT / "catalog/boards/str.yaml").models
+    }
     protocol = load_protocol("str/benchmark@v1")
     store = RunStore(options.runs)
     runs = []

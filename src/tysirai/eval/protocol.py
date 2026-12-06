@@ -1,8 +1,8 @@
 """Protocols: what a model is evaluated on, and how it is scored.
 
-A protocol is a versioned file (`protocol/2`) of a pack, `packs/<pack>/protocols/<name>-<v>.yaml`,
-named `<pack>/<name>@<version>` (`str/benchmark@v1`). It fixes every choice that changes a
-number:
+A protocol is a versioned file (`protocol/2`) of the core catalog,
+`protocols/<pack>/<name>-<v>.yaml`, named `<pack>/<name>@<version>` (`str/benchmark@v1`). It
+fixes every choice that changes a number:
 
 - the datasets, each pinned to a card version, with its split (or several splits read as one,
   for example two folders of a cross-validation split), its group, and fixes of its labels
@@ -33,8 +33,9 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
+from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
 from tysirai.eval.metrics.regression import NumberScores
 from tysirai.eval.metrics.text import TextScores
@@ -60,7 +61,6 @@ Metric = Annotated[
     str, Field(pattern=r"^(word_accuracy|one_minus_ned|mae|epsilon_error|cs@[1-9][0-9]?)$")
 ]
 _NAME = re.compile(r"[a-z0-9_]+/[a-z0-9_-]+")
-PACKS = Path(__file__).resolve().parents[1] / "packs"
 
 
 class ProtocolError(ValueError):
@@ -159,6 +159,10 @@ class DatasetEntry(_Strict):
 
 class Protocol(_Strict):
     """A versioned evaluation protocol."""
+
+    _folder: Path | None = PrivateAttr(default=None)
+    """The folder of the protocol file, where its prefix graph is; set by `load`."""
+    _catalog: str | None = PrivateAttr(default=None)
 
     protocol: Literal["protocol/1", "protocol/2"] = PROTOCOL_SCHEMA
     name: NonEmpty
@@ -291,12 +295,18 @@ class Protocol(_Strict):
             groups=self.age_groups or None, clip=self.clip,
         )  # fmt: skip
 
+    @property
+    def catalog(self) -> str | None:
+        """The catalog that gave the protocol (`load_protocol`), or `local file`, as runs record
+        it; `None` for a protocol built in code."""
+        return self._catalog
+
     def prefix_path(self) -> Path | None:
-        """The file of the prefix graph, in the protocols folder of the pack."""
+        """The file of the prefix graph, next to the protocol file in the catalog."""
         if self.prefix is None:
             return None
-        pack = self.name.split("/", 1)[0]
-        return PACKS / pack / "protocols" / self.prefix.graph
+        folder = self._folder or core_root() / "protocols" / self.name.split("/", 1)[0]
+        return folder / self.prefix.graph
 
     def averages(
         self, scores: dict[str, TextScores] | dict[str, NumberScores]
@@ -352,7 +362,10 @@ class Protocol(_Strict):
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise ProtocolError([f"cannot read the protocol: {exc}"], str(path)) from None
-        return cls.parse(data, source=str(path))
+        protocol = cls.parse(data, source=str(path))
+        protocol._folder = path.parent
+        protocol._catalog = "local file"  # `load_protocol` replaces it with the catalog name
+        return protocol
 
 
 def _value(scores: TextScores | NumberScores, metric: str) -> float | None:
@@ -361,8 +374,8 @@ def _value(scores: TextScores | NumberScores, metric: str) -> float | None:
     return float(getattr(scores, metric))
 
 
-def protocol_path(name: str) -> Path:
-    """The file of `<pack>/<name>@<version>` in the packs."""
+def protocol_path(name: str, root: Path | None = None) -> Path:
+    """The file of `<pack>/<name>@<version>` in the core catalog (or the catalog `root`)."""
     base, sep, version = name.partition("@")
     if not sep or not _NAME.fullmatch(base):
         raise ProtocolError([f"expected '<pack>/<name>@v1', got {name!r}"])
@@ -371,15 +384,19 @@ def protocol_path(name: str) -> Path:
     except RefError as exc:
         raise ProtocolError([str(exc)]) from None
     pack, rest = base.split("/", 1)
-    return PACKS / pack / "protocols" / f"{rest}-{version}.yaml"
+    return (root or core_root()) / "protocols" / pack / f"{rest}-{version}.yaml"
 
 
 def load_protocol(name: str) -> Protocol:
     """Load `<pack>/<name>@<version>`, for example `str/benchmark@v1`."""
-    path = protocol_path(name)
+    from tysirai.catalog.source import current
+
+    root, catalog = current()  # one state: the name always matches the folder
+    path = protocol_path(name, root)
     if not path.is_file():
         raise ProtocolError([f"protocol {name} not found"])
     protocol = Protocol.load(path)
     if protocol.ref != name:
         raise ProtocolError([f"{path.name} describes {protocol.ref}, not {name}"], str(path))
+    protocol._catalog = catalog
     return protocol

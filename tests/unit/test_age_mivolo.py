@@ -80,7 +80,7 @@ def test_preprocessing_letterbox_and_person_crop() -> None:
 
 
 def test_graph_fits_the_real_age_blueprint() -> None:
-    config = json.loads((ROOT / "configs/age/MiVOLO-v2-Age/config.json").read_text("utf-8"))
+    config = json.loads((ROOT / "catalog/configs/age/MiVOLO-v2-Age/config.json").read_text("utf-8"))
     record = taxonomy_record(Graph.build(config))
     assert record.blueprint == "face/age/real@1" and not record.misfit
     assert record.roles["backbone"][0].method == "mivolo"

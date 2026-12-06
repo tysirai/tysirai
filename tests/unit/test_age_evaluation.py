@@ -19,7 +19,6 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.data.loaders import load_dataset, register_labels
-from tysirai.eval import protocol as protocol_module
 from tysirai.eval.evaluator import evaluate
 from tysirai.eval.protocol import Protocol
 from tysirai.hosts.integrity import sha256_file
@@ -139,10 +138,11 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     registry = Registry()
     registry.update(scan([copy], [card], registry), [copy])
     registry.save()
-    packs = tmp_path / "packs"
-    (packs / "toy" / "protocols" / "prefixes").mkdir(parents=True)
-    (packs / "toy" / "protocols" / "prefixes" / "crop.json").write_text(json.dumps(PREFIX))
-    monkeypatch.setattr(protocol_module, "PACKS", packs)
+    core = tmp_path / "core"  # a core catalog with the prefix graph of the toy protocol
+    (core / "protocols" / "toy" / "prefixes").mkdir(parents=True)
+    (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
+    (core / "protocols" / "toy" / "prefixes" / "crop.json").write_text(json.dumps(PREFIX))
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
     protocol = Protocol.parse(
         {
             "protocol": "protocol/2",
@@ -236,3 +236,20 @@ def test_images_of_several_sizes_without_a_prefix(env: dict[str, Any]) -> None:
     values, found, sample = _predict_numbers(model, None, protocol, images, torch.device("cpu"))
     assert (values, found) == ([10.0, 20.0, 30.0], None)
     assert sample is not None and tuple(sample.shape[1:]) == (3, 4, 4)
+
+
+def test_a_prefix_with_unregistered_code_is_refused(env: dict[str, Any]) -> None:
+    from tysirai.catalog.source import core_root
+    from tysirai.core.model import UntrustedCodeError
+
+    prefix = core_root() / "protocols" / "toy" / "prefixes" / "crop.json"
+    doc = PREFIX | {"nodes": {"crop": {"type": "os.system", "inputs": {"images": "images"}}}}
+    prefix.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(UntrustedCodeError, match=r"os\.system"):
+        evaluate(
+            GraphModel(MODEL),
+            env["protocol"],
+            device="cpu",
+            catalogs=env["catalogs"],
+            store=env["store"],
+        )
