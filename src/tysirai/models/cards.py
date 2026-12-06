@@ -1,12 +1,13 @@
 """Model cards: `tysirai_card.yaml`, the source of truth of every published model.
 
 A card states what a model is (name, version, kind, task), what it expects and returns
-(interface), where it comes from (lineage), under which terms (licenses), which files it has
-(SHA-256 of each) and how its port is checked (fidelity). Host cards, such as the Hugging Face
-`README.md`, are generated from it.
+(interface), its place in the taxonomy (record), where it comes from (lineage), under which
+terms (licenses), which files it has (SHA-256 of each) and how its port is checked (fidelity).
+Host cards, such as the Hugging Face `README.md`, are generated from it.
 
-The interface is generated from the graph and never written by hand; `check_card` reports
-every disagreement between the card, the graph and the files of the model folder.
+The interface and the taxonomy record are generated from the graph and never written by hand;
+`check_card` reports every disagreement between the card, the graph and the files of the model
+folder.
 
 Built on: pydantic, pyyaml.
 """
@@ -25,15 +26,16 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, WEIGHTS_NAME, graph_slots, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
+from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
 from tysirai.hosts.integrity import HOST_MANIFEST, IntegrityError, check_relative, manifest
 from tysirai.hosts.names import RefError, check_version, parse_ref
 from tysirai.models.fidelity import EXPECTED, EXPECTED_JSON, INPUTS
 from tysirai.models.remap import RemapError, WeightMap
 
 CARD_NAME = "tysirai_card.yaml"
-CARD_SCHEMA: Literal["model-card/2"] = "model-card/2"
-"""`model-card/2` adds `model_type` and `external`; a `model-card/1` card is read as `/2` with
-their defaults (`migrate_card`)."""
+CARD_SCHEMA: Literal["model-card/3"] = "model-card/3"
+"""`model-card/3` adds the taxonomy record; `model-card/2` added `model_type` and `external`.
+Older cards are read as `/3` (`migrate_card`)."""
 CITATION_NEEDED = "[CITATION NEEDED]"
 """Placeholder for a reference that has not been checked yet."""
 
@@ -177,7 +179,7 @@ class ExternalModel(_Strict):
 class ModelCard(_Strict):
     """The card of one published model version."""
 
-    card: Literal["model-card/2"] = CARD_SCHEMA
+    card: Literal["model-card/3"] = CARD_SCHEMA
     name: NonEmpty
     """Logical name `org/name`."""
     version: NonEmpty
@@ -191,6 +193,12 @@ class ModelCard(_Strict):
     files: dict[str, str] = Field(default_factory=dict)
     """SHA-256 of every model file: not the card, the host `manifest.json` or `README.md`."""
     fidelity: Fidelity | None = None
+    taxonomy: TaxonomyRecord | None = None
+    """The taxonomy record, derived from the graph. Absent in a card read from `model-card/2`
+    or older: `check_card` derives it."""
+    blueprint_note: Line | None = None
+    """Why the model does not fit the blueprint of its task, when it does not (TYSIR.md 5.9.3,
+    item 2): a model that does not fit is allowed and marked, never hidden."""
     model_type: ModelType = "specialized"
     """The `model_type` facet of the taxonomy (TAXONOMY.md, Section 3)."""
     external: list[ExternalModel] = Field(default_factory=list)
@@ -248,14 +256,7 @@ class ModelCard(_Strict):
     @classmethod
     def load(cls, path: str | Path) -> ModelCard:
         """Read a card file, or `tysirai_card.yaml` of a folder. Raises `CardError`."""
-        path = Path(path)
-        if path.is_dir():
-            path = path / CARD_NAME
-        try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-            raise CardError([f"cannot read the card: {exc}"], str(path)) from None
-        return cls.parse(data, source=str(path))
+        return cls.parse(*_read_card(path))
 
     @classmethod
     def parse(cls, data: Any, source: str | None = None) -> ModelCard:
@@ -272,13 +273,26 @@ class ModelCard(_Strict):
             raise CardError(errors, source) from None
 
 
-def migrate_card(data: dict[str, Any]) -> dict[str, Any]:
-    """Card data of an older schema as `model-card/2`; other data is returned unchanged.
+def _read_card(path: str | Path) -> tuple[Any, str]:
+    """The data of a card file, or of `tysirai_card.yaml` of a folder, and its path."""
+    path = Path(path)
+    if path.is_dir():
+        path = path / CARD_NAME
+    try:
+        return yaml.safe_load(path.read_text(encoding="utf-8")), str(path)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise CardError([f"cannot read the card: {exc}"], str(path)) from None
 
-    `model-card/1` has no `model_type` and no `external`, so their defaults apply. The VLM cards
-    published before `/2` existed are `/1` with these two fields; they are read the same way.
+
+def migrate_card(data: dict[str, Any]) -> dict[str, Any]:
+    """Card data of an older schema as `model-card/3`; other data is returned unchanged.
+
+    `model-card/2` has no taxonomy record; `check_card` derives it from the graph, so published
+    models are not published again. `model-card/1` has no `model_type` and no `external` either,
+    so their defaults apply. The VLM cards published before `/2` existed are `/1` with these two
+    fields; they are read the same way.
     """
-    if data.get("card") == "model-card/1":
+    if data.get("card") in ("model-card/1", "model-card/2"):
         return {**data, "card": CARD_SCHEMA}
     return data
 
@@ -308,8 +322,11 @@ def make_card(
     try:
         files = _model_files(folder)
         graph = Graph.build(folder / CONFIG_NAME)
+        record = taxonomy_record(graph)
     except (SchemaError, GraphError) as exc:
         raise CardError([f"{CONFIG_NAME}: {e}" for e in exc.errors], str(folder)) from None
+    except TaxonomyError as exc:
+        raise CardError([f"taxonomy: {e}" for e in exc.errors], str(folder)) from None
     except (IntegrityError, OSError) as exc:
         raise CardError([f"files: {exc}"], str(folder)) from None
     return ModelCard.parse(
@@ -319,6 +336,7 @@ def make_card(
             "kind": kind or ("hosted" if WEIGHTS_NAME in files else "rebuild"),
             "task": graph.document.task or "",
             "interface": Interface.from_graph(graph).model_dump(),
+            "taxonomy": record.model_dump(),
             "lineage": _dump(lineage) if lineage is not None else {},
             "licenses": _dump(licenses),
             "files": files,
@@ -340,7 +358,8 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     (no file missing or unlisted). Only then is the graph built, and with `trust_code=False`
     only if it names no other code than registered node types and plain `torch.nn` classes (see
     `GraphModel.from_pretrained`). Then: task and interface against the graph, weights
-    against the kind, and the fidelity set. Raises `CardError` listing every problem.
+    against the kind, the taxonomy record and the fidelity set. Raises `CardError` listing
+    every problem. A card without a record (`model-card/2`) is returned with the derived one.
     """
     folder = Path(folder)
     source = str(folder / CARD_NAME)
@@ -351,7 +370,9 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
         raise CardError([f"{CARD_NAME} cannot be resolved: {exc}"], source) from None
     if not inside:
         raise CardError([f"{CARD_NAME} is missing or points outside the folder"], source)
-    card = ModelCard.load(folder)  # an invalid card fails before the folder is hashed
+    data, _ = _read_card(folder)
+    card = ModelCard.parse(data, source)  # an invalid card fails before the folder is hashed
+    legacy = data.get("card") in ("model-card/1", "model-card/2")  # written before blueprint_note
     try:
         actual = _model_files(folder)
     except (IntegrityError, OSError) as exc:
@@ -409,6 +430,17 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
         raise CardError(problems, source) from None
     if card.task != graph.document.task:
         problems.append(f"task: card says {card.task!r}, graph says {graph.document.task!r}")
+    try:
+        record = taxonomy_record(graph)
+    except TaxonomyError as exc:
+        problems += [f"taxonomy: {e}" for e in exc.errors]
+    else:
+        if card.taxonomy is None:
+            card = card.model_copy(update={"taxonomy": record})
+        elif card.taxonomy != record:
+            problems.append("taxonomy: the record differs from the one derived from the graph")
+        if record.misfit and card.blueprint_note is None and not legacy:
+            problems += [f"taxonomy: {m}; give the reason in blueprint_note" for m in record.misfit]
     expected = Interface.from_graph(graph)
     for part in ("inputs", "outputs", "params"):
         got, want = getattr(card.interface, part), getattr(expected, part)

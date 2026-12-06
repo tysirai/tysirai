@@ -1,0 +1,122 @@
+card: dataset-card/2
+name: tysirai/UTKFace-Age
+version: v1
+title: UTKFace
+tasks:
+- face/age/real
+lineage:
+  paper: Zhang, Song and Qi, "Age Progression/Regression by Conditional Adversarial Autoencoder", CVPR
+    2017, https://doi.org/10.1109/CVPR.2017.463
+  source: https://susanqq.github.io/UTKFace/
+license:
+  name: UTKFace terms (non-commercial research)
+  url: https://susanqq.github.io/UTKFace/
+  redistribution: unstated
+  commercial: forbidden
+  checked: '2026-12-05'
+acquire:
+  access: open
+  source: https://susanqq.github.io/UTKFace/
+  instructions: Download the in-the-wild images (parts 1 to 3, 1.3 GB) from the Google Drive link of the
+    page.
+governance:
+  status: active
+  access: public
+  allowed_uses:
+  - research
+  - no_redistribution
+  - no_commercial
+  personal_data:
+  - faces
+  - ethnicity
+samples:
+  id: '{path}'
+  media:
+    image: image
+layers:
+  age:
+    level: sample
+    type: age.real
+    scheme: age 0 to 116, first field of the file name [age]_[gender]_[race]_[date&time].jpg; estimated
+      by DEX and checked by a human
+    coverage: 1.0
+    sensitive: false
+  gender:
+    level: sample
+    type: face.gender
+    scheme: 'second field of the file name: 0 male, 1 female'
+    coverage: 0.9998
+    sensitive: false
+  race:
+    level: sample
+    type: face.ethnicity
+    scheme: 'third field of the file name: 0 White, 1 Black, 2 Asian, 3 Indian, 4 Others'
+    coverage: 0.9998
+    sensitive: true
+splits:
+  folder0:
+    size: 2411
+    official: false
+    note: Folder 0 of the 10 folders of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+  folder1:
+    size: 2411
+    official: false
+    note: Folder 1 of the 10 folders of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+  folder2:
+    size: 2411
+    official: false
+    note: Folder 2 of the 10 folders of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+  folder3:
+    size: 2411
+    official: false
+    note: Folder 3 of the 10 folders of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+  folder4:
+    size: 2411
+    official: false
+    note: Folder 4 of the 10 folders of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+  folder5:
+    size: 2411
+    official: false
+    note: Folder 5 of the 10 folders of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+  folder6:
+    size: 2411
+    official: false
+    note: Folder 6 of the 10 folders of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+  folder7:
+    size: 2410
+    official: false
+    note: Folder 7 of the 10 folders of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+  folder8:
+    size: 2410
+    official: false
+    note: Folder 8 of the 10 folders of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+  folder9:
+    size: 2410
+    official: false
+    note: Folder 9 of the 10 folders of the split files of Paplham and Franc (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases
+      at commit 9be639bc.
+variants: {}
+notes:
+- 4 of the 24,107 file names have no gender or race field (61_3_20170109150557335.jpg,
+  61_1_20170109142408075.jpg, 39_1_20170116174525125.jpg, 53__0_20170116184028385.jpg); their gender and
+  race are missing.
+- The authors ask to cite the CVPR 2017 paper; the dataset has no paper of its own.
+- The images come from the web and their copyright stays with their owners; the authors remove images
+  on request.
+- The GitHub repository linked by the page (susanqq/UTKFace) returns 404; the README is at github.com/aicip/UTKFace.
+- 'no_subject_ids: the images carry no identity, so its folders cannot be subject-exclusive.'
+- The folders cover the 24,107 in-the-wild images (parts 1 to 3); the aligned and cropped faces are another
+  set of files.
+- 'The maintainer''s results labelled crops-2021 were made on face crops of this dataset, following the protocol
+  of Bekhouche et al., Expert Systems with Applications 80, 297-310, 2017 (MTCNN of facenet-pytorch, 160 x 160
+  crops; dlib CNN detector when MTCNN finds no face; the whole image when neither does). The crops and their
+  manifest are not distributed; results on them are not comparable with results on the official release.'

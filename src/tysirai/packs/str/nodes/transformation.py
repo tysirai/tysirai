@@ -134,7 +134,7 @@ class GridGenerator(nn.Module):
         return torch.bmm(P_hat.repeat(batch_size, 1, 1), batch_T)
 
 
-@register_node("str.TPSModel@1")
+@register_node("str.TPSModel@1", roles={"transformation": "tps"})
 class TPSModel(Node):
     """TPS spatial transformer network (RARE), as in deep-text-recognition-benchmark.
 
