@@ -1,6 +1,0 @@
-# The state dict of the released MMOCR checkpoint (maerec_b_union14m.pth, read by the
-# restricted reader of scripts/str_original.py) to the graph of config.json.
-schema: weight-map/1
-rules:
-  - rename: {match: 'backbone\.(.*)', to: 'nodes.model.encoder.\g<1>'}
-  - rename: {match: 'decoder\.(.*)', to: 'nodes.model.decoder.\g<1>'}

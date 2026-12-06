@@ -39,8 +39,14 @@ def classifier_doc() -> dict[str, Any]:
 CATALOG = Path(__file__).resolve().parents[1] / "catalog"
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    if not (CATALOG / "catalog.yaml").is_file():
+        pytest.exit("catalog/ is empty: run 'git submodule update --init' (tysirai/catalog)", 4)
+
+
 @pytest.fixture(autouse=True)
 def core_catalog_folder(monkeypatch: pytest.MonkeyPatch) -> Path:
-    """The core catalog of the tests: the `catalog/` folder of the repository, never the hosts."""
+    """The core catalog of the tests: the `catalog` submodule (tysirai/catalog at a pinned
+    commit), never the hosts."""
     monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + CATALOG.as_posix())
     return CATALOG

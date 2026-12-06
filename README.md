@@ -14,7 +14,7 @@ tysirai --version
 From source (for development, or before a release is on PyPI):
 
 ```bash
-git clone https://github.com/tysirai/tysirai
+git clone --recurse-submodules https://github.com/tysirai/tysirai
 cd tysirai
 pip install .
 ```
