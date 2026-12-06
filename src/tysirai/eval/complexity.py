@@ -17,6 +17,25 @@ from torch import nn
 
 __all__ = ["complexity"]
 
+_ATTENTION = (  # the fused attention kernels behind `scaled_dot_product_attention`
+    "_scaled_dot_product_efficient_attention",
+    "_scaled_dot_product_flash_attention",
+    "_scaled_dot_product_flash_attention_for_cpu",
+    "_scaled_dot_product_cudnn_attention",
+)
+
+
+def _attention_flops(query: Any, key: Any, value: Any, *args: Any, **kwargs: Any) -> int:
+    """FLOPs of attention whose key and value heads are shared by groups of query heads.
+
+    Older torch (2.9, for example) asserts that the query, key and value have the same number
+    of heads; the kernel repeats the key and value heads, so the count does the same.
+    """
+    from torch.utils.flop_counter import sdpa_flop_count
+
+    heads = query[1]
+    return int(sdpa_flop_count(query, (key[0], heads, *key[2:]), (value[0], heads, *value[2:])))
+
 
 def complexity(model: nn.Module, inputs: dict[str, Any]) -> dict[str, Any]:
     """Parameters, bytes of the state dict, and FLOPs of `model(**inputs)` (one sample)."""
@@ -29,7 +48,8 @@ def complexity(model: nn.Module, inputs: dict[str, Any]) -> dict[str, Any]:
             seen.add(id(p))
             parameters += p.numel()
     size = sum(t.numel() * t.element_size() for t in model.state_dict().values())
-    counter = FlopCounterMode(display=False)
+    ops = [getattr(torch.ops.aten, name) for name in _ATTENTION if hasattr(torch.ops.aten, name)]
+    counter = FlopCounterMode(display=False, custom_mapping=dict.fromkeys(ops, _attention_flops))
     # The counter's module tracker hooks the gradient of every module input that requires one;
     # an input made from a parameter (SRN's reading-order embedding) breaks those hooks. No
     # gradient is needed here, so parameters stop requiring one during the count.
