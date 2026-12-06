@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 
 import pytest
 import torch
+from packaging.version import Version
 from torch import nn
 from typer.testing import CliRunner
 
@@ -379,3 +380,21 @@ def test_a_ragged_input_gets_the_batch_in_order(env: dict[str, Any]) -> None:
     first = RaggedReader.batches[0]
     assert first == [(3, 4, 8), (3, 4, 8), (3, 3, 6), (3, 4, 8)]  # one batch of mixed sizes
     assert result.predictions("B") == run(env, batch_size=4).predictions("B")
+
+
+def test_complexity_counts_grouped_query_attention() -> None:
+    """Key and value heads shared by groups of query heads (Qwen3-VL); older torch asserted."""
+    from tysirai.eval.complexity import _attention_flops, complexity
+
+    query, key = (1, 8, 5, 16), (1, 2, 7, 16)
+    expected = 2 * (2 * 8 * 5 * 16 * 7)  # two products of 8 heads: QK^T and the scores by V
+    assert _attention_flops(query, key, key) == expected
+    if Version(torch.__version__).release < (2, 5):
+        pytest.skip("scaled_dot_product_attention has enable_gqa from torch 2.5")
+
+    class Attention(torch.nn.Module):
+        def forward(self, q: torch.Tensor, k: torch.Tensor) -> torch.Tensor:
+            return torch.nn.functional.scaled_dot_product_attention(q, k, k, enable_gqa=True)
+
+    measured = complexity(Attention(), {"q": torch.rand(query), "k": torch.rand(key)})
+    assert measured["flops"] == expected
