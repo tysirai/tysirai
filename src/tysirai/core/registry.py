@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import importlib
 import logging
+import re
+import threading
 import warnings
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping
+from dataclasses import dataclass, field
 from importlib.metadata import entry_points
 from typing import Any, Literal
 
@@ -24,6 +26,8 @@ from tysirai.core.versions import TypeName, VersionState, parse_type_name
 
 ENTRY_POINT_GROUP = "tysirai.nodes"
 Build = Literal["class", "factory"]
+TERM = r"^[a-z][a-z0-9_]*$"
+"""A taxonomy term: role, family or method (`prediction`, `ctc`, `crnn`)."""
 
 logger = logging.getLogger(__name__)
 
@@ -32,10 +36,34 @@ class RegistryError(LookupError):
     """A node type cannot be registered or resolved."""
 
 
+class _Roles(Mapping[str, str]):
+    """Read-only roles of a registered node type; unlike `MappingProxyType` it can be copied
+    and pickled, so a model that holds its node types can be deep-copied."""
+
+    __slots__ = ("_data",)
+
+    def __init__(self, data: Mapping[str, str]) -> None:
+        self._data = dict(data)
+
+    def __getitem__(self, key: str) -> str:
+        return self._data[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __repr__(self) -> str:
+        return repr(self._data)
+
+
 @dataclass(frozen=True)
 class _Entry:
     cls: type[Node]
     state: VersionState
+    roles: Mapping[str, str] = field(default_factory=dict, hash=False)
+    method: str | None = None
 
 
 @dataclass(frozen=True)
@@ -54,6 +82,10 @@ class NodeType:
     registered: bool
     wraps: bool = False
     """True when `target` builds a plain module that is wrapped in `ModuleNode`."""
+    roles: Mapping[str, str] = field(default_factory=dict, hash=False)
+    """Taxonomy roles of the node, each with its family (`core.taxonomy`)."""
+    method: str | None = None
+    """Taxonomy method of the node, if it implements one."""
 
     def build(self, args: dict[str, Any], build: Build = "class") -> Node:
         """Instantiate the node with its arguments."""
@@ -86,22 +118,41 @@ class Registry:
         self._nodes: dict[str, dict[int, _Entry]] = {}
 
     def register(
-        self, spec: str, cls: type[Node], state: VersionState = VersionState.ACTIVE
+        self,
+        spec: str,
+        cls: type[Node],
+        state: VersionState = VersionState.ACTIVE,
+        *,
+        roles: Mapping[str, str] | None = None,
+        method: str | None = None,
     ) -> None:
         """Register `cls` under `spec`, which must carry a version (`ns.Name@1`).
 
         A released version is frozen: registering a different class object under it fails,
         even one with the same qualified name (for example after `importlib.reload`).
-        Registering the same class object again is allowed.
+        Registering the same class object again is allowed. `roles` (role to family) and
+        `method` place the node in the taxonomy; the terms are checked against the taxonomy
+        of the task when a model's record is derived. Registering a known version again without
+        them (for example to change its state) keeps its declaration.
         """
         tname = parse_type_name(spec)
         if tname.version is None:
             raise RegistryError(f"{spec!r}: a registered node type needs a version, e.g. @1")
+        existing = self._nodes.get(tname.name, {}).get(tname.version)
+        if existing is not None and roles is None and method is None:
+            roles, method = existing.roles, existing.method
         if tname.name.split(".", 1)[0] == "torch":
             # `torch.nn.X` names a PyTorch class by its path; a registration must not shadow it
             raise RegistryError(f"{spec!r}: the namespace 'torch' is reserved for PyTorch paths")
         if not (isinstance(cls, type) and issubclass(cls, Node)):
             raise RegistryError(f"{spec}: {cls!r} is not a subclass of Node")
+        roles = dict(roles or {})
+        terms = [*roles, *roles.values(), *([method] if method is not None else [])]
+        bad = [t for t in terms if not (isinstance(t, str) and re.fullmatch(TERM, t))]
+        if bad:
+            raise RegistryError(f"{spec}: not taxonomy terms: {bad}")
+        if method is not None and not roles:
+            raise RegistryError(f"{spec}: a method is declared with the roles it fills")
         versions = self._nodes.setdefault(tname.name, {})
         existing = versions.get(tname.version)
         if existing is not None and existing.cls is not cls:
@@ -109,7 +160,12 @@ class Registry:
                 f"{spec} is already registered by {_qualname(existing.cls)}; "
                 "a released version is frozen, register a new version instead"
             )
-        versions[tname.version] = _Entry(cls, VersionState(state))
+        if existing is not None and (dict(existing.roles), existing.method) != (roles, method):
+            raise RegistryError(
+                f"{spec} is already registered with other taxonomy roles or method; "
+                "a released version is frozen, register a new version instead"
+            )
+        versions[tname.version] = _Entry(cls, VersionState(state), _Roles(roles), method)
 
     def names(self) -> list[str]:
         """All registered names with their versions, sorted (plugins included)."""
@@ -132,7 +188,9 @@ class Registry:
                 raise RegistryError(f"{name} has been removed; migrate the configuration")
             if found.state is VersionState.DEPRECATED:
                 warnings.warn(f"{name} is deprecated", FutureWarning, stacklevel=2)
-            return NodeType(name, found.cls, found.cls, registered=True)
+            return NodeType(
+                name, found.cls, found.cls, registered=True, roles=found.roles, method=found.method
+            )
         if tname.version is not None:
             known = sorted(self._all().get(tname.name, {}))
             hint = f"; known versions: {known}" if known else ""
@@ -174,22 +232,35 @@ class Registry:
 
 
 _plugins_loaded = False
+_loading = threading.local()
 
 
 def load_plugins() -> None:
     """Import every module of the `tysirai.nodes` entry point group, once per process.
 
     A plugin that fails to import is logged and skipped; the others are still loaded.
+
+    No lock of ours is held across the imports: a thread that calls this while another thread
+    loads imports the same modules, and the import locks of Python make it wait until each
+    plugin is registered (and break the cycle of two threads that import each other's plugin).
+    A plugin that resolves a node at import time calls this again in the same thread: that
+    call returns at once. A plugin must not wait, while it is imported, on another thread that
+    loads plugins or resolves nodes: that thread waits on the import of the plugin, and neither
+    finishes.
     """
     global _plugins_loaded
-    if _plugins_loaded:
+    if _plugins_loaded or getattr(_loading, "active", False):
         return
+    _loading.active = True
+    try:
+        for ep in entry_points(group=ENTRY_POINT_GROUP):
+            try:
+                ep.load()
+            except Exception:  # a broken plugin must not break the others
+                logger.exception("failed to load node plugin %r (%s)", ep.name, ep.value)
+    finally:
+        _loading.active = False
     _plugins_loaded = True
-    for ep in entry_points(group=ENTRY_POINT_GROUP):
-        try:
-            ep.load()
-        except Exception:  # a broken plugin must not break the others
-            logger.exception("failed to load node plugin %r (%s)", ep.name, ep.value)
 
 
 def import_string(path: str) -> Any:
@@ -225,12 +296,20 @@ REGISTRY = Registry()
 
 
 def register_node(
-    spec: str, state: VersionState | str = VersionState.ACTIVE
+    spec: str,
+    state: VersionState | str = VersionState.ACTIVE,
+    *,
+    roles: Mapping[str, str] | None = None,
+    method: str | None = None,
 ) -> Callable[[type[Node]], type[Node]]:
-    """Class decorator: register a node class in the global registry."""
+    """Class decorator: register a node class in the global registry.
+
+    `roles={"prediction": "ctc"}, method="crnn"` places the node in the taxonomy; a node that
+    is a whole model declares several roles.
+    """
 
     def decorator(cls: type[Node]) -> type[Node]:
-        REGISTRY.register(spec, cls, VersionState(state))
+        REGISTRY.register(spec, cls, VersionState(state), roles=roles, method=method)
         return cls
 
     return decorator

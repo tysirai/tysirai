@@ -8,7 +8,7 @@ generated from it.
 
 | Field | Content |
 |---|---|
-| `card` | Card schema version, `model-card/2`. A `model-card/1` card (without `model_type` and `external`) is read as `/2` with their defaults. |
+| `card` | Card schema version, `model-card/3`. A `model-card/2` card (without `taxonomy`) is read as `/3`, and `check_card` derives its record from the graph, so published models are not published again. A `model-card/1` card (without `model_type` and `external` either) is read the same way, with their defaults. |
 | `name`, `version` | Logical name `org/name` and frozen version `v1`, `v2`, ... |
 | `kind` | `hosted` (the weights are in the repository) or `rebuild` (they are produced locally). |
 | `task` | Task of the graph, for example `str/recognition`. |
@@ -16,6 +16,7 @@ generated from it.
 | `lineage` | Paper, original code, original weights, training data (`undisclosed` if unknown). |
 | `licenses` | `code`, `weights` and `training_data`, all required (`unknown` is allowed). |
 | `files` | SHA-256 of every file of the model folder, except the card and the files of the hosts: `manifest.json` and `README.md` (generated from the card). |
+| `taxonomy` | The taxonomy record, generated from the graph: the task, the version of its taxonomy, and the nodes in each role with their family and method (see [Taxonomy](taxonomy.md)). |
 | `fidelity` | Folder of the fidelity set and the tolerance of each output (optional). |
 | `model_type` | The model type facet of the taxonomy: `classical`, `specialized` (default), `foundation`, `vlm`, `llm`, `generalist` or `hybrid` (classical and deep parts). Boards show and filter it. |
 | `external` | Models that `external` nodes of the graph load from their own repositories (VLMs): `repository`, `revision` (a full commit SHA) and `license` of each. Every such node of the graph must load one of them, at that commit, and every listed model must be loaded (optional; empty for most models). |
@@ -28,7 +29,7 @@ A reference that has not been checked is written `[CITATION NEEDED]`; it is the 
 ## 2. Example
 
 ```yaml
-card: model-card/2
+card: model-card/3
 name: tysirai/toy
 version: v1
 kind: hosted
@@ -52,6 +53,9 @@ files:
   config.json: <sha256>
   model.safetensors: <sha256>
   tysirai.json: <sha256>
+taxonomy:
+  task: cls/toy
+  roles: {}
 ```
 
 ## 3. Make and check a card
@@ -69,11 +73,11 @@ card.save("my-classifier")  # writes my-classifier/tysirai_card.yaml
 check_card("my-classifier")  # raises CardError listing every problem
 ```
 
-`make_card` reads the task and the interface from the graph and hashes the files. The
-interface is never written by hand. `check_card` checks:
+`make_card` reads the task, the interface and the taxonomy record from the graph and hashes
+the files. The interface and the record are never written by hand. `check_card` checks:
 
 1. the card itself: required fields, name, version, checksums;
-2. the task and the interface against the graph;
+2. the task, the interface and the taxonomy record against the graph;
 3. the SHA-256 of every file, and files present but not listed;
 4. the weights against the kind, and the `rebuild` section: required for `rebuild`, with a weight map that is a valid file of the model;
 5. the fidelity set: an existing folder of the model with its inputs and expected outputs, tolerances only for outputs of the graph (see [Fidelity sets](fidelity.md)).
