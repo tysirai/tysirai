@@ -59,6 +59,7 @@ splits:
     note: Count of the paper; it says the database was extended before release, so a copy may differ.
 variants: {}
 notes:
-- The terms forbid redistribution of the images and the annotations; copies for internal use at one site
-  of one organization are allowed.
+- The terms forbid further copying, publishing or distribution of the annotations and do not address the images
+  separately; redistribution is treated as forbidden for both. Copies of the dataset for internal use at a single
+  site of one organization are allowed.
 - The paper defines verification folds only, no age estimation split; the age splits come from the protocols.
