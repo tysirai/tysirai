@@ -10,7 +10,15 @@ import pytest
 
 from tysirai.core.graph import Graph
 from tysirai.core.registry import Registry, RegistryError
-from tysirai.core.taxonomy import Taxonomy, TaxonomyError, TaxonomyRecord, taxonomy_record
+from tysirai.core.taxonomy import (
+    BlueprintFile,
+    RoleEntry,
+    Taxonomy,
+    TaxonomyError,
+    TaxonomyRecord,
+    check_blueprint,
+    taxonomy_record,
+)
 from tysirai.nodes.heads import LinearHead
 
 TOY: dict[str, Any] = {
@@ -187,6 +195,21 @@ def test_a_coupled_role_follows_its_role(classifier_doc: dict) -> None:
     with pytest.raises(TaxonomyError, match="already registered"):
         taxonomy = with_blueprint()
         taxonomy.add_blueprint(BLUEPRINT)
+
+
+def test_a_node_does_not_couple_with_itself() -> None:
+    blueprint = copy.deepcopy(BLUEPRINT)
+    blueprint["roles"]["backbone"]["families"] = ["ctc", "attention"]
+    blueprint["roles"]["head"] = {"required": True, "coupled_with": "backbone"}
+    spec = BlueprintFile.model_validate(blueprint)
+    tok = RoleEntry(node="tok", family="ctc")
+    alone = {"backbone": [tok], "head": [tok]}  # a tokenizer that is also the prediction
+    assert check_blueprint(spec, alone, [{"backbone": "ctc", "head": "ctc"}]) == []
+    att = RoleEntry(node="att", family="attention")
+    mixed = {"backbone": [att, tok], "head": [tok]}
+    assert check_blueprint(
+        spec, mixed, [{"backbone": "attention"}, {"backbone": "ctc", "head": "ctc"}]
+    )
 
 
 def test_every_str_model_fits_its_blueprint() -> None:
