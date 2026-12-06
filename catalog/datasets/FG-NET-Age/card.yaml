@@ -48,8 +48,13 @@ splits:
   all:
     size: 1002
     official: false
-    note: Count of the AgeDB paper (Table 2); not read on an official page.
+    note: Count of the AgeDB paper (Table 2), equal to the images of the split files of Paplham and Franc
+      (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
 variants: {}
 notes:
 - Results on FG-NET use leave-one-person-out over the 82 subjects, a convention of later papers.
 - The file name pattern and the age range 0 to 69 come from secondary sources.
+- 'The maintainer''s results labelled crops-2021 were made on face crops of this dataset, following the protocol
+  of Bekhouche et al., Expert Systems with Applications 80, 297-310, 2017 (MTCNN of facenet-pytorch, 160 x 160
+  crops; dlib CNN detector when MTCNN finds no face; the whole image when neither does). The crops and their
+  manifest are not distributed; results on them are not comparable with results on the official release.'

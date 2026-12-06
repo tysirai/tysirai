@@ -199,8 +199,13 @@ class Variant(_Strict):
     """File format, for example `parquet`, or `image-folder` for one image per file."""
     manifest: Manifest | None = None
     """The file that lists `files` and `splits`; they are then not written in the card."""
+    labels: NonEmpty | None = None
+    """For an `image-folder` copy: the label reader that gives the layers of each image, a
+    name registered by a pack (`tysirai.data.loaders.register_labels`)."""
     columns: dict[str, NonEmpty] = Field(min_length=1)
-    """Media or layer name of the card to its column in the files; one field per column."""
+    """Media or layer name of the card to its column in the files; one field per column. In
+    an `image-folder` copy, the media column is `path` (the image file) and the layer columns
+    are the fields of the label reader."""
     splits: dict[str, list[NonEmpty]] = Field(min_length=1)
     """Split name to its files, in reading order."""
     files: dict[str, str] = Field(min_length=1)

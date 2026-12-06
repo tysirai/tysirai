@@ -31,7 +31,7 @@ governance:
   - faces
   - names
 samples:
-  id: '{filename}'
+  id: '{path}'
   media:
     image: image
 layers:

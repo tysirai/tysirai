@@ -165,7 +165,7 @@ def _datasets(
         except Exception as exc:  # a catalog error names the dataset; the build reports all
             problems.append(f"{d.name}: {exc}")
             continue
-        split = card.splits.get(d.split)
+        sizes = [card.splits[s].size for s in d.splits if s in card.splits]
         entries.append(
             {
                 "name": d.name,
@@ -174,7 +174,7 @@ def _datasets(
                 "group": d.group,
                 "averaged": d.name in averaged,
                 "title": card.title,
-                "samples": split.size if split else None,
+                "samples": sum(sizes) if len(sizes) == len(d.splits) else None,
                 "paper": card.lineage.paper,
                 **paper_links(card.lineage.paper),
                 "source": card.lineage.source,

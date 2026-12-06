@@ -6,7 +6,13 @@
 The card is found in the catalogs (`tysirai.catalog.tiers`); the copy in the local data
 registry (`tysirai data scan`). The files of the split are checked against their SHA-256 before
 they are read (hashed again only if their size or time changed). The columns are renamed to the
-media and layer names of the card, and `sample_id` follows the card rule (`{split}/{row}`).
+media and layer names of the card, and `sample_id` follows the card rule (`{split}/{row}`, or
+`{path}` for a folder of images).
+
+Two formats are read: `parquet`, and `image-folder` (one image per file). The labels of a
+folder of images come from the label reader that its variant names (`labels`), registered by
+a pack with `register_labels`: a function of the copy folder and the image files that returns
+the fields of each image.
 
 Built on: datasets (Hugging Face), the dataset cards and the scanner.
 """
@@ -14,6 +20,7 @@ Built on: datasets (Hugging Face), the dataset cards and the scanner.
 from __future__ import annotations
 
 import warnings
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,8 +35,30 @@ __all__ = [
     "UnpinnedDatasetWarning",
     "load_dataset",
     "read_split",
+    "register_labels",
     "resolve_split",
 ]
+
+LabelReader = Callable[[Path, list[str]], dict[str, dict[str, Any]]]
+"""`(copy folder, image files) -> {file: {field: value}}`, one entry per image file."""
+_label_readers: dict[str, LabelReader] = {}
+
+
+def register_labels(name: str, reader: LabelReader) -> None:
+    """Register the label reader `name` (for example `age.paplham`) for `image-folder` copies."""
+    if name in _label_readers and _label_readers[name] is not reader:
+        raise ValueError(f"label reader {name!r} is already registered")
+    _label_readers[name] = reader
+
+
+def _labels(name: str) -> LabelReader:
+    if name not in _label_readers:
+        from tysirai.core.registry import load_plugins
+
+        load_plugins()  # packs register their readers on import
+    if name not in _label_readers:
+        raise DataNotFoundError(f"no label reader {name!r}; install the pack that provides it")
+    return _label_readers[name]
 
 
 class DataNotFoundError(LookupError):
@@ -102,6 +131,8 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
         import datasets
     except ImportError as exc:  # pragma: no cover - depends on the environment
         raise ImportError("load_dataset needs datasets: pip install 'tysirai[data]'") from exc
+    if variant.format == "image-folder":
+        return _read_images(source, paths)
     if variant.format != "parquet":
         raise DataNotFoundError(f"{card.name}: format {variant.format!r} cannot be read yet")
     data = datasets.load_dataset("parquet", data_files=[str(p) for p in paths], split="train")
@@ -111,6 +142,39 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
         data = data.rename_columns(rename)
     ids = [card.samples.id.format(split=split, row=row) for row in range(len(data))]
     data = data.add_column("sample_id", ids)
+    return data.select_columns(["sample_id", *variant.columns])
+
+
+def _read_images(source: SplitSource, paths: list[Path]) -> Any:
+    """A folder of images: one row per file of the split, the fields from the label reader."""
+    import datasets
+
+    card, copy, split = source.card, source.copy, source.split
+    variant = card.variants[copy.variant]
+    rels = list(source.files)
+    labels: dict[str, dict[str, Any]] = {}
+    if variant.labels is not None:
+        labels = _labels(variant.labels)(Path(copy.root), rels)
+        missing = [rel for rel in rels if rel not in labels]
+        if missing:
+            raise DataNotFoundError(
+                f"{card.name}: the label reader {variant.labels!r} gives no labels for "
+                f"{len(missing)} files of split {split!r}, for example {missing[0]}"
+            )
+    columns: dict[str, list[Any]] = {
+        "sample_id": [
+            card.samples.id.format(split=split, row=i, path=r) for i, r in enumerate(rels)
+        ]
+    }
+    for name, column in variant.columns.items():
+        if name in card.samples.media:
+            columns[name] = [str(p) for p in paths]
+        else:
+            columns[name] = [labels.get(rel, {}).get(column) for rel in rels]
+    data = datasets.Dataset.from_dict(columns)
+    for name in card.samples.media:
+        if card.samples.media[name] == "image":
+            data = data.cast_column(name, datasets.Image())
     return data.select_columns(["sample_id", *variant.columns])
 
 

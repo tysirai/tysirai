@@ -1,18 +1,27 @@
 """Protocols: what a model is evaluated on, and how it is scored.
 
-A protocol is a versioned file (`protocol/1`) of a pack, `packs/<pack>/protocols/<name>-<v>.yaml`,
+A protocol is a versioned file (`protocol/2`) of a pack, `packs/<pack>/protocols/<name>-<v>.yaml`,
 named `<pack>/<name>@<version>` (`str/benchmark@v1`). It fixes every choice that changes a
 number:
 
-- the datasets, each pinned to a card version, with its split, its group, and fixes of its
-  labels (`label_map`);
+- the datasets, each pinned to a card version, with its split (or several splits read as one,
+  for example two folders of a cross-validation split), its group, and fixes of its labels
+  (`label_map`);
 - which media of the dataset feed which model input, which layer is the target, and which
   model output is the prediction;
-- the preprocessing (for STR: the model's own processor node, on the images as stored);
-- the normalization of predictions and labels, and the metrics;
+- the preprocessing (for STR: the model's own processor node, on the images as stored), and a
+  prefix graph run before every model (for age: face detection and alignment), the same for
+  every model, so a comparison does not mix the method with the crops;
+- the normalization of predictions and labels (text), or the clipping of predictions
+  (numbers), and the metrics;
 - the order of the table and the groups that are averaged.
 
-A run records the protocol name and version; a change of any choice is a new version.
+Text metrics: `word_accuracy`, `one_minus_ned`. Numeric metrics (`tysirai.eval.metrics.
+regression`): `mae`, `cs@k`, `epsilon_error` (needs `target_std`), and MAE by age group when
+`age_groups` is given. A protocol uses one kind of metrics.
+
+A run records the protocol name and version; a change of any choice is a new version. A
+`protocol/1` file (no prefix, text metrics) is read as `protocol/2`.
 
 Built on: pydantic, pyyaml.
 """
@@ -27,6 +36,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from tysirai.catalog.tiers import CatalogError, find_card
+from tysirai.eval.metrics.regression import NumberScores
 from tysirai.eval.metrics.text import TextScores
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 
@@ -35,15 +45,20 @@ __all__ = [
     "DatasetEntry",
     "Group",
     "Normalization",
+    "Prefix",
     "Protocol",
     "ProtocolError",
     "load_protocol",
 ]
 
-PROTOCOL_SCHEMA: Literal["protocol/1"] = "protocol/1"
+PROTOCOL_SCHEMA: Literal["protocol/2"] = "protocol/2"
 NonEmpty = Annotated[str, Field(min_length=1)]
 Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
-Metric = Literal["word_accuracy", "one_minus_ned"]
+TEXT_METRICS = ("word_accuracy", "one_minus_ned")
+NUMBER_METRICS = ("mae", "epsilon_error")
+Metric = Annotated[
+    str, Field(pattern=r"^(word_accuracy|one_minus_ned|mae|epsilon_error|cs@[1-9][0-9]?)$")
+]
 _NAME = re.compile(r"[a-z0-9_]+/[a-z0-9_-]+")
 PACKS = Path(__file__).resolve().parents[1] / "packs"
 
@@ -96,6 +111,20 @@ class Group(_Strict):
     """`False`: the datasets of the group are reported, but the group has no average."""
 
 
+class Prefix(_Strict):
+    """A graph run before every model: its input is the protocol input, one of its outputs
+    feeds the model in place of the images."""
+
+    graph: NonEmpty
+    """File of the graph, relative to the folder of the protocols, for example
+    `prefixes/yunet-align5-v1.json`."""
+    output: NonEmpty
+    """Output of the prefix that feeds the model input, for example `faces`."""
+    found: NonEmpty | None = None
+    """Boolean output marking the samples where the prefix found its object (a face); the
+    others are counted and not scored."""
+
+
 class DatasetEntry(_Strict):
     """One evaluated dataset split, in table order."""
 
@@ -104,10 +133,12 @@ class DatasetEntry(_Strict):
     letters, digits, `.`, `_` and `-` only, starting with a letter or a digit."""
     dataset: NonEmpty
     """Pinned card, for example `tysirai/IIIT5K-STR@v1`."""
-    split: NonEmpty
+    split: NonEmpty | Annotated[list[NonEmpty], Field(min_length=1)]
+    """A split of the card, or several splits read one after the other as one set."""
     group: NonEmpty
     label_map: dict[str, str] = Field(default_factory=dict)
-    """Labels replaced before scoring, for example `{"10": "0"}` for SVHN."""
+    """Text labels replaced before scoring, for example `{"10": "0"}` for SVHN; not allowed with
+    numeric metrics."""
 
     @model_validator(mode="after")
     def _pinned(self) -> DatasetEntry:
@@ -117,13 +148,19 @@ class DatasetEntry(_Strict):
             raise ValueError(f"dataset: {exc}") from None
         if ref.kind != "logical" or ref.version in (None, LATEST):
             raise ValueError(f"dataset: pin a version, for example {self.dataset}@v1")
+        if len(set(self.splits)) != len(self.splits):
+            raise ValueError(f"split: {self.splits} repeats a split")
         return self
+
+    @property
+    def splits(self) -> list[str]:
+        return [self.split] if isinstance(self.split, str) else list(self.split)
 
 
 class Protocol(_Strict):
     """A versioned evaluation protocol."""
 
-    protocol: Literal["protocol/1"] = PROTOCOL_SCHEMA
+    protocol: Literal["protocol/1", "protocol/2"] = PROTOCOL_SCHEMA
     name: NonEmpty
     """`<pack>/<name>`, for example `str/benchmark`."""
     version: NonEmpty
@@ -133,12 +170,21 @@ class Protocol(_Strict):
     """Model input to the media of the dataset that feeds it, for example `{"images": "image"}`."""
     target: NonEmpty
     """Layer of the dataset that holds the label."""
+    target_std: NonEmpty | None = None
+    """Layer with the standard deviation of the label (apparent age), for `epsilon_error`."""
     prediction: NonEmpty
     """Output of the model that is scored, for example `text:labels`."""
     preprocessing: Line
+    prefix: Prefix | None = None
     normalization: Normalization = Field(default_factory=Normalization)
+    """Text predictions and labels only."""
+    clip: tuple[float, float] | None = None
+    """Numeric predictions are bounded to `[low, high]` before scoring."""
     metrics: list[Metric] = Field(min_length=1)
     primary: Metric
+    age_groups: list[int] = Field(default_factory=list)
+    """Edges of the age groups of `mae_by_age_group`, increasing: `[0, 13, 20, 30]` gives
+    0-12, 13-19, 20-29 and 30+."""
     groups: dict[str, Group] = Field(min_length=1)
     datasets: list[DatasetEntry] = Field(min_length=1)
     notes: list[Line] = Field(default_factory=list)
@@ -154,6 +200,22 @@ class Protocol(_Strict):
             problems.append(f"version: {exc}")
         if self.primary not in self.metrics:
             problems.append(f"primary: {self.primary!r} is not in metrics")
+        if len({m in TEXT_METRICS for m in self.metrics}) > 1:
+            problems.append("metrics: text and numeric metrics are not mixed")
+        if self.protocol == "protocol/1" and (
+            self.prefix or self.clip or self.age_groups or self.target_std or not self.text
+        ):
+            problems.append("protocol: prefix, clip, numeric metrics need protocol/2")
+        if "epsilon_error" in self.metrics and self.target_std is None:
+            problems.append("target_std: epsilon_error needs the layer of the label deviation")
+        if self.text and self.prefix is not None:
+            problems.append("prefix: text protocols do not run a prefix yet")
+        if self.text and (self.clip or self.age_groups or self.target_std):
+            problems.append("clip, age_groups and target_std are for numeric metrics")
+        if self.clip is not None and self.clip[0] >= self.clip[1]:
+            problems.append(f"clip: {list(self.clip)} is not an interval")
+        if self.age_groups != sorted(set(self.age_groups)):
+            problems.append("age_groups: the edges must increase")
         names = [d.name.casefold() for d in self.datasets]  # also file names: ignore case
         repeated = sorted({d.name for d in self.datasets if names.count(d.name.casefold()) > 1})
         if repeated:
@@ -161,12 +223,24 @@ class Protocol(_Strict):
         for i, entry in enumerate(self.datasets):
             if entry.group not in self.groups:
                 problems.append(f"datasets.{i}.group: {entry.group!r} is not a group")
+            if entry.label_map and not self.text:
+                problems.append(f"datasets.{i}.label_map: replaces text labels only")
         empty = sorted(set(self.groups) - {d.group for d in self.datasets})
         if empty:
             problems.append(f"groups: {empty} have no dataset")
         if problems:
             raise _Problems(problems)
         return self
+
+    @property
+    def text(self) -> bool:
+        """Text metrics (else numeric)."""
+        return self.metrics[0] in TEXT_METRICS
+
+    @property
+    def prefix_found(self) -> bool:
+        """The prefix marks the samples where it found its object."""
+        return self.prefix is not None and self.prefix.found is not None
 
     @property
     def ref(self) -> str:
@@ -182,10 +256,12 @@ class Protocol(_Strict):
             except CatalogError as exc:
                 problems.append(f"{entry.name}: {exc}")
                 continue
-            if entry.split not in card.splits:
-                problems.append(f"{entry.name}: {card.name} has no split {entry.split!r}")
-            if self.target not in card.layers:
-                problems.append(f"{entry.name}: {card.name} has no layer {self.target!r}")
+            for split in entry.splits:
+                if split not in card.splits:
+                    problems.append(f"{entry.name}: {card.name} has no split {split!r}")
+            for layer in (self.target, self.target_std):
+                if layer is not None and layer not in card.layers:
+                    problems.append(f"{entry.name}: {card.name} has no layer {layer!r}")
             missing = sorted(set(self.inputs.values()) - set(card.samples.media))
             if missing:
                 problems.append(f"{entry.name}: {card.name} has no media {missing}")
@@ -199,11 +275,36 @@ class Protocol(_Strict):
         norm = self.normalization
         return score_texts(predictions, fixed, lowercase=norm.lowercase, keep=norm.keep)
 
-    def averages(self, scores: dict[str, TextScores]) -> dict[str, dict[str, float]]:
+    def score_numbers(
+        self,
+        predictions: list[float | None],
+        labels: list[float],
+        *,
+        found: list[bool] | None = None,
+        stds: list[float] | None = None,
+    ) -> NumberScores:
+        """Scores of one dataset with numeric metrics (see `score_numbers`)."""
+        from tysirai.eval.metrics.regression import score_numbers
+
+        return score_numbers(
+            predictions, labels, metrics=self.metrics, found=found, stds=stds,
+            groups=self.age_groups or None, clip=self.clip,
+        )  # fmt: skip
+
+    def prefix_path(self) -> Path | None:
+        """The file of the prefix graph, in the protocols folder of the pack."""
+        if self.prefix is None:
+            return None
+        pack = self.name.split("/", 1)[0]
+        return PACKS / pack / "protocols" / self.prefix.graph
+
+    def averages(
+        self, scores: dict[str, TextScores] | dict[str, NumberScores]
+    ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
         mean weighted by the number of samples (`<metric>_weighted`). Every dataset of the
         group must be scored."""
-        result: dict[str, dict[str, float]] = {}
+        result: dict[str, dict[str, float | None]] = {}
         for key, group in self.groups.items():
             if not group.average:
                 continue
@@ -211,13 +312,16 @@ class Protocol(_Strict):
             missing = sorted(set(members) - set(scores))
             if missing:
                 raise ProtocolError([f"group {key!r}: no scores for {missing}"], self.ref)
-            total = sum(scores[m].n for m in members)
-            values: dict[str, float] = {}
+            values: dict[str, float | None] = {}
             for metric in self.metrics:
-                per = [getattr(scores[m], metric) for m in members]
-                values[metric] = sum(per) / len(per)
+                per = [(_value(scores[m], metric), scores[m].n) for m in members]
+                if any(v is None for v, _ in per):  # a dataset without a scored sample
+                    values[metric] = values[f"{metric}_weighted"] = None
+                    continue
+                total = sum(n for _, n in per)
+                values[metric] = sum(v for v, _ in per if v is not None) / len(per)
                 values[f"{metric}_weighted"] = (
-                    sum(getattr(scores[m], metric) * scores[m].n for m in members) / total
+                    sum(v * n for v, n in per if v is not None) / total if total else None
                 )
             result[key] = values
         return result
@@ -249,6 +353,12 @@ class Protocol(_Strict):
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise ProtocolError([f"cannot read the protocol: {exc}"], str(path)) from None
         return cls.parse(data, source=str(path))
+
+
+def _value(scores: TextScores | NumberScores, metric: str) -> float | None:
+    if isinstance(scores, NumberScores):
+        return scores.get(metric)
+    return float(getattr(scores, metric))
 
 
 def protocol_path(name: str) -> Path:

@@ -118,7 +118,8 @@ card instead of in the card:
 variants:
   aligned:
     format: image-folder
-    columns: {image: image, age: age}
+    labels: age.utkface
+    columns: {image: path, age: age}
     manifest:
       path: manifests/aligned.tsv
       sha256: <SHA-256 of the manifest>
@@ -138,10 +139,33 @@ python scripts/make_manifest.py ROOT --out aligned.tsv --split all='UTKFace/*.jp
 ```
 
 Run it on a copy of the official release. A copy cropped, resized or renamed by another pipeline
-is not a variant of the card.
+is a variant only when the card states how it was derived, in a note that names the variant;
+results on such a variant are labelled with it and are not compared with results on the release.
+
+The labels of a folder of images come from the label reader that the variant names (`labels`),
+registered by a pack with `tysirai.data.loaders.register_labels`. The media column is `path`
+(the image file); the layer columns are the fields of the reader.
 
 ## 6. The age catalog
 
 The age cards (`*-Age`) were written from the official sources read on 2026-12-05; the terms are
 listed in [Age dataset licenses](age-dataset-licenses.md). Split sizes come from the authors or
 from the official split files; a count from another source is said in the note of the split.
+
+The age pack reads the labels and the splits from pinned public files (`tysirai.packs.age.labels`):
+the split files of Paplham and Franc (CVPR 2024) for AgeDB, CACD, APPA-REAL, FG-NET and UTKFace,
+and the CSV files of IMDB-Clean. AgeDB and UTKFace have their 10 folders as splits (`folder0` to
+`folder9`), CACD their `train`, `valid` and `test` folders. The split of each image of a copy is
+written by the pack, then given to the manifest script:
+
+```bash
+python -m tysirai.packs.age.labels AgeDB > agedb-splits.tsv
+python scripts/make_manifest.py ROOT --out agedb.tsv --assign agedb-splits.tsv
+```
+
+A derived copy that only its owner holds is declared in a private catalog (a catalog folder of
+the configuration, read before the core catalog): a copy of the card with the variant, its
+manifest and its notes. The maintainer's results labelled `crops-2021` on AgeDB, CACD, FG-NET
+and UTKFace were made this way, on face crops following the protocol of Bekhouche et al. (Expert
+Systems with Applications 80, 297-310, 2017); the public cards say so in a note. The crops and
+their manifests are not distributed.

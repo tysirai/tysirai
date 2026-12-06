@@ -121,3 +121,75 @@ def test_protocol_names() -> None:
         protocol_path("str/benchmark@1")
     with pytest.raises(ProtocolError, match="not found"):
         load_protocol("str/nothing@v1")
+
+
+AGE = ["agedb", "utkface", "cacd", "fg-net", "imdb-clean", "appa-real"]
+
+
+def age_base() -> dict:
+    return yaml.safe_load(protocol_path("age/agedb@v1").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("name", AGE)
+def test_age_protocols(name: str) -> None:
+    p = load_protocol(f"age/{name}@v1")
+    assert p.protocol == "protocol/2" and not p.text and p.primary == "mae"
+    assert p.prefix is not None and p.prefix_found
+    path = p.prefix_path()
+    assert path is not None and path.is_file()
+    assert p.check_datasets() == []  # every card, split, target and media exists
+
+
+def test_age_folds_follow_the_split_repository() -> None:
+    p = load_protocol("age/agedb@v1")
+    tests = [d.splits for d in p.datasets]
+    assert tests == [
+        [f"folder{a}", f"folder{b}"] for a, b in [(8, 9), (0, 1), (2, 3), (3, 4), (4, 5)]
+    ]
+    appa = load_protocol("age/appa-real@v1")
+    assert appa.target == "apparent" and appa.target_std == "apparent_std"
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: d.update(metrics=["mae", "word_accuracy"]), "not mixed"),
+        (lambda d: d.update(metrics=["mae", "epsilon_error"]), "target_std"),
+        (lambda d: d.update(protocol="protocol/1"), "need protocol/2"),
+        (lambda d: d.update(clip=[5, 1]), "not an interval"),
+        (lambda d: d.update(age_groups=[0, 20, 13]), "must increase"),
+        (lambda d: d.update(metrics=["mae", "cs@0"]), "metrics.1"),
+        (lambda d: d["datasets"][0].update(split=["folder8", "folder8"]), "repeats a split"),
+        (lambda d: d["datasets"][0].update(label_map={"25": "30"}), "text labels only"),
+    ],
+)
+def test_invalid_age_protocols(change, message: str) -> None:
+    data = age_base()
+    change(data)
+    assert any(message in e for e in errors(data))
+
+
+def test_text_options_are_refused_for_text_metrics() -> None:
+    data = base()
+    data.update(protocol="protocol/2", clip=[0, 1])
+    assert any("numeric metrics" in e for e in errors(data))
+
+
+def test_averages_of_numbers() -> None:
+    from tysirai.eval.metrics.regression import score_numbers
+
+    p = load_protocol("age/agedb@v1")
+    scores = {}
+    for i, d in enumerate(p.datasets):  # MAE i on split i, with 1 + i samples
+        scores[d.name] = score_numbers([float(i)] * (1 + i), [0.0] * (1 + i), metrics=p.metrics)
+    avg = p.averages(scores)["splits"]
+    assert avg["mae"] == pytest.approx(2.0)  # (0 + 1 + 2 + 3 + 4) / 5
+    assert avg["mae_weighted"] == pytest.approx((0 + 2 + 6 + 12 + 20) / 15)
+    scores["split0"] = score_numbers([None], [1.0], metrics=p.metrics)
+    assert p.averages(scores)["splits"]["mae"] is None  # a test set without a scored sample
+
+
+def test_a_text_protocol_has_no_prefix() -> None:
+    data = base()
+    data.update(protocol="protocol/2", prefix={"graph": "p.json", "output": "x"})
+    assert any("do not run a prefix" in e for e in errors(data))
