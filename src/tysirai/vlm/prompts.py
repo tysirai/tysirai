@@ -18,7 +18,7 @@ from tysirai.core.types import Chat, Port, Tensor
 __all__ = ["ChatPrompt"]
 
 
-@register_node("vlm.ChatPrompt@1")
+@register_node("vlm.ChatPrompt@1", roles={"prompt": "chat"})
 class ChatPrompt(Node):
     """One conversation per image: an optional system message, then a user message with the
     image and the instruction `text`.

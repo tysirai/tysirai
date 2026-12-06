@@ -46,7 +46,7 @@ class AttentionCell(nn.Module):
         return hidden, alpha
 
 
-@register_node("str.TextRecognitionAttentionModel@1")
+@register_node("str.TextRecognitionAttentionModel@1", roles={"prediction": "attention"})
 class TextRecognitionAttentionModel(Node):
     """Attention decoder with greedy decoding, as DTR ran it at evaluation.
 

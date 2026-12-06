@@ -17,6 +17,7 @@ generated from it.
 | `licenses` | `code`, `weights` and `training_data`, all required (`unknown` is allowed). |
 | `files` | SHA-256 of every file of the model folder, except the card and the files of the hosts: `manifest.json` and `README.md` (generated from the card). |
 | `taxonomy` | The taxonomy record, generated from the graph: the task, the version of its taxonomy, and the nodes in each role with their family and method (see [Taxonomy](taxonomy.md)). |
+| `blueprint_note` | Why the model does not fit the blueprint of its task, when it does not (optional). `check_card` reports a misfit without a note. |
 | `fidelity` | Folder of the fidelity set and the tolerance of each output (optional). |
 | `model_type` | The model type facet of the taxonomy: `classical`, `specialized` (default), `foundation`, `vlm`, `llm`, `generalist` or `hybrid` (classical and deep parts). Boards show and filter it. |
 | `external` | Models that `external` nodes of the graph load from their own repositories (VLMs): `repository`, `revision` (a full commit SHA) and `license` of each. Every such node of the graph must load one of them, at that commit, and every listed model must be loaded (optional; empty for most models). |

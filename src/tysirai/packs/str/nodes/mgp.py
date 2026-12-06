@@ -53,7 +53,11 @@ def _transformers() -> Any:
     return transformers
 
 
-@register_node("str.MGPSTRModel@1")
+@register_node(
+    "str.MGPSTRModel@1",
+    roles={"backbone": "vit", "prediction": "multi_granularity"},
+    method="mgp_str",
+)
 class MGPSTRModel(Node):
     """The MGP-STR network: images `(B, C, 32, 128)` in [0, 1] to the logits of its three
     heads, each `(B, max_token_length, labels)`.
@@ -147,7 +151,7 @@ def decode_head(
     return texts, torch.stack(scores) if scores else logits.new_zeros((0,))
 
 
-@register_node("str.MGPSTRCharDecoder@1")
+@register_node("str.MGPSTRCharDecoder@1", roles={"decoder": "multi_granularity"}, method="mgp_str")
 class MGPSTRCharDecoder(Node):
     """Decodes the character head: class 0 is `[GO]`, 1 is the end `[s]`, then `characters`."""
 
@@ -167,7 +171,9 @@ class MGPSTRCharDecoder(Node):
         return {"labels": texts, "scores": scores}
 
 
-@register_node("str.MGPSTRSubwordDecoder@1")
+@register_node(
+    "str.MGPSTRSubwordDecoder@1", roles={"decoder": "multi_granularity"}, method="mgp_str"
+)
 class MGPSTRSubwordDecoder(Node):
     """Decodes a subword head with the tokenizer of `model` at the commit `revision`: the BPE
     head with GPT-2's (`end_id` 2) and the WordPiece head with BERT's (`end_id` 102, and
@@ -223,7 +229,7 @@ class MGPSTRSubwordDecoder(Node):
         return {"labels": texts, "scores": scores}
 
 
-@register_node("str.MGPSTRFusion@1")
+@register_node("str.MGPSTRFusion@1", roles={"decoder": "multi_granularity"}, method="mgp_str")
 class MGPSTRFusion(Node):
     """The answer of the most confident head, per image; on ties the first of characters,
     BPE, WordPiece. When no head has a confidence above 0 the answer is empty (the original

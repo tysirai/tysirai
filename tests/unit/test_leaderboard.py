@@ -97,6 +97,7 @@ def test_build_writes_rows_and_predictions_without_labels(env: dict[str, Any]) -
     assert row["primary"] == pytest.approx((1 + 2 / 3) / 2)  # mean over datasets A and B
     assert row["arxiv"] == "1904.01906" and row["year"] == 2019
     assert row["licenses"] == {"code": "MIT", "weights": "MIT", "training_data": "unknown"}
+    assert row["families"] == {}  # the toy card has no taxonomy record
     out = env["tmp"] / "board"
     board = json.loads((out / "board.json").read_text(encoding="utf-8"))
     assert board["schema"] == BOARD_RESULTS and board["averaged"] == ["A", "B"]
@@ -415,3 +416,13 @@ def test_repeated_sample_ids_fail(env: dict[str, Any]) -> None:  # noqa: F811
     (made.path / "run.json").write_text(json.dumps(record), encoding="utf-8")
     with pytest.raises(BoardError, match="repeats sample ids"):
         build(env, env["tmp"] / "board")
+
+
+def test_the_record_of_a_published_card_2_is_derived(tmp_path: Path) -> None:
+    from tysirai.runs.leaderboard.build import _derived_record
+
+    root = Path(__file__).resolve().parents[2] / "configs" / "str"
+    record = _derived_record(root / "CRNN-STR")
+    assert record is not None and record.blueprint == "text/str@1"
+    assert {r: [e.family for e in es] for r, es in record.roles.items()}["prediction"] == ["ctc"]
+    assert _derived_record(tmp_path) is None  # no graph

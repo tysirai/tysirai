@@ -33,7 +33,7 @@ def _variant(name: str, variant: str) -> None:
         raise ValueError(f"{name}: variant {variant!r} is not supported; only 'DTRB' is ported")
 
 
-@register_node("str.CustomCNNv1@1")
+@register_node("str.CustomCNNv1@1", roles={"backbone": "vgg"}, method="crnn")
 class CustomCNNv1(Node):
     """The 7-layer CNN of CRNN: 512 output channels, height 32 reduced to 1.
 
@@ -79,7 +79,7 @@ class CustomCNNv1(Node):
         return {"features": self.cnn(inputs["images"])}
 
 
-@register_node("str.VGGModel@1")
+@register_node("str.VGGModel@1", roles={"backbone": "vgg"})
 class VGGModel(Node):
     """VGG feature extractor of deep-text-recognition-benchmark (variant `DTRB`).
 
@@ -188,7 +188,7 @@ class ResNet(nn.Module):
         return x
 
 
-@register_node("str.ResNetModel@1")
+@register_node("str.ResNetModel@1", roles={"backbone": "resnet"})
 class ResNetModel(Node):
     """ResNet feature extractor, in two of DTR's variants.
 

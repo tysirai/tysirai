@@ -5,10 +5,10 @@
 
 const B = globalThis.Board;
 const state = {
-  edition: B.LIVE, board: null, rows: [], type: B.ALL, every: false, sort: null, request: 0,
+  edition: B.LIVE, board: null, rows: [], type: B.ALL, family: B.ALL, every: false, sort: null, request: 0,
 };
-/** The rows of the selected model type. */
-const shown = () => B.filterRows(state.rows, state.type);
+/** The rows of the selected model type and prediction family. */
+const shown = () => B.filterRows(state.rows, state.type, state.family);
 const $ = (id) => document.getElementById(id);
 
 function el(tag, attrs = {}, text = "") {
@@ -186,8 +186,23 @@ function setTypes() {
   $("type-control").hidden = names.length < 2;
 }
 
+/** The prediction family selector (CTC, attention, ...): shown when the rows have families. */
+function setFamilies() {
+  const select = $("family");
+  const names = B.families(state.rows);
+  // a hidden filter must not hide rows
+  if (!names.includes(state.family) || names.length < 2) state.family = B.ALL;
+  select.replaceChildren(
+    el("option", { value: B.ALL }, "All families"),
+    ...names.map((f) => el("option", { value: f }, f.replaceAll("_", " "))),
+  );
+  select.value = state.family;
+  $("family-control").hidden = names.length < 2;
+}
+
 function drawAll() {
   setTypes();
+  setFamilies();
   setYAxes();
   drawLeaderboard();
   drawDataset();
@@ -235,6 +250,10 @@ async function start() {
   $("edition").addEventListener("change", (e) => load(e.target.value));
   $("type").addEventListener("change", (e) => {
     state.type = e.target.value;
+    drawAll();
+  });
+  $("family").addEventListener("change", (e) => {
+    state.family = e.target.value;
     drawAll();
   });
   $("every").addEventListener("change", (e) => {

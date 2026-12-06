@@ -43,7 +43,11 @@ def _transformers() -> Any:
     return transformers
 
 
-@register_node("str.CLIP4STRModel@1")
+@register_node(
+    "str.CLIP4STRModel@1",
+    roles={"backbone": "foundation_encoder", "prediction": "parallel_lm"},
+    method="clip4str",
+)
 class CLIP4STRModel(Node):
     """CLIP4STR: images `(B, 3, 224, 224)` normalized with the CLIP statistics, to the logits of
     the cross-modal decoder `(B, steps, num_classes)`. The defaults are CLIP4STR-B (CLIP

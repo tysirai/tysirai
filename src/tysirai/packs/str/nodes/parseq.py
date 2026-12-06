@@ -242,7 +242,9 @@ class PARSeqDecoding(nn.Module):
         return logits
 
 
-@register_node("str.PARSeqModel@1")
+@register_node(
+    "str.PARSeqModel@1", roles={"backbone": "vit", "prediction": "parallel_lm"}, method="parseq"
+)
 class PARSeqModel(Node):
     """PARSeq: images `(B, 3, H, W)`, normalized to [-1, 1], to the logits of each decoding
     step `(B, steps, num_classes)`. The defaults are PARSeq (base) of the release: 32 x 128
@@ -284,7 +286,7 @@ class PARSeqModel(Node):
         return {"logits": self.parseq(memory)}
 
 
-@register_node("str.PARSeqTokenizer@1")
+@register_node("str.PARSeqTokenizer@1", roles={"decoder": "parallel_lm"})
 class PARSeqTokenizer(Node):
     """Greedy decoding of the PARSeq tokenizer: the best class at each step, cut at the first
     end (class 0); class `i` is `characters[i - 1]`. The confidence multiplies the step

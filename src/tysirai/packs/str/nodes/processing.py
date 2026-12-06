@@ -50,7 +50,7 @@ def _as_statistic(value: Any) -> float | torch.Tensor:
     return torch.tensor([float(v) for v in value]).view(-1, 1, 1)
 
 
-@register_node("str.ImageProcessor@1")
+@register_node("str.ImageProcessor@1", roles={"processor": "resize"})
 class ImageProcessor(Node):
     """Converts a batch of images to the input of an STR model, as DTR did for a tensor.
 

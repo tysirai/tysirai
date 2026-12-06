@@ -164,9 +164,21 @@ function typeTitle(type) {
   return TYPE_TITLES[type] || type;
 }
 
-/** The rows of one model type, or all rows; ranks stay those of the whole board. */
-function filterRows(rows, type) {
-  return type === ALL ? rows : rows.filter((r) => typeOf(r) === type);
+/** The prediction families of a row (from its taxonomy record); none for older boards. */
+function familiesOf(row) {
+  return ((row.families || {}).prediction) || [];
+}
+
+/** The prediction families present on the board, sorted. */
+function families(rows) {
+  return [...new Set(rows.flatMap(familiesOf))].sort();
+}
+
+/** The rows of one model type and one prediction family (or all); ranks stay those of the
+ * whole board. */
+function filterRows(rows, type, family = ALL) {
+  return rows.filter((r) => (type === ALL || typeOf(r) === type)
+    && (family === ALL || familiesOf(r).includes(family)));
 }
 
 /** Header of the interval column, for example "95% CI"; null for boards without intervals
@@ -284,7 +296,7 @@ const ASCENDING = ["Rank", "Group", "Board rank"];
 const Board = {
   RESULTS_REPO, LIVE, ALL, GROUP_TITLES, X_AXES, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
-  filterRows, table, datasetTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
+  families, filterRows, table, datasetTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
   datasetsTable,
 };
 

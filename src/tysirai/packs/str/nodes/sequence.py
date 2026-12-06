@@ -39,7 +39,7 @@ class BidirectionalLSTM(nn.Module):
         return self.linear(recurrent)
 
 
-@register_node("str.BiLSTMModel@1")
+@register_node("str.BiLSTMModel@1", roles={"sequence": "bilstm"})
 class BiLSTMModel(Node):
     """Stacked `BidirectionalLSTM` layers: `input_size` to each of `hidden_sizes`, then to
     `output_size`; with no hidden sizes, one layer of hidden size `input_size`.

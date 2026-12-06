@@ -8,6 +8,9 @@ DTR, so that DTR weights (`pipeline_modules.<node>.*`) map one to one to ours
 (`nodes.<node>.*`). See docs/str-nodes.md.
 """
 
+from importlib.resources import files
+
+from tysirai.core.taxonomy import register_blueprint, register_taxonomy
 from tysirai.packs.str.nodes.abinet import ABINetModel
 from tysirai.packs.str.nodes.aster import ASTERSequenceModelingWrapper, ASTERTPSModel
 from tysirai.packs.str.nodes.backbones import CustomCNNv1, ResNetModel, VGGModel
@@ -38,6 +41,9 @@ from tysirai.packs.str.nodes.tokenizers import (
 )
 from tysirai.packs.str.nodes.transformation import TPSModel
 from tysirai.packs.str.nodes.vlm import WordParser
+
+register_taxonomy(files("tysirai.packs.str") / "taxonomy.yaml")
+register_blueprint(files("tysirai.packs.str") / "blueprints" / "text-str.yaml")
 
 __all__ = [
     "ABINetModel",

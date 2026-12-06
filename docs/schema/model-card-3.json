@@ -331,6 +331,25 @@
           },
           "title": "Roles",
           "type": "object"
+        },
+        "blueprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Blueprint"
+        },
+        "misfit": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Misfit",
+          "type": "array"
         }
       },
       "title": "TaxonomyRecord",
@@ -465,6 +484,19 @@
         }
       ],
       "default": null
+    },
+    "blueprint_note": {
+      "anyOf": [
+        {
+          "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Blueprint Note"
     },
     "model_type": {
       "default": "specialized",

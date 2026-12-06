@@ -94,6 +94,15 @@ assert.deepStrictEqual(B.types(typed), ["specialized", "vlm"]);
 assert.deepStrictEqual(B.types(rows), ["specialized"]);  // rows without type: specialized
 assert.deepStrictEqual(B.filterRows(typed, "vlm").map((r) => r.rank), [2]);
 assert.strictEqual(B.filterRows(typed, B.ALL).length, 2);
+const fam = [
+  row(1, "tysirai/CRNN-STR", 0.9, 0.5, { families: { prediction: ["ctc"] } }),
+  row(2, "tysirai/PARSeq-STR", 0.8, 0.6, { families: { prediction: ["parallel_lm"] } }),
+  row(3, "tysirai/Old-STR", 0.7, 0.6),
+];
+assert.deepStrictEqual(B.families(fam), ["ctc", "parallel_lm"]);
+assert.deepStrictEqual(B.filterRows(fam, B.ALL, "ctc").map((r) => r.rank), [1]);
+assert.strictEqual(B.filterRows(fam, B.ALL).length, 3);
+assert.deepStrictEqual(B.filterRows(fam, "vlm", "ctc"), []);
 const tt = B.table(board, typed, false);
 assert.deepStrictEqual(tt.headers.slice(0, 4), ["Rank", "Model", "Type", "Average"]);
 assert.strictEqual(tt.rows[1][2].text, "VLM");

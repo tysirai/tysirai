@@ -35,7 +35,7 @@ ENGINES = frozenset({"transformers"})
 INPUT_MODES = frozenset({"chat", "prompt", "image_only"})
 
 
-@register_node("vlm.External@1")
+@register_node("vlm.External@1", roles={"generate": "vlm"})
 class External(Node):
     """Greedy generation with a `transformers` image-text-to-text model.
 
