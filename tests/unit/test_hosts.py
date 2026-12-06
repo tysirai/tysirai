@@ -183,9 +183,13 @@ def test_protocols_are_structural(tmp_path: Path) -> None:
     assert isinstance(Dummy(), Publisher)
 
 
-def test_empty_config_file_has_no_hosts(tmp_path: Path) -> None:
+def test_config_file_without_hosts_has_the_default_hosts(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     path.write_text("", encoding="utf-8")
+    assert load_config(path).hosts == default_config().hosts
+    path.write_text("data_roots: [/data]\n", encoding="utf-8")
+    assert load_config(path).hosts == default_config().hosts
+    path.write_text("hosts: []\n", encoding="utf-8")
     assert load_config(path).hosts == []
 
 

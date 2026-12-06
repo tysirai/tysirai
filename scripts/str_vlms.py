@@ -1,10 +1,10 @@
 """Graphs, model folders, fidelity sets and cards of the STR VLMs (issue 81).
 
-The VLMs are listed in `configs/str/vlms.yaml`. A VLM model of TysirAI is a graph of three
+The VLMs are listed in `catalog/configs/str/vlms.yaml`. A VLM model of TysirAI is a graph of three
 nodes (`vlm.ChatPrompt@1`, `vlm.External@1`, `str.WordParser@1`); its weights stay in their
 own repository, pinned to a commit, so the model folder holds no weights of its own.
 
-    python scripts/str_vlms.py configs                             # configs/str/<name>/config.json
+    python scripts/str_vlms.py configs          # catalog/configs/str/<name>/config.json
     python scripts/str_vlms.py stage --staging DIR --device cuda   # folders, fidelity sets, cards
 
 1. `configs` writes the graph of every VLM from `vlms.yaml`.
@@ -30,7 +30,7 @@ import torch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIGS = ROOT / "configs" / "str"
+CONFIGS = ROOT / "catalog" / "configs" / "str"
 VLMS_FILE = CONFIGS / "vlms.yaml"
 ORG = "tysirai"
 VERSION = "v1"

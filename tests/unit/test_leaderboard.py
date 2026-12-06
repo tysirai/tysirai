@@ -275,7 +275,7 @@ def test_paper_links(paper: str, expected: dict[str, Any]) -> None:
 def test_the_str_board_specification_is_valid() -> None:
     from tysirai.runs.leaderboard import load_board
 
-    board = load_board(Path(__file__).parents[2] / "boards" / "str.yaml")
+    board = load_board(Path(__file__).parents[2] / "catalog" / "boards" / "str.yaml")
     assert board.protocol == "str/benchmark@v1" and len(board.models) == 25
 
 
@@ -295,7 +295,7 @@ def test_cli_reports_every_missing_run(tmp_path: Path, monkeypatch: pytest.Monke
         "tysirai.runs.leaderboard.build.published_model",
         lambda name: PublishedModel(ModelCard.parse(CARD), dict(FILES)),
     )
-    spec_file = Path(__file__).parents[2] / "boards" / "str.yaml"
+    spec_file = Path(__file__).parents[2] / "catalog" / "boards" / "str.yaml"
     result = CliRunner().invoke(
         app, ["leaderboard", "build", str(spec_file), "--out", str(tmp_path / "o")]
     )
@@ -421,7 +421,7 @@ def test_repeated_sample_ids_fail(env: dict[str, Any]) -> None:  # noqa: F811
 def test_the_record_of_a_published_card_2_is_derived(tmp_path: Path) -> None:
     from tysirai.runs.leaderboard.build import _derived_record
 
-    root = Path(__file__).resolve().parents[2] / "configs" / "str"
+    root = Path(__file__).resolve().parents[2] / "catalog" / "configs" / "str"
     record = _derived_record(root / "CRNN-STR")
     assert record is not None and record.blueprint == "text/str@1"
     assert {r: [e.family for e in es] for r, es in record.roles.items()}["prediction"] == ["ctc"]

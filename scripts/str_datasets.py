@@ -1,4 +1,4 @@
-"""Build the dataset cards of the STR catalog from `configs/str/datasets.yaml` and a copy.
+"""Build the dataset cards of the STR catalog from `catalog/configs/str/datasets.yaml` and a copy.
 
 The cards name only the official sources of the data. The copy each card is built from is a
 Hugging Face dataset repository given in a separate file, `--mirrors` (`<name>: <org/repo>`),
@@ -38,7 +38,7 @@ from huggingface_hub import HfApi, HfFileSystem
 from tysirai.catalog.cards import CARD_FILE, DatasetCard
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs" / "str" / "datasets.yaml"
+CONFIG = ROOT / "catalog" / "configs" / "str" / "datasets.yaml"
 CATALOG = ROOT / "catalog" / "datasets"
 _FILE = re.compile(r"^data/(?P<split>[A-Za-z0-9_]+?)-\d{5}-of-\d{5}(?:-[0-9a-f]+)?\.parquet$")
 

@@ -1,6 +1,6 @@
 """Build a board from runs: one checked run per model, written as rows and predictions.
 
-    report = build_board(load_board("boards/str.yaml"), [RunStore()], Path("out"))
+    report = build_board(load_board("catalog/boards/str.yaml"), [RunStore()], Path("out"))
 
 For each model of the specification, the build takes a run of the run stores that:
 

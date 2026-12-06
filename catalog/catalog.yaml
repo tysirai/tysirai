@@ -1,0 +1,4 @@
+# The core catalog of TysirAI: dataset cards and manifests, protocols, boards, zoo configurations
+# and stacks. No data and no weights. Published as `tysirai/catalog` on the configured hosts.
+schema: catalog/1
+name: tysirai/catalog

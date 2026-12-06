@@ -101,7 +101,7 @@ cards = load_catalog("catalog/datasets")  # every card, keyed by name; CardError
 ## 4. The STR catalog
 
 The cards of `catalog/datasets/` are built by `scripts/str_datasets.py` from
-`configs/str/datasets.yaml` (the facts we checked: titles, papers, sources, terms) and from the
+`catalog/configs/str/datasets.yaml` (the facts we checked: titles, papers, sources, terms) and from the
 Hugging Face mirrors (revision, SHA-256 of every file, rows of every split, counted from the
 parquet footers). The script compares each split size with the size the mirror declares and with
 the size stated in the configuration; `--check` compares the cards in the catalog with a new

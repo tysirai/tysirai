@@ -39,7 +39,10 @@ from typing import Any
 import torch
 
 from tysirai.catalog.scanner import Registry
-from tysirai.core.model import GraphModel
+from tysirai.catalog.source import CatalogUnavailableError
+from tysirai.catalog.source import in_use as catalog_in_use
+from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
+from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.loaders import SplitSource, read_split, resolve_split
 from tysirai.eval.complexity import complexity
@@ -218,6 +221,12 @@ def evaluate(
         if not prefix_path.is_file():
             raise EvaluationError(f"the prefix graph {protocol.prefix_path()} is missing")
         prefix_doc = json.loads(prefix_path.read_text(encoding="utf-8"))
+        risky = [] if trust_code else untrusted_types(load_document(prefix_doc))
+        if risky:  # the catalog is published content: the same rule as a published model
+            raise UntrustedCodeError(
+                f"the prefix graph {prefix_path.name} names code that building it would run: "
+                f"{risky}. Review the protocol, then evaluate with trust_code=True"
+            )
     identity: dict[str, Any] = {
         "model": model_id,
         "protocol": {
@@ -274,6 +283,13 @@ def _make_run(
 ) -> Run:
     """Evaluate into the work folder of the run, then complete it (called under the lock)."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
+    # the catalog that gave the protocol; else the one in use (before the long part), if any
+    catalog = protocol.catalog
+    if catalog is None:
+        try:
+            catalog = catalog_in_use()
+        except (CatalogUnavailableError, OSError):  # provenance only: the run reads no core catalog
+            catalog = None
     place = taxonomy_record(model.graph)  # an unknown term fails before the long part
     work = store.partial(rid)
     model = model.to(device).eval()
@@ -372,6 +388,7 @@ def _make_run(
         "model": {"name": _public_name(model), "provenance": model.provenance},
         "taxonomy": place.model_dump(mode="json", exclude_none=True),
         "protocol": protocol.ref,
+        "catalog": catalog,  # not hashed: the card hashes of the identity fix the data
         "settings": {"device": device, "batch_size": batch_size},
         "environment": environment(device),
         "complexity": measured,

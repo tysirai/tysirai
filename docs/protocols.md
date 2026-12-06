@@ -2,8 +2,8 @@
 
 A protocol fixes every choice that changes a number: the datasets and their splits, the labels,
 the preprocessing (with a prefix graph run before every model), the normalization or the
-clipping, the metrics and the averages. It is a versioned file of a
-pack, `packs/<pack>/protocols/<name>-<version>.yaml`, named `<pack>/<name>@<version>`. A run
+clipping, the metrics and the averages. It is a versioned file of the
+core catalog, `protocols/<pack>/<name>-<version>.yaml`, named `<pack>/<name>@<version>`. A run
 records the protocol it used, and any change of a choice is a new version.
 
 ```python

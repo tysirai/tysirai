@@ -3,7 +3,7 @@
     python scripts/str_compare.py [--reference FILE] [--markdown OUT]
 
 The runs are read from the run store (`TYSIRAI_RUNS`): for each model of the STR board
-(`boards/str.yaml`, at the version it pins), the latest complete run of `str/benchmark@v1`
+(`catalog/boards/str.yaml`, at the version it pins), the latest complete run of `str/benchmark@v1`
 without a limit. `--reference` is a YAML file of reference
 word accuracies in percent, `{model: {dataset or group: value}}` (dataset and group names of
 the protocol), for example the tables of a paper. With it, the script prints per model every
@@ -26,7 +26,7 @@ from tysirai.runs.leaderboard import load_board
 from tysirai.runs.store import RunError, RunStore
 
 PROTOCOL = "str/benchmark@v1"
-BOARD = Path(__file__).parents[1] / "boards" / "str.yaml"
+BOARD = Path(__file__).parents[1] / "catalog" / "boards" / "str.yaml"
 
 
 def latest_runs(store: RunStore, models: list[str]) -> dict[str, Any]:

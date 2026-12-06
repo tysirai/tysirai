@@ -80,7 +80,7 @@ pip install "tysirai[vision,vlm]"
 1. `MGPSTRModel` wraps `MgpstrForSceneTextRecognition` of `transformers`. `transformers` uses one LayerNorm epsilon for the whole model; the original uses 1e-6 in the transformer blocks and 1e-5 in the A3 modules, so `block_norm_eps` sets the epsilon of the blocks. With it, the logits of the original and of the node agree within 3e-4 on MGP-STR-Base.
 2. The decoders follow the test of the original (`test_final.py`): the best class at each step after the first, cut at the end string; the confidence is the product of the step probabilities up to the end, and 0 when the end is missing or nothing is left. The character head ends at `[s]` (class 1). The BPE head is decoded with the slow GPT-2 tokenizer (`openai-community/gpt2`, `end_id` 2) and the WordPiece head with the slow BERT tokenizer (`google-bert/bert-base-uncased`, `end_id` 102, `remove_spaces`), each at a pinned commit and without running code of the repository.
 3. `MGPSTRFusion` keeps the answer of the most confident head, the first of characters, BPE, WordPiece on ties; the answer is empty when no head has a confidence above 0.
-4. The converted models come from the original release with `configs/str/<name>/weight_map.yaml`, and their fidelity sets from the original code (`scripts/str_models.py reference`, `scripts/str_original.py`), not from DTR.
+4. The converted models come from the original release with `catalog/configs/str/<name>/weight_map.yaml`, and their fidelity sets from the original code (`scripts/str_models.py reference`, `scripts/str_original.py`), not from DTR.
 
 ### 1.5 PARSeq
 

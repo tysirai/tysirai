@@ -1,0 +1,135 @@
+"""The core catalog source: a local folder, or a published item fetched, cached and refreshed."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from tysirai.catalog import source
+from tysirai.catalog.source import CatalogUnavailableError, core_root, in_use, status
+from tysirai.cli.main import app
+from tysirai.hosts.filesystem import FilesystemHost
+
+runner = CliRunner()
+
+
+def _catalog(path: Path, marker: str = "schema: catalog/1\n") -> Path:
+    (path / "protocols").mkdir(parents=True)
+    (path / "catalog.yaml").write_text(marker, encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FilesystemHost:
+    """A host holding `tysirai/catalog@v1`, the only host of the user configuration."""
+    home = tmp_path / "home"
+    home.mkdir()
+    root = (tmp_path / "store").as_posix()
+    (home / "config.yaml").write_text(
+        f"hosts:\n  - {{name: lab, kind: filesystem, root: '{root}'}}\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("TYSIRAI_HOME", str(home))
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
+    monkeypatch.delenv("TYSIRAI_CATALOG")
+    host = FilesystemHost("lab", root, cache=tmp_path / "host-cache")
+    host.publish(_catalog(tmp_path / "v1"), "tysirai/catalog", "v1")
+    return host
+
+
+def test_a_local_folder_is_used_as_it_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = _catalog(tmp_path / "mine")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + folder.as_posix())
+    assert core_root() == folder
+    assert in_use() == "local folder"  # never a path in a run record
+
+
+def test_a_folder_without_the_marker_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + tmp_path.as_posix())
+    with pytest.raises(CatalogUnavailableError, match=r"catalog\.yaml"):
+        core_root()
+    bad = _catalog(tmp_path / "bad", marker="schema: other/1\n")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + bad.as_posix())
+    with pytest.raises(CatalogUnavailableError, match="catalog/1"):
+        core_root()
+
+
+def test_fetch_cache_refresh_and_pin(
+    lab: FilesystemHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = core_root()
+    assert (first / "catalog.yaml").is_file()
+    state = json.loads((tmp_path / "home" / "catalog.json").read_text(encoding="utf-8"))
+    assert (state["ref"], state["name"]) == ("tysirai/catalog", "tysirai/catalog@v1")
+    assert in_use() == "tysirai/catalog@v1"
+
+    lab.publish(_catalog(tmp_path / "v2"), "tysirai/catalog", "v2")
+    assert core_root() == first  # kept until a refresh, without asking the host
+    assert status()["latest"] == "tysirai/catalog@v2"
+    core_root(refresh=True)
+    assert in_use() == "tysirai/catalog@v2"
+
+    shutil.rmtree(tmp_path / "store")  # offline: the cached copy is still used
+    assert (core_root() / "catalog.yaml").is_file()
+    assert "latest_error" in status()
+
+    monkeypatch.setenv("TYSIRAI_CATALOG", "tysirai/catalog@v1")  # a pin is a new setting
+    with pytest.raises(CatalogUnavailableError, match="tysirai catalog refresh"):
+        core_root()
+
+
+def test_pinned_version(
+    lab: FilesystemHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lab.publish(_catalog(tmp_path / "v2"), "tysirai/catalog", "v2")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "tysirai/catalog@v1")
+    core_root()
+    assert in_use() == "tysirai/catalog@v1"
+    assert status(latest=False) == {"setting": "tysirai/catalog@v1", "in_use": "tysirai/catalog@v1"}
+
+
+def test_cli_status_and_refresh(lab: FilesystemHost) -> None:
+    result = runner.invoke(app, ["catalog", "status", "--offline", "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == {"setting": "tysirai/catalog", "in_use": None}
+    result = runner.invoke(app, ["catalog", "refresh"])
+    assert result.exit_code == 0, result.output
+    assert "tysirai/catalog@v1" in result.output
+    assert source.in_use() == "tysirai/catalog@v1"
+
+
+def test_a_folder_does_not_shadow_a_board_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.cli.main import _board_file
+
+    folder = _catalog(tmp_path / "mine")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + folder.as_posix())
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "str").mkdir()
+    assert _board_file("str") == folder / "boards" / "str.yaml"
+
+
+def test_a_protocol_records_the_catalog_that_gave_it(lab: FilesystemHost, tmp_path: Path) -> None:
+    from tysirai.eval.protocol import load_protocol
+
+    v2 = _catalog(tmp_path / "v2")
+    shutil.copytree(
+        Path(__file__).parents[2] / "catalog" / "protocols", v2 / "protocols", dirs_exist_ok=True
+    )
+    lab.publish(v2, "tysirai/catalog", "v2")
+    core_root(refresh=True)
+    protocol = load_protocol("str/benchmark@v1")
+    assert protocol.catalog == "tysirai/catalog@v2"
+
+
+def test_a_protocol_file_records_a_local_file(tmp_path: Path) -> None:
+    from tysirai.eval.protocol import Protocol
+
+    path = Path(__file__).parents[2] / "catalog" / "protocols" / "str" / "benchmark-v1.yaml"
+    assert Protocol.load(path).catalog == "local file"

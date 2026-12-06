@@ -18,7 +18,7 @@ import pytest
 from tysirai.models.fidelity import check_model
 
 ENABLED = os.environ.get("TYSIRAI_ZOO") == "1"
-BOARDS = sorted((Path(__file__).parents[2] / "boards").glob("*.yaml"))
+BOARDS = sorted((Path(__file__).parents[2] / "catalog" / "boards").glob("*.yaml"))
 
 
 def _models() -> list[str]:

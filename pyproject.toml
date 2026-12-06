@@ -80,10 +80,6 @@ age = "tysirai.packs.age.faces"
 [tool.hatch.build.targets.wheel]
 packages = ["src/tysirai"]
 
-[tool.hatch.build.targets.wheel.force-include]
-# The core dataset catalog (cards only, no data), found by tysirai.catalog.tiers.core_catalog.
-"catalog/datasets" = "tysirai/_catalog/datasets"
-
 [tool.hatch.build.targets.sdist]
 include = ["src/tysirai", "catalog", "tests", "README.md", "LICENSE", "NOTICE", "pyproject.toml"]
 

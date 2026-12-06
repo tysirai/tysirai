@@ -14,7 +14,7 @@ from tysirai.core.graph import Graph
 from tysirai.core.schema import load_document
 
 ROOT = Path(__file__).resolve().parents[2]
-CONFIGS = ROOT / "configs" / "str"
+CONFIGS = ROOT / "catalog" / "configs" / "str"
 FIXTURES = ROOT / "tests" / "fixtures" / "dtr"
 MODELS: dict[str, dict[str, Any]] = yaml.safe_load(
     (CONFIGS / "models.yaml").read_text(encoding="utf-8")

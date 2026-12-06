@@ -2,9 +2,9 @@
 
     python scripts/age_models.py stage --staging DIR [--device cuda]
 
-Each model has its graph in `configs/age/<name>/config.json`. `stage` saves the graph as a model
-folder `DIR/<name>`, runs it on the 8 drawn faces of `age_vlms.py` (no photograph of a person)
-and writes the fidelity set, then the card, checked with `check_card`.
+Each model has its graph in `catalog/configs/age/<name>/config.json`. `stage` saves the graph as
+a model folder `DIR/<name>`, runs it on the 8 drawn faces of `age_vlms.py` (no photograph of a
+person) and writes the fidelity set, then the card, checked with `check_card`.
 
 1. `MiVOLO-v2-Age`: MiVOLO v2 (`age.MiVOLO@1`), weights of `iitolstykh/mivolo_v2` at a pinned
    commit, CC BY-NC 4.0, loaded from that repository and not copied.
@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIGS = ROOT / "configs" / "age"
+CONFIGS = ROOT / "catalog" / "configs" / "age"
 FIDELITY = "fidelity"
 MODELS: dict[str, dict[str, Any]] = {
     "MiVOLO-v2-Age": {

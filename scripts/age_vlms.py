@@ -1,11 +1,11 @@
 """Graphs, model folders, fidelity sets and cards of the age VLMs (issue 115).
 
-The VLMs are listed in `configs/age/vlms.yaml`; each comes from an entry of
-`configs/str/vlms.yaml` (the same repository and commit as on the STR board). An age VLM is a
-graph of three nodes: `vlm.ChatPrompt@1` with the prompt `age_integer_v1`, `vlm.External@1`,
+The VLMs are listed in `catalog/configs/age/vlms.yaml`; each comes from an entry of
+`catalog/configs/str/vlms.yaml` (the same repository and commit as on the STR board). An age VLM
+is a graph of three nodes: `vlm.ChatPrompt@1` with the prompt `age_integer_v1`, `vlm.External@1`,
 and `age.IntegerParser@1`. Its weights stay in their own repository.
 
-    python scripts/age_vlms.py configs                             # configs/age/<name>/config.json
+    python scripts/age_vlms.py configs          # catalog/configs/age/<name>/config.json
     python scripts/age_vlms.py stage --staging DIR --device cuda   # folders, fidelity sets, cards
 
 1. `configs` writes the graph of every VLM.
@@ -29,7 +29,7 @@ import torch
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIGS = ROOT / "configs" / "age"
+CONFIGS = ROOT / "catalog" / "configs" / "age"
 VLMS_FILE = CONFIGS / "vlms.yaml"
 ORG = "tysirai"
 VERSION = "v1"

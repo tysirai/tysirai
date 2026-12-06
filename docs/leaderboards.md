@@ -5,8 +5,8 @@ published model at a pinned version, evaluated by TysirAI on the board's protoco
 [Evaluation and runs](evaluation.md)).
 
 ```bash
-tysirai leaderboard build boards/str.yaml --out board/
-tysirai leaderboard build boards/str.yaml --out board/ --runs /path/to/runs --runs /other/runs
+tysirai leaderboard build str --out board/
+tysirai leaderboard build str --out board/ --runs /path/to/runs --runs /other/runs
 ```
 
 ## 1. Specification
@@ -37,7 +37,7 @@ models:
 | `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
 | `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). |
 
-The STR board is [boards/str.yaml](../boards/str.yaml): the 18 STR models and the 7 VLMs on
+The STR board is [catalog/boards/str.yaml](../catalog/boards/str.yaml): the 18 STR models and the 7 VLMs on
 `str/benchmark@v1`, ranked by the mean word accuracy over the 17 averaged datasets
 (`incomplete-ori` is reported but not averaged).
 
@@ -167,7 +167,7 @@ Before a release, the board is built again with the new version, from the same r
 compared with the published board (TYSIR.md 5.10, item 4):
 
 ```bash
-python scripts/release_check.py boards/str.yaml --runs RUNS [--revision main | --published DIR]
+python scripts/release_check.py catalog/boards/str.yaml --runs RUNS [--revision main | --published DIR]
 ```
 
 For every model, the run, the primary value, the averages, the group averages and the scores of

@@ -218,7 +218,7 @@ def test_a_node_does_not_couple_with_itself() -> None:
 
 def test_every_str_model_fits_its_blueprint() -> None:
     """The 25 models of the STR board: 18 fit text/str, the 7 VLMs fit vlm."""
-    root = Path(__file__).resolve().parents[2] / "configs" / "str"
+    root = Path(__file__).resolve().parents[2] / "catalog" / "configs" / "str"
     fits = {}
     for path in sorted(root.glob("*-STR/config.json")):
         record = taxonomy_record(Graph.build(path))
@@ -252,7 +252,9 @@ def test_resolved_roles_are_read_only() -> None:
 
 
 def test_a_vlm_of_an_unknown_task_meets_the_vlm_blueprint() -> None:
-    path = Path(__file__).resolve().parents[2] / "configs" / "str" / "Florence-2-large-STR"
+    path = (
+        Path(__file__).resolve().parents[2] / "catalog" / "configs" / "str" / "Florence-2-large-STR"
+    )
     doc = json.loads((path / "config.json").read_text(encoding="utf-8")) | {"task": "text/custom"}
     record = taxonomy_record(Graph.build(doc))
     assert (record.task, record.version, record.blueprint) == ("text/custom", None, "vlm@1")
