@@ -23,6 +23,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Numeric metrics (`tysirai.eval.metrics.regression`): MAE, CS@k, the epsilon-error and the MAE by age group. Images without a face and predictions without a number are counted (`no_face`, `failures`) and not scored.
 - Label readers for folders of images (`register_labels`, the `labels` field of a variant) and the readers of the age datasets, from the pinned split files of Paplham and Franc and the CSV files of IMDB-Clean; `make_manifest.py --assign` gives the split of each file from a table.
 - The age pack registers its taxonomy and blueprints.
+- Age VLMs (`configs/age/vlms.yaml`, `scripts/age_vlms.py`): six VLMs of the STR board, zero-shot, with the prompt `age_integer_v1` and the parser `age.IntegerParser@1` (the first integer of the answer; an answer without a number is a failure, counted and not scored). GOT-OCR 2.0 takes no instruction and is left out.
 
 ### Changed
 
