@@ -11,7 +11,7 @@ with a prefix, `label_std` with `target_std`), then scored by the protocol.
 A protocol with a prefix graph (age: face detection and alignment) runs it on the images of
 each batch; its output feeds the model, and its `found` output marks the samples that are
 scored. The prefix graph is part of the run identity. Numeric predictions are one number per
-sample (a tensor, or a list where `None` is an answer without a number).
+sample (a tensor, or a list); NaN or `None` is an answer without a number.
 
 The run is identified by a hash of the model, the protocol, the data, the limit and the
 framework version (`tysirai.runs.store`): when the store already has that

@@ -1,0 +1,43 @@
+{
+  "schema": "graph/1",
+  "task": "face/age/real",
+  "inputs": {
+    "images": "face"
+  },
+  "nodes": {
+    "prompt": {
+      "type": "vlm.ChatPrompt@1",
+      "args": {
+        "text": "How old is the person in this image? Reply with only one integer, the age in years, nothing else.",
+        "name": "age_integer_v1"
+      },
+      "inputs": {
+        "images": "images"
+      }
+    },
+    "generate": {
+      "type": "vlm.External@1",
+      "args": {
+        "model": "llava-hf/llava-v1.6-mistral-7b-hf",
+        "revision": "2424fdd47412fccc66d91719126b420e9fbd7065",
+        "max_new_tokens": 8,
+        "dtype": "bfloat16",
+        "input_mode": "chat",
+        "max_batch": 4
+      },
+      "inputs": {
+        "chat": "prompt:chat"
+      }
+    },
+    "parse": {
+      "type": "age.IntegerParser@1",
+      "inputs": {
+        "text": "generate:text"
+      }
+    }
+  },
+  "outputs": {
+    "age:years": "parse:years",
+    "text:clean": "parse:clean"
+  }
+}

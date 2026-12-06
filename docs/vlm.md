@@ -53,11 +53,21 @@ pip install "tysirai[vlm]"
 
 The seven VLMs of the DTR study are published as `tysirai/<name>`, at `@v1` for Florence-2-large, GOT-OCR 2.0 and Qwen3-VL-2B and at `@v2` for the other four (`configs/str/vlms.yaml`, built with `scripts/str_vlms.py`): Florence-2-large, GOT-OCR 2.0, Qwen3-VL-2B, Qwen3-VL-8B, Qwen2.5-VL-7B, LLaVA-NeXT (Mistral 7B) and InternVL3-8B. Each is a graph of the three nodes with the settings of the study: the instruction "What word is written in this image? Reply with only the word, nothing else." (Florence-2: the task token `<OCR>`; GOT-OCR 2.0: the prompt of its processor), greedy decoding, at most 16 new tokens, `bfloat16` weights, batches of 16 images (4 for GOT-OCR 2.0, Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, and 2 for Qwen3-VL-8B; the `v2` of the four 7B and 8B models differs from their `v1` only by this setting, since 16 images do not fit in a 24 GB GPU: the batch sizes were measured on the largest images of the benchmark), and the parser in mode `trim`. The repositories hold no weights: their cards list the repository and commit of the VLM (`external`) with its license, and `model_type: vlm`.
 
-## 4. Run identity
+## 4. The VLMs of the age protocols
+
+Six VLMs of the STR board answer the age protocols zero-shot (`configs/age/vlms.yaml`, built with `scripts/age_vlms.py`): Florence-2-large, Qwen3-VL-2B, Qwen3-VL-8B, Qwen2.5-VL-7B, LLaVA-NeXT (Mistral 7B) and InternVL3-8B, with the repository, commit, license and batch size of their STR entry. GOT-OCR 2.0 is left out: it takes no instruction.
+
+1. The input is the aligned face crop of the protocol prefix (`face`).
+2. The prompt `age_integer_v1`: "How old is the person in this image? Reply with only one integer, the age in years, nothing else." Florence-2 gets it as its text prompt.
+3. Greedy decoding, at most 8 new tokens, `bfloat16` weights.
+4. The parser `age.IntegerParser@1` (role `parser`, family `integer`) reads the first integer of the answer (`3.5` gives 3). An answer without a number gives NaN: the evaluator counts it in `failures` and does not score it. The output `text:clean` marks the answers that were only an integer.
+5. The fidelity set is made from 8 drawn faces (shapes, no photograph of a person).
+
+## 5. Run identity
 
 The run identity holds the hash of the graph (see [Evaluation and runs](evaluation.md)). For a VLM, the graph holds the prompt text, the repository and commit of the model, the generation settings and the parser mode: changing any of them gives another run.
 
-## 5. Not yet supported
+## 6. Not yet supported
 
 1. Serving engines (vLLM, SGLang) through the `runtime` section.
 2. Models that need code from their repository (`trust_remote_code`).
