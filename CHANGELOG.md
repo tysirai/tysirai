@@ -7,6 +7,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 
 - `CITATION.cff`: how to cite the framework (GitHub shows it as "Cite this repository"). Releases are archived on Zenodo, and the concept DOI is added to the file after the first archived release.
+- Age dataset cards: AgeDB, CACD, FG-NET, UTKFace, APPA-REAL, IMDB-Clean and FACES (`catalog/datasets/*-Age`), with the terms as their official sources state them ([docs/age-dataset-licenses.md](docs/age-dataset-licenses.md)).
+- Manifests of variants: a variant can list its files and splits in a TSV next to the card (`manifest`, with its SHA-256), for folders of many files. `scripts/make_manifest.py` writes the manifest of a local copy with the standard library only.
+
+### Changed
+
+- Dataset cards are `dataset-card/2` (manifests); a `dataset-card/1` card is read as `/2`.
 
 ## [0.0.5] - 2026-12-05
 

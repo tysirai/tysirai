@@ -6,6 +6,10 @@ labels it carries (samples, layers), its splits with their sizes, and the known 
 data (variants), each with the SHA-256 of every file. The project hosts no data: a card points
 to the copies, and the data scanner recognizes a local copy from its variant.
 
+A variant with many files (a folder of images) lists them in a manifest next to the card
+(`manifests/<variant>.tsv`, schema `dataset-card/2`); the card holds the SHA-256 of the
+manifest, and `DatasetCard.load` reads it into the files and splits of the variant.
+
 A catalog is a folder with one sub-folder per dataset, named after the dataset
 (`<catalog>/<name>/card.yaml`); `load_catalog` reads and checks all of them.
 
@@ -15,6 +19,7 @@ Built on: pydantic, pyyaml.
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import os
 import re
 import uuid
@@ -37,6 +42,7 @@ __all__ = [
     "DatasetLineage",
     "Governance",
     "Layer",
+    "Manifest",
     "Samples",
     "Split",
     "Variant",
@@ -44,7 +50,9 @@ __all__ = [
 ]
 
 CARD_FILE = "card.yaml"
-DATASET_CARD_SCHEMA: Literal["dataset-card/1"] = "dataset-card/1"
+DATASET_CARD_SCHEMA: Literal["dataset-card/2"] = "dataset-card/2"
+"""`dataset-card/2` adds the manifest of a variant; a `dataset-card/1` card is read as `/2`."""
+MANIFEST_HEADER = "split\tpath\tsha256"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 NonEmpty = Annotated[str, Field(min_length=1)]
 Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
@@ -143,6 +151,36 @@ class Split(_Strict):
     note: Line | None = None
 
 
+class Manifest(_Strict):
+    """The file that lists the files of a variant: a path next to the card and its SHA-256."""
+
+    path: NonEmpty
+    """Relative to the folder of the card, for example `manifests/aligned.tsv`."""
+    sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+def read_manifest(text: str) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """Files and splits of a manifest: a TSV with the header `split, path, sha256` and one
+    row per file, in reading order. A file of no split (an annotation file) has an empty
+    split."""
+    lines = text.splitlines()
+    if not lines or lines[0] != MANIFEST_HEADER:
+        raise ValueError(f"the first line must be {MANIFEST_HEADER!r}")
+    files: dict[str, str] = {}
+    splits: dict[str, list[str]] = {}
+    for number, line in enumerate(lines[1:], start=2):
+        parts = line.split("\t")
+        if len(parts) != 3:
+            raise ValueError(f"line {number}: expected 3 columns")
+        split, path, sha = parts
+        if path in files:
+            raise ValueError(f"line {number}: {path!r} is listed twice")
+        files[path] = sha
+        if split:
+            splits.setdefault(split, []).append(path)
+    return files, splits
+
+
 class Variant(_Strict):
     """One known copy of the data: its files, how they map to the card, and where it is.
 
@@ -158,7 +196,9 @@ class Variant(_Strict):
     revision: NonEmpty | None = None
     """Host revision of the files (a commit), when the host has one."""
     format: NonEmpty
-    """File format, for example `parquet`."""
+    """File format, for example `parquet`, or `image-folder` for one image per file."""
+    manifest: Manifest | None = None
+    """The file that lists `files` and `splits`; they are then not written in the card."""
     columns: dict[str, NonEmpty] = Field(min_length=1)
     """Media or layer name of the card to its column in the files; one field per column."""
     splits: dict[str, list[NonEmpty]] = Field(min_length=1)
@@ -200,7 +240,7 @@ class Variant(_Strict):
 class DatasetCard(_Strict):
     """The card of one dataset version."""
 
-    card: Literal["dataset-card/1"] = DATASET_CARD_SCHEMA
+    card: Literal["dataset-card/2"] = DATASET_CARD_SCHEMA
     name: NonEmpty
     """Logical name `org/name`."""
     version: NonEmpty
@@ -263,6 +303,9 @@ class DatasetCard(_Strict):
         data = self.model_dump(mode="json", exclude_none=True)
         if not data["notes"]:
             del data["notes"]
+        for variant in data["variants"].values():
+            if "manifest" in variant:  # the manifest holds them
+                del variant["files"], variant["splits"]
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
 
     def save(self, folder: str | Path) -> Path:
@@ -281,7 +324,8 @@ class DatasetCard(_Strict):
 
     @classmethod
     def load(cls, path: str | Path) -> DatasetCard:
-        """Read a card file, or `card.yaml` of a folder. Raises `CardError`."""
+        """Read a card file, or `card.yaml` of a folder, with its manifests. Raises
+        `CardError`."""
         path = Path(path)
         if path.is_dir():
             path = path / CARD_FILE
@@ -289,13 +333,22 @@ class DatasetCard(_Strict):
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise CardError([f"cannot read the card: {exc}"], str(path)) from None
-        return cls.parse(data, source=str(path))
+        return cls.parse(data, source=str(path), folder=path.parent)
 
     @classmethod
-    def parse(cls, data: Any, source: str | None = None) -> DatasetCard:
-        """Validate card data; every problem is listed with its field path."""
+    def parse(
+        cls, data: Any, source: str | None = None, folder: str | Path | None = None
+    ) -> DatasetCard:
+        """Validate card data; every problem is listed with its field path.
+
+        The manifests of the variants are read from `folder`, the folder of the card, and
+        checked against their SHA-256.
+        """
         if not isinstance(data, dict):
             raise CardError(["the card must be a mapping"], source)
+        if data.get("card") == "dataset-card/1":
+            data = {**data, "card": DATASET_CARD_SCHEMA}
+        data = _with_manifests(data, source, None if folder is None else Path(folder))
         try:
             return cls.model_validate(data)
         except ValidationError as exc:
@@ -308,6 +361,45 @@ class DatasetCard(_Strict):
                 else:
                     errors.append(f"{where or '<root>'}: {e['msg']}")
             raise CardError(errors, source) from None
+
+
+def _with_manifests(data: dict[str, Any], source: str | None, folder: Path | None) -> Any:
+    """Card data with the files and splits of every variant that has a manifest."""
+    variants = data.get("variants")
+    if not isinstance(variants, dict):
+        return data
+    problems = []
+    filled = dict(variants)
+    for key, variant in variants.items():
+        if not isinstance(variant, dict) or not isinstance(variant.get("manifest"), dict):
+            continue
+        where = f"variants.{key}.manifest"
+        manifest = variant["manifest"]
+        if "files" in variant or "splits" in variant:
+            problems.append(f"{where}: the files and splits are in the manifest, not the card")
+            continue
+        if folder is None:
+            problems.append(f"{where}: a manifest is read from the folder of the card")
+            continue
+        try:
+            rel = str(manifest.get("path"))
+            check_relative(rel)
+            raw = (folder / rel).read_bytes()
+        except (IntegrityError, OSError) as exc:
+            problems.append(f"{where}: {exc}")
+            continue
+        if hashlib.sha256(raw).hexdigest() != manifest.get("sha256"):
+            problems.append(f"{where}: {rel} does not match its SHA-256")
+            continue
+        try:
+            files, splits = read_manifest(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as exc:
+            problems.append(f"{where}: {rel}: {exc}")
+            continue
+        filled[key] = {**variant, "files": files, "splits": splits}
+    if problems:
+        raise CardError(problems, source)
+    return {**data, "variants": filled}
 
 
 def load_catalog(folder: str | Path) -> dict[str, DatasetCard]:

@@ -9,7 +9,8 @@ is tagged with the version of the card, so `org/name@v1` names that card on the 
 in TysirAI (for example in the `model-index` of the model cards).
 
 Every card file is read once, before any network call; the card, its README and the uploaded
-bytes all come from that read.
+bytes all come from that read. The manifests of a card (`dataset-card/2`) are published with it,
+next to `card.yaml`; their bytes are checked against the SHA-256 the card holds.
 
 Versions are frozen: when the tag exists, the card at the tag must be the catalog's card byte
 for byte, or the script stops (a changed card needs a new version). Only the README on the main
@@ -19,8 +20,14 @@ of a newer version. Main is read at one commit, and the README is committed with
 parent: if main moved in between, the upload fails instead of replacing the newer files.
 
 A repository is published only when it is new, or public and holding nothing but the files of a
-card (`card.yaml`, `README.md`, `.gitattributes`): an interrupted earlier run. Any other existing
-repository stops the script, so it never tags a private repository or one with other files.
+card (`card.yaml`, its manifests, `README.md`, `.gitattributes`): an interrupted earlier run, or
+an earlier version. A file named as a manifest must hold the manifest's bytes; a manifest of the
+earlier card counts as one only with the bytes that card lists. Paths are compared as the Hub
+names them (`./m.tsv` is `m.tsv`). The manifests of the earlier card that the new card no longer
+lists are removed from main, and only when the tag of the earlier version holds the same card
+and the same bytes of them.
+Any other existing repository stops the script, so it never tags a private repository or one
+with other files.
 
 Without `--apply` the script only says what it would do. The dataset repositories exist only on
 Hugging Face, so this maintainer script calls huggingface_hub directly, as `board_cards.py` and
@@ -32,11 +39,12 @@ Built on: tysirai.catalog, tysirai.hosts.exporters.huggingface, huggingface_hub.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from pathlib import Path
 
 import yaml
-from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
+from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi, hf_hub_download
 from huggingface_hub import DatasetCard as HubCard
 from huggingface_hub.utils import EntryNotFoundError, RepositoryNotFoundError
 
@@ -57,6 +65,26 @@ def _remote(repo: str, filename: str, revision: str) -> bytes | None:
     return Path(path).read_bytes()
 
 
+def _earlier_card(card_bytes: bytes | None) -> tuple[str | None, dict[str, str]]:
+    """The version of a published `card.yaml` and its manifests (canonical path to SHA-256);
+    nothing when there is no card."""
+    data = yaml.safe_load(card_bytes) if card_bytes else None
+    if not isinstance(data, dict):
+        return None, {}
+    version = data.get("version") if isinstance(data.get("version"), str) else None
+    variants = data.get("variants")
+    manifests = {}
+    for v in variants.values() if isinstance(variants, dict) else []:
+        m = v.get("manifest") if isinstance(v, dict) else None
+        if (
+            isinstance(m, dict)
+            and isinstance(m.get("path"), str)
+            and isinstance(m.get("sha256"), str)
+        ):
+            manifests[Path(m["path"]).as_posix()] = m["sha256"]
+    return version, manifests
+
+
 def _tags(api: HfApi, repo: str) -> set[str] | None:
     """The tags of `repo`, or None when the repository does not exist."""
     try:
@@ -73,24 +101,38 @@ def main() -> None:
 
     raw = {p.parent.name: p.read_bytes() for p in sorted(args.folder.glob(f"*/{CARD_FILE}"))}
     catalog = load_catalog(args.folder)  # the checks of the whole catalog (names, folders)
-    cards: dict[str, tuple[DatasetCard, bytes]] = {}
+    cards: dict[str, tuple[DatasetCard, bytes, dict[str, bytes]]] = {}
     for name, checked in catalog.items():
-        card_bytes = raw[name.split("/", 1)[1]]
-        card = DatasetCard.parse(yaml.safe_load(card_bytes), source=name)
+        short = name.split("/", 1)[1]
+        card_bytes = raw[short]
+        card = DatasetCard.parse(
+            yaml.safe_load(card_bytes), source=name, folder=args.folder / short
+        )
         if card != checked:
             sys.exit(f"{name}: the card changed while it was read; run the script again")
-        cards[name] = (card, card_bytes)
+        manifests: dict[str, bytes] = {}
+        for variant in card.variants.values():
+            if variant.manifest is None:
+                continue
+            if Path(variant.manifest.path).as_posix() in CARD_ONLY:
+                sys.exit(f"{name}: {variant.manifest.path} is a file name of the card repository")
+            data = (args.folder / short / variant.manifest.path).read_bytes()
+            if hashlib.sha256(data).hexdigest() != variant.manifest.sha256:
+                sys.exit(f"{name}: {variant.manifest.path} changed while it was read")
+            manifests[Path(variant.manifest.path).as_posix()] = data  # as the Hub names it
+        cards[name] = (card, card_bytes, manifests)
 
     api = HfApi()
-    for name, (card, card_bytes) in sorted(cards.items()):
+    for name, (card, card_bytes, manifests) in sorted(cards.items()):
         readme = export_dataset_readme(card)
         HubCard(readme).validate(repo_type="dataset")  # the Hub's own check, before any write
         tags = _tags(api, name)
         if tags is not None and card.version in tags:
-            if _remote(name, CARD_FILE, card.version) != card_bytes:
+            published = {CARD_FILE: card_bytes, **manifests}
+            if any(_remote(name, f, card.version) != b for f, b in published.items()):
                 sys.exit(f"{name}@{card.version} is published with another card; bump the version")
-            head = str(api.dataset_info(name).sha)  # main, read once: card and README at it
-            if _remote(name, CARD_FILE, head) != card_bytes:
+            head = str(api.dataset_info(name).sha)  # main, read once: card, manifests, README
+            if any(_remote(name, f, head) != b for f, b in published.items()):
                 sys.exit(f"{name}: main holds another card than {card.version}; not written")
             if _remote(name, README_NAME, head) == readme.encode("utf-8"):
                 print(f"same {name}@{card.version}")
@@ -106,12 +148,37 @@ def main() -> None:
                     parent_commit=head,  # fails if main moved since it was read
                 )
             continue
+        obsolete: list[str] = []
+        parent = None
         if tags is not None:  # exists without this version: only a public card-only repository
             info = api.dataset_info(name, files_metadata=False)
-            extra = sorted({s.rfilename for s in info.siblings or []} - CARD_ONLY)
+            parent = str(info.sha)
+            present = {s.rfilename for s in info.siblings or []}
+            earlier, listed = _earlier_card(_remote(name, CARD_FILE, parent))
+            old = {  # manifests of the earlier card, with the bytes that card lists
+                f
+                for f, digest in listed.items()
+                if f in present
+                and f not in CARD_ONLY
+                and hashlib.sha256(_remote(name, f, parent) or b"").hexdigest() == digest
+            }
+            foreign = present - CARD_ONLY - old  # not written by an earlier card
+            extra = sorted(foreign - set(manifests))
+            # a file named as a manifest is the one of an interrupted run, or it is not ours
+            extra += sorted(
+                f for f in foreign & set(manifests) if _remote(name, f, parent) != manifests[f]
+            )
             if info.private or extra:
                 why = "private" if info.private else f"holds other files {extra}"
                 sys.exit(f"{name} exists and is {why}; not published")
+            obsolete = sorted(old - set(manifests))
+            # only the tag keeps them once main drops them: it must hold the same card and bytes
+            kept = earlier in tags and all(
+                _remote(name, f, str(earlier)) == _remote(name, f, parent)
+                for f in [CARD_FILE, *obsolete]
+            )
+            if obsolete and not kept:
+                sys.exit(f"{name}: the tag {earlier} does not keep {obsolete} as main holds them")
         print(f"{'publish' if args.apply else 'would publish'} {name}@{card.version}")
         if not args.apply:
             continue
@@ -122,8 +189,11 @@ def main() -> None:
             operations=[
                 CommitOperationAdd(CARD_FILE, card_bytes),
                 CommitOperationAdd(README_NAME, readme.encode("utf-8")),
+                *(CommitOperationAdd(path, data) for path, data in manifests.items()),
+                *(CommitOperationDelete(path) for path in obsolete),
             ],
             commit_message=f"Dataset card {name}@{card.version}",
+            parent_commit=parent,  # fails if main moved since it was checked
         )
         api.create_tag(name, tag=card.version, revision=commit.oid, repo_type="dataset")
 
