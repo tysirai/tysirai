@@ -3,7 +3,7 @@
 Packs reach GitHub only through `fetch_pinned` (model files such as YuNet, split files of
 published benchmarks). A file is downloaded once into the cache; its bytes are checked before
 they enter the cache and again when they are read from it. A cached file that no longer matches
-is removed, so the next call downloads it again.
+is downloaded again and replaced in one step (`os.replace`), so a reader never sees it missing.
 
 Built on: urllib, hashlib.
 """
@@ -48,7 +48,6 @@ def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path
     target = cache_dir() / "external" / repository / revision / path
     if target.is_file() and _digest(target) == sha256:
         return target
-    target.unlink(missing_ok=True)  # a damaged cache entry is downloaded again
     url = f"https://github.com/{repository}/raw/{revision}/{path}"
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
