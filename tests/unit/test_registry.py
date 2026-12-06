@@ -250,3 +250,16 @@ def test_a_new_state_keeps_the_declaration() -> None:
     assert hash(resolved) == hash(reg.resolve("t.A@1"))  # usable as a cache key
     with pytest.raises(RegistryError, match="other taxonomy roles"):
         reg.register("t.A@1", A1, roles={"head": "mlp"})
+
+
+def test_resolved_roles_can_be_copied() -> None:
+    import copy
+    import pickle
+
+    reg = Registry()
+    reg.register("t.A@1", A1, roles={"head": "linear"})
+    resolved = reg.resolve("t.A@1")
+    for twin in (copy.deepcopy(resolved.roles), pickle.loads(pickle.dumps(resolved.roles))):
+        assert dict(twin) == {"head": "linear"} and twin == resolved.roles
+    with pytest.raises(TypeError):
+        resolved.roles["head"] = "mlp"  # type: ignore[index]
