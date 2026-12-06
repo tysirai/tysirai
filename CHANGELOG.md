@@ -7,6 +7,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 
 - `CITATION.cff`: how to cite the framework (GitHub shows it as "Cite this repository"). Releases are archived on Zenodo, and the concept DOI is added to the file after the first archived release.
+- Age dataset cards: AgeDB, CACD, FG-NET, UTKFace, APPA-REAL, IMDB-Clean and FACES (`catalog/datasets/*-Age`), with the terms as their official sources state them ([docs/age-dataset-licenses.md](docs/age-dataset-licenses.md)).
+- Manifests of variants: a variant can list its files and splits in a TSV next to the card (`manifest`, with its SHA-256), for folders of many files. `scripts/make_manifest.py` writes the manifest of a local copy with the standard library only.
 - Face nodes of the age prefix: `face.YuNetDetector@1` (YuNet through OpenCV's `FaceDetectorYN`; the model file of opencv_zoo at a pinned commit, checked against its SHA-256; one face per image, `largest` or `center`) and `face.Align5@1` (similarity transform to the 5-point template of OpenCV's `alignCrop`, crop size and margin as arguments). A missing face is an output (`found`), not an error.
 - The `face` extra installs `opencv-python-headless`.
 - `tysirai.hosts.pinned.fetch_pinned`: one file of a GitHub repository at a pinned commit, checked against its SHA-256 before it enters the cache and when it is read from it.
@@ -20,6 +22,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Changed
 
+- Dataset cards are `dataset-card/2` (manifests); a `dataset-card/1` card is read as `/2`.
 - Model cards are `model-card/3`, with the taxonomy record (`taxonomy`). A `model-card/2` card is read as `/3`, and `check_card` derives its record from the graph. JSON Schema: `docs/schema/model-card-3.json`.
 
 ### Fixed

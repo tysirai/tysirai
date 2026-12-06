@@ -1,0 +1,59 @@
+card: dataset-card/2
+name: tysirai/CACD-Age
+version: v1
+title: Cross-Age Celebrity Dataset (CACD)
+tasks:
+- face/age/real
+lineage:
+  paper: Chen, Chen and Hsu, "Cross-Age Reference Coding for Age-Invariant Face Recognition and Retrieval",
+    ECCV 2014, https://doi.org/10.1007/978-3-319-10599-4_49
+  source: https://bcsiriuschen.github.io/CARC/
+license:
+  name: CACD terms (academic research only)
+  url: https://bcsiriuschen.github.io/CARC/
+  redistribution: unstated
+  commercial: forbidden
+  checked: '2026-12-05'
+acquire:
+  access: open
+  source: https://bcsiriuschen.github.io/CARC/
+  instructions: Download the original face images (3.5 GB) and the metadata (817 KB) from the project
+    page.
+governance:
+  status: active
+  access: public
+  allowed_uses:
+  - research
+  - no_redistribution
+  - no_commercial
+  personal_data:
+  - faces
+  - names
+samples:
+  id: '{path}'
+  media:
+    image: image
+layers:
+  age:
+    level: sample
+    type: age.real
+    scheme: year of the photo minus the birth year, both from web sources; not a checked age
+    coverage: 1.0
+    sensitive: false
+  identity:
+    level: sample
+    type: face.identity
+    scheme: identity of the celebrity (2,000 celebrities)
+    coverage: 1.0
+    sensitive: false
+splits:
+  all:
+    size: 163446
+    official: false
+variants: {}
+notes:
+- The authors state that the year labels are rough and not recommended for age estimation, and that the
+  images are not fully clean.
+- The authors define validation (rank 1 to 2, 80 celebrities) and test (rank 3 to 5, 120 celebrities)
+  sets for retrieval, not for age estimation.
+- The age and identity labels are in the metadata file (celebrityImageData), not in the file names.
