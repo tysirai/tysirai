@@ -10,7 +10,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Fixed
 
-- A `file://` address with a Windows drive letter (`file:///C:/models/x`) now gives the drive path; the leading slash made the folder not found (#128).
+- On Windows, a `file://` address with a drive letter (`file:///C:/models/x`) now gives the drive path; the leading slash made the folder not found (#128).
 
 ## [0.0.5] - 2026-12-05
 

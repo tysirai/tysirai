@@ -12,6 +12,7 @@ Built on: re (standard library).
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from typing import Literal
@@ -73,7 +74,8 @@ def parse_ref(text: str) -> Ref:
         raise RefError(f"invalid name {text!r}")
     if text.startswith("file://"):
         path = text[len("file://") :]
-        if re.match(r"/[A-Za-z]:[/\\]", path):  # file:///C:/x is the drive path C:/x (RFC 8089)
+        # file:///C:/x is the drive path C:/x on Windows (RFC 8089); elsewhere /C:/x is a path
+        if os.name == "nt" and re.match(r"/[A-Za-z]:[/\\]", path):
             path = path[1:]
         if not path:
             raise RefError(f"{text!r}: a file address needs a path, e.g. file:///data/model")
