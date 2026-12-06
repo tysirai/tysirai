@@ -14,10 +14,9 @@ import logging
 import re
 import threading
 import warnings
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from importlib.metadata import entry_points
-from types import MappingProxyType
 from typing import Any, Literal
 
 from torch import nn
@@ -35,6 +34,28 @@ logger = logging.getLogger(__name__)
 
 class RegistryError(LookupError):
     """A node type cannot be registered or resolved."""
+
+
+class _Roles(Mapping[str, str]):
+    """Read-only roles of a registered node type; unlike `MappingProxyType` it can be copied
+    and pickled, so a model that holds its node types can be deep-copied."""
+
+    __slots__ = ("_data",)
+
+    def __init__(self, data: Mapping[str, str]) -> None:
+        self._data = dict(data)
+
+    def __getitem__(self, key: str) -> str:
+        return self._data[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._data)
+
+    def __len__(self) -> int:
+        return len(self._data)
+
+    def __repr__(self) -> str:
+        return repr(self._data)
 
 
 @dataclass(frozen=True)
@@ -144,7 +165,7 @@ class Registry:
                 f"{spec} is already registered with other taxonomy roles or method; "
                 "a released version is frozen, register a new version instead"
             )
-        versions[tname.version] = _Entry(cls, VersionState(state), MappingProxyType(roles), method)
+        versions[tname.version] = _Entry(cls, VersionState(state), _Roles(roles), method)
 
     def names(self) -> list[str]:
         """All registered names with their versions, sorted (plugins included)."""
