@@ -9,6 +9,7 @@ from typing import Any, ClassVar
 
 import pytest
 import torch
+from packaging.version import Version
 from torch import nn
 from typer.testing import CliRunner
 
@@ -387,6 +388,8 @@ def test_complexity_counts_grouped_query_attention() -> None:
     query, key = (1, 8, 5, 16), (1, 2, 7, 16)
     expected = 2 * (2 * 8 * 5 * 16 * 7)  # two products of 8 heads: QK^T and the scores by V
     assert _attention_flops(query, key, key) == expected
+    if Version(torch.__version__).release < (2, 5):
+        pytest.skip("scaled_dot_product_attention has enable_gqa from torch 2.5")
 
     class Attention(torch.nn.Module):
         def forward(self, q: torch.Tensor, k: torch.Tensor) -> torch.Tensor:
