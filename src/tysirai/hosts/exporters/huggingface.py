@@ -197,7 +197,7 @@ def board_results(
                 EvalResult(
                     dataset_type=dataset,
                     dataset_name=entry.name,
-                    dataset_split=entry.split,
+                    dataset_split="+".join(entry.splits),
                     dataset_revision=version or None,
                     metric_type=metric,
                     metric_name=METRIC_NAMES.get(metric, metric),

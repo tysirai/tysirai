@@ -1,1 +1,16 @@
-# Taxonomy entries of the age pack
+# Taxonomy of the age pack (TAXONOMY.md 8.1 and 8.3). The VLM roles (prompt, generate, parser)
+# are those of the generic vlm blueprint; methods are added with the nodes that implement them.
+schema: taxonomy/1
+version: 1
+tasks:
+  face/age/real: &age
+    roles:
+      backbone: [cnn, vit, face_pretrained, foundation_encoder]
+      neck: [pool, mlp]
+      head: [regression, expectation, ldl, mean_variance, ordinal, ranking, lightweight]
+      prompt: [chat]
+      generate: [vlm]
+      parser: [integer]
+  face/age/apparent: *age
+  face/age/group: *age
+methods: [mivolo]

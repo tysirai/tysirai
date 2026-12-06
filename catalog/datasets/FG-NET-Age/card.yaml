@@ -1,0 +1,60 @@
+card: dataset-card/2
+name: tysirai/FG-NET-Age
+version: v1
+title: FG-NET Aging Database
+tasks:
+- face/age/real
+lineage:
+  paper: Panis, Lanitis, Tsapatsoulis and Cootes, "Overview of research on facial ageing using the FG-NET
+    ageing database", IET Biometrics 2016, https://doi.org/10.1049/iet-bmt.2014.0053
+  source: '[CITATION NEEDED]'
+license:
+  name: unknown
+  redistribution: unstated
+  commercial: unstated
+  checked: '2026-12-05'
+acquire:
+  access: unknown
+  source: '[CITATION NEEDED]'
+  instructions: The original host of the database did not load on 2026-12-05; only third-party mirrors
+    were found.
+governance:
+  status: active
+  access: local_only
+  allowed_uses:
+  - research
+  - no_redistribution
+  personal_data:
+  - faces
+samples:
+  id: '{path}'
+  media:
+    image: image
+layers:
+  age:
+    level: sample
+    type: age.real
+    scheme: 'age in whole years at the time of the photo; in the file name after the subject number (078A11:
+      subject 78, age 11)'
+    coverage: 1.0
+    sensitive: false
+  identity:
+    level: sample
+    type: face.identity
+    scheme: subject number, 82 subjects
+    coverage: 1.0
+    sensitive: false
+splits:
+  all:
+    size: 1002
+    official: false
+    note: Count of the AgeDB paper (Table 2), equal to the images of the split files of Paplham and Franc
+      (CVPR 2024), github.com/paplhjak/Facial-Age-Estimation-Benchmark-Databases at commit 9be639bc.
+variants: {}
+notes:
+- Results on FG-NET use leave-one-person-out over the 82 subjects, a convention of later papers.
+- The file name pattern and the age range 0 to 69 come from secondary sources.
+- 'The maintainer''s results labelled crops-2021 were made on face crops of this dataset, following the protocol
+  of Bekhouche et al., Expert Systems with Applications 80, 297-310, 2017 (MTCNN of facenet-pytorch, 160 x 160
+  crops; dlib CNN detector when MTCNN finds no face; the whole image when neither does). The crops and their
+  manifest are not distributed; results on them are not comparable with results on the official release.'

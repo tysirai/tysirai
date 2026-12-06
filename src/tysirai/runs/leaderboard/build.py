@@ -52,6 +52,10 @@ from filelock import FileLock
 from packaging.version import InvalidVersion, Version
 
 from tysirai.catalog.cards import DatasetCard
+from tysirai.core.graph import Graph, GraphError
+from tysirai.core.model import CONFIG_NAME, untrusted_types
+from tysirai.core.schema import SchemaError, load_document
+from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.stats import mean_of_means_ci, rank_groups
 from tysirai.models.cards import ModelCard
@@ -96,7 +100,22 @@ def published_model(name: str) -> PublishedModel:
     folder, resolved = fetch(name)
     if resolved is None:
         raise BoardError([f"{name}: not a published model"])
-    return PublishedModel(ModelCard.load(folder), dict(resolved.files), resolved.revision)
+    card = ModelCard.load(folder)
+    if card.taxonomy is None:  # a model-card/2 card: the record is derived from its graph
+        card = card.model_copy(update={"taxonomy": _derived_record(folder)})
+    return PublishedModel(card, dict(resolved.files), resolved.revision)
+
+
+def _derived_record(folder: Path) -> TaxonomyRecord | None:
+    """The taxonomy record of a published graph; None if the graph names code that building
+    it would run (the trust rule of loading), or cannot be built."""
+    try:
+        document = load_document(folder / CONFIG_NAME)
+        if untrusted_types(document):
+            return None
+        return taxonomy_record(Graph.build(document))
+    except (SchemaError, GraphError, TaxonomyError):
+        return None
 
 
 @dataclass
@@ -146,7 +165,7 @@ def _datasets(
         except Exception as exc:  # a catalog error names the dataset; the build reports all
             problems.append(f"{d.name}: {exc}")
             continue
-        split = card.splits.get(d.split)
+        sizes = [card.splits[s].size for s in d.splits if s in card.splits]
         entries.append(
             {
                 "name": d.name,
@@ -155,7 +174,7 @@ def _datasets(
                 "group": d.group,
                 "averaged": d.name in averaged,
                 "title": card.title,
-                "samples": split.size if split else None,
+                "samples": sum(sizes) if len(sizes) == len(d.splits) else None,
                 "paper": card.lineage.paper,
                 **paper_links(card.lineage.paper),
                 "source": card.lineage.source,
@@ -268,6 +287,10 @@ def _row(
         },
         "task": card.task,
         "type": card.model_type,
+        "families": {
+            role: sorted({e.family for e in entries})
+            for role, entries in (card.taxonomy.roles if card.taxonomy else {}).items()
+        },
         "paper": card.lineage.paper,
         **paper_links(card.lineage.paper),
         "code": card.lineage.original_code,
