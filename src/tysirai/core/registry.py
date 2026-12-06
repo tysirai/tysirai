@@ -17,6 +17,7 @@ import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from importlib.metadata import entry_points
+from types import MappingProxyType
 from typing import Any, Literal
 
 from torch import nn
@@ -139,7 +140,7 @@ class Registry:
                 f"{spec} is already registered with other taxonomy roles or method; "
                 "a released version is frozen, register a new version instead"
             )
-        versions[tname.version] = _Entry(cls, VersionState(state), roles, method)
+        versions[tname.version] = _Entry(cls, VersionState(state), MappingProxyType(roles), method)
 
     def names(self) -> list[str]:
         """All registered names with their versions, sorted (plugins included)."""

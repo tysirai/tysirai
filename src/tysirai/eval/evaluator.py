@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -115,7 +116,8 @@ def _numbers(values: Any, n: int, name: str) -> list[float | None]:
     out = list(values)
     if len(out) != n or not all(v is None or isinstance(v, int | float) for v in out):
         raise EvaluationError(f"{name!r} is not one number per image")
-    return [None if v is None or v != v else float(v) for v in out]  # NaN: no number
+    # NaN and infinity are failures: counted, not scored, and never written as JSON numbers
+    return [None if v is None or not math.isfinite(v) else float(v) for v in out]
 
 
 def _predict_numbers(
@@ -130,20 +132,38 @@ def _predict_numbers(
     (input_name,) = protocol.inputs
     tensors = [_to_tensor(img).to(device) for img in images]
     found = None
+    groups: list[tuple[list[int], Any]]
     if prefix is not None and protocol.prefix is not None:
         out = prefix(**{input_name: tensors})
-        batch = out[protocol.prefix.output]
+        crops = out[protocol.prefix.output]  # nodes such as Align5 make their crops on the CPU
+        crops = (
+            crops.to(device) if isinstance(crops, torch.Tensor) else [t.to(device) for t in crops]
+        )
+        groups = [(list(range(len(tensors))), crops)]
         if protocol.prefix.found is not None:
             found = [bool(f) for f in out[protocol.prefix.found]]
-    elif model.graph.accepts_ragged(input_name) or len({tuple(t.shape) for t in tensors}) > 1:
-        batch = tensors
-    else:
-        batch = torch.stack(tensors)
-    result = model(**{input_name: batch})
-    if protocol.prediction not in result:
-        raise EvaluationError(f"the model has no output {protocol.prediction!r}")
-    values = _numbers(result[protocol.prediction], len(images), protocol.prediction)
-    return values, found, batch if isinstance(batch, torch.Tensor) else None
+    elif model.graph.accepts_ragged(input_name):
+        groups = [(list(range(len(tensors))), tensors)]
+    else:  # a dense model gets one stacked batch per image shape
+        by_shape: dict[tuple[int, ...], list[int]] = {}
+        for i, t in enumerate(tensors):
+            by_shape.setdefault(tuple(t.shape), []).append(i)
+        groups = [(idx, torch.stack([tensors[i] for i in idx])) for idx in by_shape.values()]
+    values: list[float | None] = [None] * len(tensors)
+    sample = None
+    for indices, batch in groups:
+        result = model(**{input_name: batch})
+        if protocol.prediction not in result:
+            raise EvaluationError(f"the model has no output {protocol.prediction!r}")
+        for i, v in zip(
+            indices,
+            _numbers(result[protocol.prediction], len(indices), protocol.prediction),
+            strict=True,
+        ):
+            values[i] = v
+        if sample is None and isinstance(batch, torch.Tensor):
+            sample = batch
+    return values, found, sample
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -305,9 +325,15 @@ def _make_run(
                 newline="\n",
             )
             tmp.replace(target)
-        if sample_input is None and n and protocol.prefix is None:
-            first = data[0][media_name]
-            sample_input = {input_name: _to_tensor(first).unsqueeze(0).to(torch_device)}
+        if sample_input is None and n:  # predictions kept from an earlier attempt
+            first = _to_tensor(data[0][media_name]).to(torch_device)
+            if prefix is None or protocol.prefix is None:
+                sample_input = {input_name: first.unsqueeze(0)}
+            else:  # the model input of a prefixed protocol is the prefix output, never the media
+                with torch.inference_mode():
+                    crops = prefix(**{input_name: [first]})[protocol.prefix.output]
+                if isinstance(crops, torch.Tensor) and len(crops):
+                    sample_input = {input_name: crops[:1].to(torch_device).clone()}
         if protocol.text:
             result = protocol.score(
                 entry, [r["prediction"] for r in records], [r["label"] for r in records]

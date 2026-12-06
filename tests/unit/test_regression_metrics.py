@@ -73,3 +73,12 @@ def test_invalid_inputs() -> None:
         score_numbers([1.0], [1.0], metrics=["epsilon_error"])
     with pytest.raises(ValueError, match="unknown metric"):
         score_numbers([1.0], [1.0], metrics=["rmse"])
+
+
+def test_non_finite_values() -> None:
+    scores = score_numbers([math.nan, math.inf, 12.0], [10.0, 10.0, 10.0], metrics=["mae"])
+    assert (scores.n, scores.failures, scores.values["mae"]) == (1, 2, 2.0)
+    with pytest.raises(ValueError, match="finite"):
+        score_numbers([1.0], [math.nan], metrics=["mae"])
+    with pytest.raises(ValueError, match="finite"):
+        score_numbers([1.0], [1.0], metrics=["epsilon_error"], stds=[math.inf])
