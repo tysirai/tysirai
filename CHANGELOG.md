@@ -10,6 +10,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `face.YuNetDetector@2` and `face.Align5@2` keep every face of an image, padded to the
   largest number of faces in the batch with a `valid` mask; `examples/all_faces.json` turns
   a folder of images into aligned face crops (#152).
+- Detection metrics: `ap` and `ap@<subset>`, the evaluation of WIDER FACE, and the protocol
+  `face/wider@v1` on the card `tysirai/WIDER-FACE-Detection@v1` (3,226 validation images; the
+  Easy, Medium and Hard subsets come from the evaluation files, read by the face pack). YuNet
+  at the setting of opencv_zoo gives its published AP within 0.0001 (#153).
 
 ### Changed
 

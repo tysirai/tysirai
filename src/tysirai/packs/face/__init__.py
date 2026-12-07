@@ -4,3 +4,4 @@ The nodes are in `nodes`; importing the pack registers them.
 """
 
 from tysirai.packs.face import nodes as nodes
+from tysirai.packs.face import wider as wider

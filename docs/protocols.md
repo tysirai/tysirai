@@ -30,7 +30,8 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), and the output that marks the samples where the prefix found its object (`found`). |
 | `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels. |
 | `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
-| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`) or numeric (`mae`, `cs@k`, `epsilon_error`), not both. |
+| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`) or detection (`ap`, `ap@<subset>`), one kind per protocol. |
+| `detection` | Detection only: the outputs of the model with the scores and the validity mask of its boxes (`scores`, `valid`); `prediction` names the boxes. |
 | `age_groups` | Edges of the age groups of the MAE by group: `[0, 13, 20]` gives 0-12, 13-19 and 20+. |
 | `classes` | Lower edges of the classes of `class_accuracy` and `one_off`: `[0, 3, 10]` gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2. Only with these two metrics, and without `clip` or `age_groups`. |
 | `groups` | Groups of datasets, in table order; `average: false` reports a group without an average. |
@@ -126,3 +127,36 @@ keep the test sets and the prefix of their base protocol, for models that predic
 age classes of FairFace: 0-2, 3-9, 10-19, 20-29, 30-39, 40-49, 50-59, 60-69 and 70+ (`classes:
 [0, 3, 10, 20, 30, 40, 50, 60, 70]`). The metrics are the class accuracy (primary) and the
 one-off accuracy; nothing is clipped.
+
+## 7. Detection metrics
+
+A detector gives, per image, `N` slots of a box `x, y, w, h` and a score, with a validity mask
+(the output of the face detectors, [face nodes](face-nodes.md), Section 3); the run records the
+valid boxes of each image. Average precision follows the evaluation of WIDER FACE
+(`tysirai.eval.metrics.detection`, ported from the MIT Python port of wondervictor/
+WiderFace-Evaluation):
+
+1. The scores of all predictions of the set are normalized to `[0, 1]` with their minimum and
+   maximum over the set.
+2. In each image, each prediction in decreasing score order takes the face it overlaps most
+   (pixels counted inclusively); with an IoU of at least 0.5 it finds that face, unless the face
+   is outside the subset, in which case the prediction is ignored (neither a true nor a false
+   positive). A face is found once.
+3. Proposals and found faces are summed over the images at 1,000 score thresholds; AP is the
+   area under the precision envelope (VOC, all points).
+
+`ap` scores every face; `ap@<subset>` scores the faces listed in the layer `<subset>` of the
+card. Hand-computed cases are in `tests/unit/test_detection_metrics.py`. On the full WIDER FACE
+validation set, YuNet (`face_detection_yunet_2026may.onnx`) at the setting of opencv_zoo
+(original size, score threshold 0.3, NMS 0.45) gives 0.8844, 0.8657 and 0.7504 (Easy, Medium,
+Hard), against 0.8844, 0.8656 and 0.7503 in the YuNet README of opencv_zoo at commit
+`eb9f4f2d`, evaluated with its `tools/eval`.
+
+## 8. `face/wider@v1`
+
+The 3,226 images of the WIDER FACE validation set (`tysirai/WIDER-FACE-Detection@v1`), each
+image at its own size; the metrics are AP on the Easy, Medium and Hard subsets of the official
+evaluation (`ap@easy`, `ap@medium`, `ap@hard`; primary `ap@hard`). The boxes and the subsets
+come from the ground-truth files of the evaluation tools, read by the face pack (label reader
+`face.wider`). Each detector resizes the images as its card states, so the board gives the test
+setting of each model.

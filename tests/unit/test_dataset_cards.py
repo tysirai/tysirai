@@ -165,14 +165,17 @@ def test_load_catalog_reports_every_problem(tmp_path: Path) -> None:
 
 
 def test_catalog() -> None:
-    """The cards of the catalog (STR and age) are valid and follow the catalog rules."""
+    """The cards of the catalog (STR, age, face detection) are valid and follow the rules."""
     cards = load_catalog(ROOT / "catalog" / "datasets")
     assert sum(n.endswith("-STR") for n in cards) == 13
     assert sum(n.endswith("-Age") for n in cards) >= 7
     for name, card in cards.items():
-        assert name.startswith("tysirai/") and name.endswith(("-STR", "-Age")), name
+        assert name.startswith("tysirai/") and name.endswith(("-STR", "-Age", "-Detection")), name
         if name.endswith("-STR"):
             assert card.tasks == ["str/recognition"], name
+        elif name.endswith("-Detection"):
+            assert card.tasks == ["face/detection"], name
+            assert "faces" in card.governance.personal_data, name
         else:
             assert all(t.startswith("face/age/") for t in card.tasks), name
             assert "faces" in card.governance.personal_data, name
