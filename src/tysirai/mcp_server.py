@@ -61,6 +61,11 @@ class Tools:
         """Items whose record contains every word of `query`, of one `kind`, under `license`."""
         if kind is not None and kind not in KINDS:
             raise ToolError(f"kind: expected one of {', '.join(KINDS)}, got {kind!r}")
+        if license is not None and kind == "model":
+            raise ToolError(
+                "the licenses of models are in their cards: search models without license, "
+                "then describe each one"
+            )
         words = query.lower().split()
         found = []
         for item in _items():
@@ -81,14 +86,16 @@ class Tools:
                 return {**item, "details": _details(item)}
         folder, pinned = self._model_folder(name)
         from tysirai.core.schema.graph import load_document
-        from tysirai.models.cards import ModelCard
+        from tysirai.models.cards import CARD_NAME, ModelCard
 
-        card = ModelCard.load(folder)
+        card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
         slots = graph_slots(_trusted_graph(load_document(folder / CONFIG_NAME)))
         return {
             "kind": "model",
             "name": pinned,
-            "card": card.model_dump(mode="json", exclude={"files", "fidelity"}),
+            "card": None
+            if card is None
+            else card.model_dump(mode="json", exclude={"files", "fidelity"}),
             "ports": [asdict(s) for s in slots],
         }
 

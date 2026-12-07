@@ -32,7 +32,7 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 
 ## 3. Limits of this version
 
-1. `search` lists the models of the boards. Their licenses are in the card, so `describe` gives them (it downloads the model); `search` by license covers datasets only.
+1. `search` lists the models of the boards. Their licenses are in the card, so `describe` gives them (it downloads the model); `search` by license covers datasets only; asked for models, it says so.
 2. `describe` and `run` download a model on first use, then read it from the cache. A loaded model is kept for the next calls of the session; calls on one model run one at a time.
 3. The design (`TYSIR.md`, Section 7.7) lists the later tools: `evaluate` and `run_status` behind `--allow-evaluate`, one tool per model with schemas from its ports, stream sessions, and composition.
 

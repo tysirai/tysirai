@@ -172,3 +172,11 @@ def test_a_model_without_a_card_says_so(root: Path) -> None:
     provenance = Tools([root]).run(model_name(root), ["a.png"])["provenance"]
     assert provenance["licenses"].startswith("not stated")
     assert provenance["training_data"].startswith("not stated")
+
+
+def test_describe_a_model_without_a_card(root: Path) -> None:
+    record = Tools([root]).describe(model_name(root))
+    assert record["card"] is None
+    assert {s["name"] for s in record["ports"]} == {"images", "score"}
+    with pytest.raises(ToolError, match="licenses of models are in their cards"):
+        Tools([root]).search(kind="model", license="MIT")
