@@ -19,8 +19,9 @@ reasons:
     training mode (docs/str-results.md, section 3, item 2).
   dtr_version: &dtr_version >-
     Same mean word accuracy as DTR within 0.01 point; the remaining differences, on hard
-    samples (mostly SVHN and Union14M), come from DTR's file: the current DTR code with the same
-    weights gives our predictions on these samples (docs/str-results.md, Section 3).
+    samples (mostly SVHN and Union14M), most likely come from DTR's file: on 90 checked samples
+    the current DTR code with the same weights gives our prediction on 86 and the file's on 4
+    (docs/str-results.md, Section 3).
   bfloat16: &bfloat16 >-
     Generation in bfloat16 on other GPUs and software versions than DTR; the mean differs by
     at most 0.07 point (docs/str-results.md, section 3).
