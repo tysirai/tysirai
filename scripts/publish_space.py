@@ -5,7 +5,9 @@
 
 A Space is its folder (README.md, index.html, config.js) plus the shared page code of
 `--shared` (board.js, app.js, style.css); a file of the folder replaces a shared file of the
-same name.
+same name. Both folders must be in the same git repository (they are read at one commit), and
+every local file the page loads (`src` and `href`) must be among the files. `--space` defaults
+to tysirai/STR-Leaderboard only for the STR folder; any other folder must name its Space.
 
 The files of the folder tracked by git are uploaded as they are in the last commit (read with
 `git show`, not from the working tree), and a file that differs from that commit stops the
@@ -28,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -52,6 +55,21 @@ def _git_bytes(folder: Path, *args: str) -> bytes:
 
 def _git(folder: Path, *args: str) -> str:
     return _git_bytes(folder, *args).decode("utf-8")
+
+
+DEFAULT_FOLDER = Path("boards/spaces/str")
+DEFAULT_SPACE = "tysirai/STR-Leaderboard"
+
+
+def toplevel(folder: Path) -> str:
+    """The root of the git repository of the folder."""
+    return _git(folder, "rev-parse", "--show-toplevel").strip()
+
+
+def page_files(page: bytes) -> set[str]:
+    """Local files a page loads: `src` and `href` values that are not URLs or anchors."""
+    values = re.findall(r'(?:src|href)="([^"]+)"', page.decode("utf-8"))
+    return {v for v in values if not re.match(r"[a-z][a-z0-9+.-]*:|#|//", v, re.IGNORECASE)}
 
 
 def head(folder: Path) -> str:
@@ -87,13 +105,19 @@ def local_files(folder: Path) -> list[str]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("--folder", type=Path, default=Path("boards/spaces/str"))
-    parser.add_argument("--space", default="tysirai/STR-Leaderboard")
+    parser.add_argument("--folder", type=Path, default=DEFAULT_FOLDER)
+    parser.add_argument("--space", help=f"default {DEFAULT_SPACE}, for {DEFAULT_FOLDER} only")
     parser.add_argument("--shared", type=Path, default=Path("boards/spaces/common"))
     parser.add_argument("--message", default="Update the Space from the TysirAI repository")
     parser.add_argument("--prune", action="store_true", help="Delete Space files not in folder.")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if args.space is None:  # another folder must not replace the STR page by default
+        if args.folder.resolve() != DEFAULT_FOLDER.resolve():
+            parser.error(f"--space is required for a folder other than {DEFAULT_FOLDER}")
+        args.space = DEFAULT_SPACE
+    if toplevel(args.shared) != toplevel(args.folder):
+        parser.error("--shared must be in the git repository of --folder (one commit is read)")
     own = local_files(args.folder)
     source = {name: args.shared for name in local_files(args.shared)}
     source |= {name: args.folder for name in own}  # the folder replaces a shared file
@@ -105,6 +129,9 @@ def main() -> None:
     edited = changed(args.folder) + changed(args.shared)
     if edited:  # only the committed revision is published
         sys.exit(f"stopped: files differ from the last commit: {', '.join(edited)}")
+    absent = sorted(page_files(committed(args.folder, revision, "index.html")) - set(files))
+    if absent:
+        sys.exit(f"stopped: the page loads files that are not published: {', '.join(absent)}")
     api = HfApi()
     try:
         info = api.space_info(args.space)

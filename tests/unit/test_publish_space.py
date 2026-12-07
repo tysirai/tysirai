@@ -50,13 +50,19 @@ def folder(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def run(monkeypatch: pytest.MonkeyPatch, api: FakeApi, folder: Path, *flags: str) -> None:
+def run(
+    monkeypatch: pytest.MonkeyPatch, api: FakeApi, folder: Path, *flags: str, **patches: Any
+) -> None:
     monkeypatch.setattr(publish, "HfApi", lambda: api)
     monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "index.html", "board_data.py"})
     monkeypatch.setattr(publish, "changed", lambda f: [])
     monkeypatch.setattr(publish, "head", lambda f: "c0ffee" * 7)
     monkeypatch.setattr(publish, "committed", lambda f, rev, name: f"{rev[:6]}:{name}".encode())
-    monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder), *flags])
+    monkeypatch.setattr(publish, "toplevel", lambda f: "repo")
+    argv = ["publish_space", "--folder", str(folder), "--space", "lab/Board", *flags]
+    monkeypatch.setattr(sys, "argv", argv)
+    for name, value in patches.items():
+        monkeypatch.setattr(publish, name, value)
     publish.main()
 
 
@@ -135,7 +141,16 @@ def test_shared_files_are_published_and_the_folder_replaces_them(
     monkeypatch.setattr(publish, "changed", lambda f: [])
     monkeypatch.setattr(publish, "head", lambda f: "c0ffee" * 7)
     monkeypatch.setattr(publish, "committed", lambda f, rev, name: f"{f.name}:{name}".encode())
-    argv = ["publish_space", "--folder", str(folder), "--shared", str(shared)]
+    monkeypatch.setattr(publish, "toplevel", lambda f: "repo")
+    argv = [
+        "publish_space",
+        "--folder",
+        str(folder),
+        "--space",
+        "lab/Board",
+        "--shared",
+        str(shared),
+    ]
     monkeypatch.setattr(sys, "argv", argv)
     publish.main()
     (operations,) = api.commits
@@ -156,7 +171,9 @@ def test_required_files_must_be_published(monkeypatch: pytest.MonkeyPatch, folde
     api = FakeApi(["README.md", "index.html"])
     monkeypatch.setattr(publish, "HfApi", lambda: api)
     monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "board_data.py"})
-    monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder), "--prune"])
+    monkeypatch.setattr(publish, "toplevel", lambda f: "repo")
+    argv = ["publish_space", "--folder", str(folder), "--space", "lab/Board", "--prune"]
+    monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(SystemExit):
         publish.main()
     assert api.commits == []
@@ -168,7 +185,9 @@ def test_local_changes_stop_the_publication(monkeypatch: pytest.MonkeyPatch, fol
     monkeypatch.setattr(publish, "tracked", lambda f: {"README.md", "index.html"})
     monkeypatch.setattr(publish, "changed", lambda f: ["index.html"])
     monkeypatch.setattr(publish, "head", lambda f: "c0ffee" * 7)
-    monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder)])
+    monkeypatch.setattr(publish, "toplevel", lambda f: "repo")
+    argv = ["publish_space", "--folder", str(folder), "--space", "lab/Board"]
+    monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(SystemExit, match="differ from the last commit"):
         publish.main()
     assert api.commits == [] and api.created == []
@@ -178,3 +197,34 @@ def test_committed_reads_a_file_at_a_commit() -> None:
     folder = Path(__file__).parents[2] / "boards" / "spaces" / "str"
     revision = publish.head(folder)
     assert b"title: STR Leaderboard" in publish.committed(folder, revision, "README.md")
+
+
+def test_another_folder_must_name_its_space(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    monkeypatch.setattr(sys, "argv", ["publish_space", "--folder", str(folder)])
+    with pytest.raises(SystemExit):
+        publish.main()
+
+
+def test_shared_files_of_another_repository_are_refused(
+    monkeypatch: pytest.MonkeyPatch, folder: Path, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(publish, "toplevel", lambda f: str(f))
+    argv = ["publish_space", "--folder", str(folder), "--space", "lab/Board"]
+    monkeypatch.setattr(sys, "argv", [*argv, "--shared", str(tmp_path / "other")])
+    with pytest.raises(SystemExit):
+        publish.main()
+
+
+def test_a_page_that_loads_an_unpublished_file_is_refused(
+    monkeypatch: pytest.MonkeyPatch, folder: Path
+) -> None:
+    api = FakeApi(None)
+    page = b'<link href="style.css"><script src="app.js"></script><a href="https://x.org">'
+    with pytest.raises(SystemExit, match=r"app\.js, style\.css"):
+        run(monkeypatch, api, folder, committed=lambda f, rev, name: page)
+    assert not api.commits
+
+
+def test_page_files() -> None:
+    page = b'<script src="config.js"></script><a href="#top"></a><a href="//cdn.x/a.js"></a>'
+    assert publish.page_files(page + b'<a href="mailto:a@b.c"></a>') == {"config.js"}

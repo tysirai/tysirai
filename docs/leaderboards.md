@@ -157,7 +157,10 @@ snapshot tag, so a new snapshot appears without a change of code. Its tabs:
 
 The Space is published from the repository with `python scripts/publish_space.py` (the token
 is read from `HF_TOKEN`): the files of `--shared` (`boards/spaces/common` by default) and of
-`--folder`, where a file of the folder replaces the shared file of the same name. A new Space is
+`--folder`, where a file of the folder replaces the shared file of the same name. Both
+folders must be in one git repository, and every local file the page loads must be published.
+`--space` defaults to `tysirai/STR-Leaderboard` only for the STR folder; another folder must
+name its Space. A new Space is
 created public. Files of the Space that are not in the
 folder stop the publication; `--prune` deletes them, and `--dry-run` lists what would be
 uploaded and deleted. Only files tracked by git are uploaded, as they are in the last commit,
