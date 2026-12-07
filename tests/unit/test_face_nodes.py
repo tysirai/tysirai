@@ -1,5 +1,5 @@
-"""The face nodes of the age prefix: the similarity, the alignment of known landmarks, the
-choice of a face and the missing face."""
+"""The face nodes: the similarity, the alignment of known landmarks, the choice of a face, the
+missing face, and the all-faces versions (padding, detection and alignment of every face)."""
 
 from __future__ import annotations
 
@@ -11,10 +11,13 @@ import torch
 
 pytest.importorskip("cv2")
 
-from tysirai.packs.age.faces import (
+from tysirai.packs.face.nodes import (
     ARCFACE_112,
     Align5,
+    Align5All,
     YuNetDetector,
+    YuNetDetectorAll,
+    pad_detections,
     similarity,
 )
 
@@ -93,7 +96,7 @@ def test_yunet_finds_no_face_in_a_plain_image() -> None:
     import urllib.error
 
     from tysirai.hosts.pinned import fetch_pinned
-    from tysirai.packs.age.faces import YUNET_FILE, YUNET_REPOSITORY, YUNET_REVISION, YUNET_SHA256
+    from tysirai.packs.face.nodes import YUNET_FILE, YUNET_REPOSITORY, YUNET_REVISION, YUNET_SHA256
 
     try:
         fetch_pinned(YUNET_REPOSITORY, YUNET_REVISION, YUNET_FILE, YUNET_SHA256)
@@ -115,7 +118,7 @@ def test_invalid_arguments() -> None:
 
 
 def test_the_cache_path_stays_in_the_cache() -> None:
-    from tysirai.packs.age.faces import YUNET_REVISION, YUNET_SHA256, fetch_pinned
+    from tysirai.packs.face.nodes import YUNET_REVISION, YUNET_SHA256, fetch_pinned
 
     for repo, path in [("../x", "a.onnx"), ("a/b", "../../a.onnx"), ("a/b", "/etc/a"), ("a", "f")]:
         with pytest.raises(ValueError):
@@ -163,3 +166,56 @@ def test_a_pinned_file_is_checked_before_it_is_cached(
     assert target.read_bytes() == b"right"
     target.write_bytes(b"damaged")  # a damaged entry is downloaded again
     assert pinned.fetch_pinned("a/b", rev, "f.bin", good).read_bytes() == b"right"
+
+
+def test_padding_keeps_every_face_sorted_by_score() -> None:
+    out = pad_detections(
+        [
+            np.array([row(0, 0, 5, 5, 0.7), row(1, 1, 6, 6, 0.95)], np.float32),
+            np.zeros((0, 15), np.float32),
+        ]
+    )
+    assert out["valid"].tolist() == [[True, True], [False, False]]
+    assert out["scores"][0].tolist() == pytest.approx([0.95, 0.7])
+    assert out["boxes"][0, 0].tolist() == [1, 1, 6, 6]
+    assert out["landmarks"].shape == (2, 2, 5, 2) and out["landmarks"][1].abs().sum() == 0
+
+
+def test_padding_without_any_face() -> None:
+    out = pad_detections([np.zeros((0, 15), np.float32)])
+    assert out["boxes"].shape == (1, 0, 4) and out["valid"].shape == (1, 0)
+
+
+def test_the_all_faces_detector_keeps_every_face(monkeypatch: pytest.MonkeyPatch) -> None:
+    node = YuNetDetectorAll()
+    found = iter([np.array([row(0, 0, 50, 50), row(70, 70, 20, 20)], np.float32), None])
+
+    class Fake:
+        def setInputSize(self, size):
+            pass
+
+        def detect(self, array):
+            return 1, next(found)
+
+    monkeypatch.setattr(node, "load", lambda: Fake())
+    images = [
+        torch.zeros(3, 160, 160, dtype=torch.uint8),
+        torch.zeros(3, 90, 120, dtype=torch.uint8),
+    ]
+    out = node(images=images)
+    assert out["valid"].tolist() == [[True, True], [False, False]]
+    assert out["boxes"].shape == (2, 2, 4)
+
+
+def test_the_all_faces_alignment_matches_version_1() -> None:
+    landmarks = transform(TEMPLATE, 0.2, 2.0, (60.0, 40.0))
+    image = torch.randint(0, 256, (3, 300, 320), dtype=torch.uint8)
+    points = torch.tensor(landmarks, dtype=torch.float32)
+    one = Align5()(images=[image], landmarks=points[None], found=torch.tensor([True]))["faces"]
+    all_ = Align5All()(
+        images=[image, image],
+        landmarks=torch.stack([torch.stack([points, points]), torch.zeros(2, 5, 2)]),
+        valid=torch.tensor([[True, False], [False, False]]),
+    )["faces"]
+    assert all_.shape == (2, 2, 3, 112, 112)
+    assert torch.equal(all_[0, 0], one[0]) and all_[0, 1].sum() == 0 and all_[1].sum() == 0

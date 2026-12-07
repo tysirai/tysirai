@@ -1,0 +1,18 @@
+{
+  "schema": "graph/1",
+  "inputs": {"images": "image"},
+  "nodes": {
+    "detect": {
+      "type": "face.YuNetDetector@2",
+      "args": {"score_threshold": 0.6, "nms_threshold": 0.3, "max_size": 640},
+      "inputs": {"images": "images"}
+    },
+    "align": {
+      "type": "face.Align5@2",
+      "args": {"crop_size": 112},
+      "inputs": {"images": "images", "landmarks": "detect:landmarks", "valid": "detect:valid"}
+    }
+  },
+  "outputs": {"faces": "align:faces", "valid": "detect:valid", "boxes": "detect:boxes",
+              "scores": "detect:scores"}
+}

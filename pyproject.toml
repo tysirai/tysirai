@@ -76,7 +76,8 @@ tysirai = "tysirai.cli.main:app"
 [project.entry-points."tysirai.nodes"]
 builtin = "tysirai.nodes"
 str = "tysirai.packs.str.nodes"
-age = "tysirai.packs.age.faces"
+age = "tysirai.packs.age"
+face = "tysirai.packs.face"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/tysirai"]

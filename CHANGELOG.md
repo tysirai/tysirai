@@ -4,6 +4,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- Face pack (`tysirai.packs.face`): the face nodes move there from the age pack.
+  `face.YuNetDetector@2` and `face.Align5@2` keep every face of an image, padded to the
+  largest number of faces in the batch with a `valid` mask; `examples/all_faces.json` turns
+  a folder of images into aligned face crops (#152).
+
 ### Changed
 
 - The STR fidelity results give the cause of the remaining differences of CRNN-STR,

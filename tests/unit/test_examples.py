@@ -33,7 +33,15 @@ def test_example_validates_with_cli(path: Path) -> None:
 def test_example_runs(path: Path) -> None:
     graph = Graph.build(path)
     model = GraphModel(graph)
-    first = next(iter(graph.document.nodes.values()))
-    features = first.args["in_features"]
-    out = model(x=torch.randn(2, features))
+    if "images" in graph.document.inputs:  # a face graph: a plain image, so no face is found
+        pytest.importorskip("cv2")
+        import urllib.error
+
+        try:
+            out = model(images=[torch.full((3, 64, 80), 128, dtype=torch.uint8)])
+        except (urllib.error.URLError, TimeoutError) as exc:
+            pytest.skip(f"the model file cannot be downloaded: {exc}")
+    else:
+        first = next(iter(graph.document.nodes.values()))
+        out = model(x=torch.randn(2, first.args["in_features"]))
     assert set(out) == set(graph.document.outputs)
