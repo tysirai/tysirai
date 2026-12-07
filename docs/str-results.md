@@ -129,7 +129,7 @@ The same comparison for the 11 STR models whose weights come from DTR, on the sa
 | Model | Identical (%) | Same result (%) | Ours | DTR | Cause |
 |---|---:|---:|---:|---:|---|
 | VGG-CTC-STR | 70.19 | 92.79 | 46.26 | 45.81 | input range |
-| CRNN-STR | 98.13 | 99.78 | 47.86 | 47.87 | not explained |
+| CRNN-STR | 98.13 | 99.78 | 47.86 | 47.87 | DTR code version |
 | VGG-BiLSTM-CTC-STR | 78.97 | 94.58 | 53.10 | 53.33 | input range |
 | ResNet-CTC-STR | 81.94 | 95.23 | 54.63 | 54.06 | input range |
 | ResNet-TEncoder-SRN-STR | 66.53 | 93.34 | 52.57 | 51.96 | input range |
@@ -137,12 +137,17 @@ The same comparison for the 11 STR models whose weights come from DTR, on the sa
 | TPS-ResNet-BiLSTM-Attn-STR | 82.92 | 95.16 | 58.22 | 57.94 | input range |
 | TPS-ResNet-BiLSTM-Attn-CS-STR | 80.49 | 94.66 | 60.44 | 60.35 | input range |
 | MORAN-STR | 85.09 | 95.19 | 58.10 | 58.85 | MORAN test mode |
-| DAN-STR | 99.38 | 99.88 | 61.73 | 61.73 | not explained |
-| ASTER-STR | 99.52 | 99.93 | 61.29 | 61.30 | not explained |
+| DAN-STR | 99.38 | 99.88 | 61.73 | 61.73 | DTR code version |
+| ASTER-STR | 99.52 | 99.93 | 61.29 | 61.30 | DTR code version |
 
 CRNN-STR, DAN-STR and ASTER-STR have the mean of DTR within 0.01 point, but 0.5 to 1.9% of
-their predictions differ, on hard samples (mostly SVHN and Union14M). The cause is not known
-yet; image decoding or resizing is a possible cause, not verified.
+their predictions differ, on hard samples (mostly SVHN and Union14M). The port is not the cause:
+the current DTR code, with the same weights, run on samples where the two differ (25 of CRNN-STR
+on SVHN and 25 on Union14M curve, 20 of DAN-STR and 20 of ASTER-STR on SVHN, on the CPU) gives
+our prediction on 86 of the 90 samples and DTR's file on 4 of them. The weights of CRNN-STR on
+the Hub have not changed since May 2025, so DTR's file was made with another version of the DTR
+code, not identified. Image decoding is also ruled out: every differing image of these datasets
+is RGB, and its grey image is the same read directly or through RGB.
 
 `tests/fidelity/test_str_dtr.py` keeps these comparisons as a test (TYSIR.md 10.2): the shares
 of the two tables, rounded down to 0.1 point, are floors in `tests/fidelity/str_dtr.yaml`, each
