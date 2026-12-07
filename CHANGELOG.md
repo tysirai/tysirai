@@ -18,9 +18,17 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `face.CenterFace@1` and `face.UltraLight@1` (RFB-640, no landmarks), run through OpenCV's DNN
   module from pinned, hash-checked ONNX files; the `face` extra now needs OpenCV 5, the first
   version that loads the RetinaFace file (#154, #155).
+- `tysirai/ABINet-Synth-STR@v1`, the ABINet of Fang et al. trained on MJSynth and SynthText,
+  as a rebuild model: its license allows non-commercial use only, so the host publishes the
+  graph and the weight map, and users rebuild the weights from the authors' checkpoint. The
+  original runner `abinet_original` in `scripts/str_original.py` gives its fidelity set; our
+  graph matches it on 16 of 16 samples (#173).
 
 ### Changed
 
+- Checkpoint safety: numpy scalars (for example a saved best accuracy) no longer stop the scan
+  of a training checkpoint, and `torch.load` reads them with `weights_only=True`. Numpy arrays
+  and every other global are still refused (#173).
 - The STR fidelity results give the cause of the remaining differences of CRNN-STR,
   DAN-STR and ASTER-STR: on 90 checked samples the current DTR code with the same weights gives
   our prediction on 86, so DTR's prediction file was most likely made with another version of
