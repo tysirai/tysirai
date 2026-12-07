@@ -19,7 +19,23 @@ run.predictions("IIIT5K")[0]  # {"sample_id": "test/0", "prediction": "private",
 
 The datasets of the protocol must be scanned first (see [Datasets](data.md)). Options:
 `--device` (default `cuda` when available, else `cpu`), `--batch-size` (default 64), `--limit N`
-(the first N samples of each dataset), `--trust-code`, `--json`.
+(the first N samples of each dataset), `--trust-code`, `--json`, and two options for ablations:
+
+1. `--datasets SVT,IC13`: only these datasets of the protocol (`datasets=[...]` in Python).
+   Groups left without a dataset are not averaged.
+2. `--set NODE.ARG=VALUE`, repeatable: the model with one node argument changed, and the same
+   weights (`overrides={...}` in Python). The value is read as JSON when it parses (`true`, `3`,
+   `[32, 128]`), else as text:
+
+```bash
+tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --set processing.keep_ratio=true
+tysirai evaluate tysirai/Qwen3-VL-2B-STR@v1 --protocol str/benchmark@v1 --datasets SVT,multi-words   --set "prompt.text=What text is written in this image? Reply with only the text, nothing else."
+```
+
+Both give runs of their own: a subset changes the content of the protocol, and an override the
+graph, so their runs are never taken for runs of the published model on the whole protocol (a
+board refuses them). The run record keeps the published name and lists the overrides
+(`model.overrides`).
 
 ## 1. The run and its id
 

@@ -21,7 +21,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, Text
 from tysirai.eval.evaluator import EvaluationError, evaluate, model_identity
-from tysirai.eval.protocol import Protocol
+from tysirai.eval.protocol import Protocol, ProtocolError
 from tysirai.hosts.integrity import sha256_file
 from tysirai.runs.store import RunError, RunStore, check_run, merge_runs
 
@@ -398,3 +398,62 @@ def test_complexity_counts_grouped_query_attention() -> None:
 
     measured = complexity(Attention(), {"q": torch.rand(query), "k": torch.rand(key)})
     assert measured["flops"] == expected
+
+
+@register_node("evaltest.OffsetReader@1")
+class OffsetReader(Reader):
+    """The reader, with the word index moved by `offset` (an argument to override)."""
+
+    def __init__(self, offset: int = 0) -> None:
+        super().__init__()
+        self.offset = offset
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        labels = super().forward(**inputs)["labels"]
+        return {"labels": [WORDS[(WORDS.index(w) + self.offset) % len(WORDS)] for w in labels]}
+
+
+def test_a_subset_of_datasets_is_another_run(env: dict[str, Any]) -> None:
+    whole = run(env)
+    only_b = run(env, datasets=["B"])
+    assert only_b.id != whole.id and set(only_b.metrics["datasets"]) == {"B"}
+    assert only_b.metrics["averages"]["all"]["word_accuracy"] == pytest.approx(2 / 3)
+    record = check_run(only_b.path)
+    assert [d["name"] for d in record["identity"]["data"]] == ["B"]
+    assert (
+        record["identity"]["protocol"]["sha256"] != whole.record["identity"]["protocol"]["sha256"]
+    )
+    with pytest.raises(ProtocolError, match="C"):
+        run(env, datasets=["B", "C"])
+
+
+def test_overrides_change_the_graph_not_the_weights(env: dict[str, Any]) -> None:
+    graph = {**GRAPH, "nodes": {"reader": {**GRAPH["nodes"]["reader"]}}}
+    graph["nodes"]["reader"]["type"] = "evaltest.OffsetReader@1"
+    folder = GraphModel(graph).save_pretrained(env["tmp"] / "offset-model")
+    name = folder.resolve().as_uri()
+    plain = evaluate(name, env["protocol"], **_options(env))
+    moved = evaluate(name, env["protocol"], overrides={"reader.offset": 1}, **_options(env))
+    assert moved.id != plain.id
+    assert moved.predictions("A")[0]["prediction"] == "DOG"  # CAT moved by one word
+    record = check_run(moved.path)
+    assert record["model"]["overrides"] == {"reader.offset": 1}
+    assert record["identity"]["model"]["weights"] == plain.record["identity"]["model"]["weights"]
+    assert "overrides" not in plain.record["model"]
+    with pytest.raises(ValueError, match="no node 'nothing'"):
+        evaluate(name, env["protocol"], overrides={"nothing.offset": 1}, **_options(env))
+    with pytest.raises(ValueError, match="bogus"):
+        evaluate(name, env["protocol"], overrides={"reader.bogus": 1}, **_options(env))
+    with pytest.raises(ValueError, match="overrides apply to a model given by name"):
+        run(env, overrides={"reader.offset": 1})
+
+
+def _options(env: dict[str, Any]) -> dict[str, Any]:
+    return {"device": "cpu", "batch_size": 2, "catalogs": env["catalogs"], "store": env["store"]}
+
+
+def test_cli_set_needs_node_and_argument() -> None:
+    result = CliRunner().invoke(
+        app, ["evaluate", "x", "--protocol", "str/benchmark@v1", "--set", "keep_ratio=true"]
+    )
+    assert result.exit_code == 2 and "NODE.ARG=VALUE" in result.output

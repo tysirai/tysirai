@@ -33,6 +33,7 @@ Built on: pydantic, pyyaml.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -390,6 +391,20 @@ class Protocol(_Strict):
             return None
         folder = self._folder or core_root() / "protocols" / self.name.split("/", 1)[0]
         return folder / self.prefix.graph
+
+    def subset(self, names: Sequence[str]) -> Protocol:
+        """The protocol with only the datasets `names`, in table order; groups left without a
+        dataset are dropped. Its identity differs from the whole protocol's, so its runs are
+        never taken for runs of the whole protocol."""
+        known = [d.name for d in self.datasets]
+        unknown = sorted(set(names) - set(known))
+        if unknown or not names:
+            raise ProtocolError(
+                [f"datasets: {unknown or 'none chosen'}; the protocol has {known}"], self.ref
+            )
+        kept = [d for d in self.datasets if d.name in set(names)]
+        groups = {k: g for k, g in self.groups.items() if any(d.group == k for d in kept)}
+        return self.model_copy(update={"datasets": kept, "groups": groups})
 
     def averages(
         self,

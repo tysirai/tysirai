@@ -6,6 +6,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `tysirai evaluate --datasets` and `--set NODE.ARG=VALUE` (`datasets=` and `overrides=` of
+  `tysirai.evaluate`; `overrides=` of `tysirai.load`): evaluate a subset of the protocol's
+  datasets, or a published model with node arguments changed and the same weights. Both are
+  part of the run identity, and the run record lists the overrides (#167).
 - Face pack (`tysirai.packs.face`): the face nodes move there from the age pack.
   `face.YuNetDetector@2` and `face.Align5@2` keep every face of an image, padded to the
   largest number of faces in the batch with a `valid` mask; `examples/all_faces.json` turns
