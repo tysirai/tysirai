@@ -246,7 +246,7 @@ def test_image_only_mode_and_stop_strings() -> None:
     assert len(args[0]) == 2  # images only: the processor builds the prompt
     (call,) = fake.calls
     # one known token: the end token only, no stop-string criteria (they are slow, #169)
-    assert "stop_strings" not in call and "tokenizer" not in call
+    assert "stop_strings" not in call and call["tokenizer"] is processor.tokenizer
     assert call["eos_token_id"] == 9 and call["pad_token_id"] == 9  # no pad token: the stop one
 
 

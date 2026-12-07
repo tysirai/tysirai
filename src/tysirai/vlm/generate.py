@@ -179,9 +179,15 @@ class External(Node):
         # One known token: it becomes the end token, which stops at the same place. The
         # stop-string criteria would be redundant, and transformers rebuilds them over the whole
         # vocabulary at every call (GOT-OCR 2.0: 5x slower). Without an end token, a sequence
-        # that already stopped would keep generating while the rest of the batch runs.
+        # that already stopped would keep generating while the rest of the batch runs. The
+        # tokenizer alone builds nothing; it serves stop strings set by the repository's own
+        # generation configuration, if any.
         pad = tokenizer.pad_token_id
-        return {"eos_token_id": stop_id, "pad_token_id": pad if pad is not None else stop_id}
+        return {
+            "eos_token_id": stop_id,
+            "pad_token_id": pad if pad is not None else stop_id,
+            "tokenizer": tokenizer,
+        }
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         chats = list(inputs["chat"])
