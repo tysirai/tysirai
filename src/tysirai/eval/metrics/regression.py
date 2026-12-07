@@ -162,8 +162,10 @@ def score_numbers(
             values[metric] = epsilon_error(x, y, np.array([stds[i] for i in keep], dtype=float))
         elif metric in ("class_accuracy", "one_off"):
             assert classes
-            off = np.abs(np.rint(x) - class_of(y, classes))
-            values[metric] = float((off <= (0 if metric == "class_accuracy" else 1)).mean())
+            label = class_of(y, classes)  # -1: in no class, never right
+            off = np.abs(np.rint(x) - label)
+            right = (label >= 0) & (off <= (0 if metric == "class_accuracy" else 1))
+            values[metric] = float(right.mean())
         elif (m := CS.fullmatch(metric)) is not None:
             values[metric] = cumulative_score(x, y, int(m.group(1)))
         else:

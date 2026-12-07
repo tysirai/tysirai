@@ -82,6 +82,12 @@ def test_graph_fits_the_age_group_blueprint() -> None:
     assert len(labels) == 9  # the classes of the protocols age/<dataset>-groups
 
 
+def test_a_local_path_is_refused(tmp_path: Path) -> None:
+    node = ImageClassifier(str(tmp_path), REVISION, LABELS)
+    with pytest.raises(ValueError, match="local path"):
+        node(faces=torch.zeros(1, 3, 32, 32, dtype=torch.uint8))
+
+
 def test_invalid_arguments() -> None:
     with pytest.raises(ValueError, match="commit"):
         ImageClassifier("lab/ages", "main", LABELS)

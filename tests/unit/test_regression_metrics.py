@@ -95,5 +95,10 @@ def test_class_accuracy_and_one_off() -> None:
     )
     assert s.get("class_accuracy") == pytest.approx(3 / 5)
     assert s.get("one_off") == pytest.approx(4 / 5)
+    # a label below the first edge is in no class: never right, not even one-off
+    s = score_numbers(
+        [0.0, 0.0], [5.0, 10.0], metrics=["class_accuracy", "one_off"], classes=[10, 20]
+    )
+    assert s.get("class_accuracy") == 0.5 and s.get("one_off") == 0.5
     with pytest.raises(ValueError, match="class edges"):
         score_numbers([0.0], [1.0], metrics=["class_accuracy"])

@@ -14,6 +14,7 @@ Built on: transformers (AutoImageProcessor, AutoModelForImageClassification), to
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any, ClassVar
 
 import torch
@@ -58,6 +59,12 @@ class ImageClassifier(Node):
     def load(self) -> tuple[Any, Any]:
         """The processor and the network of the repository, loaded once, on the node's device."""
         if self._loaded is None:
+            if Path(self.model_id).exists():
+                # transformers reads a local folder before the Hub, and ignores `revision` then
+                raise ValueError(
+                    f"{self.model_id!r} is a local path; age.ImageClassifier loads a repository "
+                    "at a pinned commit only, so that the graph identifies the weights"
+                )
             from transformers import AutoImageProcessor, AutoModelForImageClassification
 
             processor = AutoImageProcessor.from_pretrained(self.model_id, revision=self.revision)
