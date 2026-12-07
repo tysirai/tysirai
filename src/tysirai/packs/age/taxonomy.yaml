@@ -12,5 +12,12 @@ tasks:
       generate: [vlm]
       parser: [integer]
   face/age/apparent: *age
-  face/age/group: *age
+  face/age/group:
+    roles:
+      backbone: [cnn, vit, face_pretrained, foundation_encoder]
+      neck: [pool, mlp]
+      head: [classification, ordinal, lightweight]
+      prompt: [chat]
+      generate: [vlm]
+      parser: [integer]
 methods: [mivolo]
