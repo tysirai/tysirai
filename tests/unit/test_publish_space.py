@@ -232,3 +232,16 @@ def test_page_files() -> None:
         b'<script src="./app.js?v=1"></script><link href="style.css#x">'
     )
     assert publish.page_files(page) == {"config.js", "app.js", "style.css"}
+
+
+def test_a_failed_read_creates_no_space(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    api = FakeApi(None)
+
+    def broken(f: Path, rev: str, name: str) -> bytes:
+        if name == "index.html":
+            return b"<p>page</p>"
+        raise OSError("read failed")
+
+    with pytest.raises(OSError):
+        run(monkeypatch, api, folder, committed=broken)
+    assert not api.created and not api.commits
