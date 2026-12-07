@@ -19,8 +19,10 @@ fixes every choice that changes a number:
 Text metrics: `word_accuracy`, `one_minus_ned`. Numeric metrics (`tysirai.eval.metrics.
 regression`): `mae`, `cs@k`, `epsilon_error` (needs `target_std`), and MAE by age group when
 `age_groups` is given; for models that predict a class of age (`face/age/group`),
-`class_accuracy` and `one_off`, with the labels put in the classes of `classes`. A protocol uses
-one kind of metrics.
+`class_accuracy` and `one_off`, with the labels put in the classes of `classes`. Detection
+metrics (`tysirai.eval.metrics.detection`, the evaluation of WIDER FACE): `ap` over every face
+and `ap@<subset>` over the faces of a subset, a layer of the card that lists them; the model
+gives boxes, scores and a validity mask (`detection`). A protocol uses one kind of metrics.
 
 A run records the protocol name and version; a change of any choice is a new version. A
 `protocol/1` file (no prefix, text metrics) is read as `protocol/2`.
@@ -39,6 +41,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError,
 
 from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
+from tysirai.eval.metrics.detection import DetectionScores
 from tysirai.eval.metrics.regression import NumberScores
 from tysirai.eval.metrics.text import TextScores
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
@@ -46,6 +49,7 @@ from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 __all__ = [
     "PROTOCOL_SCHEMA",
     "DatasetEntry",
+    "Detection",
     "Group",
     "Normalization",
     "Prefix",
@@ -59,17 +63,18 @@ NonEmpty = Annotated[str, Field(min_length=1)]
 Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
 TEXT_METRICS = ("word_accuracy", "one_minus_ned")
 NUMBER_METRICS = ("mae", "epsilon_error")
+DETECTION_METRIC = re.compile(r"^ap(@[a-z][a-z0-9_]*)?$")
 CLASS_METRICS = ("class_accuracy", "one_off")
 Metric = Annotated[
     str,
     Field(
         pattern=(
             r"^(word_accuracy|one_minus_ned|mae|epsilon_error|cs@[1-9][0-9]?"
-            r"|class_accuracy|one_off)$"
+            r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?)$"
         )
     ),
 ]
-ADDED_FIELDS = ("target_std", "prefix", "clip", "age_groups", "classes")
+ADDED_FIELDS = ("target_std", "prefix", "clip", "age_groups", "classes", "detection")
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
 _NAME = re.compile(r"[a-z0-9_]+/[a-z0-9_-]+")
@@ -137,6 +142,14 @@ class Prefix(_Strict):
     others are counted and not scored."""
 
 
+class Detection(_Strict):
+    """The outputs of a detector besides its boxes (`prediction`), as `DETECTIONS` of the face
+    pack: per image `N` slots of a box `x, y, w, h` and a score, with a validity mask."""
+
+    scores: NonEmpty
+    valid: NonEmpty
+
+
 class DatasetEntry(_Strict):
     """One evaluated dataset split, in table order."""
 
@@ -201,6 +214,8 @@ class Protocol(_Strict):
     age_groups: list[int] = Field(default_factory=list)
     """Edges of the age groups of `mae_by_age_group`, increasing: `[0, 13, 20, 30]` gives
     0-12, 13-19, 20-29 and 30+."""
+    detection: Detection | None = None
+    """Detection metrics: the score and validity outputs of the model."""
     classes: list[int] = Field(default_factory=list)
     """Lower edges of the classes of `class_accuracy` and `one_off`, increasing: `[0, 3, 10]`
     gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2; the prediction is the class number."""
@@ -227,6 +242,15 @@ class Protocol(_Strict):
             problems.append("protocol: prefix, clip, numeric metrics need protocol/2")
         if "epsilon_error" in self.metrics and self.target_std is None:
             problems.append("target_std: epsilon_error needs the layer of the label deviation")
+        kinds = {bool(DETECTION_METRIC.match(m)) for m in self.metrics}
+        if len(kinds) > 1:
+            problems.append("metrics: detection metrics are not mixed with other metrics")
+        elif kinds == {True} and (
+            self.detection is None or self.prefix or self.clip or self.age_groups
+        ):
+            problems.append("detection: detection metrics need `detection`, no prefix and no clip")
+        elif kinds == {False} and self.detection is not None:
+            problems.append("detection: only for the detection metrics (ap)")
         if self.text and self.prefix is not None:
             problems.append("prefix: text protocols do not run a prefix yet")
         if self.text and (self.clip or self.age_groups or self.target_std):
@@ -268,6 +292,16 @@ class Protocol(_Strict):
         return self.metrics[0] in TEXT_METRICS
 
     @property
+    def is_detection(self) -> bool:
+        """Detection metrics (`ap`, `ap@<subset>`)."""
+        return bool(DETECTION_METRIC.match(self.metrics[0]))
+
+    @property
+    def subsets(self) -> list[str]:
+        """The layers of the subsets of the `ap@<subset>` metrics, in metric order."""
+        return [m.split("@", 1)[1] for m in self.metrics if "@" in m and self.is_detection]
+
+    @property
     def prefix_found(self) -> bool:
         """The prefix marks the samples where it found its object."""
         return self.prefix is not None and self.prefix.found is not None
@@ -299,7 +333,7 @@ class Protocol(_Strict):
             for split in entry.splits:
                 if split not in card.splits:
                     problems.append(f"{entry.name}: {card.name} has no split {split!r}")
-            for layer in (self.target, self.target_std):
+            for layer in (self.target, self.target_std, *self.subsets):
                 if layer is not None and layer not in card.layers:
                     problems.append(f"{entry.name}: {card.name} has no layer {layer!r}")
             missing = sorted(set(self.inputs.values()) - set(card.samples.media))
@@ -331,6 +365,17 @@ class Protocol(_Strict):
             groups=self.age_groups or None, clip=self.clip, classes=self.classes or None,
         )  # fmt: skip
 
+    def score_detections(
+        self,
+        predictions: list[Any],
+        labels: list[Any],
+        subsets: dict[str, list[Any]],
+    ) -> DetectionScores:
+        """Scores of one dataset with detection metrics (see `score_detections`)."""
+        from tysirai.eval.metrics.detection import score_detections
+
+        return score_detections(predictions, labels, subsets, metrics=self.metrics)
+
     @property
     def catalog(self) -> str | None:
         """The catalog that gave the protocol (`load_protocol`), or `local file`, as runs record
@@ -345,7 +390,8 @@ class Protocol(_Strict):
         return folder / self.prefix.graph
 
     def averages(
-        self, scores: dict[str, TextScores] | dict[str, NumberScores]
+        self,
+        scores: dict[str, TextScores] | dict[str, NumberScores] | dict[str, DetectionScores],
     ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
         mean weighted by the number of samples (`<metric>_weighted`). Every dataset of the
@@ -404,10 +450,10 @@ class Protocol(_Strict):
         return protocol
 
 
-def _value(scores: TextScores | NumberScores, metric: str) -> float | None:
-    if isinstance(scores, NumberScores):
-        return scores.get(metric)
-    return float(getattr(scores, metric))
+def _value(scores: TextScores | NumberScores | DetectionScores, metric: str) -> float | None:
+    if isinstance(scores, TextScores):
+        return float(getattr(scores, metric))
+    return scores.get(metric)
 
 
 def protocol_path(name: str, root: Path | None = None) -> Path:
