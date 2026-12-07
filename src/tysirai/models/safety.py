@@ -81,8 +81,10 @@ NUMPY_SCALAR = frozenset(
     {"_codecs.encode", "numpy.core.multiarray.scalar", "numpy._core.multiarray.scalar"}
 )
 """The imports of a pickled numpy scalar that picklescan does not list as innocuous."""
-NUMERIC_DTYPES = ("Bool", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32")
-NUMERIC_DTYPES += ("UInt64", "Float16", "Float32", "Float64")
+NUMERIC_DTYPES: tuple[str, ...] = (
+    *("Bool", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64"),
+    *("Float16", "Float32", "Float64"),
+)
 
 
 def _numpy_scalar_globals() -> list[Any]:
