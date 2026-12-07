@@ -78,7 +78,7 @@ def main() -> None:
     board, rows = _board(args.repo, args.snapshot)
     name = board["spec"]["name"]
     protocol = load_protocol(board["protocol"]["ref"])
-    if canonical_hash(protocol.model_dump(mode="json")) != board["protocol"]["sha256"]:
+    if canonical_hash(protocol.identity()) != board["protocol"]["sha256"]:
         sys.exit(f"the board was built with another {protocol.ref} than the installed one")
 
     changed = skipped = 0

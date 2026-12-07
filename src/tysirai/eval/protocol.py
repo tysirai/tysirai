@@ -69,6 +69,9 @@ Metric = Annotated[
         )
     ),
 ]
+ADDED_FIELDS = ("target_std", "prefix", "clip", "age_groups", "classes")
+"""Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
+identity of a protocol that does not use it does not change (`Protocol.identity`)."""
 _NAME = re.compile(r"[a-z0-9_]+/[a-z0-9_-]+")
 
 
@@ -273,6 +276,16 @@ class Protocol(_Strict):
     def ref(self) -> str:
         """`<name>@<version>`, as runs record it."""
         return f"{self.name}@{self.version}"
+
+    def identity(self) -> dict[str, Any]:
+        """The content of the protocol that runs record (hashed as `protocol.sha256`): every
+        field, except the fields added after `protocol/1` while they hold their default, so a
+        protocol that does not use them keeps the identity of the earlier framework."""
+        data = self.model_dump(mode="json")
+        for name in ADDED_FIELDS:
+            if data[name] == type(self).model_fields[name].get_default(call_default_factory=True):
+                del data[name]
+        return data
 
     def check_datasets(self, catalogs: list[Path] | None = None) -> list[str]:
         """Problems of the datasets against their cards: card, split, target and inputs."""
