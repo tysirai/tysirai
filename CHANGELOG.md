@@ -18,8 +18,15 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `face.CenterFace@1` and `face.UltraLight@1` (RFB-640, no landmarks), run through OpenCV's DNN
   module from pinned, hash-checked ONNX files; the `face` extra now needs OpenCV 5, the first
   version that loads the RetinaFace file (#154, #155).
+- The Space of the face detection board, `boards/spaces/face-detection/` (published as
+  `tysirai/Face-Detection-Leaderboard`). The code of the board Spaces moves to
+  `boards/spaces/common/`; each Space keeps its card, its page and a `config.js` of settings,
+  and `scripts/publish_space.py` takes the shared files with `--shared` (#163).
 
 ### Changed
+
+- A board writes a complexity value of 0 (not counted, as for networks run by OpenCV) as
+  unknown, so the Space shows an empty cell and no point in the plot (#163).
 
 - The STR fidelity results give the cause of the remaining differences of CRNN-STR,
   DAN-STR and ASTER-STR: on 90 checked samples the current DTR code with the same weights gives
