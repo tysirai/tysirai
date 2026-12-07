@@ -4,6 +4,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- The STR fidelity results give the cause of the remaining differences of CRNN-STR,
+  DAN-STR and ASTER-STR: on 90 checked samples the current DTR code with the same weights gives
+  our prediction on 86, so DTR's prediction file was most likely made with another version of
+  its code.
+
 ## [0.0.7] - 2026-12-07
 
 Agent frameworks can use TysirAI through an MCP server (`tysirai mcp`): search the catalogs,
