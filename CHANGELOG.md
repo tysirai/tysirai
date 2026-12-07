@@ -22,6 +22,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `tysirai/Face-Detection-Leaderboard`). The code of the board Spaces moves to
   `boards/spaces/common/`; each Space keeps its card, its page and a `config.js` of settings,
   and `scripts/publish_space.py` takes the shared files with `--shared` (#163).
+- `tysirai benchmark-latency NAME@VERSION` and `tysirai.eval.latency.benchmark_latency`: time
+  per image and peak GPU memory in the setting of the STR study (batch 1, the first 200 IIIT5K
+  images after 10 warm-up images, 2 timed passes), as JSON with the device, the torch version
+  and the thread count (#171).
 
 ### Changed
 

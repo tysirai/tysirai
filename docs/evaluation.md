@@ -66,3 +66,33 @@ with `tysirai runs merge SOURCE`. Each run is checked against the SHA-256 record
 `run.json` before it is copied. A run that the store already has with the same files is skipped;
 a run with the same id and other files is a conflict: it is reported and never overwritten, and
 the command exits with 1.
+
+## 4. Latency and peak memory
+
+```bash
+OMP_NUM_THREADS=4 CUDA_VISIBLE_DEVICES=0 tysirai benchmark-latency tysirai/CRNN-STR@v1 --device cuda
+```
+
+```python
+from tysirai.eval.latency import benchmark_latency
+
+result = benchmark_latency("tysirai/CRNN-STR@v1", device="cuda")
+```
+
+The setting is that of the STR study (DTR `scripts/latency.py`):
+
+1. Batch size 1, on the first 210 images of IIIT5K (`--protocol str/benchmark@v1 --dataset
+   IIIT5K`), read from the local copy as `evaluate` reads it.
+2. The first 10 images (`--warmup`) are run once and not timed; the next 200 (`-n`) are timed
+   2 times (`--repeats`).
+3. Each image is timed around the call that `evaluate` makes: the conversion to a tensor, the
+   copy to the device, and the model with its preprocessing and decoding (generation for a VLM).
+   Reading the dataset is not timed. On a GPU the time is taken after `torch.cuda.synchronize`.
+4. Peak memory is `torch.cuda.max_memory_allocated` over the timed passes, weights included
+   (`null` on the CPU).
+
+The JSON gives the mean, median and 90th percentile in milliseconds per image, the peak memory in
+GiB, the word accuracy of the first timed pass (a check that the model works), the device name,
+the torch version and the number of torch threads. Measure on a GPU that runs nothing else. On a
+shared machine, set `OMP_NUM_THREADS`: with one thread per core, generation by a VLM can be much
+slower when other jobs use the CPU.
