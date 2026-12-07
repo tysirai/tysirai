@@ -6,6 +6,7 @@ import builtins
 import collections
 from pathlib import Path
 
+import numpy as np
 import pytest
 import torch
 from packaging.version import Version
@@ -195,3 +196,22 @@ def test_size_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.undo()
     size = (tmp_path / "m.pt").stat().st_size
     assert set(load_checkpoint(tmp_path / "m.pt", max_bytes=size)) == {"w"}
+
+
+@safe_torch
+@pytest.mark.parametrize("legacy", [False, True])
+def test_numpy_scalars_of_a_training_checkpoint_load(tmp_path: Path, legacy: bool) -> None:
+    """An optimizer state or a log with numpy scalars, as the ABINet release holds."""
+    weight = torch.randn(3, 2)
+    path = tmp_path / "train.pth"
+    state = {"model": {"w": weight}, "opt": {"lr": np.float64(0.1), "step": np.int64(7)}}
+    torch.save(state, path, _use_new_zipfile_serialization=not legacy)
+    torch.testing.assert_close(load_checkpoint(path, key="model")["w"], weight)
+
+
+@safe_torch
+def test_a_numpy_array_is_still_refused(tmp_path: Path) -> None:
+    path = tmp_path / "array.pth"
+    torch.save({"model": {"w": torch.zeros(1)}, "extra": np.zeros(3)}, path)
+    with pytest.raises(UnsafeCheckpointError):
+        load_checkpoint(path, key="model")

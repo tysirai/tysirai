@@ -9,8 +9,14 @@ change between the scan and the load. Pickle checkpoints are refused with torch 
 
 1. `scan_checkpoint` lists the imports of the pickle with picklescan, without running it, and
    refuses any import that is not on its list of innocuous ones (tensor rebuilders, storages,
-   `OrderedDict`);
+   `OrderedDict`) or a numpy scalar;
 2. `torch.load(weights_only=True)` then loads it with the restricted unpickler of torch.
+
+Numpy scalars are the one addition to both lists: training checkpoints often hold them in
+their optimizer state or logs (the ABINet release). A numpy scalar is pickled as
+`numpy.core.multiarray.scalar(dtype, bytes)` with the bytes through `_codecs.encode`; it builds
+a number of a numeric dtype and runs no other code. Torch's documentation gives these globals
+as the ones to allow for such files.
 
 A `.safetensors` checkpoint holds no code and is read directly. `convert` writes the tensors of
 a checkpoint to a `.safetensors` file, unchanged.
@@ -71,12 +77,39 @@ def read_limited(path: str | Path, max_bytes: int = MAX_PICKLE_BYTES) -> bytes:
     return data
 
 
+NUMPY_SCALAR = frozenset(
+    {"_codecs.encode", "numpy.core.multiarray.scalar", "numpy._core.multiarray.scalar"}
+)
+"""The imports of a pickled numpy scalar that picklescan does not list as innocuous."""
+NUMERIC_DTYPES = ("Bool", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32")
+NUMERIC_DTYPES += ("UInt64", "Float16", "Float32", "Float64")
+
+
+def _numpy_scalar_globals() -> list[Any]:
+    """What `torch.load(weights_only=True)` needs to rebuild a numpy scalar of a numeric
+    dtype: the scalar function under both of its module names, `numpy.dtype`, and the numeric
+    dtype classes."""
+    import numpy as np
+
+    core = getattr(np, "_core", None) or np.core
+    scalar = core.multiarray.scalar
+    found: list[Any] = [(scalar, name) for name in sorted(NUMPY_SCALAR - {"_codecs.encode"})]
+    found.append(np.dtype)
+    dtypes = getattr(np, "dtypes", None)  # numpy 1.25 and later
+    found += [getattr(dtypes, f"{n}DType") for n in NUMERIC_DTYPES if hasattr(dtypes, f"{n}DType")]
+    return found
+
+
 def _scan(data: bytes, name: str) -> None:
     result = scan_bytes(io.BytesIO(data), name, Path(name).suffix)
     if result.scan_err or result.scanned_files == 0:
         raise UnsafeCheckpointError(f"{name}: cannot be scanned as a pickle checkpoint")
     unsafe = sorted(
-        {f"{g.module}.{g.name}" for g in result.globals if g.safety is not SafetyLevel.Innocuous}
+        {
+            f"{g.module}.{g.name}"
+            for g in result.globals
+            if g.safety is not SafetyLevel.Innocuous and f"{g.module}.{g.name}" not in NUMPY_SCALAR
+        }
     )
     if unsafe:
         raise UnsafeCheckpointError(f"{name}: imports that are not innocuous: {unsafe}")
@@ -108,7 +141,8 @@ def load_checkpoint_bytes(
     _check_torch(name)
     _scan(raw, name)
     try:
-        data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+        with torch.serialization.safe_globals(_numpy_scalar_globals()):
+            data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
     except Exception as exc:  # the restricted unpickler raises several types
         raise UnsafeCheckpointError(
             f"{name}: refused by torch.load(weights_only=True) ({type(exc).__name__})"
