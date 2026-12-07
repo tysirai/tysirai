@@ -61,13 +61,17 @@ def _predictions(file: str) -> dict[str | None, dict[str, list[str]]]:
 @cache
 def _runs() -> dict[str, Any]:
     """The latest complete run of each model on the protocol, without a sample limit."""
-    from tysirai.runs.store import RunStore
+    from tysirai.runs.store import RunError, RunStore
 
     latest: dict[str, Any] = {}
     store = RunStore(Path(RUNS or ""))
     for rid in store.ids():
-        run = store.get(rid)
-        if run is None:  # not a complete run
+        try:
+            run = store.get(rid)
+        except (RunError, OSError, ValueError) as exc:  # another folder must not stop the suite
+            print(f"skipped {rid}: {type(exc).__name__}")
+            continue
+        if run is None:
             continue
         name = (run.record.get("model") or {}).get("name")
         if run.record.get("protocol") != SPEC["protocol"] or run.record["identity"].get("limit"):
@@ -77,6 +81,17 @@ def _runs() -> dict[str, Any]:
         if name not in latest or run.record["finished"] > latest[name].record["finished"]:
             latest[name] = run
     return latest
+
+
+def _samples(protocol: Any) -> int:
+    """The number of samples of the protocol, from the split sizes of its dataset cards."""
+    from tysirai.catalog.tiers import find_card
+
+    total = 0
+    for entry in protocol.datasets:
+        card = find_card(entry.dataset).card
+        total += sum(card.splits[split].size for split in entry.splits)
+    return total
 
 
 def test_every_model_has_a_reason() -> None:
@@ -101,7 +116,9 @@ def test_agreement_with_dtr(name: str) -> None:
     if name not in by_model and len(by_model) != 1:
         pytest.fail(f"{entry['file']}: no predictions of {name}")
     dtr = by_model.get(name) or next(iter(by_model.values()))  # a VLM file holds one model
-    result = _script().compare(run, dtr, load_protocol(SPEC["protocol"]))
+    protocol = load_protocol(SPEC["protocol"])
+    result = _script().compare(run, dtr, protocol)
+    assert result["samples"] == _samples(protocol), f"{pinned}: not the samples of the protocol"
     for key in ("identical", "same_result"):
         assert result[key] >= entry[key], (
             f"{pinned}: {key} {result[key]:.4f} below {entry[key]} ({entry['reason']})"
