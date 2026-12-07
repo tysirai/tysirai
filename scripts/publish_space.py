@@ -153,6 +153,8 @@ def main() -> None:
     absent = sorted(page_files(committed(args.folder, revision, "index.html")) - set(files))
     if absent:
         sys.exit(f"stopped: the page loads files that are not published: {', '.join(absent)}")
+    # every file is read before any Hub call, so a failed read never leaves an empty Space
+    contents = {path: committed(source[path], revision, path) for path in files}
     api = HfApi()
     try:
         info = api.space_info(args.space)
@@ -182,7 +184,7 @@ def main() -> None:
         commit_message=f"{args.message} (tysirai {revision[:12]})",
         parent_commit=parent,
         operations=[
-            *(CommitOperationAdd(path, committed(source[path], revision, path)) for path in files),
+            *(CommitOperationAdd(path, contents[path]) for path in files),
             *(CommitOperationDelete(path) for path in extra),
         ],
     )
