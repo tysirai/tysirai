@@ -42,6 +42,7 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 import asyncio
 from mcp import Client, StdioServerParameters
 
+
 async def main():
     server = StdioServerParameters(command="tysirai", args=["mcp", "--root", "images"])
     async with Client(server) as client:
@@ -49,6 +50,7 @@ async def main():
             "run", {"model": "tysirai/PARSeq-STR@v1", "files": ["word.png"]}
         )
         print(result.content[0].text)
+
 
 asyncio.run(main())
 ```
