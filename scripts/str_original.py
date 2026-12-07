@@ -331,6 +331,18 @@ def abinet_original(src: Path, checkpoint: Path, device: str = "cpu") -> Predict
     fastai = types.ModuleType("fastai")
     fastai.vision = vision  # type: ignore[attr-defined]
     sys.modules["fastai"], sys.modules["fastai.vision"] = fastai, vision
+    if _missing("matplotlib"):  # utils.py imports it for its plots only
+        plots = types.ModuleType("matplotlib")
+        plots.__path__ = []  # type: ignore[attr-defined]
+        plots.colors = types.ModuleType("matplotlib.colors")  # type: ignore[attr-defined]
+        plots.pyplot = types.ModuleType("matplotlib.pyplot")  # type: ignore[attr-defined]
+        sys.modules.update(
+            {
+                "matplotlib": plots,
+                "matplotlib.colors": plots.colors,
+                "matplotlib.pyplot": plots.pyplot,
+            }  # type: ignore[attr-defined]
+        )
     sys.path.insert(0, str(src))
     iterative = importlib.import_module("modules.model_abinet_iter")
     config = _AbinetConfig(
