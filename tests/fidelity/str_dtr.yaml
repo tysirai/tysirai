@@ -17,17 +17,18 @@ reasons:
   moran: &moran >-
     MORAN test mode: the rectification runs in its deterministic test mode; DTR ran the random
     training mode (docs/str-results.md, section 3, item 2).
-  unexplained: &unexplained >-
+  dtr_version: &dtr_version >-
     Same mean word accuracy as DTR within 0.01 point; the remaining differences, on hard
-    samples (mostly SVHN and Union14M), are not explained yet. Image decoding or resizing is a
-    possible cause, not verified.
+    samples (mostly SVHN and Union14M), most likely come from DTR's file: on 90 checked samples
+    the current DTR code with the same weights gives our prediction on 86 and the file's on 4
+    (docs/str-results.md, Section 3).
   bfloat16: &bfloat16 >-
     Generation in bfloat16 on other GPUs and software versions than DTR; the mean differs by
     at most 0.07 point (docs/str-results.md, section 3).
 models:
   # file: the DTR prediction file (str_predictions.jsonl holds the STR models, by their name)
   VGG-CTC-STR: {file: str_predictions.jsonl, identical: 0.701, same_result: 0.927, reason: *input_range}
-  CRNN-STR: {file: str_predictions.jsonl, identical: 0.981, same_result: 0.997, reason: *unexplained}
+  CRNN-STR: {file: str_predictions.jsonl, identical: 0.981, same_result: 0.997, reason: *dtr_version}
   VGG-BiLSTM-CTC-STR: {file: str_predictions.jsonl, identical: 0.789, same_result: 0.945, reason: *input_range}
   ResNet-CTC-STR: {file: str_predictions.jsonl, identical: 0.819, same_result: 0.952, reason: *input_range}
   ResNet-TEncoder-SRN-STR: {file: str_predictions.jsonl, identical: 0.665, same_result: 0.933, reason: *input_range}
@@ -35,8 +36,8 @@ models:
   TPS-ResNet-BiLSTM-Attn-STR: {file: str_predictions.jsonl, identical: 0.829, same_result: 0.951, reason: *input_range}
   TPS-ResNet-BiLSTM-Attn-CS-STR: {file: str_predictions.jsonl, identical: 0.804, same_result: 0.946, reason: *input_range}
   MORAN-STR: {file: str_predictions.jsonl, identical: 0.850, same_result: 0.951, reason: *moran}
-  DAN-STR: {file: str_predictions.jsonl, identical: 0.993, same_result: 0.998, reason: *unexplained}
-  ASTER-STR: {file: str_predictions.jsonl, identical: 0.995, same_result: 0.999, reason: *unexplained}
+  DAN-STR: {file: str_predictions.jsonl, identical: 0.993, same_result: 0.998, reason: *dtr_version}
+  ASTER-STR: {file: str_predictions.jsonl, identical: 0.995, same_result: 0.999, reason: *dtr_version}
   Florence-2-large-STR: {file: vlm_predictions_Florence-2-large.jsonl, identical: 0.983, same_result: 0.996, reason: *bfloat16}
   GOT-OCR-2.0-STR: {file: vlm_predictions_GOT-OCR-2.0-hf.jsonl, identical: 0.992, same_result: 0.997, reason: *bfloat16}
   Qwen3-VL-2B-STR: {file: vlm_predictions_Qwen3-VL-2B-Instruct.jsonl, identical: 0.967, same_result: 0.993, reason: *bfloat16}
