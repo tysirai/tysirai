@@ -1,7 +1,11 @@
 """Publish the code of a leaderboard Space from this repository to Hugging Face.
 
     python scripts/publish_space.py [--folder boards/spaces/str] [--space tysirai/STR-Leaderboard]
-                                    [--prune] [--dry-run]
+                                    [--shared boards/spaces/common] [--prune] [--dry-run]
+
+A Space is its folder (README.md, index.html, config.js) plus the shared page code of
+`--shared` (board.js, app.js, style.css); a file of the folder replaces a shared file of the
+same name.
 
 The files of the folder tracked by git are uploaded as they are in the last commit (read with
 `git show`, not from the working tree), and a file that differs from that commit stops the
@@ -85,16 +89,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("--folder", type=Path, default=Path("boards/spaces/str"))
     parser.add_argument("--space", default="tysirai/STR-Leaderboard")
+    parser.add_argument("--shared", type=Path, default=Path("boards/spaces/common"))
     parser.add_argument("--message", default="Update the Space from the TysirAI repository")
     parser.add_argument("--prune", action="store_true", help="Delete Space files not in folder.")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    files = local_files(args.folder)
-    missing = sorted(REQUIRED - set(files))
+    own = local_files(args.folder)
+    source = {name: args.shared for name in local_files(args.shared)}
+    source |= {name: args.folder for name in own}  # the folder replaces a shared file
+    files = sorted(source)
+    missing = sorted(REQUIRED - set(own))
     if missing:
         parser.error(f"{args.folder}: required files not tracked by git: {', '.join(missing)}")
     revision = head(args.folder)  # the contents are read from this commit
-    edited = changed(args.folder)
+    edited = changed(args.folder) + changed(args.shared)
     if edited:  # only the committed revision is published
         sys.exit(f"stopped: files differ from the last commit: {', '.join(edited)}")
     api = HfApi()
@@ -126,7 +134,7 @@ def main() -> None:
         commit_message=f"{args.message} (tysirai {revision[:12]})",
         parent_commit=parent,
         operations=[
-            *(CommitOperationAdd(path, committed(args.folder, revision, path)) for path in files),
+            *(CommitOperationAdd(path, committed(source[path], revision, path)) for path in files),
             *(CommitOperationDelete(path) for path in extra),
         ],
     )

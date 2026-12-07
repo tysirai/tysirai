@@ -225,6 +225,22 @@ def test_an_unrelated_output_folder_is_not_replaced(env: dict[str, Any]) -> None
     assert (out / "notes.txt").read_text(encoding="utf-8") == "keep"
 
 
+def test_an_uncounted_complexity_is_unknown(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tysirai.eval.evaluator as evaluator
+
+    zero = {"parameters": 0, "weights_bytes": 10, "flops": 0, "flops_counter": "torch"}
+    monkeypatch.setattr(evaluator, "complexity", lambda model, inputs: dict(zero))
+    as_published(env)
+    run(env)
+    (row,) = build(env, env["tmp"] / "board").rows
+    assert row["complexity"] == {
+        "parameters": None, "weights_bytes": 10, "flops": None, "flops_counter": "torch",
+    }  # fmt: skip
+
+
 def test_an_unreadable_run_is_skipped(env: dict[str, Any]) -> None:  # noqa: F811
     as_published(env)
     run(env)
