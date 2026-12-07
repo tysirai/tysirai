@@ -120,11 +120,13 @@ def _nms(
     plus: float = 0.0,
     at_threshold: bool = False,
     candidates: int | None = None,
+    eps: float = 0.0,
 ) -> np.ndarray:
     """Greedy non-maximum suppression of corner boxes, as the original codes do it: `plus` 1
     measures sides in inclusive pixels (RetinaFace, CenterFace), `at_threshold` also suppresses
     an overlap equal to `threshold` (CenterFace), `candidates` keeps only the best boxes first
-    (Ultra-Light keeps 200). Returns the kept indices, best first."""
+    (Ultra-Light keeps 200), `eps` is added to the union (Ultra-Light: 1e-5, on boxes relative
+    to the image). Returns the kept indices, best first."""
     order = np.argsort(-scores, kind="stable")[:candidates]
     x1, y1, x2, y2 = corners.T
     areas = (x2 - x1 + plus) * (y2 - y1 + plus)
@@ -134,7 +136,7 @@ def _nms(
         keep.append(i)
         w = np.maximum(0.0, np.minimum(x2[i], x2[rest]) - np.maximum(x1[i], x1[rest]) + plus)
         h = np.maximum(0.0, np.minimum(y2[i], y2[rest]) - np.maximum(y1[i], y1[rest]) + plus)
-        overlap = w * h / (areas[i] + areas[rest] - w * h)
+        overlap = w * h / (areas[i] + areas[rest] - w * h + eps)
         order = rest[overlap < threshold] if at_threshold else rest[overlap <= threshold]
     return np.asarray(keep, np.int64)
 
@@ -320,7 +322,9 @@ class UltraLight(_OnnxDetector):
         scores, boxes = net.forward(["scores", "boxes"])
         scores, boxes = scores[0, :, 1], boxes[0]
         mask = scores > self.score_threshold
-        scores, corners = scores[mask], boxes[mask] * np.array((w, h, w, h), np.float32)
-        keep = _nms(corners, scores, self.nms_threshold, candidates=self.candidates)
+        scores, boxes = scores[mask], boxes[mask]
+        # suppression on the boxes relative to the image, as the original code
+        keep = _nms(boxes, scores, self.nms_threshold, candidates=self.candidates, eps=1e-5)
         keep = keep[: self.top_k or None]
-        return _rows(corners[keep], np.zeros((len(keep), 5, 2), np.float32), scores[keep])
+        corners = boxes[keep] * np.array((w, h, w, h), np.float32)
+        return _rows(corners, np.zeros((len(keep), 5, 2), np.float32), scores[keep])

@@ -108,6 +108,10 @@ def test_nms_inclusive_pixels() -> None:
     assert _nms(corners, scores, 0.3125, plus=1.0).tolist() == [0, 1]
     assert _nms(corners, scores, 0.3125, plus=1.0, at_threshold=True).tolist() == [0]
     assert _nms(corners[::-1], scores, 0.5, candidates=1).tolist() == [0]
+    # Ultra-Light: two 10 x 10 boxes 5.35 apart in a 640 x 480 image, relative coordinates
+    small = np.array([[100, 100, 110, 110], [105.35, 100, 115.35, 110]]) / (640, 480, 640, 480)
+    assert _nms(small, scores, 0.3).tolist() == [0]
+    assert _nms(small, scores, 0.3, eps=1e-5).tolist() == [0, 1]
 
 
 def test_centerface_suppresses_in_inclusive_pixels() -> None:

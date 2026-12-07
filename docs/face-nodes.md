@@ -117,8 +117,8 @@ were trained on WIDER FACE train (CC BY-NC-ND 4.0).
 | `face.UltraLight@1` | Ultra-Light-Fast RFB-640 | resized to 640 x 480 (fixed) | none | `score_threshold` 0.7, `nms_threshold` 0.3 |
 
 1. The pre- and postprocessing follow the original code, including the non-maximum
-   suppression (overlap in inclusive pixels for RetinaFace and CenterFace; for Ultra-Light, the
-   `candidates` best boxes, 200 by default as in the repository's demo; its WIDER FACE
+   suppression (overlap in inclusive pixels for RetinaFace and CenterFace; for Ultra-Light, on
+   boxes relative to the image with 1e-5 added to the union, the `candidates` best boxes, 200 by default as in the repository's demo; its WIDER FACE
    evaluation uses `candidates` 800, `top_k` 400 and `score_threshold` 0.1).
 2. `face.UltraLight@1` gives zeros for the landmarks, so its output does not feed
    `face.Align5@2`.
