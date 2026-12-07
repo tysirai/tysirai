@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from tysirai.eval.metrics.regression import (
+    class_of,
     cumulative_score,
     epsilon_error,
     group_names,
@@ -82,3 +83,17 @@ def test_non_finite_values() -> None:
         score_numbers([1.0], [math.nan], metrics=["mae"])
     with pytest.raises(ValueError, match="finite"):
         score_numbers([1.0], [1.0], metrics=["epsilon_error"], stds=[math.inf])
+
+
+def test_class_accuracy_and_one_off() -> None:
+    edges = [0, 3, 10, 20, 30]  # classes 0-2, 3-9, 10-19, 20-29, 30+
+    labels = [1.0, 3.0, 9.0, 25.0, 80.0]
+    assert class_of(np.array(labels), edges).tolist() == [0, 1, 1, 3, 4]
+    # predicted classes: right, right, two away, one away, right
+    s = score_numbers(
+        [0.0, 1.0, 3.0, 2.0, 4.0], labels, metrics=["class_accuracy", "one_off"], classes=edges
+    )
+    assert s.get("class_accuracy") == pytest.approx(3 / 5)
+    assert s.get("one_off") == pytest.approx(4 / 5)
+    with pytest.raises(ValueError, match="class edges"):
+        score_numbers([0.0], [1.0], metrics=["class_accuracy"])

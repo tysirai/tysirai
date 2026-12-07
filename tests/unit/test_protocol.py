@@ -140,6 +140,15 @@ def test_age_protocols(name: str) -> None:
     assert p.check_datasets() == []  # every card, split, target and media exists
 
 
+@pytest.mark.parametrize("name", ["agedb", "utkface", "cacd", "fg-net"])
+def test_age_group_protocols_keep_the_samples_of_their_base(name: str) -> None:
+    p, base_ = load_protocol(f"age/{name}-groups@v1"), load_protocol(f"age/{name}@v1")
+    assert p.task == "face/age/group" and p.prediction == "age:group"
+    assert p.primary == "class_accuracy" and p.classes == [0, 3, 10, 20, 30, 40, 50, 60, 70]
+    assert p.datasets == base_.datasets and p.prefix == base_.prefix
+    assert p.check_datasets() == []
+
+
 def test_age_folds_follow_the_split_repository() -> None:
     p = load_protocol("age/agedb@v1")
     tests = [d.splits for d in p.datasets]
@@ -161,6 +170,13 @@ def test_age_folds_follow_the_split_repository() -> None:
         (lambda d: d.update(metrics=["mae", "cs@0"]), "metrics.1"),
         (lambda d: d["datasets"][0].update(split=["folder8", "folder8"]), "repeats a split"),
         (lambda d: d["datasets"][0].update(label_map={"25": "30"}), "text labels only"),
+        (lambda d: d.update(metrics=["mae", "class_accuracy"]), "not mixed with other"),
+        (lambda d: d.update(classes=[0, 10]), "only for class_accuracy"),
+        (
+            lambda d: d.update(metrics=["class_accuracy"], primary="class_accuracy"),
+            "need 2 or more",
+        ),
+        (lambda d: d.update(classes=[0, 10, 5]), "must increase"),
     ],
 )
 def test_invalid_age_protocols(change, message: str) -> None:
