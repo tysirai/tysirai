@@ -29,7 +29,7 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 2. The input is `files`, the image files for the image input of the model.
 3. The output schema has one property per output of the graph (`text:labels`), described by its type and semantic tag. The result is the same as `run` on the same model.
 
-The model is loaded when the server starts, so a wrong or unpinned name stops the start. Only models with one image input can be exposed.
+The model is loaded when the server starts, so a wrong or unpinned name stops the start, and so do two models whose tool names would be the same (or the name of a base tool). Only models with one image input can be exposed.
 
 ## 3. Rules
 

@@ -385,8 +385,12 @@ def build_server(roots: list[Path], expose: list[str] | tuple[str, ...] = ()) ->
         call.__annotations__ = fn.__annotations__  # the schemas are read from the annotations
         return call
 
+    taken = {"search", "describe", "run", "validate"}
     for name in expose:
         fn, tool, description = model_tool(tools, name)
+        if tool in taken:
+            raise ToolError(f"{name}: its tool name {tool} is already used; expose it once")
+        taken.add(tool)
         server.add_tool(reported(fn), name=tool, description=description, structured_output=True)
     return server
 
@@ -426,7 +430,7 @@ def model_tool(tools: Tools, name: str) -> tuple[Callable[..., Any], str, str]:
     )
 
     def run(files: list[str]) -> Any:
-        return tools.run(pinned, files)
+        return tools.run(name, files)  # the name of the start, so the loaded model is reused
 
     run.__annotations__ = {
         "files": Annotated[

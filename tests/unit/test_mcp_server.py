@@ -202,3 +202,8 @@ def test_a_model_as_its_own_tool(root: Path) -> None:
 def test_only_pinned_models_can_be_exposed(root: Path) -> None:
     with pytest.raises(ToolError, match="pinned version"):
         build_server([root], ["tysirai/CRNN-STR"])
+
+
+def test_tool_names_must_be_distinct(root: Path) -> None:
+    with pytest.raises(ToolError, match="already used"):
+        build_server([root], [model_name(root), model_name(root) + "/"])
