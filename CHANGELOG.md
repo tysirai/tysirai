@@ -4,6 +4,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- The Zenodo concept DOI [10.5281/zenodo.24922611](https://doi.org/10.5281/zenodo.24922611) in `CITATION.cff` (`doi`), and a Citation section in the README with an APA line and a BibTeX entry.
+
 ## [0.0.6] - 2026-12-07
 
 The first age estimation release. The age pack has dataset cards, the age protocols on the
