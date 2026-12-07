@@ -71,7 +71,7 @@ file to download and gives the hashes), registered with `tysirai data scan`
 ([datasets](data.md)):
 
 ```bash
-pip install "tysirai[face,vision,data]"
+pip install -e ".[face,vision,data]"   # from a checkout, until v0.0.8 is on PyPI
 tysirai data scan /path/to/wider-face   # the folder that holds WIDER_val
 tysirai evaluate tysirai/YuNet-FaceDet@v1 --protocol face/wider@v1 --device cpu
 tysirai evaluate tysirai/RetinaFace-MobileNet0.25-FaceDet@v1 --protocol face/wider@v1 --device cpu
