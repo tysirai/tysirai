@@ -3029,6 +3029,8 @@ dev = [
 ]
 face = [
     { name = "opencv-python-headless" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 mcp = [
     { name = "mcp" },
@@ -3064,7 +3066,7 @@ requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11" },
     { name = "numpy", specifier = ">=1.26" },
-    { name = "opencv-python-headless", marker = "extra == 'face'", specifier = ">=4.10" },
+    { name = "opencv-python-headless", marker = "extra == 'face'", specifier = ">=5.0" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "picklescan", specifier = ">=1.0.4" },
     { name = "pillow", marker = "extra == 'mcp'", specifier = ">=10.1" },
@@ -3081,6 +3083,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.7" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "safetensors", specifier = ">=0.4" },
+    { name = "scipy", marker = "extra == 'face'", specifier = ">=1.15" },
     { name = "scipy", marker = "extra == 'report'", specifier = ">=1.15" },
     { name = "timm", marker = "extra == 'vision'", specifier = ">=1.0" },
     { name = "torch", specifier = ">=2.4", index = "https://download.pytorch.org/whl/cpu" },

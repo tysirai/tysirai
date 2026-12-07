@@ -4,6 +4,7 @@ download): one face in, its box, landmarks and score out, in the pixels of the i
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 import pytest
@@ -123,3 +124,12 @@ def test_no_face_and_bad_arguments() -> None:
         RetinaFace(score_threshold=1.5)
     with pytest.raises(ValueError, match="revision"):
         UltraLight(revision="main")
+
+
+@pytest.mark.network
+@pytest.mark.skipif(os.environ.get("TYSIRAI_HF_TEST") != "1", reason="set TYSIRAI_HF_TEST=1")
+@pytest.mark.parametrize("node", [RetinaFace, CenterFace, UltraLight])
+def test_the_pinned_file_loads_and_runs(node: type) -> None:
+    detector = node()
+    out = detector(images=[_image(120, 160)])  # downloads, checks and loads the real file
+    assert out["valid"].shape[0] == 1

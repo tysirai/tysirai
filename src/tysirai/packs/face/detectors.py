@@ -13,12 +13,11 @@ code (UniFace `retinaface.py` and `common.py`, CenterFace `prj-python/centerface
 Ultra-Light `detect_imgs_onnx.py`); the non-maximum suppression is OpenCV's `NMSBoxes`.
 Each file is checked against its SHA-256 before it is used.
 
-Built on: OpenCV (opencv-python-headless), numpy, huggingface_hub.
+Built on: OpenCV (opencv-python-headless), numpy.
 """
 
 from __future__ import annotations
 
-import hashlib
 import itertools
 import math
 from pathlib import Path
@@ -30,7 +29,7 @@ import torch
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port
-from tysirai.hosts.pinned import fetch_pinned
+from tysirai.hosts.pinned import fetch_hub, fetch_pinned
 from tysirai.packs.face.nodes import (
     _COMMIT,
     _IMAGES,
@@ -44,16 +43,6 @@ from tysirai.packs.face.nodes import (
 __all__ = ["CenterFace", "RetinaFace", "UltraLight"]
 
 HOSTS = ("github", "hub")
-
-
-def fetch_hub(repository: str, revision: str, path: str, sha256: str) -> Path:
-    """A file of a Hugging Face model repository at a commit, checked against its SHA-256."""
-    from huggingface_hub import hf_hub_download
-
-    local = Path(hf_hub_download(repository, path, revision=revision))
-    if hashlib.sha256(local.read_bytes()).hexdigest() != sha256:
-        raise ValueError(f"{repository}@{revision}/{path} does not match its SHA-256")
-    return local
 
 
 class _OnnxDetector(Node):

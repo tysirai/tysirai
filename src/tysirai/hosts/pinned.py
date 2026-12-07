@@ -1,11 +1,12 @@
-"""Single files of a GitHub repository at a pinned commit, checked against their SHA-256.
+"""Single files of a GitHub or Hugging Face repository at a pinned commit, checked against
+their SHA-256.
 
 Packs reach GitHub only through `fetch_pinned` (model files such as YuNet, split files of
 published benchmarks). A file is downloaded once into the cache; its bytes are checked before
 they enter the cache and again when they are read from it. A cached file that no longer matches
 is downloaded again and replaced in one step (`os.replace`), so a reader never sees it missing.
 
-Built on: urllib, hashlib.
+Built on: urllib, hashlib, huggingface_hub.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from pathlib import Path
 from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import IntegrityError, check_relative
 
-__all__ = ["fetch_pinned"]
+__all__ = ["fetch_hub", "fetch_pinned"]
 
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -60,3 +61,18 @@ def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path
     finally:
         tmp.unlink(missing_ok=True)
     return target
+
+
+def fetch_hub(repository: str, revision: str, path: str, sha256: str) -> Path:
+    """A file of a Hugging Face model repository at a commit (cached by `huggingface_hub`),
+    checked against its SHA-256 each time it is read."""
+    if not _COMMIT.match(revision):
+        raise ValueError(f"revision must be a full commit SHA, got {revision!r}")
+    if not _SHA256.match(sha256):
+        raise ValueError(f"sha256 must be 64 hex characters, got {sha256!r}")
+    from huggingface_hub import hf_hub_download
+
+    local = Path(hf_hub_download(repository, path, revision=revision))
+    if _digest(local) != sha256:
+        raise ValueError(f"{repository}@{revision}/{path} does not match its SHA-256")
+    return local
