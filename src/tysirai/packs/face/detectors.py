@@ -1,6 +1,6 @@
 """More face detectors, all through OpenCV's DNN module and all with the `DETECTIONS` output.
 
-1. `face.RetinaFace@1`: RetinaFace with a MobileNet-0.25 backbone (Deng et al., CVPR 2020),
+1. `face.RetinaFace@1`: RetinaFace with a MobileNet-0.25 backbone (Deng et al., arXiv:1905.00641),
    5 landmarks. The file of the UniFace release `weights` (MIT), mirrored unchanged on the Hub
    (`tysirai/RetinaFace-MobileNet0.25-ONNX`), because a release asset has no commit.
 2. `face.CenterFace@1`: CenterFace (Xu et al., arXiv:1911.03599), 5 landmarks. From
