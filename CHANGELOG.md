@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-12-07
+
+The first age estimation release. The age pack has dataset cards, the age protocols on the
+splits of Paplham and Franc with a shared face prefix (YuNet and 5-point alignment), numeric and
+age-group metrics, MiVOLO v2, five VLMs zero-shot and a FairFace age-group model, with their
+results on the `crops-2021` variant ([docs/age-results.md](docs/age-results.md)). The core
+catalog is no longer in the package: it is fetched from the hosts (`tysirai/catalog`).
+
 ### Added
 
 - `CITATION.cff`: how to cite the framework (GitHub shows it as "Cite this repository"). Releases are archived on Zenodo, and the concept DOI is added to the file after the first archived release.
