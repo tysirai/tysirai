@@ -170,6 +170,27 @@ This product includes software ported from the following projects:
   face.YuNetDetector@1 downloads it from opencv_zoo at a pinned commit and checks its
   SHA-256.
 
+- RetinaFace MobileNet-0.25, the ONNX file of the UniFace release `weights`
+  (https://github.com/yakhyo/uniface)
+  Copyright (c) 2024 Yakhyokhuja Valikhujaev
+  Licensed under the MIT License. TysirAI mirrors the unchanged file, with its license, at
+  https://huggingface.co/tysirai/RetinaFace-MobileNet0.25-ONNX; face.RetinaFace@1 downloads it
+  at a pinned commit and checks its SHA-256. The pre- and postprocessing of
+  src/tysirai/packs/face/detectors.py follow UniFace (retinaface.py and common.py).
+
+- CenterFace (https://github.com/Star-Clouds/CenterFace)
+  Copyright (c) 2019 StarClouds
+  Licensed under the MIT License. The model file is not distributed with TysirAI:
+  face.CenterFace@1 downloads it at a pinned commit and checks its SHA-256. The decoding
+  follows prj-python/centerface.py.
+
+- Ultra-Light-Fast-Generic-Face-Detector-1MB
+  (https://github.com/Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB)
+  Copyright (c) 2019 linzai
+  Licensed under the MIT License. The model file is not distributed with TysirAI:
+  face.UltraLight@1 downloads it at a pinned commit and checks its SHA-256. The pre- and
+  postprocessing follow detect_imgs_onnx.py.
+
 - MiVOLO (https://github.com/WildChlamydia/MiVOLO), commit 37475e3
   Copyright 2023 Irina Tolstykh, Maxim Kuprashevich (modifications and additions to code
   adapted from timm, https://github.com/huggingface/pytorch-image-models).

@@ -3,4 +3,5 @@
 The nodes are in `nodes`; importing the pack registers them.
 """
 
+from tysirai.packs.face import detectors as detectors
 from tysirai.packs.face import nodes as nodes

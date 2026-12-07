@@ -10,6 +10,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `face.YuNetDetector@2` and `face.Align5@2` keep every face of an image, padded to the
   largest number of faces in the batch with a `valid` mask; `examples/all_faces.json` turns
   a folder of images into aligned face crops (#152).
+- Three more face detectors with the same output: `face.RetinaFace@1` (MobileNet-0.25),
+  `face.CenterFace@1` and `face.UltraLight@1` (RFB-640, no landmarks), run through OpenCV's DNN
+  module from pinned, hash-checked ONNX files (#154, #155).
 
 ### Changed
 
