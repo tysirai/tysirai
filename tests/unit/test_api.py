@@ -224,3 +224,86 @@ def test_cli_models_get_needs_the_model_files_in_the_manifest(
         shutil.copy(saved / name, cached / name)
     result = runner.invoke(app, ["models", "get", "tysirai/partial@v1"])
     assert result.exit_code == 1 and "does not list" in result.output
+
+
+def _rebuild_store(tmp_path: Path, classifier_doc: dict) -> tuple[FilesystemHost, Path, GraphModel]:
+    """A rebuild model published on a filesystem host, and its original checkpoint."""
+    import yaml
+    from safetensors.torch import save_file
+
+    from tysirai.hosts.integrity import sha256_file
+    from tysirai.models.cards import make_card
+    from tysirai.models.remap import MAP_NAME
+
+    torch.manual_seed(1)
+    model = GraphModel(classifier_doc)
+    original = tmp_path / "original.safetensors"
+    save_file(
+        {f"module.{k}": v.contiguous() for k, v in model.executor.state_dict().items()}, original
+    )
+    folder = model.save_pretrained(tmp_path / "pub")
+    (folder / "model.safetensors").unlink()
+    wmap = {
+        "schema": "weight-map/1",
+        "rules": [{"rename": {"match": r"module\.(.*)", "to": r"\1"}}],
+    }
+    (folder / MAP_NAME).write_text(yaml.safe_dump(wmap), encoding="utf-8")
+    source = {"url": "https://example.org/original.safetensors", "sha256": sha256_file(original)}
+    licenses = {"code": "Apache-2.0", "weights": "Research only", "training_data": "unknown"}
+    rebuild = {"method": "remap", "sources": [source], "map": MAP_NAME}
+    make_card(folder, name="tysirai/toyrb", version="v1", licenses=licenses, rebuild=rebuild).save(
+        folder
+    )
+    host = FilesystemHost("lab", str(tmp_path / "rbstore"), cache=tmp_path / "rbcache")
+    host.publish(folder, "tysirai/toyrb", "v1")
+    return host, original, model
+
+
+def test_a_rebuild_model_loads_by_name_once_rebuilt(
+    tmp_path: Path, classifier_doc: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.api import rebuild_model
+
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "user-cache"))
+    host, original, model = _rebuild_store(tmp_path, classifier_doc)
+    with pytest.raises(IntegrityError, match="tysirai models rebuild tysirai/toyrb@v1"):
+        load("tysirai/toyrb@v1", hosts=[host])
+    out = rebuild_model("tysirai/toyrb@v1", [original], hosts=[host])
+    loaded = load("tysirai/toyrb@v1", hosts=[host])
+    x = torch.randn(3, 16)
+    assert torch.equal(loaded(x=x)["cls:probs"], model(x=x)["cls:probs"])
+    assert loaded.loaded_from == "tysirai/toyrb@v1"
+    assert loaded.provenance is not None and "model.safetensors" not in loaded.provenance["files"]
+    (out / "config.json").write_text("{}", encoding="utf-8")  # a changed rebuilt file
+    with pytest.raises(IntegrityError, match="not the published one"):
+        load("tysirai/toyrb@v1", hosts=[host])
+    with pytest.raises(ValueError, match="not a published rebuild model"):
+        rebuild_model("tysirai/toy@v1", [original], hosts=[_hosted(tmp_path, classifier_doc)])
+
+
+def _hosted(tmp_path: Path, classifier_doc: dict) -> FilesystemHost:
+    host = FilesystemHost("lab2", str(tmp_path / "store2"), cache=tmp_path / "cache2")
+    host.publish(GraphModel(classifier_doc).save_pretrained(tmp_path / "h"), "tysirai/toy", "v1")
+    return host
+
+
+def test_cli_models_rebuild_and_get(
+    tmp_path: Path, classifier_doc: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, original, _ = _rebuild_store(tmp_path, classifier_doc)
+    home = tmp_path / "home"
+    home.mkdir()
+    root = (tmp_path / "rbstore").as_posix()
+    (home / "config.yaml").write_text(
+        f"hosts:\n  - {{name: lab, kind: filesystem, root: '{root}'}}\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("TYSIRAI_HOME", str(home))
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cli-cache"))
+    assert runner.invoke(app, ["models", "get", "tysirai/toyrb@v1"]).exit_code == 0
+    result = runner.invoke(
+        app, ["models", "rebuild", "tysirai/toyrb@v1", "--original", str(original)]
+    )
+    assert result.exit_code == 0, result.output
+    assert load("tysirai/toyrb@v1").loaded_from == "tysirai/toyrb@v1"
+    wrong = runner.invoke(app, ["models", "rebuild", "tysirai/toyrb@v1", "--original", __file__])
+    assert wrong.exit_code == 1

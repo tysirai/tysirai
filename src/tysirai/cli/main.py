@@ -190,7 +190,7 @@ def models_get(
     """Download a model into the local cache; print its folder and resolved version."""
     import warnings
 
-    from tysirai.api import check_model_files, fetch
+    from tysirai.api import _is_rebuild, check_model_files, fetch
     from tysirai.core.model import verify_folder
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
@@ -199,9 +199,11 @@ def models_get(
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             folder, resolved = fetch(name)
+        rebuilt = resolved is not None and _is_rebuild(folder)
         if resolved is not None:
-            check_model_files(resolved)
-        verify_folder(folder)  # the model checksums, without building the model
+            check_model_files(resolved, rebuild=rebuilt)
+        if not rebuilt:  # a rebuild model has no weights here (tysirai models rebuild)
+            verify_folder(folder)  # the model checksums, without building the model
     except RefError as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(2) from None
@@ -224,6 +226,40 @@ def models_get(
         console.print(f"name: {escape(resolved.repo)}@{escape(resolved.version)}")
         console.print(f"host: {escape(resolved.host)}")
     console.print(f"folder: {escape(str(folder))}")
+
+
+@models_app.command("rebuild")
+def models_rebuild(
+    name: Annotated[str, typer.Argument(help="Rebuild model name, e.g. tysirai/X-STR@v1.")],
+    original: Annotated[
+        list[Path],
+        typer.Option(help="Original file, one per source of the card, in its order. Repeatable."),
+    ],
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+) -> None:
+    """Make the weights of a rebuild model from its original files, into the local cache, so
+    that it loads by name."""
+    from tysirai.api import rebuild_model
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+    from tysirai.models.cards import CardError
+    from tysirai.models.remap import RemapError
+    from tysirai.models.safety import UnsafeCheckpointError
+
+    try:
+        out = rebuild_model(name, original, trust_code=trust_code)
+    except RefError as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    except (
+        CardError, HostError, IntegrityError, RemapError, UnsafeCheckpointError, OSError,
+        ValueError, KeyError,
+    ) as exc:  # fmt: skip
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+    console.print(f"rebuilt: {escape(str(out))}")
 
 
 @models_app.command("check")

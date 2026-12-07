@@ -6,6 +6,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `tysirai models rebuild NAME --original FILE` (`tysirai.api.rebuild_model`): the weights of a
+  `rebuild` model are made once into the local cache, and `tysirai.load` then loads the model
+  by name, so it can be evaluated and ranked on a board (#180).
 - Face pack (`tysirai.packs.face`): the face nodes move there from the age pack.
   `face.YuNetDetector@2` and `face.Align5@2` keep every face of an image, padded to the
   largest number of faces in the batch with a `valid` mask; `examples/all_faces.json` turns
