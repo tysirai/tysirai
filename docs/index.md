@@ -15,6 +15,7 @@
 - [Fidelity sets](fidelity.md): published inputs and expected outputs, and `tysirai models check`.
 - [Rebuild repositories](rebuild.md): weight maps that produce the weights of a model locally from its original checkpoint.
 - [DTR configurations](dtr.md): converting DTR `PipelineConfig` files and weights to TysirAI.
+- [MCP server](mcp.md): `tysirai mcp`, models and catalogs as tools for agent frameworks.
 - [VLMs](vlm.md): vision-language models as graphs: chat prompt, generation through `transformers`, and the STR word parser.
 - [Age models](age-models.md): MiVOLO v2 as an age node, with its weights loaded from their own repository.
 - [Age results](age-results.md): MiVOLO v2, five VLMs and the FairFace age-group model on the age protocols, with published values for comparison.

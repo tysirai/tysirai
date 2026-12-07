@@ -1,0 +1,183 @@
+"""MCP server (TYSIR.md 7.7): the four tools, their refusals, and a call through the SDK client.
+
+The output of `run` must equal the `eager` output of the same `GraphModel` (7.7, item 8).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import numpy as np
+import pytest
+import torch
+
+import tysirai.packs.age  # noqa: F401  (the age.real tag)
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+
+pytest.importorskip("mcp")
+PIL = pytest.importorskip("PIL.Image")
+
+from tysirai.mcp_server import ToolError, Tools, build_server  # noqa: E402
+
+
+@register_node("mcptest.Mean@1")
+class Mean(Node):
+    """The mean pixel value of each image, times a weight."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"score": Tensor("B", semantic="age.real")}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.scale = torch.nn.Parameter(torch.tensor([0.5]))
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"score": inputs["images"].float().mean(dim=(1, 2, 3)) * self.scale}
+
+
+GRAPH = {
+    "schema": "graph/1",
+    "inputs": {"images": "image"},
+    "nodes": {"m": {"type": "mcptest.Mean@1", "inputs": {"images": "images"}}},
+    "outputs": {"score": "m:score"},
+}
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    root = tmp_path / "root"
+    root.mkdir()
+    PIL.new("RGB", (6, 4), color=(10, 20, 30)).save(root / "a.png")
+    GraphModel(GRAPH).save_pretrained(root / "model")
+    (root / "graph.json").write_text(json.dumps(GRAPH), encoding="utf-8")
+    return root
+
+
+def model_name(root: Path) -> str:
+    return "file://" + (root / "model").as_posix()
+
+
+def test_run_equals_eager(root: Path) -> None:
+    tools = Tools([root])
+    result = tools.run(model_name(root), ["a.png"])
+    image = torch.from_numpy(np.array(PIL.open(root / "a.png").convert("RGB")))
+    eager = GraphModel.from_pretrained(root / "model")(images=image.permute(2, 0, 1)[None])
+    assert result["results"] == [{"file": "a.png", "outputs": {"score": eager["score"].tolist()}}]
+    assert result["results"][0]["outputs"]["score"] == pytest.approx([10.0])
+    assert result["model"].startswith("file://")
+
+
+@pytest.mark.parametrize(
+    ("files", "message"),
+    [
+        (["../outside.png"], "outside the --root folders"),
+        (["https://example.org/a.png"], "not URLs"),
+        (["missing.png"], "no such file"),
+    ],
+)
+def test_files_outside_the_roots_are_refused(root: Path, files: list[str], message: str) -> None:
+    (root.parent / "outside.png").write_bytes((root / "a.png").read_bytes())
+    with pytest.raises(ToolError, match=message):
+        Tools([root]).run(model_name(root), files)
+
+
+@pytest.mark.parametrize("name", ["tysirai/CRNN-STR", "tysirai/CRNN-STR@latest"])
+def test_unpinned_models_are_refused(root: Path, name: str) -> None:
+    with pytest.raises(ToolError, match="pinned version"):
+        Tools([root]).run(name, ["a.png"])
+
+
+def test_a_model_folder_outside_the_roots_is_refused(root: Path, tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    other.mkdir()
+    with pytest.raises(ToolError, match="outside the --root folders"):
+        Tools([other]).describe(model_name(root))
+
+
+def test_validate(root: Path) -> None:
+    tools = Tools([root])
+    assert tools.validate(path="graph.json") == {"valid": True, "errors": []}
+    broken = {**GRAPH, "outputs": {"score": "m:nothing"}}
+    report = tools.validate(document=broken)
+    assert not report["valid"] and report["errors"]
+    with pytest.raises(ToolError, match="either path or document"):
+        tools.validate()
+
+
+def test_search_and_describe_the_catalog(root: Path) -> None:
+    tools = Tools([root])
+    boards = tools.search("str/recognition", kind="board")
+    assert "str" in {b["name"] for b in boards}
+    models = tools.search("crnn", kind="model")
+    assert models and all(m["name"].endswith("@v1") for m in models)
+    assert all(d["kind"] == "dataset" for d in tools.search(kind="dataset", license="MIT"))
+    protocol = tools.describe("str/benchmark@v1")
+    assert protocol["kind"] == "protocol" and protocol["details"]["task"] == protocol["task"]
+    with pytest.raises(ToolError, match="kind"):
+        tools.search(kind="weights")
+
+
+def test_the_server_through_the_sdk_client(root: Path) -> None:
+    from mcp import Client
+
+    async def call() -> tuple[set[str], Any]:
+        async with Client(build_server([root])) as client:
+            listed = await client.list_tools()
+            result = await client.call_tool("run", {"model": model_name(root), "files": ["a.png"]})
+            refused = await client.call_tool("run", {"model": "tysirai/x", "files": ["a.png"]})
+            return {t.name for t in listed.tools}, (result, refused)
+
+    names, (result, refused) = asyncio.run(call())
+    assert names == {"search", "describe", "run", "validate"}
+    assert not result.is_error
+    answer = json.loads(result.content[0].text)
+    assert answer["results"][0]["outputs"]["score"] == pytest.approx([10.0])
+    assert refused.is_error and "pinned version" in refused.content[0].text
+
+
+def test_foreign_code_is_refused_before_it_is_imported(root: Path, tmp_path: Path) -> None:
+    marker = tmp_path / "imported.txt"
+    module = tmp_path / "mcp_foreign_node.py"
+    module.write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    import sys
+
+    sys.path.insert(0, str(tmp_path))
+    try:
+        foreign = {**GRAPH, "nodes": {"m": {"type": "mcp_foreign_node.Thing", "inputs": {}}}}
+        report = Tools([root]).validate(document=foreign)
+    finally:
+        sys.path.remove(str(tmp_path))
+    assert not report["valid"] and "registered node types" in report["errors"][0]
+    assert not marker.exists()
+
+
+def test_a_link_out_of_the_model_folder_is_refused(root: Path, tmp_path: Path) -> None:
+    secret = tmp_path / "secret.yaml"
+    secret.write_text("x: 1\n", encoding="utf-8")
+    try:
+        (root / "model" / "tysirai_card.yaml").symlink_to(secret)
+    except OSError:
+        pytest.skip("symbolic links are not allowed here")
+    with pytest.raises(ToolError, match="points outside the model folder"):
+        Tools([root]).describe(model_name(root))
+
+
+def test_a_model_without_a_card_says_so(root: Path) -> None:
+    provenance = Tools([root]).run(model_name(root), ["a.png"])["provenance"]
+    assert provenance["licenses"].startswith("not stated")
+    assert provenance["training_data"].startswith("not stated")
+
+
+def test_describe_a_model_without_a_card(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TYSIRAI_CATALOG", "tysirai/no-such-catalog@v1")  # no catalog needed
+    record = Tools([root]).describe(model_name(root))
+    assert record["card"] is None
+    assert {s["name"] for s in record["ports"]} == {"images", "score"}
+    with pytest.raises(ToolError, match="licenses of models are in their cards"):
+        Tools([root]).search(kind="model", license="MIT")

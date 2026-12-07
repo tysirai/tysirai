@@ -650,3 +650,34 @@ def leaderboard_build(
         )  # fmt: skip
     console.print(table)
     console.print(f"{len(report.rows)} rows written to {escape(str(report.out))}")
+
+
+@app.command("mcp")
+def mcp_command(
+    root: Annotated[
+        list[Path],
+        typer.Option(
+            "--root", exists=True, file_okay=False, help="Folder whose files the tools may read."
+        ),
+    ],
+    http: Annotated[
+        bool, typer.Option("--http", help="Streamable HTTP on 127.0.0.1 instead of stdio.")
+    ] = False,
+    port: Annotated[int, typer.Option(help="Port of the HTTP transport.")] = 8000,
+) -> None:
+    """Start the MCP server: search, describe, run and validate as tools (needs [mcp])."""
+    from tysirai.mcp_server import ToolError, build_server
+
+    try:
+        server = build_server(root)
+    except ImportError as exc:  # the mcp package is an extra, imported by build_server
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai[mcp]'")
+        raise typer.Exit(2) from None
+    except ToolError as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    if http:
+        # no authentication in this version, so only the local machine may connect (7.7, 6.4)
+        server.run("streamable-http", host="127.0.0.1", port=port)
+    else:
+        server.run("stdio")

@@ -67,6 +67,7 @@ dev = [
     "pre-commit>=3.7",
     "types-PyYAML",
 ]
+mcp = ["mcp>=2.3", "pillow>=10.1"]  # the official SDK; pillow reads the image files of run
 
 [project.scripts]
 tysirai = "tysirai.cli.main:app"
