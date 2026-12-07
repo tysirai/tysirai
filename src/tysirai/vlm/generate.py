@@ -57,8 +57,8 @@ class External(Node):
     numerics, it is part of the graph like the other settings.
 
     `stop_strings` stops generation at a string (GOT-OCR 2.0: `<|im_end|>`); when it is one
-    token, that token also becomes the end and padding token, so a batch gives the same
-    answers as single images.
+    known token, that token becomes the end token (and the padding token if there is none)
+    instead, so a batch gives the same answers as single images.
     """
 
     kind: ClassVar[str] = "external"
@@ -173,15 +173,15 @@ class External(Node):
         if self.stop_strings is None:
             return {}
         tokenizer = processor.tokenizer
-        kwargs: dict[str, Any] = {"stop_strings": self.stop_strings, "tokenizer": tokenizer}
         stop_id = tokenizer.convert_tokens_to_ids(self.stop_strings)
-        if isinstance(stop_id, int) and stop_id != tokenizer.unk_token_id:
-            # Without an end token, a sequence that already stopped keeps generating while the
-            # rest of the batch runs, so a batch would answer differently from single images.
-            kwargs["eos_token_id"] = stop_id
-            pad = tokenizer.pad_token_id
-            kwargs["pad_token_id"] = pad if pad is not None else stop_id
-        return kwargs
+        if not isinstance(stop_id, int) or stop_id == tokenizer.unk_token_id:
+            return {"stop_strings": self.stop_strings, "tokenizer": tokenizer}
+        # One known token: it becomes the end token, which stops at the same place. The
+        # stop-string criteria would be redundant, and transformers rebuilds them over the whole
+        # vocabulary at every call (GOT-OCR 2.0: 5x slower). Without an end token, a sequence
+        # that already stopped would keep generating while the rest of the batch runs.
+        pad = tokenizer.pad_token_id
+        return {"eos_token_id": stop_id, "pad_token_id": pad if pad is not None else stop_id}
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         chats = list(inputs["chat"])

@@ -33,6 +33,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   our prediction on 86, so DTR's prediction file was most likely made with another version of
   its code.
 
+### Fixed
+
+- `vlm.External@1` no longer passes `stop_strings` to `generate` when the stop string is one
+  known token: that token is already the end token, and transformers rebuilt the stop-string
+  criteria over the whole vocabulary at every call. GOT-OCR 2.0 runs about 5x faster with the
+  same answers (#169).
+
 ## [0.0.7] - 2026-12-07
 
 Agent frameworks can use TysirAI through an MCP server (`tysirai mcp`): search the catalogs,
