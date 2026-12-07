@@ -231,7 +231,7 @@ def evaluate(
         "model": model_id,
         "protocol": {
             "ref": protocol.ref,
-            "sha256": canonical_hash(protocol.model_dump(mode="json")),
+            "sha256": canonical_hash(protocol.identity()),
             **({"prefix": canonical_hash(prefix_doc)} if prefix_doc is not None else {}),
         },
         "data": [
