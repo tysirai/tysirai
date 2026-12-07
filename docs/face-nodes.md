@@ -104,7 +104,28 @@ for p, faces, valid in zip(paths, out["faces"], out["valid"]):
         write_png(faces[i], f"{p.stem}_face{i}.png")
 ```
 
-## 4. Example: the age prefix
+## 4. Other detectors
+
+Three more detectors give the output of `face.YuNetDetector@2` (Section 3). They run through
+OpenCV's DNN module; each downloads its ONNX file at a pinned commit and checks its SHA-256. All
+were trained on WIDER FACE train (CC BY-NC-ND 4.0).
+
+| Node | Model | Input | Landmarks | Defaults |
+|---|---|---|---|---|
+| `face.RetinaFace@1` | RetinaFace, MobileNet-0.25 (UniFace) | own size, longer side at most `max_size` | 5 | `score_threshold` 0.5, `nms_threshold` 0.4 |
+| `face.CenterFace@1` | CenterFace | own size, resized to a multiple of 32 | 5 | `score_threshold` 0.5, `nms_threshold` 0.3 |
+| `face.UltraLight@1` | Ultra-Light-Fast RFB-640 | resized to 640 x 480 (fixed) | none | `score_threshold` 0.7, `nms_threshold` 0.3 |
+
+1. The pre- and postprocessing follow the original code, including the non-maximum
+   suppression (overlap in inclusive pixels for RetinaFace and CenterFace; for Ultra-Light, on
+   boxes relative to the image with 1e-5 added to the union, the `candidates` best boxes, 200 by default as in the repository's demo; its WIDER FACE
+   evaluation uses `candidates` 800, `top_k` 400 and `score_threshold` 0.1).
+2. `face.UltraLight@1` gives zeros for the landmarks, so its output does not feed
+   `face.Align5@2`.
+3. The RetinaFace file is a release asset, which has no commit; TysirAI mirrors it unchanged
+   at `tysirai/RetinaFace-MobileNet0.25-ONNX` on the Hub.
+
+## 5. Example: the age prefix
 
 ```json
 {
@@ -123,11 +144,14 @@ for p, faces, valid in zip(paths, out["faces"], out["valid"]):
 }
 ```
 
-## 5. Licenses
+## 6. Licenses
 
 | Part | License | Source |
 |---|---|---|
 | OpenCV | Apache-2.0 | https://github.com/opencv/opencv |
 | YuNet model | MIT, Copyright (c) 2020 Shiqi Yu | https://github.com/ShiqiYu/libfacedetection.train, through https://github.com/opencv/opencv_zoo |
+| RetinaFace MobileNet-0.25 | MIT, Copyright (c) 2024 Yakhyokhuja Valikhujaev | https://github.com/yakhyo/uniface, mirrored at https://huggingface.co/tysirai/RetinaFace-MobileNet0.25-ONNX |
+| CenterFace | MIT, Copyright (c) 2019 StarClouds | https://github.com/Star-Clouds/CenterFace |
+| Ultra-Light RFB-640 | MIT, Copyright (c) 2019 linzai | https://github.com/Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB |
 
-The YuNet file is not distributed with TysirAI; see `NOTICE`.
+The model files are not distributed with TysirAI; see `NOTICE`.
