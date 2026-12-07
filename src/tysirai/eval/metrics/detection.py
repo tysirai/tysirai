@@ -180,7 +180,8 @@ def resampled_ap(curves: np.ndarray, counts: np.ndarray, weights: np.ndarray) ->
     """AP of each resample of the images: `weights` `(resamples, images)` counts how often each
     image is drawn (a multinomial draw for the bootstrap). A resample without a face of the
     subset gives NaN."""
-    totals = (weights @ curves.reshape(len(curves), -1)).reshape(len(weights), THRESHOLDS, 2)
+    flat = curves.reshape(len(curves), THRESHOLDS * 2)  # explicit width: zero images work too
+    totals = (weights @ flat).reshape(len(weights), THRESHOLDS, 2)
     found = weights @ counts
     values = [_curve_ap(c, float(n)) for c, n in zip(totals, found, strict=True)]
     return np.array([np.nan if v is None else v for v in values])

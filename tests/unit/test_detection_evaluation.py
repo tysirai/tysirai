@@ -239,3 +239,26 @@ def test_a_detection_board(env: dict[str, Any]) -> None:
     assert board["statistics"]["method"].startswith("percentile bootstrap, images resampled")
     lines = (out / "predictions/lab/det/v1/faces.jsonl").read_text(encoding="utf-8").splitlines()
     assert all("label" not in json.loads(x) and "subsets" not in json.loads(x) for x in lines)
+
+
+def test_image_resamples_are_drawn_in_batches_and_never_undefined(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import numpy as np
+
+    from tysirai.eval.metrics.detection import image_curves
+    from tysirai.runs.leaderboard import build
+    from tysirai.runs.leaderboard.spec import BoardError
+
+    face = np.array([[0, 0, 10, 10]])
+    hit, miss = np.array([[0, 0, 10, 10, 0.9]]), np.array([[50, 50, 10, 10, 0.8]])
+    good = image_curves([hit, miss, hit, hit, miss], [face] * 5, None)
+    other = image_curves([miss, hit, hit, miss, hit], [face] * 5, None)
+    rows = [[good], [other]]
+    whole = build._resampled(rows, 250, 0, ["A"])
+    monkeypatch.setattr(build, "_BATCH", 7)
+    batched = build._resampled(rows, 250, 0, ["A"])
+    assert all(np.array_equal(a, b) for a, b in zip(whole, batched, strict=True))
+    one_face = image_curves([hit] * 5, [face] + [np.zeros((0, 4))] * 4, None)
+    with pytest.raises(BoardError, match="A: a resample"):  # most resamples miss the face
+        build._resampled([[one_face]], 250, 0, ["A"])

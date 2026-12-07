@@ -365,18 +365,36 @@ def _detection_curves(
     return ids, curves
 
 
-def _resampled(rows: list[list[tuple[Any, Any]]], resamples: int, seed: int) -> list[Any]:
-    """The value of each row (mean AP over the datasets) on the same image resamples."""
+def _resampled(
+    rows: list[list[tuple[Any, Any]]], resamples: int, seed: int, names: Sequence[str]
+) -> list[Any]:
+    """The value of each row (mean AP over the datasets) on the same image resamples. The
+    weights are drawn in batches (memory stays bounded at any number of resamples), in the
+    same order for every seed, and every row gets the same batch."""
     import numpy as np
 
     rng = np.random.default_rng(seed)
     out = [np.zeros(resamples) for _ in rows]
-    for d in range(len(rows[0])):
+    for d, name in enumerate(names):
         n = len(rows[0][d][1])
-        weights = rng.multinomial(n, np.full(n, 1 / n), size=resamples).astype(float)
-        for value, row in zip(out, rows, strict=True):
-            value += resampled_ap(*row[d], weights) / len(rows[0])
+        for start in range(0, resamples, _BATCH):
+            size = min(_BATCH, resamples - start)
+            weights = rng.multinomial(n, np.full(n, 1 / n), size=size).astype(float)
+            for value, row in zip(out, rows, strict=True):
+                ap = resampled_ap(*row[d], weights)
+                if np.isnan(ap).any():  # no face of the subset in a resample: AP is undefined
+                    raise BoardError(
+                        [
+                            f"{name}: a resample of its images has no face of the scored "
+                            "subset, so the image bootstrap is undefined (too few images)"
+                        ]
+                    )
+                value[start : start + size] += ap / len(names)
     return out
+
+
+_BATCH = 100
+"""Resamples drawn at once by `_resampled`."""
 
 
 def _prediction_folder(name: str) -> str:
@@ -476,7 +494,7 @@ def build_board(
     samples = [values for _, values in scored]
     settings = {"confidence": stats.confidence, "resamples": stats.resamples, "seed": stats.seed}
     if detection:  # AP is not a mean of per-sample values: the images are resampled
-        resampled = _resampled(samples, stats.resamples, stats.seed)
+        resampled = _resampled(samples, stats.resamples, stats.seed, averaged)
         groups = resampled_rank_groups(resampled, confidence=stats.confidence)
         cis = [resampled_ci(r, confidence=stats.confidence) for r in resampled]
     else:

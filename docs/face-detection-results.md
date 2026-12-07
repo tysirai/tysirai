@@ -36,7 +36,10 @@ without flipping. The published values below were checked against their sources.
 | Ultra-Light RFB-640 | 85.45 / 82.26 / 58.72 | 85.5 / 82.2 / 57.9 | Linzaer README at commit dffdddda, input 640 x 480 |
 
 1. YuNet gives the published values to within 0.01 points. RFB-640 gives them to within 0.06
-   points on Easy and Medium, and 0.82 points higher on Hard.
+   points on Easy and Medium, and 0.82 points higher on Hard. The cause of the Hard difference
+   is not known: the README gives the input size but not the version of the code or of the
+   evaluation that produced its table, and the same evaluation gives the YuNet values to within
+   0.01.
 2. RetinaFace is within 0.13 points; the weights are the ONNX export of the
    `yakhyo/retinaface-pytorch` checkpoint, mirrored as `tysirai/RetinaFace-MobileNet0.25-ONNX`.
 3. CenterFace is 0.85 points higher on Hard than the paper. The README of the repository gives
@@ -63,16 +66,21 @@ the node defaults are higher ([face nodes](face-nodes.md), Section 4).
 
 ## 5. Reproduce
 
-With a local copy of WIDER FACE val (the card `tysirai/WIDER-FACE-Detection@v1` gives the
-files and their hashes):
+With a local copy of WIDER FACE val (the card `tysirai/WIDER-FACE-Detection@v1` says which
+file to download and gives the hashes), registered with `tysirai data scan`
+([datasets](data.md)):
 
 ```bash
-pip install "tysirai[face]"
+pip install "tysirai[face,vision,data]"
+tysirai data scan /path/to/wider-face   # the folder that holds WIDER_val
 tysirai evaluate tysirai/YuNet-FaceDet@v1 --protocol face/wider@v1 --device cpu
 tysirai evaluate tysirai/RetinaFace-MobileNet0.25-FaceDet@v1 --protocol face/wider@v1 --device cpu
 tysirai evaluate tysirai/CenterFace-FaceDet@v1 --protocol face/wider@v1 --device cpu
 tysirai evaluate tysirai/UltraLight-RFB640-FaceDet@v1 --protocol face/wider@v1 --device cpu
 tysirai leaderboard build catalog/boards/face-detection.yaml --out face-board
 ```
+
+The board specification `catalog/boards/face-detection.yaml` comes with the catalog pull request
+that follows this one; the last step needs it.
 
 The model folders were made by `scripts/face_detectors.py` (`configs`, then `stage`).

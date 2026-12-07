@@ -98,3 +98,13 @@ def test_resampled_ap_counts_images_by_weight() -> None:
     assert got[1] == pytest.approx(average_precision(*twice, None))
     assert got[2] == 0.0  # one face, no prediction
     assert np.isnan(resampled_ap(curves, counts, np.zeros((1, 3))))[0]  # no face drawn
+
+
+def test_resampled_ap_of_no_image_is_undefined() -> None:
+    import numpy as np
+
+    from tysirai.eval.metrics.detection import image_curves, resampled_ap
+
+    curves, counts = image_curves([], [], None, iou=0.5)
+    values = resampled_ap(curves, counts, np.zeros((1, 0)))
+    assert values.shape == (1,) and np.isnan(values[0])
