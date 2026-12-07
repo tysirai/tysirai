@@ -28,7 +28,9 @@ class Node(nn.Module):
     - `sizes`: symbolic dimension to the constructor argument that gives its size,
       for example `{"D": "in_features"}`;
     - `ragged`: input ports that also accept a list of per-item tensors of different shapes
-      (a batch of images of different sizes), because the node handles each item on its own.
+      (a batch of images of different sizes), because the node handles each item on its own;
+    - `roles_for(args)`: taxonomy roles that depend on the arguments, added to the roles given
+      at registration (for example a stage that only some configurations run).
 
     `forward` takes the bound inputs as keyword arguments and returns a dict of outputs.
     Optional outputs should be computed only when their name is in `self.wanted`.
@@ -50,6 +52,11 @@ class Node(nn.Module):
         check_unit(cls.unit)
         if cls.kind not in KINDS:
             raise ValueError(f"{cls.__name__}: unknown node kind {cls.kind!r}")
+
+    @classmethod
+    def roles_for(cls, args: Mapping[str, Any]) -> dict[str, str]:
+        """Taxonomy roles (role to family) that these arguments add to the registered ones."""
+        return {}
 
     @classmethod
     def resolve_sizes(cls, args: Mapping[str, Any]) -> dict[str, int]:
