@@ -14,6 +14,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `face/wider@v1` on the card `tysirai/WIDER-FACE-Detection@v1` (3,226 validation images; the
   Easy, Medium and Hard subsets come from the evaluation files, read by the face pack). YuNet
   at the setting of opencv_zoo gives its published AP within 0.0001 (#153).
+- Three more face detectors with the same output: `face.RetinaFace@1` (MobileNet-0.25),
+  `face.CenterFace@1` and `face.UltraLight@1` (RFB-640, no landmarks), run through OpenCV's DNN
+  module from pinned, hash-checked ONNX files; the `face` extra now needs OpenCV 5, the first
+  version that loads the RetinaFace file (#154, #155).
 
 ### Changed
 
