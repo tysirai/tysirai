@@ -181,3 +181,29 @@ def test_describe_a_model_without_a_card(root: Path, monkeypatch: pytest.MonkeyP
     assert {s["name"] for s in record["ports"]} == {"images", "score"}
     with pytest.raises(ToolError, match="licenses of models are in their cards"):
         Tools([root]).search(kind="model", license="MIT")
+
+
+def test_a_model_as_its_own_tool(root: Path) -> None:
+    from mcp import Client
+
+    async def call() -> tuple[Any, Any]:
+        async with Client(build_server([root], [model_name(root)])) as client:
+            tool = next(t for t in (await client.list_tools()).tools if t.name == "model")
+            return tool, await client.call_tool("model", {"files": ["a.png"]})
+
+    tool, result = asyncio.run(call())
+    assert "images: image" in tool.description and "score:" in tool.description
+    assert tool.input_schema["required"] == ["files"]
+    outputs = tool.output_schema["$defs"]["Outputs"]["properties"]
+    assert "[age.real]" in outputs["score"]["description"]
+    assert result.structured_content == Tools([root]).run(model_name(root), ["a.png"])
+
+
+def test_only_pinned_models_can_be_exposed(root: Path) -> None:
+    with pytest.raises(ToolError, match="pinned version"):
+        build_server([root], ["tysirai/CRNN-STR"])
+
+
+def test_tool_names_must_be_distinct(root: Path) -> None:
+    with pytest.raises(ToolError, match="already used"):
+        build_server([root], [model_name(root), model_name(root) + "/"])

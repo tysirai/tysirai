@@ -23,6 +23,7 @@ Built on: mcp (MCPServer), tysirai.api (fetch, load), the catalogs, pillow.
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Callable
 from dataclasses import asdict
@@ -325,8 +326,9 @@ def _details(item: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
-def build_server(roots: list[Path]) -> Any:
-    """The `MCPServer` with the four tools, for the files under `roots`."""
+def build_server(roots: list[Path], expose: list[str] | tuple[str, ...] = ()) -> Any:
+    """The `MCPServer` with the four tools, for the files under `roots`, and one tool for each
+    pinned model of `expose` (loaded now, so a wrong name stops the start)."""
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError as SDKToolError
 
@@ -376,4 +378,78 @@ def build_server(roots: list[Path]) -> Any:
         """Check a graph without running it: a graph file under the roots, or the document."""
         return answer(lambda: tools.validate(path, document))
 
+    def reported(fn: Callable[..., Any]) -> Callable[..., Any]:
+        def call(files: list[str]) -> Any:
+            return answer(lambda: fn(files))
+
+        call.__annotations__ = fn.__annotations__  # the schemas are read from the annotations
+        return call
+
+    taken = {"search", "describe", "run", "validate"}
+    for name in expose:
+        fn, tool, description = model_tool(tools, name)
+        if tool in taken:
+            raise ToolError(f"{name}: its tool name {tool} is already used; expose it once")
+        taken.add(tool)
+        server.add_tool(reported(fn), name=tool, description=description, structured_output=True)
     return server
+
+
+def model_tool(tools: Tools, name: str) -> tuple[Callable[..., Any], str, str]:
+    """A tool for one pinned model: the function, its name and its description. The input and
+    output schemas come from the ports of the graph (TYSIR.md 7.7, item 4)."""
+    from typing import Annotated
+
+    from pydantic import Field
+    from typing_extensions import TypedDict
+
+    graph_model, card, pinned, _ = tools._model(name)
+    slots = graph_slots(graph_model.graph)
+    inputs = [s for s in slots if s.kind == "In"]
+    if len(inputs) != 1 or inputs[0].type != "image":
+        raise ToolError(f"{pinned}: only models with one image input can be exposed")
+    port = inputs[0]
+
+    def described(slot: Any) -> Any:
+        tag = (
+            f" [{slot.semantic}]" if slot.semantic and f"[{slot.semantic}]" not in slot.type else ""
+        )
+        text = f"{slot.type}{tag}: a batch of one, the output for this file"
+        return Annotated[Any, Field(description=text)]
+
+    # functional TypedDicts: output names such as text:labels are keys, and the classes are
+    # local, so the class syntax (string annotations) could not be resolved by the SDK
+    outputs_type = TypedDict(  # type: ignore[misc]
+        "Outputs", {s.name: described(s) for s in slots if s.kind == "Out"}
+    )
+    result_type = TypedDict(  # type: ignore[name-match]  # noqa: UP013
+        "Result", {"file": str, "outputs": outputs_type}
+    )
+    answer_type = TypedDict(  # type: ignore[name-match]  # noqa: UP013
+        "Answer", {"model": str, "provenance": dict[str, Any], "results": list[result_type]}
+    )
+
+    def run(files: list[str]) -> Any:
+        return tools.run(name, files)  # the name of the start, so the loaded model is reused
+
+    run.__annotations__ = {
+        "files": Annotated[
+            list[str],
+            Field(
+                description=f"image files under the roots, for the input {port.name} ({port.type})"
+            ),
+        ],
+        "return": answer_type,
+    }
+    short = pinned.removeprefix("file://").rstrip("/").rsplit("/", 1)[-1]
+    tool = re.sub(r"[^A-Za-z0-9_-]", "_", short)
+    task = card.task if card is not None else graph_model.graph.document.task
+    licenses = (
+        ", ".join(f"{k} {v}" for k, v in card.licenses.model_dump().items())
+        if card is not None
+        else "not stated"
+    )
+    ins = f"{port.name}: {port.type}"
+    outs = ", ".join(f"{s.name}: {s.type}" for s in slots if s.kind == "Out")
+    description = f"{pinned} ({task}): {ins} -> {outs}. Licenses: {licenses}."
+    return run, tool, description

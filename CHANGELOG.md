@@ -8,6 +8,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 - STR fidelity suite (`tests/fidelity/`, step 0.6): the 11 STR models from DTR and the 7 VLMs compared with the predictions of the DTR study, sample by sample; the shares of identical predictions and of same results are floors with their causes (`tests/fidelity/str_dtr.yaml`). It runs on the lab server and is skipped without the runs and DTR's files ([docs/str-results.md](docs/str-results.md), section 3).
 - MCP server (`tysirai mcp`, the `mcp` extra; [docs/mcp.md](docs/mcp.md)): the tools `search`, `describe`, `run` and `validate` for agent frameworks, over stdio or streamable HTTP on 127.0.0.1, on the official `mcp` SDK. Model names must be pinned, `trust_code` is always false, files are read only under `--root`, and every `run` result carries the licenses and training data of the model.
+- `tysirai mcp --expose NAME@VERSION`: a pinned model as its own tool, with the input and output schemas generated from the ports and semantic tags of its graph.
 - The Zenodo concept DOI [10.5281/zenodo.24922611](https://doi.org/10.5281/zenodo.24922611) in `CITATION.cff` (`doi`), and a Citation section in the README with an APA line and a BibTeX entry.
 
 ## [0.0.6] - 2026-12-07
