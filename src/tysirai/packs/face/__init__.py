@@ -1,0 +1,6 @@
+"""Face pack: face detection and alignment nodes, shared by the age pack and the demo.
+
+The nodes are in `nodes`; importing the pack registers them.
+"""
+
+from tysirai.packs.face import nodes as nodes
