@@ -25,7 +25,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - `vlm.External@1` takes `device_map` (`auto` and the other placements of `transformers`) to
   place a model too large for one GPU over all visible GPUs; the evaluator's move of the graph
   to a device leaves such a model in place. A pre-quantized FP8 repository loads quantized. The
-  `vlm` extra now needs `accelerate`. Graphs without `device_map` keep their hash (#170).
+  `vlm` extra now needs `accelerate`, and the `kernels` extra of `transformers` (FP8). Graphs without `device_map` keep their hash (#170).
 - `tysirai/Qwen3-VL-32B-FP8-STR`: Qwen3-VL-32B-Instruct in FP8 with the settings of the other
   STR VLMs, batches of 2 and `device_map: auto` (#170).
 

@@ -2986,6 +2986,11 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/0d/9d/1c607ee4f504075604ab7a474f447252659081842402284d3b443b5187ca/transformers-5.26.0-py3-none-any.whl", hash = "sha256:2d004b7a9b721d2ce91cacdedc938215cdf5627a1cb4bf86a0e9c3d314a62dd1", size = 13964094, upload-time = "2026-12-04T02:08:47.734Z" },
 ]
 
+[package.optional-dependencies]
+kernels = [
+    { name = "kernels" },
+]
+
 [[package]]
 name = "truststore"
 version = "0.10.5"
@@ -3103,7 +3108,7 @@ vlm = [
     { name = "pillow" },
     { name = "torchvision", version = "0.29.2", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
-    { name = "transformers" },
+    { name = "transformers", extra = ["kernels"] },
 ]
 
 [package.metadata]
@@ -3139,7 +3144,7 @@ requires-dist = [
     { name = "torch", specifier = ">=2.4", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torchvision", marker = "extra == 'vision'", specifier = ">=0.19", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torchvision", marker = "extra == 'vlm'", specifier = ">=0.19", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "transformers", marker = "extra == 'vlm'", specifier = ">=5.18" },
+    { name = "transformers", extras = ["kernels"], marker = "extra == 'vlm'", specifier = ">=5.18" },
     { name = "typer", specifier = ">=0.12" },
     { name = "types-pyyaml", marker = "extra == 'dev'" },
 ]
