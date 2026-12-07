@@ -55,10 +55,10 @@ The seven VLMs of the DTR study are published as `tysirai/<name>`, at `@v1` for 
 
 ## 4. The VLMs of the age protocols
 
-Six VLMs of the STR board answer the age protocols zero-shot (`catalog/configs/age/vlms.yaml`, built with `scripts/age_vlms.py`): Florence-2-large, Qwen3-VL-2B, Qwen3-VL-8B, Qwen2.5-VL-7B, LLaVA-NeXT (Mistral 7B) and InternVL3-8B, with the repository, commit, license and batch size of their STR entry. GOT-OCR 2.0 is left out: it takes no instruction.
+Five VLMs of the STR board answer the age protocols zero-shot (`catalog/configs/age/vlms.yaml`, built with `scripts/age_vlms.py`): Qwen3-VL-2B, Qwen3-VL-8B, Qwen2.5-VL-7B, LLaVA-NeXT (Mistral 7B) and InternVL3-8B, with the repository, commit, license and batch size of their STR entry. Two are left out: GOT-OCR 2.0 takes no instruction, and Florence-2-large knows only its task tokens (asked for the age, it answers "person"; its detailed caption gives at most a range, never one number).
 
 1. The input is the aligned face crop of the protocol prefix (`face`).
-2. The prompt `age_integer_v1`: "How old is the person in this image? Reply with only one integer, the age in years, nothing else." Florence-2 gets it as its text prompt.
+2. The prompt `age_integer_v1`: "How old is the person in this image? Reply with only one integer, the age in years, nothing else."
 3. Greedy decoding, at most 8 new tokens, `bfloat16` weights.
 4. The parser `age.IntegerParser@1` (role `parser`, family `integer`) reads the first integer of the answer (`3.5` gives 3). An answer without a number gives NaN: the evaluator counts it in `failures` and does not score it. The output `text:clean` marks the answers that were only an integer.
 5. The fidelity set is made from 8 drawn faces (shapes, no photograph of a person).
