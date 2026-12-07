@@ -185,15 +185,18 @@ def test_image_processor_normalizes_per_channel() -> None:
 
 
 @pytest.mark.parametrize("method", ["bilinear", "bilinear_cv2"])
-def test_image_processor_keep_ratio_pads_with_the_last_column(method: str) -> None:
+@pytest.mark.parametrize(("width", "resized"), [(10, 5), (11, 6)])  # 8 * 11 / 16 = 5.5 rounds up
+def test_image_processor_keep_ratio_pads_with_the_last_column(
+    method: str, width: int, resized: int
+) -> None:
     build = REGISTRY.resolve("str.ImageProcessor@1").build
     args = {"image_size": [8, 20], "channels_size": 3, "resize_method": method}
-    narrow = torch.randint(0, 256, (1, 3, 16, 10), dtype=torch.uint8)  # 8 x 5 after resizing
+    narrow = torch.randint(0, 256, (1, 3, 16, width), dtype=torch.uint8)
     out = build({**args, "keep_ratio": True})(images=narrow)["pixels"]
-    alone = build({**args, "image_size": [8, 5]})(images=narrow)["pixels"]
+    alone = build({**args, "image_size": [8, resized]})(images=narrow)["pixels"]
     assert out.shape == (1, 3, 8, 20)
-    torch.testing.assert_close(out[..., :5], alone)
-    torch.testing.assert_close(out[..., 5:], alone[..., -1:].expand(-1, -1, -1, 15))
+    torch.testing.assert_close(out[..., :resized], alone)
+    torch.testing.assert_close(out[..., resized:], alone[..., -1:].expand(-1, -1, -1, 20 - resized))
     wide = torch.randint(0, 256, (1, 3, 8, 40), dtype=torch.uint8)  # wider than the input
     torch.testing.assert_close(
         build({**args, "keep_ratio": True})(images=wide)["pixels"],
