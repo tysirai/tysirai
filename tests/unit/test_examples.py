@@ -37,10 +37,14 @@ def test_example_runs(path: Path) -> None:
         pytest.importorskip("cv2")
         import urllib.error
 
+        from tysirai.core.executor import ExecutionError
+
         try:
             out = model(images=[torch.full((3, 64, 80), 128, dtype=torch.uint8)])
-        except (urllib.error.URLError, TimeoutError) as exc:
-            pytest.skip(f"the model file cannot be downloaded: {exc}")
+        except ExecutionError as exc:  # the node wraps the error of the download
+            if isinstance(exc.__cause__, urllib.error.URLError | TimeoutError):
+                pytest.skip(f"the model file cannot be downloaded: {exc.__cause__}")
+            raise
     else:
         first = next(iter(graph.document.nodes.values()))
         out = model(x=torch.randn(2, first.args["in_features"]))

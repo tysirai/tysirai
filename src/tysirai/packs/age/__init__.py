@@ -14,6 +14,7 @@ for _name in ("face-age-real", "face-age-apparent", "face-age-group"):
     register_blueprint(files("tysirai.packs.age") / "blueprints" / f"{_name}.yaml")
 
 from tysirai.packs import face as face  # noqa: E402  (the face nodes and tags)
+from tysirai.packs.age import faces as faces  # noqa: E402  (old name of the face nodes)
 from tysirai.packs.age import groups as groups  # noqa: E402  (age.ImageClassifier@1)
 from tysirai.packs.age import labels as labels  # noqa: E402  (registers the label readers)
 from tysirai.packs.age import mivolo as mivolo  # noqa: E402  (registers age.MiVOLO@1)

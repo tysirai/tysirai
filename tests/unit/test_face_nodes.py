@@ -208,14 +208,29 @@ def test_the_all_faces_detector_keeps_every_face(monkeypatch: pytest.MonkeyPatch
 
 
 def test_the_all_faces_alignment_matches_version_1() -> None:
-    landmarks = transform(TEMPLATE, 0.2, 2.0, (60.0, 40.0))
-    image = torch.randint(0, 256, (3, 300, 320), dtype=torch.uint8)
-    points = torch.tensor(landmarks, dtype=torch.float32)
-    one = Align5()(images=[image], landmarks=points[None], found=torch.tensor([True]))["faces"]
-    all_ = Align5All()(
-        images=[image, image],
-        landmarks=torch.stack([torch.stack([points, points]), torch.zeros(2, 5, 2)]),
-        valid=torch.tensor([[True, False], [False, False]]),
-    )["faces"]
-    assert all_.shape == (2, 2, 3, 112, 112)
-    assert torch.equal(all_[0, 0], one[0]) and all_[0, 1].sum() == 0 and all_[1].sum() == 0
+    """Two faces in the first image, one in the second, and padding: every valid slot gives the
+    crop of version 1 on its own image, the others are black."""
+    gen = torch.Generator().manual_seed(0)
+    images = [torch.randint(0, 256, (3, 300, 320), dtype=torch.uint8, generator=gen) for _ in "ab"]
+    points = [
+        torch.tensor(transform(TEMPLATE, a, s, d), dtype=torch.float32)
+        for a, s, d in [
+            (0.2, 2.0, (60.0, 40.0)),
+            (-0.3, 1.5, (150.0, 120.0)),
+            (0.1, 2.5, (90.0, 70.0)),
+        ]
+    ]
+    landmarks = torch.stack(
+        [torch.stack([points[0], points[1]]), torch.stack([points[2], torch.zeros(5, 2)])]
+    )
+    valid = torch.tensor([[True, True], [True, False]])
+    out = Align5All()(images=images, landmarks=landmarks, valid=valid)["faces"]
+    assert out.shape == (2, 2, 3, 112, 112)
+
+    def one(image: torch.Tensor, p: torch.Tensor) -> torch.Tensor:
+        return Align5()(images=[image], landmarks=p[None], found=torch.tensor([True]))["faces"][0]
+
+    assert torch.equal(out[0, 0], one(images[0], points[0]))
+    assert torch.equal(out[0, 1], one(images[0], points[1]))
+    assert torch.equal(out[1, 0], one(images[1], points[2]))
+    assert not torch.equal(out[0, 0], out[0, 1]) and out[1, 1].sum() == 0

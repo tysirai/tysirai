@@ -55,7 +55,7 @@ face with `cv2.warpAffine` (bilinear, black border).
 `face.YuNetDetector@2` takes the arguments of version 1 except `keep` and returns every face
 above `score_threshold`. The outputs are padded to the largest number of faces `N` in the
 batch and sorted by score; `valid` marks the slots that hold a face, the others are zeros. Every
-face detector of the pack gives this output.
+detector of the pack that keeps every face gives this output.
 
 | Port | Type | Content |
 |---|---|---|
@@ -67,7 +67,27 @@ face detector of the pack gives this output.
 `face.Align5@2` takes the same arguments as version 1, the inputs `images`, `landmarks` and
 `valid`, and gives `faces` as `B, N, 3, S, S` uint8, black where `valid` is False.
 
-`examples/all_faces.json` chains the two. A folder of images to aligned face crops:
+The graph `examples/all_faces.json` of the repository chains the two:
+
+```json
+{
+  "schema": "graph/1",
+  "inputs": {"images": "image"},
+  "nodes": {
+    "detect": {"type": "face.YuNetDetector@2", "inputs": {"images": "images"}},
+    "align": {
+      "type": "face.Align5@2",
+      "args": {"crop_size": 112},
+      "inputs": {"images": "images", "landmarks": "detect:landmarks", "valid": "detect:valid"}
+    }
+  },
+  "outputs": {"faces": "align:faces", "valid": "detect:valid"}
+}
+```
+
+A folder of images to aligned face crops, with the graph saved as `all_faces.json` in the
+working folder. The example reads and writes the images with torchvision, which the `face`
+extra does not install: `pip install 'tysirai[face,vision]'`.
 
 ```python
 from pathlib import Path
@@ -76,7 +96,7 @@ from torchvision.io import ImageReadMode, read_image, write_png
 
 from tysirai.core.model import GraphModel
 
-model = GraphModel("examples/all_faces.json")
+model = GraphModel("all_faces.json")
 paths = sorted(Path("photos").glob("*.jpg"))
 out = model(images=[read_image(str(p), ImageReadMode.RGB) for p in paths])
 for p, faces, valid in zip(paths, out["faces"], out["valid"]):
