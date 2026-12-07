@@ -15,6 +15,7 @@ Built on: torch, torchvision (`BasicBlock` of its ResNet).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
 import torch
@@ -208,6 +209,12 @@ class ResNetModel(Node):
     inputs: ClassVar[dict[str, Port]] = {"images": _IMAGE}
     outputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", ELLIPSIS, semantic="features")}
     sizes: ClassVar[dict[str, str]] = {"C": "input_channel"}
+
+    @classmethod
+    def roles_for(cls, args: Mapping[str, Any]) -> dict[str, str]:
+        """ASTER with `with_lstm` also runs the sequence stage, a BiLSTM."""
+        lstm = args.get("variant") == "ASTER" and bool(args.get("with_lstm", False))
+        return {"sequence": "bilstm"} if lstm else {}
 
     def __init__(
         self,

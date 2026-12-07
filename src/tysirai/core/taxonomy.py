@@ -6,11 +6,12 @@ plugin is imported, as it registers its nodes (`register_taxonomy`); the core me
 and knows no topic.
 
 A node declares its place at registration: `register_node("str.X@1", roles={"prediction":
-"ctc"}, method="crnn")`. A whole-model node declares several roles. The taxonomy record of a
-model is derived from the nodes of its graph (`taxonomy_record`): the task, the family and
-method of each role, and the version of the task's taxonomy. A term that the task does not
-know is an error. A graph whose task is not in the taxonomy gets a record without a version:
-it is marked, not refused (TYSIR.md 5.9.4, rule 3).
+"ctc"}, method="crnn")`. A whole-model node declares several roles. A role that only some
+arguments give (an optional stage) comes from the node class's `roles_for(args)`. The taxonomy
+record of a model is derived from the nodes of its graph (`taxonomy_record`): the task, the
+family and method of each role, and the version of the task's taxonomy. A term that the task
+does not know is an error. A graph whose task is not in the taxonomy gets a record without a
+version: it is marked, not refused (TYSIR.md 5.9.4, rule 3).
 
 A blueprint (schema `blueprint/1`) says how a model of a task is assembled: its roles in
 execution order, which are required, the families allowed in each, and the roles coupled with
@@ -206,9 +207,10 @@ class Taxonomy:
         version, spec, methods = self._tasks[task] if task is not None else (None, None, None)
         roles: dict[str, list[RoleEntry]] = {}
         problems = []
+        declared = {name: _roles(graph, name) for name in graph.order}
         for name in graph.order:
             node_type = graph.nodes[name].node_type
-            for role, family in node_type.roles.items():
+            for role, family in declared[name].items():
                 if spec is None:
                     pass
                 elif role not in spec.roles:
@@ -229,10 +231,16 @@ class Taxonomy:
         record = TaxonomyRecord(task=task or graph.document.task, version=version, roles=roles)
         if blueprint is None:
             return record
-        order = [graph.nodes[n].node_type.roles for n in graph.order]
+        order = [declared[n] for n in graph.order]
         misfit = check_blueprint(blueprint, roles, [r for r in order if r])
         fit = None if misfit else f"{blueprint.blueprint}@{blueprint.version}"
         return record.model_copy(update={"blueprint": fit, "misfit": misfit})
+
+
+def _roles(graph: Graph, name: str) -> dict[str, str]:
+    """The roles of a node: those of its type, then those its arguments add."""
+    node = graph.nodes[name]
+    return {**node.node_type.roles, **node.node_type.node_class.roles_for(node.args)}
 
 
 def check_blueprint(
