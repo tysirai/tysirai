@@ -145,6 +145,8 @@ def readme_metadata(card: ModelCard) -> dict[str, Any]:
     meta: dict[str, Any] = _hub_license(card.licenses.weights)
     meta["library_name"] = "tysirai"
     meta["tags"] = ["tysirai", card.kind, card.task]
+    if card.task in HUB_TASKS:
+        meta["pipeline_tag"] = HUB_TASKS[card.task]
     if card.model_type != "specialized":
         meta["tags"].append(card.model_type)
     if card.lineage.training_data != "undisclosed":
@@ -169,8 +171,14 @@ def _hub_license(name: str) -> dict[str, str]:
     }
 
 
-HUB_TASKS = {"str/recognition": "image-to-text"}
-"""Hub task of a TysirAI task, for `model-index`; other tasks keep their own name."""
+HUB_TASKS = {
+    "str/recognition": "image-to-text",
+    "face/detection": "object-detection",
+    "face/age/group": "image-classification",
+}
+"""Hub task of a TysirAI task (https://huggingface.co/tasks). A task without one (the real and
+apparent age are regressions, which the Hub has no task for) gets no Hub task and keeps its own
+name in the tags and in `model-index`."""
 METRIC_NAMES = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED"}
 
 
@@ -242,7 +250,7 @@ def export_dataset_readme(card: DatasetCard) -> str:
         license=license["license"],
         license_name=license.get("license_name"),  # None is left out of the header
         pretty_name=card.title,
-        task_categories=sorted({HUB_TASKS.get(t, t) for t in card.tasks}),
+        task_categories=sorted({HUB_TASKS[t] for t in card.tasks if t in HUB_TASKS}) or None,
         tags=["tysirai", *card.tasks],
         tysirai={"name": card.name, "version": card.version},
     )
@@ -312,6 +320,8 @@ def check_readme(text: str, card: ModelCard) -> list[str]:
     problems = []
     for key, want in readme_metadata(card).items():
         got = found.get(key)
+        if key == "pipeline_tag" and got is None:  # READMEs written before the Hub tasks
+            continue
         if key == "tags":
             missing = [t for t in want if t not in (got or [])]
             if missing:
