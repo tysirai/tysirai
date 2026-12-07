@@ -30,10 +30,12 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
+import posixpath
 import subprocess
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi
 from huggingface_hub.errors import RepositoryNotFoundError
@@ -66,10 +68,29 @@ def toplevel(folder: Path) -> str:
     return _git(folder, "rev-parse", "--show-toplevel").strip()
 
 
+class _References(HTMLParser):
+    """`src` and `href` values of the elements of a page (comments are not elements)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.values: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.values += [v for k, v in attrs if k in ("src", "href") and v]
+
+
 def page_files(page: bytes) -> set[str]:
-    """Local files a page loads: `src` and `href` values that are not URLs or anchors."""
-    values = re.findall(r'(?:src|href)="([^"]+)"', page.decode("utf-8"))
-    return {v for v in values if not re.match(r"[a-z][a-z0-9+.-]*:|#|//", v, re.IGNORECASE)}
+    """Local files a page loads, as paths of the Space: `src` and `href` values without a
+    scheme or host, without query and fragment, `./` resolved."""
+    parser = _References()
+    parser.feed(page.decode("utf-8"))
+    out = set()
+    for value in parser.values:
+        url = urlsplit(value)
+        if url.scheme or url.netloc or not url.path:  # another host, or an anchor
+            continue
+        out.add(posixpath.normpath(url.path.lstrip("/")))
+    return out
 
 
 def head(folder: Path) -> str:

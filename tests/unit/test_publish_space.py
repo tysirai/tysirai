@@ -226,5 +226,9 @@ def test_a_page_that_loads_an_unpublished_file_is_refused(
 
 
 def test_page_files() -> None:
-    page = b'<script src="config.js"></script><a href="#top"></a><a href="//cdn.x/a.js"></a>'
-    assert publish.page_files(page + b'<a href="mailto:a@b.c"></a>') == {"config.js"}
+    page = (
+        b'<script src="config.js"></script><a href="#top"></a><a href="//cdn.x/a.js"></a>'
+        b'<a href="mailto:a@b.c"></a><!-- <script src="old.js"></script> -->'
+        b'<script src="./app.js?v=1"></script><link href="style.css#x">'
+    )
+    assert publish.page_files(page) == {"config.js", "app.js", "style.css"}

@@ -166,7 +166,9 @@ folder stop the publication; `--prune` deletes them, and `--dry-run` lists what 
 uploaded and deleted. Only files tracked by git are uploaded, as they are in the last commit,
 and a file that differs from that commit stops the publication. To restore an earlier version of
 the page, check out the commit of the repository that held it and run the script again (a
-static Space needs no other tooling). New models are requested with the issue
+static Space needs no other tooling). A version from before `config.js` (the STR page before
+the face Space) has no such file, so that run lists `config.js` as a file to delete and needs
+`--prune`. New models are requested with the issue
 template "Request a model"; we port, check, publish and evaluate them ourselves.
 
 The face detection board has its own Space,
