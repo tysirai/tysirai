@@ -124,6 +124,34 @@ predictions, `Same result` the share of samples that are correct or wrong in bot
 The predictions are not all identical to DTR's (both generate in bfloat16, on other GPUs and
 software versions); the mean differs by at most 0.07 point.
 
+The same comparison for the 11 STR models whose weights come from DTR, on the same samples:
+
+| Model | Identical (%) | Same result (%) | Ours | DTR | Cause |
+|---|---:|---:|---:|---:|---|
+| VGG-CTC-STR | 70.19 | 92.79 | 46.26 | 45.81 | input range |
+| CRNN-STR | 98.13 | 99.78 | 47.86 | 47.87 | not explained |
+| VGG-BiLSTM-CTC-STR | 78.97 | 94.58 | 53.10 | 53.33 | input range |
+| ResNet-CTC-STR | 81.94 | 95.23 | 54.63 | 54.06 | input range |
+| ResNet-TEncoder-SRN-STR | 66.53 | 93.34 | 52.57 | 51.96 | input range |
+| TPS-ResNet-BiLSTM-CTC-STR | 78.56 | 94.03 | 56.89 | 56.18 | input range |
+| TPS-ResNet-BiLSTM-Attn-STR | 82.92 | 95.16 | 58.22 | 57.94 | input range |
+| TPS-ResNet-BiLSTM-Attn-CS-STR | 80.49 | 94.66 | 60.44 | 60.35 | input range |
+| MORAN-STR | 85.09 | 95.19 | 58.10 | 58.85 | MORAN test mode |
+| DAN-STR | 99.38 | 99.88 | 61.73 | 61.73 | not explained |
+| ASTER-STR | 99.52 | 99.93 | 61.29 | 61.30 | not explained |
+
+CRNN-STR, DAN-STR and ASTER-STR have the mean of DTR within 0.01 point, but 0.5 to 1.9% of
+their predictions differ, on hard samples (mostly SVHN and Union14M). The cause is not known
+yet; image decoding or resizing is a possible cause, not verified.
+
+`tests/fidelity/test_str_dtr.py` keeps these comparisons as a test (TYSIR.md 10.2): the shares
+of the two tables, rounded down to 0.1 point, are floors in `tests/fidelity/str_dtr.yaml`, each
+with its cause, and a run below a floor fails. The test needs the runs and DTR's prediction
+files, which are not public, so it runs on the lab GPU server
+(`TYSIRAI_RUNS=RUNS TYSIRAI_DTR_PREDICTIONS=DIR pytest tests/fidelity`) and is skipped elsewhere.
+The models converted from their original releases are checked against their original code by
+their fidelity sets instead.
+
 ## 4. SRN tokenizer
 
 `str.SRNTokenizer@1` writes the end class of SRN as the literal `[s]`. None of the 63,840
