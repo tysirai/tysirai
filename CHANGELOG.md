@@ -25,6 +25,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Changed
 
+- CONTRIBUTING.md gives the setup of a GPU machine: `uv sync` installs the CPU wheels of
+  torch, as CI needs; `uv pip install --no-sources` then replaces them with the PyPI wheels
+  (#172).
 - A board writes a complexity value of 0 (not counted, as for networks run by OpenCV) as
   unknown, so the Space shows an empty cell and no point in the plot (#163).
 
