@@ -444,7 +444,8 @@ def evaluate_command(
     overrides: dict[str, Any] = {}
     for item in set_args or []:
         key, sep, text = item.partition("=")
-        if not sep or "." not in key:
+        node, _, arg = key.partition(".")
+        if not sep or not node or not arg:
             errors.print(f"[bold red]error[/]: --set {escape(item)}: expected NODE.ARG=VALUE")
             raise typer.Exit(2)
         try:

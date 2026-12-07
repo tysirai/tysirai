@@ -444,6 +444,16 @@ def test_overrides_change_the_graph_not_the_weights(env: dict[str, Any]) -> None
         evaluate(name, env["protocol"], overrides={"nothing.offset": 1}, **_options(env))
     with pytest.raises(ValueError, match="bogus"):
         evaluate(name, env["protocol"], overrides={"reader.bogus": 1}, **_options(env))
+    same = evaluate(name, env["protocol"], overrides={"reader.offset": 1}, **_options(env))
+    assert same.id == moved.id  # the same change again: the same run
+    graph = {**graph, "nodes": {"reader": {**graph["nodes"]["reader"], "args": {"offset": 1}}}}
+    graph["nodes"]["spare"] = {"type": "evaltest.OffsetReader@1", "inputs": {"images": "images"}}
+    folder = GraphModel(graph).save_pretrained(env["tmp"] / "spare-model")
+    two = folder.resolve().as_uri()
+    unchanged = evaluate(two, env["protocol"], overrides={"reader.offset": 1}, **_options(env))
+    assert "overrides" not in unchanged.record["model"]  # the saved value: no change
+    with pytest.raises(ValueError, match="does not take the argument 'bogus'"):
+        evaluate(two, env["protocol"], overrides={"spare.bogus": 1}, **_options(env))
     with pytest.raises(ValueError, match="overrides apply to a model given by name"):
         run(env, overrides={"reader.offset": 1})
 
@@ -452,8 +462,9 @@ def _options(env: dict[str, Any]) -> dict[str, Any]:
     return {"device": "cpu", "batch_size": 2, "catalogs": env["catalogs"], "store": env["store"]}
 
 
-def test_cli_set_needs_node_and_argument() -> None:
+@pytest.mark.parametrize("item", ["keep_ratio=true", "reader.=1", ".offset=1", "reader.offset"])
+def test_cli_set_needs_node_and_argument(item: str) -> None:
     result = CliRunner().invoke(
-        app, ["evaluate", "x", "--protocol", "str/benchmark@v1", "--set", "keep_ratio=true"]
+        app, ["evaluate", "x", "--protocol", "str/benchmark@v1", "--set", item]
     )
     assert result.exit_code == 2 and "NODE.ARG=VALUE" in result.output

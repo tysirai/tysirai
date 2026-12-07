@@ -8,7 +8,8 @@ For each model of the specification, the build takes a run of the run stores tha
    SHA-256 of every file of the model, which must be the files the host publishes for that
    version (so a run of other weights under the same name cannot enter);
 2. follows the board's protocol: the same name and version, and the same content (hash);
-3. covers every sample (no `limit`) and is complete (its files match its record).
+3. covers every sample (no `limit`), keeps the published graph (no `overrides`), and is complete
+   (its files match its record).
 
 When several runs qualify (for example made with two framework versions), the run made with
 the newest framework version is taken, then the one finished last; the id and the files
@@ -240,8 +241,11 @@ def _choose(
     for r in of_protocol:
         identity = r.record["identity"]
         provenance = (r.record.get("model") or {}).get("provenance") or {}
+        overrides = (r.record.get("model") or {}).get("overrides")
         if identity.get("limit"):
             why.append(f"{r.id} is limited to {identity['limit']} samples")
+        elif overrides:
+            why.append(f"{r.id} changed node arguments of {name}: {sorted(overrides)}")
         elif (identity.get("protocol") or {}).get("sha256") != protocol_sha:
             why.append(f"{r.id} was made with another content of {spec.protocol}")
         elif provenance.get("files") != model.files:

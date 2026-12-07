@@ -20,6 +20,7 @@ Built on: torch, safetensors.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import re
 from collections.abc import Mapping
@@ -140,8 +141,10 @@ class GraphModel(nn.Module):
         folder = Path(path)
         meta = verify_folder(folder)
         doc = load_document(folder / CONFIG_NAME)
-        if overrides:
+        if overrides:  # only the changes: an override to the saved value is no change
+            saved = doc
             doc = override_args(doc, overrides)
+            overrides = {k: v for k, v in overrides.items() if _arg(doc, k) != _arg(saved, k)}
         if not trust_code:
             risky = untrusted_types(doc)
             if risky:
@@ -155,6 +158,16 @@ class GraphModel(nn.Module):
             if not overrides:
                 raise
             raise ValueError(f"overrides {dict(overrides)}: {exc}") from None
+        for key in overrides or {}:  # a node the outputs do not need is never built
+            node, _, arg = key.partition(".")
+            target = model.graph.nodes[node].node_type.target
+            try:
+                params = inspect.signature(target).parameters
+            except (TypeError, ValueError):  # no signature to read: the build decides
+                continue
+            open_kwargs = any(p.kind is p.VAR_KEYWORD for p in params.values())
+            if arg not in params and not open_kwargs:
+                raise ValueError(f"override {key!r}: {node} does not take the argument {arg!r}")
         recorded = meta.get("nodes")
         resolved = sorted({n.node_type.name for n in model.graph.nodes.values()})
         if recorded is not None and sorted(recorded) != resolved:
@@ -166,6 +179,14 @@ class GraphModel(nn.Module):
         return model
 
 
+_ABSENT = object()
+
+
+def _arg(doc: GraphDocument, key: str) -> Any:
+    node, _, arg = key.partition(".")
+    return doc.nodes[node].args.get(arg, _ABSENT)
+
+
 def override_args(doc: GraphDocument, overrides: Mapping[str, Any]) -> GraphDocument:
     """A copy of `doc` with node arguments set, from `{"node.arg": value}`.
 
@@ -175,7 +196,7 @@ def override_args(doc: GraphDocument, overrides: Mapping[str, Any]) -> GraphDocu
     doc = doc.model_copy(deep=True)
     for key, value in overrides.items():
         node, _, arg = key.partition(".")
-        if not arg:
+        if not node or not arg:
             raise ValueError(f"override {key!r}: expected 'node.argument'")
         if node not in doc.nodes:
             raise ValueError(f"override {key!r}: no node {node!r} (nodes: {sorted(doc.nodes)})")
