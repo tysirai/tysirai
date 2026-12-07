@@ -6,6 +6,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `keep_ratio` option of `str.ImageProcessor@1`, as DTR's: resize to the input height keeping
+  the aspect ratio, then pad on the right by repeating the last column. Off by default, so the
+  published graphs do not change. On 300 IIIT5K and CUTE80 crops it gives DTR's output exactly
+  with `bilinear` and `bicubic`, and within one grey level with `bilinear_cv2` (#168).
 - Face pack (`tysirai.packs.face`): the face nodes move there from the age pack.
   `face.YuNetDetector@2` and `face.Align5@2` keep every face of an image, padded to the
   largest number of faces in the batch with a `valid` mask; `examples/all_faces.json` turns
