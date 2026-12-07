@@ -116,8 +116,9 @@ were trained on WIDER FACE train (CC BY-NC-ND 4.0).
 | `face.CenterFace@1` | CenterFace | own size, resized to a multiple of 32 | 5 | `score_threshold` 0.5, `nms_threshold` 0.3 |
 | `face.UltraLight@1` | Ultra-Light-Fast RFB-640 | resized to 640 x 480 (fixed) | none | `score_threshold` 0.7, `nms_threshold` 0.3 |
 
-1. The pre- and postprocessing follow the original code; the non-maximum suppression is
-   OpenCV's `NMSBoxes`.
+1. The pre- and postprocessing follow the original code, including the non-maximum
+   suppression (overlap in inclusive pixels for RetinaFace and CenterFace; the 200 best boxes
+   for Ultra-Light).
 2. `face.UltraLight@1` gives zeros for the landmarks, so its output does not feed
    `face.Align5@2`.
 3. The RetinaFace file is a release asset, which has no commit; TysirAI mirrors it unchanged

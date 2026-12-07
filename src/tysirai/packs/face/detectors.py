@@ -10,7 +10,7 @@
 
 Every model was trained on WIDER FACE train. The pre- and postprocessing follow the original
 code (UniFace `retinaface.py` and `common.py`, CenterFace `prj-python/centerface.py`,
-Ultra-Light `detect_imgs_onnx.py`); the non-maximum suppression is OpenCV's `NMSBoxes`.
+Ultra-Light `detect_imgs_onnx.py`), including the non-maximum suppression of each.
 Each file is checked against its SHA-256 before it is used.
 
 Built on: OpenCV (opencv-python-headless), numpy.
@@ -95,16 +95,6 @@ class _OnnxDetector(Node):
         """The ONNX file is the weights; its parameters are not counted."""
         return {"parameters": 0, "weights_bytes": self.weights().stat().st_size}
 
-    def nms(self, corners: np.ndarray, scores: np.ndarray) -> np.ndarray:
-        """Indices kept by OpenCV's non-maximum suppression, boxes as `x1, y1, x2, y2`."""
-        if len(scores) == 0:
-            return np.zeros(0, np.int64)
-        boxes = np.concatenate([corners[:, :2], corners[:, 2:] - corners[:, :2]], 1)
-        keep = _cv2().dnn.NMSBoxes(
-            boxes.tolist(), scores.tolist(), self.score_threshold, self.nms_threshold
-        )
-        return np.asarray(keep, np.int64).reshape(-1)
-
     def detect(self, image: torch.Tensor) -> np.ndarray:
         raise NotImplementedError
 
@@ -120,6 +110,33 @@ def _rows(corners: np.ndarray, points: np.ndarray, scores: np.ndarray) -> np.nda
     out[:, 4:14] = points.reshape(len(scores), 10)
     out[:, 14] = scores
     return out
+
+
+def _nms(
+    corners: np.ndarray,
+    scores: np.ndarray,
+    threshold: float,
+    *,
+    plus: float = 0.0,
+    at_threshold: bool = False,
+    candidates: int | None = None,
+) -> np.ndarray:
+    """Greedy non-maximum suppression of corner boxes, as the original codes do it: `plus` 1
+    measures sides in inclusive pixels (RetinaFace, CenterFace), `at_threshold` also suppresses
+    an overlap equal to `threshold` (CenterFace), `candidates` keeps only the best boxes first
+    (Ultra-Light keeps 200). Returns the kept indices, best first."""
+    order = np.argsort(-scores, kind="stable")[:candidates]
+    x1, y1, x2, y2 = corners.T
+    areas = (x2 - x1 + plus) * (y2 - y1 + plus)
+    keep = []
+    while order.size:
+        i, rest = order[0], order[1:]
+        keep.append(i)
+        w = np.maximum(0.0, np.minimum(x2[i], x2[rest]) - np.maximum(x1[i], x1[rest]) + plus)
+        h = np.maximum(0.0, np.minimum(y2[i], y2[rest]) - np.maximum(y1[i], y1[rest]) + plus)
+        overlap = w * h / (areas[i] + areas[rest] - w * h)
+        order = rest[overlap < threshold] if at_threshold else rest[overlap <= threshold]
+    return np.asarray(keep, np.int64)
 
 
 RETINAFACE_REPOSITORY = "tysirai/RetinaFace-MobileNet0.25-ONNX"
@@ -197,7 +214,7 @@ class RetinaFace(_OnnxDetector):
         factor = np.array((w, h), np.float32)  # relative to the pixels of the input image
         corners = corners * np.tile(factor, 2)
         points = points * factor
-        keep = self.nms(corners, scores)[: self.keep_top_k]
+        keep = _nms(corners, scores, self.nms_threshold, plus=1.0)[: self.keep_top_k]
         return _rows(corners[keep], points[keep], scores[keep])
 
 
@@ -253,11 +270,10 @@ class CenterFace(_OnnxDetector):
         points = np.stack(
             [m[..., 1] * sw[:, None] + x1[:, None], m[..., 0] * sh[:, None] + y1[:, None]], -1
         )
+        # suppression in the pixels of the network input, as the original code
+        keep = _nms(corners, scores, self.nms_threshold, plus=1.0, at_threshold=True)
         factor = np.array((w / width, h / height), np.float32)
-        corners = corners * np.tile(factor, 2)
-        points = points * factor
-        keep = self.nms(corners, scores)
-        return _rows(corners[keep], points[keep], scores[keep])
+        return _rows(corners[keep] * np.tile(factor, 2), points[keep] * factor, scores[keep])
 
 
 ULTRALIGHT_REPOSITORY = "Linzaer/Ultra-Light-Fast-Generic-Face-Detector-1MB"
@@ -295,5 +311,5 @@ class UltraLight(_OnnxDetector):
         scores, boxes = scores[0, :, 1], boxes[0]
         mask = scores > self.score_threshold
         scores, corners = scores[mask], boxes[mask] * np.array((w, h, w, h), np.float32)
-        keep = self.nms(corners, scores)
+        keep = _nms(corners, scores, self.nms_threshold, candidates=200)
         return _rows(corners[keep], np.zeros((len(keep), 5, 2), np.float32), scores[keep])

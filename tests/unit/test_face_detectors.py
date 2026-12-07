@@ -12,7 +12,7 @@ import torch
 
 pytest.importorskip("cv2")
 
-from tysirai.packs.face.detectors import CenterFace, RetinaFace, UltraLight, _anchors
+from tysirai.packs.face.detectors import CenterFace, RetinaFace, UltraLight, _anchors, _nms
 
 
 class FakeNet:
@@ -97,6 +97,34 @@ def test_centerface_rescales_to_input_pixels() -> None:
     np.testing.assert_allclose(
         out["boxes"][0, 0], (10 * 30 / 32, 18 * 60 / 64, 8 * 30 / 32, 8 * 60 / 64), atol=1e-4
     )
+
+
+def test_nms_inclusive_pixels() -> None:
+    corners = np.array([[0, 0, 20, 20], [11, 0, 31, 20]], np.float32)
+    scores = np.array([0.9, 0.8], np.float32)
+    # inclusive pixels: 10 x 21 / (2 * 441 - 210) = 0.3125; continuous: 0.2903
+    assert _nms(corners, scores, 0.3, plus=1.0).tolist() == [0]
+    assert _nms(corners, scores, 0.3).tolist() == [0, 1]
+    assert _nms(corners, scores, 0.3125, plus=1.0).tolist() == [0, 1]
+    assert _nms(corners, scores, 0.3125, plus=1.0, at_threshold=True).tolist() == [0]
+    assert _nms(corners[::-1], scores, 0.5, candidates=1).tolist() == [0]
+
+
+def test_centerface_suppresses_in_inclusive_pixels() -> None:
+    heat = np.zeros((1, 1, 16, 16), np.float32)
+    heat[0, 0, 2, 2], heat[0, 0, 2, 5] = 0.9, 0.8  # boxes 0..20 and 12..32 in x
+    size = np.full((1, 2, 16, 16), math.log(5), np.float32)  # 20 x 20
+    node = CenterFace()
+    node._net = FakeNet(
+        {
+            "537": heat,
+            "538": size,
+            "539": np.zeros((1, 2, 16, 16), np.float32),
+            "540": np.zeros((1, 10, 16, 16), np.float32),
+        }
+    )
+    node.nms_threshold = 0.26  # inclusive 9 x 21 / (2 * 441 - 189) = 0.2727; continuous 0.25
+    assert node(images=[_image(64, 64)])["valid"].tolist() == [[True]]
 
 
 def test_ultralight_decodes_and_suppresses() -> None:
