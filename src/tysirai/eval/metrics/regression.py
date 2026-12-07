@@ -11,6 +11,10 @@ reported next to the metrics, never scored as a guess.
   `sigma = 0` scores 0 when `x = mu` and 1 otherwise.
 - MAE by age group: MAE over the samples whose label is in `[edge_i, edge_i+1)`; the last
   group is open (`70+`).
+- Class accuracy (age groups): the label is put in its class, `[edge_i, edge_i+1)` of the class
+  edges (the last class is open), and the prediction is a class index; share of samples whose
+  predicted class is the class of the label.
+- One-off accuracy: share of samples whose predicted class is at most one class away.
 
 Built on: numpy.
 """
@@ -25,6 +29,7 @@ import numpy as np
 
 __all__ = [
     "NumberScores",
+    "class_of",
     "cumulative_score",
     "epsilon_error",
     "group_names",
@@ -54,6 +59,12 @@ def epsilon_error(predictions: np.ndarray, means: np.ndarray, stds: np.ndarray) 
             stds > 0, 1 - np.exp(-(diff**2) / (2 * stds**2)), (diff != 0).astype(float)
         )
     return float(errors.mean())
+
+
+def class_of(labels: np.ndarray, edges: list[int]) -> np.ndarray:
+    """Class index of each label for the class edges `[e0, e1, ...]`: `i` for a label in
+    `[e_i, e_i+1)`, the last class open; -1 below the first edge (never right)."""
+    return np.searchsorted(np.asarray(edges, dtype=float), labels, side="right") - 1
 
 
 def group_names(edges: list[int]) -> list[str]:
@@ -112,10 +123,12 @@ def score_numbers(
     stds: list[float] | None = None,
     groups: list[int] | None = None,
     clip: tuple[float, float] | None = None,
+    classes: list[int] | None = None,
 ) -> NumberScores:
     """Score one dataset. `found` marks the samples where the prefix found a face; `stds` are
     needed by `epsilon_error`; `groups` are the edges of `mae_by_group`; `clip` bounds the
-    predictions before scoring."""
+    predictions before scoring; `classes` are the class edges of `class_accuracy` and
+    `one_off`, whose predictions are class indices."""
     total = len(labels)
     if len(predictions) != total or (found is not None and len(found) != total):
         raise ValueError("predictions, labels and found must have one entry per sample")
@@ -128,6 +141,8 @@ def score_numbers(
     predictions = [None if p is None or not np.isfinite(p) else p for p in predictions]
     if "epsilon_error" in metrics and stds is None:
         raise ValueError("epsilon_error needs the standard deviations of the labels")
+    if {"class_accuracy", "one_off"} & set(metrics) and not classes:
+        raise ValueError("class_accuracy and one_off need the class edges")
     face = found if found is not None else [True] * total
     keep = [i for i in range(total) if face[i] and predictions[i] is not None]
     no_face = sum(not f for f in face)
@@ -145,6 +160,10 @@ def score_numbers(
         elif metric == "epsilon_error":
             assert stds is not None
             values[metric] = epsilon_error(x, y, np.array([stds[i] for i in keep], dtype=float))
+        elif metric in ("class_accuracy", "one_off"):
+            assert classes
+            off = np.abs(np.rint(x) - class_of(y, classes))
+            values[metric] = float((off <= (0 if metric == "class_accuracy" else 1)).mean())
         elif (m := CS.fullmatch(metric)) is not None:
             values[metric] = cumulative_score(x, y, int(m.group(1)))
         else:

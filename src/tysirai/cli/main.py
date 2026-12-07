@@ -452,7 +452,7 @@ def evaluate_command(
         typer.echo(json.dumps({"id": run.id, "reused": run.reused, **run.metrics}, indent=2))
         return
     titles = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED", "mae": "MAE"}
-    titles |= {"epsilon_error": "Epsilon-error"}
+    titles |= {"epsilon_error": "Epsilon-error", "class_accuracy": "Accuracy", "one_off": "One-off"}
     averages = run.metrics["averages"]
     shown = sorted(
         {m for v in averages.values() for m in v if not m.endswith("_weighted")},
