@@ -8,7 +8,7 @@ tysirai mcp --root /path/to/images                  # stdio
 tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127.0.0.1
 ```
 
-`--root` can be given several times. Add the extras of the models you run (`vision` for the STR models, `vlm` for the VLMs, `face` for the face nodes).
+`--root` can be given several times. `--expose tysirai/PARSeq-STR@v1` (repeatable) also offers that model as its own tool (Section 2). Add the extras of the models you run (`vision` for the STR models, `vlm` for the VLMs, `face` for the face nodes).
 
 ## 1. Tools
 
@@ -21,7 +21,17 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 
 `run` takes models with one image input, such as the STR models and the VLMs. Each file is read as an RGB image and run alone, in `eager` mode, so its output equals the output of the same `GraphModel` in Python. A tensor output with more than 4,096 values is returned as its shape and type only.
 
-## 2. Rules
+## 2. One tool per model
+
+`--expose NAME@VERSION` adds a tool named after the model (`PARSeq-STR_v1`), whose schemas come from the ports of its graph, so an agent sees what the model takes and gives, not a generic call:
+
+1. The description gives the pinned name, the task, the ports and the licenses, for example `tysirai/PARSeq-STR@v1 (str/recognition): images: image -> text:labels: Text(B) [text]. Licenses: code Apache-2.0, weights Apache-2.0, training_data unknown.`
+2. The input is `files`, the image files for the image input of the model.
+3. The output schema has one property per output of the graph (`text:labels`), described by its type and semantic tag. The result is the same as `run` on the same model.
+
+The model is loaded when the server starts, so a wrong or unpinned name stops the start. Only models with one image input can be exposed.
+
+## 3. Rules
 
 1. A model name must be pinned: `tysirai/CRNN-STR@v1` or `hf://org/name@v1`. A name without a version, or `@latest`, is refused, since a tool must not change behind the agent. A local model folder is allowed as `file://` under a root.
 2. `trust_code` is always false: a graph that names code outside the registered node types and plain `torch.nn` classes is refused, by `run` and also by `describe` and `validate`, before any of that code is imported.
@@ -30,13 +40,13 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 5. Every `run` result carries the licenses of the model (`not stated` for a local model folder without a card). Some weights are non-commercial (for example MiVOLO v2, CC BY-NC 4.0): the agent and the user see it in each answer.
 6. There is no authentication, so the HTTP transport binds to 127.0.0.1 only.
 
-## 3. Limits of this version
+## 4. Limits of this version
 
 1. `search` lists the models of the boards. Their licenses are in the card, so `describe` gives them (it downloads the model); `search` by license covers datasets only; asked for models, it says so.
 2. `describe` and `run` download a model on first use, then read it from the cache. A loaded model is kept for the next calls of the session; calls on one model run one at a time.
-3. The design (`TYSIR.md`, Section 7.7) lists the later tools: `evaluate` and `run_status` behind `--allow-evaluate`, one tool per model with schemas from its ports, stream sessions, and composition.
+3. The design (`TYSIR.md`, Section 7.7) lists the later tools: `evaluate` and `run_status` behind `--allow-evaluate`, stream sessions, and composition.
 
-## 4. Example with the SDK client
+## 5. Example with the SDK client
 
 ```python
 import asyncio

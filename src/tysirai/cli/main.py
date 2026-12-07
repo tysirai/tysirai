@@ -664,16 +664,20 @@ def mcp_command(
         bool, typer.Option("--http", help="Streamable HTTP on 127.0.0.1 instead of stdio.")
     ] = False,
     port: Annotated[int, typer.Option(help="Port of the HTTP transport.")] = 8000,
+    expose: Annotated[
+        list[str] | None,
+        typer.Option(help="A pinned model (org/name@v1) to offer as its own tool; repeatable."),
+    ] = None,
 ) -> None:
     """Start the MCP server: search, describe, run and validate as tools (needs [mcp])."""
     from tysirai.mcp_server import ToolError, build_server
 
     try:
-        server = build_server(root)
+        server = build_server(root, expose or [])
     except ImportError as exc:  # the mcp package is an extra, imported by build_server
         errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai[mcp]'")
         raise typer.Exit(2) from None
-    except ToolError as exc:
+    except (ToolError, LookupError, OSError, RuntimeError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(2) from None
     if http:
