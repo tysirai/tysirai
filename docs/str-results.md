@@ -146,8 +146,11 @@ current DTR code with the same weights agrees with us: run on the CPU on 90 samp
 two differ (25 of CRNN-STR on SVHN and 25 on Union14M curve, 20 of DAN-STR and 20 of ASTER-STR
 on SVHN), it gives our prediction on 86 and DTR's file on 4. The most likely cause is that DTR's
 file was made with another version of the DTR code, not identified: the weights of CRNN-STR on
-the Hub have not changed since May 2025. This supports the cause for the checked samples; it
-does not exclude a difference of the port on other samples, and the weight history of DAN-STR
+the Hub have not changed since May 2025. The 86 samples support this cause; the 4 others do
+not, and for them a difference of the port is as possible as a numerical one (this check ran on
+the CPU, our runs on GPUs, and our own runs on two GPUs differ on 107 of the 63,840 samples).
+Nor does the check exclude a difference of the port on unchecked samples, and the weight
+history of DAN-STR
 and ASTER-STR was not checked against the date of the file. For the grey input of CRNN-STR, the
 differing images of SVHN, COCO-Text-V2, curve and multi-oriented are all RGB, and their grey
 image is the same read directly or through RGB.
