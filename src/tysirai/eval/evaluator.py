@@ -11,7 +11,9 @@ with a prefix, `label_std` with `target_std`), then scored by the protocol.
 A protocol with a prefix graph (age: face detection and alignment) runs it on the images of
 each batch; its output feeds the model, and its `found` output marks the samples that are
 scored. The prefix graph is part of the run identity. Numeric predictions are one number per
-sample (a tensor, or a list); NaN or `None` is an answer without a number.
+sample (a tensor, or a list); NaN or `None` is an answer without a number. A detection
+protocol records per image the boxes the model keeps (`x, y, w, h, score`) and scores the set
+with average precision.
 
 The run is identified by a hash of the model, the protocol, the data, the limit and the
 framework version (`tysirai.runs.store`): when the store already has that
@@ -169,6 +171,39 @@ def _predict_numbers(
     return values, found, sample
 
 
+def _predict_detections(
+    model: GraphModel, protocol: Protocol, images: list[Any], device: torch.device
+) -> list[list[list[float]]]:
+    """Per image, the kept detections as rows `x, y, w, h, score` (the `valid` slots)."""
+    (input_name,) = protocol.inputs
+    assert protocol.detection is not None
+    tensors = [_to_tensor(img).to(device) for img in images]
+    groups: list[tuple[list[int], Any]]
+    if model.graph.accepts_ragged(input_name):
+        groups = [(list(range(len(tensors))), tensors)]
+    else:
+        by_shape: dict[tuple[int, ...], list[int]] = {}
+        for i, t in enumerate(tensors):
+            by_shape.setdefault(tuple(t.shape), []).append(i)
+        groups = [(idx, torch.stack([tensors[i] for i in idx])) for idx in by_shape.values()]
+    out: list[list[list[float]]] = [[] for _ in tensors]
+    names = (protocol.prediction, protocol.detection.scores, protocol.detection.valid)
+    for indices, batch in groups:
+        result = model(**{input_name: batch})
+        missing = [n for n in names if n not in result]
+        if missing:
+            raise EvaluationError(f"the model has no outputs {missing}")
+        boxes, scores, valid = (result[n].detach().cpu() for n in names)
+        if boxes.dim() != 3 or boxes.shape[-1] != 4 or boxes.shape[0] != len(indices):
+            raise EvaluationError(f"{protocol.prediction!r} is not (B, N, 4) boxes")
+        if scores.shape != boxes.shape[:2] or valid.shape != boxes.shape[:2]:
+            raise EvaluationError("the scores and the valid mask are not (B, N)")
+        rows = torch.cat([boxes.float(), scores.float()[..., None]], dim=-1)
+        for b, i in enumerate(indices):
+            out[i] = rows[b][valid[b].bool()].tolist()
+    return out
+
+
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
@@ -311,6 +346,15 @@ def _make_run(
             for start in range(0, n, batch_size):
                 rows = data[start : min(start + batch_size, n)]
                 media = rows[media_name]
+                if protocol.is_detection:
+                    with torch.inference_mode():
+                        found_boxes = _predict_detections(model, protocol, media, torch_device)
+                    for i, sid in enumerate(rows["sample_id"]):
+                        record = {"sample_id": sid, "prediction": found_boxes[i]}
+                        record["label"] = rows[protocol.target][i]
+                        record["subsets"] = {s: rows[s][i] for s in protocol.subsets}
+                        records.append(record)
+                    continue
                 if protocol.text:
                     with torch.inference_mode():
                         texts = _predict(model, protocol, media, torch_device)
@@ -351,6 +395,17 @@ def _make_run(
                     crops = prefix(**{input_name: [first]})[protocol.prefix.output]
                 if isinstance(crops, torch.Tensor) and len(crops):
                     sample_input = {input_name: crops[:1].to(torch_device).clone()}
+        if protocol.is_detection:
+            detections = protocol.score_detections(
+                [r["prediction"] for r in records],
+                [r["label"] for r in records],
+                {s: [r["subsets"][s] for r in records] for s in protocol.subsets},
+            )
+            scores[entry.name] = detections
+            value = detections.get(protocol.primary)
+            shown = "none" if value is None else f"{value:.4f}"
+            say(f"{entry.name}: {protocol.primary} {shown} ({detections.n} images)")
+            continue
         if protocol.text:
             result = protocol.score(
                 entry, [r["prediction"] for r in records], [r["label"] for r in records]

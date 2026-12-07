@@ -1,0 +1,191 @@
+"""Detection evaluation end to end: a folder of images, a label reader with face boxes and a
+subset, a detector with padded outputs, and the checks of a detection protocol."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+import torch
+
+from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.scanner import Registry, scan
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+from tysirai.data.loaders import register_labels
+from tysirai.eval.evaluator import evaluate
+from tysirai.eval.protocol import Protocol, ProtocolError
+from tysirai.hosts.integrity import sha256_file
+from tysirai.packs.face.nodes import DETECTIONS
+from tysirai.runs.store import RunStore
+
+pytest.importorskip("datasets")
+pytest.importorskip("torchvision")
+PIL = pytest.importorskip("PIL.Image")
+
+# image: (gray value, faces x, y, w, h, faces of the subset `big`)
+IMAGES = {
+    "a.png": (50, [[2, 2, 10, 10], [20, 20, 3, 3]], [0]),
+    "b.png": (90, [[5, 5, 12, 12]], [0]),
+    "c.png": (0, [[1, 1, 8, 8]], [0]),  # the detector finds nothing in a black image
+}
+
+
+@register_node("dettest.Detector@1")
+class Detector(Node):
+    """Finds the big face of each non-black image, read from its gray value."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = DETECTIONS  # the output of the face detectors
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        found = {50: [2, 2, 10, 10], 90: [5, 5, 12, 12]}
+        n = len(inputs["images"])
+        boxes, scores = torch.zeros(n, 1, 4), torch.zeros(n, 1)
+        valid = torch.zeros(n, 1, dtype=torch.bool)
+        landmarks = torch.zeros(n, 1, 5, 2)
+        for b, image in enumerate(inputs["images"]):
+            value = int(image[0, 0, 0])
+            if value in found:
+                boxes[b, 0] = torch.tensor(found[value], dtype=torch.float32)
+                scores[b, 0], valid[b, 0] = 0.9, True
+        return {"boxes": boxes, "landmarks": landmarks, "scores": scores, "valid": valid}
+
+
+def read_faces(root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
+    return {rel: {"faces": IMAGES[rel][1], "big": IMAGES[rel][2]} for rel in files}
+
+
+register_labels("dettest.faces", read_faces)
+
+MODEL = {
+    "schema": "graph/1",
+    "task": "toy/detection",
+    "inputs": {"images": "image"},
+    "nodes": {"det": {"type": "dettest.Detector@1", "inputs": {"images": "images"}}},
+    "outputs": {"boxes": "det:boxes", "scores": "det:scores", "valid": "det:valid"},
+}
+PROTOCOL = {
+    "protocol": "protocol/2",
+    "name": "toy/faces",
+    "version": "v1",
+    "title": "Toy faces",
+    "task": "toy/detection",
+    "inputs": {"images": "image"},
+    "target": "faces",
+    "prediction": "boxes",
+    "detection": {"scores": "scores", "valid": "valid"},
+    "preprocessing": "none",
+    "metrics": ["ap", "ap@big"],
+    "primary": "ap@big",
+    "groups": {"all": {"title": "All"}},
+    "datasets": [{"name": "faces", "dataset": "lab/Faces-Det@v1", "split": "test", "group": "all"}],
+}
+
+
+@pytest.fixture
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    copy = tmp_path / "data" / "Faces"
+    copy.mkdir(parents=True)
+    for name, (value, _, _) in IMAGES.items():
+        PIL.new("RGB", (32, 24), color=(value,) * 3).save(copy / name)
+    rels = list(IMAGES)
+    card = DatasetCard.parse(
+        {
+            "name": "lab/Faces-Det",
+            "version": "v1",
+            "title": "Faces",
+            "tasks": ["toy/detection"],
+            "license": {
+                "name": "unknown",
+                "redistribution": "unstated",
+                "commercial": "unstated",
+                "checked": "2026-12-07",
+            },
+            "acquire": {"access": "open", "source": "https://example.org"},
+            "governance": {"access": "public", "allowed_uses": ["research"]},
+            "samples": {"id": "{path}", "media": {"image": "image"}},
+            "layers": {
+                "faces": {"type": "det.boxes", "scheme": "x, y, w, h"},
+                "big": {"type": "det.subset", "scheme": "indices of the big faces"},
+            },
+            "splits": {"test": {"size": 3}},
+            "variants": {
+                "folder": {
+                    "format": "image-folder",
+                    "labels": "dettest.faces",
+                    "columns": {"image": "path", "faces": "faces", "big": "big"},
+                    "splits": {"test": rels},
+                    "files": {rel: sha256_file(copy / rel) for rel in rels},
+                }
+            },
+        }
+    )
+    catalog = tmp_path / "catalog"
+    card.save(catalog / "Faces-Det")
+    registry = Registry()
+    registry.update(scan([copy], [card], registry), [copy])
+    registry.save()
+    core = tmp_path / "core"
+    core.mkdir()
+    (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
+    return {"catalogs": [catalog], "store": RunStore(tmp_path / "runs")}
+
+
+def test_end_to_end(env: dict[str, Any]) -> None:
+    protocol = Protocol.parse(PROTOCOL)
+    assert protocol.is_detection and protocol.subsets == ["big"]
+    assert protocol.check_datasets(env["catalogs"]) == []
+    run = evaluate(
+        GraphModel(MODEL), protocol, device="cpu", store=env["store"], catalogs=env["catalogs"]
+    )
+    scores = run.metrics["datasets"]["faces"]
+    # every big face but the one of the black image is found, with no false positive
+    assert scores["ap@big"] == pytest.approx(2 / 3)
+    assert scores["ap"] == pytest.approx(2 / 4)  # the small face of a.png is missed too
+    assert scores["faces"] == 4 and scores["n"] == 3
+    rows = [
+        json.loads(x) for x in (run.path / "predictions" / "faces.jsonl").read_text().splitlines()
+    ]
+    assert rows[0]["prediction"] == [[2.0, 2.0, 10.0, 10.0, pytest.approx(0.9)]]
+    assert rows[2]["prediction"] == [] and rows[0]["subsets"] == {"big": [0]}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"detection": None}, "need `detection`"),
+        ({"metrics": ["ap", "mae"]}, "not mixed"),
+        ({"metrics": ["mae"], "primary": "mae"}, "only for the detection metrics"),
+        ({"clip": [0, 1]}, "no prefix and no clip"),
+        ({"metrics": ["ap@big_weighted", "ap@big"]}, "_weighted"),
+    ],
+)
+def test_an_invalid_detection_protocol(change: dict[str, Any], message: str) -> None:
+    data = PROTOCOL | change
+    if data["detection"] is None:
+        del data["detection"]
+    with pytest.raises(ProtocolError, match=message):
+        Protocol.parse(data)
+
+
+def test_a_model_without_the_detection_outputs(env: dict[str, Any]) -> None:
+    from tysirai.eval.evaluator import EvaluationError
+
+    model = MODEL | {"outputs": {"boxes": "det:boxes", "scores": "det:scores"}}
+    with pytest.raises(EvaluationError, match="valid"):
+        evaluate(
+            GraphModel(model),
+            Protocol.parse(PROTOCOL),
+            device="cpu",
+            store=env["store"],
+            catalogs=env["catalogs"],
+        )

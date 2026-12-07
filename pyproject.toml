@@ -50,7 +50,7 @@ Issues = "https://github.com/tysirai/tysirai/issues"
 hf = []
 vision = ["torchvision>=0.19", "pillow>=10.1", "timm>=1.0"]
 text = ["rapidfuzz>=3.0"]
-face = ["opencv-python-headless>=4.10"]
+face = ["opencv-python-headless>=4.10", "scipy>=1.15"]  # scipy: WIDER FACE labels
 vlm = ["transformers>=5.18", "torchvision>=0.19", "pillow>=10.1"]
 train = []
 classical = []
