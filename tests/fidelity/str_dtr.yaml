@@ -1,0 +1,46 @@
+# Agreement of the STR board with the predictions of the DTR study (TYSIR.md 10.2; step 0.6).
+# For each model whose weights or setup come from DTR: the share of predictions identical to
+# DTR's (`identical`) and of samples right or wrong in both (`same_result`), over the 63,840
+# samples of str/benchmark@v1, as floors measured on 2026-12-07 and rounded down to 0.1 point.
+# A run below a floor fails tests/fidelity/test_str_dtr.py. `reason` says why the model is not
+# identical; the causes are those of docs/str-results.md, section 3.
+#
+# The models converted from their original releases (MGP-STR, PARSeq, CLIP4STR, MAERec, ABINet)
+# are not here: DTR used other weights or code for them, and they are checked against their
+# original code by their fidelity sets (tests/zoo).
+schema: str-dtr-fidelity/1
+protocol: str/benchmark@v1
+reasons:
+  input_range: &input_range >-
+    Input range: trained on images in [-1, 1]; DTR fed [0, 1] and TysirAI uses
+    normalize [0.5, 0.5] (docs/str-results.md, section 3, item 1).
+  moran: &moran >-
+    MORAN test mode: the rectification runs in its deterministic test mode; DTR ran the random
+    training mode (docs/str-results.md, section 3, item 2).
+  unexplained: &unexplained >-
+    Same mean word accuracy as DTR within 0.01 point; the remaining differences, on hard
+    samples (mostly SVHN and Union14M), are not explained yet. Image decoding or resizing is a
+    possible cause, not verified.
+  bfloat16: &bfloat16 >-
+    Generation in bfloat16 on other GPUs and software versions than DTR; the mean differs by
+    at most 0.07 point (docs/str-results.md, section 3).
+models:
+  # file: the DTR prediction file (str_predictions.jsonl holds the STR models, by their name)
+  VGG-CTC-STR: {file: str_predictions.jsonl, identical: 0.701, same_result: 0.927, reason: *input_range}
+  CRNN-STR: {file: str_predictions.jsonl, identical: 0.981, same_result: 0.997, reason: *unexplained}
+  VGG-BiLSTM-CTC-STR: {file: str_predictions.jsonl, identical: 0.789, same_result: 0.945, reason: *input_range}
+  ResNet-CTC-STR: {file: str_predictions.jsonl, identical: 0.819, same_result: 0.952, reason: *input_range}
+  ResNet-TEncoder-SRN-STR: {file: str_predictions.jsonl, identical: 0.665, same_result: 0.933, reason: *input_range}
+  TPS-ResNet-BiLSTM-CTC-STR: {file: str_predictions.jsonl, identical: 0.785, same_result: 0.940, reason: *input_range}
+  TPS-ResNet-BiLSTM-Attn-STR: {file: str_predictions.jsonl, identical: 0.829, same_result: 0.951, reason: *input_range}
+  TPS-ResNet-BiLSTM-Attn-CS-STR: {file: str_predictions.jsonl, identical: 0.804, same_result: 0.946, reason: *input_range}
+  MORAN-STR: {file: str_predictions.jsonl, identical: 0.850, same_result: 0.951, reason: *moran}
+  DAN-STR: {file: str_predictions.jsonl, identical: 0.993, same_result: 0.998, reason: *unexplained}
+  ASTER-STR: {file: str_predictions.jsonl, identical: 0.995, same_result: 0.999, reason: *unexplained}
+  Florence-2-large-STR: {file: vlm_predictions_Florence-2-large.jsonl, identical: 0.983, same_result: 0.996, reason: *bfloat16}
+  GOT-OCR-2.0-STR: {file: vlm_predictions_GOT-OCR-2.0-hf.jsonl, identical: 0.992, same_result: 0.997, reason: *bfloat16}
+  Qwen3-VL-2B-STR: {file: vlm_predictions_Qwen3-VL-2B-Instruct.jsonl, identical: 0.967, same_result: 0.993, reason: *bfloat16}
+  Qwen3-VL-8B-STR: {file: vlm_predictions_Qwen3-VL-8B-Instruct.jsonl, identical: 0.976, same_result: 0.991, reason: *bfloat16}
+  Qwen2.5-VL-7B-STR: {file: vlm_predictions_Qwen2.5-VL-7B-Instruct.jsonl, identical: 0.972, same_result: 0.992, reason: *bfloat16}
+  LLaVA-NeXT-Mistral-7B-STR: {file: vlm_predictions_llava-v1.6-mistral-7b-hf.jsonl, identical: 0.963, same_result: 0.995, reason: *bfloat16}
+  InternVL3-8B-STR: {file: vlm_predictions_InternVL3-8B-hf.jsonl, identical: 0.982, same_result: 0.995, reason: *bfloat16}
