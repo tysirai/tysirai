@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import types
 from typing import Any
 
 import pytest
@@ -258,6 +259,18 @@ def test_unknown_stop_token_keeps_the_stop_strings() -> None:
     (call,) = fake.calls
     assert call["stop_strings"] == "END" and call["tokenizer"] is processor.tokenizer
     assert "eos_token_id" not in call and "pad_token_id" not in call
+
+
+def test_stop_strings_of_the_repository_are_replaced() -> None:
+    node = External(
+        model=TINY, revision=TINY_REVISION, input_mode="image_only", stop_strings="<|im_end|>"
+    )
+    processor, fake = _PlainProcessor(), _Model(encoder_decoder=False)
+    fake.generation_config = types.SimpleNamespace(stop_strings=["END"])  # type: ignore[attr-defined]
+    node._loaded = (fake, processor)
+    node(chat=_chats(1))
+    (call,) = fake.calls
+    assert call["stop_strings"] == "<|im_end|>" and call["eos_token_id"] == 9
 
 
 def test_input_mode_and_stop_strings_are_checked() -> None:

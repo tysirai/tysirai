@@ -168,26 +168,28 @@ class External(Node):
             return processor(text=texts, images=images, return_tensors="pt", padding=True)
         return processor(images, return_tensors="pt")
 
-    def _stop(self, processor: Any) -> dict[str, Any]:
+    def _stop(self, model: Any, processor: Any) -> dict[str, Any]:
         """Generation arguments for `stop_strings`."""
         if self.stop_strings is None:
             return {}
         tokenizer = processor.tokenizer
+        kwargs: dict[str, Any] = {"tokenizer": tokenizer}
         stop_id = tokenizer.convert_tokens_to_ids(self.stop_strings)
-        if not isinstance(stop_id, int) or stop_id == tokenizer.unk_token_id:
-            return {"stop_strings": self.stop_strings, "tokenizer": tokenizer}
-        # One known token: it becomes the end token, which stops at the same place. The
-        # stop-string criteria would be redundant, and transformers rebuilds them over the whole
-        # vocabulary at every call (GOT-OCR 2.0: 5x slower). Without an end token, a sequence
-        # that already stopped would keep generating while the rest of the batch runs. The
-        # tokenizer alone builds nothing; it serves stop strings set by the repository's own
-        # generation configuration, if any.
-        pad = tokenizer.pad_token_id
-        return {
-            "eos_token_id": stop_id,
-            "pad_token_id": pad if pad is not None else stop_id,
-            "tokenizer": tokenizer,
-        }
+        if isinstance(stop_id, int) and stop_id != tokenizer.unk_token_id:
+            # One known token becomes the end token. Without it, a sequence that already
+            # stopped would keep generating while the rest of the batch runs.
+            kwargs["eos_token_id"] = stop_id
+            pad = tokenizer.pad_token_id
+            kwargs["pad_token_id"] = pad if pad is not None else stop_id
+        configured = getattr(getattr(model, "generation_config", None), "stop_strings", None)
+        if "eos_token_id" not in kwargs or configured is not None:
+            # The stop-string criteria are only needed when the string is not one token, or to
+            # replace stop strings of the repository's generation configuration (None does not
+            # clear them). Otherwise they are left out: transformers rebuilds them over the
+            # whole vocabulary at every call (GOT-OCR 2.0: 5x slower). The end token stops at
+            # that token; a spelling of the string split over other tokens is not caught.
+            kwargs["stop_strings"] = self.stop_strings
+        return kwargs
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         chats = list(inputs["chat"])
@@ -210,7 +212,7 @@ class External(Node):
             do_sample=False,
             num_beams=1,
             return_dict_in_generate=False,  # a tensor, whatever the repository's configuration
-            **self._stop(processor),
+            **self._stop(model, processor),
         )
         # A decoder-only model returns the prompt and the answer; an encoder-decoder model
         # returns the answer only.
