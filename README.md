@@ -1,5 +1,7 @@
 # TysirAI
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24922611.svg)](https://doi.org/10.5281/zenodo.24922611)
+
 **One framework from research to deployment.** TysirAI loads the major datasets of a field in a uniform way, runs old and new models (including vision-language models) under one protocol, trains new methods with little code, and reports results that are traceable to their predictions.
 
 > **Status:** early development. v0.0.6 adds age estimation: MiVOLO v2, five VLMs zero-shot and a FairFace age-group model on the age protocols of AgeDB, CACD, FG-NET and UTKFace ([results](https://github.com/tysirai/tysirai/blob/main/docs/age-results.md)). v0.0.5 put 25 scene text recognition models on the [STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard): 18 STR models, among them PARSeq, CLIP4STR, MAERec, MGP-STR and ABINet, and 7 vision-language models evaluated zero-shot on 18 test sets, with confidence intervals and rank groups. Training comes in a later release.
@@ -116,6 +118,25 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Every change is a pull request that clos
 
 - Hugging Face: [huggingface.co/tysirai](https://huggingface.co/tysirai)
 - Website: [tysirai.com](https://tysirai.com)
+
+## Citation
+
+If you use TysirAI, please cite it with its concept DOI, which names all versions:
+
+> Bekhouche, S. E. (2026). *TysirAI* [Computer software]. Zenodo. https://doi.org/10.5281/zenodo.24922611
+
+```bibtex
+@software{bekhouche_tysirai,
+  author    = {Bekhouche, Salah Eddine},
+  title     = {TysirAI},
+  year      = {2026},
+  publisher = {Zenodo},
+  doi       = {10.5281/zenodo.24922611},
+  url       = {https://doi.org/10.5281/zenodo.24922611}
+}
+```
+
+Each release also has its own version DOI on Zenodo (v0.0.6: [10.5281/zenodo.24922612](https://doi.org/10.5281/zenodo.24922612)). Cite the version DOI when a result depends on the exact code behind it. GitHub's "Cite this repository" button reads [CITATION.cff](https://github.com/tysirai/tysirai/blob/main/CITATION.cff).
 
 ## License
 
