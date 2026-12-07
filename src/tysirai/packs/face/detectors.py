@@ -285,12 +285,19 @@ ULTRALIGHT_SHA256 = "8f4c659275977e7a3bfbfa339a9c769ad793df50f9c0baa8c14b11baa16
 @register_node("face.UltraLight@1")
 class UltraLight(_OnnxDetector):
     """Ultra-Light-Fast RFB-640 on the image resized to 640 x 480 (the ONNX input is fixed). It
-    gives no landmarks: the landmark slots are zeros, so its output does not feed an aligner."""
+    gives no landmarks: the landmark slots are zeros, so its output does not feed an aligner.
+
+    The `candidates` best boxes enter the suppression, at most `top_k` leave it (0: no limit).
+    The defaults are those of the repository's demo (`detect_imgs_onnx.py`); its WIDER FACE
+    evaluation (`evaluation_on_widerface.py`) uses 800 candidates, `top_k` 400 and a score
+    threshold of 0.1."""
 
     def __init__(
         self,
         score_threshold: float = 0.7,
         nms_threshold: float = 0.3,
+        candidates: int = 200,
+        top_k: int = 0,
         host: str = "github",
         model: str = ULTRALIGHT_REPOSITORY,
         revision: str = ULTRALIGHT_REVISION,
@@ -298,6 +305,9 @@ class UltraLight(_OnnxDetector):
         sha256: str = ULTRALIGHT_SHA256,
     ) -> None:
         super().__init__(score_threshold, nms_threshold, host, model, revision, file, sha256)
+        if candidates < 1 or top_k < 0:
+            raise ValueError("candidates must be at least 1 and top_k at least 0")
+        self.candidates, self.top_k = candidates, top_k
 
     def detect(self, image: torch.Tensor) -> np.ndarray:
         cv2 = _cv2()
@@ -311,5 +321,6 @@ class UltraLight(_OnnxDetector):
         scores, boxes = scores[0, :, 1], boxes[0]
         mask = scores > self.score_threshold
         scores, corners = scores[mask], boxes[mask] * np.array((w, h, w, h), np.float32)
-        keep = _nms(corners, scores, self.nms_threshold, candidates=200)
+        keep = _nms(corners, scores, self.nms_threshold, candidates=self.candidates)
+        keep = keep[: self.top_k or None]
         return _rows(corners[keep], np.zeros((len(keep), 5, 2), np.float32), scores[keep])

@@ -152,6 +152,8 @@ def test_no_face_and_bad_arguments() -> None:
         RetinaFace(score_threshold=1.5)
     with pytest.raises(ValueError, match="revision"):
         UltraLight(revision="main")
+    with pytest.raises(ValueError, match="candidates"):
+        UltraLight(candidates=0)
 
 
 @pytest.mark.network
