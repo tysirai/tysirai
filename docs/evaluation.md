@@ -89,7 +89,8 @@ The setting is that of the STR study (DTR `scripts/latency.py`):
    copy to the device, and the model with its preprocessing and decoding (generation for a VLM).
    Reading the dataset is not timed. On a GPU the time is taken after `torch.cuda.synchronize`.
 4. Peak memory is `torch.cuda.max_memory_allocated` over the timed passes, weights included
-   (`null` on the CPU).
+   (`null` on the CPU). The peak counter of the device is reset after the warm-up
+   (`torch.cuda.reset_peak_memory_stats`), for the whole process.
 
 The JSON gives the mean, median and 90th percentile in milliseconds per image, the peak memory in
 GiB, the word accuracy of the first timed pass (a check that the model works), the device name,
