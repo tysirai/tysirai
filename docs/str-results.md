@@ -141,14 +141,16 @@ The same comparison for the 11 STR models whose weights come from DTR, on the sa
 | ASTER-STR | 99.52 | 99.93 | 61.29 | 61.30 | DTR's file (likely code version) |
 
 CRNN-STR, DAN-STR and ASTER-STR have the mean of DTR within 0.01 point, but 0.5 to 1.9% of
-their predictions differ, on hard samples (mostly SVHN and Union14M). The port is not the cause:
-the current DTR code, with the same weights, run on samples where the two differ (25 of CRNN-STR
-on SVHN and 25 on Union14M curve, 20 of DAN-STR and 20 of ASTER-STR on SVHN, on the CPU) gives
-our prediction on 86 of the 90 samples and DTR's file on 4 of them. The most likely cause is
-that DTR's file was made with another version of the DTR code, not identified: the weights of
-CRNN-STR on the Hub have not changed since May 2025. This is not verified for DAN-STR and
-ASTER-STR, whose weight history was not checked against the date of the file. Image decoding is also ruled out: every differing image of these datasets
-is RGB, and its grey image is the same read directly or through RGB.
+their predictions differ, on hard samples (mostly SVHN and Union14M). On a sample of these, the
+current DTR code with the same weights agrees with us: run on the CPU on 90 samples where the
+two differ (25 of CRNN-STR on SVHN and 25 on Union14M curve, 20 of DAN-STR and 20 of ASTER-STR
+on SVHN), it gives our prediction on 86 and DTR's file on 4. The most likely cause is that DTR's
+file was made with another version of the DTR code, not identified: the weights of CRNN-STR on
+the Hub have not changed since May 2025. This supports the cause for the checked samples; it
+does not exclude a difference of the port on other samples, and the weight history of DAN-STR
+and ASTER-STR was not checked against the date of the file. For the grey input of CRNN-STR, the
+differing images of SVHN, COCO-Text-V2, curve and multi-oriented are all RGB, and their grey
+image is the same read directly or through RGB.
 
 `tests/fidelity/test_str_dtr.py` keeps these comparisons as a test (TYSIR.md 10.2): the shares
 of the two tables, rounded down to 0.1 point, are floors in `tests/fidelity/str_dtr.yaml`, each
