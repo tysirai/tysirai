@@ -23,5 +23,6 @@ browser reads the published results,
 [tysirai/STR-Leaderboard-results](https://huggingface.co/datasets/tysirai/STR-Leaderboard-results);
 no model and no server code run here.
 
-The code of this Space is in the TysirAI repository, `boards/spaces/str/`, and is published by
+The code of this Space is in the TysirAI repository: `boards/spaces/str/` holds its settings
+and page, `boards/spaces/common/` the code shared with the other boards. Both are published by
 `scripts/publish_space.py`.

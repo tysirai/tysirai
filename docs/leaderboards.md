@@ -139,10 +139,13 @@ and is what should be cited.
 
 The Space [tysirai/STR-Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard) shows
 it. It is a static Space (Gradio and Docker Spaces of an organization need a paid plan; static
-ones do not): the browser reads the published results, and no model or server code runs. Its
-code is in [boards/spaces/str/](../boards/spaces/str): `board.js` shapes the results (tested
-with Node from the test suite), `app.js` draws the page, `index.html` and `style.css` hold the
-layout; every value from the results is written as text, and no script comes from another
+ones do not): the browser reads the published results, and no model or server code runs. The
+code shared by the board Spaces is in [boards/spaces/common/](../boards/spaces/common):
+`board.js` shapes the results (tested with Node from the test suite), `app.js` draws the page,
+`style.css` holds the layout. Each Space has its own folder, [boards/spaces/str/](../boards/spaces/str)
+here, with its card (`README.md`), its page (`index.html`) and its settings (`config.js`: the
+results dataset, the metric, the column titles, the ranking text, and where the dataset cards
+are). Every value from the results is written as text, and no script comes from another
 host. Column headers sort the tables. When a page opens, it lists the live board and every
 snapshot tag, so a new snapshot appears without a change of code. Its tabs:
 
@@ -160,13 +163,34 @@ snapshot tag, so a new snapshot appears without a change of code. Its tabs:
 5. **About**: how the board is made, and how to request a model.
 
 The Space is published from the repository with `python scripts/publish_space.py` (the token
-is read from `HF_TOKEN`). A new Space is created public. Files of the Space that are not in the
+is read from `HF_TOKEN`): the files of `--shared` (`boards/spaces/common` by default) and of
+`--folder`, where a file of the folder replaces the shared file of the same name. Both
+folders must be in one git repository, and every local file the page loads must be published.
+`--space` defaults to `tysirai/STR-Leaderboard` only for the STR folder; another folder must
+name its Space. A new Space is
+created public. Files of the Space that are not in the
 folder stop the publication; `--prune` deletes them, and `--dry-run` lists what would be
 uploaded and deleted. Only files tracked by git are uploaded, as they are in the last commit,
 and a file that differs from that commit stops the publication. To restore an earlier version of
 the page, check out the commit of the repository that held it and run the script again (a
-static Space needs no other tooling). New models are requested with the issue
+static Space needs no other tooling). A version from before `config.js` (the STR page before
+the face Space) has no such file, so that run lists `config.js` as a file to delete and needs
+`--prune`. New models are requested with the issue
 template "Request a model"; we port, check, publish and evaluate them ourselves.
+
+The face detection board has its own Space,
+[tysirai/Face-Detection-Leaderboard](https://huggingface.co/spaces/tysirai/Face-Detection-Leaderboard),
+from [boards/spaces/face-detection/](../boards/spaces/face-detection), with the results in
+[tysirai/Face-Detection-Leaderboard-results](https://huggingface.co/datasets/tysirai/Face-Detection-Leaderboard-results):
+
+```bash
+python scripts/publish_space.py --folder boards/spaces/face-detection --space tysirai/Face-Detection-Leaderboard
+```
+
+Its board has one dataset and one group, so the group columns and "Show every test set" are
+hidden; the dataset name links to the card in the catalog, since WIDER FACE is not mirrored on
+the Hub. The detectors run in OpenCV, where parameters and FLOPs are not counted: the board
+writes an uncounted value (0) as unknown, and the page leaves the cell empty.
 
 ## 6. Release check
 

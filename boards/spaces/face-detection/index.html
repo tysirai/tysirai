@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Face Detection Leaderboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Face Detection Leaderboard</h1>
+  <p>
+    Face detectors evaluated by
+    <a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">TysirAI</a>
+    on one protocol, <code>face/wider@v1</code>: the 3,226 images of the WIDER FACE validation
+    set, scored on its Easy, Medium and Hard subsets. Every row is a published model at a
+    pinned version, run by us from its model card; every number comes from the
+    <a href="https://huggingface.co/datasets/tysirai/Face-Detection-Leaderboard-results" target="_blank" rel="noopener">published results and predictions</a>.
+  </p>
+
+  <div class="controls">
+    <label>Edition <select id="edition"><option value="live">live</option></select></label>
+    <label id="type-control" hidden>Models <select id="type"></select></label>
+    <label id="family-control" hidden>Prediction <select id="family"></select></label>
+    <span id="status" role="status"></span>
+  </div>
+
+  <div role="tablist" class="tabs">
+    <button role="tab" aria-selected="true" aria-controls="tab-board">Leaderboard</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-dataset">Per dataset</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-datasets">Datasets</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-analysis">Analysis</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-about">About</button>
+  </div>
+
+  <section id="tab-board" role="tabpanel">
+    <div class="controls">
+      <span id="caption"></span>
+      <label hidden><input type="checkbox" id="every"> Show every test set</label>
+    </div>
+    <div id="board-table" class="table-wrap"></div>
+  </section>
+
+  <section id="tab-dataset" role="tabpanel" hidden>
+    <div class="controls">
+      <label>Test set <select id="dataset"></select></label>
+      <a id="dataset-card" target="_blank" rel="noopener" hidden>Dataset card</a>
+    </div>
+    <div id="dataset-table" class="table-wrap"></div>
+  </section>
+
+  <section id="tab-datasets" role="tabpanel" hidden>
+    <p>
+      The test set of <code>face/wider@v1</code>, as its dataset card describes it: source,
+      paper and the terms of the data. The name links to its card in the TysirAI catalog. The
+      board publishes no images and no labels: the data stays with its authors.
+    </p>
+    <div id="datasets-table" class="table-wrap"></div>
+  </section>
+
+  <section id="tab-analysis" role="tabpanel" hidden>
+    <div class="controls">
+      <label>X axis <select id="x-axis"></select></label>
+      <label>Y axis <select id="y-axis"><option>AP Hard</option></select></label>
+    </div>
+    <div id="plot"></div>
+  </section>
+
+  <section id="tab-about" role="tabpanel" hidden>
+    <h2>How the board is made</h2>
+    <ol>
+      <li><strong>Protocol.</strong> <code>face/wider@v1</code>: average precision (AP) on the
+        Easy, Medium and Hard subsets of the WIDER FACE validation set, as its official
+        evaluation: the scores are normalized over the whole set, a detection is correct at an
+        IoU of 0.5, and AP is computed at 1,000 score thresholds. Faces outside the subset that
+        is scored are ignored.</li>
+      <li><strong>Rows.</strong> Each row is a model of the <code>tysirai</code> organization at a
+        pinned version. Its run must use exactly the published files of that version, the
+        protocol with the same content, and every image of the set.</li>
+      <li><strong>Test setting.</strong> The input size (resizing, a size limit) and the score
+        and NMS thresholds are part of each model, fixed by its card: the setting of the
+        evaluation of its authors where they give one. No model uses flipping or several
+        scales. Published values computed with other settings are not comparable.</li>
+      <li><strong>Training data.</strong> The four detectors of the first edition were trained by
+        their authors on the WIDER FACE training set, as their cards state.</li>
+      <li><strong>Ranking.</strong> AP on the Hard subset. AP Easy and AP Medium are shown next to
+        it. Click a column header to sort.</li>
+      <li><strong>Uncertainty.</strong> AP is not a mean over images, so the interval is a 95%
+        percentile bootstrap of the images: the 3,226 images are resampled 1,000 times and AP is
+        computed again on each resample. Rows share a group when the paired bootstrap interval
+        of their difference with the first row of the group contains 0, so a small difference
+        is not shown as a win.</li>
+      <li><strong>Cost.</strong> The size of the weights. The detectors are ONNX networks run by
+        OpenCV, where the parameters and FLOPs are not counted; those cells stay empty.</li>
+      <li><strong>Predictions.</strong> Published for every row, without labels: the labels belong
+        to the dataset. With a local copy of WIDER FACE, anyone can score them again.</li>
+      <li><strong>Editions.</strong> <code>live</code> is the main branch of the results. A snapshot
+        (<code>2026.1</code>, ...) is a tag: it fixes the models, the runs and the predictions, and
+        it is what should be cited.</li>
+    </ol>
+    <h2>Request a model</h2>
+    <p>
+      Open a <a href="https://github.com/tysirai/tysirai/issues/new?template=request-model.yml" target="_blank" rel="noopener">model request</a>
+      on GitHub. We port the model, check it against the original code, publish it in the
+      organization and evaluate it; there are no self-reported results.
+    </p>
+  </section>
+</main>
+<script src="config.js"></script>
+<script src="board.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

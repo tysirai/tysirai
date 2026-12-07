@@ -293,8 +293,10 @@ def _row(
         "average": average,
         "groups": run.metrics["averages"],
         "datasets": {d.name: datasets[d.name] for d in protocol.datasets},
+        # 0 is "not counted" (torch cannot see inside an ONNX or OpenCV network): unknown, not 0
         "complexity": {
-            k: complexity.get(k) for k in ("parameters", "weights_bytes", "flops", "flops_counter")
+            k: complexity.get(k) or None
+            for k in ("parameters", "weights_bytes", "flops", "flops_counter")
         },
         "task": card.task,
         "type": card.model_type,
