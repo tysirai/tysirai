@@ -156,7 +156,7 @@ def test_end_to_end(env: dict[str, Any]) -> None:
         json.loads(x) for x in (run.path / "predictions" / "faces.jsonl").read_text().splitlines()
     ]
     assert rows[0]["prediction"] == [[2.0, 2.0, 10.0, 10.0, pytest.approx(0.9)]]
-    assert rows[2]["prediction"] == [] and rows[0]["big"] == [0]
+    assert rows[2]["prediction"] == [] and rows[0]["subsets"] == {"big": [0]}
 
 
 @pytest.mark.parametrize(
@@ -166,6 +166,7 @@ def test_end_to_end(env: dict[str, Any]) -> None:
         ({"metrics": ["ap", "mae"]}, "not mixed"),
         ({"metrics": ["mae"], "primary": "mae"}, "only for the detection metrics"),
         ({"clip": [0, 1]}, "no prefix and no clip"),
+        ({"metrics": ["ap@big_weighted", "ap@big"]}, "_weighted"),
     ],
 )
 def test_an_invalid_detection_protocol(change: dict[str, Any], message: str) -> None:

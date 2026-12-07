@@ -352,7 +352,7 @@ def _make_run(
                     for i, sid in enumerate(rows["sample_id"]):
                         record = {"sample_id": sid, "prediction": found_boxes[i]}
                         record["label"] = rows[protocol.target][i]
-                        record |= {s: rows[s][i] for s in protocol.subsets}
+                        record["subsets"] = {s: rows[s][i] for s in protocol.subsets}
                         records.append(record)
                     continue
                 if protocol.text:
@@ -399,7 +399,7 @@ def _make_run(
             detections = protocol.score_detections(
                 [r["prediction"] for r in records],
                 [r["label"] for r in records],
-                {s: [r[s] for r in records] for s in protocol.subsets},
+                {s: [r["subsets"][s] for r in records] for s in protocol.subsets},
             )
             scores[entry.name] = detections
             value = detections.get(protocol.primary)

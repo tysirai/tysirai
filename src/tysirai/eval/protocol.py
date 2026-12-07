@@ -243,6 +243,8 @@ class Protocol(_Strict):
         if "epsilon_error" in self.metrics and self.target_std is None:
             problems.append("target_std: epsilon_error needs the layer of the label deviation")
         kinds = {bool(DETECTION_METRIC.match(m)) for m in self.metrics}
+        if any(m.endswith("_weighted") for m in self.metrics):  # the name of the averages
+            problems.append("metrics: a metric name does not end in `_weighted`")
         if len(kinds) > 1:
             problems.append("metrics: detection metrics are not mixed with other metrics")
         elif kinds == {True} and (
