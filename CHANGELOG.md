@@ -29,6 +29,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Changed
 
+- Hub task names: model READMEs get a `pipeline_tag` and dataset READMEs `task_categories`
+  only from the Hub's own task names (`str/recognition` is `image-to-text`, `face/detection`
+  `object-detection`, `face/age/group` `image-classification`); the real and apparent age,
+  which have no Hub task, keep their TysirAI name in the tags only. A README written before
+  this change, without `pipeline_tag`, still agrees with its card.
+
 - A board writes a complexity value of 0 (not counted, as for networks run by OpenCV) as
   unknown, so the Space shows an empty cell and no point in the plot (#163).
 
