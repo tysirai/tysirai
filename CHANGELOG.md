@@ -22,6 +22,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `tysirai/Face-Detection-Leaderboard`). The code of the board Spaces moves to
   `boards/spaces/common/`; each Space keeps its card, its page and a `config.js` of settings,
   and `scripts/publish_space.py` takes the shared files with `--shared` (#163).
+- `vlm.External@1` takes `device_map` (`auto` and the other placements of `transformers`) to
+  place a model too large for one GPU over all visible GPUs; the evaluator's move of the graph
+  to a device leaves such a model in place. A pre-quantized FP8 repository loads quantized. The
+  `vlm` extra now needs `accelerate`. Graphs without `device_map` keep their hash (#170).
+- `tysirai/Qwen3-VL-32B-FP8-STR`: Qwen3-VL-32B-Instruct in FP8 with the settings of the other
+  STR VLMs, batches of 2 and `device_map: auto` (#170).
 
 ### Changed
 
