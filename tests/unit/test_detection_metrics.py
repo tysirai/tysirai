@@ -81,3 +81,20 @@ def test_score_detections_names_the_subsets() -> None:
     )
     assert scores.values == pytest.approx({"ap": 0.5, "ap@easy": 1.0, "ap@hard": 0.5})
     assert scores.as_dict()["faces"] == 2
+
+
+def test_resampled_ap_counts_images_by_weight() -> None:
+    import numpy as np
+
+    from tysirai.eval.metrics.detection import average_precision, image_curves, resampled_ap
+
+    preds = [np.array([[0, 0, 10, 10, 0.9]]), np.array([[50, 50, 10, 10, 0.8]]), np.zeros((0, 5))]
+    faces = [np.array([[0, 0, 10, 10]]), np.array([[0, 0, 10, 10]]), np.array([[5, 5, 9, 9]])]
+    curves, counts = image_curves(preds, faces, None)
+    weights = np.array([[1.0, 1, 1], [2, 0, 1], [0, 0, 1]])
+    got = resampled_ap(curves, counts, weights)
+    assert got[0] == pytest.approx(average_precision(preds, faces, None))
+    twice = [preds[0], preds[0], preds[2]], [faces[0], faces[0], faces[2]]
+    assert got[1] == pytest.approx(average_precision(*twice, None))
+    assert got[2] == 0.0  # one face, no prediction
+    assert np.isnan(resampled_ap(curves, counts, np.zeros((1, 3))))[0]  # no face drawn

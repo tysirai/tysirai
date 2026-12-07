@@ -18,6 +18,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `face.CenterFace@1` and `face.UltraLight@1` (RFB-640, no landmarks), run through OpenCV's DNN
   module from pinned, hash-checked ONNX files; the `face` extra now needs OpenCV 5, the first
   version that loads the RetinaFace file (#154, #155).
+- Boards rank detection protocols: for AP the images are resampled and AP is computed again
+  on each resample, for the intervals and the rank groups (#156).
 
 ### Changed
 

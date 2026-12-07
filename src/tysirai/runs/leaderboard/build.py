@@ -56,8 +56,14 @@ from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
-from tysirai.eval.protocol import Protocol, load_protocol
-from tysirai.eval.stats import mean_of_means_ci, rank_groups
+from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
+from tysirai.eval.protocol import DETECTION_METRIC, Protocol, load_protocol
+from tysirai.eval.stats import (
+    mean_of_means_ci,
+    rank_groups,
+    resampled_ci,
+    resampled_rank_groups,
+)
 from tysirai.models.cards import ModelCard
 from tysirai.runs.leaderboard.spec import BoardError, BoardSpec
 from tysirai.runs.store import Run, RunError, RunStore, canonical_hash
@@ -80,6 +86,11 @@ PER_SAMPLE = {"word_accuracy": "correct", "one_minus_ned": "ned"}
 STATISTICS_METHOD = (
     "percentile bootstrap, samples resampled within each dataset; rank groups by paired "
     "bootstrap of the difference with the first row of the group"
+)
+DETECTION_METHOD = (
+    "percentile bootstrap, images resampled within each dataset and AP computed again on each "
+    "resample; rank groups by paired bootstrap (the same resamples) of the difference with the "
+    "first row of the group"
 )
 
 
@@ -324,6 +335,50 @@ def _per_sample(
     return ids, values
 
 
+def _detection_curves(
+    name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
+) -> tuple[list[list[str]], list[tuple[Any, Any]]]:
+    """Sample ids and per-image AP counts (`image_curves`) on each averaged dataset, in sample
+    id order, scored again from the predictions; their mean AP must be the primary value."""
+    import numpy as np
+
+    _, _, subset = metric.partition("@")
+    ids: list[list[str]] = []
+    curves: list[tuple[Any, Any]] = []
+    values = []
+    for dataset in averaged:
+        records = sorted(run.predictions(dataset), key=lambda r: str(r["sample_id"]))
+        ids.append([str(r["sample_id"]) for r in records])
+        if len(set(ids[-1])) != len(ids[-1]):
+            raise BoardError([f"{name}: run {run.id} repeats sample ids in {dataset}"])
+        preds = normalized([np.asarray(r["prediction"], dtype=float) for r in records])
+        faces = [np.asarray(r["label"], dtype=float).reshape(-1, 4) for r in records]
+        keep = [r["subsets"][subset] for r in records] if subset else None
+        image, counts = image_curves(preds, faces, keep)
+        curves.append((image, counts))
+        values.append(float(resampled_ap(image, counts, np.ones((1, len(records))))[0]))
+    again = sum(values) / len(values)
+    if not abs(again - primary) <= 1e-9:
+        raise BoardError(
+            [f"{name}: run {run.id} scores {again} from its predictions, not {primary}"]
+        )
+    return ids, curves
+
+
+def _resampled(rows: list[list[tuple[Any, Any]]], resamples: int, seed: int) -> list[Any]:
+    """The value of each row (mean AP over the datasets) on the same image resamples."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    out = [np.zeros(resamples) for _ in rows]
+    for d in range(len(rows[0])):
+        n = len(rows[0][d][1])
+        weights = rng.multinomial(n, np.full(n, 1 / n), size=resamples).astype(float)
+        for value, row in zip(out, rows, strict=True):
+            value += resampled_ap(*row[d], weights) / len(rows[0])
+    return out
+
+
 def _prediction_folder(name: str) -> str:
     """`org/name/v1` for `org/name@v1`: distinct for every pinned model."""
     repo, version = name.rsplit("@", 1)
@@ -400,10 +455,14 @@ def build_board(
     rows = [rows[i] for i in order]
     chosen = [chosen[i] for i in order]
     stats = spec.statistics
-    if spec.primary.metric not in PER_SAMPLE:
+    detection = bool(DETECTION_METRIC.match(spec.primary.metric))
+    if not detection and spec.primary.metric not in PER_SAMPLE:
         raise BoardError([f"no per-sample values for the metric {spec.primary.metric!r}"])
+    score: Callable[..., tuple[list[list[str]], list[Any]]] = (
+        _detection_curves if detection else _per_sample
+    )
     scored = [
-        _per_sample(name, run, protocol, averaged, spec.primary.metric, row["primary"])
+        score(name, run, protocol, averaged, spec.primary.metric, row["primary"])
         for (name, _, run), row in zip(chosen, rows, strict=True)
     ]
     differ = [
@@ -416,17 +475,24 @@ def build_board(
         raise BoardError(differ, spec.name)
     samples = [values for _, values in scored]
     settings = {"confidence": stats.confidence, "resamples": stats.resamples, "seed": stats.seed}
-    groups = rank_groups(
-        samples, confidence=stats.confidence, resamples=stats.resamples, seed=stats.seed
-    )
-    for rank, (row, values, group) in enumerate(zip(rows, samples, groups, strict=True), 1):
-        row["rank"] = rank
-        row["rank_group"] = group
-        row["ci"] = list(
+    if detection:  # AP is not a mean of per-sample values: the images are resampled
+        resampled = _resampled(samples, stats.resamples, stats.seed)
+        groups = resampled_rank_groups(resampled, confidence=stats.confidence)
+        cis = [resampled_ci(r, confidence=stats.confidence) for r in resampled]
+    else:
+        groups = rank_groups(
+            samples, confidence=stats.confidence, resamples=stats.resamples, seed=stats.seed
+        )
+        cis = [
             mean_of_means_ci(
                 values, confidence=stats.confidence, resamples=stats.resamples, seed=stats.seed
             )
-        )
+            for values in samples
+        ]
+    for rank, (row, ci, group) in enumerate(zip(rows, cis, groups, strict=True), 1):
+        row["rank"] = rank
+        row["rank_group"] = group
+        row["ci"] = list(ci)
 
     tmp = out.parent / f".{out.name}.{uuid.uuid4().hex}.tmp"
     try:
@@ -437,7 +503,10 @@ def build_board(
             "protocol": {"ref": protocol.ref, "sha256": protocol_sha},
             "averaged": averaged,
             "datasets": datasets,
-            "statistics": {"method": STATISTICS_METHOD, **settings},
+            "statistics": {
+                "method": DETECTION_METHOD if detection else STATISTICS_METHOD,
+                **settings,
+            },
         }
         (tmp / "board.json").write_text(
             json.dumps(board, indent=2, sort_keys=True, ensure_ascii=False) + "\n",

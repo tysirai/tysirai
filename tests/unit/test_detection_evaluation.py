@@ -189,3 +189,53 @@ def test_a_model_without_the_detection_outputs(env: dict[str, Any]) -> None:
             store=env["store"],
             catalogs=env["catalogs"],
         )
+
+
+def test_a_detection_board(env: dict[str, Any]) -> None:
+    from tysirai.catalog.tiers import find_card
+    from tysirai.models.cards import ModelCard
+    from tysirai.runs.leaderboard import BoardSpec, PublishedModel, build_board
+
+    files = {"config.json": "a" * 64, "model.safetensors": "b" * 64}
+    model = GraphModel(MODEL)
+    model.loaded_from = "lab/det@v1"
+    model.provenance = {"name": "lab/det@v1", "host": "fs", "revision": "r1", "files": files}
+    protocol = Protocol.parse(PROTOCOL)
+    evaluate(model, protocol, device="cpu", store=env["store"], catalogs=env["catalogs"])
+    card = ModelCard.parse(
+        {
+            "name": "lab/det",
+            "version": "v1",
+            "kind": "hosted",
+            "task": "toy/detection",
+            "interface": {"inputs": {"images": "image"}},
+            "lineage": {"paper": "[CITATION NEEDED]", "original_code": "https://example.org"},
+            "licenses": {"code": "MIT", "weights": "MIT", "training_data": "unknown"},
+        }
+    )
+    spec = BoardSpec.parse(
+        {
+            "name": "toy-det",
+            "title": "Toy detection",
+            "protocol": "toy/faces@v1",
+            "primary": {"metric": "ap@big"},
+            "models": ["lab/det@v1"],
+        }
+    )
+    out = env["store"].root.parent / "board"
+    report = build_board(
+        spec,
+        [env["store"]],
+        out,
+        models=lambda name: PublishedModel(card, dict(files), "r1"),
+        protocol=protocol,
+        cards=lambda ref: find_card(ref, env["catalogs"]).card,
+    )
+    (row,) = report.rows
+    assert row["primary"] == pytest.approx(2 / 3) and row["rank_group"] == 1
+    low, high = row["ci"]
+    assert 0.0 <= low <= row["primary"] <= high <= 1.0
+    board = json.loads((out / "board.json").read_text(encoding="utf-8"))
+    assert board["statistics"]["method"].startswith("percentile bootstrap, images resampled")
+    lines = (out / "predictions/lab/det/v1/faces.jsonl").read_text(encoding="utf-8").splitlines()
+    assert all("label" not in json.loads(x) and "subsets" not in json.loads(x) for x in lines)
