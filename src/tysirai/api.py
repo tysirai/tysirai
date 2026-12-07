@@ -25,10 +25,10 @@ Built on: the host backends (`tysirai.hosts`) and `GraphModel.from_pretrained`.
 
 from __future__ import annotations
 
-import re
 import warnings
 from collections.abc import Sequence
 from pathlib import Path
+from urllib.parse import quote
 
 from tysirai.core.model import CONFIG_NAME, META_NAME, WEIGHTS_NAME, GraphModel, IntegrityError
 from tysirai.hosts.base import Resolved, Store
@@ -97,7 +97,7 @@ def load(
 def rebuilt_folder(resolved: Resolved) -> Path:
     """Where the weights of a rebuild model version are made: `<cache>/rebuilt/<host>/<org>/
     <name>/<version>`."""
-    host = re.sub(r"[^A-Za-z0-9._-]", "_", resolved.host)
+    host = quote(resolved.host, safe="")  # one folder per host, without collisions
     return cache_dir() / "rebuilt" / host / resolved.repo / resolved.version
 
 

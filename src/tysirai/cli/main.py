@@ -191,7 +191,7 @@ def models_get(
     import warnings
 
     from tysirai.api import _is_rebuild, check_model_files, fetch
-    from tysirai.core.model import verify_folder
+    from tysirai.core.model import WEIGHTS_NAME, verify_folder
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
 
@@ -199,7 +199,9 @@ def models_get(
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             folder, resolved = fetch(name)
-        rebuilt = resolved is not None and _is_rebuild(folder)
+        rebuilt = (
+            resolved is not None and WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)
+        )
         if resolved is not None:
             check_model_files(resolved, rebuild=rebuilt)
         if not rebuilt:  # a rebuild model has no weights here (tysirai models rebuild)

@@ -304,6 +304,22 @@ def test_cli_models_rebuild_and_get(
         app, ["models", "rebuild", "tysirai/toyrb@v1", "--original", str(original)]
     )
     assert result.exit_code == 0, result.output
-    assert load("tysirai/toyrb@v1").loaded_from == "tysirai/toyrb@v1"
+    loaded = load("tysirai/toyrb@v1")
+    assert loaded.loaded_from == "tysirai/toyrb@v1"
+    # boards use a run only if its provenance files are the published files
+    from tysirai.runs.leaderboard.build import published_model
+
+    assert loaded.provenance is not None
+    assert loaded.provenance["files"] == published_model("tysirai/toyrb@v1").files
     wrong = runner.invoke(app, ["models", "rebuild", "tysirai/toyrb@v1", "--original", __file__])
     assert wrong.exit_code == 1
+
+
+def test_rebuilt_folders_of_different_hosts_differ() -> None:
+    from tysirai.api import rebuilt_folder
+    from tysirai.hosts.base import Resolved
+
+    folders = {
+        rebuilt_folder(Resolved("tysirai/x", "v1", h)) for h in ("hf://tysirai", "hf___tysirai")
+    }
+    assert len(folders) == 2
