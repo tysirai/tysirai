@@ -229,6 +229,29 @@ def test_every_str_model_fits_its_blueprint() -> None:
     assert sum(b == "text/str@1" for b in fits.values()) == 18
 
 
+def test_roles_that_depend_on_the_arguments() -> None:
+    """ASTER's ResNet adds the sequence stage when it runs its BiLSTM, and only then; no other
+    STR model gets a role from its arguments."""
+    import tysirai.packs.str  # noqa: F401
+    from tysirai.packs.str.nodes.backbones import ResNetModel
+
+    assert ResNetModel.roles_for({"variant": "ASTER", "with_lstm": True}) == {"sequence": "bilstm"}
+    assert ResNetModel.roles_for({"variant": "ASTER"}) == {}
+    assert ResNetModel.roles_for({"variant": "DTRB", "with_lstm": True}) == {}
+    root = Path(__file__).resolve().parents[2] / "catalog" / "configs" / "str"
+    added = {}
+    for path in sorted(root.glob("*-STR/config.json")):
+        graph = Graph.build(path)
+        for name in graph.order:
+            node = graph.nodes[name]
+            if node.node_type.node_class.roles_for(node.args):
+                added[path.parent.name] = name
+    assert list(added) == ["ASTER-STR"]
+    record = taxonomy_record(Graph.build(root / "ASTER-STR" / "config.json"))
+    assert [e.family for e in record.roles["sequence"]] == ["bilstm"]
+    assert record.roles["sequence"][0].node == record.roles["backbone"][0].node
+
+
 def test_the_age_taxonomy_and_blueprints_load() -> None:
     pack = Path(__file__).resolve().parents[2] / "src" / "tysirai" / "packs" / "age"
     taxonomy = Taxonomy()

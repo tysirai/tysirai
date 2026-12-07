@@ -46,6 +46,18 @@ class ToyNet(Node): ...
 
 A node without a declaration, such as glue or a plain `torch.nn` module, is not in the record.
 
+A role that only some arguments give (an optional stage) comes from the class method
+`roles_for(args)`, added to the registered roles. `str.ResNetModel@1` registers
+`backbone: resnet` and adds `sequence: bilstm` for `variant: ASTER` with `with_lstm: true`, the
+configuration of `tysirai/ASTER-STR`.
+
+```python
+@classmethod
+def roles_for(cls, args: Mapping[str, Any]) -> dict[str, str]:
+    lstm = args.get("variant") == "ASTER" and bool(args.get("with_lstm", False))
+    return {"sequence": "bilstm"} if lstm else {}
+```
+
 ## 3. The taxonomy record of a model
 
 The record is derived from the nodes of the graph, never written by hand:
