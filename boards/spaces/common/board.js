@@ -1,17 +1,21 @@
-// Data logic of the STR Leaderboard page: no DOM here, so it is tested with Node.
+// Data logic of the leaderboard pages: no DOM here, so it is tested with Node.
 //
-// The board is the dataset tysirai/STR-Leaderboard-results, written by
+// The board of a Space is a results dataset (its config.js names it), written by
 // `tysirai leaderboard build`: board.json and results.jsonl. The live board is its main
 // branch; a snapshot is a tag such as 2026.1. The page only reads these files.
+//
+// What differs between boards (the results dataset, the metrics shown and their titles, the
+// group titles) comes from globalThis.SPACE, set by the config.js of the Space.
 
 "use strict";
 
-const RESULTS_REPO = "tysirai/STR-Leaderboard-results";
+/** The settings of the Space (config.js), read when used. */
+function space() {
+  if (!globalThis.SPACE) throw new Error("config.js of the Space is not loaded");
+  return globalThis.SPACE;
+}
 const HUB = "https://huggingface.co";
 const LIVE = "live";
-const GROUP_TITLES = {
-  classic: "Classic", harder: "Harder", u14m: "Union14M", u14m_extra: "Union14M (not averaged)",
-};
 const SNAPSHOT = /^\d{4}\.\d+$/;
 const TYPE_TITLES = {
   classical: "Classical", specialized: "Specialized", foundation: "Foundation", vlm: "VLM",
@@ -37,16 +41,16 @@ function revision(edition) {
 
 /** A file of the results at one revision (a commit SHA, or a snapshot tag). */
 function fileUrl(rev, name) {
-  return `${HUB}/datasets/${RESULTS_REPO}/resolve/${encodeURIComponent(rev)}/${name}`;
+  return `${HUB}/datasets/${space().resultsRepo}/resolve/${encodeURIComponent(rev)}/${name}`;
 }
 
 /** The commit of an edition, so both files of a load come from the same commit. */
 function revisionUrl(edition) {
-  return `${HUB}/api/datasets/${RESULTS_REPO}/revision/${encodeURIComponent(revision(edition))}`;
+  return `${HUB}/api/datasets/${space().resultsRepo}/revision/${encodeURIComponent(revision(edition))}`;
 }
 
 function refsUrl() {
-  return `${HUB}/api/datasets/${RESULTS_REPO}/refs`;
+  return `${HUB}/api/datasets/${space().resultsRepo}/refs`;
 }
 
 function parseJsonl(text) {
@@ -65,11 +69,14 @@ function scaled(value, unit) {
   return value === null || value === undefined ? null : Math.round((100 * value) / unit) / 100;
 }
 
-/** Groups of the rows: the known groups first (classic, harder, u14m), then the others. */
+/** Groups of the rows shown as columns: the known groups first (in the order of the Space
+ * settings), then the others; none when the Space hides the groups. */
 function groupOrder(rows) {
+  const titles = space().groupTitles || {};
+  if (space().showGroups === false) return [];
   const present = rows.length ? Object.keys(rows[0].groups) : [];
-  const known = Object.keys(GROUP_TITLES).filter((g) => present.includes(g));
-  return [...known, ...present.filter((g) => !(g in GROUP_TITLES)).sort()];
+  const known = Object.keys(titles).filter((g) => present.includes(g));
+  return [...known, ...present.filter((g) => !(g in titles)).sort()];
 }
 
 /** Datasets in protocol order: the averaged ones as board.json lists them, then the others. */
@@ -80,7 +87,7 @@ function datasetOrder(board, rows) {
 }
 
 function groupTitle(group) {
-  return GROUP_TITLES[group] || group;
+  return (space().groupTitles || {})[group] || group;
 }
 
 function modelCell(row) {
@@ -99,9 +106,12 @@ function datasetCards(board) {
   return Object.fromEntries((board.datasets || []).map((d) => [d.name, d]));
 }
 
-/** The page of a dataset card on the Hub (the card is pinned, `org/name@v1`). */
+/** The page of a dataset card (the card is pinned, `org/name@v1`): on the Hub, or where the
+ * Space settings say (`cardUrl`, with `{name}` for the name without the organization). */
 function cardUrl(entry) {
-  return `${HUB}/datasets/${entry.card.split("@")[0]}`;
+  const card = entry.card.split("@")[0];
+  const where = space().cardUrl;
+  return where ? where.replace("{name}", card.split("/").pop()) : `${HUB}/datasets/${card}`;
 }
 
 /** Links from dataset names to their cards. */
@@ -202,11 +212,13 @@ function table(board, rows, everyDataset) {
   const datasets = everyDataset ? datasetOrder(board, rows) : [];
   const ci = ciHeader(board, rows);
   const typed = rows.some((r) => r.type !== undefined);
+  const { metric, primaryTitle, averageColumns } = space();
   const headers = [
-    "Rank", ...(ci ? ["Group"] : []), "Model", ...(typed ? ["Type"] : []), "Average",
+    "Rank", ...(ci ? ["Group"] : []), "Model", ...(typed ? ["Type"] : []), primaryTitle,
     ...(ci ? [ci] : []),
     ...groups.map(groupTitle), ...datasets,
-    "1 - NED", "Parameters (M)", "GFLOPs", "Size (MB)", "Year", "Paper", "License",
+    ...averageColumns.map((c) => c.title), "Parameters (M)", "GFLOPs", "Size (MB)", "Year",
+    "Paper", "License",
   ];
   const cells = rows.map((r) => {
     const c = r.complexity || {};
@@ -218,9 +230,9 @@ function table(board, rows, everyDataset) {
       ...(typed ? [{ text: typeTitle(typeOf(r)) }] : []),
       num(pct(r.primary)),
       ...(ci ? [ciCell(r)] : []),
-      ...groups.map((g) => num(pct(r.groups[g].word_accuracy))),
-      ...datasets.map((d) => num(pct(r.datasets[d].word_accuracy))),
-      num(pct(r.average.one_minus_ned)),
+      ...groups.map((g) => num(pct(r.groups[g][metric]))),
+      ...datasets.map((d) => num(pct(r.datasets[d][metric]))),
+      ...averageColumns.map((c) => num(pct(r.average[c.key]))),
       num(scaled(c.parameters, 1e6)),
       num(scaled(c.flops, 1e9)),
       num(scaled(c.weights_bytes, 2 ** 20)),
@@ -234,19 +246,19 @@ function table(board, rows, everyDataset) {
 
 /** The models ranked on one dataset. */
 function datasetTable(rows, dataset) {
+  const { metric, datasetColumns, samplesTitle } = space();
   const ranked = [...rows].sort(
     (a, b) =>
-      b.datasets[dataset].word_accuracy - a.datasets[dataset].word_accuracy ||
+      b.datasets[dataset][metric] - a.datasets[dataset][metric] ||
       a.model.localeCompare(b.model),
   );
-  const headers = ["Rank", "Model", "Word accuracy", "1 - NED", "Samples", "Board rank"];
+  const headers = ["Rank", "Model", ...datasetColumns.map((c) => c.title), samplesTitle, "Board rank"];
   const cells = ranked.map((r, i) => {
     const d = r.datasets[dataset];
     return [
       { text: String(i + 1), value: i + 1 },
       modelCell(r),
-      num(pct(d.word_accuracy)),
-      num(pct(d.one_minus_ned)),
+      ...datasetColumns.map((c) => num(pct(d[c.key]))),
       { text: String(d.n), value: d.n },
       { text: String(r.rank), value: r.rank },
     ];
@@ -262,7 +274,7 @@ const X_AXES = {
 };
 
 function yAxes(rows) {
-  return ["Average", ...groupOrder(rows).map(groupTitle)];
+  return [space().primaryTitle, ...groupOrder(rows).map(groupTitle)];
 }
 
 /** One point per model with a known x value: {model, x, y} (accuracy in percent). */
@@ -273,7 +285,7 @@ function points(rows, x, y) {
   for (const r of rows) {
     const raw = key === "year" ? r.year : (r.complexity || {})[key];
     if (raw === null || raw === undefined) continue;
-    const value = y === "Average" ? r.primary : r.groups[byTitle[y]].word_accuracy;
+    const value = y === space().primaryTitle ? r.primary : r.groups[byTitle[y]][space().metric];
     out.push({ model: r.model.split("/").pop(), x: scaled(raw, unit), y: pct(value) });
   }
   return out;
@@ -285,8 +297,8 @@ function summary(board, rows, edition) {
     ? " Rows in one group do not differ significantly from the first row of the group (paired bootstrap)."
     : "";
   return (
-    `${rows.length} models on ${board.protocol.ref}, ranked by the mean word accuracy ` +
-    `over ${board.averaged.length} datasets (${where}).${groups}`
+    `${rows.length} models on ${board.protocol.ref}, ranked by ` +
+    `${space().ranking.replace("{n}", String(board.averaged.length))} (${where}).${groups}`
   );
 }
 
@@ -294,7 +306,7 @@ function summary(board, rows, edition) {
 const ASCENDING = ["Rank", "Group", "Board rank"];
 
 const Board = {
-  RESULTS_REPO, LIVE, ALL, GROUP_TITLES, X_AXES, ASCENDING, editions, revision, fileUrl,
+  space, LIVE, ALL, X_AXES, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
   families, filterRows, table, datasetTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
   datasetsTable,

@@ -1,4 +1,5 @@
-"""The STR Space (boards/spaces/str): its card, and the data logic of board.js run with Node."""
+"""The STR Space (boards/spaces/str): its card, and the data logic of board.js run with Node
+with the STR settings (config.js). board.js and app.js are shared, in boards/spaces/common."""
 
 from __future__ import annotations
 
@@ -11,10 +12,12 @@ import pytest
 import yaml
 
 SPACE = Path(__file__).parents[2] / "boards" / "spaces" / "str"
+COMMON = SPACE.parent / "common"
 NODE = shutil.which("node")
 
 CHECKS = r"""
 const assert = require("assert");
+require(process.argv[3]);  // the settings, before board.js
 const B = require(process.argv[2]);
 const board = { protocol: { ref: "str/benchmark@v1" }, averaged: ["IIIT5K", "SVHN"] };
 const row = (rank, model, iiit, svhn, extra = {}) => ({
@@ -151,7 +154,7 @@ def test_board_js(tmp_path: Path) -> None:
     script = tmp_path / "checks.js"
     script.write_text(CHECKS, encoding="utf-8")
     result = subprocess.run(
-        [str(NODE), str(script), str(SPACE / "board.js")],
+        [str(NODE), str(script), str(COMMON / "board.js"), str(SPACE / "config.js")],
         capture_output=True,
         text=True,
         check=False,
@@ -169,10 +172,12 @@ def test_space_card() -> None:
 
 def test_page_loads_its_scripts_and_no_remote_code() -> None:
     page = (SPACE / "index.html").read_text(encoding="utf-8")
-    assert '<script src="board.js"></script>' in page and '<script src="app.js"></script>' in page
+    scripts = ["config.js", "board.js", "app.js"]
+    places = [page.index(f'<script src="{name}"></script>') for name in scripts]
+    assert places == sorted(places)  # the settings load first
     assert '<script src="http' not in page  # no script from another host
-    app = (SPACE / "app.js").read_text(encoding="utf-8")
+    app = (COMMON / "app.js").read_text(encoding="utf-8")
     assert "innerHTML" not in app  # values from the results are set as text only
-    assert json.dumps("tysirai/STR-Leaderboard-results")[1:-1] in (SPACE / "board.js").read_text(
+    assert json.dumps("tysirai/STR-Leaderboard-results")[1:-1] in (SPACE / "config.js").read_text(
         encoding="utf-8"
     )

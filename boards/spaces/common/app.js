@@ -1,4 +1,4 @@
-// The STR Leaderboard page: fetches the published results and draws the tabs.
+// A leaderboard page: fetches the published results and draws the tabs (config.js names them).
 // Every value from the results is written as text (textContent), never as HTML.
 
 "use strict";
