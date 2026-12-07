@@ -666,13 +666,13 @@ def mcp_command(
     port: Annotated[int, typer.Option(help="Port of the HTTP transport.")] = 8000,
 ) -> None:
     """Start the MCP server: search, describe, run and validate as tools (needs [mcp])."""
-    try:
-        from tysirai.mcp_server import ToolError, build_server
-    except ImportError as exc:  # the mcp package is an extra
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai[mcp]'")
-        raise typer.Exit(2) from None
+    from tysirai.mcp_server import ToolError, build_server
+
     try:
         server = build_server(root)
+    except ImportError as exc:  # the mcp package is an extra, imported by build_server
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai[mcp]'")
+        raise typer.Exit(2) from None
     except ToolError as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(2) from None

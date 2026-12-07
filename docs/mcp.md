@@ -24,16 +24,16 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 ## 2. Rules
 
 1. A model name must be pinned: `tysirai/CRNN-STR@v1` or `hf://org/name@v1`. A name without a version, or `@latest`, is refused, since a tool must not change behind the agent. A local model folder is allowed as `file://` under a root.
-2. `trust_code` is always false: a graph that names code outside the registered node types and plain `torch.nn` classes is refused.
-3. Files are read only under the `--root` folders. Paths that leave them (`..`, other drives, links) and URLs are refused.
+2. `trust_code` is always false: a graph that names code outside the registered node types and plain `torch.nn` classes is refused, by `run` and also by `describe` and `validate`, before any of that code is imported.
+3. Files are read only under the `--root` folders. Paths that leave them (`..`, other drives, links) and URLs are refused, and so is a local model folder with a link that leads out of it.
 4. The server is read-only: it does not evaluate, train, publish or change a catalog.
-5. Every `run` result carries the licenses of the model. Some weights are non-commercial (for example MiVOLO v2, CC BY-NC 4.0): the agent and the user see it in each answer.
+5. Every `run` result carries the licenses of the model (`not stated` for a local model folder without a card). Some weights are non-commercial (for example MiVOLO v2, CC BY-NC 4.0): the agent and the user see it in each answer.
 6. There is no authentication, so the HTTP transport binds to 127.0.0.1 only.
 
 ## 3. Limits of this version
 
 1. `search` lists the models of the boards. Their licenses are in the card, so `describe` gives them (it downloads the model); `search` by license covers datasets only.
-2. `describe` and `run` download a model on first use, then read it from the cache. A loaded model is kept for the next calls of the session.
+2. `describe` and `run` download a model on first use, then read it from the cache. A loaded model is kept for the next calls of the session; calls on one model run one at a time.
 3. The design (`TYSIR.md`, Section 7.7) lists the later tools: `evaluate` and `run_status` behind `--allow-evaluate`, one tool per model with schemas from its ports, stream sessions, and composition.
 
 ## 4. Example with the SDK client

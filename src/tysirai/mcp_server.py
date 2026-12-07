@@ -23,6 +23,7 @@ Built on: mcp (MCPServer), tysirai.api (fetch, load), the catalogs, pillow.
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -49,7 +50,8 @@ class Tools:
         for root in self.roots:
             if not root.is_dir():
                 raise ToolError(f"{root} is not a folder")
-        self._models: dict[str, tuple[GraphModel, Any, str]] = {}
+        self._models: dict[str, tuple[GraphModel, Any, str, threading.Lock]] = {}
+        self._loading = threading.Lock()
 
     # --- search and describe ---------------------------------------------------------------
 
@@ -78,11 +80,11 @@ class Tools:
             if item["kind"] != "model" and item["name"] == name:
                 return {**item, "details": _details(item)}
         folder, pinned = self._model_folder(name)
-        from tysirai.core.graph import Graph
+        from tysirai.core.schema.graph import load_document
         from tysirai.models.cards import ModelCard
 
         card = ModelCard.load(folder)
-        slots = graph_slots(Graph.build(folder / CONFIG_NAME))
+        slots = graph_slots(_trusted_graph(load_document(folder / CONFIG_NAME)))
         return {
             "kind": "model",
             "name": pinned,
@@ -97,7 +99,7 @@ class Tools:
         if not files:
             raise ToolError("files: give at least one image file")
         paths = [self._file(f) for f in files]
-        graph_model, card, pinned = self._model(model)
+        graph_model, card, pinned, lock = self._model(model)
         inputs = [s for s in graph_slots(graph_model.graph) if s.kind == "In"]
         if len(inputs) != 1 or inputs[0].type != "image":
             ports = ", ".join(f"{s.name}: {s.type}" for s in inputs)
@@ -107,7 +109,9 @@ class Tools:
         results = []
         for given, path in zip(files, paths, strict=True):
             image = _read_image(path)
-            with torch.no_grad():
+            # the SDK runs tools in threads; a model and its nodes (an OpenCV detector) are not
+            # safe to call from two threads at once
+            with lock, torch.no_grad():
                 outputs = graph_model(**{inputs[0].name: image})
             results.append({"file": given, "outputs": {k: to_json(v) for k, v in outputs.items()}})
         return {"model": pinned, "provenance": _provenance(graph_model, card), "results": results}
@@ -118,7 +122,7 @@ class Tools:
         self, path: str | None = None, document: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         """Check a graph without loading any weight: a file under a root, or the document."""
-        from tysirai.core.graph import Graph, GraphError
+        from tysirai.core.graph import GraphError
         from tysirai.core.schema import SchemaError, parse_document, read_raw
         from tysirai.core.schema.migrate import migrate
 
@@ -128,9 +132,11 @@ class Tools:
         try:
             raw = read_raw(self._file(path)) if path is not None else dict(document or {})
             migrated, _ = migrate(raw, source=source)
-            Graph.build(parse_document(migrated, source=source))
+            _trusted_graph(parse_document(migrated, source=source))
         except (SchemaError, GraphError) as exc:
             return {"valid": False, "errors": list(exc.errors)}
+        except ToolError as exc:
+            return {"valid": False, "errors": [str(exc)]}
         return {"valid": True, "errors": []}
 
     # --- checks ----------------------------------------------------------------------------
@@ -161,24 +167,29 @@ class Tools:
             folder = Path(ref.path).expanduser().resolve()
             if not any(folder.is_relative_to(root) for root in self.roots):
                 raise ToolError(f"{name}: outside the --root folders")
+            for child in folder.rglob("*"):  # a link must not lead the readers out of the folder
+                if not child.resolve().is_relative_to(folder):
+                    raise ToolError(f"{name}: {child.name} points outside the model folder")
             return folder, f"file://{folder.as_posix()}"
         if ref.version is None or ref.version == LATEST:
             raise ToolError(f"{name}: give a pinned version, for example {ref.repo}@v1")
         folder, _ = fetch(name)
         return folder, name
 
-    def _model(self, name: str) -> tuple[GraphModel, Any, str]:
-        """A loaded model (kept for the next calls), its card if it has one, its pinned name."""
+    def _model(self, name: str) -> tuple[GraphModel, Any, str, threading.Lock]:
+        """A loaded model (kept for the next calls), its card if it has one, its pinned name,
+        and the lock that its calls hold."""
         from tysirai.api import load
         from tysirai.models.cards import CARD_NAME, ModelCard
 
-        if name not in self._models:  # a pinned name does not change, so it is resolved once
-            folder, pinned = self._model_folder(name)
-            # trust_code stays false: a graph that names foreign code is refused (7.7, 6.1)
-            model = load(pinned, trust_code=False).eval()
-            card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
-            self._models[name] = (model, card, pinned)
-        return self._models[name]
+        with self._loading:
+            if name not in self._models:  # a pinned name does not change: resolved once
+                folder, pinned = self._model_folder(name)
+                # trust_code stays false: a graph that names foreign code is refused (7.7, 6.1)
+                model = load(pinned, trust_code=False).eval()
+                card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
+                self._models[name] = (model, card, pinned, threading.Lock())
+            return self._models[name]
 
 
 def to_json(value: Any) -> Any:
@@ -213,10 +224,25 @@ def _provenance(model: GraphModel, card: Any) -> dict[str, Any]:
     """Version, host, licenses and training data of a loaded model (decision 18)."""
     record: dict[str, Any] = {"name": model.loaded_from}
     record.update({k: v for k, v in (model.provenance or {}).items() if k != "files"})
-    if card is not None:
+    if card is None:  # a local model folder may have no card: say so, never omit the fields
+        record["licenses"] = "not stated: the model has no card"
+        record["training_data"] = "not stated: the model has no card"
+    else:
         record["licenses"] = card.licenses.model_dump(mode="json")
         record["training_data"] = [d.model_dump(mode="json") for d in card.lineage.training_data]
     return record
+
+
+def _trusted_graph(doc: Any) -> Any:
+    """Build a graph only if it names registered node types and plain `torch.nn` classes, so
+    inspecting an untrusted graph never imports the code it names (trust_code stays false)."""
+    from tysirai.core.graph import Graph
+    from tysirai.core.model import untrusted_types
+
+    risky = untrusted_types(doc)
+    if risky:
+        raise ToolError(f"the graph names code outside the registered node types: {risky}")
+    return Graph.build(doc)
 
 
 def _items() -> list[dict[str, Any]]:

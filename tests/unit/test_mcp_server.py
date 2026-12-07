@@ -139,3 +139,36 @@ def test_the_server_through_the_sdk_client(root: Path) -> None:
     answer = json.loads(result.content[0].text)
     assert answer["results"][0]["outputs"]["score"] == pytest.approx([10.0])
     assert refused.is_error and "pinned version" in refused.content[0].text
+
+
+def test_foreign_code_is_refused_before_it_is_imported(root: Path, tmp_path: Path) -> None:
+    marker = tmp_path / "imported.txt"
+    module = tmp_path / "mcp_foreign_node.py"
+    module.write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    import sys
+
+    sys.path.insert(0, str(tmp_path))
+    try:
+        foreign = {**GRAPH, "nodes": {"m": {"type": "mcp_foreign_node.Thing", "inputs": {}}}}
+        report = Tools([root]).validate(document=foreign)
+    finally:
+        sys.path.remove(str(tmp_path))
+    assert not report["valid"] and "registered node types" in report["errors"][0]
+    assert not marker.exists()
+
+
+def test_a_link_out_of_the_model_folder_is_refused(root: Path, tmp_path: Path) -> None:
+    secret = tmp_path / "secret.yaml"
+    secret.write_text("x: 1\n", encoding="utf-8")
+    try:
+        (root / "model" / "tysirai_card.yaml").symlink_to(secret)
+    except OSError:
+        pytest.skip("symbolic links are not allowed here")
+    with pytest.raises(ToolError, match="points outside the model folder"):
+        Tools([root]).describe(model_name(root))
+
+
+def test_a_model_without_a_card_says_so(root: Path) -> None:
+    provenance = Tools([root]).run(model_name(root), ["a.png"])["provenance"]
+    assert provenance["licenses"].startswith("not stated")
+    assert provenance["training_data"].startswith("not stated")
