@@ -375,7 +375,7 @@ def build_board(
         raise BoardError(
             [f"primary.metric {spec.primary.metric!r} is not a metric of {spec.protocol}"]
         )
-    protocol_sha = canonical_hash(protocol.model_dump(mode="json"))
+    protocol_sha = canonical_hash(protocol.identity())
     averaged = [d.name for d in protocol.datasets if protocol.groups[d.group].average]
     if not averaged:
         raise BoardError([f"{spec.protocol} has no averaged dataset to rank the rows"])

@@ -209,3 +209,16 @@ def test_a_text_protocol_has_no_prefix() -> None:
     data = base()
     data.update(protocol="protocol/2", prefix={"graph": "p.json", "output": "x"})
     assert any("do not run a prefix" in e for e in errors(data))
+
+
+def test_the_identity_of_a_protocol_ignores_unused_later_fields() -> None:
+    """str/benchmark@v1 keeps the identity its runs recorded with tysirai 0.0.5, before the
+    protocol/2 fields; a protocol that uses one of them has it in its identity."""
+    from tysirai.runs.store import canonical_hash
+
+    p = load_protocol("str/benchmark@v1")
+    assert canonical_hash(p.identity()) == (
+        "2f3cc732f17303130225007b3ca22e13bbdf636968d6b75400c13d68211d4285"
+    )
+    age = load_protocol("age/agedb@v1").identity()
+    assert age["clip"] == [0.0, 120.0] and "classes" not in age and "target_std" not in age
