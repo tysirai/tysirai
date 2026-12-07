@@ -17,6 +17,7 @@
 - [DTR configurations](dtr.md): converting DTR `PipelineConfig` files and weights to TysirAI.
 - [VLMs](vlm.md): vision-language models as graphs: chat prompt, generation through `transformers`, and the STR word parser.
 - [Age models](age-models.md): MiVOLO v2 as an age node, with its weights loaded from their own repository.
+- [Age results](age-results.md): MiVOLO v2, five VLMs and the FairFace age-group model on the age protocols, with published values for comparison.
 - [Face nodes](face-nodes.md): YuNet detection and 5-point alignment, the prefix of the age protocols.
 - [STR nodes](str-nodes.md): the `str.*` node types ported from DTR, their ports, arguments, sources and licenses.
 - [Converting checkpoints](converting-checkpoints.md): reading pickle checkpoints safely, conversion to `safetensors`.
