@@ -7,8 +7,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ## [0.0.7] - 2026-12-07
 
 Agent frameworks can use TysirAI through an MCP server (`tysirai mcp`): search the catalogs,
-read cards, run pinned models on image files and validate graphs, with the licenses of each
-model in every result. The STR models and VLMs from the DTR study are checked sample by sample
+read cards, run pinned models on image files and validate graphs; every `run` result carries
+the licenses of the model. The STR models and VLMs from the DTR study are checked sample by sample
 against DTR's predictions on the lab server. TysirAI is citable through its Zenodo concept DOI.
 
 ### Added
