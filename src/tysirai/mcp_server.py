@@ -81,7 +81,8 @@ class Tools:
     def describe(self, name: str) -> dict[str, Any]:
         """The record of a dataset, protocol or board of the catalogs, or the card and ports of
         a pinned model."""
-        for item in _items():
+        local = name.startswith("file://")  # a local model needs no catalog
+        for item in [] if local else _items():
             if item["kind"] != "model" and item["name"] == name:
                 return {**item, "details": _details(item)}
         folder, pinned = self._model_folder(name)
@@ -298,6 +299,7 @@ def _items() -> list[dict[str, Any]]:
                 "name": board.name,
                 "title": board.title,
                 "protocol": board.protocol,
+                "task": task,
                 "models": list(board.models),
             }
         )

@@ -112,7 +112,7 @@ def test_validate(root: Path) -> None:
 
 def test_search_and_describe_the_catalog(root: Path) -> None:
     tools = Tools([root])
-    boards = tools.search(kind="board")
+    boards = tools.search("str/recognition", kind="board")
     assert "str" in {b["name"] for b in boards}
     models = tools.search("crnn", kind="model")
     assert models and all(m["name"].endswith("@v1") for m in models)
@@ -174,7 +174,8 @@ def test_a_model_without_a_card_says_so(root: Path) -> None:
     assert provenance["training_data"].startswith("not stated")
 
 
-def test_describe_a_model_without_a_card(root: Path) -> None:
+def test_describe_a_model_without_a_card(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TYSIRAI_CATALOG", "tysirai/no-such-catalog@v1")  # no catalog needed
     record = Tools([root]).describe(model_name(root))
     assert record["card"] is None
     assert {s["name"] for s in record["ports"]} == {"images", "score"}
