@@ -42,7 +42,7 @@ without flipping. The published values below were checked against their sources.
    0.01.
 2. RetinaFace is within 0.13 points; the weights are the ONNX export of the
    `yakhyo/retinaface-pytorch` checkpoint, mirrored as `tysirai/RetinaFace-MobileNet0.25-ONNX`.
-3. CenterFace is 0.85 points higher on Hard than the paper. The README of the repository gives
+3. CenterFace is 0.85 points higher on Hard than the paper; the cause is not known. The README of the repository gives
    93.5 / 92.4 / 87.5, but with flipping, several scales and box voting, which the board does
    not use.
 
