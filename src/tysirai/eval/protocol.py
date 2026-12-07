@@ -18,7 +18,9 @@ fixes every choice that changes a number:
 
 Text metrics: `word_accuracy`, `one_minus_ned`. Numeric metrics (`tysirai.eval.metrics.
 regression`): `mae`, `cs@k`, `epsilon_error` (needs `target_std`), and MAE by age group when
-`age_groups` is given. A protocol uses one kind of metrics.
+`age_groups` is given; for models that predict a class of age (`face/age/group`),
+`class_accuracy` and `one_off`, with the labels put in the classes of `classes`. A protocol uses
+one kind of metrics.
 
 A run records the protocol name and version; a change of any choice is a new version. A
 `protocol/1` file (no prefix, text metrics) is read as `protocol/2`.
@@ -57,8 +59,15 @@ NonEmpty = Annotated[str, Field(min_length=1)]
 Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
 TEXT_METRICS = ("word_accuracy", "one_minus_ned")
 NUMBER_METRICS = ("mae", "epsilon_error")
+CLASS_METRICS = ("class_accuracy", "one_off")
 Metric = Annotated[
-    str, Field(pattern=r"^(word_accuracy|one_minus_ned|mae|epsilon_error|cs@[1-9][0-9]?)$")
+    str,
+    Field(
+        pattern=(
+            r"^(word_accuracy|one_minus_ned|mae|epsilon_error|cs@[1-9][0-9]?"
+            r"|class_accuracy|one_off)$"
+        )
+    ),
 ]
 _NAME = re.compile(r"[a-z0-9_]+/[a-z0-9_-]+")
 
@@ -189,6 +198,9 @@ class Protocol(_Strict):
     age_groups: list[int] = Field(default_factory=list)
     """Edges of the age groups of `mae_by_age_group`, increasing: `[0, 13, 20, 30]` gives
     0-12, 13-19, 20-29 and 30+."""
+    classes: list[int] = Field(default_factory=list)
+    """Lower edges of the classes of `class_accuracy` and `one_off`, increasing: `[0, 3, 10]`
+    gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2; the prediction is the class number."""
     groups: dict[str, Group] = Field(min_length=1)
     datasets: list[DatasetEntry] = Field(min_length=1)
     notes: list[Line] = Field(default_factory=list)
@@ -220,6 +232,17 @@ class Protocol(_Strict):
             problems.append(f"clip: {list(self.clip)} is not an interval")
         if self.age_groups != sorted(set(self.age_groups)):
             problems.append("age_groups: the edges must increase")
+        if self.classes != sorted(set(self.classes)):
+            problems.append("classes: the edges must increase")
+        by_class = {m in CLASS_METRICS for m in self.metrics}
+        if len(by_class) > 1:
+            problems.append("metrics: class metrics are not mixed with other metrics")
+        elif by_class == {True} and (len(self.classes) < 2 or self.clip or self.age_groups):
+            problems.append(
+                "classes: class metrics need 2 or more class edges, no clip and no age_groups"
+            )
+        elif by_class == {False} and self.classes:
+            problems.append("classes: only for class_accuracy and one_off")
         names = [d.name.casefold() for d in self.datasets]  # also file names: ignore case
         repeated = sorted({d.name for d in self.datasets if names.count(d.name.casefold()) > 1})
         if repeated:
@@ -292,7 +315,7 @@ class Protocol(_Strict):
 
         return score_numbers(
             predictions, labels, metrics=self.metrics, found=found, stds=stds,
-            groups=self.age_groups or None, clip=self.clip,
+            groups=self.age_groups or None, clip=self.clip, classes=self.classes or None,
         )  # fmt: skip
 
     @property

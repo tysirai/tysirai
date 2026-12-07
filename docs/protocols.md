@@ -32,6 +32,7 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
 | `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`) or numeric (`mae`, `cs@k`, `epsilon_error`), not both. |
 | `age_groups` | Edges of the age groups of the MAE by group: `[0, 13, 20]` gives 0-12, 13-19 and 20+. |
+| `classes` | Lower edges of the classes of `class_accuracy` and `one_off`: `[0, 3, 10]` gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2. Only with these two metrics, and without `clip` or `age_groups`. |
 | `groups` | Groups of datasets, in table order; `average: false` reports a group without an average. |
 | `datasets` | In table order: `name` (column), `dataset` (card with a pinned version), `split` (one split, or a list read as one set), `group`, and `label_map` (text labels replaced before scoring; refused with numeric metrics). |
 | `notes` | Facts a reader of the results should know, one line each. |
@@ -82,6 +83,11 @@ Predictions are clipped first when the protocol gives `clip`.
    `1 - exp(-(x - mu)^2 / (2 sigma^2))`, with `mu` and `sigma` the mean and the standard deviation
    of the votes. A sample with `sigma = 0` scores 0 when `x = mu` and 1 otherwise.
 4. **MAE by age group:** the MAE and the number of samples of each group of `age_groups`.
+5. **Class accuracy** (`class_accuracy`, models of age groups): the exact age of each label is put
+   in its class of `classes`, and the prediction is a class number; the share of samples whose
+   predicted class is the class of the label.
+6. **One-off accuracy** (`one_off`): the share of samples whose predicted class is at most one
+   class away from the class of the label.
 
 The averages of a group follow Section 2; a dataset without a scored sample gives no average.
 
@@ -111,3 +117,12 @@ largest face, and `face.Align5` maps its 5 landmarks to a 224 x 224 crop with a 
 4. The models are not trained here, so leave-one-person-out on FG-NET reduces to testing on every
    image once.
 5. FACES has age groups only; it gets a protocol with the age group models.
+
+## 6. Age-group protocols (`age/<dataset>-groups@v1`)
+
+`age/agedb-groups@v1`, `age/utkface-groups@v1`, `age/cacd-groups@v1` and `age/fg-net-groups@v1`
+keep the test sets and the prefix of their base protocol, for models that predict a class of age
+(task `face/age/group`, output `age:group`). The exact age of each label is put in one of the 9
+age classes of FairFace: 0-2, 3-9, 10-19, 20-29, 30-39, 40-49, 50-59, 60-69 and 70+ (`classes:
+[0, 3, 10, 20, 30, 40, 50, 60, 70]`). The metrics are the class accuracy (primary) and the
+one-off accuracy; nothing is clipped.

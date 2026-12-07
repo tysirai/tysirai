@@ -20,3 +20,21 @@ Existing age estimators, ported as nodes of the age pack, with their weights loa
 3. MiVOLO reads a face crop and a person crop. Here it gets the face crop of the protocol prefix (YuNet and 5-point alignment), not the crops of its own YOLO detector, and the person crop is the zero image that the original preprocessing uses for a missing crop. Its results on the age protocols can therefore differ from those of its paper.
 4. Preprocessing as the original: resize to 384 x 384 with OpenCV (a square crop needs no letterbox padding), scale to [0, 1], ImageNet normalization.
 5. The configuration is `catalog/configs/age/MiVOLO-v2-Age/config.json`; `scripts/age_models.py stage` writes the model folder, the fidelity set (8 drawn faces, no photograph of a person) and the card.
+
+## 2. FairFace age groups (ViT-B/16)
+
+`age.ImageClassifier@1` (kind `external`, role `backbone` family `vit`, role `head` family `classification`) runs an image classification model of the Hugging Face Hub and gives the index of the most probable class. It is used for `tysirai/FairFace-ViT-Groups-Age`, the ViT-B/16 of `dima806/fairface_age_image_detection` (Apache-2.0), fine-tuned from `google/vit-base-patch16-224-in21k` on FairFace (CC BY 4.0) by its author.
+
+| Argument | Value for FairFace | Meaning |
+|---|---|---|
+| `model` | `dima806/fairface_age_image_detection` | repository of the model and its processor |
+| `revision` | `4e02ab8057ea7fd74b1670940995c5dfda3e6ec0` | full commit SHA |
+| `labels` | `0-2`, `3-9`, ..., `60-69`, `more than 70` | the class names of the model, in index order, checked when it loads |
+| `dtype` | `float32` | `float32`, `bfloat16` or `float16` |
+
+1. Input `faces` (B, 3, H, W) uint8 RGB: the aligned face crops of the protocol prefix. Output `group` (B) [age.group]: the class index, 0 to 8.
+2. The processor and the weights are loaded with `transformers` from `model` at `revision` on the first call and are not part of the graph's state dict, so the model folder holds no copy of them.
+3. Preprocessing is the processor of the repository: resize to 224 x 224, scale to [-1, 1].
+4. Its classes are the 9 classes of the age-group protocols (`age/<dataset>-groups@v1`, [protocols](protocols.md), section 6).
+5. The README of the repository reports an accuracy of 58.92% on 10,000 FairFace images without saying which ones, so that value is not compared with ours.
+6. The configuration is `catalog/configs/age/FairFace-ViT-Groups-Age/config.json`; `scripts/age_models.py stage` writes the model folder, the fidelity set and the card.

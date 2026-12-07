@@ -25,6 +25,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The age pack registers its taxonomy and blueprints.
 - Age VLMs (`configs/age/vlms.yaml`, `scripts/age_vlms.py`): five VLMs of the STR board, zero-shot, with the prompt `age_integer_v1` and the parser `age.IntegerParser@1` (the first integer of the answer; an answer without a number is a failure, counted and not scored). GOT-OCR 2.0 takes no instruction and is left out; Florence-2-large is left out too, since it knows only its task tokens and gives no number for the age.
 - MiVOLO v2 as an age node (`age.MiVOLO@1`, `configs/age/MiVOLO-v2-Age`, `scripts/age_models.py`, [docs/age-models.md](docs/age-models.md)): the network ported from WildChlamydia/MiVOLO (Apache-2.0) on the VOLO of timm, with the weights of `iitolstykh/mivolo_v2` (CC BY-NC 4.0) loaded from that repository at a pinned commit and not copied. It gets the face crop of the protocol prefix; the person crop is the zero image.
+- Age groups (`face/age/group`): the metrics `class_accuracy` and `one_off` with the class edges `classes` of a protocol; the protocols `age/{agedb,utkface,cacd,fg-net}-groups@v1`, the samples and prefix of their base protocol scored as the 9 FairFace age classes; the node `age.ImageClassifier@1` (an image classifier of the Hub at a pinned commit, weights not copied) and `FairFace-ViT-Groups-Age`, the ViT-B/16 of `dima806/fairface_age_image_detection` (Apache-2.0) ([docs/age-models.md](docs/age-models.md)).
 
 ### Changed
 
