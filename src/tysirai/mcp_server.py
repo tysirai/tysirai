@@ -129,8 +129,9 @@ class Tools:
         if (path is None) == (document is None):
             raise ToolError("give either path or document")
         source = path or "document"
+        file = self._file(path) if path is not None else None  # a refusal is a tool error
         try:
-            raw = read_raw(self._file(path)) if path is not None else dict(document or {})
+            raw = read_raw(file) if file is not None else dict(document or {})
             migrated, _ = migrate(raw, source=source)
             _trusted_graph(parse_document(migrated, source=source))
         except (SchemaError, GraphError) as exc:
@@ -182,6 +183,8 @@ class Tools:
         from tysirai.api import load
         from tysirai.models.cards import CARD_NAME, ModelCard
 
+        if name in self._models:  # a loaded model does not wait for another one to load
+            return self._models[name]
         with self._loading:
             if name not in self._models:  # a pinned name does not change: resolved once
                 folder, pinned = self._model_folder(name)
