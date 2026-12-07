@@ -118,6 +118,13 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    build fails when two rows do not hold the same samples of a dataset.
 6. **Fixed datasets.** A dataset whose per-sample scores are all equal (one sample, for example)
    has the same mean in every resample; it enters the mean as a fixed value.
+7. **Detection metrics.** AP (`ap`, `ap@<subset>`) is not a mean of per-sample values: it sums
+   counts over the images (`tysirai.eval.metrics.detection`). For these metrics the images of
+   each averaged dataset are resampled with replacement and AP is computed again from the
+   counts of the drawn images, `resamples` times, with the scores normalized once over the full
+   set. `ci` is the percentile interval of these values, and the rank groups use the rule of
+   item 2 on the differences over the same resamples. `board.json` names this method in
+   `statistics.method`.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` to
 score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is

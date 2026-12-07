@@ -22,17 +22,27 @@ Difference: the predictions of an image are scored in decreasing score order (a 
 the order that the original code assumes when it takes the last prediction above a threshold.
 A set whose scores are all equal keeps its scores (the original divides by zero).
 
+AP is a sum over images, so `image_curves` keeps the counts of each image and `resampled_ap`
+gives AP for resamples of the images (weights per image): the bootstrap of a board.
+
 Built on: numpy.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
 
-__all__ = ["DetectionScores", "average_precision", "overlaps", "score_detections"]
+__all__ = [
+    "DetectionScores",
+    "average_precision",
+    "image_curves",
+    "overlaps",
+    "resampled_ap",
+    "score_detections",
+]
 
 THRESHOLDS = 1000
 IOU = 0.5
@@ -119,6 +129,49 @@ def normalized(predictions: Sequence[np.ndarray]) -> list[np.ndarray]:
     return out
 
 
+def image_curves(
+    predictions: Sequence[np.ndarray],
+    faces: Sequence[np.ndarray],
+    keep: Sequence[Sequence[int]] | None,
+    *,
+    iou: float = IOU,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per image, the proposals and faces found at each threshold, `(images, THRESHOLDS, 2)`,
+    and the number of faces of the subset, `(images,)`. Arguments as `average_precision`."""
+    curves = np.zeros((len(faces), THRESHOLDS, 2))
+    counts = np.zeros(len(faces))
+    for i, (curve, count) in enumerate(_curves(predictions, faces, keep, iou)):
+        curves[i], counts[i] = curve, count
+    return curves, counts
+
+
+def _curves(
+    predictions: Sequence[np.ndarray],
+    faces: Sequence[np.ndarray],
+    keep: Sequence[Sequence[int]] | None,
+    iou: float,
+) -> Iterator[tuple[np.ndarray, int]]:
+    """The curve and face count of each image, one image at a time."""
+    for i, (pred, gt) in enumerate(zip(predictions, faces, strict=True)):
+        gt = np.asarray(gt, dtype=float).reshape(-1, 4)
+        kept = np.arange(len(gt)) if keep is None else np.asarray(keep[i], dtype=int)
+        curve = np.zeros((THRESHOLDS, 2))
+        if len(gt) and len(pred):
+            ignore = np.zeros(len(gt))
+            ignore[kept] = 1
+            pred_recall, proposal = _image_eval(pred, gt, ignore, iou)
+            curve = _pr_info(pred[:, 4], proposal, pred_recall)
+        yield curve, len(kept)
+
+
+def _curve_ap(curve: np.ndarray, count: float) -> float | None:
+    if count == 0:
+        return None
+    with np.errstate(invalid="ignore", divide="ignore"):
+        precision = curve[:, 1] / curve[:, 0]
+    return _voc_ap(curve[:, 1] / count, precision)
+
+
 def average_precision(
     predictions: Sequence[np.ndarray],
     faces: Sequence[np.ndarray],
@@ -130,23 +183,22 @@ def average_precision(
     normalized (`normalized`); `faces`: per image `(F, 4)` `x, y, w, h`; `keep`: per image the
     0-based indices of the faces of the subset, or `None` for every face. `None` without a face
     in the subset."""
-    curve = np.zeros((THRESHOLDS, 2))
-    count = 0
-    for i, (pred, gt) in enumerate(zip(predictions, faces, strict=True)):
-        gt = np.asarray(gt, dtype=float).reshape(-1, 4)
-        kept = np.arange(len(gt)) if keep is None else np.asarray(keep[i], dtype=int)
-        count += len(kept)
-        if len(gt) == 0 or len(pred) == 0:
-            continue
-        ignore = np.zeros(len(gt))
-        ignore[kept] = 1
-        pred_recall, proposal = _image_eval(pred, gt, ignore, iou)
-        curve += _pr_info(pred[:, 4], proposal, pred_recall)
-    if count == 0:
-        return None
-    with np.errstate(invalid="ignore", divide="ignore"):
-        precision = curve[:, 1] / curve[:, 0]
-    return _voc_ap(curve[:, 1] / count, precision)
+    total, found = np.zeros((THRESHOLDS, 2)), 0
+    for curve, count in _curves(predictions, faces, keep, iou):  # summed: no curve per image
+        total += curve
+        found += count
+    return _curve_ap(total, float(found))
+
+
+def resampled_ap(curves: np.ndarray, counts: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """AP of each resample of the images: `weights` `(resamples, images)` counts how often each
+    image is drawn (a multinomial draw for the bootstrap). A resample without a face of the
+    subset gives NaN."""
+    flat = curves.reshape(len(curves), THRESHOLDS * 2)  # explicit width: zero images work too
+    totals = (weights @ flat).reshape(len(weights), THRESHOLDS, 2)
+    found = weights @ counts
+    values = [_curve_ap(c, float(n)) for c, n in zip(totals, found, strict=True)]
+    return np.array([np.nan if v is None else v for v in values])
 
 
 @dataclass
