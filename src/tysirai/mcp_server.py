@@ -1,0 +1,379 @@
+"""MCP server: TysirAI models and catalogs as tools for agent frameworks (TYSIR.md 7.7).
+
+    tysirai mcp --root FOLDER [--root FOLDER2] [--http [--port 8000]]
+
+Tools of the first version:
+
+1. `search`: models, datasets, protocols and boards of the catalogs, by words, kind or license.
+2. `describe`: the card of a model, dataset, protocol or board; for a model, its ports too.
+3. `run`: a pinned model on image files in `eager` mode; JSON outputs with the provenance.
+4. `validate`: checks a graph document (a file under a root, or the document itself).
+
+Rules (7.7, items 5 and 6): `trust_code` is always false; a model name must be pinned
+(`org/name@v1`, `hf://org/name@v1`) or a `file://` folder under a root; files are read only
+under the `--root` folders and no URL is fetched; nothing is written, evaluated, trained or
+published. Over HTTP the server binds to the local machine only, since it has no authentication.
+
+The tools are plain methods of `Tools`, so they are tested without a transport; `build_server`
+registers them on the `MCPServer` of the official SDK.
+
+Built on: mcp (MCPServer), tysirai.api (fetch, load), the catalogs, pillow.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Callable
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from tysirai.core.model import CONFIG_NAME, GraphModel, graph_slots
+
+KINDS = ("model", "dataset", "protocol", "board")
+MAX_VALUES = 4096
+"""A tensor output with more values is returned as its shape and type only (7.7, item 5.2)."""
+
+
+class ToolError(ValueError):
+    """A refused or failed request; the message is returned to the agent."""
+
+
+class Tools:
+    """The tools of the server, for the files under `roots`."""
+
+    def __init__(self, roots: list[Path]) -> None:
+        if not roots:
+            raise ToolError("at least one --root folder is needed")
+        self.roots = [Path(r).expanduser().resolve() for r in roots]
+        for root in self.roots:
+            if not root.is_dir():
+                raise ToolError(f"{root} is not a folder")
+        self._models: dict[str, tuple[GraphModel, Any, str, threading.Lock]] = {}
+        self._loading = threading.Lock()
+
+    # --- search and describe ---------------------------------------------------------------
+
+    def search(
+        self, query: str = "", kind: str | None = None, license: str | None = None
+    ) -> list[dict[str, Any]]:
+        """Items whose record contains every word of `query`, of one `kind`, under `license`."""
+        if kind is not None and kind not in KINDS:
+            raise ToolError(f"kind: expected one of {', '.join(KINDS)}, got {kind!r}")
+        if license is not None and kind == "model":
+            raise ToolError(
+                "the licenses of models are in their cards: search models without license, "
+                "then describe each one"
+            )
+        words = query.lower().split()
+        found = []
+        for item in _items():
+            if kind is not None and item["kind"] != kind:
+                continue
+            if license is not None and str(item.get("license", "")).lower() != license.lower():
+                continue
+            text = json.dumps(item).lower()
+            if all(w in text for w in words):
+                found.append(item)
+        return found
+
+    def describe(self, name: str) -> dict[str, Any]:
+        """The record of a dataset, protocol or board of the catalogs, or the card and ports of
+        a pinned model."""
+        local = name.startswith("file://")  # a local model needs no catalog
+        for item in [] if local else _items():
+            if item["kind"] != "model" and item["name"] == name:
+                return {**item, "details": _details(item)}
+        folder, pinned = self._model_folder(name)
+        from tysirai.core.schema.graph import load_document
+        from tysirai.models.cards import CARD_NAME, ModelCard
+
+        card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
+        slots = graph_slots(_trusted_graph(load_document(folder / CONFIG_NAME)))
+        return {
+            "kind": "model",
+            "name": pinned,
+            "card": None
+            if card is None
+            else card.model_dump(mode="json", exclude={"files", "fidelity"}),
+            "ports": [asdict(s) for s in slots],
+        }
+
+    # --- run -------------------------------------------------------------------------------
+
+    def run(self, model: str, files: list[str]) -> dict[str, Any]:
+        """Run a pinned model on image files; one result per file, and the provenance."""
+        if not files:
+            raise ToolError("files: give at least one image file")
+        paths = [self._file(f) for f in files]
+        graph_model, card, pinned, lock = self._model(model)
+        inputs = [s for s in graph_slots(graph_model.graph) if s.kind == "In"]
+        if len(inputs) != 1 or inputs[0].type != "image":
+            ports = ", ".join(f"{s.name}: {s.type}" for s in inputs)
+            raise ToolError(f"{pinned}: run takes models with one image input, not ({ports})")
+        import torch
+
+        results = []
+        for given, path in zip(files, paths, strict=True):
+            image = _read_image(path)
+            # the SDK runs tools in threads; a model and its nodes (an OpenCV detector) are not
+            # safe to call from two threads at once
+            with lock, torch.no_grad():
+                outputs = graph_model(**{inputs[0].name: image})
+            results.append({"file": given, "outputs": {k: to_json(v) for k, v in outputs.items()}})
+        return {"model": pinned, "provenance": _provenance(graph_model, card), "results": results}
+
+    # --- validate --------------------------------------------------------------------------
+
+    def validate(
+        self, path: str | None = None, document: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        """Check a graph without loading any weight: a file under a root, or the document."""
+        from tysirai.core.graph import GraphError
+        from tysirai.core.schema import SchemaError, parse_document, read_raw
+        from tysirai.core.schema.migrate import migrate
+
+        if (path is None) == (document is None):
+            raise ToolError("give either path or document")
+        source = path or "document"
+        file = self._file(path) if path is not None else None  # a refusal is a tool error
+        try:
+            raw = read_raw(file) if file is not None else dict(document or {})
+            migrated, _ = migrate(raw, source=source)
+            _trusted_graph(parse_document(migrated, source=source))
+        except (SchemaError, GraphError) as exc:
+            return {"valid": False, "errors": list(exc.errors)}
+        except ToolError as exc:
+            return {"valid": False, "errors": [str(exc)]}
+        return {"valid": True, "errors": []}
+
+    # --- checks ----------------------------------------------------------------------------
+
+    def _file(self, given: str) -> Path:
+        """A file under a root; a relative path is read from the first root."""
+        if "://" in given:
+            raise ToolError(f"{given}: only local files under the roots are read, not URLs")
+        path = Path(given).expanduser()
+        path = (path if path.is_absolute() else self.roots[0] / path).resolve()
+        if not any(path.is_relative_to(root) for root in self.roots):
+            raise ToolError(f"{given}: outside the --root folders")
+        if not path.is_file():
+            raise ToolError(f"{given}: no such file")
+        return path
+
+    def _model_folder(self, name: str) -> tuple[Path, str]:
+        """The folder of a pinned model, fetched through the hosts, and its pinned name."""
+        from tysirai.api import fetch
+        from tysirai.hosts.names import LATEST, RefError, parse_ref
+
+        try:
+            ref = parse_ref(name)
+        except RefError as exc:
+            raise ToolError(str(exc)) from None
+        if ref.kind == "file":
+            assert ref.path is not None
+            folder = Path(ref.path).expanduser().resolve()
+            if not any(folder.is_relative_to(root) for root in self.roots):
+                raise ToolError(f"{name}: outside the --root folders")
+            for child in folder.rglob("*"):  # a link must not lead the readers out of the folder
+                if not child.resolve().is_relative_to(folder):
+                    raise ToolError(f"{name}: {child.name} points outside the model folder")
+            return folder, f"file://{folder.as_posix()}"
+        if ref.version is None or ref.version == LATEST:
+            raise ToolError(f"{name}: give a pinned version, for example {ref.repo}@v1")
+        folder, _ = fetch(name)
+        return folder, name
+
+    def _model(self, name: str) -> tuple[GraphModel, Any, str, threading.Lock]:
+        """A loaded model (kept for the next calls), its card if it has one, its pinned name,
+        and the lock that its calls hold."""
+        from tysirai.api import load
+        from tysirai.models.cards import CARD_NAME, ModelCard
+
+        if name in self._models:  # a loaded model does not wait for another one to load
+            return self._models[name]
+        with self._loading:
+            if name not in self._models:  # a pinned name does not change: resolved once
+                folder, pinned = self._model_folder(name)
+                # trust_code stays false: a graph that names foreign code is refused (7.7, 6.1)
+                model = load(pinned, trust_code=False).eval()
+                card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
+                self._models[name] = (model, card, pinned, threading.Lock())
+            return self._models[name]
+
+
+def to_json(value: Any) -> Any:
+    """An output as a JSON value: tensors as lists (or their shape when large)."""
+    import torch
+
+    if isinstance(value, torch.Tensor):
+        if value.numel() > MAX_VALUES:
+            return {"shape": list(value.shape), "dtype": str(value.dtype).removeprefix("torch.")}
+        return value.detach().cpu().tolist()
+    if isinstance(value, dict):
+        return {str(k): to_json(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [to_json(v) for v in value]
+    if value is None or isinstance(value, str | int | float | bool):
+        return value
+    return str(value)
+
+
+def _read_image(path: Path) -> Any:
+    """An image file as a uint8 tensor (1, 3, H, W), the input of the image ports."""
+    import numpy as np
+    import torch
+    from PIL import Image
+
+    with Image.open(path) as image:
+        array = np.asarray(image.convert("RGB"), dtype=np.uint8)
+    return torch.from_numpy(array.copy()).permute(2, 0, 1).unsqueeze(0)
+
+
+def _provenance(model: GraphModel, card: Any) -> dict[str, Any]:
+    """Version, host, licenses and training data of a loaded model (decision 18)."""
+    record: dict[str, Any] = {"name": model.loaded_from}
+    record.update({k: v for k, v in (model.provenance or {}).items() if k != "files"})
+    if card is None:  # a local model folder may have no card: say so, never omit the fields
+        record["licenses"] = "not stated: the model has no card"
+        record["training_data"] = "not stated: the model has no card"
+    else:
+        record["licenses"] = card.licenses.model_dump(mode="json")
+        record["training_data"] = [d.model_dump(mode="json") for d in card.lineage.training_data]
+    return record
+
+
+def _trusted_graph(doc: Any) -> Any:
+    """Build a graph only if it names registered node types and plain `torch.nn` classes, so
+    inspecting an untrusted graph never imports the code it names (trust_code stays false)."""
+    from tysirai.core.graph import Graph
+    from tysirai.core.model import untrusted_types
+
+    risky = untrusted_types(doc)
+    if risky:
+        raise ToolError(f"the graph names code outside the registered node types: {risky}")
+    return Graph.build(doc)
+
+
+def _items() -> list[dict[str, Any]]:
+    """The searchable records of the catalogs: datasets, protocols, boards and board models."""
+    from tysirai.catalog.source import core_root
+    from tysirai.catalog.tiers import list_cards
+    from tysirai.eval.protocol import Protocol, protocol_path
+    from tysirai.runs.leaderboard import load_board
+
+    root = core_root()
+    items: list[dict[str, Any]] = []
+    for found in list_cards().values():
+        card = found.card
+        items.append(
+            {
+                "kind": "dataset",
+                "name": f"{card.name}@{card.version}",
+                "title": card.title,
+                "tasks": list(card.tasks),
+                "license": card.license.name,
+            }
+        )
+    tasks = {}
+    for path in sorted((root / "protocols").glob("*/*.yaml")):
+        protocol = Protocol.load(path)
+        tasks[protocol.ref] = protocol.task
+        items.append(
+            {
+                "kind": "protocol",
+                "name": protocol.ref,
+                "title": protocol.title,
+                "task": protocol.task,
+            }
+        )
+    for path in sorted((root / "boards").glob("*.yaml")):
+        board = load_board(path)
+        task = tasks.get(board.protocol)
+        if task is None and protocol_path(board.protocol, root).is_file():
+            task = Protocol.load(protocol_path(board.protocol, root)).task
+        items.append(
+            {
+                "kind": "board",
+                "name": board.name,
+                "title": board.title,
+                "protocol": board.protocol,
+                "task": task,
+                "models": list(board.models),
+            }
+        )
+        # shortcut: models are those of the boards; their licenses come with describe (it
+        # fetches the card), so search by license covers datasets only. Upgrade with a model index.
+        for model in board.models:
+            items.append({"kind": "model", "name": model, "board": board.name, "task": task})
+    return items
+
+
+def _details(item: dict[str, Any]) -> dict[str, Any]:
+    """The full record of a catalog item for `describe`."""
+    from tysirai.catalog.source import core_root
+    from tysirai.catalog.tiers import list_cards
+    from tysirai.eval.protocol import Protocol, protocol_path
+
+    if item["kind"] == "dataset":
+        name = item["name"].rsplit("@", 1)[0]
+        card = list_cards()[name].card
+        return card.model_dump(mode="json", exclude={"variants"})
+    if item["kind"] == "protocol":
+        return Protocol.load(protocol_path(item["name"], core_root())).model_dump(mode="json")
+    return {}
+
+
+def build_server(roots: list[Path]) -> Any:
+    """The `MCPServer` with the four tools, for the files under `roots`."""
+    from mcp.server.mcpserver import MCPServer
+    from mcp.server.mcpserver.exceptions import ToolError as SDKToolError
+
+    from tysirai import __version__
+
+    tools = Tools(roots)
+
+    def answer(call: Callable[[], Any]) -> Any:
+        """The result of a tool, or its error as a message the agent can read (the SDK hides
+        the message of other exceptions)."""
+        try:
+            return call()
+        except Exception as exc:  # every failure of a tool is reported to the agent
+            raise SDKToolError(str(exc)) from exc
+
+    server = MCPServer(
+        name="tysirai",
+        version=__version__,
+        instructions=(
+            "TysirAI models and catalogs. Use search to find models, datasets, protocols and "
+            "boards, describe to read a card and the ports of a model, run to apply a pinned "
+            "model to image files under the server's roots, and validate to check a graph. "
+            "Every run result carries the licenses of the model: some are non-commercial."
+        ),
+    )
+
+    @server.tool()
+    def search(query: str = "", kind: str | None = None, license: str | None = None) -> list[dict]:
+        """Find models, datasets, protocols and boards. `query`: words that must all appear;
+        `kind`: model, dataset, protocol or board; `license`: an exact license name."""
+        return answer(lambda: tools.search(query, kind, license))
+
+    @server.tool()
+    def describe(name: str) -> dict:
+        """The card of a pinned model (org/name@v1) with its ports, or the record of a dataset
+        (org/name@v1), a protocol (pack/name@v1) or a board."""
+        return answer(lambda: tools.describe(name))
+
+    @server.tool()
+    def run(model: str, files: list[str]) -> dict:
+        """Run a pinned model (org/name@v1) on image files under the server's roots. Returns
+        the outputs of each file and the provenance (version, licenses, training data)."""
+        return answer(lambda: tools.run(model, files))
+
+    @server.tool()
+    def validate(path: str | None = None, document: dict | None = None) -> dict:
+        """Check a graph without running it: a graph file under the roots, or the document."""
+        return answer(lambda: tools.validate(path, document))
+
+    return server
