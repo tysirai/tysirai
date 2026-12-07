@@ -90,6 +90,9 @@ def table(protocol: str, runs: dict[str, dict]) -> list[str]:
             for d in r["record"]["identity"]["data"]
         }
     )
+    if len(variants) > 1:
+        # rows of one table must be comparable: never rank runs on different images together
+        raise SystemExit(f"{protocol}: runs on several dataset variants ({', '.join(variants)})")
     lines = [
         f"### `{protocol}`: {p.title}",
         "",
