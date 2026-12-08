@@ -77,10 +77,14 @@ tysirai evaluate tysirai/YuNet-FaceDet@v1 --protocol face/wider@v1 --device cpu
 tysirai evaluate tysirai/RetinaFace-MobileNet0.25-FaceDet@v1 --protocol face/wider@v1 --device cpu
 tysirai evaluate tysirai/CenterFace-FaceDet@v1 --protocol face/wider@v1 --device cpu
 tysirai evaluate tysirai/UltraLight-RFB640-FaceDet@v1 --protocol face/wider@v1 --device cpu
-tysirai leaderboard build catalog/boards/face-detection.yaml --out face-board
 ```
 
-The board specification `catalog/boards/face-detection.yaml` comes with the catalog pull request
-that follows this one; the last step needs it.
+The board specification is in the catalog, which the package does not install. The board is
+built from a clone of the repository with its catalog submodule:
+
+```bash
+git clone --recurse-submodules https://github.com/tysirai/tysirai
+tysirai leaderboard build tysirai/catalog/boards/face-detection.yaml --out face-board
+```
 
 The model folders were made by `scripts/face_detectors.py` (`configs`, then `stage`).
