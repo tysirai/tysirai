@@ -70,6 +70,13 @@ def train(
     ckpt_dir = out / "checkpoints"
     if out.exists() and any(out.iterdir()) and not resume:
         raise TrainingError(f"{out} is not empty; give another folder or resume=True")
+    saved = out / "recipe.json"
+    if resume and saved.is_file():
+        before = json.loads(saved.read_text(encoding="utf-8"))
+        now = recipe.model_dump(mode="json")
+        changed = sorted(k for k in before.keys() | now.keys() if before.get(k) != now.get(k))
+        if changed:
+            raise TrainingError(f"resume: the recipe differs from the run in {changed}")
     out.mkdir(parents=True, exist_ok=True)
 
     torch.manual_seed(recipe.seed)
@@ -82,8 +89,9 @@ def train(
     loss_fn = make_loss(recipe.loss.type, model, recipe.loss.logits)
     optimizer = _optimizer(recipe, model)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, _lr_factor(recipe))
-    # the precision is process-wide state in accelerate: reset it so each call sets its own
-    AcceleratorState._reset_state()
+    # the precision and the device are process-wide state in accelerate: reset them so each
+    # call sets its own
+    AcceleratorState._reset_state(reset_partial_state=True)
     accelerator = Accelerator(
         cpu=device == "cpu", mixed_precision=recipe.precision, device_placement=True
     )
@@ -162,15 +170,11 @@ def _model(recipe: Recipe, trust_code: bool) -> GraphModel:
     node, _, port = recipe.loss.logits.partition(":")
     if node not in model.graph.nodes or port not in model.graph.nodes[node].cls.outputs:
         raise TrainingError(f"loss.logits: the graph has no output {recipe.loss.logits!r}")
-    trained = Executor(model.graph, extra_outputs=[recipe.loss.logits])
-    _copy_nodes(model.executor, trained)
+    torch.manual_seed(recipe.seed)
+    trained = Executor(model.graph, extra_outputs=[recipe.loss.logits])  # new random weights
+    if recipe.init == "loaded":
+        _copy_nodes(model.executor, trained)
     model.executor = trained
-    if recipe.init == "scratch":
-        torch.manual_seed(recipe.seed)
-        for module in model.modules():
-            reset = getattr(module, "reset_parameters", None)
-            if callable(reset) and module is not model:
-                reset()
     return model
 
 

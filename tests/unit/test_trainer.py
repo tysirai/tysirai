@@ -236,3 +236,12 @@ def test_two_runs_with_different_precisions_in_one_process(tmp_path: Path) -> No
     train(_recipe(tmp_path, steps=1), tmp_path / "a", data=_data(), device="cpu")
     train(_recipe(tmp_path, steps=1, precision="bf16"), tmp_path / "b", data=_data(), device="cpu")
     assert (tmp_path / "b" / "model").is_dir()
+
+
+def test_resume_refuses_a_changed_recipe(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, steps=4)
+    train(recipe, tmp_path / "run", data=_data(), device="cpu", stop_after=2)
+    with pytest.raises(TrainingError, match=r"differs from the run in \['seed'\]"):
+        train(_recipe(tmp_path, steps=4, seed=1), tmp_path / "run", data=_data(), device="cpu",
+              resume=True)  # fmt: skip
+    train(recipe, tmp_path / "run", data=_data(), device="cpu", resume=True)
