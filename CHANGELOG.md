@@ -4,6 +4,15 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-12-08
+
+What the comparative STR study needs from TysirAI: ABINet trained on MJSynth and SynthText,
+rebuilt from the authors' checkpoint (its license allows non-commercial use only) and ranked on
+the STR board; Qwen3-VL-32B in FP8 over several GPUs; a latency benchmark in the setting of the
+study; DTR's keep-ratio resize; and evaluation on a subset of the datasets or with node
+arguments changed. GOT-OCR 2.0 runs about 5x faster with the same answers. The STR board
+snapshot with ABINet-Synth-STR is `2026.4`.
+
 ### Added
 
 - `tysirai evaluate --datasets` and `--set NODE.ARG=VALUE` (`datasets=` and `overrides=` of
@@ -17,8 +26,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - `vlm.External@1` takes `device_map` (`auto` and the other placements of `transformers`) to
   place a model too large for one GPU over all visible GPUs; the evaluator's move of the graph
   to a device leaves such a model in place. A pre-quantized FP8 repository loads quantized. The
-  `vlm` extra now needs `accelerate`, and the `kernels` extra of
-  `transformers` (FP8). Graphs without `device_map` keep their hash (#170).
+  `vlm` extra now needs `accelerate`, and the `kernels` extra of `transformers` (FP8). Graphs
+  without `device_map` keep their hash (#170).
 - `tysirai/Qwen3-VL-32B-FP8-STR`: Qwen3-VL-32B-Instruct in FP8 with the settings of the other
   STR VLMs, batches of 2 and `device_map: auto` (#170).
 - `tysirai benchmark-latency NAME@VERSION` and `tysirai.eval.latency.benchmark_latency`: time
@@ -28,7 +37,6 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - `tysirai models rebuild NAME --original FILE` (`tysirai.api.rebuild_model`): the weights of a
   `rebuild` model are made once into the local cache, and `tysirai.load` then loads the model
   by name, so it can be evaluated and ranked on a board (#180).
-
 - `tysirai/ABINet-Synth-STR@v1`, the ABINet of Fang et al. trained on MJSynth and SynthText,
   as a rebuild model: its license allows non-commercial use only, so the host publishes the
   graph and the weight map, and users rebuild the weights from the authors' checkpoint. The
@@ -43,6 +51,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Checkpoint safety: numpy scalars (for example a saved best accuracy) no longer stop the scan
   of a training checkpoint, and `torch.load` reads them with `weights_only=True`. Numpy arrays
   and every other global are still refused (#173).
+
+### Fixed
+
+- `vlm.External@1` no longer passes `stop_strings` to `generate` when the stop string is one
+  known token: that token is already the end token, and transformers rebuilt the stop-string
+  criteria over the whole vocabulary at every call. GOT-OCR 2.0 runs about 5x faster with the
+  same answers (#169).
 
 ## [0.0.8] - 2026-12-08
 
@@ -89,13 +104,6 @@ points higher), whose cause is not known. The face board snapshot of this releas
   DAN-STR and ASTER-STR: on 90 checked samples the current DTR code with the same weights gives
   our prediction on 86, so DTR's prediction file was most likely made with another version of
   its code.
-
-### Fixed
-
-- `vlm.External@1` no longer passes `stop_strings` to `generate` when the stop string is one
-  known token: that token is already the end token, and transformers rebuilt the stop-string
-  criteria over the whole vocabulary at every call. GOT-OCR 2.0 runs about 5x faster with the
-  same answers (#169).
 
 ## [0.0.7] - 2026-12-07
 
