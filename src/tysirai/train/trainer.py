@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -28,7 +29,8 @@ from typing import Any
 import torch
 
 from tysirai.core.executor import Executor
-from tysirai.core.model import GraphModel
+from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
+from tysirai.core.schema.graph import load_document
 from tysirai.train import checkpoint
 from tysirai.train.losses import make_loss
 from tysirai.train.recipe import Recipe
@@ -58,9 +60,12 @@ def train(
     (for jobs with a time limit); `resume=True` continues from the last checkpoint in `out`.
     """
     from accelerate import Accelerator
+    from accelerate.state import AcceleratorState
 
     say = progress or (lambda message: None)
     recipe = recipe if isinstance(recipe, Recipe) else Recipe.load(recipe)
+    if stop_after is not None and stop_after < 1:
+        raise TrainingError(f"stop_after must be positive, got {stop_after}")
     out = Path(out)
     ckpt_dir = out / "checkpoints"
     if out.exists() and any(out.iterdir()) and not resume:
@@ -77,6 +82,8 @@ def train(
     loss_fn = make_loss(recipe.loss.type, model, recipe.loss.logits)
     optimizer = _optimizer(recipe, model)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, _lr_factor(recipe))
+    # the precision is process-wide state in accelerate: reset it so each call sets its own
+    AcceleratorState._reset_state()
     accelerator = Accelerator(
         cpu=device == "cpu", mixed_precision=recipe.precision, device_placement=True
     )
@@ -86,20 +93,24 @@ def train(
     step = 0
     log = out / "log.jsonl"
     if resume and (last := checkpoint.latest(ckpt_dir)) is not None:
-        step = checkpoint.load(last, inner, optimizer, schedule)
+        step = checkpoint.load(last, inner, optimizer, schedule, accelerator.scaler)
         _cut_log(log, step)
         say(f"resumed at step {step} from {last.name}")
+    elif resume and log.is_file():
+        log.unlink()  # steps logged before any checkpoint are run again
+        say("no checkpoint: restarting from step 0")
     (out / "recipe.json").write_text(
         json.dumps(recipe.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8"
     )
     end = recipe.steps if stop_after is None else min(recipe.steps, step + stop_after)
     model.train()
+    order_epoch, order = -1, torch.empty(0, dtype=torch.long)
     with log.open("a", encoding="utf-8", newline="\n") as lines:
         while step < end:
             epoch, index = divmod(step, batches_per_epoch)
-            order = torch.randperm(
-                len(rows), generator=torch.Generator().manual_seed(recipe.seed + epoch)
-            )
+            if epoch != order_epoch:
+                seed = torch.Generator().manual_seed(recipe.seed + epoch)
+                order_epoch, order = epoch, torch.randperm(len(rows), generator=seed)
             picked = order[index * recipe.batch_size : (index + 1) * recipe.batch_size]
             batch = rows[picked.tolist()]
             images = _images(batch[recipe.data.media], recipe, inner, input_name)
@@ -125,7 +136,7 @@ def train(
             lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
             lines.flush()
             if step % recipe.checkpoint_every == 0 or step == end:
-                checkpoint.save(ckpt_dir, step, inner, optimizer, schedule)
+                checkpoint.save(ckpt_dir, step, inner, optimizer, schedule, accelerator.scaler)
                 say(f"step {step}: loss {value:.4f}")
     if step < recipe.steps:
         say(f"stopped at step {step} of {recipe.steps}; resume to continue")
@@ -137,6 +148,12 @@ def _model(recipe: Recipe, trust_code: bool) -> GraphModel:
     """The model of the recipe, with an executor that also returns the scores of the loss."""
     source = Path(recipe.model)
     if source.suffix in (".json", ".yaml", ".yml") and source.is_file():
+        risky = [] if trust_code else untrusted_types(load_document(source))
+        if risky:
+            raise UntrustedCodeError(
+                f"{source.name} names code that building it would run: {risky}. "
+                "Review the file, then train with trust_code=True"
+            )
         model = GraphModel(source)
     else:
         from tysirai.api import load
@@ -146,7 +163,7 @@ def _model(recipe: Recipe, trust_code: bool) -> GraphModel:
     if node not in model.graph.nodes or port not in model.graph.nodes[node].cls.outputs:
         raise TrainingError(f"loss.logits: the graph has no output {recipe.loss.logits!r}")
     trained = Executor(model.graph, extra_outputs=[recipe.loss.logits])
-    trained.load_state_dict(model.executor.state_dict(), strict=False)
+    _copy_nodes(model.executor, trained)
     model.executor = trained
     if recipe.init == "scratch":
         torch.manual_seed(recipe.seed)
@@ -219,15 +236,30 @@ def _lr_factor(recipe: Recipe) -> Callable[[int], float]:
     return factor
 
 
+def _copy_nodes(source: Executor, target: Executor) -> None:
+    """Copy the weights of each node built in both executors, matched by graph node name (the
+    module keys of a node can differ between executors that build different nodes)."""
+    for name in target.keys:
+        if name in source.keys:
+            target.node(name).load_state_dict(source.node(name).state_dict())
+
+
 def _cut_log(log: Path, step: int) -> None:
-    """Drop the log lines after the checkpoint, so a resumed run logs each step once."""
-    if log.is_file():
-        kept = [
-            line
-            for line in log.read_text(encoding="utf-8").splitlines()
-            if line and json.loads(line)["step"] <= step
-        ]
-        log.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n")
+    """Keep the first `step` log lines (steps 1 to `step`), so a resumed run logs each step
+    once. The lines after them may be an interrupted record and are not read."""
+    if not log.is_file():
+        return
+    kept = log.read_text(encoding="utf-8").splitlines()[:step]
+    for i, line in enumerate(kept, 1):
+        try:
+            ok = json.loads(line)["step"] == i
+        except (ValueError, KeyError, TypeError):
+            ok = False
+        if not ok:
+            raise TrainingError(f"{log}: line {i} is not the record of step {i}")
+    tmp = log.with_name(log.name + ".tmp")
+    tmp.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n")
+    os.replace(tmp, log)  # the log is replaced whole or not at all
 
 
 def _finish(out: Path, model: GraphModel, recipe: Recipe, device: Any) -> Path:
@@ -236,7 +268,7 @@ def _finish(out: Path, model: GraphModel, recipe: Recipe, device: Any) -> Path:
     from tysirai.runs.provenance import environment
 
     final = GraphModel(model.document)
-    final.load_state_dict(model.state_dict(), strict=False)
+    _copy_nodes(model.executor, final.executor)
     folder = final.save_pretrained(out / "model")
     record = {
         "model": recipe.model,

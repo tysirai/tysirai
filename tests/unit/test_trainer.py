@@ -149,3 +149,90 @@ def test_the_command_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     assert result.exit_code == 0, result.output
     assert (tmp_path / "run" / "model" / "config.json").is_file()
     assert callable(tysirai.train)  # tysirai.train(recipe, out) is the same function
+
+
+@register_node("traintest.Classes@1")
+class Classes(Node):
+    """Two classes from the mean colour of an image: dark (0) or bright (1)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "logits": Tensor("B", 2),
+        "score": Tensor("B", semantic="age.real"),
+    }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear = torch.nn.Linear(3, 2)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        logits = self.linear(inputs["images"].float().mean(dim=(2, 3)) / 255)
+        return {"logits": logits, "score": logits.argmax(1).float()}
+
+
+def test_cross_entropy_on_class_ids(tmp_path: Path) -> None:
+    graph = {
+        "schema": "graph/1",
+        "inputs": {"images": "image"},
+        "nodes": {"cls": {"type": "traintest.Classes@1", "inputs": {"images": "images"}}},
+        "outputs": {"age:score": "cls:score"},
+    }
+    (tmp_path / "classes.json").write_text(json.dumps(graph), encoding="utf-8")
+    images = [PIL.fromarray(np.full((4, 4, 3), 20 if i % 2 == 0 else 240, np.uint8))
+              for i in range(8)]  # fmt: skip
+    rows = datasets.Dataset.from_dict({"image": images, "label": [i % 2 for i in range(8)]})
+    recipe = _recipe(tmp_path, model=str(tmp_path / "classes.json"),
+                     loss={"type": "cross_entropy", "logits": "cls:logits"},
+                     data={"train": [{"dataset": "toy/Text@v1", "split": "train"}],
+                           "target": "label"},
+                     steps=60, checkpoint_every=100)  # fmt: skip
+    train(recipe, tmp_path / "run", data=rows, device="cpu")
+    losses = _losses(tmp_path / "run")
+    assert sum(losses[-5:]) < 0.5 * sum(losses[:5])
+
+
+def test_a_ctc_target_longer_than_the_frames_is_refused(tmp_path: Path) -> None:
+    from tysirai.train.losses import LossError
+
+    rows = _data(4).map(lambda r: {"text": "aaaaa"})  # 5 + 4 repeats > 8 frames
+    with pytest.raises(LossError, match="needs 9 frames"):
+        train(_recipe(tmp_path, steps=1), tmp_path / "run", data=rows, device="cpu")
+
+
+def test_resume_edge_cases(tmp_path: Path) -> None:
+    with pytest.raises(TrainingError, match="stop_after"):
+        train(_recipe(tmp_path), tmp_path / "a", data=_data(), device="cpu", stop_after=0)
+    out = tmp_path / "b"  # steps logged before a first checkpoint, then the process died
+    out.mkdir()
+    (out / "log.jsonl").write_text('{"step": 1, "loss": 1.0, "lr": 0.1}\n', encoding="utf-8")
+    train(_recipe(tmp_path, steps=3), out, data=_data(), device="cpu", resume=True)
+    assert [json.loads(x)["step"] for x in (out / "log.jsonl").read_text().splitlines()] == [
+        1,
+        2,
+        3,
+    ]
+
+
+def test_the_log_is_cut_at_the_checkpoint(tmp_path: Path) -> None:
+    from tysirai.train.trainer import _cut_log
+
+    log = tmp_path / "log.jsonl"
+    log.write_text('{"step": 1}\n{"step": 2}\n{"step": 3, "lo', encoding="utf-8")
+    _cut_log(log, 2)  # the interrupted record of step 3 is dropped without being read
+    assert log.read_text(encoding="utf-8") == '{"step": 1}\n{"step": 2}\n'
+    log.write_text('{"step": 1}\nbroken\n', encoding="utf-8")
+    with pytest.raises(TrainingError, match="line 2"):
+        _cut_log(log, 2)
+
+
+def test_a_malformed_recipe_file_is_a_value_error(tmp_path: Path) -> None:
+    path = tmp_path / "bad.yaml"
+    path.write_text("steps: [1, 2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a valid YAML"):
+        Recipe.load(path)
+
+
+def test_two_runs_with_different_precisions_in_one_process(tmp_path: Path) -> None:
+    train(_recipe(tmp_path, steps=1), tmp_path / "a", data=_data(), device="cpu")
+    train(_recipe(tmp_path, steps=1, precision="bf16"), tmp_path / "b", data=_data(), device="cpu")
+    assert (tmp_path / "b" / "model").is_dir()

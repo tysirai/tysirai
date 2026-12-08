@@ -597,6 +597,8 @@ def train_command(
     """Train the model of a recipe (needs [train]); the trained model is written to OUT/model."""
     from pydantic import ValidationError
 
+    from tysirai.core.model import UntrustedCodeError
+    from tysirai.data.loaders import DataNotFoundError
     from tysirai.train.losses import LossError
     from tysirai.train.trainer import TrainingError, train
 
@@ -611,6 +613,9 @@ def train_command(
     except (ValidationError, LossError, TrainingError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(2) from None
+    except (DataNotFoundError, UntrustedCodeError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
     except (OSError, RuntimeError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None

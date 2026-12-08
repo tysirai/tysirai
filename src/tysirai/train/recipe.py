@@ -92,5 +92,8 @@ class Recipe(_Strict):
     def load(cls, path: str | Path) -> Recipe:
         """Read a recipe from a YAML or JSON file."""
         text = Path(path).read_text(encoding="utf-8")
-        data: Any = yaml.safe_load(text)
+        try:
+            data: Any = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise ValueError(f"{path}: not a valid YAML or JSON recipe: {exc}") from None
         return cls.model_validate(data)

@@ -11,6 +11,7 @@ Built on: torch.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from itertools import pairwise
 from typing import Any
 
 import torch
@@ -37,7 +38,7 @@ def make_loss(kind: str, model: GraphModel, logits: str) -> Any:
 def _alphabet(model: GraphModel, logits: str) -> list[str]:
     """The classes of the CTC decoder that reads `logits` (class 0 the blank)."""
     for name, bound in model.graph.nodes.items():
-        if logits in bound.inputs.values():
+        if name in model.executor.keys and logits in bound.inputs.values():  # built nodes only
             module = model.executor.node(name)
             characters = getattr(module, "character", None)
             if characters is not None and characters[0] == "[blank]":
@@ -58,6 +59,11 @@ def _ctc(alphabet: list[str]) -> Any:
         codes = [encode(t) for t in targets]
         log_probs = scores.float().log_softmax(2).permute(1, 0, 2)  # (T, B, K)
         steps, batch = log_probs.shape[:2]
+        for text, code in zip(targets, codes, strict=True):
+            # each repeat of a character needs a blank between: zero_infinity would hide it
+            need = len(code) + sum(a == b for a, b in pairwise(code))
+            if need > steps:
+                raise LossError(f"the target {text!r} needs {need} frames; the model gives {steps}")
         flat = torch.tensor([c for code in codes for c in code], dtype=torch.long)
         return F.ctc_loss(
             log_probs,

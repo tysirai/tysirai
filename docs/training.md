@@ -23,7 +23,6 @@ init: scratch                       # scratch: new random weights; loaded: start
 data:
   train:
     - {dataset: tysirai/MJSynth-STR@v1, split: train}
-    - {dataset: tysirai/SynthText-STR@v1, split: train}
   media: image                      # the column fed to the graph input
   target: text                      # the column the loss compares with
   resize: [32, 100]                 # height and width of every image of a batch
