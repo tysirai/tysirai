@@ -15,7 +15,7 @@ from tysirai.core.graph import GraphError
 from tysirai.core.model import GraphModel, UntrustedCodeError
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
-from tysirai.core.types import Port, Tensor, Text
+from tysirai.core.types import ELLIPSIS, Port, Tensor, Text
 
 
 @register_node("composetest.Features@1")
@@ -57,6 +57,17 @@ class Words(Node):
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         return {"score": torch.tensor([float(len(t)) for t in inputs["features"]])}
+
+
+@register_node("composetest.AnyScore@1")
+class AnyScore(Node):
+    """A score from any tensor: no shape or tag is asked of its input."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", ELLIPSIS)}
+    outputs: ClassVar[dict[str, Port]] = {"score": Tensor("B", semantic="age.real")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"score": inputs["x"].float().flatten(1).sum(1)}
 
 
 def _component(folder: Path, node: str, kind: str, out: str, weight: float) -> str:
@@ -176,3 +187,39 @@ def test_build_loads_components_by_name(parts: dict[str, str]) -> None:
     foreign["nodes"]["extra"] = {"type": "os.system", "inputs": {"input": "images"}}
     with pytest.raises(UntrustedCodeError, match=r"os\.system"):
         tysirai.build(foreign)
+
+
+def test_a_binding_must_fit_the_public_input_of_the_component(tmp_path: Path) -> None:
+    # the component takes features, but its node takes any tensor: the image must be refused
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {"any": {"type": "composetest.AnyScore@1", "inputs": {"x": "x"}}},
+        "outputs": {"age:score": "any:score"},
+    }
+    GraphModel(doc).save_pretrained(tmp_path / "same")
+    stack = {
+        "schema": "graph/1",
+        "inputs": {"images": "image"},
+        "nodes": {"c": {"type": "graph", "source": "file://" + (tmp_path / "same").as_posix(),
+                        "inputs": {"x": "images"}}},
+        "outputs": {"score": "c:age:score"},
+    }  # fmt: skip
+    with pytest.raises(GraphError, match=r"nodes\.c\.inputs\.x"):
+        compose(stack)
+
+
+def test_inlined_names_must_not_clash(parts: dict[str, str]) -> None:
+    clash = json.loads(json.dumps(STACK))
+    clash["nodes"]["det__n"] = {"type": "torch.nn.Identity", "inputs": {"x": "images"}}
+    with pytest.raises(GraphError, match="det__n: the name is used twice"):
+        compose(clash, slots={"detector": parts["det2"], "head": parts["head"]})
+
+
+def test_params_of_the_stack_are_kept(parts: dict[str, str]) -> None:
+    doc = json.loads(json.dumps(STACK))
+    doc["nodes"]["drop"] = {"type": "torch.nn.Dropout", "args": {"p": 0.0},
+                            "inputs": {"x": "head:age:score"}}  # fmt: skip
+    doc["params"] = {"det.p": "drop.p"}  # a public name that starts like a component
+    stack = compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
+    assert stack.document.params == {"det.p": "drop.p"}

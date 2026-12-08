@@ -28,6 +28,7 @@ from tysirai.core.graph import GraphError
 from tysirai.core.model import GraphModel
 from tysirai.core.schema import GraphDocument, load_document
 from tysirai.core.schema.nodes import NodeSpec
+from tysirai.core.types import PortTypeError, check_compatible
 
 SEP = "__"
 """Between the name of a component node and the names of its inlined nodes (`det__yunet`)."""
@@ -77,6 +78,7 @@ def compose(
         raise GraphError(errors)
     flat = flatten(doc, {n: m.document for n, m in components.items()})
     model = GraphModel(flat)
+    _check_inputs(doc, components, model)
     for name, component in components.items():
         for inner in component.executor.keys:
             outer = f"{name}{SEP}{inner}"
@@ -86,6 +88,49 @@ def compose(
                 )
     model.components = sources
     return model
+
+
+def _check_inputs(
+    doc: GraphDocument, components: Mapping[str, GraphModel], stack: GraphModel
+) -> None:
+    """Each binding of a component input must fit the public input type of the component, not
+    only the nodes inside it (a `features` input may feed a node that takes any tensor)."""
+    parts = {n: m.document for n, m in components.items()}
+    errors = []
+    for name, component in components.items():
+        for port_name, ref in doc.nodes[name].inputs.items():
+            flat_ref = _resolve(ref, parts)
+            if flat_ref is None or port_name not in component.document.inputs:
+                continue  # reported by flatten
+            producer = (
+                stack.graph.output_port(flat_ref)
+                if ":" in flat_ref
+                else stack.graph.input_port(flat_ref)[0]
+            )
+            try:
+                check_compatible(
+                    producer,
+                    component.graph.input_port(port_name)[0],
+                    producer_name=ref,
+                    consumer_name=f"{name}.{port_name}",
+                )
+            except PortTypeError as exc:
+                errors.append(f"nodes.{name}.inputs.{port_name}: {exc}")
+    if errors:
+        raise GraphError(errors)
+
+
+def _resolve(ref: str, parts: Mapping[str, GraphDocument]) -> str | None:
+    """A binding of the stack in the flat graph: a read of a component output becomes its
+    producing node (`det:face:boxes` to `det__yunet:boxes`); None for an unknown output."""
+    node, _, public = ref.partition(":")
+    if node not in parts or not public:
+        return ref
+    produced = parts[node].outputs.get(public)
+    if produced is None:
+        return None
+    inner, _, port = produced.partition(":")
+    return f"{node}{SEP}{inner}:{port}"
 
 
 def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocument:
@@ -99,24 +144,26 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
 
     def outer(ref: str, where: str) -> str:
         """A binding of the stack, with reads of component outputs replaced by their producer."""
-        node, _, public = ref.partition(":")
-        if node not in parts or not public:
-            return ref
-        produced = parts[node].outputs.get(public)
-        if produced is None:
+        flat = _resolve(ref, parts)
+        if flat is None:
+            node, _, public = ref.partition(":")
             errors.append(
                 f"{where}: the component {node!r} has no output {public!r}; "
                 f"outputs: {sorted(parts[node].outputs)}"
             )
             return ref
-        inner, _, port = produced.partition(":")
-        return f"{node}{SEP}{inner}:{port}"
+        return flat
+
+    def add(name: str, spec: NodeSpec) -> None:
+        if name in nodes:  # an outer node det__n and the node n of component det
+            errors.append(f"nodes.{name}: the name is used twice once the components are inlined")
+        nodes[name] = spec
 
     nodes: dict[str, NodeSpec] = {}
     for name, spec in doc.nodes.items():
         bindings = {p: outer(r, f"nodes.{name}.inputs.{p}") for p, r in spec.inputs.items()}
         if name not in parts:
-            nodes[name] = spec.model_copy(update={"inputs": bindings})
+            add(name, spec.model_copy(update={"inputs": bindings}))
             continue
         part = parts[name]
         extra = set(bindings) - set(part.inputs)
@@ -132,9 +179,9 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
             for p, r in inner.inputs.items():
                 n, sep, port = r.partition(":")
                 inputs[p] = f"{name}{SEP}{n}:{port}" if sep else bindings.get(r, r)
-            nodes[f"{name}{SEP}{inner_name}"] = inner.model_copy(update={"inputs": inputs})
+            add(f"{name}{SEP}{inner_name}", inner.model_copy(update={"inputs": inputs}))
     outputs = {k: outer(v, f"outputs.{k}") for k, v in doc.outputs.items()}
-    params = {k: v for k, v in doc.params.items() if k.partition(".")[0] not in parts}
+    params = dict(doc.params)  # they name nodes of the stack: a graph node has no arguments
     for name, part in parts.items():
         for public, ref in part.params.items():
             params[f"{name}.{public}"] = f"{name}{SEP}{ref}"
