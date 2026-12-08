@@ -6,11 +6,12 @@ model, so it runs once per dataset: its outputs are kept per sample in the local
 
 The key is the hash of the prefix graph, the outputs that the protocol reads from it, the media
 column fed to it, the dataset (its card, the variant of the copy and the files of the splits
-with their SHA-256), the resolved versions of the prefix node types and the device type, so a
-change of any of them starts a new cache. The weights of the prefix nodes are pinned by their
-node types and arguments. The prefix must give each sample the same output whatever the other
-samples of its batch; outputs of different shapes are not read from the cache. The cache is safe
-to delete.
+with their SHA-256 and the variant of the copy of each split), the resolved versions of the
+prefix node types, the hash of the weights of the built prefix and the device type, so a change
+of any of them starts a new cache. A prefix with randomly initialized weights gets a new key on
+each run, so its outputs are never reused. The prefix must give each sample the same output
+whatever the other samples of its batch; outputs of different shapes are not read from the
+cache. The cache is safe to delete.
 
 The files of a split are hashed, not the files they point to: an image column that holds only
 the paths of local image files is not covered, and the cache must be deleted when those images
@@ -40,11 +41,13 @@ def prefix_key(
     reads: dict[str, Any],
     data: dict[str, Any],
     device: str,
+    *,
+    weights: str = "",
 ) -> str:
     """The cache key of a prefix graph: `types` maps its nodes to their resolved versioned
     types, `reads` names what the protocol takes from it (the output, the found flag, the media
     column), `data` identifies the dataset entry (card, variant, files of the splits), `device`
-    is the device type."""
+    is the device type, `weights` the hash of the weights of the built prefix."""
     return canonical_hash(
         {
             "prefix": canonical_hash(prefix_doc),
@@ -52,6 +55,7 @@ def prefix_key(
             "reads": reads,
             "data": data,
             "device": device,
+            "weights": weights,
         }
     )
 

@@ -256,6 +256,7 @@ def test_the_prefix_cache_key() -> None:
         prefix_key(PREFIX, t, reads, {**data, "variant": "crops"}, "cpu"),
         prefix_key(PREFIX, t, reads, {**data, "card": "d" * 64}, "cpu"),
         prefix_key(PREFIX, t, reads, data, "cuda"),
+        prefix_key(PREFIX, t, reads, data, "cpu", weights="e" * 64),  # other initial weights
     ]
     assert base not in changed and len(set(changed)) == len(changed)
 

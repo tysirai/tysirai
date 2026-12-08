@@ -401,11 +401,13 @@ def _make_run(
             }
             data_id = {
                 "card": canonical_hash(srcs[0].card.model_dump(mode="json")),
-                "variant": srcs[0].copy.variant,
+                "variant": [src.copy.variant for src in srcs],  # chosen per split
                 "files": [[rel, sha] for src in srcs for rel, sha in src.files.items()],
             }
             types = {name: b.node_type.name for name, b in prefix.graph.nodes.items()}
-            key = prefix_key(prefix_doc, types, reads, data_id, torch_device.type)
+            key = prefix_key(
+                prefix_doc, types, reads, data_id, torch_device.type, weights=weights_hash(prefix)
+            )
             cache = PrefixCache(key)
             caches[entry.name] = cache.key
             if len(cache):
