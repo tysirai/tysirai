@@ -1,4 +1,71 @@
-"""Losses attached to output keys.
+"""Losses on a graph output: `ctc` for STR models with a CTC decoder, `cross_entropy` for
+classes.
+
+A loss reads the scores of one graph output (`node:port`, from the recipe) and the target
+column of the batch. The CTC loss takes its alphabet from the node that decodes those scores
+(`str.CTCTokenizer`: class 0 is the blank), so the labels are encoded as the model decodes them.
 
 Built on: torch.
 """
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Any
+
+import torch
+from torch.nn import functional as F
+
+from tysirai.core.model import GraphModel
+
+
+class LossError(ValueError):
+    """The loss does not fit the model or the data."""
+
+
+def make_loss(kind: str, model: GraphModel, logits: str) -> Any:
+    """The loss function `(scores, targets) -> loss` of the recipe."""
+    if kind == "cross_entropy":
+        return lambda scores, targets: F.cross_entropy(
+            scores, torch.as_tensor(targets, device=scores.device)
+        )
+    if kind == "ctc":
+        return _ctc(_alphabet(model, logits))
+    raise LossError(f"unknown loss {kind!r}")
+
+
+def _alphabet(model: GraphModel, logits: str) -> list[str]:
+    """The classes of the CTC decoder that reads `logits` (class 0 the blank)."""
+    for name, bound in model.graph.nodes.items():
+        if logits in bound.inputs.values():
+            module = model.executor.node(name)
+            characters = getattr(module, "character", None)
+            if characters is not None and characters[0] == "[blank]":
+                return list(characters)
+    raise LossError(f"no CTC decoder (str.CTCTokenizer) reads {logits!r}")
+
+
+def _ctc(alphabet: list[str]) -> Any:
+    index = {c: i for i, c in enumerate(alphabet) if i > 0}
+    cased = any(c != c.lower() for c in index)
+
+    def encode(text: str) -> list[int]:
+        # as DTR: a model without upper case reads lower case; other characters are dropped
+        text = text if cased else text.lower()
+        return [index[c] for c in text if c in index]
+
+    def loss(scores: torch.Tensor, targets: Sequence[str]) -> torch.Tensor:
+        codes = [encode(t) for t in targets]
+        log_probs = scores.float().log_softmax(2).permute(1, 0, 2)  # (T, B, K)
+        steps, batch = log_probs.shape[:2]
+        flat = torch.tensor([c for code in codes for c in code], dtype=torch.long)
+        return F.ctc_loss(
+            log_probs,
+            flat.to(scores.device),
+            input_lengths=torch.full((batch,), steps, dtype=torch.long),
+            target_lengths=torch.tensor([len(c) for c in codes], dtype=torch.long),
+            blank=0,
+            zero_infinity=True,
+        )
+
+    return loss

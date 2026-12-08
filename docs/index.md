@@ -7,6 +7,7 @@
 - [Dataset cards](dataset-cards.md): `card.yaml` of a dataset, its fields and its checks; the STR catalog.
 - [Datasets: local copies, scan and load](data.md): `tysirai data scan`, `tysirai data list`, `tysirai.load_dataset`.
 - [Protocols](protocols.md): `protocol/2`, prefix graphs, the text and numeric metrics, `str/benchmark@v1` and the age protocols.
+- [Training](training.md): `tysirai train`, recipes, the CTC and cross-entropy losses, checkpoints and exact resume.
 - [Evaluation and runs](evaluation.md): `tysirai evaluate`, run ids, run folders, `tysirai runs merge`.
 - [STR models: measured results](str-results.md): the 18 STR models and the 7 VLMs on `str/benchmark@v1`, complexity, and the differences with DTR.
 - [Leaderboards](leaderboards.md): board specifications, `tysirai leaderboard build`, and the files of a built board.

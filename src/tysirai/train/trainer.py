@@ -1,4 +1,249 @@
-"""Training loop.
+"""Training of a graph from a recipe (TYSIR.md, Section 8; step 1.1).
 
-Built on: accelerate.
+`train(recipe, out)` loads the model, builds the loss on the graph output named by the recipe,
+and runs `recipe.steps` optimizer steps. The output folder holds:
+
+1. `recipe.json`: the recipe as it was run;
+2. `log.jsonl`: one line per step (`step`, `loss`, `lr`);
+3. `checkpoints/step-<N>/`: the state for exact resume (`tysirai.train.checkpoint`);
+4. `model/`: the trained model, saved with `save_pretrained` (load it with
+   `GraphModel.from_pretrained` or evaluate it as `file://<out>/model`);
+5. `train.json`: the model source, the framework version and the environment.
+
+The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the
+random states, so a run stopped and resumed (`resume=True`) gives the same steps as a run
+that was never stopped.
+
+Built on: accelerate, torch, datasets.
 """
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from tysirai.core.executor import Executor
+from tysirai.core.model import GraphModel
+from tysirai.train import checkpoint
+from tysirai.train.losses import make_loss
+from tysirai.train.recipe import Recipe
+
+__all__ = ["TrainingError", "train"]
+
+
+class TrainingError(RuntimeError):
+    """The recipe does not fit the model or the data."""
+
+
+def train(
+    recipe: Recipe | str | Path,
+    out: str | Path,
+    *,
+    resume: bool = False,
+    device: str | None = None,
+    data: Any = None,
+    stop_after: int | None = None,
+    trust_code: bool = False,
+    progress: Callable[[str], None] | None = None,
+) -> Path:
+    """Train the model of `recipe` into the folder `out`; return the folder of the model.
+
+    `data` replaces the training data of the recipe (a `datasets.Dataset` with the media and
+    target columns). `stop_after` stops after that many steps of this call, with a checkpoint
+    (for jobs with a time limit); `resume=True` continues from the last checkpoint in `out`.
+    """
+    from accelerate import Accelerator
+
+    say = progress or (lambda message: None)
+    recipe = recipe if isinstance(recipe, Recipe) else Recipe.load(recipe)
+    out = Path(out)
+    ckpt_dir = out / "checkpoints"
+    if out.exists() and any(out.iterdir()) and not resume:
+        raise TrainingError(f"{out} is not empty; give another folder or resume=True")
+    out.mkdir(parents=True, exist_ok=True)
+
+    torch.manual_seed(recipe.seed)
+    model = _model(recipe, trust_code)
+    (input_name,) = _single_input(model)
+    rows = data if data is not None else _data(recipe)
+    batches_per_epoch = len(rows) // recipe.batch_size
+    if batches_per_epoch == 0:
+        raise TrainingError(f"{len(rows)} samples: fewer than one batch of {recipe.batch_size}")
+    loss_fn = make_loss(recipe.loss.type, model, recipe.loss.logits)
+    optimizer = _optimizer(recipe, model)
+    schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, _lr_factor(recipe))
+    accelerator = Accelerator(
+        cpu=device == "cpu", mixed_precision=recipe.precision, device_placement=True
+    )
+    model, optimizer, schedule = accelerator.prepare(model, optimizer, schedule)
+    inner: GraphModel = accelerator.unwrap_model(model)
+
+    step = 0
+    log = out / "log.jsonl"
+    if resume and (last := checkpoint.latest(ckpt_dir)) is not None:
+        step = checkpoint.load(last, inner, optimizer, schedule)
+        _cut_log(log, step)
+        say(f"resumed at step {step} from {last.name}")
+    (out / "recipe.json").write_text(
+        json.dumps(recipe.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8"
+    )
+    end = recipe.steps if stop_after is None else min(recipe.steps, step + stop_after)
+    model.train()
+    with log.open("a", encoding="utf-8", newline="\n") as lines:
+        while step < end:
+            epoch, index = divmod(step, batches_per_epoch)
+            order = torch.randperm(
+                len(rows), generator=torch.Generator().manual_seed(recipe.seed + epoch)
+            )
+            picked = order[index * recipe.batch_size : (index + 1) * recipe.batch_size]
+            batch = rows[picked.tolist()]
+            images = _images(batch[recipe.data.media], recipe, inner, input_name)
+            images = (
+                images.to(accelerator.device)
+                if isinstance(images, torch.Tensor)
+                else [t.to(accelerator.device) for t in images]
+            )
+            with accelerator.autocast():
+                scores = inner.executor.run({input_name: images})["values"][recipe.loss.logits]
+                loss = loss_fn(scores, batch[recipe.data.target])
+            accelerator.backward(loss)
+            if recipe.grad_clip is not None:
+                accelerator.clip_grad_norm_(model.parameters(), recipe.grad_clip)
+            lr = optimizer.param_groups[0]["lr"]
+            optimizer.step()
+            schedule.step()
+            optimizer.zero_grad()
+            step += 1
+            value = float(loss.detach())
+            if not math.isfinite(value):
+                raise TrainingError(f"step {step}: the loss is {value}")
+            lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
+            lines.flush()
+            if step % recipe.checkpoint_every == 0 or step == end:
+                checkpoint.save(ckpt_dir, step, inner, optimizer, schedule)
+                say(f"step {step}: loss {value:.4f}")
+    if step < recipe.steps:
+        say(f"stopped at step {step} of {recipe.steps}; resume to continue")
+        return out
+    return _finish(out, inner, recipe, accelerator.device)
+
+
+def _model(recipe: Recipe, trust_code: bool) -> GraphModel:
+    """The model of the recipe, with an executor that also returns the scores of the loss."""
+    source = Path(recipe.model)
+    if source.suffix in (".json", ".yaml", ".yml") and source.is_file():
+        model = GraphModel(source)
+    else:
+        from tysirai.api import load
+
+        model = load(recipe.model, trust_code=trust_code)
+    node, _, port = recipe.loss.logits.partition(":")
+    if node not in model.graph.nodes or port not in model.graph.nodes[node].cls.outputs:
+        raise TrainingError(f"loss.logits: the graph has no output {recipe.loss.logits!r}")
+    trained = Executor(model.graph, extra_outputs=[recipe.loss.logits])
+    trained.load_state_dict(model.executor.state_dict(), strict=False)
+    model.executor = trained
+    if recipe.init == "scratch":
+        torch.manual_seed(recipe.seed)
+        for module in model.modules():
+            reset = getattr(module, "reset_parameters", None)
+            if callable(reset) and module is not model:
+                reset()
+    return model
+
+
+def _single_input(model: GraphModel) -> list[str]:
+    names = list(model.document.inputs)
+    if len(names) != 1:
+        raise TrainingError(f"training feeds one graph input; the graph has {names}")
+    return names
+
+
+def _data(recipe: Recipe) -> Any:
+    from datasets import concatenate_datasets
+
+    from tysirai.data.loaders import load_dataset
+
+    parts = [load_dataset(s.dataset, s.split) for s in recipe.data.train]
+    return parts[0] if len(parts) == 1 else concatenate_datasets(parts)
+
+
+def _images(values: list[Any], recipe: Recipe, model: GraphModel, input_name: str) -> Any:
+    """A batch of images as uint8 tensors: resized and stacked, or a list if the graph
+    accepts images of different sizes."""
+    from torchvision.transforms.functional import pil_to_tensor
+    from torchvision.transforms.v2.functional import resize
+
+    tensors = [
+        v if isinstance(v, torch.Tensor) else pil_to_tensor(v.convert("RGB")) for v in values
+    ]
+    if recipe.data.resize is not None:
+        tensors = [resize(t, list(recipe.data.resize), antialias=True) for t in tensors]
+    if len({tuple(t.shape) for t in tensors}) == 1:
+        return torch.stack(tensors)
+    if model.graph.accepts_ragged(input_name):
+        return tensors
+    raise TrainingError("the images of a batch differ in size: set data.resize in the recipe")
+
+
+def _optimizer(recipe: Recipe, model: GraphModel) -> torch.optim.Optimizer:
+    o = recipe.optimizer
+    params = [p for p in model.parameters() if p.requires_grad]
+    if o.name == "adamw":
+        return torch.optim.AdamW(params, lr=o.lr, weight_decay=o.weight_decay)
+    if o.name == "adam":
+        return torch.optim.Adam(params, lr=o.lr, weight_decay=o.weight_decay)
+    if o.name == "adadelta":
+        return torch.optim.Adadelta(params, lr=o.lr, weight_decay=o.weight_decay)
+    return torch.optim.SGD(params, lr=o.lr, momentum=o.momentum, weight_decay=o.weight_decay)
+
+
+def _lr_factor(recipe: Recipe) -> Callable[[int], float]:
+    """Factor of the learning rate at a step: linear warmup, then constant, cosine or linear
+    decay to zero at the last step."""
+    warmup, total, name = recipe.schedule.warmup_steps, recipe.steps, recipe.schedule.name
+
+    def factor(step: int) -> float:
+        if step < warmup:
+            return (step + 1) / warmup
+        if name == "constant":
+            return 1.0
+        done = (step - warmup) / max(1, total - warmup)
+        return 0.5 * (1 + math.cos(math.pi * done)) if name == "cosine" else max(0.0, 1 - done)
+
+    return factor
+
+
+def _cut_log(log: Path, step: int) -> None:
+    """Drop the log lines after the checkpoint, so a resumed run logs each step once."""
+    if log.is_file():
+        kept = [
+            line
+            for line in log.read_text(encoding="utf-8").splitlines()
+            if line and json.loads(line)["step"] <= step
+        ]
+        log.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n")
+
+
+def _finish(out: Path, model: GraphModel, recipe: Recipe, device: Any) -> Path:
+    """Save the trained model (as a plain graph model) and the record of the run."""
+    from tysirai import __version__
+    from tysirai.runs.provenance import environment
+
+    final = GraphModel(model.document)
+    final.load_state_dict(model.state_dict(), strict=False)
+    folder = final.save_pretrained(out / "model")
+    record = {
+        "model": recipe.model,
+        "init": recipe.init,
+        "steps": recipe.steps,
+        "tysirai": __version__,
+        "environment": environment(str(device)),
+    }
+    (out / "train.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return folder

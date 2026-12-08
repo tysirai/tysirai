@@ -1,4 +1,61 @@
-"""Distributed checkpoints, resume, export.
+"""Checkpoints of a training run, for exact resume.
 
-Built on: torch.distributed.checkpoint, safetensors.
+A checkpoint is a folder `checkpoints/step-<N>/` with the weights (`model.safetensors`) and
+the rest of the state (`state.pt`: step, optimizer, schedule, random states), written to a
+temporary folder first and renamed, so an interrupted save leaves the last good checkpoint.
+`state.pt` holds tensors and plain values only and is read with `weights_only=True`: no
+pickled object is ever loaded.
+
+Built on: safetensors, torch.
 """
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import Any
+
+import torch
+from safetensors.torch import load_model, save_model
+from torch import nn
+
+WEIGHTS = "model.safetensors"
+STATE = "state.pt"
+
+
+def save(folder: Path, step: int, model: nn.Module, optimizer: Any, schedule: Any) -> Path:
+    """Write the checkpoint of `step` under `folder`; return its path."""
+    target = folder / f"step-{step:09d}"
+    tmp = folder / f".step-{step:09d}.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    save_model(model, str(tmp / WEIGHTS))
+    state = {
+        "step": step,
+        "optimizer": optimizer.state_dict(),
+        "schedule": schedule.state_dict(),
+        "rng": torch.get_rng_state(),
+        "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+    }
+    torch.save(state, tmp / STATE)
+    shutil.rmtree(target, ignore_errors=True)
+    tmp.rename(target)
+    return target
+
+
+def latest(folder: Path) -> Path | None:
+    """The checkpoint with the highest step, if any."""
+    found = sorted(p for p in folder.glob("step-*") if (p / STATE).is_file())
+    return found[-1] if found else None
+
+
+def load(checkpoint: Path, model: nn.Module, optimizer: Any, schedule: Any) -> int:
+    """Restore the state of a checkpoint; return its step."""
+    load_model(model, str(checkpoint / WEIGHTS))
+    state = torch.load(checkpoint / STATE, map_location="cpu", weights_only=True)
+    optimizer.load_state_dict(state["optimizer"])
+    schedule.load_state_dict(state["schedule"])
+    torch.set_rng_state(state["rng"])
+    if state["cuda_rng"] and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(state["cuda_rng"])
+    return int(state["step"])

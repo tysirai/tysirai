@@ -577,6 +577,46 @@ def benchmark_latency_command(
     typer.echo(json.dumps(result, indent=2))
 
 
+@app.command("train")
+def train_command(
+    recipe: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Recipe file.")],
+    out: Annotated[Path, typer.Option("--out", help="Folder of the run.")],
+    resume: Annotated[
+        bool, typer.Option("--resume", help="Continue from the last checkpoint in --out.")
+    ] = False,
+    stop_after: Annotated[
+        int | None, typer.Option(help="Stop after this many steps, with a checkpoint.")
+    ] = None,
+    device: Annotated[
+        str | None, typer.Option(help="cpu, or the default GPU when set to None.")
+    ] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+) -> None:
+    """Train the model of a recipe (needs [train]); the trained model is written to OUT/model."""
+    from pydantic import ValidationError
+
+    from tysirai.train.losses import LossError
+    from tysirai.train.trainer import TrainingError, train
+
+    try:
+        folder = train(
+            recipe, out, resume=resume, device=device, stop_after=stop_after,
+            trust_code=trust_code, progress=lambda m: errors.print(escape(m)),
+        )  # fmt: skip
+    except ImportError as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai[train]'")
+        raise typer.Exit(2) from None
+    except (ValidationError, LossError, TrainingError, ValueError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    except (OSError, RuntimeError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+    typer.echo(str(folder))
+
+
 runs_app = typer.Typer(help="List and merge evaluation runs.", no_args_is_help=True)
 app.add_typer(runs_app, name="runs")
 

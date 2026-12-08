@@ -4,6 +4,15 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- Training: `tysirai train RECIPE --out DIR` and `tysirai.train(recipe, out)` train a graph
+  from a recipe (`recipe/1`: model, data, loss on a graph output, optimizer, schedule, steps)
+  on one device through `accelerate`. Losses `ctc` (with the alphabet of the model's CTC
+  decoder) and `cross_entropy`; checkpoints with `safetensors` weights and a state read with
+  `weights_only=True`; a stopped run resumes exactly (`--resume`, `--stop-after`). The `train`
+  extra installs `accelerate` (#188).
+
 ## [0.0.9] - 2026-12-08
 
 What the comparative STR study needs from TysirAI: ABINet trained on MJSynth and SynthText,
