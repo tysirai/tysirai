@@ -223,3 +223,32 @@ def test_params_of_the_stack_are_kept(parts: dict[str, str]) -> None:
     doc["params"] = {"det.p": "drop.p"}  # a public name that starts like a component
     stack = compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
     assert stack.document.params == {"det.p": "drop.p"}
+
+
+def _doc(nodes: dict[str, Any], params: dict[str, str]) -> Any:
+    from tysirai.core.schema import GraphDocument
+
+    return GraphDocument.model_validate(
+        {"schema": "graph/1", "inputs": {"x": "image"}, "nodes": nodes,
+         "outputs": {"y": f"{next(iter(nodes))}:y"}, "params": params}
+    )  # fmt: skip
+
+
+def test_a_stack_param_must_not_hide_a_component_param() -> None:
+    from tysirai.core.compose import flatten
+
+    part = _doc({"n": {"type": "torch.nn.Dropout", "args": {"p": 0.0}, "inputs": {"x": "x"}}},
+                {"p": "n.p"})  # fmt: skip
+    stack = _doc({"det": {"type": "graph", "source": "file://unused", "inputs": {"x": "x"}},
+                  "drop": {"type": "torch.nn.Dropout", "args": {"p": 0.0},
+                           "inputs": {"x": "det:y"}}},
+                 {"det.p": "drop.p"})  # fmt: skip
+    with pytest.raises(GraphError, match=r"params\.det\.p: the stack and the component"):
+        flatten(stack, {"det": part})
+
+
+def test_a_document_without_components_is_kept_whole() -> None:
+    from tysirai.core.compose import flatten
+
+    doc = _doc({"n": {"type": "torch.nn.Identity", "inputs": {"x": "x"}}}, {})
+    assert flatten(doc, {}) is doc

@@ -137,5 +137,7 @@ A stack attaches published components into one model (`TYSIR.md`, Section 5.8). 
 2. The components are inlined: the nodes of `det` become `det__<node>`, so the executor and the checks see one flat graph. A component whose ports do not fit the stack (types or semantic tags) is refused when the flat graph is built.
 3. Each component keeps its weights, copied into its inlined nodes; `model.components` lists the model of each component.
 4. `save_pretrained` writes the flat graph and all the weights, so a saved stack loads, runs and hashes like any model.
+5. The public params of a component are exposed as `<node>.<param>`; a stack param with the same name is refused.
+6. The `runtime` section of a stack is dropped when it is flattened, because it names components, not inlined nodes. A document without components keeps it.
 
 Not yet: glue nodes that split an image into its faces and gather the results (`split` and `merge` kinds), and `Oracle` components that read the ground truth.

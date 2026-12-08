@@ -140,6 +140,8 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
     the stack does not bind, a binding to an input it does not have, a public output it does
     not have.
     """
+    if not parts:
+        return doc  # nothing to inline: keep the document, runtime included
     errors: list[str] = []
 
     def outer(ref: str, where: str) -> str:
@@ -184,7 +186,10 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
     params = dict(doc.params)  # they name nodes of the stack: a graph node has no arguments
     for name, part in parts.items():
         for public, ref in part.params.items():
-            params[f"{name}.{public}"] = f"{name}{SEP}{ref}"
+            key = f"{name}.{public}"
+            if key in params:
+                errors.append(f"params.{key}: the stack and the component {name!r} both name it")
+            params[key] = f"{name}{SEP}{ref}"
     if errors:
         raise GraphError(errors)
     # shortcut: the runtime section of the stack names components, not inlined nodes, and is
