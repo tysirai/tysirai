@@ -195,8 +195,8 @@ def _run_prefix(
     missing = [i for i, sid in enumerate(sample_ids) if sid not in held]
     if missing:
         crops, flags = compute([tensors[i] for i in missing])
-        if not isinstance(crops, torch.Tensor):
-            raise EvaluationError(f"the prefix cache keeps tensor outputs, not {type(crops)}")
+        if not isinstance(crops, torch.Tensor):  # the cache keeps tensors only: run without it
+            return (crops, flags) if len(missing) == len(tensors) else compute(tensors)
         new = {
             sample_ids[i]: (crops[j], True if flags is None else flags[j])
             for j, i in enumerate(missing)
