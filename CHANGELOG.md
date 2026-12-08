@@ -10,7 +10,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   names a model (a pinned name, a `file://` folder or a slot `${name}`); its public outputs
   are read as `<node>:<output>`, and `slots` in the document or the call choose the
   components. The components are inlined into one flat graph with their weights, so a stack
-  runs, saves and loads like any model; ports that do not fit are refused (#189).
+  runs, saves and loads like any model (a node that fetches its own weights on first use, such
+  as `age.MiVOLO@1`, still needs its repository or the cache); ports that do not fit are refused (#189).
 - `docs/stability.md`: what users can rely on from v0.1.0 (the public Python names and
   commands, frozen node types, the zoo test), the deprecation policy and the checks before a
   release. `tests/unit/test_stability.py` fails when a public name, argument, command or option

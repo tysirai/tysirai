@@ -252,3 +252,35 @@ def test_a_document_without_components_is_kept_whole() -> None:
 
     doc = _doc({"n": {"type": "torch.nn.Identity", "inputs": {"x": "x"}}}, {})
     assert flatten(doc, {}) is doc
+
+
+def test_a_component_output_name_may_hold_any_character() -> None:
+    from tysirai.core.schema import GraphDocument
+
+    doc = GraphDocument.model_validate(
+        {"schema": "graph/1", "inputs": {"x": "image"},
+         "nodes": {"c": {"type": "graph", "source": "file://unused", "inputs": {"x": "x"}}},
+         "outputs": {"y": "c:top-1"}}
+    )  # fmt: skip
+    assert doc.outputs["y"] == "c:top-1"
+    with pytest.raises(ValueError, match="node:port"):
+        GraphDocument.model_validate({**doc.to_dict(), "outputs": {"y": "c:"}})
+
+
+def test_an_unused_component_input_bound_to_nothing_is_a_graph_error(tmp_path: Path) -> None:
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"x": "image", "unused": "image"},
+        "nodes": {"n": {"type": "composetest.AnyScore@1", "inputs": {"x": "x"}}},
+        "outputs": {"age:score": "n:score"},
+    }
+    GraphModel(doc).save_pretrained(tmp_path / "c")
+    stack = {
+        "schema": "graph/1",
+        "inputs": {"images": "image"},
+        "nodes": {"c": {"type": "graph", "source": "file://" + (tmp_path / "c").as_posix(),
+                        "inputs": {"x": "images", "unused": "missing"}}},
+        "outputs": {"age:score": "c:age:score"},
+    }  # fmt: skip
+    with pytest.raises(GraphError, match=r"nodes\.c\.inputs\.unused: unknown graph input"):
+        compose(stack)

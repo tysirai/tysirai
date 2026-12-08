@@ -102,20 +102,33 @@ def _check_inputs(
             flat_ref = _resolve(ref, parts)
             if flat_ref is None or port_name not in component.document.inputs:
                 continue  # reported by flatten
-            producer = (
-                stack.graph.output_port(flat_ref)
-                if ":" in flat_ref
-                else stack.graph.input_port(flat_ref)[0]
-            )
+            where = f"nodes.{name}.inputs.{port_name}"
+            graph = stack.graph
+            if ":" in flat_ref:
+                node, port = flat_ref.split(":", 1)
+                bound = graph.nodes.get(node)
+                if bound is None or port not in bound.cls.outputs:
+                    errors.append(f"{where}: unknown producer {ref!r}")
+                    continue
+                producer, unit, sizes = bound.cls.outputs[port], graph.units.get(node), bound.sizes
+            elif flat_ref in graph.document.inputs:
+                (producer, unit), sizes = graph.input_port(flat_ref), {}
+            else:
+                errors.append(f"{where}: unknown graph input {ref!r}")
+                continue
+            consumer, consumer_unit = component.graph.input_port(port_name)
             try:
                 check_compatible(
                     producer,
-                    component.graph.input_port(port_name)[0],
+                    consumer,
                     producer_name=ref,
                     consumer_name=f"{name}.{port_name}",
+                    producer_unit=unit,
+                    consumer_unit=consumer_unit,
+                    producer_sizes=sizes,
                 )
             except PortTypeError as exc:
-                errors.append(f"nodes.{name}.inputs.{port_name}: {exc}")
+                errors.append(f"{where}: {exc}")
     if errors:
         raise GraphError(errors)
 
