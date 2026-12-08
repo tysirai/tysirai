@@ -40,6 +40,8 @@ class GraphDocument(BaseModel):
     - `nodes`: node name to `NodeSpec`.
     - `outputs`: public output name (for example `cls:probs`) to `node:port`.
     - `params`: public parameter name to `node.argument`, for arguments that users may set.
+    - `slots`: component name to the model that fills it (`tysirai/CRNN-STR@v1`), used by
+      sub-graph nodes as `"source": "${name}"` and replaceable when the stack is built.
     """
 
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
@@ -50,6 +52,7 @@ class GraphDocument(BaseModel):
     nodes: dict[Name, NodeSpec] = Field(min_length=1)
     outputs: dict[str, PortRef] = Field(min_length=1)
     params: dict[str, ParamRef] = Field(default_factory=dict)
+    slots: dict[Name, str] = Field(default_factory=dict)
     runtime: RuntimeSpec | None = None
 
     @model_validator(mode="after")
@@ -64,7 +67,10 @@ class GraphDocument(BaseModel):
 
     def to_dict(self) -> dict[str, Any]:
         """The document as plain data, with the `schema` key and without empty optional parts."""
-        return self.model_dump(by_alias=True, exclude_none=True)
+        data = self.model_dump(by_alias=True, exclude_none=True)
+        if not data["slots"]:  # graphs without slots keep their text, so their hash
+            del data["slots"]
+        return data
 
     def to_json(self, indent: int = 2) -> str:
         """The document as JSON text."""

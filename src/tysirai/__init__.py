@@ -10,12 +10,12 @@ try:
 except PackageNotFoundError:  # running from a source tree without installation
     __version__ = "0.0.0+unknown"
 
-__all__ = ["__version__", "evaluate", "fetch", "load", "load_dataset", "train"]
+__all__ = ["__version__", "build", "evaluate", "fetch", "load", "load_dataset", "train"]
 
 
 def __getattr__(name: str) -> Any:
     # `import tysirai` stays light: torch is imported on first use of `load` or `fetch`.
-    if name in ("load", "fetch"):
+    if name in ("build", "load", "fetch"):
         from tysirai import api
 
         return getattr(api, name)

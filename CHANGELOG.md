@@ -6,6 +6,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Composition: `tysirai.build` builds a stack of published components. A node of type `graph`
+  names a model (a pinned name, a `file://` folder or a slot `${name}`); its public outputs
+  are read as `<node>:<output>`, and `slots` in the document or the call choose the
+  components. The components are inlined into one flat graph with their weights, so a stack
+  runs, saves and loads like any model (a node that fetches its own weights on first use, such
+  as `age.MiVOLO@1`, still needs its repository or the cache); ports that do not fit are refused (#189).
 - Prefix cache: the prefix graph of a protocol (the face detection and alignment of the age
   protocols) runs once per dataset; its outputs are kept per sample in the local cache folder
   and read by the next models, with the same results. The key covers the prefix graph, the

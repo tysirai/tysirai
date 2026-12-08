@@ -1,1 +1,241 @@
-"""Graph nodes, flattening, slots, glue nodes, stacks."""
+"""Composition: graphs as nodes of other graphs (TYSIR.md 5.8, decision 7; step 1.2).
+
+A stack attaches published components: a node of type `graph` names a model (`"source":
+"tysirai/YuNet-Face@v1"`, a `file://` folder, or a slot `"${detector}"`), binds the inputs of
+that model, and its public outputs are read as `<node>:<public output>` (`det:face:boxes`).
+
+`compose` inlines every component into one flat graph before it is built: the nodes of the
+component `det` become `det__<node>`, its inputs are replaced by the bindings of the stack,
+and the reads of its public outputs by the nodes that produce them. The executor, the graph
+checks (port types and semantic tags) and `save_pretrained` then see an ordinary graph; the
+weights of each component are copied into its inlined nodes. A saved stack is a flat graph
+with all its weights, so it loads, runs and hashes like any model.
+
+Slots (`"slots": {"detector": "tysirai/YuNet-Face@v1"}`) name the components that a call can
+replace (`compose(doc, open_model, slots={"detector": ...})`); a replacement whose ports do not
+fit the stack fails when the flat graph is built.
+
+Built on: the graph builder and `GraphModel`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Any
+
+from tysirai.core.graph import GraphError
+from tysirai.core.model import GraphModel
+from tysirai.core.schema import GraphDocument, load_document
+from tysirai.core.schema.nodes import NodeSpec
+from tysirai.core.types import PortTypeError, check_compatible
+
+SEP = "__"
+"""Between the name of a component node and the names of its inlined nodes (`det__yunet`)."""
+
+
+def open_local(source: str) -> GraphModel:
+    """A component from a local folder (`file://...` or a path), loaded with its weights."""
+    path = source.removeprefix("file://")
+    return GraphModel.from_pretrained(Path(path).expanduser())
+
+
+def compose(
+    source: GraphDocument | str | Path | Mapping[str, Any],
+    open_model: Callable[[str], GraphModel] = open_local,
+    *,
+    slots: Mapping[str, str] | None = None,
+) -> GraphModel:
+    """Build a stack: open each component with `open_model`, inline it, copy its weights.
+
+    `slots` fills or replaces the slots of the document. A document without sub-graph nodes
+    gives the same model as `GraphModel(source)`.
+    """
+    doc = source if isinstance(source, GraphDocument) else load_document(source)
+    filled = {**doc.slots, **(slots or {})}
+    unknown = set(slots or {}) - set(doc.slots)
+    if unknown:
+        raise GraphError(
+            [f"slots: {sorted(unknown)} are not slots of the graph {sorted(doc.slots)}"]
+        )
+    components: dict[str, GraphModel] = {}
+    sources: dict[str, str] = {}
+    errors: list[str] = []
+    for name, spec in doc.nodes.items():
+        if spec.type != "graph":
+            continue
+        assert spec.source is not None
+        given = spec.source
+        if given.startswith("${") and given.endswith("}"):
+            slot = given[2:-1]
+            if not filled.get(slot):
+                errors.append(f"nodes.{name}.source: the slot {slot!r} is not filled")
+                continue
+            given = filled[slot]
+        sources[name] = given
+        components[name] = open_model(given)
+    if errors:
+        raise GraphError(errors)
+    flat = flatten(doc, {n: m.document for n, m in components.items()})
+    model = GraphModel(flat)
+    _check_inputs(doc, components, model)
+    for name, component in components.items():
+        for inner in component.executor.keys:
+            outer = f"{name}{SEP}{inner}"
+            if outer in model.executor.keys:  # a node the stack does not use is not built
+                model.executor.node(outer).load_state_dict(
+                    component.executor.node(inner).state_dict()
+                )
+    model.components = sources
+    return model
+
+
+def _check_inputs(
+    doc: GraphDocument, components: Mapping[str, GraphModel], stack: GraphModel
+) -> None:
+    """Each binding of a component input must fit the public input type of the component, not
+    only the nodes inside it (a `features` input may feed a node that takes any tensor)."""
+    parts = {n: m.document for n, m in components.items()}
+    errors = []
+    first = {n: i for i, n in enumerate(stack.graph.order)}
+
+    def position(name: str) -> int:  # components in execution order, so units flow forward
+        return min(
+            (i for n, i in first.items() if n.startswith(f"{name}{SEP}")), default=len(first)
+        )
+
+    carried: dict[str, str | None] = {}
+    """Unit a component without its own takes from what feeds it."""
+    for name in sorted(components, key=position):
+        component = components[name]
+        for port_name, ref in doc.nodes[name].inputs.items():
+            flat_ref = _resolve(ref, parts)
+            if flat_ref is None or port_name not in component.document.inputs:
+                continue  # reported by flatten
+            where = f"nodes.{name}.inputs.{port_name}"
+            graph = stack.graph
+            if ":" in flat_ref:
+                node, port = flat_ref.split(":", 1)
+                bound = graph.nodes.get(node)
+                if bound is None or port not in bound.cls.outputs:
+                    errors.append(f"{where}: unknown producer {ref!r}")
+                    continue
+                producer, unit, sizes = bound.cls.outputs[port], graph.units.get(node), bound.sizes
+                owner, _, public = ref.partition(":")
+                if unit is None and owner in components and public:
+                    # the unit the component knew (from its public input type) is lost once
+                    # it is inlined behind a stack input without one
+                    inner = components[owner].document.outputs[public].partition(":")[0]
+                    unit = components[owner].graph.units.get(inner) or carried.get(owner)
+            elif flat_ref in graph.document.inputs:
+                (producer, unit), sizes = graph.input_port(flat_ref), {}
+            else:
+                errors.append(f"{where}: unknown graph input {ref!r}")
+                continue
+            consumer, consumer_unit = component.graph.input_port(port_name)
+            carried[name] = carried.get(name) or consumer_unit or unit
+            try:
+                check_compatible(
+                    producer,
+                    consumer,
+                    producer_name=ref,
+                    consumer_name=f"{name}.{port_name}",
+                    producer_unit=unit,
+                    consumer_unit=consumer_unit,
+                    producer_sizes=sizes,
+                )
+            except PortTypeError as exc:
+                errors.append(f"{where}: {exc}")
+    if errors:
+        raise GraphError(errors)
+
+
+def _resolve(ref: str, parts: Mapping[str, GraphDocument]) -> str | None:
+    """A binding of the stack in the flat graph: a read of a component output becomes its
+    producing node (`det:face:boxes` to `det__yunet:boxes`); None for an unknown output."""
+    node, _, public = ref.partition(":")
+    if node not in parts or not public:
+        return ref
+    produced = parts[node].outputs.get(public)
+    if produced is None:
+        return None
+    inner, _, port = produced.partition(":")
+    return f"{node}{SEP}{inner}:{port}"
+
+
+def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocument:
+    """`doc` with each sub-graph node `name` replaced by the nodes of `parts[name]`.
+
+    Raises `GraphError` listing every binding that does not fit: an input of a component that
+    the stack does not bind, a binding to an input it does not have, a public output it does
+    not have.
+    """
+    if not parts:
+        return doc  # nothing to inline: keep the document, runtime included
+    errors: list[str] = []
+
+    def outer(ref: str, where: str) -> str:
+        """A binding of the stack, with reads of component outputs replaced by their producer."""
+        node, sep, _ = ref.partition(":")
+        if (node not in doc.nodes) if sep else (ref not in doc.inputs):
+            # an inlined name such as det__hidden is not a node of the stack
+            errors.append(f"{where}: {ref!r} names no input or node of the stack")
+            return ref
+        flat = _resolve(ref, parts)
+        if flat is None:
+            node, _, public = ref.partition(":")
+            errors.append(
+                f"{where}: the component {node!r} has no output {public!r}; "
+                f"outputs: {sorted(parts[node].outputs)}"
+            )
+            return ref
+        return flat
+
+    def add(name: str, spec: NodeSpec) -> None:
+        if name in nodes:  # an outer node det__n and the node n of component det
+            errors.append(f"nodes.{name}: the name is used twice once the components are inlined")
+        nodes[name] = spec
+
+    nodes: dict[str, NodeSpec] = {}
+    for name, spec in doc.nodes.items():
+        bindings = {p: outer(r, f"nodes.{name}.inputs.{p}") for p, r in spec.inputs.items()}
+        if name not in parts:
+            add(name, spec.model_copy(update={"inputs": bindings}))
+            continue
+        part = parts[name]
+        extra = set(bindings) - set(part.inputs)
+        if extra:
+            errors.append(
+                f"nodes.{name}.inputs: the component has no inputs {sorted(extra)}; "
+                f"inputs: {sorted(part.inputs)}"
+            )
+        for missing in sorted(set(part.inputs) - set(bindings)):
+            errors.append(f"nodes.{name}.inputs.{missing}: input of the component is not bound")
+        for inner_name, inner in part.nodes.items():
+            inputs = {}
+            for p, r in inner.inputs.items():
+                n, sep, port = r.partition(":")
+                inputs[p] = f"{name}{SEP}{n}:{port}" if sep else bindings.get(r, r)
+            add(f"{name}{SEP}{inner_name}", inner.model_copy(update={"inputs": inputs}))
+    outputs = {k: outer(v, f"outputs.{k}") for k, v in doc.outputs.items()}
+    params = dict(doc.params)  # they name nodes of the stack: a graph node has no arguments
+    for name, part in parts.items():
+        for public, ref in part.params.items():
+            key = f"{name}.{public}"
+            if key in params:
+                errors.append(f"params.{key}: the stack and the component {name!r} both name it")
+            params[key] = f"{name}{SEP}{ref}"
+    if errors:
+        raise GraphError(errors)
+    # shortcut: the runtime section of the stack names components, not inlined nodes, and is
+    # dropped; carry it over when the stream executor reads placements (step 1.2b).
+    return GraphDocument.model_validate(
+        {
+            "schema": "graph/1",
+            "task": doc.task,
+            "inputs": dict(doc.inputs),
+            "nodes": {n: s.model_dump(exclude_none=True) for n, s in nodes.items()},
+            "outputs": outputs,
+            "params": params,
+        }
+    )

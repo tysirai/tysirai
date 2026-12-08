@@ -94,6 +94,8 @@ class Graph:
     order: list[str]
     consumers: dict[str, set[str]]
     """Binding (`node:port` or a graph input name) to the node inputs (`node.port`) bound to it."""
+    units: dict[str, str | None] = field(default_factory=dict)
+    """Effective unit of work of each node: declared, or inherited from its inputs."""
 
     @classmethod
     def build(
@@ -247,12 +249,15 @@ class _Builder:
         self._check_params()
         if self.errors:
             raise GraphError(self.errors)
-        return Graph(self.doc, self.nodes, order, consumers)
+        return Graph(self.doc, self.nodes, order, consumers, dict(self.units))
 
     def _resolve_nodes(self) -> None:
         for name, spec in self.doc.nodes.items():
             if spec.type == "graph":
-                self.err(f"nodes.{name}: sub-graph nodes are not supported yet")
+                self.err(
+                    f"nodes.{name}: a sub-graph node is inlined before the graph is built; "
+                    "build the stack with tysirai.build or tysirai.core.compose.compose"
+                )
                 continue
             try:
                 ntype = self.registry.resolve(spec.type)

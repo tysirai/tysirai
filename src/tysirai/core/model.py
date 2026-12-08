@@ -76,6 +76,8 @@ class GraphModel(nn.Module):
         """Where the files came from: name, host, revision and SHA-256 of every file."""
         self.overrides: dict[str, Any] = {}
         """Node arguments changed at load time (`{"processing.keep_ratio": True}`)."""
+        self.components: dict[str, str] = {}
+        """Sub-graph node name to the model it was built from, for a stack (`core.compose`)."""
 
     @property
     def document(self) -> GraphDocument:
@@ -236,6 +238,8 @@ def untrusted_types(doc: GraphDocument, registry: Registry | None = None) -> lis
     registered = {n.rpartition("@")[0] for n in (registry or REGISTRY).names()}
     found = set()
     for spec in doc.nodes.values():
+        if spec.type == "graph":  # a component: checked when it is loaded (core.compose)
+            continue
         try:
             name = parse_type_name(spec.type).name
         except ValueError:
