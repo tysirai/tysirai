@@ -97,7 +97,17 @@ def _check_inputs(
     only the nodes inside it (a `features` input may feed a node that takes any tensor)."""
     parts = {n: m.document for n, m in components.items()}
     errors = []
-    for name, component in components.items():
+    first = {n: i for i, n in enumerate(stack.graph.order)}
+
+    def position(name: str) -> int:  # components in execution order, so units flow forward
+        return min(
+            (i for n, i in first.items() if n.startswith(f"{name}{SEP}")), default=len(first)
+        )
+
+    carried: dict[str, str | None] = {}
+    """Unit a component without its own takes from what feeds it."""
+    for name in sorted(components, key=position):
+        component = components[name]
         for port_name, ref in doc.nodes[name].inputs.items():
             flat_ref = _resolve(ref, parts)
             if flat_ref is None or port_name not in component.document.inputs:
@@ -116,13 +126,14 @@ def _check_inputs(
                     # the unit the component knew (from its public input type) is lost once
                     # it is inlined behind a stack input without one
                     inner = components[owner].document.outputs[public].partition(":")[0]
-                    unit = components[owner].graph.units.get(inner)
+                    unit = components[owner].graph.units.get(inner) or carried.get(owner)
             elif flat_ref in graph.document.inputs:
                 (producer, unit), sizes = graph.input_port(flat_ref), {}
             else:
                 errors.append(f"{where}: unknown graph input {ref!r}")
                 continue
             consumer, consumer_unit = component.graph.input_port(port_name)
+            carried[name] = carried.get(name) or consumer_unit or unit
             try:
                 check_compatible(
                     producer,

@@ -317,3 +317,35 @@ def test_a_face_output_of_a_component_cannot_feed_a_sample_component(tmp_path: P
     }  # fmt: skip
     with pytest.raises(GraphError, match=r"nodes\.b\.inputs\.x: .*unit 'face' cannot feed"):
         compose(stack)
+
+
+def test_a_unit_is_carried_through_a_component_without_one(tmp_path: Path) -> None:
+    from tysirai.core.graph import register_input_type
+
+    register_input_type("composetest.faces", Tensor("B", ELLIPSIS), unit="face")
+    register_input_type("composetest.samples", Tensor("B", ELLIPSIS), unit="sample")
+    register_input_type("composetest.any", Tensor("B", ELLIPSIS))
+    for name, kind in (("f", "composetest.faces"), ("m", "composetest.any"),
+                       ("s", "composetest.samples")):  # fmt: skip
+        GraphModel({
+            "schema": "graph/1", "inputs": {"x": kind},
+            "nodes": {"n": {"type": "composetest.AnyScore@1", "inputs": {"x": "x"}}},
+            "outputs": {"age:score": "n:score"},
+        }).save_pretrained(tmp_path / name)  # fmt: skip
+
+    def chain(last: str) -> dict[str, Any]:
+        src = {k: "file://" + (tmp_path / k).as_posix() for k in ("f", "m", last)}
+        return {
+            "schema": "graph/1",
+            "inputs": {"images": "image"},
+            "nodes": {
+                "c": {"type": "graph", "source": src[last], "inputs": {"x": "b:age:score"}},
+                "a": {"type": "graph", "source": src["f"], "inputs": {"x": "images"}},
+                "b": {"type": "graph", "source": src["m"], "inputs": {"x": "a:age:score"}},
+            },
+            "outputs": {"age:score": "c:age:score"},
+        }  # c is listed first: the check follows the execution order
+
+    with pytest.raises(GraphError, match=r"nodes\.c\.inputs\.x: .*unit 'face' cannot feed"):
+        compose(chain("s"))
+    compose(chain("f"))  # face to face through the unit-less component
