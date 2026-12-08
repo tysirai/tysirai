@@ -11,6 +11,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   and read by the next models, with the same results. The key covers the prefix graph, the
   outputs and media the protocol uses, the dataset (card, variant, files) and the device type;
   the run record lists it (#190).
+- MCP tools `evaluate` and `run_status`, offered only with `tysirai mcp --allow-evaluate`: an
+  agent starts the evaluation of a pinned model on a protocol in the background, then reads
+  its progress, its run id and its metrics (#196).
 - Joint transforms (`tysirai.data.transforms`): `HorizontalFlipSwap` flips images, boxes,
   masks and keypoints with `torchvision.transforms.v2` and swaps the left and right keypoints
   of each pair; `FIVE_POINT_PAIRS` for the 5-point face landmarks (#194).
@@ -18,6 +21,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   commands, frozen node types, the zoo test), the deprecation policy and the checks before a
   release. `tests/unit/test_stability.py` fails when a public name, argument, command or option
   is removed (#192).
+
+### Changed
+
+- The catalog adds Qwen3-VL-32B-FP8-STR to the STR board (tysirai/catalog#7): 27 models, 19 STR
+  models and 8 VLMs. The board snapshot `2026.5` has it, and runs CLIP4STR-B-Synth-STR again
+  with 0.0.7.
 
 ## [0.0.9] - 2026-12-08
 
