@@ -291,3 +291,29 @@ def test_a_stack_cannot_read_an_inlined_node(parts: dict[str, str]) -> None:
     doc["outputs"]["age:inner"] = "det__n:features"
     with pytest.raises(GraphError, match="'det__n:features' names no input or node"):
         compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
+
+
+def test_a_face_output_of_a_component_cannot_feed_a_sample_component(tmp_path: Path) -> None:
+    from tysirai.core.graph import register_input_type
+
+    register_input_type("composetest.faces", Tensor("B", ELLIPSIS), unit="face")
+    register_input_type("composetest.samples", Tensor("B", ELLIPSIS), unit="sample")
+    for name, kind in (("f", "composetest.faces"), ("s", "composetest.samples")):
+        GraphModel({
+            "schema": "graph/1", "inputs": {"x": kind},
+            "nodes": {"n": {"type": "composetest.AnyScore@1", "inputs": {"x": "x"}}},
+            "outputs": {"age:score": "n:score"},
+        }).save_pretrained(tmp_path / name)  # fmt: skip
+    stack = {
+        "schema": "graph/1",
+        "inputs": {"images": "image"},
+        "nodes": {
+            "a": {"type": "graph", "source": "file://" + (tmp_path / "f").as_posix(),
+                  "inputs": {"x": "images"}},
+            "b": {"type": "graph", "source": "file://" + (tmp_path / "s").as_posix(),
+                  "inputs": {"x": "a:age:score"}},
+        },
+        "outputs": {"age:score": "b:age:score"},
+    }  # fmt: skip
+    with pytest.raises(GraphError, match=r"nodes\.b\.inputs\.x: .*unit 'face' cannot feed"):
+        compose(stack)

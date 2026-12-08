@@ -111,6 +111,12 @@ def _check_inputs(
                     errors.append(f"{where}: unknown producer {ref!r}")
                     continue
                 producer, unit, sizes = bound.cls.outputs[port], graph.units.get(node), bound.sizes
+                owner, _, public = ref.partition(":")
+                if unit is None and owner in components and public:
+                    # the unit the component knew (from its public input type) is lost once
+                    # it is inlined behind a stack input without one
+                    inner = components[owner].document.outputs[public].partition(":")[0]
+                    unit = components[owner].graph.units.get(inner)
             elif flat_ref in graph.document.inputs:
                 (producer, unit), sizes = graph.input_port(flat_ref), {}
             else:
