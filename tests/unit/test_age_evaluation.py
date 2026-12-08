@@ -143,6 +143,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
     (core / "protocols" / "toy" / "prefixes" / "crop.json").write_text(json.dumps(PREFIX))
     monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))  # the prefix cache
     protocol = Protocol.parse(
         {
             "protocol": "protocol/2",
@@ -211,6 +212,55 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     assert run.record["complexity"]["input_shape"] == [1, 3, 8, 8]  # measured on a face crop
 
 
+def test_the_prefix_runs_once_per_dataset(
+    env: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+    forward = Crop.forward
+
+    def counted(self: Crop, **inputs: Any) -> dict[str, Any]:
+        calls.append(len(inputs["images"]))
+        return forward(self, **inputs)
+
+    monkeypatch.setattr(Crop, "forward", counted)
+    options = {"device": "cpu", "batch_size": 2, "catalogs": env["catalogs"]}
+    first = evaluate(GraphModel(MODEL), env["protocol"], store=env["store"], **options)
+    assert sum(calls) == 7  # both (5 images) and second (2), each once
+    calls.clear()
+    # a new run (another store) reads every crop from the cache, with the same results
+    again = evaluate(GraphModel(MODEL), env["protocol"], store=RunStore(tmp_path / "b"), **options)
+    assert calls == []
+    assert again.metrics["datasets"] == first.metrics["datasets"]
+    for name in ("both", "second"):
+        a, b = (r.path / "predictions" / f"{name}.jsonl" for r in (first, again))
+        assert a.read_text(encoding="utf-8") == b.read_text(encoding="utf-8")
+    keys = again.record["prefix_cache"]
+    assert set(keys) == {"both", "second"} and keys["both"] != keys["second"]
+    assert keys == first.record["prefix_cache"]
+
+
+def test_the_prefix_cache_key() -> None:
+    from tysirai.eval.prefix_cache import prefix_key
+
+    reads = {"output": "faces", "found": "found", "media": "image"}
+    data = {"card": "c" * 64, "variant": "folder", "files": [["f0/a.png", "0" * 64]]}
+    t = {"crop": "agetest.Crop@1"}
+    base = prefix_key(PREFIX, t, reads, data, "cpu")
+    assert prefix_key(PREFIX, t, reads, data, "cpu") == base
+    changed = [
+        prefix_key({**PREFIX, "outputs": {"faces": "crop:faces"}}, t, reads, data, "cpu"),
+        prefix_key(PREFIX, {"crop": "agetest.Crop@2"}, reads, data, "cpu"),  # a new version
+        prefix_key(PREFIX, t, {**reads, "found": None}, data, "cpu"),  # found read or not
+        prefix_key(PREFIX, t, {**reads, "media": "profile"}, data, "cpu"),  # another column
+        prefix_key(PREFIX, t, reads, {**data, "files": [["f0/a.png", "1" * 64]]}, "cpu"),
+        prefix_key(PREFIX, t, reads, {**data, "variant": "crops"}, "cpu"),
+        prefix_key(PREFIX, t, reads, {**data, "card": "d" * 64}, "cpu"),
+        prefix_key(PREFIX, t, reads, data, "cuda"),
+        prefix_key(PREFIX, t, reads, data, "cpu", weights="e" * 64),  # other initial weights
+    ]
+    assert base not in changed and len(set(changed)) == len(changed)
+
+
 @register_node("agetest.Mean@1")
 class Mean(Node):
     """A dense model of any image size: the age is half the mean pixel value."""
@@ -253,3 +303,42 @@ def test_a_prefix_with_unregistered_code_is_refused(env: dict[str, Any]) -> None
             catalogs=env["catalogs"],
             store=env["store"],
         )
+
+
+def test_cached_outputs_of_different_shapes_run_the_prefix_again() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.eval.evaluator import _run_prefix
+
+    class Held:
+        def get(self, ids: list[str]) -> dict[str, Any]:
+            return {"a": (torch.zeros(3, 4), True), "b": (torch.zeros(3, 5), True)}
+
+    def prefix(**inputs: Any) -> dict[str, Any]:  # pads to the batch: one shape for all
+        return {"faces": torch.ones(len(inputs["images"]), 3, 5)}
+
+    protocol = SimpleNamespace(inputs={"images": "image"},
+                               prefix=SimpleNamespace(output="faces", found=None))  # fmt: skip
+    crops, found = _run_prefix(prefix, protocol, [torch.zeros(1)] * 2, ["a", "b"], Held())  # type: ignore[arg-type]
+    assert crops.shape == (2, 3, 5) and float(crops.sum()) == 30 and found is None
+
+
+def test_a_list_output_of_the_prefix_skips_the_cache() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.eval.evaluator import _run_prefix
+
+    class Empty:
+        def get(self, ids: list[str]) -> dict[str, Any]:
+            return {}
+
+        def put(self, new: dict[str, Any]) -> None:
+            raise AssertionError("nothing is stored")
+
+    def prefix(**inputs: Any) -> dict[str, Any]:
+        return {"faces": [torch.ones(3, 2, 2) for _ in inputs["images"]]}
+
+    protocol = SimpleNamespace(inputs={"images": "image"},
+                               prefix=SimpleNamespace(output="faces", found=None))  # fmt: skip
+    crops, _ = _run_prefix(prefix, protocol, [torch.zeros(1)] * 2, ["a", "b"], Empty())  # type: ignore[arg-type]
+    assert isinstance(crops, list) and len(crops) == 2
