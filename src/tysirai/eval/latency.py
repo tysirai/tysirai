@@ -1,0 +1,110 @@
+"""Latency and peak memory of a model, in the setting of the STR study (DTR `scripts/latency.py`).
+
+    result = benchmark_latency("tysirai/CRNN-STR@v1", device="cuda")
+    result["ms_per_crop_median"], result["peak_memory_gb"]
+
+Batch size 1: the first `warmup` images of one dataset of a protocol (default IIIT5K of
+`str/benchmark@v1`) are run once and not timed, then the next `n` images are timed `repeats`
+times. Each image is timed around the call the evaluator makes (`evaluator._predict`), so the
+time includes the conversion to a tensor, the copy to the device and the model's own
+preprocessing and decoding, but not the reading of the dataset. Peak memory is the most memory
+allocated by torch on the GPU during the timed passes (weights included); `None` on the CPU.
+
+Built on: torch, the evaluator and the local data registry.
+"""
+
+from __future__ import annotations
+
+import statistics
+import time
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from tysirai.catalog.scanner import Registry
+from tysirai.core.model import GraphModel
+from tysirai.data.loaders import resolve_split
+from tysirai.eval.evaluator import EvaluationError, _predict, _read_all
+from tysirai.eval.protocol import Protocol, load_protocol
+
+__all__ = ["benchmark_latency"]
+
+
+def benchmark_latency(
+    model: GraphModel | str,
+    protocol: Protocol | str = "str/benchmark@v1",
+    dataset: str = "IIIT5K",
+    *,
+    n: int = 200,
+    warmup: int = 10,
+    repeats: int = 2,
+    device: str | None = None,
+    registry: Registry | None = None,
+    catalogs: list[Path] | None = None,
+    trust_code: bool = False,
+) -> dict[str, Any]:
+    """Time a text model on one dataset of a protocol, one image at a time; return a record."""
+    if n < 2 or warmup < 0 or repeats < 1:
+        raise ValueError("n must be at least 2, warmup at least 0 and repeats at least 1")
+    name = model if isinstance(model, str) else model.loaded_from
+    if isinstance(model, str):
+        from tysirai.api import load
+
+        model = load(model, trust_code=trust_code)
+    if isinstance(protocol, str):
+        protocol = load_protocol(protocol)
+    if not protocol.text or len(protocol.inputs) != 1:
+        raise EvaluationError("latency is measured on text protocols with one input")
+    (input_name,) = protocol.inputs
+    entry = next((e for e in protocol.datasets if e.name == dataset), None)
+    if entry is None:
+        raise EvaluationError(f"{protocol.ref} has no dataset {dataset!r}")
+    registry = registry if registry is not None else Registry()
+    srcs = [
+        resolve_split(entry.dataset, s, registry=registry, catalogs=catalogs) for s in entry.splits
+    ]
+    data = _read_all(srcs, registry)
+    if len(data) < warmup + n:
+        raise EvaluationError(f"{dataset} has {len(data)} samples; {warmup + n} are needed")
+    images = data.select(range(warmup + n))[protocol.inputs[input_name]]
+    labels = data.select(range(warmup, warmup + n))[protocol.target]
+    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    torch_device = torch.device(device)
+    cuda = torch_device.type == "cuda"
+    model = model.to(device).eval()
+
+    def timed(image: Any) -> tuple[float, str]:
+        if cuda:
+            torch.cuda.synchronize(torch_device)
+        start = time.perf_counter()
+        (text,) = _predict(model, protocol, [image], torch_device)
+        if cuda:
+            torch.cuda.synchronize(torch_device)
+        return (time.perf_counter() - start) * 1000, text
+
+    with torch.inference_mode():
+        for image in images[:warmup]:
+            timed(image)
+        if cuda:
+            torch.cuda.reset_peak_memory_stats(torch_device)
+        passes = [[timed(image) for image in images[warmup:]] for _ in range(repeats)]
+    times = [ms for one in passes for ms, _ in one]
+    score = protocol.score(entry, [text for _, text in passes[0]], list(labels))
+    return {
+        "model": name,
+        "protocol": protocol.ref,
+        "dataset": dataset,
+        "n": n,
+        "warmup": warmup,
+        "repeats": repeats,
+        "batch_size": 1,
+        "ms_per_crop_mean": statistics.fmean(times),
+        "ms_per_crop_median": statistics.median(times),
+        "ms_per_crop_p90": statistics.quantiles(times, n=10)[-1],
+        "peak_memory_gb": torch.cuda.max_memory_allocated(torch_device) / 2**30 if cuda else None,
+        "word_accuracy": score.word_accuracy,  # of the first pass: a check that the model works
+        "device": torch.cuda.get_device_name(torch_device) if cuda else "cpu",
+        "torch": torch.__version__,
+        "torch_threads": torch.get_num_threads(),
+    }
