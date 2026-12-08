@@ -255,6 +255,7 @@ def test_evaluate_then_run_status(root: Path, fake_evaluate: list[dict[str, Any]
     assert status["state"] == "done"
     assert status["run"] == "abc123" and status["metrics"] == {"word_accuracy": pytest.approx(0.9)}
     assert status["progress"] == ["IIIT5K: word accuracy 90.00 (2)"]
+    assert status["licenses"] == "not stated: the model has no card"  # a local folder
     (call,) = fake_evaluate
     assert call["limit"] == 2 and call["datasets"] == ["IIIT5K"] and call["trust_code"] is False
 
@@ -290,3 +291,18 @@ def test_evaluate_through_the_sdk_client(root: Path, fake_evaluate: list[dict[st
     assert "evaluate" not in off and "run_status" not in off
     assert {"evaluate", "run_status"} <= on
     assert status["state"] == "done" and status["run"] == "abc123"
+
+
+def test_a_failed_download_is_a_failed_job(
+    root: Path, fake_evaluate: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.api
+
+    def offline(name: str, **kwargs: Any) -> Any:
+        raise OSError(f"{name}: no connection")
+
+    monkeypatch.setattr(tysirai.api, "fetch", offline)
+    tools = Tools([root], allow_evaluate=True)
+    started = tools.evaluate("tysirai/Some-Model@v1", "str/benchmark@v1")  # nothing fetched yet
+    failed = _finished(tools, started["job"])
+    assert failed["state"] == "failed" and "no connection" in failed["error"]

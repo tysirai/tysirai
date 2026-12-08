@@ -171,7 +171,9 @@ class Tools:
             raise ToolError("evaluate is off: start the server with --allow-evaluate")
         if limit is not None and limit < 1:
             raise ToolError("limit must be positive")
-        _, pinned = self._model_folder(model)  # refuses unpinned names and folders off the roots
+        # the name is checked now; a download happens in the job, so its failure is reported
+        # by run_status and the agent gets its job id at once
+        pinned = self._model_folder(model)[1] if model.startswith("file://") else _pinned(model)
         job = uuid.uuid4().hex[:12]
         state: dict[str, Any] = {
             "job": job,
@@ -205,6 +207,7 @@ class Tools:
         datasets: list[str] | None,
     ) -> None:
         from tysirai.eval.evaluator import evaluate
+        from tysirai.models.cards import CARD_NAME, ModelCard
 
         with self._evaluating:
             state["state"] = "running"
@@ -217,10 +220,23 @@ class Tools:
                     trust_code=False,
                     progress=state["progress"].append,
                 )
+                folder, _ = self._model_folder(pinned)  # in the cache after the evaluation
+                card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
             except Exception as exc:  # the agent reads the failure through run_status
                 state.update(state="failed", error=f"{type(exc).__name__}: {exc}")
                 return
-            state.update(state="done", run=run.id, path=str(run.path), metrics=to_json(run.metrics))
+            licenses = (
+                "not stated: the model has no card"
+                if card is None
+                else card.licenses.model_dump(mode="json")
+            )
+            state.update(
+                state="done",
+                run=run.id,
+                path=str(run.path),
+                metrics=to_json(run.metrics),
+                licenses=licenses,
+            )
 
     # --- checks ----------------------------------------------------------------------------
 
@@ -275,6 +291,19 @@ class Tools:
                 card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
                 self._models[name] = (model, card, pinned, threading.Lock())
             return self._models[name]
+
+
+def _pinned(name: str) -> str:
+    """A model name with a pinned version, checked without fetching anything."""
+    from tysirai.hosts.names import LATEST, RefError, parse_ref
+
+    try:
+        ref = parse_ref(name)
+    except RefError as exc:
+        raise ToolError(str(exc)) from None
+    if ref.version is None or ref.version == LATEST:
+        raise ToolError(f"{name}: give a pinned version, for example {ref.repo}@v1")
+    return name
 
 
 def to_json(value: Any) -> Any:

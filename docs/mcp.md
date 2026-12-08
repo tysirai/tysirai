@@ -18,8 +18,8 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 | `describe` | `name`: a model (`org/name@v1`), a dataset (`org/name@v1`), a protocol (`pack/name@v1`) or a board | for a model: its card without the file checksums, and its ports (inputs, outputs and parameters, with their types and semantic tags); for the others: their record and the full card or protocol |
 | `run` | `model` (`org/name@v1`), `files` (image files under the roots) | per file, the outputs of the model as JSON; the provenance: pinned name, host, revision, the licenses of the code, weights and training data, and the training datasets |
 | `validate` | `path` (a graph file under the roots) or `document` (the graph itself) | `valid` and the list of errors; no weight is loaded |
-| `evaluate` | `model` (`org/name@v1`), `protocol` (`pack/name@v1`), `limit`, `datasets`; only with `--allow-evaluate` | a `job` id; the evaluation runs in the background |
-| `run_status` | `job`; only with `--allow-evaluate` | `state` (`queued`, `running`, `done`, `failed`) and the progress messages; when done, the run id, its folder and the metrics; when failed, the error |
+| `evaluate` | `model` (`org/name@v1`), `protocol` (`pack/name@v1`), `limit`, `datasets`; only with `--allow-evaluate` | a `job` id at once; the model is fetched and evaluated in the background |
+| `run_status` | `job`; only with `--allow-evaluate` | `state` (`queued`, `running`, `done`, `failed`) and the progress messages; when done, the run id, its folder, the metrics and the licenses of the model; when failed, the error (a failed download included) |
 
 `evaluate` calls `tysirai.evaluate` with the same arguments, on the datasets of the local registry (`tysirai data scan`), so its metrics equal those of `tysirai evaluate`; the run folder goes to the run store, and a run made before is reused. Evaluations run one at a time, since they share the GPU; the jobs are kept while the server runs.
 
