@@ -20,6 +20,7 @@ Built on: torch, safetensors.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import re
 from collections.abc import Mapping
@@ -73,6 +74,8 @@ class GraphModel(nn.Module):
         """Resolved name the model was loaded from (`org/name@v1`), set by `tysirai.load`."""
         self.provenance: dict[str, Any] | None = None
         """Where the files came from: name, host, revision and SHA-256 of every file."""
+        self.overrides: dict[str, Any] = {}
+        """Node arguments changed at load time (`{"processing.keep_ratio": True}`)."""
 
     @property
     def document(self) -> GraphDocument:
@@ -120,16 +123,30 @@ class GraphModel(nn.Module):
 
     @classmethod
     def from_pretrained(
-        cls, path: str | Path, *, strict: bool = True, trust_code: bool = True
+        cls,
+        path: str | Path,
+        *,
+        strict: bool = True,
+        trust_code: bool = True,
+        overrides: Mapping[str, Any] | None = None,
     ) -> GraphModel:
         """Load a saved model. Checksums are checked before anything is read.
 
         With `trust_code=False`, a graph that names other code than registered node types and
         plain `torch.nn` classes is refused before any code it names is imported.
+        `overrides` sets node arguments before the graph is built, as `{"node.arg": value}`
+        (for example `{"processing.keep_ratio": True}`); the weights are the saved ones, and
+        the graph, so its hash, is the changed one.
         """
         folder = Path(path)
         meta = verify_folder(folder)
         doc = load_document(folder / CONFIG_NAME)
+        if overrides:  # only the changes, compared as JSON as the graph hash is: 1.0 is not 1
+            saved = doc
+            doc = override_args(doc, overrides)
+            overrides = {
+                k: v for k, v in overrides.items() if _json(_arg(doc, k)) != _json(_arg(saved, k))
+            }
         if not trust_code:
             risky = untrusted_types(doc)
             if risky:
@@ -137,7 +154,22 @@ class GraphModel(nn.Module):
                     f"{CONFIG_NAME} names code that building the model would run: {risky}. "
                     "Review the file, then load with trust_code=True if you trust its publisher"
                 )
-        model = cls(doc)
+        try:
+            model = cls(doc)
+        except TypeError as exc:
+            if not overrides:
+                raise
+            raise ValueError(f"overrides {dict(overrides)}: {exc}") from None
+        for key in overrides or {}:  # a node the outputs do not need is never built
+            node, _, arg = key.partition(".")
+            target = model.graph.nodes[node].node_type.target
+            try:
+                params = inspect.signature(target).parameters
+            except (TypeError, ValueError):  # no signature to read: the build decides
+                continue
+            open_kwargs = any(p.kind is p.VAR_KEYWORD for p in params.values())
+            if arg not in params and not open_kwargs:
+                raise ValueError(f"override {key!r}: {node} does not take the argument {arg!r}")
         recorded = meta.get("nodes")
         resolved = sorted({n.node_type.name for n in model.graph.nodes.values()})
         if recorded is not None and sorted(recorded) != resolved:
@@ -145,7 +177,37 @@ class GraphModel(nn.Module):
                 f"node types {resolved} do not match the types recorded at save time {recorded}"
             )
         load_model(model.executor, str(folder / WEIGHTS_NAME), strict=strict)
+        model.overrides = dict(overrides or {})
         return model
+
+
+_ABSENT = object()
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, default=repr)
+
+
+def _arg(doc: GraphDocument, key: str) -> Any:
+    node, _, arg = key.partition(".")
+    return doc.nodes[node].args.get(arg, _ABSENT)
+
+
+def override_args(doc: GraphDocument, overrides: Mapping[str, Any]) -> GraphDocument:
+    """A copy of `doc` with node arguments set, from `{"node.arg": value}`.
+
+    An unknown node is an error here; an argument the node does not accept fails when the
+    graph is built.
+    """
+    doc = doc.model_copy(deep=True)
+    for key, value in overrides.items():
+        node, _, arg = key.partition(".")
+        if not node or not arg:
+            raise ValueError(f"override {key!r}: expected 'node.argument'")
+        if node not in doc.nodes:
+            raise ValueError(f"override {key!r}: no node {node!r} (nodes: {sorted(doc.nodes)})")
+        doc.nodes[node].args[arg] = value
+    return doc
 
 
 def graph_slots(graph: Graph) -> list[Slot]:
