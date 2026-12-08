@@ -99,6 +99,35 @@ def load(
     return model
 
 
+def build(
+    source: str | Path | Mapping[str, Any],
+    *,
+    slots: Mapping[str, str] | None = None,
+    hosts: Sequence[Store] | None = None,
+    trust_code: bool = False,
+) -> GraphModel:
+    """A model from a graph document (a file or a mapping). Its sub-graph nodes (stacks of
+    published components, `TYSIR.md` 5.8) are loaded with `load` and inlined, and `slots`
+    fills or replaces the components named by the slots of the document.
+
+    Unless `trust_code=True`, the document and every component may name only registered node
+    types and plain `torch.nn` classes (`UntrustedCodeError` otherwise).
+    """
+    from tysirai.core.compose import compose
+    from tysirai.core.model import UntrustedCodeError, untrusted_types
+    from tysirai.core.schema import load_document
+
+    doc = load_document(source if not isinstance(source, Mapping) else dict(source))
+    if not trust_code:
+        risky = untrusted_types(doc)
+        if risky:
+            raise UntrustedCodeError(
+                f"the graph names code that building it would run: {risky}; "
+                "build with trust_code=True if you trust it"
+            )
+    return compose(doc, lambda name: load(name, hosts=hosts, trust_code=trust_code), slots=slots)
+
+
 def rebuilt_folder(resolved: Resolved) -> Path:
     """Where the weights of a rebuild model version are made: `<cache>/rebuilt/<host>/<org>/
     <name>/<version>`."""

@@ -11,8 +11,9 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
-REF = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_.]*)?\Z")
-"""A binding: a graph input name, or `node:port`."""
+REF = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(:[A-Za-z_][A-Za-z0-9_.]*)*\Z")
+"""A binding: a graph input name, or `node:port`. The node name ends at the first colon, so a
+public output of a sub-graph node is `node:public:name` (`rec:text:labels`)."""
 
 
 def _name(value: str) -> str:

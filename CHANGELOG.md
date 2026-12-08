@@ -4,6 +4,14 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- Composition: `tysirai.build` builds a stack of published components. A node of type `graph`
+  names a model (a pinned name, a `file://` folder or a slot `${name}`); its public outputs
+  are read as `<node>:<output>`, and `slots` in the document or the call choose the
+  components. The components are inlined into one flat graph with their weights, so a stack
+  runs, saves and loads like any model; ports that do not fit are refused (#189).
+
 ## [0.0.9] - 2026-12-08
 
 What the comparative STR study needs from TysirAI: ABINet trained on MJSynth and SynthText,

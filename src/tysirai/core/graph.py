@@ -252,7 +252,10 @@ class _Builder:
     def _resolve_nodes(self) -> None:
         for name, spec in self.doc.nodes.items():
             if spec.type == "graph":
-                self.err(f"nodes.{name}: sub-graph nodes are not supported yet")
+                self.err(
+                    f"nodes.{name}: a sub-graph node is inlined before the graph is built; "
+                    "build the stack with tysirai.build or tysirai.core.compose.compose"
+                )
                 continue
             try:
                 ntype = self.registry.resolve(spec.type)

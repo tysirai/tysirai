@@ -1,0 +1,178 @@
+"""Composition: published graphs attached into a stack (TYSIR.md 5.8)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+import torch
+
+import tysirai
+from tysirai.core.compose import compose
+from tysirai.core.graph import GraphError
+from tysirai.core.model import GraphModel, UntrustedCodeError
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor, Text
+
+
+@register_node("composetest.Features@1")
+class Features(Node):
+    """Features of an image: its mean per channel times a weight (the 'detector' part)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", semantic="image")}
+    outputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", 3, semantic="features")}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.ones(3))
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"features": inputs["images"].float().mean(dim=(2, 3)) * self.weight}
+
+
+@register_node("composetest.Score@1")
+class Score(Node):
+    """A score from features (the 'head' part)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", 3, semantic="features")}
+    outputs: ClassVar[dict[str, Port]] = {"score": Tensor("B", semantic="age.real")}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.ones(3))
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"score": inputs["features"] @ self.weight}
+
+
+@register_node("composetest.Words@1")
+class Words(Node):
+    """A head that reads text: it cannot follow an image component."""
+
+    inputs: ClassVar[dict[str, Port]] = {"features": Text("B", semantic="text")}
+    outputs: ClassVar[dict[str, Port]] = {"score": Tensor("B", semantic="age.real")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"score": torch.tensor([float(len(t)) for t in inputs["features"]])}
+
+
+def _component(folder: Path, node: str, kind: str, out: str, weight: float) -> str:
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"x": kind},
+        "nodes": {"n": {"type": f"composetest.{node}@1", "inputs": {node_input(node): "x"}}},
+        "outputs": {out: f"n:{out.split(':')[-1]}"},
+    }
+    model = GraphModel(doc)
+    with torch.no_grad():
+        for p in model.parameters():
+            p.fill_(weight)
+    model.save_pretrained(folder)
+    return "file://" + folder.as_posix()
+
+
+def node_input(node: str) -> str:
+    return "images" if node == "Features" else "features"
+
+
+STACK = {
+    "schema": "graph/1",
+    "task": "toy/stack",
+    "inputs": {"images": "image"},
+    "slots": {"detector": "", "head": ""},
+    "nodes": {
+        "det": {"type": "graph", "source": "${detector}", "inputs": {"x": "images"}},
+        "head": {"type": "graph", "source": "${head}", "inputs": {"x": "det:feat:features"}},
+    },
+    "outputs": {"score": "head:age:score", "features": "det:feat:features"},
+}
+
+
+@pytest.fixture
+def parts(tmp_path: Path) -> dict[str, str]:
+    return {
+        "det2": _component(tmp_path / "det2", "Features", "image", "feat:features", 2.0),
+        "det3": _component(tmp_path / "det3", "Features", "image", "feat:features", 3.0),
+        "head": _component(tmp_path / "head", "Score", "features", "age:score", 0.5),
+        "words": _component(tmp_path / "words", "Words", "text", "age:score", 0.0),
+    }
+
+
+def _images() -> torch.Tensor:
+    torch.manual_seed(0)
+    return torch.rand(2, 3, 4, 5)
+
+
+def test_a_stack_equals_its_components_run_one_after_the_other(parts: dict[str, str]) -> None:
+    stack = compose(STACK, slots={"detector": parts["det2"], "head": parts["head"]})
+    det = GraphModel.from_pretrained(parts["det2"].removeprefix("file://"))
+    head = GraphModel.from_pretrained(parts["head"].removeprefix("file://"))
+    images = _images()
+    with torch.no_grad():
+        features = det(x=images)["feat:features"]
+        expected = head(x=features)["age:score"]
+        got = stack(images=images)
+    assert torch.equal(got["features"], features)
+    assert torch.equal(got["score"], expected)
+    assert sorted(stack.graph.nodes) == ["det__n", "head__n"]
+    assert stack.components == {"det": parts["det2"], "head": parts["head"]}
+
+
+def test_a_component_is_swapped_by_its_slot(parts: dict[str, str]) -> None:
+    images = _images()
+    two = compose(STACK, slots={"detector": parts["det2"], "head": parts["head"]})
+    three = compose(STACK, slots={"detector": parts["det3"], "head": parts["head"]})
+    with torch.no_grad():
+        assert torch.allclose(three(images=images)["score"], two(images=images)["score"] * 1.5)
+
+
+def test_a_swap_with_ports_that_do_not_fit_is_refused(parts: dict[str, str]) -> None:
+    with pytest.raises(GraphError, match=r"head__n\.features"):
+        compose(STACK, slots={"detector": parts["det2"], "head": parts["words"]})
+
+
+def test_bindings_that_do_not_fit_are_listed(parts: dict[str, str]) -> None:
+    with pytest.raises(GraphError, match="slot 'head' is not filled"):
+        compose(STACK, slots={"detector": parts["det2"]})
+    with pytest.raises(GraphError, match="not slots of the graph"):
+        compose(STACK, slots={"recognizer": parts["det2"]})
+    wrong = json.loads(json.dumps(STACK))
+    wrong["outputs"]["score"] = "head:age:nothing"
+    wrong["nodes"]["det"]["inputs"] = {"y": "images"}
+    with pytest.raises(GraphError) as info:
+        compose(wrong, slots={"detector": parts["det2"], "head": parts["head"]})
+    text = str(info.value)
+    assert "no output 'age:nothing'" in text
+    assert "no inputs ['y']" in text and "nodes.det.inputs.x: input of the component" in text
+
+
+def test_a_stack_is_saved_and_loaded_like_any_model(parts: dict[str, str], tmp_path: Path) -> None:
+    stack = compose(STACK, slots={"detector": parts["det3"], "head": parts["head"]})
+    stack.save_pretrained(tmp_path / "stack")
+    again = GraphModel.from_pretrained(tmp_path / "stack")
+    images = _images()
+    with torch.no_grad():
+        assert torch.equal(again(images=images)["score"], stack(images=images)["score"])
+    saved = json.loads((tmp_path / "stack" / "config.json").read_text(encoding="utf-8"))
+    assert all(spec["type"] != "graph" for spec in saved["nodes"].values())
+
+
+def test_a_graph_without_components_is_unchanged(classifier_doc: dict[str, Any]) -> None:
+    assert (
+        compose(classifier_doc).document.to_dict() == GraphModel(classifier_doc).document.to_dict()
+    )
+    assert "slots" not in GraphModel(classifier_doc).document.to_dict()  # same hash as before
+
+
+def test_build_loads_components_by_name(parts: dict[str, str]) -> None:
+    doc = {**STACK, "slots": {"detector": parts["det2"], "head": parts["head"]}}
+    stack = tysirai.build(doc)
+    with torch.no_grad():
+        assert stack(images=_images())["score"].shape == (2,)
+    foreign = json.loads(json.dumps(doc))
+    foreign["nodes"]["extra"] = {"type": "os.system", "inputs": {"input": "images"}}
+    with pytest.raises(UntrustedCodeError, match=r"os\.system"):
+        tysirai.build(foreign)
