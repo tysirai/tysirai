@@ -26,8 +26,9 @@ Built on: the host backends (`tysirai.hosts`) and `GraphModel.from_pretrained`.
 from __future__ import annotations
 
 import warnings
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 from tysirai.core.model import CONFIG_NAME, META_NAME, WEIGHTS_NAME, GraphModel, IntegrityError
@@ -66,6 +67,7 @@ def load(
     hosts: Sequence[Store] | None = None,
     strict: bool = True,
     trust_code: bool = False,
+    overrides: Mapping[str, Any] | None = None,
 ) -> GraphModel:
     """Load a model by logical name or address (see the module documentation).
 
@@ -74,7 +76,8 @@ def load(
     A published graph comes from its publisher: unless `trust_code=True`, only registered
     node types and plain `torch.nn` classes are allowed (`UntrustedCodeError` otherwise).
     `model.loaded_from` records the resolved name, for example `tysirai/CRNN-STR@v1`, and
-    `model.provenance` the host, revision and file checksums.
+    `model.provenance` the host, revision and file checksums. `overrides` changes node
+    arguments, as `{"processing.keep_ratio": True}` (`GraphModel.from_pretrained`).
     """
     folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
     if resolved is not None:
@@ -82,7 +85,9 @@ def load(
         check_model_files(resolved, rebuild=rebuilt)
         if rebuilt:
             folder = _rebuilt_weights(resolved, pinned)
-    model = GraphModel.from_pretrained(folder, strict=strict, trust_code=trust_code)
+    model = GraphModel.from_pretrained(
+        folder, strict=strict, trust_code=trust_code, overrides=overrides
+    )
     model.loaded_from = pinned
     if resolved is not None:
         model.provenance = {

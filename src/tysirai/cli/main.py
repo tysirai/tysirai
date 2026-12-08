@@ -453,6 +453,18 @@ def evaluate_command(
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
+    datasets: Annotated[
+        str | None,
+        typer.Option(help="Only these datasets of the protocol, comma-separated, e.g. SVT,IC13."),
+    ] = None,
+    set_args: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--set",
+            help="Change a node argument: NODE.ARG=VALUE, the value read as JSON when it parses "
+            "(true, 3, [1, 2]), else as text. Repeatable.",
+        ),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
@@ -467,6 +479,17 @@ def evaluate_command(
     from tysirai.runs.store import RunError
 
     say = None if as_json else (lambda message: console.print(escape(message)))
+    overrides: dict[str, Any] = {}
+    for item in set_args or []:
+        key, sep, text = item.partition("=")
+        node, _, arg = key.partition(".")
+        if not sep or not node or not arg:
+            errors.print(f"[bold red]error[/]: --set {escape(item)}: expected NODE.ARG=VALUE")
+            raise typer.Exit(2)
+        try:
+            overrides[key] = json.loads(text)
+        except json.JSONDecodeError:
+            overrides[key] = text
     try:
         run = evaluate(
             name,
@@ -476,6 +499,8 @@ def evaluate_command(
             limit=limit,
             trust_code=trust_code,
             progress=say,
+            datasets=[d.strip() for d in datasets.split(",") if d.strip()] if datasets else None,
+            overrides=overrides or None,
         )
     except (RefError, ProtocolError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
@@ -509,6 +534,47 @@ def evaluate_command(
         table.add_row(escape(group), *(cell(m, values[m]) if m in values else "" for m in shown))
     console.print(table)
     console.print(f"run {run.id}{' (reused)' if run.reused else ''}: {escape(str(run.path))}")
+
+
+@app.command("benchmark-latency")
+def benchmark_latency_command(
+    name: Annotated[str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1.")],
+    protocol: Annotated[str, typer.Option(help="Protocol of the dataset.")] = "str/benchmark@v1",
+    dataset: Annotated[str, typer.Option(help="Dataset of the protocol.")] = "IIIT5K",
+    n: Annotated[int, typer.Option("-n", help="Images timed.")] = 200,
+    warmup: Annotated[int, typer.Option(help="Images run before timing.")] = 10,
+    repeats: Annotated[int, typer.Option(help="Timed passes over the images.")] = 2,
+    device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, ...")] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+) -> None:
+    """Time a model one image at a time and print its latency and peak memory as JSON."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.eval.evaluator import EvaluationError
+    from tysirai.eval.latency import benchmark_latency
+    from tysirai.eval.protocol import ProtocolError
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+
+    try:
+        result = benchmark_latency(
+            name, protocol, dataset, n=n, warmup=warmup, repeats=repeats, device=device,
+            trust_code=trust_code,
+        )  # fmt: skip
+    except (RefError, ProtocolError, ValueError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    except (
+        CardError, CatalogError, DataNotFoundError, EvaluationError, HostError,
+        IntegrityError, ScanError, OSError, RuntimeError,
+    ) as exc:  # fmt: skip
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+    typer.echo(json.dumps(result, indent=2))
 
 
 runs_app = typer.Typer(help="List and merge evaluation runs.", no_args_is_help=True)

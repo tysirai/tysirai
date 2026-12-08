@@ -442,3 +442,13 @@ def test_the_record_of_a_published_card_2_is_derived(tmp_path: Path) -> None:
     assert record is not None and record.blueprint == "text/str@1"
     assert {r: [e.family for e in es] for r, es in record.roles.items()}["prediction"] == ["ctc"]
     assert _derived_record(tmp_path) is None  # no graph
+
+
+def test_a_run_with_changed_node_arguments_is_not_used(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    env["model"].overrides = {"reader.offset": 1}  # as tysirai.load(..., overrides=...) sets it
+    run(env)
+    with pytest.raises(
+        BoardError, match=r"changed node arguments of lab/toy@v1: \['reader.offset'\]"
+    ):
+        build(env, env["tmp"] / "board")

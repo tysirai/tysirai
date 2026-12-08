@@ -19,7 +19,23 @@ run.predictions("IIIT5K")[0]  # {"sample_id": "test/0", "prediction": "private",
 
 The datasets of the protocol must be scanned first (see [Datasets](data.md)). Options:
 `--device` (default `cuda` when available, else `cpu`), `--batch-size` (default 64), `--limit N`
-(the first N samples of each dataset), `--trust-code`, `--json`.
+(the first N samples of each dataset), `--trust-code`, `--json`, and two options for ablations:
+
+1. `--datasets SVT,IC13`: only these datasets of the protocol (`datasets=[...]` in Python).
+   Groups left without a dataset are not averaged.
+2. `--set NODE.ARG=VALUE`, repeatable: the model with one node argument changed, and the same
+   weights (`overrides={...}` in Python). The value is read as JSON when it parses (`true`, `3`,
+   `[32, 128]`), else as text:
+
+```bash
+tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --set processing.keep_ratio=true
+tysirai evaluate tysirai/Qwen3-VL-2B-STR@v1 --protocol str/benchmark@v1 --datasets SVT,multi-words   --set "prompt.text=What text is written in this image? Reply with only the text, nothing else."
+```
+
+Both give runs of their own: a subset changes the content of the protocol, and an override the
+graph, so their runs are never taken for runs of the published model on the whole protocol (a
+board refuses them). The run record keeps the published name and lists the overrides
+(`model.overrides`).
 
 ## 1. The run and its id
 
@@ -66,3 +82,34 @@ with `tysirai runs merge SOURCE`. Each run is checked against the SHA-256 record
 `run.json` before it is copied. A run that the store already has with the same files is skipped;
 a run with the same id and other files is a conflict: it is reported and never overwritten, and
 the command exits with 1.
+
+## 4. Latency and peak memory
+
+```bash
+OMP_NUM_THREADS=4 CUDA_VISIBLE_DEVICES=0 tysirai benchmark-latency tysirai/CRNN-STR@v1 --device cuda
+```
+
+```python
+from tysirai.eval.latency import benchmark_latency
+
+result = benchmark_latency("tysirai/CRNN-STR@v1", device="cuda")
+```
+
+The setting is that of the STR study (DTR `scripts/latency.py`):
+
+1. Batch size 1, on the first 210 images of IIIT5K (`--protocol str/benchmark@v1 --dataset
+   IIIT5K`), read from the local copy as `evaluate` reads it.
+2. The first 10 images (`--warmup`) are run once and not timed; the next 200 (`-n`) are timed
+   2 times (`--repeats`).
+3. Each image is timed around the call that `evaluate` makes: the conversion to a tensor, the
+   copy to the device, and the model with its preprocessing and decoding (generation for a VLM).
+   Reading the dataset is not timed. On a GPU the time is taken after `torch.cuda.synchronize`.
+4. Peak memory is `torch.cuda.max_memory_allocated` over the timed passes, weights included
+   (`null` on the CPU). The peak counter of the device is reset after the warm-up
+   (`torch.cuda.reset_peak_memory_stats`), for the whole process.
+
+The JSON gives the mean, median and 90th percentile in milliseconds per image, the peak memory in
+GiB, the word accuracy of the first timed pass (a check that the model works), the device name,
+the torch version and the number of torch threads. Measure on a GPU that runs nothing else. On a
+shared machine, set `OMP_NUM_THREADS`: with one thread per core, generation by a VLM can be much
+slower when other jobs use the CPU.
