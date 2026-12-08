@@ -18,6 +18,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   per image and peak GPU memory in the setting of the STR study (batch 1, the first 200 IIIT5K
   images after 10 warm-up images, 2 timed passes), as JSON with the device, the torch version
   and the thread count (#171).
+- `tysirai models rebuild NAME --original FILE` (`tysirai.api.rebuild_model`): the weights of a
+  `rebuild` model are made once into the local cache, and `tysirai.load` then loads the model
+  by name, so it can be evaluated and ranked on a board (#180).
 
 ## [0.0.8] - 2026-12-08
 

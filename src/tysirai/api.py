@@ -12,6 +12,10 @@ Names are resolved through the configured hosts, in order (`~/.tysirai/config.ya
   (version tags and `manifest.json`), from any publisher, without the configured hosts;
 - `file:///path/to/folder`: a local folder, without any host.
 
+A `rebuild` model (docs/rebuild.md) publishes no weights: `rebuild_model` (`tysirai models
+rebuild`) makes them once from the original files, into the local cache, and `load` reads them
+from there, after checking that they belong to the published version.
+
 A version is frozen on each host. Two hosts can still hold different files under the same
 name, and the first host in order that has the version is used; `model.provenance` records
 the host, the revision and the SHA-256 of every file, so a run can detect a change.
@@ -25,6 +29,7 @@ import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from tysirai.core.model import CONFIG_NAME, META_NAME, WEIGHTS_NAME, GraphModel, IntegrityError
 from tysirai.hosts.base import Resolved, Store
@@ -32,7 +37,14 @@ from tysirai.hosts.config import cache_dir
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 from tysirai.hosts.resolver import open_hosts, resolve
 
-__all__ = ["UnpinnedVersionWarning", "check_model_files", "fetch", "load"]
+__all__ = [
+    "UnpinnedVersionWarning",
+    "check_model_files",
+    "fetch",
+    "load",
+    "rebuild_model",
+    "rebuilt_folder",
+]
 
 
 class UnpinnedVersionWarning(UserWarning):
@@ -69,7 +81,10 @@ def load(
     """
     folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
     if resolved is not None:
-        check_model_files(resolved)
+        rebuilt = WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)
+        check_model_files(resolved, rebuild=rebuilt)
+        if rebuilt:
+            folder = _rebuilt_weights(resolved, pinned)
     model = GraphModel.from_pretrained(
         folder, strict=strict, trust_code=trust_code, overrides=overrides
     )
@@ -84,9 +99,72 @@ def load(
     return model
 
 
-def check_model_files(resolved: Resolved) -> None:
-    """Require the host manifest to list every file a model reads (host checksums cover them)."""
-    missing = {CONFIG_NAME, WEIGHTS_NAME, META_NAME} - set(resolved.files)
+def rebuilt_folder(resolved: Resolved) -> Path:
+    """Where the weights of a rebuild model version are made: `<cache>/rebuilt/<host>/<org>/
+    <name>/<version>`."""
+    host = quote(resolved.host, safe="")  # one folder per host, without collisions
+    return cache_dir() / "rebuilt" / host / resolved.repo / resolved.version
+
+
+def rebuild_model(
+    name: str,
+    originals: Sequence[str | Path],
+    *,
+    hosts: Sequence[Store] | None = None,
+    trust_code: bool = False,
+) -> Path:
+    """Make the weights of a published `rebuild` model from its original files, one per source
+    of its card in that order (`models.remap.rebuild`), into `rebuilt_folder`; return the
+    folder. `load` then finds them."""
+    from tysirai.models.remap import rebuild
+
+    folder, resolved, _ = _fetch(name, hosts, stacklevel=3)
+    if resolved is None or not _is_rebuild(folder):
+        raise ValueError(f"{name}: not a published rebuild model")
+    out = rebuilt_folder(resolved)
+    rebuild(folder, list(originals), out=out, trust_code=trust_code)
+    return out
+
+
+def _is_rebuild(folder: Path) -> bool:
+    import yaml
+
+    from tysirai.models.cards import CARD_NAME
+
+    path = folder / CARD_NAME
+    if not path.is_file():
+        return False
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return isinstance(data, dict) and data.get("kind") == "rebuild"
+
+
+def _rebuilt_weights(resolved: Resolved, pinned: str) -> Path:
+    """The rebuilt folder of `resolved`, when its graph and metadata are the host's files; the
+    weights are checked against the metadata by `GraphModel.from_pretrained`."""
+    from tysirai.hosts.integrity import sha256_file
+
+    out = rebuilt_folder(resolved)
+    if not (out / WEIGHTS_NAME).is_file():
+        raise IntegrityError(
+            f"{pinned} is a rebuild model: its weights are made on your machine from the "
+            f"original files. Run: tysirai models rebuild {pinned} --original FILE "
+            "(see the card for the files and where to download them)"
+        )
+    for name in (CONFIG_NAME, META_NAME):
+        path = out / name
+        if not path.is_file() or sha256_file(path) != resolved.files[name]:
+            raise IntegrityError(
+                f"{pinned}: the rebuilt {name} in {out} is not the published one; "
+                f"run tysirai models rebuild {pinned} again"
+            )
+    return out
+
+
+def check_model_files(resolved: Resolved, *, rebuild: bool = False) -> None:
+    """Require the host manifest to list every file a model reads (host checksums cover them);
+    a `rebuild` model publishes no weights."""
+    needed = {CONFIG_NAME, META_NAME} | (set() if rebuild else {WEIGHTS_NAME})
+    missing = needed - set(resolved.files)
     if missing:
         raise IntegrityError(
             f"{resolved.repo}@{resolved.version}: the host manifest does not list {sorted(missing)}"

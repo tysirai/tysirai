@@ -72,7 +72,21 @@ model = GraphModel.from_pretrained("toy-weights")
 
 `out` receives `config.json`, `tysirai.json` and `model.safetensors`, so it loads like a hosted model. It must be outside the model folder, which stays the published repository. The three files are staged first and put in place only when all are ready, the weights last; if one of them cannot be put in place, the previous files of `out` are restored.
 
-## 4. Publishing a rebuild repository
+## 4. Loading a rebuild model by name
+
+```bash
+tysirai models rebuild tysirai/ABINet-Synth-STR@v1 --original best-train-abinet.pth
+```
+
+`tysirai models rebuild` (`tysirai.api.rebuild_model` in Python) fetches the published version
+and runs `rebuild` into the local cache, `<cache>/rebuilt/<host>/<org>/<name>/<version>/`; give
+one `--original` per source of the card, in its order. `tysirai.load` and `tysirai evaluate`
+then load the model by its name. They check that the rebuilt `config.json` and `tysirai.json`
+are the host's files, and the weights against the SHA-256 recorded at publication, as for a
+hosted model. `model.provenance` lists the host's files, so a run of a rebuilt model enters a
+board like any other. Without rebuilt weights, the error gives the command to run.
+
+## 5. Publishing a rebuild repository
 
 1. Save the converted model with `save_pretrained`: `tysirai.json` records the SHA-256 of its weights.
 2. Remove `model.safetensors`, and add `weight_map.yaml`.
