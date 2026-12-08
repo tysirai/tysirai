@@ -8,11 +8,14 @@ Tools of the first version:
 2. `describe`: the card of a model, dataset, protocol or board; for a model, its ports too.
 3. `run`: a pinned model on image files in `eager` mode; JSON outputs with the provenance.
 4. `validate`: checks a graph document (a file under a root, or the document itself).
+5. `evaluate` and `run_status`, only with `--allow-evaluate`: start an evaluation of a pinned
+   model on a protocol in the background, then read its progress and its metrics.
 
 Rules (7.7, items 5 and 6): `trust_code` is always false; a model name must be pinned
 (`org/name@v1`, `hf://org/name@v1`) or a `file://` folder under a root; files are read only
-under the `--root` folders and no URL is fetched; nothing is written, evaluated, trained or
-published. Over HTTP the server binds to the local machine only, since it has no authentication.
+under the `--root` folders and no URL is fetched; nothing is trained or published, and nothing
+is written except the run folders of `evaluate` when it is allowed. Over HTTP the server binds
+to the local machine only, since it has no authentication.
 
 The tools are plain methods of `Tools`, so they are tested without a transport; `build_server`
 registers them on the `MCPServer` of the official SDK.
@@ -25,6 +28,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import uuid
 from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
@@ -36,6 +40,9 @@ KINDS = ("model", "dataset", "protocol", "board")
 MAX_VALUES = 4096
 """A tensor output with more values is returned as its shape and type only (7.7, item 5.2)."""
 
+MAX_PENDING = 8
+"""Evaluations queued or running at once; `evaluate` refuses more."""
+
 
 class ToolError(ValueError):
     """A refused or failed request; the message is returned to the agent."""
@@ -44,7 +51,7 @@ class ToolError(ValueError):
 class Tools:
     """The tools of the server, for the files under `roots`."""
 
-    def __init__(self, roots: list[Path]) -> None:
+    def __init__(self, roots: list[Path], *, allow_evaluate: bool = False) -> None:
         if not roots:
             raise ToolError("at least one --root folder is needed")
         self.roots = [Path(r).expanduser().resolve() for r in roots]
@@ -53,6 +60,10 @@ class Tools:
                 raise ToolError(f"{root} is not a folder")
         self._models: dict[str, tuple[GraphModel, Any, str, threading.Lock]] = {}
         self._loading = threading.Lock()
+        self.allow_evaluate = allow_evaluate
+        self._jobs: dict[str, dict[str, Any]] = {}
+        self._evaluating = threading.Lock()  # one evaluation at a time: they share the GPU
+        self._admitting = threading.Lock()  # the count of pending jobs and the insert together
 
     # --- search and describe ---------------------------------------------------------------
 
@@ -149,6 +160,98 @@ class Tools:
             return {"valid": False, "errors": [str(exc)]}
         return {"valid": True, "errors": []}
 
+    # --- evaluate and run_status ------------------------------------------------------------
+
+    def evaluate(
+        self,
+        model: str,
+        protocol: str,
+        limit: int | None = None,
+        datasets: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Start the evaluation of a pinned model on a protocol in the background; return the
+        job id that `run_status` reads.
+
+        The evaluation reads the registered local copies of the datasets of the protocol, which
+        are outside the `--root` folders: the roots limit the files an agent names, not the
+        datasets the catalog knows.
+        """
+        if not self.allow_evaluate:
+            raise ToolError("evaluate is off: start the server with --allow-evaluate")
+        if limit is not None and limit < 1:
+            raise ToolError("limit must be positive")
+        # the name is checked now; a download happens in the job, so its failure is reported
+        # by run_status and the agent gets its job id at once
+        pinned = self._model_folder(model)[1] if model.startswith("file://") else _pinned(model)
+        job = uuid.uuid4().hex[:12]
+        state: dict[str, Any] = {
+            "job": job,
+            "model": pinned,
+            "protocol": protocol,
+            "state": "queued",
+            "progress": [],
+        }
+        with self._admitting:
+            pending = sum(j["state"] in ("queued", "running") for j in self._jobs.values())
+            if pending >= MAX_PENDING:
+                raise ToolError(f"{pending} evaluations are queued or running; wait for one to end")
+            self._jobs[job] = state
+        threading.Thread(
+            target=self._evaluate, args=(state, pinned, protocol, limit, datasets), daemon=True
+        ).start()
+        return {"job": job, "state": "queued"}
+
+    def run_status(self, job: str) -> dict[str, Any]:
+        """The state of an evaluation: queued, running, done (with the run id, its folder and
+        the metrics) or failed (with the error)."""
+        if not self.allow_evaluate:
+            raise ToolError("run_status is off: start the server with --allow-evaluate")
+        if job not in self._jobs:
+            raise ToolError(f"{job}: no such job")
+        state = self._jobs[job]
+        return {**state, "progress": list(state["progress"])}
+
+    def _evaluate(
+        self,
+        state: dict[str, Any],
+        pinned: str,
+        protocol: str,
+        limit: int | None,
+        datasets: list[str] | None,
+    ) -> None:
+        from tysirai.eval.evaluator import evaluate
+        from tysirai.models.cards import CARD_NAME, ModelCard
+
+        with self._evaluating:
+            state["state"] = "running"
+            try:
+                # the card first: a fetch that fails after the run would fail a finished job
+                folder, _ = self._model_folder(pinned)
+                card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
+                run = evaluate(
+                    pinned,
+                    protocol,
+                    limit=limit,
+                    datasets=datasets,
+                    trust_code=False,
+                    progress=state["progress"].append,
+                )
+            except Exception as exc:  # the agent reads the failure through run_status
+                state.update(state="failed", error=f"{type(exc).__name__}: {exc}")
+                return
+            licenses = (
+                "not stated: the model has no card"
+                if card is None
+                else card.licenses.model_dump(mode="json")
+            )
+            state.update(
+                state="done",
+                run=run.id,
+                path=str(run.path),
+                metrics=to_json(run.metrics),
+                licenses=licenses,
+            )
+
     # --- checks ----------------------------------------------------------------------------
 
     def _file(self, given: str) -> Path:
@@ -202,6 +305,19 @@ class Tools:
                 card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
                 self._models[name] = (model, card, pinned, threading.Lock())
             return self._models[name]
+
+
+def _pinned(name: str) -> str:
+    """A model name with a pinned version, checked without fetching anything."""
+    from tysirai.hosts.names import LATEST, RefError, parse_ref
+
+    try:
+        ref = parse_ref(name)
+    except RefError as exc:
+        raise ToolError(str(exc)) from None
+    if ref.version is None or ref.version == LATEST:
+        raise ToolError(f"{name}: give a pinned version, for example {ref.repo}@v1")
+    return name
 
 
 def to_json(value: Any) -> Any:
@@ -326,15 +442,18 @@ def _details(item: dict[str, Any]) -> dict[str, Any]:
     return {}
 
 
-def build_server(roots: list[Path], expose: list[str] | tuple[str, ...] = ()) -> Any:
-    """The `MCPServer` with the four tools, for the files under `roots`, and one tool for each
-    pinned model of `expose` (loaded now, so a wrong name stops the start)."""
+def build_server(
+    roots: list[Path], expose: list[str] | tuple[str, ...] = (), *, allow_evaluate: bool = False
+) -> Any:
+    """The `MCPServer` with the four tools, for the files under `roots`, one tool for each
+    pinned model of `expose` (loaded now, so a wrong name stops the start), and `evaluate` and
+    `run_status` when `allow_evaluate` is set."""
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError as SDKToolError
 
     from tysirai import __version__
 
-    tools = Tools(roots)
+    tools = Tools(roots, allow_evaluate=allow_evaluate)
 
     def answer(call: Callable[[], Any]) -> Any:
         """The result of a tool, or its error as a message the agent can read (the SDK hides
@@ -378,6 +497,25 @@ def build_server(roots: list[Path], expose: list[str] | tuple[str, ...] = ()) ->
         """Check a graph without running it: a graph file under the roots, or the document."""
         return answer(lambda: tools.validate(path, document))
 
+    taken = {"search", "describe", "run", "validate"}
+    if allow_evaluate:
+        taken |= {"evaluate", "run_status"}
+
+        @server.tool()
+        def evaluate(
+            model: str, protocol: str, limit: int | None = None, datasets: list[str] | None = None
+        ) -> dict:
+            """Start the evaluation of a pinned model (org/name@v1) on a protocol (pack/name@v1),
+            on the datasets of the local registry; `limit`: the first samples of each dataset;
+            `datasets`: a subset of the protocol's datasets. Returns a job id for run_status."""
+            return answer(lambda: tools.evaluate(model, protocol, limit, datasets))
+
+        @server.tool()
+        def run_status(job: str) -> dict:
+            """The state of an evaluation job: queued, running, done (run id, folder, metrics)
+            or failed (error), with its progress messages."""
+            return answer(lambda: tools.run_status(job))
+
     def reported(fn: Callable[..., Any]) -> Callable[..., Any]:
         def call(files: list[str]) -> Any:
             return answer(lambda: fn(files))
@@ -385,7 +523,6 @@ def build_server(roots: list[Path], expose: list[str] | tuple[str, ...] = ()) ->
         call.__annotations__ = fn.__annotations__  # the schemas are read from the annotations
         return call
 
-    taken = {"search", "describe", "run", "validate"}
     for name in expose:
         fn, tool, description = model_tool(tools, name)
         if tool in taken:
