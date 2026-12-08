@@ -1,0 +1,247 @@
+"""Training from a recipe: the loss goes down, and a stopped run resumes exactly."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import numpy as np
+import pytest
+import torch
+
+pytest.importorskip("accelerate")
+datasets = pytest.importorskip("datasets")
+PIL = pytest.importorskip("PIL.Image")
+
+import tysirai.packs.str.nodes  # noqa: E402, F401  (str.CTCTokenizer)
+from tysirai.core.model import GraphModel  # noqa: E402
+from tysirai.core.node import Node  # noqa: E402
+from tysirai.core.registry import register_node  # noqa: E402
+from tysirai.core.types import Port, Tensor  # noqa: E402
+from tysirai.train.recipe import Recipe  # noqa: E402
+from tysirai.train.trainer import TrainingError, train  # noqa: E402
+
+
+@register_node("traintest.Columns@1")
+class Columns(Node):
+    """Scores per image column: a linear layer over the pixels of each column, with dropout
+    (so the random states matter for an exact resume)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "T", "K")}
+
+    def __init__(self, height: int, classes: int) -> None:
+        super().__init__()
+        self.linear = torch.nn.Linear(3 * height, classes)
+        self.dropout = torch.nn.Dropout(0.1)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        x = inputs["images"].float() / 255
+        b, c, h, w = x.shape
+        columns = x.permute(0, 3, 1, 2).reshape(b, w, c * h)
+        return {"logits": self.linear(self.dropout(columns))}
+
+
+GRAPH = {
+    "schema": "graph/1",
+    "task": "str/recognition",
+    "inputs": {"images": "image"},
+    "nodes": {
+        "cols": {"type": "traintest.Columns@1", "args": {"height": 4, "classes": 3},
+                 "inputs": {"images": "images"}},
+        "decode": {"type": "str.CTCTokenizer@1", "args": {"characters": "ab", "max_length": 8},
+                   "inputs": {"logits": "cols:logits"}},
+    },
+    "outputs": {"text:labels": "decode:labels"},
+}  # fmt: skip
+
+
+def _data(n: int = 16) -> Any:
+    """Images of 8 columns: a dark column pair is an `a`, a bright one a `b`; blank between."""
+    torch.manual_seed(1)
+    images, texts = [], []
+    for i in range(n):
+        text = ["ab", "ba", "aa", "bb"][i % 4]
+        pixels = torch.full((4, 8, 3), 128, dtype=torch.uint8)
+        for k, ch in enumerate(text):
+            pixels[:, 1 + 4 * k : 3 + 4 * k] = 20 if ch == "a" else 240
+        images.append(PIL.fromarray(pixels.numpy()))
+        texts.append(text)
+    return datasets.Dataset.from_dict({"image": images, "text": texts})
+
+
+def _recipe(tmp_path: Path, **changes: Any) -> Recipe:
+    (tmp_path / "graph.json").write_text(json.dumps(GRAPH), encoding="utf-8")
+    data = {
+        "recipe": "recipe/1",
+        "model": str(tmp_path / "graph.json"),
+        "data": {"train": [{"dataset": "toy/Text@v1", "split": "train"}]},
+        "loss": {"type": "ctc", "logits": "cols:logits"},
+        "optimizer": {"name": "adam", "lr": 0.1},
+        "schedule": {"name": "cosine", "warmup_steps": 2},
+        "steps": 200,
+        "batch_size": 4,
+        "checkpoint_every": 100,
+    }
+    return Recipe.model_validate({**data, **changes})
+
+
+def _losses(out: Path) -> list[float]:
+    lines = (out / "log.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line)["loss"] for line in lines]
+
+
+def test_the_loss_goes_down_and_the_model_reads_the_text(tmp_path: Path) -> None:
+    out = tmp_path / "run"
+    folder = train(_recipe(tmp_path), out, data=_data(), device="cpu")
+    losses = _losses(out)
+    assert len(losses) == 200 and sum(losses[-5:]) < 0.25 * sum(losses[:5])
+    model = GraphModel.from_pretrained(folder).eval()
+    rows = _data()
+    images = torch.stack([torch.from_numpy(np.array(r["image"])).permute(2, 0, 1) for r in rows])
+    with torch.no_grad():
+        assert model(images=images)["text:labels"] == rows["text"]
+    assert sorted(p.name for p in (out / "checkpoints").iterdir()) == [
+        "step-000000100", "step-000000200"
+    ]  # fmt: skip
+    assert json.loads((out / "train.json").read_text(encoding="utf-8"))["steps"] == 200
+
+
+def test_a_stopped_run_resumes_exactly(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
+    whole = train(recipe, tmp_path / "whole", data=_data(), device="cpu")
+    train(recipe, tmp_path / "parts", data=_data(), device="cpu", stop_after=5)
+    assert len(_losses(tmp_path / "parts")) == 5
+    parts = train(recipe, tmp_path / "parts", data=_data(), device="cpu", resume=True)
+    assert _losses(tmp_path / "parts") == _losses(tmp_path / "whole")
+    a = GraphModel.from_pretrained(whole).state_dict()
+    b = GraphModel.from_pretrained(parts).state_dict()
+    assert all(torch.equal(a[k], b[k]) for k in a)
+
+
+def test_recipes_that_do_not_fit_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(TrainingError, match="no output"):
+        train(_recipe(tmp_path, loss={"type": "ctc", "logits": "cols:nothing"}), tmp_path / "a",
+              data=_data(), device="cpu")  # fmt: skip
+    with pytest.raises(TrainingError, match="fewer than one batch"):
+        train(_recipe(tmp_path, batch_size=64), tmp_path / "b", data=_data(), device="cpu")
+    train(_recipe(tmp_path, steps=1), tmp_path / "c", data=_data(), device="cpu")
+    with pytest.raises(TrainingError, match="not empty"):
+        train(_recipe(tmp_path, steps=1), tmp_path / "c", data=_data(), device="cpu")
+    with pytest.raises(ValueError, match="node:port"):
+        _recipe(tmp_path, loss={"type": "ctc", "logits": "cols"})
+
+
+def test_the_command_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from typer.testing import CliRunner
+
+    import tysirai
+    from tysirai.cli.main import app
+
+    recipe = _recipe(tmp_path, steps=2)
+    path = tmp_path / "recipe.json"
+    path.write_text(recipe.model_dump_json(), encoding="utf-8")
+    monkeypatch.setattr("tysirai.train.trainer._data", lambda r: _data())
+    result = CliRunner().invoke(
+        app, ["train", str(path), "--out", str(tmp_path / "run"), "--device", "cpu"]
+    )
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "run" / "model" / "config.json").is_file()
+    assert callable(tysirai.train)  # tysirai.train(recipe, out) is the same function
+
+
+@register_node("traintest.Classes@1")
+class Classes(Node):
+    """Two classes from the mean colour of an image: dark (0) or bright (1)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "logits": Tensor("B", 2),
+        "score": Tensor("B", semantic="age.real"),
+    }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear = torch.nn.Linear(3, 2)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        logits = self.linear(inputs["images"].float().mean(dim=(2, 3)) / 255)
+        return {"logits": logits, "score": logits.argmax(1).float()}
+
+
+def test_cross_entropy_on_class_ids(tmp_path: Path) -> None:
+    graph = {
+        "schema": "graph/1",
+        "inputs": {"images": "image"},
+        "nodes": {"cls": {"type": "traintest.Classes@1", "inputs": {"images": "images"}}},
+        "outputs": {"age:score": "cls:score"},
+    }
+    (tmp_path / "classes.json").write_text(json.dumps(graph), encoding="utf-8")
+    images = [PIL.fromarray(np.full((4, 4, 3), 20 if i % 2 == 0 else 240, np.uint8))
+              for i in range(8)]  # fmt: skip
+    rows = datasets.Dataset.from_dict({"image": images, "label": [i % 2 for i in range(8)]})
+    recipe = _recipe(tmp_path, model=str(tmp_path / "classes.json"),
+                     loss={"type": "cross_entropy", "logits": "cls:logits"},
+                     data={"train": [{"dataset": "toy/Text@v1", "split": "train"}],
+                           "target": "label"},
+                     steps=60, checkpoint_every=100)  # fmt: skip
+    train(recipe, tmp_path / "run", data=rows, device="cpu")
+    losses = _losses(tmp_path / "run")
+    assert sum(losses[-5:]) < 0.5 * sum(losses[:5])
+
+
+def test_a_ctc_target_longer_than_the_frames_is_refused(tmp_path: Path) -> None:
+    from tysirai.train.losses import LossError
+
+    rows = _data(4).map(lambda r: {"text": "aaaaa"})  # 5 + 4 repeats > 8 frames
+    with pytest.raises(LossError, match="needs 9 frames"):
+        train(_recipe(tmp_path, steps=1), tmp_path / "run", data=rows, device="cpu")
+
+
+def test_resume_edge_cases(tmp_path: Path) -> None:
+    with pytest.raises(TrainingError, match="stop_after"):
+        train(_recipe(tmp_path), tmp_path / "a", data=_data(), device="cpu", stop_after=0)
+    out = tmp_path / "b"  # steps logged before a first checkpoint, then the process died
+    out.mkdir()
+    (out / "log.jsonl").write_text('{"step": 1, "loss": 1.0, "lr": 0.1}\n', encoding="utf-8")
+    train(_recipe(tmp_path, steps=3), out, data=_data(), device="cpu", resume=True)
+    assert [json.loads(x)["step"] for x in (out / "log.jsonl").read_text().splitlines()] == [
+        1,
+        2,
+        3,
+    ]
+
+
+def test_the_log_is_cut_at_the_checkpoint(tmp_path: Path) -> None:
+    from tysirai.train.trainer import _cut_log
+
+    log = tmp_path / "log.jsonl"
+    log.write_text('{"step": 1}\n{"step": 2}\n{"step": 3, "lo', encoding="utf-8")
+    _cut_log(log, 2)  # the interrupted record of step 3 is dropped without being read
+    assert log.read_text(encoding="utf-8") == '{"step": 1}\n{"step": 2}\n'
+    log.write_text('{"step": 1}\nbroken\n', encoding="utf-8")
+    with pytest.raises(TrainingError, match="line 2"):
+        _cut_log(log, 2)
+
+
+def test_a_malformed_recipe_file_is_a_value_error(tmp_path: Path) -> None:
+    path = tmp_path / "bad.yaml"
+    path.write_text("steps: [1, 2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a valid YAML"):
+        Recipe.load(path)
+
+
+def test_two_runs_with_different_precisions_in_one_process(tmp_path: Path) -> None:
+    train(_recipe(tmp_path, steps=1), tmp_path / "a", data=_data(), device="cpu")
+    train(_recipe(tmp_path, steps=1, precision="bf16"), tmp_path / "b", data=_data(), device="cpu")
+    assert (tmp_path / "b" / "model").is_dir()
+
+
+def test_resume_refuses_a_changed_recipe(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, steps=4)
+    train(recipe, tmp_path / "run", data=_data(), device="cpu", stop_after=2)
+    with pytest.raises(TrainingError, match=r"differs from the run in \['seed'\]"):
+        train(_recipe(tmp_path, steps=4, seed=1), tmp_path / "run", data=_data(), device="cpu",
+              resume=True)  # fmt: skip
+    train(recipe, tmp_path / "run", data=_data(), device="cpu", resume=True)

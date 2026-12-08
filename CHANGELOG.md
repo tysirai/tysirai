@@ -11,6 +11,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   and read by the next models, with the same results. The key covers the prefix graph, the
   outputs and media the protocol uses, the dataset (card, variant, files) and the device type;
   the run record lists it (#190).
+- Training: `tysirai train RECIPE --out DIR` and `tysirai.train(recipe, out)` train a graph
+  from a recipe (`recipe/1`: model, data, loss on a graph output, optimizer, schedule, steps)
+  on one device through `accelerate`. Losses `ctc` (with the alphabet of the model's CTC
+  decoder) and `cross_entropy`; checkpoints with `safetensors` weights and a state read with
+  `weights_only=True`; a stopped run resumes exactly (`--resume`, `--stop-after`). The `train`
+  extra installs `accelerate` (#188).
 - MCP tools `evaluate` and `run_status`, offered only with `tysirai mcp --allow-evaluate`: an
   agent starts the evaluation of a pinned model on a protocol in the background, then reads
   its progress, its run id and its metrics (#196).
