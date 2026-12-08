@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Changed
+
+- The catalog adds Qwen3-VL-32B-FP8-STR to the STR board (tysirai/catalog#7): 27 models, 19 STR
+  models and 8 VLMs. The board snapshot `2026.5` has it, and runs CLIP4STR-B-Synth-STR again
+  with 0.0.7.
+
 ## [0.0.9] - 2026-12-08
 
 What the comparative STR study needs from TysirAI: ABINet trained on MJSynth and SynthText,
