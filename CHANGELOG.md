@@ -12,6 +12,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   decoder) and `cross_entropy`; checkpoints with `safetensors` weights and a state read with
   `weights_only=True`; a stopped run resumes exactly (`--resume`, `--stop-after`). The `train`
   extra installs `accelerate` (#188).
+- Joint transforms (`tysirai.data.transforms`): `HorizontalFlipSwap` flips images, boxes,
+  masks and keypoints with `torchvision.transforms.v2` and swaps the left and right keypoints
+  of each pair; `FIVE_POINT_PAIRS` for the 5-point face landmarks (#194).
 - `docs/stability.md`: what users can rely on from v0.1.0 (the public Python names and
   commands, frozen node types, the zoo test), the deprecation policy and the checks before a
   release. `tests/unit/test_stability.py` fails when a public name, argument, command or option
