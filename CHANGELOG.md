@@ -22,6 +22,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `rebuild` model are made once into the local cache, and `tysirai.load` then loads the model
   by name, so it can be evaluated and ranked on a board (#180).
 
+### Changed
+
+- CONTRIBUTING.md gives the setup of a GPU machine: `uv sync` installs the CPU wheels of
+  torch, as CI needs; `uv pip install --no-sources` then replaces them with the PyPI wheels
+  (#172).
+
 ## [0.0.8] - 2026-12-08
 
 Face detection, the first step of the live demo: four detectors with permissive code and

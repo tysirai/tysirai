@@ -16,6 +16,23 @@ uv sync --extra dev --extra vision
 uv run pre-commit install
 ```
 
+`uv sync` installs the CPU wheels of torch and torchvision (`[tool.uv.sources]` in
+`pyproject.toml`), as CI does. On a Linux machine with an NVIDIA GPU, replace them with the
+PyPI wheels, which are built with CUDA on Linux, and do not let uv sync the environment again:
+
+```bash
+uv sync --extra dev --extra vision
+uv pip install --no-sources --reinstall-package torch --reinstall-package torchvision -e ".[dev,vision]"
+uv run --no-sync python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+```
+
+Give the same extras as to `uv sync`. Then use `uv run --no-sync` (or set `UV_NO_SYNC=1`), or
+the programs in `.venv/bin`: `uv run` without it puts the CPU wheels back, and so does
+`uv sync`, even with `UV_NO_SYNC=1`; after a `uv sync`, run the `uv pip install` line again. On
+Windows, the PyPI wheels of torch are CPU builds: install torch and torchvision alone from the
+CUDA index given by the install selector of pytorch.org, with `uv pip install
+--reinstall-package torch --reinstall-package torchvision torch torchvision --index-url <index>`.
+
 `catalog/` is a submodule: the core catalog, [tysirai/catalog](https://github.com/tysirai/catalog),
 at a pinned commit. The tests read it. A change of a card, protocol, board or model configuration
 is a pull request to that repository; a pull request here then moves the submodule to the new

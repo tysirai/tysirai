@@ -86,6 +86,7 @@ packages = ["src/tysirai"]
 include = ["src/tysirai", "catalog", "tests", "README.md", "LICENSE", "NOTICE", "pyproject.toml"]
 
 # CPU wheels of torch for development and CI; this does not affect users who install from PyPI.
+# GPU machines: see CONTRIBUTING.md, Setup (`uv pip install --no-sources`).
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
