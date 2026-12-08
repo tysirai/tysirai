@@ -184,9 +184,39 @@ def test_image_processor_normalizes_per_channel() -> None:
     torch.testing.assert_close(out, (plain - mean) / std)
 
 
+@pytest.mark.parametrize("method", ["bilinear", "bilinear_cv2"])
+@pytest.mark.parametrize(("width", "resized"), [(10, 5), (11, 6)])  # 8 * 11 / 16 = 5.5 rounds up
+def test_image_processor_keep_ratio_pads_with_the_last_column(
+    method: str, width: int, resized: int
+) -> None:
+    build = REGISTRY.resolve("str.ImageProcessor@1").build
+    args = {"image_size": [8, 20], "channels_size": 3, "resize_method": method}
+    narrow = torch.randint(0, 256, (1, 3, 16, width), dtype=torch.uint8)
+    out = build({**args, "keep_ratio": True})(images=narrow)["pixels"]
+    alone = build({**args, "image_size": [8, resized]})(images=narrow)["pixels"]
+    assert out.shape == (1, 3, 8, 20)
+    torch.testing.assert_close(out[..., :resized], alone)
+    torch.testing.assert_close(out[..., resized:], alone[..., -1:].expand(-1, -1, -1, 20 - resized))
+    wide = torch.randint(0, 256, (1, 3, 8, 40), dtype=torch.uint8)  # wider than the input
+    torch.testing.assert_close(
+        build({**args, "keep_ratio": True})(images=wide)["pixels"],
+        build(args)(images=wide)["pixels"],
+    )
+
+
+def test_image_processor_keep_ratio_width_rounds_up_and_is_at_least_one() -> None:
+    build = REGISTRY.resolve("str.ImageProcessor@1").build
+    node = build({"image_size": [8, 20], "channels_size": 1, "keep_ratio": True})
+    tall = torch.zeros(1, 1, 400, 3)
+    tall[..., 0] = 1.0
+    out = node(images=tall)["pixels"]  # ceil(8 * 3 / 400) = 1 column, then padding
+    assert out.shape == (1, 1, 8, 20) and torch.equal(out, out[..., :1].expand_as(out))
+
+
 @pytest.mark.parametrize(
     ("args", "message"),
     [
+        ({"image_size": [32, 100], "channels_size": 1, "keep_ratio": "yes"}, "keep_ratio"),
         ({"image_size": [32], "channels_size": 1}, "image_size"),
         ({"image_size": [32, 100], "channels_size": 2}, "channels_size"),
         (
