@@ -205,7 +205,7 @@ def test_external_refuses_a_local_folder(tmp_path: Any, monkeypatch: pytest.Monk
 class _PlainProcessor(_Processor):
     """A processor called without a chat template, as Florence-2 and GOT-OCR 2.0 are."""
 
-    def __init__(self) -> None:
+    def __init__(self, stop_id: int = 9) -> None:
         self.calls: list[tuple[Any, dict[str, Any]]] = []
         self.tokenizer = type(
             "Tok",
@@ -213,7 +213,7 @@ class _PlainProcessor(_Processor):
             {
                 "unk_token_id": 0,
                 "pad_token_id": None,
-                "convert_tokens_to_ids": staticmethod(lambda s: 9),
+                "convert_tokens_to_ids": staticmethod(lambda s: stop_id),
             },
         )()
 
@@ -249,8 +249,31 @@ def test_image_only_mode_and_stop_strings() -> None:
     ((args, _),) = processor.calls
     assert len(args[0]) == 2  # images only: the processor builds the prompt
     (call,) = fake.calls
-    assert call["stop_strings"] == "<|im_end|>" and call["tokenizer"] is processor.tokenizer
+    # one known token: the end token only, no stop-string criteria (they are slow, #169)
+    assert "stop_strings" not in call and call["tokenizer"] is processor.tokenizer
     assert call["eos_token_id"] == 9 and call["pad_token_id"] == 9  # no pad token: the stop one
+
+
+def test_unknown_stop_token_keeps_the_stop_strings() -> None:
+    node = External(model=TINY, revision=TINY_REVISION, input_mode="image_only", stop_strings="END")
+    processor, fake = _PlainProcessor(stop_id=0), _Model(encoder_decoder=False)  # 0: unknown
+    node._loaded = (fake, processor)
+    node(chat=_chats(1))
+    (call,) = fake.calls
+    assert call["stop_strings"] == "END" and call["tokenizer"] is processor.tokenizer
+    assert "eos_token_id" not in call and "pad_token_id" not in call
+
+
+def test_stop_strings_of_the_repository_are_replaced() -> None:
+    node = External(
+        model=TINY, revision=TINY_REVISION, input_mode="image_only", stop_strings="<|im_end|>"
+    )
+    processor, fake = _PlainProcessor(), _Model(encoder_decoder=False)
+    fake.generation_config = types.SimpleNamespace(stop_strings=["END"])  # type: ignore[attr-defined]
+    node._loaded = (fake, processor)
+    node(chat=_chats(1))
+    (call,) = fake.calls
+    assert call["stop_strings"] == "<|im_end|>" and call["eos_token_id"] == 9
 
 
 def test_input_mode_and_stop_strings_are_checked() -> None:
