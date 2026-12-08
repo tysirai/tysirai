@@ -69,11 +69,38 @@ def test_a_crop_moves_boxes_and_landmarks_with_the_image() -> None:
 
 
 def test_a_random_draw_is_shared_by_all_fields() -> None:
-    torch.manual_seed(0)
-    augment = v2.Compose(
-        [HorizontalFlipSwap(FIVE_POINT_PAIRS), v2.RandomResizedCrop((8, 8), antialias=True)]
+    """After random flips and crops, the mask, the box and the corner points still describe
+    the same rectangle, and the left corner stays the left point."""
+    h, w = 20, 40
+    image = torch.zeros(3, h, w, dtype=torch.uint8)
+    image[:, 8:14, 10:13] = 255  # the left edge of the rectangle, to see the flips
+    mask = torch.zeros(h, w, dtype=torch.uint8)
+    mask[8:14, 10:30] = 1
+    fields = (
+        tv_tensors.Image(image),
+        tv_tensors.Mask(mask),
+        tv_tensors.BoundingBoxes(
+            torch.tensor([[10.0, 8.0, 30.0, 14.0]]), format="XYXY", canvas_size=(h, w)
+        ),
+        tv_tensors.KeyPoints(torch.tensor([[[10.0, 8.0], [30.0, 14.0]]]), canvas_size=(h, w)),
     )
-    for _ in range(10):
-        image, boxes, mask, points = augment(*sample())
-        assert image.shape[-2:] == mask.shape[-2:] == (8, 8)
-        assert boxes.canvas_size == points.canvas_size == (8, 8)
+    augment = v2.Compose(
+        [
+            HorizontalFlipSwap([(0, 1)]),
+            v2.RandomResizedCrop((40, 80), scale=(0.6, 1.0), antialias=True),
+        ]
+    )
+    flips = set()
+    for seed in range(20):
+        torch.manual_seed(seed)
+        img, m, box, points = augment(*fields)
+        ys, xs = torch.nonzero(m, as_tuple=True)
+        if not len(xs):
+            continue  # the crop missed the rectangle
+        from_mask = [xs.min().item(), ys.min().item(), xs.max().item() + 1, ys.max().item() + 1]
+        assert box[0].tolist() == pytest.approx(from_mask, abs=2.5)
+        left, right = points[0].tolist()
+        assert left[0] <= right[0]  # swapped back after a flip
+        edge = torch.nonzero(img[0] > 127)[:, 1].float().mean()
+        flips.add(bool(edge > xs.float().mean()))  # the marked edge is on the right: flipped
+    assert len(flips) == 2  # both flip outcomes were drawn

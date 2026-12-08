@@ -102,7 +102,7 @@ needs a new version. Only the README on the main branch is written again when it
 
 Augmentation for training uses the transforms of `torchvision.transforms.v2`. Each field of a sample is wrapped in its `tv_tensors` type (`Image`, `BoundingBoxes`, `Mask`, `KeyPoints`) and the fields are passed together, so one random draw flips, crops or resizes all of them the same way.
 
-`tysirai.data.transforms.HorizontalFlipSwap(pairs, p=0.5)` adds what a plain flip misses: after a horizontal flip the left eye lies where the right eye was, so the indices of each left and right pair are swapped. `FIVE_POINT_PAIRS` gives the pairs of the 5-point face landmarks (eyes and mouth corners).
+`tysirai.data.transforms.HorizontalFlipSwap(pairs, p=0.5)` adds what a plain flip misses: after a horizontal flip the left eye lies where the right eye was, so the indices of each left and right pair are swapped. `FIVE_POINT_PAIRS` gives the pairs of the 5-point face landmarks (eyes and mouth corners). It needs torchvision 0.23 or later, the first version with `KeyPoints`.
 
 ```python
 from torchvision import tv_tensors

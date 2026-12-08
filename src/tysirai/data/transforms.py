@@ -40,6 +40,8 @@ class HorizontalFlipSwap(v2.RandomHorizontalFlip):
     the point axis (`[..., N, 2]`)."""
 
     def __init__(self, pairs: Sequence[tuple[int, int]], p: float = 0.5) -> None:
+        if not hasattr(tv_tensors, "KeyPoints"):  # the extras allow torchvision 0.19
+            raise ImportError("HorizontalFlipSwap needs torchvision 0.23 or later (KeyPoints)")
         super().__init__(p=p)
         self.pairs = tuple((int(a), int(b)) for a, b in pairs)
 
