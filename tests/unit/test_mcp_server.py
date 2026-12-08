@@ -306,3 +306,14 @@ def test_a_failed_download_is_a_failed_job(
     started = tools.evaluate("tysirai/Some-Model@v1", "str/benchmark@v1")  # nothing fetched yet
     failed = _finished(tools, started["job"])
     assert failed["state"] == "failed" and "no connection" in failed["error"]
+
+
+def test_evaluate_refuses_a_full_queue(root: Path, fake_evaluate: list[dict[str, Any]]) -> None:
+    from tysirai import mcp_server
+
+    tools = Tools([root], allow_evaluate=True)
+    for i in range(mcp_server.MAX_PENDING):
+        tools._jobs[str(i)] = {"state": "running" if i == 0 else "queued"}
+    with pytest.raises(ToolError, match="queued or running"):
+        tools.evaluate(model_name(root), "str/benchmark@v1")
+    assert not fake_evaluate

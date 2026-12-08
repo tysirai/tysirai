@@ -40,6 +40,9 @@ KINDS = ("model", "dataset", "protocol", "board")
 MAX_VALUES = 4096
 """A tensor output with more values is returned as its shape and type only (7.7, item 5.2)."""
 
+MAX_PENDING = 8
+"""Evaluations queued or running at once; `evaluate` refuses more."""
+
 
 class ToolError(ValueError):
     """A refused or failed request; the message is returned to the agent."""
@@ -166,7 +169,12 @@ class Tools:
         datasets: list[str] | None = None,
     ) -> dict[str, Any]:
         """Start the evaluation of a pinned model on a protocol in the background; return the
-        job id that `run_status` reads."""
+        job id that `run_status` reads.
+
+        The evaluation reads the registered local copies of the datasets of the protocol, which
+        are outside the `--root` folders: the roots limit the files an agent names, not the
+        datasets the catalog knows.
+        """
         if not self.allow_evaluate:
             raise ToolError("evaluate is off: start the server with --allow-evaluate")
         if limit is not None and limit < 1:
@@ -174,6 +182,9 @@ class Tools:
         # the name is checked now; a download happens in the job, so its failure is reported
         # by run_status and the agent gets its job id at once
         pinned = self._model_folder(model)[1] if model.startswith("file://") else _pinned(model)
+        pending = sum(j["state"] in ("queued", "running") for j in self._jobs.values())
+        if pending >= MAX_PENDING:
+            raise ToolError(f"{pending} evaluations are queued or running; wait for one to end")
         job = uuid.uuid4().hex[:12]
         state: dict[str, Any] = {
             "job": job,
@@ -212,6 +223,9 @@ class Tools:
         with self._evaluating:
             state["state"] = "running"
             try:
+                # the card first: a fetch that fails after the run would fail a finished job
+                folder, _ = self._model_folder(pinned)
+                card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
                 run = evaluate(
                     pinned,
                     protocol,
@@ -220,8 +234,6 @@ class Tools:
                     trust_code=False,
                     progress=state["progress"].append,
                 )
-                folder, _ = self._model_folder(pinned)  # in the cache after the evaluation
-                card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
             except Exception as exc:  # the agent reads the failure through run_status
                 state.update(state="failed", error=f"{type(exc).__name__}: {exc}")
                 return
