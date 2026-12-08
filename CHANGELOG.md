@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- Joint transforms (`tysirai.data.transforms`): `HorizontalFlipSwap` flips images, boxes,
+  masks and keypoints with `torchvision.transforms.v2` and swaps the left and right keypoints
+  of each pair; `FIVE_POINT_PAIRS` for the 5-point face landmarks (#194).
+
 ## [0.0.9] - 2026-12-08
 
 What the comparative STR study needs from TysirAI: ABINet trained on MJSynth and SynthText,
