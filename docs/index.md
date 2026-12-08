@@ -13,6 +13,7 @@
 - [Leaderboards](leaderboards.md): board specifications, `tysirai leaderboard build`, and the files of a built board.
 - [Age dataset licenses](age-dataset-licenses.md): the terms of the age datasets, from their official sources.
 - [STR dataset licenses](str-dataset-licenses.md): the terms of the 13 STR datasets, from their official sources.
+- [Stability](stability.md): the public API from v0.1.0, frozen node types, the zoo test, deprecation and the release checks.
 - [Fidelity sets](fidelity.md): published inputs and expected outputs, and `tysirai models check`.
 - [Rebuild repositories](rebuild.md): weight maps that produce the weights of a model locally from its original checkpoint.
 - [DTR configurations](dtr.md): converting DTR `PipelineConfig` files and weights to TysirAI.

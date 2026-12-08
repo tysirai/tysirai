@@ -12,6 +12,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   decoder) and `cross_entropy`; checkpoints with `safetensors` weights and a state read with
   `weights_only=True`; a stopped run resumes exactly (`--resume`, `--stop-after`). The `train`
   extra installs `accelerate` (#188).
+- `docs/stability.md`: what users can rely on from v0.1.0 (the public Python names and
+  commands, frozen node types, the zoo test), the deprecation policy and the checks before a
+  release. `tests/unit/test_stability.py` fails when a public name, argument, command or option
+  is removed (#192).
 
 ## [0.0.9] - 2026-12-08
 
