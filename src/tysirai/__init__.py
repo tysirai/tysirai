@@ -10,7 +10,7 @@ try:
 except PackageNotFoundError:  # running from a source tree without installation
     __version__ = "0.0.0+unknown"
 
-__all__ = ["__version__", "evaluate", "fetch", "load", "load_dataset"]
+__all__ = ["__version__", "evaluate", "fetch", "load", "load_dataset", "train"]
 
 
 def __getattr__(name: str) -> Any:
@@ -23,6 +23,10 @@ def __getattr__(name: str) -> Any:
         from tysirai.eval.evaluator import evaluate
 
         return evaluate
+    if name == "train":  # the package, callable as the training function
+        from importlib import import_module
+
+        return import_module("tysirai.train")
     if name == "load_dataset":
         from tysirai.data.loaders import load_dataset
 
