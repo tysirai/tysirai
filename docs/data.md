@@ -97,3 +97,22 @@ python scripts/publish_dataset_cards.py [catalog/datasets] [--apply]
 Without `--apply` the script only lists what it would publish. A published version is frozen: if
 the card at the version tag differs from the catalog's card, the script stops, and the card
 needs a new version. Only the README on the main branch is written again when it changes.
+
+## 6. Joint transforms
+
+Augmentation for training uses the transforms of `torchvision.transforms.v2`. Each field of a sample is wrapped in its `tv_tensors` type (`Image`, `BoundingBoxes`, `Mask`, `KeyPoints`) and the fields are passed together, so one random draw flips, crops or resizes all of them the same way.
+
+`tysirai.data.transforms.HorizontalFlipSwap(pairs, p=0.5)` adds what a plain flip misses: after a horizontal flip the left eye lies where the right eye was, so the indices of each left and right pair are swapped. `FIVE_POINT_PAIRS` gives the pairs of the 5-point face landmarks (eyes and mouth corners). It needs torchvision 0.23 or later, the first version with `KeyPoints`.
+
+```python
+from torchvision import tv_tensors
+from torchvision.transforms import v2
+from tysirai.data.transforms import FIVE_POINT_PAIRS, HorizontalFlipSwap
+
+augment = v2.Compose([HorizontalFlipSwap(FIVE_POINT_PAIRS), v2.RandomResizedCrop(224)])
+image, boxes, landmarks = augment(
+    tv_tensors.Image(image),
+    tv_tensors.BoundingBoxes(boxes, format="XYXY", canvas_size=(h, w)),
+    tv_tensors.KeyPoints(landmarks, canvas_size=(h, w)),
+)
+```
