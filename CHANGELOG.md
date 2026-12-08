@@ -6,6 +6,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- MCP tools `evaluate` and `run_status`, offered only with `tysirai mcp --allow-evaluate`: an
+  agent starts the evaluation of a pinned model on a protocol in the background, then reads
+  its progress, its run id and its metrics (#196).
 - Joint transforms (`tysirai.data.transforms`): `HorizontalFlipSwap` flips images, boxes,
   masks and keypoints with `torchvision.transforms.v2` and swaps the left and right keypoints
   of each pair; `FIVE_POINT_PAIRS` for the 5-point face landmarks (#194).
