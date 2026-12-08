@@ -71,16 +71,20 @@ file to download and gives the hashes), registered with `tysirai data scan`
 ([datasets](data.md)):
 
 ```bash
-pip install -e ".[face,vision,data]"   # from a checkout, until v0.0.8 is on PyPI
+pip install "tysirai[face,vision,data]>=0.0.8"
 tysirai data scan /path/to/wider-face   # the folder that holds WIDER_val
 tysirai evaluate tysirai/YuNet-FaceDet@v1 --protocol face/wider@v1 --device cpu
 tysirai evaluate tysirai/RetinaFace-MobileNet0.25-FaceDet@v1 --protocol face/wider@v1 --device cpu
 tysirai evaluate tysirai/CenterFace-FaceDet@v1 --protocol face/wider@v1 --device cpu
 tysirai evaluate tysirai/UltraLight-RFB640-FaceDet@v1 --protocol face/wider@v1 --device cpu
-tysirai leaderboard build catalog/boards/face-detection.yaml --out face-board
 ```
 
-The board specification `catalog/boards/face-detection.yaml` comes with the catalog pull request
-that follows this one; the last step needs it.
+The board specification is in the catalog, which the package does not install. The board is
+built from a clone of the repository with its catalog submodule:
+
+```bash
+git clone --recurse-submodules --branch v0.0.8 https://github.com/tysirai/tysirai tysirai-v0.0.8
+tysirai leaderboard build tysirai-v0.0.8/catalog/boards/face-detection.yaml --out face-board
+```
 
 The model folders were made by `scripts/face_detectors.py` (`configs`, then `stage`).
