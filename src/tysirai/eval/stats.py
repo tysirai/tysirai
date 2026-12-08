@@ -9,6 +9,13 @@ separately, so every resample keeps the datasets and their sizes:
   first row of the group is not significant (its interval contains 0). Comparing with the
   first row, not with the previous one, keeps a group from chaining rows that differ.
 
+A metric that is not a mean of per-sample values (AP sums counts over the images) is
+resampled by its own code; `resampled_ci` and `resampled_rank_groups` take the value of each
+resample, the same resamples for every row (paired):
+
+- `resampled_ci`: percentile interval of the resampled values of one row;
+- `resampled_rank_groups`: the rule of `rank_groups` on the resampled differences.
+
 The resamples come from `numpy.random.default_rng(seed)`: the same inputs, seed and library
 versions give the same intervals and groups.
 
@@ -22,7 +29,7 @@ from typing import Any
 
 import numpy as np
 
-__all__ = ["mean_of_means_ci", "rank_groups"]
+__all__ = ["mean_of_means_ci", "rank_groups", "resampled_ci", "resampled_rank_groups"]
 
 
 def mean_of_means_ci(
@@ -96,6 +103,34 @@ def rank_groups(
             for a, b in zip(leader, row, strict=True)
         ]
         low, high = mean_of_means_ci(diff, confidence=confidence, resamples=resamples, seed=seed)
+        if low <= 0.0 <= high:
+            groups.append(groups[-1])
+        else:
+            groups.append(groups[-1] + 1)
+            leader = row
+    return groups
+
+
+def resampled_ci(values: np.ndarray, *, confidence: float = 0.95) -> tuple[float, float]:
+    """Percentile interval of the values of one row over the resamples."""
+    tail = (1 - confidence) / 2 * 100
+    low, high = np.nanpercentile(np.asarray(values, dtype=np.float64), [tail, 100 - tail])
+    return float(low), float(high)
+
+
+def resampled_rank_groups(rows: Sequence[np.ndarray], *, confidence: float = 0.95) -> list[int]:
+    """`rank_groups` for rows given as their values on the same resamples, best row first."""
+    groups: list[int] = []
+    leader: np.ndarray | None = None
+    for row in rows:
+        row = np.asarray(row, dtype=np.float64)
+        if leader is None:
+            groups.append(1)
+            leader = row
+            continue
+        if row.shape != leader.shape:
+            raise ValueError("rows must hold the same resamples")
+        low, high = resampled_ci(leader - row, confidence=confidence)
         if low <= 0.0 <= high:
             groups.append(groups[-1])
         else:

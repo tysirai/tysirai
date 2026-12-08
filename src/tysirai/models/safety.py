@@ -143,7 +143,10 @@ def load_checkpoint_bytes(
     _check_torch(name)
     _scan(raw, name)
     try:
-        with torch.serialization.safe_globals(_numpy_scalar_globals()):
+        # only what the caller has not registered: leaving the context removes these again
+        present = torch.serialization.get_safe_globals()
+        added = [g for g in _numpy_scalar_globals() if g not in present]
+        with torch.serialization.safe_globals(added):
             data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
     except Exception as exc:  # the restricted unpickler raises several types
         raise UnsafeCheckpointError(

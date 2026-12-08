@@ -215,3 +215,13 @@ def test_a_numpy_array_is_still_refused(tmp_path: Path) -> None:
     torch.save({"model": {"w": torch.zeros(1)}, "extra": np.zeros(3)}, path)
     with pytest.raises(UnsafeCheckpointError):
         load_checkpoint(path, key="model")
+
+
+@safe_torch
+def test_the_callers_safe_globals_stay(tmp_path: Path) -> None:
+    path = tmp_path / "train.pth"
+    torch.save({"model": {"w": torch.zeros(1)}, "step": np.int64(7)}, path)
+    with torch.serialization.safe_globals([np.dtype]):
+        load_checkpoint(path, key="model")
+        assert np.dtype in torch.serialization.get_safe_globals()
+    assert np.dtype not in torch.serialization.get_safe_globals()

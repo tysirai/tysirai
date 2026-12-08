@@ -7,6 +7,7 @@ Built on: torch, torchvision (`to_pil_image`, `to_tensor`), Pillow.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Any, ClassVar
 
@@ -59,7 +60,9 @@ class ImageProcessor(Node):
     (`channels_size=1`) or `RGB` (`channels_size=3`), resize to `image_size` (height, width)
     with the Pillow filter `resize_method`, convert back with `to_tensor`, reverse the
     channels if `channel_order` is `bgr` and, if `normalize` is `(mean, std)`, compute
-    `(x - mean) / std`. `mean` and `std` are numbers, or lists of
+    `(x - mean) / std`. With `keep_ratio`, the image is resized to the input height and the
+    width `min(W, ceil(H * w0 / h0))` (at least 1), then padded on the right up to `W` by
+    repeating its last column, as DTR's `keep_ratio`. `mean` and `std` are numbers, or lists of
     one number per channel (for example the CLIP statistics). `resize_method="bilinear_cv2"`
     resizes the 8-bit image as OpenCV's `INTER_LINEAR` does (half-pixel centres, no
     antialiasing; the pipelines of MMOCR), computed with torch and rounded to 8 bits; it can
@@ -68,8 +71,7 @@ class ImageProcessor(Node):
 
     Differences from DTR: DTR given a 4D batch tensor processed only its first image; this
     node processes every image of the batch. DTR's `padding` argument was never applied and
-    is not accepted. The option `keep_ratio` is not ported (no STR model of this pack uses
-    it); `channel_order` and `bilinear_cv2` are written here (DTR used OpenCV).
+    is not accepted. `channel_order` and `bilinear_cv2` are written here (DTR used OpenCV).
 
     Source: DTR `ImageProcessor`, Apache-2.0.
     """
@@ -85,6 +87,7 @@ class ImageProcessor(Node):
         normalize: Sequence[float | Sequence[float]] | None = None,
         resize_method: str = "bilinear",
         channel_order: str = "rgb",
+        keep_ratio: bool = False,
     ) -> None:
         super().__init__()
         if len(image_size) != 2:
@@ -107,6 +110,9 @@ class ImageProcessor(Node):
                 f"channel_order must be one of {CHANNEL_ORDERS} (bgr with 3 channels), got "
                 f"{channel_order!r}"
             )
+        if not isinstance(keep_ratio, bool):
+            raise ValueError(f"keep_ratio must be true or false, got {keep_ratio!r}")
+        self.keep_ratio = keep_ratio
         self.channel_order = channel_order
         self.image_size = (int(image_size[0]), int(image_size[1]))
         self.channels_size = channels_size
@@ -134,14 +140,20 @@ class ImageProcessor(Node):
                 picture = picture.convert("L")
             elif picture.mode != "RGB":
                 picture = picture.convert("RGB")
+            w = width
+            if self.keep_ratio:
+                w0, h0 = picture.size
+                w = max(1, min(width, math.ceil(height * w0 / max(h0, 1))))
             if cv2_like:
                 x = functional.pil_to_tensor(picture).float()[None]
                 x = torch.nn.functional.interpolate(
-                    x, size=(height, width), mode="bilinear", align_corners=False
+                    x, size=(height, w), mode="bilinear", align_corners=False
                 )
                 x = x[0].round().clamp(0, 255) / 255.0
             else:
-                x = functional.to_tensor(picture.resize((width, height), resample))
+                x = functional.to_tensor(picture.resize((w, height), resample))
+            if w < width:  # DTR pads by repeating the last column
+                x = torch.cat([x, x[:, :, -1:].expand(-1, -1, width - w)], dim=2)
             if self.channel_order == "bgr":
                 x = x.flip(0)
             if self.normalize is not None:

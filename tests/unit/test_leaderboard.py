@@ -225,6 +225,22 @@ def test_an_unrelated_output_folder_is_not_replaced(env: dict[str, Any]) -> None
     assert (out / "notes.txt").read_text(encoding="utf-8") == "keep"
 
 
+def test_an_uncounted_complexity_is_unknown(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import tysirai.eval.evaluator as evaluator
+
+    zero = {"parameters": 0, "weights_bytes": 10, "flops": 0, "flops_counter": "torch"}
+    monkeypatch.setattr(evaluator, "complexity", lambda model, inputs: dict(zero))
+    as_published(env)
+    run(env)
+    (row,) = build(env, env["tmp"] / "board").rows
+    assert row["complexity"] == {
+        "parameters": None, "weights_bytes": 10, "flops": None, "flops_counter": "torch",
+    }  # fmt: skip
+
+
 def test_an_unreadable_run_is_skipped(env: dict[str, Any]) -> None:  # noqa: F811
     as_published(env)
     run(env)
@@ -426,3 +442,13 @@ def test_the_record_of_a_published_card_2_is_derived(tmp_path: Path) -> None:
     assert record is not None and record.blueprint == "text/str@1"
     assert {r: [e.family for e in es] for r, es in record.roles.items()}["prediction"] == ["ctc"]
     assert _derived_record(tmp_path) is None  # no graph
+
+
+def test_a_run_with_changed_node_arguments_is_not_used(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    env["model"].overrides = {"reader.offset": 1}  # as tysirai.load(..., overrides=...) sets it
+    run(env)
+    with pytest.raises(
+        BoardError, match=r"changed node arguments of lab/toy@v1: \['reader.offset'\]"
+    ):
+        build(env, env["tmp"] / "board")
