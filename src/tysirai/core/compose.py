@@ -159,6 +159,11 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
 
     def outer(ref: str, where: str) -> str:
         """A binding of the stack, with reads of component outputs replaced by their producer."""
+        node, sep, _ = ref.partition(":")
+        if (node not in doc.nodes) if sep else (ref not in doc.inputs):
+            # an inlined name such as det__hidden is not a node of the stack
+            errors.append(f"{where}: {ref!r} names no input or node of the stack")
+            return ref
         flat = _resolve(ref, parts)
         if flat is None:
             node, _, public = ref.partition(":")

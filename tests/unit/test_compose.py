@@ -282,5 +282,12 @@ def test_an_unused_component_input_bound_to_nothing_is_a_graph_error(tmp_path: P
                         "inputs": {"x": "images", "unused": "missing"}}},
         "outputs": {"age:score": "c:age:score"},
     }  # fmt: skip
-    with pytest.raises(GraphError, match=r"nodes\.c\.inputs\.unused: unknown graph input"):
+    with pytest.raises(GraphError, match=r"nodes\.c\.inputs\.unused: 'missing' names no input"):
         compose(stack)
+
+
+def test_a_stack_cannot_read_an_inlined_node(parts: dict[str, str]) -> None:
+    doc = json.loads(json.dumps(STACK))
+    doc["outputs"]["age:inner"] = "det__n:features"
+    with pytest.raises(GraphError, match="'det__n:features' names no input or node"):
+        compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
