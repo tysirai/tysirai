@@ -83,8 +83,8 @@ The board specification is in the catalog, which the package does not install. T
 built from a clone of the repository with its catalog submodule:
 
 ```bash
-git clone --recurse-submodules https://github.com/tysirai/tysirai
-tysirai leaderboard build tysirai/catalog/boards/face-detection.yaml --out face-board
+git clone --recurse-submodules --branch v0.0.8 https://github.com/tysirai/tysirai tysirai-v0.0.8
+tysirai leaderboard build tysirai-v0.0.8/catalog/boards/face-detection.yaml --out face-board
 ```
 
 The model folders were made by `scripts/face_detectors.py` (`configs`, then `stage`).
