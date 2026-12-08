@@ -217,7 +217,7 @@ def test_a_node_does_not_couple_with_itself() -> None:
 
 
 def test_every_str_model_fits_its_blueprint() -> None:
-    """The 27 STR models (the 26 of the board and Qwen3-VL-32B-FP8): 19 fit text/str, 8 VLMs vlm."""
+    """The 27 STR models of the board: 19 fit text/str, 8 VLMs vlm."""
     root = Path(__file__).resolve().parents[2] / "catalog" / "configs" / "str"
     fits = {}
     for path in sorted(root.glob("*-STR/config.json")):

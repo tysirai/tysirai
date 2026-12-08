@@ -57,7 +57,7 @@ tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --device cuda
 
 TysirAI hosts no data: the dataset cards say where each dataset comes from and under which
 terms ([docs/data.md](docs/data.md)). A run keeps every prediction and is identified by what
-was evaluated ([docs/evaluation.md](docs/evaluation.md)). The results of the 25 models (18 STR models and 7 VLMs) are on
+was evaluated ([docs/evaluation.md](docs/evaluation.md)). The results of the 27 models (19 STR models and 8 VLMs) are on
 the [STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard)
 ([docs/str-results.md](docs/str-results.md)).
 
@@ -108,7 +108,7 @@ More in [docs/quickstart.md](docs/quickstart.md) and [docs/graph-format.md](docs
 
 ## First domains
 
-1. Scene text recognition: 19 STR models and 7 VLMs (zero-shot) on the 18 test sets of `str/benchmark@v1` ([STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard)); 13 dataset cards.
+1. Scene text recognition: 19 STR models and 8 VLMs (zero-shot) on the 18 test sets of `str/benchmark@v1` ([STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard)); 13 dataset cards.
 2. Age estimation: MiVOLO v2, 5 VLMs zero-shot and a FairFace age-group model on the real-age and age-group protocols of AgeDB, CACD, FG-NET and UTKFace ([results](https://github.com/tysirai/tysirai/blob/main/docs/age-results.md)); 7 dataset cards and 10 protocols.
 3. Face detection: YuNet, RetinaFace MobileNet-0.25, CenterFace and Ultra-Light RFB-640 on `face/wider@v1`, the WIDER FACE validation set ([Face Detection Leaderboard](https://huggingface.co/spaces/tysirai/Face-Detection-Leaderboard)); 1 dataset card and 1 protocol.
 

@@ -292,7 +292,7 @@ def test_the_str_board_specification_is_valid() -> None:
     from tysirai.runs.leaderboard import load_board
 
     board = load_board(Path(__file__).parents[2] / "catalog" / "boards" / "str.yaml")
-    assert board.protocol == "str/benchmark@v1" and len(board.models) == 26
+    assert board.protocol == "str/benchmark@v1" and len(board.models) == 27
 
 
 def test_cli_rejects_an_invalid_specification(tmp_path: Path) -> None:
@@ -316,7 +316,7 @@ def test_cli_reports_every_missing_run(tmp_path: Path, monkeypatch: pytest.Monke
         app, ["leaderboard", "build", str(spec_file), "--out", str(tmp_path / "o")]
     )
     assert result.exit_code == 1
-    assert result.output.count(": no run") == 26
+    assert result.output.count(": no run") == 27
 
 
 def test_a_protocol_without_averaged_dataset_is_refused(env: dict[str, Any]) -> None:  # noqa: F811

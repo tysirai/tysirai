@@ -37,7 +37,7 @@ models:
 | `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
 | `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). |
 
-The STR board is [catalog/boards/str.yaml](../catalog/boards/str.yaml): the 18 STR models and the 7 VLMs on
+The STR board is [catalog/boards/str.yaml](../catalog/boards/str.yaml): the 19 STR models and the 8 VLMs on
 `str/benchmark@v1`, ranked by the mean word accuracy over the 17 averaged datasets
 (`incomplete-ori` is reported but not averaged).
 

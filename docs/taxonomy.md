@@ -113,7 +113,7 @@ and `check_card` reports a misfit without one. The blueprints of the packs:
 | `face/age/real`, `face/age/apparent`, `face/age/group` | age | backbone, neck, head |
 | `vlm` | core | prompt, generate, parser |
 
-All 25 models of the STR board fit: the 18 STR models fit `text/str` and the 7 VLMs fit `vlm`.
+All 27 models of the STR board fit: the 19 STR models fit `text/str` and the 8 VLMs fit `vlm`.
 The board rows carry the families of each role (`families`), and the Space filters the rows by
 prediction family.
 
