@@ -34,7 +34,7 @@ pip install "tysirai[vlm]"
 | Type | Inputs | Outputs | Arguments |
 |---|---|---|---|
 | `vlm.ChatPrompt@1` | `images (B, C, H, W)`, or a list of images of different sizes | `chat` [chat] | `text` (the instruction), `system` (optional system message), `name` (label of the prompt in reports) |
-| `vlm.External@1` (kind `external`) | `chat` [chat] | `text` [text] | `model` (repository id), `revision` (full commit SHA), `engine` (`transformers`), `max_new_tokens` (32), `dtype` (`float32`, `bfloat16`, `float16`; default `float32`), `padding_side` (`left`), `input_mode` (`chat`, `prompt`, `image_only`; default `chat`), `stop_strings` (optional), `max_batch` (optional) |
+| `vlm.External@1` (kind `external`) | `chat` [chat] | `text` [text] | `model` (repository id), `revision` (full commit SHA), `engine` (`transformers`), `max_new_tokens` (32), `dtype` (`float32`, `bfloat16`, `float16`; default `float32`), `padding_side` (`left`), `input_mode` (`chat`, `prompt`, `image_only`; default `chat`), `stop_strings` (optional), `max_batch` (optional), `device_map` (optional: `auto`, `balanced`, `balanced_low_0`, `sequential`) |
 | `str.WordParser@1` | `text` [text] | `labels` [text], `clean (B)` bool [text.clean] | `mode` (`extract`, `trim` or `strip`; default `extract`), `chars` (for `trim`; default `"'.,!?`) |
 
 1. `vlm.ChatPrompt` builds one conversation per image: the optional system message, then a user message with the image and the instruction. The chat template of the model is applied by its processor in `vlm.External`. It handles each image on its own, so its input accepts a list of images of different sizes (`Node.ragged`): the evaluator then passes a batch of consecutive samples as they are, without grouping them by size.
@@ -42,6 +42,8 @@ pip install "tysirai[vlm]"
    - `input_mode`: `chat` applies the chat template of the processor (general VLMs); `prompt` sends the text of the user message as a plain prompt with the image (task tokens such as Florence-2's `<OCR>`); `image_only` sends the image alone, and the processor builds the prompt (GOT-OCR 2.0).
    - `stop_strings` stops generation at a string; when it is one token, that token is also the end and padding token, so a batch answers like single images.
    - `max_batch` splits a batch into chunks of at most that many conversations, in order. It bounds the memory; since the composition of a batch can change the numerics, it is part of the graph.
+   - `device_map` places the model over all visible GPUs with `transformers` (through `accelerate`), for a model too large for one GPU; the device the graph was moved to is then ignored, and the model is never moved. Left out, nothing changes: the graph and its hash stay the same.
+   - A pre-quantized repository, such as `Qwen/Qwen3-VL-32B-Instruct-FP8`, loads quantized, as its configuration at the pinned commit says; `dtype` is then the dtype of the layers left unquantized.
 3. The weights are loaded on the first call, on the device the graph was moved to. They are not part of the graph's state dict: the repository and the commit identify them. Complexity reports still count their parameters and bytes.
 4. `str.WordParser` turns an answer into one word:
    - `strip`: the answer without the surrounding white space; the protocol's normalization does the rest.
@@ -52,6 +54,8 @@ pip install "tysirai[vlm]"
 ## 3. The VLMs of the STR board
 
 The seven VLMs of the DTR study are published as `tysirai/<name>`, at `@v1` for Florence-2-large, GOT-OCR 2.0 and Qwen3-VL-2B and at `@v2` for the other four (`catalog/configs/str/vlms.yaml`, built with `scripts/str_vlms.py`): Florence-2-large, GOT-OCR 2.0, Qwen3-VL-2B, Qwen3-VL-8B, Qwen2.5-VL-7B, LLaVA-NeXT (Mistral 7B) and InternVL3-8B. Each is a graph of the three nodes with the settings of the study: the instruction "What word is written in this image? Reply with only the word, nothing else." (Florence-2: the task token `<OCR>`; GOT-OCR 2.0: the prompt of its processor), greedy decoding, at most 16 new tokens, `bfloat16` weights, batches of 16 images (4 for GOT-OCR 2.0, Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, and 2 for Qwen3-VL-8B; the `v2` of the four 7B and 8B models differs from their `v1` only by this setting, since 16 images do not fit in a 24 GB GPU: the batch sizes were measured on the largest images of the benchmark), and the parser in mode `trim`. The repositories hold no weights: their cards list the repository and commit of the VLM (`external`) with its license, and `model_type: vlm`.
+
+`tysirai/Qwen3-VL-32B-FP8-STR` is Qwen3-VL-32B-Instruct in FP8 (`Qwen/Qwen3-VL-32B-Instruct-FP8`), with the same settings, batches of 2 images, and `device_map: auto`: its weights (about 35 GB) do not fit in one 24 GB GPU, so it runs over several (three L4 GPUs in the DTR study). It is not one of the seven VLMs of the board.
 
 ## 4. The VLMs of the age protocols
 

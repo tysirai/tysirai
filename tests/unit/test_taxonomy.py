@@ -217,15 +217,15 @@ def test_a_node_does_not_couple_with_itself() -> None:
 
 
 def test_every_str_model_fits_its_blueprint() -> None:
-    """The 25 models of the STR board: 18 fit text/str, the 7 VLMs fit vlm."""
+    """The 26 STR models (the 25 of the board and Qwen3-VL-32B-FP8): 18 fit text/str, 8 VLMs vlm."""
     root = Path(__file__).resolve().parents[2] / "catalog" / "configs" / "str"
     fits = {}
     for path in sorted(root.glob("*-STR/config.json")):
         record = taxonomy_record(Graph.build(path))
         assert record.task == "text/str" and record.misfit == [], (path.parent.name, record)
         fits[path.parent.name] = record.blueprint
-    assert len(fits) == 25
-    assert sum(b == "vlm@1" for b in fits.values()) == 7
+    assert len(fits) == 26
+    assert sum(b == "vlm@1" for b in fits.values()) == 8
     assert sum(b == "text/str@1" for b in fits.values()) == 18
 
 

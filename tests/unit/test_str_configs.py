@@ -143,7 +143,7 @@ def test_vlm_graphs_are_those_of_vlms_yaml() -> None:
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
     defaults, models = script.load_vlms()
-    assert len(models) == 7
+    assert len(models) == 8
     for name, entry in models.items():
         config = json.loads((CONFIGS / name / "config.json").read_text(encoding="utf-8"))
         assert config == script.graph(defaults, entry), name
@@ -151,3 +151,5 @@ def test_vlm_graphs_are_those_of_vlms_yaml() -> None:
         args = config["nodes"]["generate"]["args"]
         assert args["dtype"] == "bfloat16" and args["max_new_tokens"] == 16
         assert config["nodes"]["parse"]["args"] == {"mode": "trim"}
+        # only the model too large for one GPU is placed over several
+        assert ("device_map" in args) == (name == "Qwen3-VL-32B-FP8-STR"), name

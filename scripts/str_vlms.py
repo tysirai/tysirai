@@ -67,6 +67,8 @@ def graph(defaults: dict[str, Any], spec: dict[str, Any]) -> dict[str, Any]:
     if spec.get("stop_strings"):
         generate["stop_strings"] = spec["stop_strings"]
     generate["max_batch"] = spec.get("max_batch", defaults["max_batch"])
+    if spec.get("device_map"):
+        generate["device_map"] = spec["device_map"]
     # image_only: the processor builds the prompt; the text below is not sent to the model.
     text = prompt if prompt else "(the processor builds the prompt)"
     return {
