@@ -4,6 +4,21 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- `tysirai evaluate --datasets` and `--set NODE.ARG=VALUE` (`datasets=` and `overrides=` of
+  `tysirai.evaluate`; `overrides=` of `tysirai.load`): evaluate a subset of the protocol's
+  datasets, or a published model with node arguments changed and the same weights. Both are
+  part of the run identity, and the run record lists the overrides (#167).
+- `keep_ratio` option of `str.ImageProcessor@1`, as DTR's: resize to the input height keeping
+  the aspect ratio, then pad on the right by repeating the last column. Off by default, so the
+  published graphs do not change. On 300 IIIT5K and CUTE80 crops it gives DTR's output exactly
+  with `bilinear` and `bicubic`, and within one grey level with `bilinear_cv2` (#168).
+- `tysirai benchmark-latency NAME@VERSION` and `tysirai.eval.latency.benchmark_latency`: time
+  per image and peak GPU memory in the setting of the STR study (batch 1, the first 200 IIIT5K
+  images after 10 warm-up images, 2 timed passes), as JSON with the device, the torch version
+  and the thread count (#171).
+
 ### Changed
 
 - CONTRIBUTING.md gives the setup of a GPU machine: `uv sync` installs the CPU wheels of
@@ -21,10 +36,6 @@ points higher), whose cause is not known. The face board snapshot of this releas
 
 ### Added
 
-- `keep_ratio` option of `str.ImageProcessor@1`, as DTR's: resize to the input height keeping
-  the aspect ratio, then pad on the right by repeating the last column. Off by default, so the
-  published graphs do not change. On 300 IIIT5K and CUTE80 crops it gives DTR's output exactly
-  with `bilinear` and `bicubic`, and within one grey level with `bilinear_cv2` (#168).
 - Face pack (`tysirai.packs.face`): the face nodes move there from the age pack.
   `face.YuNetDetector@2` and `face.Align5@2` keep every face of an image, padded to the
   largest number of faces in the batch with a `valid` mask; `examples/all_faces.json` turns
@@ -45,10 +56,6 @@ points higher), whose cause is not known. The face board snapshot of this releas
   `tysirai/Face-Detection-Leaderboard`). The code of the board Spaces moves to
   `boards/spaces/common/`; each Space keeps its card, its page and a `config.js` of settings,
   and `scripts/publish_space.py` takes the shared files with `--shared` (#163).
-- `tysirai benchmark-latency NAME@VERSION` and `tysirai.eval.latency.benchmark_latency`: time
-  per image and peak GPU memory in the setting of the STR study (batch 1, the first 200 IIIT5K
-  images after 10 warm-up images, 2 timed passes), as JSON with the device, the torch version
-  and the thread count (#171).
 
 ### Changed
 

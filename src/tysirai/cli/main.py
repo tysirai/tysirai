@@ -415,6 +415,18 @@ def evaluate_command(
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
+    datasets: Annotated[
+        str | None,
+        typer.Option(help="Only these datasets of the protocol, comma-separated, e.g. SVT,IC13."),
+    ] = None,
+    set_args: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--set",
+            help="Change a node argument: NODE.ARG=VALUE, the value read as JSON when it parses "
+            "(true, 3, [1, 2]), else as text. Repeatable.",
+        ),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
@@ -429,6 +441,17 @@ def evaluate_command(
     from tysirai.runs.store import RunError
 
     say = None if as_json else (lambda message: console.print(escape(message)))
+    overrides: dict[str, Any] = {}
+    for item in set_args or []:
+        key, sep, text = item.partition("=")
+        node, _, arg = key.partition(".")
+        if not sep or not node or not arg:
+            errors.print(f"[bold red]error[/]: --set {escape(item)}: expected NODE.ARG=VALUE")
+            raise typer.Exit(2)
+        try:
+            overrides[key] = json.loads(text)
+        except json.JSONDecodeError:
+            overrides[key] = text
     try:
         run = evaluate(
             name,
@@ -438,6 +461,8 @@ def evaluate_command(
             limit=limit,
             trust_code=trust_code,
             progress=say,
+            datasets=[d.strip() for d in datasets.split(",") if d.strip()] if datasets else None,
+            overrides=overrides or None,
         )
     except (RefError, ProtocolError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
