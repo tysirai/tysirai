@@ -23,6 +23,7 @@ PYTHON = {
 }  # fmt: skip
 
 COMMANDS = {
+    "": ["--version"],
     "benchmark-latency": ["--dataset", "--device", "--protocol", "--repeats", "--trust-code", "--warmup"],
     "catalog refresh": [],
     "catalog status": ["--json", "--offline"],
@@ -60,16 +61,14 @@ def test_the_commands_and_options_stay() -> None:
     found: dict[str, set[str]] = {}
 
     def walk(command: object, prefix: str) -> None:
-        children = getattr(command, "commands", None)
-        if children is None:
-            opts = {o for p in command.params for o in p.opts if o.startswith("--")}  # type: ignore[attr-defined]
-            found[prefix.strip()] = opts
-            return
-        for name, child in children.items():
+        # the root and the groups have options too (tysirai --version)
+        opts = {o for p in command.params for o in p.opts if o.startswith("--")}  # type: ignore[attr-defined]
+        found[prefix.strip()] = opts
+        for name, child in getattr(command, "commands", {}).items():
             walk(child, f"{prefix}{name} ")
 
     walk(typer.main.get_command(app), "")
     for command, options in COMMANDS.items():
-        assert command in found, f"command removed: tysirai {command}"
+        assert command in found, f"command removed: tysirai {command}".rstrip()
         missing = set(options) - found[command]
         assert not missing, f"tysirai {command}: options removed {sorted(missing)}"

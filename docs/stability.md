@@ -7,7 +7,7 @@ What users of TysirAI can rely on from v0.1.0, and how it may change. The design
 The public API is what this section lists. Everything else (other modules, functions whose name starts with `_`, the layout of run folders beyond their documented files) is internal and can change in any release.
 
 1. Python: `tysirai.load`, `tysirai.fetch`, `tysirai.evaluate`, `tysirai.load_dataset`, `tysirai.__version__`, and `tysirai.api.rebuild_model`, with their documented arguments.
-2. Command line: the commands and options of `tysirai --help` and of its groups (`models`, `data`, `runs`, `catalog`, `leaderboard`).
+2. Command line: the commands and options of `tysirai --help` (including `--version`) and of its groups (`models`, `data`, `runs`, `catalog`, `leaderboard`).
 3. Files: the graph format `graph/1`, the model card `model-card/3`, the dataset card, `protocol/2`, and the board specification, each with its JSON Schema or its documentation.
 
 `tests/unit/test_stability.py` lists the Python names with their arguments and the commands with their options, so a removal or a rename fails CI. Additions do not.
@@ -15,8 +15,8 @@ The public API is what this section lists. Everything else (other modules, funct
 ## 2. Published models
 
 1. **A released node type is frozen.** `str.CTCTokenizer@1` gives the same outputs in every release; a change of behavior is a new version (`@2`), and the old version stays.
-2. **A file format change comes with a migration.** An old graph or card is read through its migration (`tysirai validate --migrate`).
-3. **Every published model keeps its outputs.** CI loads each model of the zoo on every pull request and compares its outputs with its fidelity set ([fidelity sets](fidelity.md)). A pull request that changes an output beyond the tolerance of the card is not merged. A `rebuild` model is checked by its users, as its weights are not hosted ([rebuild](rebuild.md)).
+2. **A file format change comes with a migration.** An old graph file is migrated when it is read, and `tysirai validate --migrate` prints the migrated document; an old model card is migrated when it is loaded (`ModelCard.load`).
+3. **Every published model keeps its outputs.** CI loads each model of the zoo on every pull request and compares its outputs with its fidelity set ([fidelity sets](fidelity.md)). A pull request that changes an output beyond the tolerance of the card is not merged. Two kinds are left out of CI: VLMs, whose weights take several gigabytes and whose fidelity sets were made on a GPU, are checked on the lab GPU server by the release test (Section 4); a `rebuild` model is checked by its users, as its weights are not hosted ([rebuild](rebuild.md)).
 4. **Adapters are outside this contract.** A model loaded through a foreign library (a `transformers` VLM, a `timm` backbone) depends on the version of that library; its outputs are checked against its fidelity set like any other model, but a new version of the library can change them.
 
 ## 3. Deprecation
