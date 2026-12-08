@@ -10,7 +10,7 @@ tysirai train recipe.yaml --out runs/crnn --resume     # continue after an inter
 ```python
 import tysirai
 
-folder = tysirai.train("recipe.yaml", "runs/crnn")    # returns runs/crnn/model
+folder = tysirai.train("recipe.yaml", "runs/crnn")  # returns runs/crnn/model
 model = tysirai.load("file://" + folder.as_posix())
 ```
 
