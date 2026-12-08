@@ -292,7 +292,7 @@ def test_the_str_board_specification_is_valid() -> None:
     from tysirai.runs.leaderboard import load_board
 
     board = load_board(Path(__file__).parents[2] / "catalog" / "boards" / "str.yaml")
-    assert board.protocol == "str/benchmark@v1" and len(board.models) == 25
+    assert board.protocol == "str/benchmark@v1" and len(board.models) == 26
 
 
 def test_cli_rejects_an_invalid_specification(tmp_path: Path) -> None:
@@ -316,7 +316,7 @@ def test_cli_reports_every_missing_run(tmp_path: Path, monkeypatch: pytest.Monke
         app, ["leaderboard", "build", str(spec_file), "--out", str(tmp_path / "o")]
     )
     assert result.exit_code == 1
-    assert result.output.count(": no run") == 25
+    assert result.output.count(": no run") == 26
 
 
 def test_a_protocol_without_averaged_dataset_is_refused(env: dict[str, Any]) -> None:  # noqa: F811
@@ -442,3 +442,13 @@ def test_the_record_of_a_published_card_2_is_derived(tmp_path: Path) -> None:
     assert record is not None and record.blueprint == "text/str@1"
     assert {r: [e.family for e in es] for r, es in record.roles.items()}["prediction"] == ["ctc"]
     assert _derived_record(tmp_path) is None  # no graph
+
+
+def test_a_run_with_changed_node_arguments_is_not_used(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    env["model"].overrides = {"reader.offset": 1}  # as tysirai.load(..., overrides=...) sets it
+    run(env)
+    with pytest.raises(
+        BoardError, match=r"changed node arguments of lab/toy@v1: \['reader.offset'\]"
+    ):
+        build(env, env["tmp"] / "board")

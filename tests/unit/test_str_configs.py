@@ -37,7 +37,7 @@ def test_one_folder_per_model() -> None:
     folders = sorted(p.name for p in CONFIGS.iterdir() if p.is_dir())
     assert folders == sorted([*MODELS, *VLMS])
     assert set(MODELS).isdisjoint(VLMS)
-    assert len(MODELS) == 18 and len(DTR) == 11
+    assert len(MODELS) == 19 and len(DTR) == 11
     assert "ASTER-STR" in MODELS and "LMIM-STR" not in MODELS
     for name in MODELS:
         files = {p.name for p in (CONFIGS / name).iterdir()}
@@ -76,6 +76,8 @@ def test_models_read_their_training_range(name: str) -> None:
             assert any("[0, 1]" in note for note in MODELS[name]["notes"])
     elif name.startswith("MAERec"):
         assert normalize == [IMAGENET_MEAN, IMAGENET_STD]  # MMOCR's data preprocessor
+    elif name == "ABINet-Synth-STR":
+        assert normalize == [IMAGENET_MEAN, IMAGENET_STD]  # the test transform of its repository
     elif name.startswith("CLIP4STR"):
         assert normalize == [CLIP_MEAN, CLIP_STD]  # the CLIP statistics of its test.py
     else:
@@ -100,7 +102,9 @@ def test_metadata(name: str) -> None:
     academic = any("only free for academic research" in n for n in spec["card_notes"])
     assert academic == (name in ("MORAN-STR", "DAN-STR"))
     assert spec["code_license"] == spec["weights_license"]
-    if spec["weights_license"] == "unknown":  # no license: the card says so (owner's decision)
+    if spec["kind"] == "rebuild":  # a license that forbids hosting: the card says why
+        assert any("not redistributed" in n for n in spec["card_notes"])
+    elif spec["weights_license"] == "unknown":  # no license: the card says so (owner's decision)
         assert any("has no license" in n for n in spec["card_notes"])
     else:
         assert spec["weights_license"] in ("Apache-2.0", "MIT")
@@ -128,8 +132,8 @@ def test_model_outside_dtr_has_a_weight_map_and_a_reference(name: str) -> None:
     Graph.build(load_document(CONFIGS / name / "config.json"))
 
 
-def test_every_model_is_hosted() -> None:
-    assert [n for n, s in MODELS.items() if s["kind"] != "hosted"] == []
+def test_only_abinet_synth_is_rebuilt() -> None:
+    assert [n for n, s in MODELS.items() if s["kind"] != "hosted"] == ["ABINet-Synth-STR"]
 
 
 def test_vlm_graphs_are_those_of_vlms_yaml() -> None:
@@ -143,7 +147,7 @@ def test_vlm_graphs_are_those_of_vlms_yaml() -> None:
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
     defaults, models = script.load_vlms()
-    assert len(models) == 7
+    assert len(models) == 8
     for name, entry in models.items():
         config = json.loads((CONFIGS / name / "config.json").read_text(encoding="utf-8"))
         assert config == script.graph(defaults, entry), name
@@ -151,3 +155,5 @@ def test_vlm_graphs_are_those_of_vlms_yaml() -> None:
         args = config["nodes"]["generate"]["args"]
         assert args["dtype"] == "bfloat16" and args["max_new_tokens"] == 16
         assert config["nodes"]["parse"]["args"] == {"mode": "trim"}
+        # only the model too large for one GPU is placed over several
+        assert ("device_map" in args) == (name == "Qwen3-VL-32B-FP8-STR"), name

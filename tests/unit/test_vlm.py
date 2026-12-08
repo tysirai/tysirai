@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import sys
 import types
 from typing import Any
 
@@ -102,6 +103,7 @@ def test_chat_prompt_rejects_empty_text() -> None:
         ({"dtype": "int8"}, "dtype"),
         ({"max_new_tokens": 0}, "max_new_tokens"),
         ({"padding_side": "up"}, "padding_side"),
+        ({"device_map": "gpu"}, "device_map"),
     ],
 )
 def test_external_checks_its_arguments(args: dict[str, Any], match: str) -> None:
@@ -123,6 +125,7 @@ def test_prompt_and_settings_are_part_of_the_identity() -> None:
         (("generate", "revision"), "0" * 40),
         (("generate", "max_new_tokens"), 8),
         (("parse", "mode"), "strip"),
+        (("generate", "device_map"), "auto"),
     ]:
         doc = copy.deepcopy(GRAPH)
         doc["nodes"][path[0]].setdefault("args", {})[path[1]] = value
@@ -295,3 +298,47 @@ def test_max_batch_splits_the_generation_in_order() -> None:
     assert [c["input_ids"].shape[0] for c in fake.calls] == [2, 2, 1]
     with pytest.raises(ValueError, match="max_batch"):
         External(model=TINY, revision=TINY_REVISION, max_batch=0)
+
+
+class _Loaded:
+    """A model as `from_pretrained` returns it; records the calls of `to`."""
+
+    def __init__(self, device: str) -> None:
+        self.device = torch.device(device)
+        self.moved: list[Any] = []
+
+    def eval(self) -> _Loaded:
+        return self
+
+    def to(self, device: Any) -> _Loaded:
+        self.moved.append(device)
+        return self
+
+
+@pytest.mark.parametrize("device_map", [None, "auto"])
+def test_device_map_is_passed_and_a_placed_model_stays_put(
+    device_map: str | None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[dict[str, Any]] = []
+    # a placed model reports its first device, which is not the node's ("meta" here)
+    loaded = _Loaded("meta" if device_map else "cpu")
+
+    def model_from_pretrained(*args: Any, **kwargs: Any) -> _Loaded:
+        calls.append(kwargs)
+        return loaded
+
+    fake = types.ModuleType("transformers")
+    fake.AutoModelForImageTextToText = types.SimpleNamespace(  # type: ignore[attr-defined]
+        from_pretrained=model_from_pretrained
+    )
+    fake.AutoProcessor = types.SimpleNamespace(  # type: ignore[attr-defined]
+        from_pretrained=lambda *a, **k: types.SimpleNamespace(tokenizer=None)
+    )
+    monkeypatch.setitem(sys.modules, "transformers", fake)
+    node = External(model=TINY, revision=TINY_REVISION, device_map=device_map)
+    node.load()
+    node.load()
+    (kwargs,) = calls
+    assert kwargs.get("device_map") == device_map
+    assert ("device_map" in kwargs) == (device_map is not None)  # the default adds nothing
+    assert loaded.moved == []  # cpu: already on the node's device; auto: never moved

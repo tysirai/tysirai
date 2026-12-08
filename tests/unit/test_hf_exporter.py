@@ -47,6 +47,16 @@ def test_readme_has_license_tags_task_and_lineage(card: ModelCard) -> None:
     assert meta["license"] == "apache-2.0"
     assert meta["library_name"] == "tysirai"
     assert meta["tags"] == ["tysirai", "hosted", "cls/toy"]
+    assert "pipeline_tag" not in meta  # cls/toy has no Hub task
+    str_card = card.model_copy(update={"task": "str/recognition"})
+    str_text = export_readme(str_card)
+    assert HubCard(str_text).data.to_dict()["pipeline_tag"] == "image-to-text"
+    older = "\n".join(x for x in str_text.splitlines() if not x.startswith("pipeline_tag:"))
+    assert "pipeline_tag" not in older and check_readme(older, str_card) == []
+    wrong = str_text.replace("pipeline_tag: image-to-text", "pipeline_tag: fill-mask")
+    assert check_readme(wrong, str_card) == [
+        "README.md: pipeline_tag is 'fill-mask', the card gives 'image-to-text'"
+    ]
     assert meta["datasets"] == ["MJSynth", "SynthText"]
     assert meta["tysirai"]["name"] == "tysirai/toy" and meta["tysirai"]["task"] == "cls/toy"
     assert meta["tysirai"]["licenses"] == LICENSES
@@ -383,6 +393,10 @@ def test_dataset_readme_is_the_card_without_data() -> None:
     )
     meta = DatasetCard(export_dataset_readme(other)).data.to_dict()
     assert meta["license"] == "other" and meta["license_name"] == "vgg-terms-of-access"
+    age = DatasetCard(export_dataset_readme(cards["tysirai/AgeDB-Age"])).data.to_dict()
+    assert "task_categories" not in age and "face/age/real" in age["tags"]  # no Hub task
+    wider = DatasetCard(export_dataset_readme(cards["tysirai/WIDER-FACE-Detection"])).data
+    assert wider.to_dict()["task_categories"] == ["object-detection"]
 
 
 @pytest.mark.network

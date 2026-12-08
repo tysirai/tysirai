@@ -6,6 +6,55 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `tysirai evaluate --datasets` and `--set NODE.ARG=VALUE` (`datasets=` and `overrides=` of
+  `tysirai.evaluate`; `overrides=` of `tysirai.load`): evaluate a subset of the protocol's
+  datasets, or a published model with node arguments changed and the same weights. Both are
+  part of the run identity, and the run record lists the overrides (#167).
+- `keep_ratio` option of `str.ImageProcessor@1`, as DTR's: resize to the input height keeping
+  the aspect ratio, then pad on the right by repeating the last column. Off by default, so the
+  published graphs do not change. On 300 IIIT5K and CUTE80 crops it gives DTR's output exactly
+  with `bilinear` and `bicubic`, and within one grey level with `bilinear_cv2` (#168).
+- `vlm.External@1` takes `device_map` (`auto` and the other placements of `transformers`) to
+  place a model too large for one GPU over all visible GPUs; the evaluator's move of the graph
+  to a device leaves such a model in place. A pre-quantized FP8 repository loads quantized. The
+  `vlm` extra now needs `accelerate`, and the `kernels` extra of
+  `transformers` (FP8). Graphs without `device_map` keep their hash (#170).
+- `tysirai/Qwen3-VL-32B-FP8-STR`: Qwen3-VL-32B-Instruct in FP8 with the settings of the other
+  STR VLMs, batches of 2 and `device_map: auto` (#170).
+- `tysirai benchmark-latency NAME@VERSION` and `tysirai.eval.latency.benchmark_latency`: time
+  per image and peak GPU memory in the setting of the STR study (batch 1, the first 200 IIIT5K
+  images after 10 warm-up images, 2 timed passes), as JSON with the device, the torch version
+  and the thread count (#171).
+- `tysirai models rebuild NAME --original FILE` (`tysirai.api.rebuild_model`): the weights of a
+  `rebuild` model are made once into the local cache, and `tysirai.load` then loads the model
+  by name, so it can be evaluated and ranked on a board (#180).
+
+- `tysirai/ABINet-Synth-STR@v1`, the ABINet of Fang et al. trained on MJSynth and SynthText,
+  as a rebuild model: its license allows non-commercial use only, so the host publishes the
+  graph and the weight map, and users rebuild the weights from the authors' checkpoint. The
+  original runner `abinet_original` in `scripts/str_original.py` gives its fidelity set; our
+  graph matches it on 16 of 16 samples (#173).
+
+### Changed
+
+- CONTRIBUTING.md gives the setup of a GPU machine: `uv sync` installs the CPU wheels of
+  torch, as CI needs; `uv pip install --no-sources` then replaces them with the PyPI wheels
+  (#172).
+- Checkpoint safety: numpy scalars (for example a saved best accuracy) no longer stop the scan
+  of a training checkpoint, and `torch.load` reads them with `weights_only=True`. Numpy arrays
+  and every other global are still refused (#173).
+
+## [0.0.8] - 2026-12-08
+
+Face detection, the first step of the live demo: four detectors with permissive code and
+weights (YuNet, RetinaFace MobileNet-0.25, CenterFace and Ultra-Light RFB-640), the WIDER FACE
+card and protocol with AP on the Easy, Medium and Hard subsets, and the Face Detection
+Leaderboard, where the intervals and rank groups resample the images. Each detector gives its
+published AP to within 0.13 points, except two Hard values (RFB-640 0.82 and CenterFace 0.85
+points higher), whose cause is not known. The face board snapshot of this release is `2026.1`.
+
+### Added
+
 - Face pack (`tysirai.packs.face`): the face nodes move there from the age pack.
   `face.YuNetDetector@2` and `face.Align5@2` keep every face of an image, padded to the
   largest number of faces in the batch with a `valid` mask; `examples/all_faces.json` turns
@@ -18,6 +67,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `face.CenterFace@1` and `face.UltraLight@1` (RFB-640, no landmarks), run through OpenCV's DNN
   module from pinned, hash-checked ONNX files; the `face` extra now needs OpenCV 5, the first
   version that loads the RetinaFace file (#154, #155).
+- Boards rank detection protocols: for AP the images are resampled and AP is computed again
+  on each resample, for the intervals and the rank groups.
+  The four face detectors on WIDER FACE val, with the published values:
+  [docs/face-detection-results.md](docs/face-detection-results.md) (#156).
 - The Space of the face detection board, `boards/spaces/face-detection/` (published as
   `tysirai/Face-Detection-Leaderboard`). The code of the board Spaces moves to
   `boards/spaces/common/`; each Space keeps its card, its page and a `config.js` of settings,
@@ -25,9 +78,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Changed
 
+- Hub task names: model READMEs get a `pipeline_tag` and dataset READMEs `task_categories`
+  only from the Hub's own task names (`str/recognition` is `image-to-text`, `face/detection`
+  `object-detection`, `face/age/group` `image-classification`); the real and apparent age,
+  which have no Hub task, keep their TysirAI name in the tags only. A README written before
+  this change, without `pipeline_tag`, still agrees with its card.
 - A board writes a complexity value of 0 (not counted, as for networks run by OpenCV) as
   unknown, so the Space shows an empty cell and no point in the plot (#163).
-
 - The STR fidelity results give the cause of the remaining differences of CRNN-STR,
   DAN-STR and ASTER-STR: on 90 checked samples the current DTR code with the same weights gives
   our prediction on 86, so DTR's prediction file was most likely made with another version of
