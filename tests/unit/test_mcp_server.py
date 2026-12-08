@@ -207,3 +207,86 @@ def test_only_pinned_models_can_be_exposed(root: Path) -> None:
 def test_tool_names_must_be_distinct(root: Path) -> None:
     with pytest.raises(ToolError, match="already used"):
         build_server([root], [model_name(root), model_name(root) + "/"])
+
+
+def _finished(tools: Tools, job: str) -> dict[str, Any]:
+    import time
+
+    for _ in range(200):
+        status = tools.run_status(job)
+        if status["state"] in ("done", "failed"):
+            return status
+        time.sleep(0.05)
+    raise AssertionError(f"job {job} did not finish")
+
+
+@pytest.fixture
+def fake_evaluate(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[dict[str, Any]]:
+    from tysirai.eval import evaluator
+    from tysirai.runs.store import Run
+
+    calls: list[dict[str, Any]] = []
+
+    def evaluate(model: str, protocol: str, **kwargs: Any) -> Run:
+        calls.append({"model": model, "protocol": protocol, **kwargs})
+        if protocol == "str/broken@v1":
+            raise evaluator.EvaluationError("no such dataset")
+        kwargs["progress"]("IIIT5K: word accuracy 90.00 (2)")
+        metrics = {"word_accuracy": 0.9}
+        return Run(id="abc123", path=tmp_path / "runs" / "abc123", record={}, metrics=metrics)
+
+    monkeypatch.setattr(evaluator, "evaluate", evaluate)
+    return calls
+
+
+def test_evaluate_is_off_by_default(root: Path, fake_evaluate: list[dict[str, Any]]) -> None:
+    tools = Tools([root])
+    with pytest.raises(ToolError, match="--allow-evaluate"):
+        tools.evaluate(model_name(root), "str/benchmark@v1")
+    with pytest.raises(ToolError, match="--allow-evaluate"):
+        tools.run_status("x")
+    assert not fake_evaluate
+
+
+def test_evaluate_then_run_status(root: Path, fake_evaluate: list[dict[str, Any]]) -> None:
+    tools = Tools([root], allow_evaluate=True)
+    started = tools.evaluate(model_name(root), "str/benchmark@v1", limit=2, datasets=["IIIT5K"])
+    status = _finished(tools, started["job"])
+    assert status["state"] == "done"
+    assert status["run"] == "abc123" and status["metrics"] == {"word_accuracy": pytest.approx(0.9)}
+    assert status["progress"] == ["IIIT5K: word accuracy 90.00 (2)"]
+    (call,) = fake_evaluate
+    assert call["limit"] == 2 and call["datasets"] == ["IIIT5K"] and call["trust_code"] is False
+
+    failed = _finished(tools, tools.evaluate(model_name(root), "str/broken@v1")["job"])
+    assert failed["state"] == "failed" and "no such dataset" in failed["error"]
+    with pytest.raises(ToolError, match="no such job"):
+        tools.run_status("nothing")
+    with pytest.raises(ToolError, match="pinned version"):
+        tools.evaluate("tysirai/x", "str/benchmark@v1")
+
+
+def test_evaluate_through_the_sdk_client(root: Path, fake_evaluate: list[dict[str, Any]]) -> None:
+    from mcp import Client
+
+    async def call() -> tuple[set[str], set[str], dict[str, Any]]:
+        async with Client(build_server([root])) as client:
+            off = {t.name for t in (await client.list_tools()).tools}
+        async with Client(build_server([root], allow_evaluate=True)) as client:
+            on = {t.name for t in (await client.list_tools()).tools}
+            started = await client.call_tool(
+                "evaluate", {"model": model_name(root), "protocol": "str/benchmark@v1"}
+            )
+            job = json.loads(started.content[0].text)["job"]
+            for _ in range(200):
+                result = await client.call_tool("run_status", {"job": job})
+                status = json.loads(result.content[0].text)
+                if status["state"] == "done":
+                    break
+                await asyncio.sleep(0.05)
+            return off, on, status
+
+    off, on, status = asyncio.run(call())
+    assert "evaluate" not in off and "run_status" not in off
+    assert {"evaluate", "run_status"} <= on
+    assert status["state"] == "done" and status["run"] == "abc123"

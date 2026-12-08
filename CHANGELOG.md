@@ -4,6 +4,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- MCP tools `evaluate` and `run_status`, offered only with `tysirai mcp --allow-evaluate`: an
+  agent starts the evaluation of a pinned model on a protocol in the background, then reads
+  its progress, its run id and its metrics (#196).
+
 ## [0.0.9] - 2026-12-08
 
 What the comparative STR study needs from TysirAI: ABINet trained on MJSynth and SynthText,

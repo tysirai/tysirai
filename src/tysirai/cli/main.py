@@ -772,12 +772,18 @@ def mcp_command(
         list[str] | None,
         typer.Option(help="A pinned model (org/name@v1) to offer as its own tool; repeatable."),
     ] = None,
+    allow_evaluate: Annotated[
+        bool,
+        typer.Option(
+            "--allow-evaluate", help="Also offer evaluate and run_status (writes run folders)."
+        ),
+    ] = False,
 ) -> None:
     """Start the MCP server: search, describe, run and validate as tools (needs [mcp])."""
     from tysirai.mcp_server import ToolError, build_server
 
     try:
-        server = build_server(root, expose or [])
+        server = build_server(root, expose or [], allow_evaluate=allow_evaluate)
     except ImportError as exc:  # the mcp package is an extra, imported by build_server
         errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai[mcp]'")
         raise typer.Exit(2) from None
