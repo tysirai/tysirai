@@ -244,16 +244,18 @@ def test_the_prefix_cache_key() -> None:
 
     reads = {"output": "faces", "found": "found", "media": "image"}
     data = {"card": "c" * 64, "variant": "folder", "files": [["f0/a.png", "0" * 64]]}
-    base = prefix_key(PREFIX, reads, data, "cpu")
-    assert prefix_key(PREFIX, reads, data, "cpu") == base
+    t = {"crop": "agetest.Crop@1"}
+    base = prefix_key(PREFIX, t, reads, data, "cpu")
+    assert prefix_key(PREFIX, t, reads, data, "cpu") == base
     changed = [
-        prefix_key({**PREFIX, "outputs": {"faces": "crop:faces"}}, reads, data, "cpu"),
-        prefix_key(PREFIX, {**reads, "found": None}, data, "cpu"),  # found read or not
-        prefix_key(PREFIX, {**reads, "media": "profile"}, data, "cpu"),  # another image column
-        prefix_key(PREFIX, reads, {**data, "files": [["f0/a.png", "1" * 64]]}, "cpu"),
-        prefix_key(PREFIX, reads, {**data, "variant": "crops"}, "cpu"),
-        prefix_key(PREFIX, reads, {**data, "card": "d" * 64}, "cpu"),
-        prefix_key(PREFIX, reads, data, "cuda"),
+        prefix_key({**PREFIX, "outputs": {"faces": "crop:faces"}}, t, reads, data, "cpu"),
+        prefix_key(PREFIX, {"crop": "agetest.Crop@2"}, reads, data, "cpu"),  # a new version
+        prefix_key(PREFIX, t, {**reads, "found": None}, data, "cpu"),  # found read or not
+        prefix_key(PREFIX, t, {**reads, "media": "profile"}, data, "cpu"),  # another column
+        prefix_key(PREFIX, t, reads, {**data, "files": [["f0/a.png", "1" * 64]]}, "cpu"),
+        prefix_key(PREFIX, t, reads, {**data, "variant": "crops"}, "cpu"),
+        prefix_key(PREFIX, t, reads, {**data, "card": "d" * 64}, "cpu"),
+        prefix_key(PREFIX, t, reads, data, "cuda"),
     ]
     assert base not in changed and len(set(changed)) == len(changed)
 
@@ -300,3 +302,21 @@ def test_a_prefix_with_unregistered_code_is_refused(env: dict[str, Any]) -> None
             catalogs=env["catalogs"],
             store=env["store"],
         )
+
+
+def test_cached_outputs_of_different_shapes_run_the_prefix_again() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.eval.evaluator import _run_prefix
+
+    class Held:
+        def get(self, ids: list[str]) -> dict[str, Any]:
+            return {"a": (torch.zeros(3, 4), True), "b": (torch.zeros(3, 5), True)}
+
+    def prefix(**inputs: Any) -> dict[str, Any]:  # pads to the batch: one shape for all
+        return {"faces": torch.ones(len(inputs["images"]), 3, 5)}
+
+    protocol = SimpleNamespace(inputs={"images": "image"},
+                               prefix=SimpleNamespace(output="faces", found=None))  # fmt: skip
+    crops, found = _run_prefix(prefix, protocol, [torch.zeros(1)] * 2, ["a", "b"], Held())  # type: ignore[arg-type]
+    assert crops.shape == (2, 3, 5) and float(crops.sum()) == 30 and found is None

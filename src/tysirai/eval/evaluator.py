@@ -203,9 +203,12 @@ def _run_prefix(
         }
         cache.put(new)
         held.update(new)
-    # shortcut: one shape per sample output; a prefix that pads to the faces of its batch
-    # (all-faces mode) cannot be stacked from the cache. Upgrade when a protocol needs it.
-    crops = torch.stack([held[sid][0] for sid in sample_ids])
+    outs = [held[sid][0] for sid in sample_ids]
+    if any(o.shape != outs[0].shape for o in outs):
+        # shortcut: a prefix that pads to the faces of its batch (all-faces mode) is run again
+        # on the whole batch, not read from the cache. Upgrade when a protocol needs it.
+        return compute(tensors)
+    crops = torch.stack(outs)
     return crops, None if flag is None else [held[sid][1] for sid in sample_ids]
 
 
@@ -387,7 +390,10 @@ def _make_run(
         data = _read_all(srcs, registry)
         n = len(data) if limit is None else min(limit, len(data))
         cache = None
-        if prefix_doc is not None and protocol.prefix is not None:
+        ids = data["sample_id"][:n]
+        if prefix_doc is not None and protocol.prefix is not None and len(set(ids)) < len(ids):
+            say(f"{entry.name}: sample ids repeat across its splits; the prefix cache is not used")
+        elif prefix is not None and prefix_doc is not None and protocol.prefix is not None:
             reads = {
                 "output": protocol.prefix.output,
                 "found": protocol.prefix.found,
@@ -398,7 +404,9 @@ def _make_run(
                 "variant": srcs[0].copy.variant,
                 "files": [[rel, sha] for src in srcs for rel, sha in src.files.items()],
             }
-            cache = PrefixCache(prefix_key(prefix_doc, reads, data_id, torch_device.type))
+            types = {name: b.node_type.name for name, b in prefix.graph.nodes.items()}
+            key = prefix_key(prefix_doc, types, reads, data_id, torch_device.type)
+            cache = PrefixCache(key)
             caches[entry.name] = cache.key
             if len(cache):
                 say(f"{entry.name}: prefix cache {cache.key[:12]} holds {len(cache)} samples")

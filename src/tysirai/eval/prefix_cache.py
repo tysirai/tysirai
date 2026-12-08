@@ -6,9 +6,11 @@ model, so it runs once per dataset: its outputs are kept per sample in the local
 
 The key is the hash of the prefix graph, the outputs that the protocol reads from it, the media
 column fed to it, the dataset (its card, the variant of the copy and the files of the splits
-with their SHA-256) and the device type, so a change of any of them starts a new cache. The
-weights of the prefix nodes are pinned by their node types and arguments, which the graph hash
-covers. The cache is safe to delete.
+with their SHA-256), the resolved versions of the prefix node types and the device type, so a
+change of any of them starts a new cache. The weights of the prefix nodes are pinned by their
+node types and arguments. The prefix must give each sample the same output whatever the other
+samples of its batch; outputs of different shapes are not read from the cache. The cache is safe
+to delete.
 
 Built on: safetensors.
 """
@@ -29,13 +31,24 @@ from tysirai.runs.store import canonical_hash
 
 
 def prefix_key(
-    prefix_doc: dict[str, Any], reads: dict[str, Any], data: dict[str, Any], device: str
+    prefix_doc: dict[str, Any],
+    types: dict[str, str],
+    reads: dict[str, Any],
+    data: dict[str, Any],
+    device: str,
 ) -> str:
-    """The cache key of a prefix graph: `reads` names what the protocol takes from it (the
-    output, the found flag, the media column), `data` identifies the dataset entry (card,
-    variant, files of the splits), `device` is the device type."""
+    """The cache key of a prefix graph: `types` maps its nodes to their resolved versioned
+    types, `reads` names what the protocol takes from it (the output, the found flag, the media
+    column), `data` identifies the dataset entry (card, variant, files of the splits), `device`
+    is the device type."""
     return canonical_hash(
-        {"prefix": canonical_hash(prefix_doc), "reads": reads, "data": data, "device": device}
+        {
+            "prefix": canonical_hash(prefix_doc),
+            "types": types,
+            "reads": reads,
+            "data": data,
+            "device": device,
+        }
     )
 
 
