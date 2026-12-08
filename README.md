@@ -4,7 +4,7 @@
 
 **One framework from research to deployment.** TysirAI loads the major datasets of a field in a uniform way, runs old and new models (including vision-language models) under one protocol, trains new methods with little code, and reports results that are traceable to their predictions.
 
-> **Status:** early development. v0.0.7 adds an MCP server, so agent frameworks can use the models as tools ([docs/mcp.md](https://github.com/tysirai/tysirai/blob/main/docs/mcp.md)). v0.0.6 added age estimation: MiVOLO v2, five VLMs zero-shot and a FairFace age-group model on the age protocols of AgeDB, CACD, FG-NET and UTKFace ([results](https://github.com/tysirai/tysirai/blob/main/docs/age-results.md)). v0.0.5 put 25 scene text recognition models on the [STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard): 18 STR models, among them PARSeq, CLIP4STR, MAERec, MGP-STR and ABINet, and 7 vision-language models evaluated zero-shot on 18 test sets, with confidence intervals and rank groups. Training comes in a later release.
+> **Status:** early development. v0.0.8 adds face detection: YuNet, RetinaFace, CenterFace and Ultra-Light on the WIDER FACE validation set, on the [Face Detection Leaderboard](https://huggingface.co/spaces/tysirai/Face-Detection-Leaderboard) ([results](https://github.com/tysirai/tysirai/blob/main/docs/face-detection-results.md)). v0.0.7 added an MCP server, so agent frameworks can use the models as tools ([docs/mcp.md](https://github.com/tysirai/tysirai/blob/main/docs/mcp.md)). v0.0.6 added age estimation: MiVOLO v2, five VLMs zero-shot and a FairFace age-group model on the age protocols of AgeDB, CACD, FG-NET and UTKFace ([results](https://github.com/tysirai/tysirai/blob/main/docs/age-results.md)). v0.0.5 put 25 scene text recognition models on the [STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard): 18 STR models, among them PARSeq, CLIP4STR, MAERec, MGP-STR and ABINet, and 7 vision-language models evaluated zero-shot on 18 test sets, with confidence intervals and rank groups. Training comes in a later release.
 
 ## Install
 
@@ -110,6 +110,7 @@ More in [docs/quickstart.md](docs/quickstart.md) and [docs/graph-format.md](docs
 
 1. Scene text recognition: 18 STR models and 7 VLMs (zero-shot) on the 18 test sets of `str/benchmark@v1` ([STR Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard)); 13 dataset cards.
 2. Age estimation: MiVOLO v2, 5 VLMs zero-shot and a FairFace age-group model on the real-age and age-group protocols of AgeDB, CACD, FG-NET and UTKFace ([results](https://github.com/tysirai/tysirai/blob/main/docs/age-results.md)); 7 dataset cards and 10 protocols.
+3. Face detection: YuNet, RetinaFace MobileNet-0.25, CenterFace and Ultra-Light RFB-640 on `face/wider@v1`, the WIDER FACE validation set ([Face Detection Leaderboard](https://huggingface.co/spaces/tysirai/Face-Detection-Leaderboard)); 1 dataset card and 1 protocol.
 
 ## Contributing
 
