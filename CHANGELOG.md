@@ -4,6 +4,16 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- Joint transforms (`tysirai.data.transforms`): `HorizontalFlipSwap` flips images, boxes,
+  masks and keypoints with `torchvision.transforms.v2` and swaps the left and right keypoints
+  of each pair; `FIVE_POINT_PAIRS` for the 5-point face landmarks (#194).
+- `docs/stability.md`: what users can rely on from v0.1.0 (the public Python names and
+  commands, frozen node types, the zoo test), the deprecation policy and the checks before a
+  release. `tests/unit/test_stability.py` fails when a public name, argument, command or option
+  is removed (#192).
+
 ### Changed
 
 - The catalog adds Qwen3-VL-32B-FP8-STR to the STR board (tysirai/catalog#7): 27 models, 19 STR
