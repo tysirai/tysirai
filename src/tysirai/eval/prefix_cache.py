@@ -4,10 +4,11 @@ The prefix of the age protocols (face detection and alignment) gives the same cr
 model, so it runs once per dataset: its outputs are kept per sample in the local cache folder,
 `<TYSIRAI_CACHE>/prefix/<key>/`, as `safetensors` shards written batch by batch.
 
-The key is the hash of the prefix graph, the files of the dataset splits (with their SHA-256)
-and the device type, so a change of any of them starts a new cache. The weights of the prefix
-nodes are pinned by their node types and arguments, which the graph hash covers. The cache is
-safe to delete.
+The key is the hash of the prefix graph, the outputs that the protocol reads from it, the media
+column fed to it, the dataset (its card, the variant of the copy and the files of the splits
+with their SHA-256) and the device type, so a change of any of them starts a new cache. The
+weights of the prefix nodes are pinned by their node types and arguments, which the graph hash
+covers. The cache is safe to delete.
 
 Built on: safetensors.
 """
@@ -27,9 +28,15 @@ from tysirai.hosts.config import cache_dir
 from tysirai.runs.store import canonical_hash
 
 
-def prefix_key(prefix_doc: dict[str, Any], files: list[list[str]], device: str) -> str:
-    """The cache key of a prefix graph on the files of a dataset entry, on a device type."""
-    return canonical_hash({"prefix": canonical_hash(prefix_doc), "files": files, "device": device})
+def prefix_key(
+    prefix_doc: dict[str, Any], reads: dict[str, Any], data: dict[str, Any], device: str
+) -> str:
+    """The cache key of a prefix graph: `reads` names what the protocol takes from it (the
+    output, the found flag, the media column), `data` identifies the dataset entry (card,
+    variant, files of the splits), `device` is the device type."""
+    return canonical_hash(
+        {"prefix": canonical_hash(prefix_doc), "reads": reads, "data": data, "device": device}
+    )
 
 
 class PrefixCache:

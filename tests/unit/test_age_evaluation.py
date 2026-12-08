@@ -242,13 +242,20 @@ def test_the_prefix_runs_once_per_dataset(
 def test_the_prefix_cache_key() -> None:
     from tysirai.eval.prefix_cache import prefix_key
 
-    files = [["f0/a.png", "0" * 64]]
-    base = prefix_key(PREFIX, files, "cpu")
-    other_graph = {**PREFIX, "outputs": {"faces": "crop:faces"}}
-    assert prefix_key(other_graph, files, "cpu") != base
-    assert prefix_key(PREFIX, [["f0/a.png", "1" * 64]], "cpu") != base  # new data version
-    assert prefix_key(PREFIX, files, "cuda") != base
-    assert prefix_key(PREFIX, files, "cpu") == base
+    reads = {"output": "faces", "found": "found", "media": "image"}
+    data = {"card": "c" * 64, "variant": "folder", "files": [["f0/a.png", "0" * 64]]}
+    base = prefix_key(PREFIX, reads, data, "cpu")
+    assert prefix_key(PREFIX, reads, data, "cpu") == base
+    changed = [
+        prefix_key({**PREFIX, "outputs": {"faces": "crop:faces"}}, reads, data, "cpu"),
+        prefix_key(PREFIX, {**reads, "found": None}, data, "cpu"),  # found read or not
+        prefix_key(PREFIX, {**reads, "media": "profile"}, data, "cpu"),  # another image column
+        prefix_key(PREFIX, reads, {**data, "files": [["f0/a.png", "1" * 64]]}, "cpu"),
+        prefix_key(PREFIX, reads, {**data, "variant": "crops"}, "cpu"),
+        prefix_key(PREFIX, reads, {**data, "card": "d" * 64}, "cpu"),
+        prefix_key(PREFIX, reads, data, "cuda"),
+    ]
+    assert base not in changed and len(set(changed)) == len(changed)
 
 
 @register_node("agetest.Mean@1")

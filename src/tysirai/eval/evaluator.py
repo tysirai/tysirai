@@ -388,8 +388,17 @@ def _make_run(
         n = len(data) if limit is None else min(limit, len(data))
         cache = None
         if prefix_doc is not None and protocol.prefix is not None:
-            files = [[rel, sha] for src in srcs for rel, sha in src.files.items()]
-            cache = PrefixCache(prefix_key(prefix_doc, files, torch_device.type))
+            reads = {
+                "output": protocol.prefix.output,
+                "found": protocol.prefix.found,
+                "media": media_name,
+            }
+            data_id = {
+                "card": canonical_hash(srcs[0].card.model_dump(mode="json")),
+                "variant": srcs[0].copy.variant,
+                "files": [[rel, sha] for src in srcs for rel, sha in src.files.items()],
+            }
+            cache = PrefixCache(prefix_key(prefix_doc, reads, data_id, torch_device.type))
             caches[entry.name] = cache.key
             if len(cache):
                 say(f"{entry.name}: prefix cache {cache.key[:12]} holds {len(cache)} samples")

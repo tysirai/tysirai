@@ -101,8 +101,9 @@ largest face, and `face.Align5` maps its 5 landmarks to a 224 x 224 crop with a 
 
 The prefix runs once per dataset: its crops and found flags are kept per sample in the local
 cache folder (`<TYSIRAI_CACHE>/prefix/<key>/`, `safetensors` files), and the next models read
-them from there. The key is the hash of the prefix graph, the files of the splits with their
-SHA-256, and the device type, so a change of any of them starts a new cache; the run record
+them from there. The key is the hash of the prefix graph, the outputs the protocol reads from
+it and the media column it is fed, the dataset (card, variant, files of the splits with their
+SHA-256), and the device type, so a change of any of them starts a new cache; the run record
 lists the key of each dataset (`prefix_cache`). The results are the same with and without the
 cache, and the folder can be deleted at any time.
 
