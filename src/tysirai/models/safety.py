@@ -29,6 +29,7 @@ from __future__ import annotations
 import io
 import os
 import tempfile
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -87,6 +88,9 @@ NUMERIC_DTYPES: tuple[str, ...] = (
 )
 
 
+_SAFE_GLOBALS_LOCK = threading.Lock()
+
+
 def _numpy_scalar_globals() -> list[Any]:
     """What `torch.load(weights_only=True)` needs to rebuild a numpy scalar of a numeric
     dtype: the scalar function under both of its module names, `numpy.dtype`, and the numeric
@@ -143,11 +147,13 @@ def load_checkpoint_bytes(
     _check_torch(name)
     _scan(raw, name)
     try:
-        # only what the caller has not registered: leaving the context removes these again
-        present = torch.serialization.get_safe_globals()
-        added = [g for g in _numpy_scalar_globals() if g not in present]
-        with torch.serialization.safe_globals(added):
-            data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+        # only what the caller has not registered: leaving the context removes these again,
+        # for the whole process, so overlapping loads take turns
+        with _SAFE_GLOBALS_LOCK:
+            present = torch.serialization.get_safe_globals()
+            added = [g for g in _numpy_scalar_globals() if g not in present]
+            with torch.serialization.safe_globals(added):
+                data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
     except Exception as exc:  # the restricted unpickler raises several types
         raise UnsafeCheckpointError(
             f"{name}: refused by torch.load(weights_only=True) ({type(exc).__name__})"
