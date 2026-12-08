@@ -4,6 +4,15 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-12-08
+
+Face detection, the first step of the live demo: four detectors with permissive code and
+weights (YuNet, RetinaFace MobileNet-0.25, CenterFace and Ultra-Light RFB-640), the WIDER FACE
+card and protocol with AP on the Easy, Medium and Hard subsets, and the Face Detection
+Leaderboard, where the intervals and rank groups resample the images. Each detector gives its
+published AP to within 0.13 points, except two Hard values (RFB-640 0.82 and CenterFace 0.85
+points higher), whose cause is not known. The face board snapshot of this release is `2026.1`.
+
 ### Added
 
 - Face pack (`tysirai.packs.face`): the face nodes move there from the age pack.
@@ -34,10 +43,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `object-detection`, `face/age/group` `image-classification`); the real and apparent age,
   which have no Hub task, keep their TysirAI name in the tags only. A README written before
   this change, without `pipeline_tag`, still agrees with its card.
-
 - A board writes a complexity value of 0 (not counted, as for networks run by OpenCV) as
   unknown, so the Space shows an empty cell and no point in the plot (#163).
-
 - The STR fidelity results give the cause of the remaining differences of CRNN-STR,
   DAN-STR and ASTER-STR: on 90 checked samples the current DTR code with the same weights gives
   our prediction on 86, so DTR's prediction file was most likely made with another version of
