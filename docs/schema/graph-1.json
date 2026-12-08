@@ -149,7 +149,7 @@
     }
   },
   "additionalProperties": false,
-  "description": "A model graph: inputs, nodes with their bindings, public outputs, runtime profile.\n\n- `inputs`: graph input name to input type name (`image`, `face`, `tensor`, `text`).\n- `nodes`: node name to `NodeSpec`.\n- `outputs`: public output name (for example `cls:probs`) to `node:port`.\n- `params`: public parameter name to `node.argument`, for arguments that users may set.",
+  "description": "A model graph: inputs, nodes with their bindings, public outputs, runtime profile.\n\n- `inputs`: graph input name to input type name (`image`, `face`, `tensor`, `text`).\n- `nodes`: node name to `NodeSpec`.\n- `outputs`: public output name (for example `cls:probs`) to `node:port`.\n- `params`: public parameter name to `node.argument`, for arguments that users may set.\n- `slots`: component name to the model that fills it (`tysirai/CRNN-STR@v1`), used by\n  sub-graph nodes as `\"source\": \"${name}\"` and replaceable when the stack is built.",
   "properties": {
     "schema": {
       "const": "graph/1",
@@ -197,6 +197,13 @@
         "type": "string"
       },
       "title": "Params",
+      "type": "object"
+    },
+    "slots": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Slots",
       "type": "object"
     },
     "runtime": {

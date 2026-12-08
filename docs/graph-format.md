@@ -14,6 +14,7 @@ is accepted for writing graphs by hand. The full JSON Schema is
 | `nodes` | yes | Node name to node entry. |
 | `outputs` | yes | Public output name to `node:port`. |
 | `params` | no | Public parameter name to `node.argument`. |
+| `slots` | no | Component name to the model that fills it, for the sub-graph nodes of a stack (Section 9). |
 | `runtime` | no | Serving profile, read by execution engines only. |
 
 Unknown fields are errors. Names of inputs and nodes use letters, digits and `_`.
@@ -48,8 +49,7 @@ Packages can add types with `tysirai.core.graph.register_input_type`.
    - a dotted path to a `torch.nn.Module` class or a factory function, for example
      `torch.nn.Linear` or `timm.create_model` (with `"build": "factory"`). Plain modules get
      the default signature: one input `x`, one output `out`;
-   - `graph`, with a `source`, for a sub-graph. The schema accepts it; validation reports it
-     as not supported yet, until composition is added.
+   - `graph`, with a `source`, for a published component (Section 9).
 2. `args` are the constructor arguments.
 3. `inputs` binds each input port of the node to a graph input name or to `node:port`.
 4. The execution order is derived from the bindings; there is no `order` field.
@@ -77,7 +77,7 @@ Node classes declare their ports; the document only binds them.
 | `split` | one item to many (faces in an image, patches) | validated only |
 | `merge` | many items back to one | validated only |
 | `loop` | iterative computation | validated only |
-| `graph` | a sub-graph | not supported yet (comes with composition) |
+| `graph` | a published component of a stack | inlined before the graph is built (Section 9) |
 | `external` | a call to an external engine (VLM generation) | runs, in-process (since v0.0.4; see [VLMs](vlm.md)) |
 
 ## 6. Versions
@@ -115,3 +115,29 @@ reference executor ignores it.
 
 `GraphModel.from_pretrained(folder)` checks every checksum before reading, and never loads
 pickle files.
+
+## 9. Stacks
+
+A stack attaches published components into one model (`TYSIR.md`, Section 5.8). A node of type `graph` names a model in `source`: a pinned name (`tysirai/CRNN-STR@v1`), a `file://` folder, or a slot (`${detector}`). Its `inputs` bind the inputs of that model, and the public outputs of the model are read as `<node>:<public output>`: the node name ends at the first colon.
+
+```json
+{
+  "schema": "graph/1",
+  "inputs": {"images": "image"},
+  "slots": {"detector": "tysirai/<face-detector>@v1", "age": "tysirai/<age-model>@v1"},
+  "nodes": {
+    "det": {"type": "graph", "source": "${detector}", "inputs": {"images": "images"}},
+    "age": {"type": "graph", "source": "${age}", "inputs": {"faces": "det:faces"}}
+  },
+  "outputs": {"age:years": "age:age:years"}
+}
+```
+
+1. `tysirai.build(document, slots={"detector": "..."})` loads each component with `tysirai.load` (same `trust_code` rule) and fills or replaces the slots of the document.
+2. The components are inlined: the nodes of `det` become `det__<node>`, so the executor and the checks see one flat graph. A component whose ports do not fit the stack (types or semantic tags) is refused when the flat graph is built.
+3. Each component keeps its weights, copied into its inlined nodes; `model.components` lists the model of each component. A node that fetches its own weights on first use (`age.MiVOLO@1`) does not hold them in the state dict, so a saved stack with it still needs that repository or the cache.
+4. `save_pretrained` writes the flat graph and all the weights, so a saved stack loads, runs and hashes like any model.
+5. The public params of a component are exposed as `<node>.<param>`; a stack param with the same name is refused.
+6. The `runtime` section of a stack is dropped when it is flattened, because it names components, not inlined nodes. A document without components keeps it.
+
+Not yet: glue nodes that split an image into its faces and gather the results (`split` and `merge` kinds), and `Oracle` components that read the ground truth.
