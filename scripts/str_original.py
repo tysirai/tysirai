@@ -294,6 +294,95 @@ def abinet(src: Path, checkpoint: Path, device: str = "cpu") -> Predict:
     return predict
 
 
+IMAGENET_MEAN = [0.485, 0.456, 0.406]
+IMAGENET_STD = [0.229, 0.224, 0.225]
+
+
+class _AbinetConfig:
+    """The options of FangShancheng/ABINet's `Config`; unset options read as None, as there."""
+
+    def __init__(self, **options: Any) -> None:
+        self.__dict__.update(options)
+
+    def __getattr__(self, name: str) -> None:
+        return None
+
+
+def abinet_original(src: Path, checkpoint: Path, device: str = "cpu") -> Predict:
+    """ABINet of FangShancheng/ABINet (run as a black box): `ABINetIterModel` with the options
+    of `configs/train_abinet.yaml` (three iterations, 36 characters), the test transform of the
+    repository (RGB, cv2 bilinear 32 x 128, [0, 1], ImageNet statistics; `bilinear_cv2` here),
+    and the text of the last alignment cut at the first null, as its `CharsetMapper`. The model
+    files import torch through `from fastai.vision import *` (fastai v1, which does not install
+    on current Python); those names are given by a stand-in module."""
+    import types
+
+    from torch import nn
+    from torch.nn import functional
+
+    from tysirai.models.safety import load_checkpoint
+    from tysirai.packs.str.nodes.processing import ImageProcessor
+
+    vision = types.ModuleType("fastai.vision")
+    names = {"torch": torch, "nn": nn, "F": functional, "Tensor": torch.Tensor}
+    names |= {"tensor": torch.tensor, "ifnone": lambda a, b: b if a is None else a}
+    vision.__dict__.update(names)
+    vision.__all__ = list(names)  # type: ignore[attr-defined]
+    fastai = types.ModuleType("fastai")
+    fastai.vision = vision  # type: ignore[attr-defined]
+    sys.modules["fastai"], sys.modules["fastai.vision"] = fastai, vision
+    if _missing("matplotlib"):  # utils.py imports it for its plots only
+        plots = types.ModuleType("matplotlib")
+        plots.__path__ = []  # type: ignore[attr-defined]
+        plots.colors = types.ModuleType("matplotlib.colors")  # type: ignore[attr-defined]
+        plots.pyplot = types.ModuleType("matplotlib.pyplot")  # type: ignore[attr-defined]
+        sys.modules.update(
+            {
+                "matplotlib": plots,
+                "matplotlib.colors": plots.colors,
+                "matplotlib.pyplot": plots.pyplot,
+            }  # type: ignore[attr-defined]
+        )
+    sys.path.insert(0, str(src))
+    iterative = importlib.import_module("modules.model_abinet_iter")
+    config = _AbinetConfig(
+        dataset_charset_path=str(src / "data" / "charset_36.txt"),
+        dataset_max_length=25,
+        model_iter_size=3,
+        model_vision_attention="position",
+        model_vision_backbone="transformer",
+        model_vision_backbone_ln=3,
+        model_vision_loss_weight=1.0,
+        model_language_num_layers=4,
+        model_language_loss_weight=1.0,
+        model_language_detach=True,
+        model_language_use_self_attn=False,
+        model_alignment_loss_weight=1.0,
+        export=False,
+    )
+    model = iterative.ABINetIterModel(config).eval()
+    model.load_state_dict(load_checkpoint(checkpoint, key="model"), strict=True)
+    model = model.to(device)
+    charset = model.alignment.charset
+    process = ImageProcessor(
+        image_size=(32, 128),
+        channels_size=3,
+        resize_method="bilinear_cv2",
+        normalize=[IMAGENET_MEAN, IMAGENET_STD],
+    )
+
+    def predict(images: torch.Tensor | list[torch.Tensor]) -> dict[str, Any]:
+        with torch.inference_mode():
+            logits = model(_pixels(process, images, device))[0]["logits"]
+        labels = [
+            charset.get_text(o.argmax(dim=1), padding=False, trim=False).split(charset.null_char)[0]
+            for o in logits
+        ]
+        return {"text:labels": labels}
+
+    return predict
+
+
 CLIP_MEAN = [0.48145466, 0.4578275, 0.40821073]
 CLIP_STD = [0.26862954, 0.26130258, 0.27577711]
 
