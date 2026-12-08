@@ -9,7 +9,9 @@ The weights stay in the repository of the model: the node loads them from the Hu
 commit, so the graph (repository, commit, settings) identifies them and the weights are not
 part of the graph's own state dict. Loading is lazy (first call), on the device the node was
 moved to. Decoding is greedy. Only safetensors weights are loaded and no code of the
-repository is run (`trust_remote_code=False`).
+repository is run (`trust_remote_code=False`). A pre-quantized repository (FP8) loads
+quantized, as its own configuration says; `device_map` places a model too large for one GPU
+over all visible GPUs.
 
 Built on: transformers (`AutoModelForImageTextToText`, `AutoProcessor`, `generate`).
 """
@@ -33,6 +35,8 @@ COMMIT = re.compile(r"^[0-9a-f]{40}$")
 DTYPES = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}
 ENGINES = frozenset({"transformers"})
 INPUT_MODES = frozenset({"chat", "prompt", "image_only"})
+DEVICE_MAPS = frozenset({"auto", "balanced", "balanced_low_0", "sequential"})
+"""Placements of `transformers` (`from_pretrained(device_map=...)`) over the visible devices."""
 
 
 @register_node("vlm.External@1", roles={"generate": "vlm"})
@@ -56,6 +60,14 @@ class External(Node):
     none for all at once. It bounds the memory, and since batch composition can change the
     numerics, it is part of the graph like the other settings.
 
+    `device_map` (`auto`, `balanced`, `balanced_low_0`, `sequential`) places the model over
+    all visible devices with `transformers`, for a model too large for one GPU; the node's own
+    device is then ignored. None (the default) loads it on the node's device.
+
+    A pre-quantized repository (for example FP8, `Qwen/Qwen3-VL-32B-Instruct-FP8`) loads
+    quantized as its configuration at the pinned commit says; `dtype` is then the dtype of the
+    layers left unquantized.
+
     `stop_strings` stops generation at a string (GOT-OCR 2.0: `<|im_end|>`); when it is one
     token, that token also becomes the end and padding token, so a batch gives the same
     answers as single images.
@@ -76,6 +88,7 @@ class External(Node):
         input_mode: str = "chat",
         stop_strings: str | None = None,
         max_batch: int | None = None,
+        device_map: str | None = None,
     ) -> None:
         super().__init__()
         if not COMMIT.match(revision):
@@ -96,6 +109,8 @@ class External(Node):
             raise ValueError("max_batch must be positive")
         if stop_strings is not None and not stop_strings:
             raise ValueError("stop_strings is empty; leave it out instead")
+        if device_map is not None and device_map not in DEVICE_MAPS:
+            raise ValueError(f"unknown device_map {device_map!r}; known: {sorted(DEVICE_MAPS)}")
         self.model_id = model
         self.revision = revision
         self.engine = engine
@@ -105,6 +120,7 @@ class External(Node):
         self.input_mode = input_mode
         self.stop_strings = stop_strings
         self.max_batch = max_batch
+        self.device_map = device_map
         # Follows `.to(device)` of the graph and is not saved: it tells the lazy loader where
         # the model goes.
         self.register_buffer("anchor", torch.empty(0), persistent=False)
@@ -132,13 +148,14 @@ class External(Node):
                     dtype=DTYPES[self.dtype],
                     use_safetensors=True,
                     trust_remote_code=False,
+                    **({} if self.device_map is None else {"device_map": self.device_map}),
                 )
             tokenizer = getattr(processor, "tokenizer", None)
             if tokenizer is not None:
                 tokenizer.padding_side = self.padding_side
             self._loaded = (model.eval(), processor)
         model, processor = self._loaded
-        if model.device != device:
+        if self.device_map is None and model.device != device:  # a placed model stays put
             model.to(device)
         return model, processor
 
