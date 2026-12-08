@@ -141,10 +141,12 @@ class GraphModel(nn.Module):
         folder = Path(path)
         meta = verify_folder(folder)
         doc = load_document(folder / CONFIG_NAME)
-        if overrides:  # only the changes: an override to the saved value is no change
+        if overrides:  # only the changes, compared as JSON as the graph hash is: 1.0 is not 1
             saved = doc
             doc = override_args(doc, overrides)
-            overrides = {k: v for k, v in overrides.items() if _arg(doc, k) != _arg(saved, k)}
+            overrides = {
+                k: v for k, v in overrides.items() if _json(_arg(doc, k)) != _json(_arg(saved, k))
+            }
         if not trust_code:
             risky = untrusted_types(doc)
             if risky:
@@ -180,6 +182,10 @@ class GraphModel(nn.Module):
 
 
 _ABSENT = object()
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, sort_keys=True, default=repr)
 
 
 def _arg(doc: GraphDocument, key: str) -> Any:

@@ -410,7 +410,7 @@ class OffsetReader(Reader):
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         labels = super().forward(**inputs)["labels"]
-        return {"labels": [WORDS[(WORDS.index(w) + self.offset) % len(WORDS)] for w in labels]}
+        return {"labels": [WORDS[(WORDS.index(w) + int(self.offset)) % len(WORDS)] for w in labels]}
 
 
 def test_a_subset_of_datasets_is_another_run(env: dict[str, Any]) -> None:
@@ -452,6 +452,9 @@ def test_overrides_change_the_graph_not_the_weights(env: dict[str, Any]) -> None
     two = folder.resolve().as_uri()
     unchanged = evaluate(two, env["protocol"], overrides={"reader.offset": 1}, **_options(env))
     assert "overrides" not in unchanged.record["model"]  # the saved value: no change
+    as_float = evaluate(two, env["protocol"], overrides={"reader.offset": 1.0}, **_options(env))
+    assert as_float.record["model"]["overrides"] == {"reader.offset": 1.0}  # 1.0 is another graph
+    assert as_float.id != unchanged.id
     with pytest.raises(ValueError, match="does not take the argument 'bogus'"):
         evaluate(two, env["protocol"], overrides={"spare.bogus": 1}, **_options(env))
     with pytest.raises(ValueError, match="overrides apply to a model given by name"):
@@ -468,3 +471,36 @@ def test_cli_set_needs_node_and_argument(item: str) -> None:
         app, ["evaluate", "x", "--protocol", "str/benchmark@v1", "--set", item]
     )
     assert result.exit_code == 2 and "NODE.ARG=VALUE" in result.output
+
+
+def test_latency_times_one_image_at_a_time(env: dict[str, Any], monkeypatch) -> None:
+    from tysirai.eval import latency
+
+    sizes: list[int] = []
+    real = latency._predict
+
+    def counting(model: Any, protocol: Any, images: list[Any], device: Any) -> list[str]:
+        sizes.append(len(images))
+        return real(model, protocol, images, device)
+
+    monkeypatch.setattr(latency, "_predict", counting)
+    result = latency.benchmark_latency(
+        env["model"], env["protocol"], "A", n=3, warmup=1, repeats=2, device="cpu",
+        catalogs=env["catalogs"],
+    )  # fmt: skip
+    assert sizes == [1] * (1 + 3 * 2)  # batch size 1: the warm-up, then 2 timed passes
+    assert result["n"] == 3 and result["warmup"] == 1 and result["batch_size"] == 1
+    assert result["ms_per_crop_mean"] > 0 and result["ms_per_crop_median"] > 0
+    assert result["peak_memory_gb"] is None and result["device"] == "cpu"
+    assert result["word_accuracy"] == 1.0 and result["torch"] == torch.__version__
+    with pytest.raises(EvaluationError, match="needed"):
+        latency.benchmark_latency(
+            env["model"], env["protocol"], "A", n=4, warmup=1, catalogs=env["catalogs"]
+        )
+    with pytest.raises(EvaluationError, match="no dataset"):
+        latency.benchmark_latency(env["model"], env["protocol"], "C", catalogs=env["catalogs"])
+
+
+def test_latency_command_checks_its_options() -> None:
+    result = CliRunner().invoke(app, ["benchmark-latency", "lab/Toy@v1", "-n", "1"])
+    assert result.exit_code == 2 and "n must be at least 2" in result.output

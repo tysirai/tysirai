@@ -75,3 +75,19 @@ def test_groups_do_not_chain() -> None:
 def test_rows_must_hold_the_same_samples() -> None:
     with pytest.raises(ValueError, match="same datasets"):
         rank_groups([[[1.0, 0.0]], [[1.0]]])
+
+
+def test_resampled_interval_and_groups() -> None:
+    import numpy as np
+
+    from tysirai.eval.stats import resampled_ci, resampled_rank_groups
+
+    rng = np.random.default_rng(0)
+    base = rng.normal(0.8, 0.01, 1000)
+    low, high = resampled_ci(base)
+    assert low < 0.8 < high
+    close = base - rng.normal(0.0, 0.001, 1000)  # paired: differs by noise around 0
+    far = base - 0.1
+    assert resampled_rank_groups([base, close, far]) == [1, 1, 2]
+    with pytest.raises(ValueError, match="same resamples"):
+        resampled_rank_groups([base, base[:10]])
