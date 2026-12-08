@@ -63,6 +63,7 @@ class Tools:
         self.allow_evaluate = allow_evaluate
         self._jobs: dict[str, dict[str, Any]] = {}
         self._evaluating = threading.Lock()  # one evaluation at a time: they share the GPU
+        self._admitting = threading.Lock()  # the count of pending jobs and the insert together
 
     # --- search and describe ---------------------------------------------------------------
 
@@ -182,9 +183,6 @@ class Tools:
         # the name is checked now; a download happens in the job, so its failure is reported
         # by run_status and the agent gets its job id at once
         pinned = self._model_folder(model)[1] if model.startswith("file://") else _pinned(model)
-        pending = sum(j["state"] in ("queued", "running") for j in self._jobs.values())
-        if pending >= MAX_PENDING:
-            raise ToolError(f"{pending} evaluations are queued or running; wait for one to end")
         job = uuid.uuid4().hex[:12]
         state: dict[str, Any] = {
             "job": job,
@@ -193,7 +191,11 @@ class Tools:
             "state": "queued",
             "progress": [],
         }
-        self._jobs[job] = state
+        with self._admitting:
+            pending = sum(j["state"] in ("queued", "running") for j in self._jobs.values())
+            if pending >= MAX_PENDING:
+                raise ToolError(f"{pending} evaluations are queued or running; wait for one to end")
+            self._jobs[job] = state
         threading.Thread(
             target=self._evaluate, args=(state, pinned, protocol, limit, datasets), daemon=True
         ).start()
