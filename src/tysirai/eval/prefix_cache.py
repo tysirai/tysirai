@@ -12,6 +12,10 @@ node types and arguments. The prefix must give each sample the same output whate
 samples of its batch; outputs of different shapes are not read from the cache. The cache is safe
 to delete.
 
+The files of a split are hashed, not the files they point to: an image column that holds only
+the paths of local image files is not covered, and the cache must be deleted when those images
+change.
+
 Built on: safetensors.
 """
 

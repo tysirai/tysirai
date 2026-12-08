@@ -203,7 +203,7 @@ def _run_prefix(
         }
         cache.put(new)
         held.update(new)
-    outs = [held[sid][0] for sid in sample_ids]
+    outs = [held[sid][0].cpu() for sid in sample_ids]  # the cache gives CPU tensors
     if any(o.shape != outs[0].shape for o in outs):
         # shortcut: a prefix that pads to the faces of its batch (all-faces mode) is run again
         # on the whole batch, not read from the cache. Upgrade when a protocol needs it.
