@@ -11,6 +11,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   and read by the next models, with the same results. The key covers the prefix graph, the
   outputs and media the protocol uses, the dataset (card, variant, files) and the device type;
   the run record lists it (#190).
+- `docs/stability.md`: what users can rely on from v0.1.0 (the public Python names and
+  commands, frozen node types, the zoo test), the deprecation policy and the checks before a
+  release. `tests/unit/test_stability.py` fails when a public name, argument, command or option
+  is removed (#192).
 
 ## [0.0.9] - 2026-12-08
 
