@@ -33,7 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -220,19 +220,28 @@ def evaluate(
     catalogs: list[Path] | None = None,
     trust_code: bool = False,
     progress: Callable[[str], None] | None = None,
+    datasets: Sequence[str] | None = None,
+    overrides: Mapping[str, Any] | None = None,
 ) -> Run:
     """Evaluate a model (a name or a `GraphModel`) on a protocol; return the run.
 
     `limit` evaluates only the first `limit` samples of each dataset (it is part of the run
-    identity). `device` defaults to `cuda` when available, else `cpu`.
+    identity). `device` defaults to `cuda` when available, else `cpu`. `datasets` evaluates
+    only these datasets of the protocol (`Protocol.subset`; recorded in the run identity).
+    `overrides` changes node arguments of a model given by name, as
+    `{"processing.keep_ratio": True}`; the changed graph is part of the run identity.
     """
     say = progress or (lambda message: None)
+    if isinstance(protocol, str):
+        protocol = load_protocol(protocol)
+    if datasets is not None:
+        protocol = protocol.subset(datasets)
     if isinstance(model, str):
         from tysirai.api import load
 
-        model = load(model, trust_code=trust_code)
-    if isinstance(protocol, str):
-        protocol = load_protocol(protocol)
+        model = load(model, trust_code=trust_code, overrides=overrides)
+    elif overrides:
+        raise ValueError("overrides apply to a model given by name; build the changed graph")
     if len(protocol.inputs) != 1:
         raise EvaluationError("the evaluation feeds exactly one model input")
     if batch_size < 1 or (limit is not None and limit < 1):
@@ -440,7 +449,11 @@ def _make_run(
     record = {
         "run": RUN_SCHEMA,
         "identity": identity,
-        "model": {"name": _public_name(model), "provenance": model.provenance},
+        "model": {
+            "name": _public_name(model),
+            "provenance": model.provenance,
+            **({"overrides": model.overrides} if model.overrides else {}),
+        },
         "taxonomy": place.model_dump(mode="json", exclude_none=True),
         "protocol": protocol.ref,
         "catalog": catalog,  # not hashed: the card hashes of the identity fix the data
