@@ -29,11 +29,20 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `rebuild` model are made once into the local cache, and `tysirai.load` then loads the model
   by name, so it can be evaluated and ranked on a board (#180).
 
+- `tysirai/ABINet-Synth-STR@v1`, the ABINet of Fang et al. trained on MJSynth and SynthText,
+  as a rebuild model: its license allows non-commercial use only, so the host publishes the
+  graph and the weight map, and users rebuild the weights from the authors' checkpoint. The
+  original runner `abinet_original` in `scripts/str_original.py` gives its fidelity set; our
+  graph matches it on 16 of 16 samples (#173).
+
 ### Changed
 
 - CONTRIBUTING.md gives the setup of a GPU machine: `uv sync` installs the CPU wheels of
   torch, as CI needs; `uv pip install --no-sources` then replaces them with the PyPI wheels
   (#172).
+- Checkpoint safety: numpy scalars (for example a saved best accuracy) no longer stop the scan
+  of a training checkpoint, and `torch.load` reads them with `weights_only=True`. Numpy arrays
+  and every other global are still refused (#173).
 
 ## [0.0.8] - 2026-12-08
 
