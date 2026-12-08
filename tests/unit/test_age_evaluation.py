@@ -143,6 +143,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
     (core / "protocols" / "toy" / "prefixes" / "crop.json").write_text(json.dumps(PREFIX))
     monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))  # the prefix cache
     protocol = Protocol.parse(
         {
             "protocol": "protocol/2",
@@ -209,6 +210,45 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     assert run.record["identity"]["data"][0]["split"] == ["f0", "f1"]
     assert run.record["identity"]["data"][0]["variant"] == "folder"  # the copy that was read
     assert run.record["complexity"]["input_shape"] == [1, 3, 8, 8]  # measured on a face crop
+
+
+def test_the_prefix_runs_once_per_dataset(
+    env: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[int] = []
+    forward = Crop.forward
+
+    def counted(self: Crop, **inputs: Any) -> dict[str, Any]:
+        calls.append(len(inputs["images"]))
+        return forward(self, **inputs)
+
+    monkeypatch.setattr(Crop, "forward", counted)
+    options = {"device": "cpu", "batch_size": 2, "catalogs": env["catalogs"]}
+    first = evaluate(GraphModel(MODEL), env["protocol"], store=env["store"], **options)
+    assert sum(calls) == 7  # both (5 images) and second (2), each once
+    calls.clear()
+    # a new run (another store) reads every crop from the cache, with the same results
+    again = evaluate(GraphModel(MODEL), env["protocol"], store=RunStore(tmp_path / "b"), **options)
+    assert calls == []
+    assert again.metrics["datasets"] == first.metrics["datasets"]
+    for name in ("both", "second"):
+        a, b = (r.path / "predictions" / f"{name}.jsonl" for r in (first, again))
+        assert a.read_text(encoding="utf-8") == b.read_text(encoding="utf-8")
+    keys = again.record["prefix_cache"]
+    assert set(keys) == {"both", "second"} and keys["both"] != keys["second"]
+    assert keys == first.record["prefix_cache"]
+
+
+def test_the_prefix_cache_key() -> None:
+    from tysirai.eval.prefix_cache import prefix_key
+
+    files = [["f0/a.png", "0" * 64]]
+    base = prefix_key(PREFIX, files, "cpu")
+    other_graph = {**PREFIX, "outputs": {"faces": "crop:faces"}}
+    assert prefix_key(other_graph, files, "cpu") != base
+    assert prefix_key(PREFIX, [["f0/a.png", "1" * 64]], "cpu") != base  # new data version
+    assert prefix_key(PREFIX, files, "cuda") != base
+    assert prefix_key(PREFIX, files, "cpu") == base
 
 
 @register_node("agetest.Mean@1")

@@ -4,6 +4,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+### Added
+
+- Prefix cache: the prefix graph of a protocol (the face detection and alignment of the age
+  protocols) runs once per dataset; its outputs are kept per sample in the local cache folder
+  and read by the next models, with the same results. The key covers the prefix graph, the
+  files of the splits and the device type; the run record lists it (#190).
+
 ## [0.0.9] - 2026-12-08
 
 What the comparative STR study needs from TysirAI: ABINet trained on MJSynth and SynthText,

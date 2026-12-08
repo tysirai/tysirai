@@ -1,0 +1,78 @@
+"""Cache of the outputs of a protocol prefix graph (TYSIR.md, decision 4; step 1.3).
+
+The prefix of the age protocols (face detection and alignment) gives the same crops for every
+model, so it runs once per dataset: its outputs are kept per sample in the local cache folder,
+`<TYSIRAI_CACHE>/prefix/<key>/`, as `safetensors` shards written batch by batch.
+
+The key is the hash of the prefix graph, the files of the dataset splits (with their SHA-256)
+and the device type, so a change of any of them starts a new cache. The weights of the prefix
+nodes are pinned by their node types and arguments, which the graph hash covers. The cache is
+safe to delete.
+
+Built on: safetensors.
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from pathlib import Path
+from typing import Any
+
+import torch
+from safetensors import safe_open
+from safetensors.torch import save_file
+
+from tysirai.hosts.config import cache_dir
+from tysirai.runs.store import canonical_hash
+
+
+def prefix_key(prefix_doc: dict[str, Any], files: list[list[str]], device: str) -> str:
+    """The cache key of a prefix graph on the files of a dataset entry, on a device type."""
+    return canonical_hash({"prefix": canonical_hash(prefix_doc), "files": files, "device": device})
+
+
+class PrefixCache:
+    """Per-sample outputs (a tensor and a found flag) of one prefix on one dataset entry."""
+
+    def __init__(self, key: str, root: Path | None = None) -> None:
+        self.key = key
+        self.folder = (root if root is not None else cache_dir() / "prefix") / key
+        self._where: dict[str, Path] = {}
+        for shard in sorted(self.folder.glob("*.safetensors")):
+            with safe_open(shard, "pt") as f:
+                for name in f.keys():  # noqa: SIM118  (safe_open is not a mapping)
+                    if name.startswith("out/"):
+                        self._where[name[4:]] = shard
+
+    def __len__(self) -> int:
+        return len(self._where)
+
+    def get(self, sample_ids: list[str]) -> dict[str, tuple[torch.Tensor, bool]]:
+        """The cached outputs of the given samples that are in the cache."""
+        by_shard: dict[Path, list[str]] = {}
+        for sid in sample_ids:
+            if sid in self._where:
+                by_shard.setdefault(self._where[sid], []).append(sid)
+        found: dict[str, tuple[torch.Tensor, bool]] = {}
+        for shard, sids in by_shard.items():
+            with safe_open(shard, "pt") as f:
+                for sid in sids:
+                    found[sid] = (f.get_tensor(f"out/{sid}"), bool(f.get_tensor(f"found/{sid}")))
+        return found
+
+    def put(self, outputs: dict[str, tuple[torch.Tensor, bool]]) -> None:
+        """Store the outputs of some samples as one new shard."""
+        if not outputs:
+            return
+        tensors: dict[str, torch.Tensor] = {}
+        for sid, (out, ok) in outputs.items():
+            tensors[f"out/{sid}"] = out.detach().cpu().contiguous()
+            tensors[f"found/{sid}"] = torch.tensor(ok, dtype=torch.bool)
+        self.folder.mkdir(parents=True, exist_ok=True)
+        shard = self.folder / f"{uuid.uuid4().hex}.safetensors"
+        tmp = shard.with_suffix(".tmp")
+        save_file(tensors, str(tmp))
+        os.replace(tmp, shard)  # a reader never sees a half-written shard
+        for sid in outputs:
+            self._where[sid] = shard

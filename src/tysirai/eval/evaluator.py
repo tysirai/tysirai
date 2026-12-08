@@ -48,6 +48,7 @@ from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.loaders import SplitSource, read_split, resolve_split
 from tysirai.eval.complexity import complexity
+from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.runs.provenance import environment
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
@@ -131,22 +132,22 @@ def _predict_numbers(
     protocol: Protocol,
     images: list[Any],
     device: torch.device,
+    sample_ids: list[str] | None = None,
+    cache: PrefixCache | None = None,
 ) -> tuple[list[float | None], list[bool] | None, torch.Tensor | None]:
     """Numeric predictions for a list of images, after the prefix: the values, the samples
-    where the prefix found its object, and the model input (for the complexity)."""
+    where the prefix found its object, and the model input (for the complexity). With a
+    `cache`, the prefix runs only on the samples it does not hold."""
     (input_name,) = protocol.inputs
     tensors = [_to_tensor(img).to(device) for img in images]
     found = None
     groups: list[tuple[list[int], Any]]
     if prefix is not None and protocol.prefix is not None:
-        out = prefix(**{input_name: tensors})
-        crops = out[protocol.prefix.output]  # nodes such as Align5 make their crops on the CPU
+        crops, found = _run_prefix(prefix, protocol, tensors, sample_ids, cache)
         crops = (
             crops.to(device) if isinstance(crops, torch.Tensor) else [t.to(device) for t in crops]
         )
         groups = [(list(range(len(tensors))), crops)]
-        if protocol.prefix.found is not None:
-            found = [bool(f) for f in out[protocol.prefix.found]]
     elif model.graph.accepts_ragged(input_name):
         groups = [(list(range(len(tensors))), tensors)]
     else:  # a dense model gets one stacked batch per image shape
@@ -169,6 +170,43 @@ def _predict_numbers(
         if sample is None and isinstance(batch, torch.Tensor):
             sample = batch
     return values, found, sample
+
+
+def _run_prefix(
+    prefix: GraphModel,
+    protocol: Protocol,
+    tensors: list[torch.Tensor],
+    sample_ids: list[str] | None,
+    cache: PrefixCache | None,
+) -> tuple[Any, list[bool] | None]:
+    """The prefix output that feeds the model, and the found flags, read from the cache for
+    the samples it holds and computed (then stored) for the others."""
+    assert protocol.prefix is not None
+    (input_name,) = protocol.inputs
+    output, flag = protocol.prefix.output, protocol.prefix.found
+
+    def compute(batch: list[torch.Tensor]) -> tuple[Any, list[bool] | None]:
+        out = prefix(**{input_name: batch})  # nodes such as Align5 make their crops on the CPU
+        return out[output], None if flag is None else [bool(f) for f in out[flag]]
+
+    if cache is None or sample_ids is None:
+        return compute(tensors)
+    held = cache.get(sample_ids)
+    missing = [i for i, sid in enumerate(sample_ids) if sid not in held]
+    if missing:
+        crops, flags = compute([tensors[i] for i in missing])
+        if not isinstance(crops, torch.Tensor):
+            raise EvaluationError(f"the prefix cache keeps tensor outputs, not {type(crops)}")
+        new = {
+            sample_ids[i]: (crops[j], True if flags is None else flags[j])
+            for j, i in enumerate(missing)
+        }
+        cache.put(new)
+        held.update(new)
+    # shortcut: one shape per sample output; a prefix that pads to the faces of its batch
+    # (all-faces mode) cannot be stacked from the cache. Upgrade when a protocol needs it.
+    crops = torch.stack([held[sid][0] for sid in sample_ids])
+    return crops, None if flag is None else [held[sid][1] for sid in sample_ids]
 
 
 def _predict_detections(
@@ -343,10 +381,18 @@ def _make_run(
     media_name = protocol.inputs[input_name]
     scores: dict[str, Any] = {}
     sample_input: dict[str, Any] | None = None
+    caches: dict[str, str] = {}
     for entry, srcs in sources:
         target = work / "predictions" / f"{entry.name}.jsonl"
         data = _read_all(srcs, registry)
         n = len(data) if limit is None else min(limit, len(data))
+        cache = None
+        if prefix_doc is not None and protocol.prefix is not None:
+            files = [[rel, sha] for src in srcs for rel, sha in src.files.items()]
+            cache = PrefixCache(prefix_key(prefix_doc, files, torch_device.type))
+            caches[entry.name] = cache.key
+            if len(cache):
+                say(f"{entry.name}: prefix cache {cache.key[:12]} holds {len(cache)} samples")
         if target.is_file() and len(_read_jsonl(target)) == n:
             records = _read_jsonl(target)
             say(f"{entry.name}: {n} predictions kept from an earlier attempt")
@@ -376,7 +422,7 @@ def _make_run(
                     continue
                 with torch.inference_mode():
                     values, found, batch = _predict_numbers(
-                        model, prefix, protocol, media, torch_device
+                        model, prefix, protocol, media, torch_device, list(rows["sample_id"]), cache
                     )
                 if sample_input is None and batch is not None and len(batch):
                     sample_input = {input_name: batch[:1].clone()}
@@ -458,6 +504,7 @@ def _make_run(
         "protocol": protocol.ref,
         "catalog": catalog,  # not hashed: the card hashes of the identity fix the data
         "settings": {"device": device, "batch_size": batch_size},
+        **({"prefix_cache": caches} if caches else {}),  # not hashed: it gives the same outputs
         "environment": environment(device),
         "complexity": measured,
         "started": started,
