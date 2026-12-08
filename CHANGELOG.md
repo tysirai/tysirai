@@ -6,6 +6,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Prefix cache: the prefix graph of a protocol (the face detection and alignment of the age
+  protocols) runs once per dataset; its outputs are kept per sample in the local cache folder
+  and read by the next models, with the same results. The key covers the prefix graph, the
+  outputs and media the protocol uses, the dataset (card, variant, files) and the device type;
+  the run record lists it (#190).
 - Training: `tysirai train RECIPE --out DIR` and `tysirai.train(recipe, out)` train a graph
   from a recipe (`recipe/1`: model, data, loss on a graph output, optimizer, schedule, steps)
   on one device through `accelerate`. Losses `ctc` (with the alphabet of the model's CTC

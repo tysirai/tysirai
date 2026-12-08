@@ -99,6 +99,14 @@ largest face, and `face.Align5` maps its 5 landmarks to a 224 x 224 crop with a 
 ([face nodes](face-nodes.md)). Predictions are clipped to [0, 120]. The metrics are MAE
 (primary), CS@5 and the MAE by age group (0-12, 13-19, then decades up to 70+).
 
+The prefix runs once per dataset: its crops and found flags are kept per sample in the local
+cache folder (`<TYSIRAI_CACHE>/prefix/<key>/`, `safetensors` files), and the next models read
+them from there. The key is the hash of the prefix graph, the outputs the protocol reads from
+it and the media column it is fed, the dataset (card, variant, files of the splits with their
+SHA-256), and the device type, so a change of any of them starts a new cache; the run record
+lists the key of each dataset (`prefix_cache`). The results are the same with and without the
+cache, and the folder can be deleted at any time.
+
 | Protocol | Test sets | Target |
 |---|---|---|
 | `age/agedb@v1` | test folders of the 5 subject-exclusive splits of Paplham and Franc | real age |
