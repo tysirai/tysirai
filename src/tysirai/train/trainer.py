@@ -72,7 +72,10 @@ def train(
         raise TrainingError(f"{out} is not empty; give another folder or resume=True")
     saved = out / "recipe.json"
     if resume and saved.is_file():
-        before = json.loads(saved.read_text(encoding="utf-8"))
+        try:
+            before = json.loads(saved.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise TrainingError(f"{saved}: not readable ({exc}); restore it to resume") from None
         now = recipe.model_dump(mode="json")
         changed = sorted(k for k in before.keys() | now.keys() if before.get(k) != now.get(k))
         if changed:
@@ -107,9 +110,9 @@ def train(
     elif resume and log.is_file():
         log.unlink()  # steps logged before any checkpoint are run again
         say("no checkpoint: restarting from step 0")
-    (out / "recipe.json").write_text(
-        json.dumps(recipe.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8"
-    )
+    tmp = saved.with_name(saved.name + ".tmp")  # an interrupted write keeps the old file
+    tmp.write_text(json.dumps(recipe.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, saved)
     end = recipe.steps if stop_after is None else min(recipe.steps, step + stop_after)
     model.train()
     order_epoch, order = -1, torch.empty(0, dtype=torch.long)
