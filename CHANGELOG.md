@@ -11,6 +11,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   are read as `<node>:<output>`, and `slots` in the document or the call choose the
   components. The components are inlined into one flat graph with their weights, so a stack
   runs, saves and loads like any model; ports that do not fit are refused (#189).
+- `docs/stability.md`: what users can rely on from v0.1.0 (the public Python names and
+  commands, frozen node types, the zoo test), the deprecation policy and the checks before a
+  release. `tests/unit/test_stability.py` fails when a public name, argument, command or option
+  is removed (#192).
 
 ## [0.0.9] - 2026-12-08
 
