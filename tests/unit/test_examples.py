@@ -49,3 +49,20 @@ def test_example_runs(path: Path) -> None:
         first = next(iter(graph.document.nodes.values()))
         out = model(x=torch.randn(2, first.args["in_features"]))
     assert set(out) == set(graph.document.outputs)
+
+
+def test_the_porting_example_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import runpy
+
+    from packaging.version import Version
+
+    from tysirai.models.safety import SAFE_TORCH
+
+    if Version(torch.__version__).release < SAFE_TORCH.release:
+        pytest.skip("the example reads a pickle checkpoint: torch 2.6 or later")
+
+    monkeypatch.chdir(tmp_path)
+    examples = Path(__file__).resolve().parents[2] / "examples"
+    script = examples / "porting" / "port_tiny_classifier.py"
+    runpy.run_path(str(script), run_name="__main__")
+    assert (tmp_path / "tiny-classifier" / "tysirai_card.yaml").is_file()

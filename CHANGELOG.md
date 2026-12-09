@@ -6,6 +6,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `docs/adding-a-model.md`: how to port a model (nodes, graph, weights, card, fidelity set,
+  zoo test), with `examples/porting/port_tiny_classifier.py`, which a unit test runs (#193).
 - Recipes: `data.filter_targets` keeps the samples whose label the CTC decoder can read, and
   `adadelta` takes `rho` and `eps`. `packs/str/recipes/crnn-mjst-v1.yaml` retrains CRNN on
   MJSynth and SynthText with the settings of the clova training code (#188); its SynthText
