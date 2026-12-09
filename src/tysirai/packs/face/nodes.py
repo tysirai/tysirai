@@ -32,6 +32,7 @@ from tysirai.hosts.pinned import fetch_pinned
 
 LANDMARKS = register_tag("face.landmarks")
 FOUND = register_tag("face.found")
+IMAGE_INDEX = register_tag("face.image")
 register_tag("age.apparent")
 register_tag("age.apparent_std")
 
@@ -62,6 +63,7 @@ __all__ = [
     "YUNET_SHA256",
     "Align5",
     "Align5All",
+    "EveryFace",
     "KeepOne",
     "YuNetDetector",
     "YuNetDetectorAll",
@@ -375,3 +377,35 @@ class Align5All(Align5):
         )["faces"]
         size = self.crop_size
         return {"faces": crops.view(b, n, 3, size, size)}
+
+
+@register_node("face.EveryFace@1")
+class EveryFace(Node):
+    """Glue from the padded all-faces output (`DETECTIONS` and `face.Align5@2`) to a per-face
+    model: the valid faces of the batch as one batch of faces, with the box, the score and
+    the index of the image of each face, so that the results can be gathered per image."""
+
+    inputs: ClassVar[dict[str, Port]] = {
+        "faces": Tensor("B", "N", 3, "S", "S", dtype="uint8", semantic="face"),
+        "boxes": DETECTIONS["boxes"],
+        "scores": DETECTIONS["scores"],
+        "valid": _VALID,
+    }
+    # shortcut: the outputs have a batch of faces, not of images, which ports cannot state
+    # yet (their first dimension is always B); replace with the `split` kind of #207.
+    outputs: ClassVar[dict[str, Port]] = {
+        "faces": Tensor("B", 3, "S", "S", dtype="uint8", semantic="face"),
+        "boxes": Tensor("B", 4, semantic="det.boxes"),
+        "scores": Tensor("B", semantic="det.scores"),
+        "image": Tensor("B", dtype="int64", semantic=IMAGE_INDEX),
+    }
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        valid = inputs["valid"]
+        image = valid.nonzero()[:, 0]  # row-major: images in order, faces by score
+        return {
+            "faces": inputs["faces"][valid],
+            "boxes": inputs["boxes"][valid],
+            "scores": inputs["scores"][valid],
+            "image": image,
+        }

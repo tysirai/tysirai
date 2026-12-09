@@ -1,0 +1,63 @@
+{
+  "schema": "graph/1",
+  "inputs": {
+    "images": "image"
+  },
+  "slots": {
+    "detector": "tysirai/YuNet-FaceDet@v1",
+    "age": "tysirai/MiVOLO-v2-Age@v1"
+  },
+  "nodes": {
+    "det": {
+      "type": "graph",
+      "source": "${detector}",
+      "inputs": {
+        "images": "images"
+      }
+    },
+    "align": {
+      "type": "face.Align5@2",
+      "args": {
+        "crop_size": 224,
+        "margin": 0.4
+      },
+      "inputs": {
+        "images": "images",
+        "landmarks": "det:landmarks",
+        "valid": "det:valid"
+      }
+    },
+    "every": {
+      "type": "face.EveryFace@1",
+      "inputs": {
+        "faces": "align:faces",
+        "boxes": "det:boxes",
+        "scores": "det:scores",
+        "valid": "det:valid"
+      }
+    },
+    "age": {
+      "type": "graph",
+      "source": "${age}",
+      "inputs": {
+        "images": "every:faces"
+      }
+    },
+    "track": {
+      "type": "face.ByteTrack@1",
+      "inputs": {
+        "boxes": "every:boxes",
+        "scores": "every:scores",
+        "image": "every:image",
+        "valid": "det:valid"
+      }
+    }
+  },
+  "outputs": {
+    "age:years": "age:age:years",
+    "boxes": "every:boxes",
+    "scores": "every:scores",
+    "image": "every:image",
+    "track": "track:track"
+  }
+}

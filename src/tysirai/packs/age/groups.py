@@ -94,6 +94,8 @@ class ImageClassifier(Node):
         }
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
+        if len(inputs["faces"]) == 0:  # a frame without a face (face.EveryFace@1)
+            return {"group": torch.zeros(0, device=self.anchor.device)}
         processor, net = self.load()
         faces = [f.permute(1, 2, 0).cpu().numpy() for f in inputs["faces"]]  # HWC uint8 RGB
         x = processor(images=faces, return_tensors="pt")["pixel_values"]

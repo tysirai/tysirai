@@ -175,4 +175,6 @@ A stack attaches published components into one model (`TYSIR.md`, Section 5.8). 
 
 `examples/stacks/face_age.json` is the face stack: a detector slot (`tysirai/YuNet-FaceDet@v1`), the glue node `face.KeepOne@1` that keeps the largest face of each image, `face.Align5@1`, and an age slot (`tysirai/FairFace-ViT-Groups-Age@v1`). `tysirai.build("examples/stacks/face_age.json", slots={"detector": "tysirai/RetinaFace-MobileNet0.25-FaceDet@v1"})` swaps the detector.
 
-Not yet: glue nodes that split an image into all its faces and gather the results (`split` and `merge` kinds), and `Oracle` components that read the ground truth.
+`examples/stacks/face_age_all.json` runs the age model on every face: `face.Align5@2` crops all the faces of each image, and the glue node `face.EveryFace@1` turns the padded crops into one batch of faces, with the box, the score and the index of the image of each face (output `image`). The age slot is `tysirai/MiVOLO-v2-Age@v1`, so the stack gives an age in years per face (`age:years`).
+
+Not yet: `split` and `merge` kinds that state a batch of faces in the ports (`face.EveryFace@1` stands in for the split), and `Oracle` components that read the ground truth.
