@@ -6,6 +6,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `scripts/age_mivolo_original.py`: runs the original MiVOLO v2 code (timm 0.8.13.dev0) on
+  the fidelity set of `age.MiVOLO@1`; the ages agree within 0.000008 years (#116).
 - `str.PBBN@1`, the Pyramid Bottleneck Block Network of Bekhouche et al. (Neural Networks
   2022) as a backbone of text crops, with a stride per block and for the pooling of the
   starting block. `src/tysirai/packs/str/graphs/` holds PBBN P4B2 with a CTC head and with a
