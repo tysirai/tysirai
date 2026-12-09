@@ -26,6 +26,7 @@ from tysirai.packs.str.nodes.mgp import (
     MGPSTRSubwordDecoder,
 )
 from tysirai.packs.str.nodes.moran import CustomASRNModel, CustomMORNModel
+from tysirai.packs.str.nodes.pbbn import PBBN
 from tysirai.packs.str.nodes.parseq import PARSeqModel, PARSeqTokenizer
 from tysirai.packs.str.nodes.prediction import TextRecognitionAttentionModel
 from tysirai.packs.str.nodes.processing import ImageProcessor
@@ -72,6 +73,7 @@ __all__ = [
     "MGPSTRSubwordDecoder",
     "PARSeqModel",
     "PARSeqTokenizer",
+    "PBBN",
     "PermuteModule",
     "ResNet45Model",
     "ResNetModel",

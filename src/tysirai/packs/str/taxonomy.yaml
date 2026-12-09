@@ -8,7 +8,7 @@ tasks:
     roles:
       processor: [resize, resize_pad]
       transformation: [tps, morn, affine_stn]
-      backbone: [vgg, resnet, vit, foundation_encoder]
+      backbone: [vgg, resnet, vit, foundation_encoder, pbbn]
       sequence: [bilstm, transformer_encoder]
       prediction: [ctc, attention, srn, parallel_lm, decoupled, multi_granularity]
       decoder: [ctc, attention, srn, parallel_lm, decoupled, multi_granularity]
