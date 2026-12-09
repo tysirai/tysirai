@@ -24,6 +24,7 @@
 - [Face detection results](face-detection-results.md): four face detectors on WIDER FACE val, with the published values and the test settings.
 - [Face nodes](face-nodes.md): YuNet detection and 5-point alignment, the prefix of the age protocols.
 - [STR nodes](str-nodes.md): the `str.*` node types ported from DTR, their ports, arguments, sources and licenses.
+- [Adding a model](adding-a-model.md): port a model from its original code, with a worked example that runs from a clean install.
 - [Converting checkpoints](converting-checkpoints.md): reading pickle checkpoints safely, conversion to `safetensors`.
 - [JSON Schema of graph/1](schema/graph-1.json) and [of model-card/3](schema/model-card-3.json).
 - [Examples](../examples): graphs that are validated and run by the test suite.
