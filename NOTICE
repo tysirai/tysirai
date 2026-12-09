@@ -199,3 +199,11 @@ This product includes software ported from the following projects:
   stem, the cross bottleneck attention, and the forward pass of the MiVOLO model on the VOLO
   of timm. The MiVOLO v2 weights (iitolstykh/mivolo_v2, CC BY-NC 4.0) are not distributed
   with TysirAI: age.MiVOLO@1 downloads them from that repository at a pinned commit.
+
+- CVLface (https://github.com/mk-minchul/CVLface)
+  Copyright (c) 2022 Minchul Kim
+  Licensed under the MIT License (the permission notice is the one given above for
+  crnn.pytorch, with this copyright line).
+  Used in src/tysirai/packs/face/recognition.py: the IResNet network, with the module names
+  of CVLface. The AdaFace weights (minchul/cvlface_adaface_ir101_webface4m) are not
+  distributed with TysirAI: face.AdaFace@1 downloads them at a pinned commit.

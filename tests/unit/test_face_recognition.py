@@ -47,6 +47,7 @@ def test_no_face_gives_empty_outputs_without_loading() -> None:
 
 def test_the_demo_stack_composes() -> None:
     pytest.importorskip("cv2")
+    pytest.importorskip("supervision")
     from tysirai.core.compose import compose
     from tysirai.core.model import GraphModel
 

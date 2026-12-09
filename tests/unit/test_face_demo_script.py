@@ -67,3 +67,9 @@ def test_the_detector_is_found_by_its_threshold() -> None:
             return type("N", (), {"score_threshold": 0.6} if name == "det/yunet" else {})()
 
     assert face_demo.detector_node(Executor()) == "det/yunet"
+
+
+def test_the_two_outputs_cannot_be_one_file(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="twice"):
+        face_demo.check_outputs("0", [str(tmp_path / "a.mp4"), str(tmp_path / "." / "a.mp4")])
+    face_demo.check_outputs("0", [str(tmp_path / "a.jsonl"), str(tmp_path / "a.mp4"), None])
