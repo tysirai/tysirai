@@ -27,6 +27,7 @@ nav = [
     "training.md",
     "adding-a-model.md",
     "converting-checkpoints.md",
+    "face-demo.md",
     "rebuild.md",
     "dtr.md",
     "vlm.md",
