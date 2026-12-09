@@ -424,3 +424,35 @@ def test_the_all_faces_stack_example_gives_one_age_per_face(tmp_path: Path) -> N
     out = stack(images=torch.full((3, 3, 64, 48), 200, dtype=torch.uint8))
     assert out["image"].tolist() == [0, 1, 2]
     assert out["age:years"].shape == (3,) and out["boxes"].shape == (3, 4)
+
+
+@register_node("composetest.NoFace@1")
+class NoFace(OneFace):
+    """A detector stand-in that finds no face."""
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        b = len(inputs["images"])
+        return {
+            "boxes": torch.zeros(b, 0, 4),
+            "landmarks": torch.zeros(b, 0, 5, 2),
+            "scores": torch.zeros(b, 0),
+            "valid": torch.zeros(b, 0, dtype=torch.bool),
+        }
+
+
+def test_the_all_faces_stack_runs_on_frames_without_a_face(tmp_path: Path) -> None:
+    pytest.importorskip("cv2")
+    detector = tmp_path / "det"
+    outputs = {k: f"d:{k}" for k in DETECTIONS}
+    GraphModel({"schema": "graph/1", "inputs": {"images": "image"},
+                "nodes": {"d": {"type": "composetest.NoFace@1", "inputs": {"images": "images"}}},
+                "outputs": outputs}).save_pretrained(detector)  # fmt: skip
+    age = {"schema": "graph/1", "inputs": {"images": "face"},
+           "nodes": {"m": {"type": "age.MiVOLO@1", "inputs": {"faces": "images"}}},
+           "outputs": {"age:years": "m:years"}}  # fmt: skip
+    GraphModel(age).save_pretrained(tmp_path / "age")
+    example = Path(__file__).resolve().parents[2] / "examples" / "stacks" / "face_age_all.json"
+    stack = compose(example, slots={"detector": "file://" + detector.as_posix(),
+                                    "age": "file://" + (tmp_path / "age").as_posix()})  # fmt: skip
+    out = stack(images=torch.full((2, 3, 64, 48), 200, dtype=torch.uint8))
+    assert out["age:years"].shape == (0,) and out["image"].tolist() == []
