@@ -62,6 +62,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_recipes_build_their_graph(head: str) -> None:
     pytest.importorskip("PIL.Image")
     from tysirai.core.model import GraphModel
+    from tysirai.core.taxonomy import taxonomy_record
     from tysirai.train.recipe import Recipe
 
     recipe = Recipe.load(ROOT / f"src/tysirai/packs/str/recipes/pbbn-{head}-mjst-v1.yaml")
@@ -71,3 +72,5 @@ def test_recipes_build_their_graph(head: str) -> None:
     with torch.no_grad():
         labels = model(images=torch.rand(2, 3, 32, 100))["text:labels"]
     assert len(labels) == 2
+    record = taxonomy_record(model.graph)
+    assert record.misfit == [] and record.blueprint == "text/str@1"
