@@ -140,6 +140,6 @@ A stack attaches published components into one model (`TYSIR.md`, Section 5.8). 
 5. The public params of a component are exposed as `<node>.<param>`; a stack param with the same name is refused.
 6. The `runtime` section of a stack is dropped when it is flattened, because it names components, not inlined nodes. A document without components keeps it.
 
-`examples/face_age_stack.json` is the face stack: a detector slot (`tysirai/YuNet-FaceDet@v1`), the glue node `face.KeepOne@1` that keeps the largest face of each image, `face.Align5@1`, and an age slot (`tysirai/FairFace-ViT-Groups-Age@v1`). `tysirai.build("examples/face_age_stack.json", slots={"detector": "tysirai/RetinaFace-MobileNet0.25-FaceDet@v1"})` swaps the detector.
+`examples/stacks/face_age.json` is the face stack: a detector slot (`tysirai/YuNet-FaceDet@v1`), the glue node `face.KeepOne@1` that keeps the largest face of each image, `face.Align5@1`, and an age slot (`tysirai/FairFace-ViT-Groups-Age@v1`). `tysirai.build("examples/stacks/face_age.json", slots={"detector": "tysirai/RetinaFace-MobileNet0.25-FaceDet@v1"})` swaps the detector.
 
 Not yet: glue nodes that split an image into all its faces and gather the results (`split` and `merge` kinds), and `Oracle` components that read the ground truth.

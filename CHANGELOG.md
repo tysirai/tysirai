@@ -7,7 +7,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 
 - `face.KeepOne@1`: glue from a detector that keeps every face to the nodes that take one face
-  per image (the largest valid face). `examples/face_age_stack.json` stacks a face detector,
+  per image (the largest valid face). `examples/stacks/face_age.json` stacks a face detector,
   this node, `face.Align5@1` and an age model, with the detector and the age model as slots
   (#189).
 - Composition: `tysirai.build` builds a stack of published components. A node of type `graph`
