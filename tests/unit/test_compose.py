@@ -16,6 +16,7 @@ from tysirai.core.model import GraphModel, UntrustedCodeError
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import ELLIPSIS, Port, Tensor, Text
+from tysirai.packs.face.nodes import DETECTIONS
 
 
 @register_node("composetest.Features@1")
@@ -349,3 +350,59 @@ def test_a_unit_is_carried_through_a_component_without_one(tmp_path: Path) -> No
     with pytest.raises(GraphError, match=r"nodes\.c\.inputs\.x: .*unit 'face' cannot feed"):
         compose(chain("s"))
     compose(chain("f"))  # face to face through the unit-less component
+
+
+@register_node("composetest.OneFace@1")
+class OneFace(Node):
+    """A detector stand-in: one face in the middle of each image, in `DETECTIONS` form."""
+
+    inputs: ClassVar[dict[str, Port]] = {
+        "images": Tensor("B", 3, "H", "W", dtype="uint8", semantic="image")
+    }
+    outputs: ClassVar[dict[str, Port]] = DETECTIONS
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        images = inputs["images"]
+        b, _, h, w = images.shape
+        box = torch.tensor([w / 4, h / 4, w / 2, h / 2])
+        eyes_nose_mouth = torch.tensor(
+            [[0.4, 0.4], [0.6, 0.4], [0.5, 0.5], [0.42, 0.6], [0.58, 0.6]]
+        )
+        return {
+            "boxes": box.expand(b, 1, 4).clone(),
+            "landmarks": (eyes_nose_mouth * torch.tensor([w, h])).expand(b, 1, 5, 2).clone(),
+            "scores": torch.ones(b, 1),
+            "valid": torch.ones(b, 1, dtype=torch.bool),
+        }
+
+
+@register_node("composetest.FaceMean@1")
+class FaceMean(Node):
+    """An age stand-in: the mean of each face crop."""
+
+    inputs: ClassVar[dict[str, Port]] = {
+        "images": Tensor("B", 3, "S", "S", dtype="uint8", semantic="face")
+    }
+    outputs: ClassVar[dict[str, Port]] = {"years": Tensor("B", semantic="age.real")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"years": inputs["images"].float().mean(dim=(1, 2, 3))}
+
+
+def test_the_face_stack_example_composes_with_local_components(tmp_path: Path) -> None:
+    pytest.importorskip("cv2")
+    detector, age = tmp_path / "det", tmp_path / "age"
+    outputs = {k: f"d:{k}" for k in DETECTIONS}
+    GraphModel({"schema": "graph/1", "inputs": {"images": "image"},
+                "nodes": {"d": {"type": "composetest.OneFace@1", "inputs": {"images": "images"}}},
+                "outputs": outputs}).save_pretrained(detector)  # fmt: skip
+    GraphModel({"schema": "graph/1", "inputs": {"images": "face"},
+                "nodes": {"m": {"type": "composetest.FaceMean@1", "inputs": {"images": "images"}}},
+                "outputs": {"age:group": "m:years"}}).save_pretrained(age)  # fmt: skip
+    example = Path(__file__).resolve().parents[2] / "examples" / "stacks" / "face_age.json"
+    stack = compose(example, slots={"detector": "file://" + detector.as_posix(),
+                                    "age": "file://" + age.as_posix()})  # fmt: skip
+    images = torch.full((2, 3, 64, 48), 200, dtype=torch.uint8)
+    out = stack(images=images)
+    assert out["found"].tolist() == [True, True]
+    assert out["age:group"].shape == (2,) and float(out["age:group"].min()) > 0  # a real crop
