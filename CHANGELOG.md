@@ -6,6 +6,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `docs/adding-a-model.md`: how to port a model (nodes, graph, weights, card, fidelity set,
+  zoo test), with `examples/porting/port_tiny_classifier.py`, which a unit test runs (#193).
 - Composition: `tysirai.build` builds a stack of published components. A node of type `graph`
   names a model (a pinned name, a `file://` folder or a slot `${name}`); its public outputs
   are read as `<node>:<output>`, and `slots` in the document or the call choose the
