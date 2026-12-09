@@ -1,0 +1,27 @@
+# CRNN trained from scratch on MJSynth and SynthText, as in the training code of the clova STR
+# benchmark (deep-text-recognition-benchmark): Adadelta (lr 1, rho 0.95, eps 1e-8), batch 192,
+# 300,000 iterations, gradient clipping at 5, 32 x 100 crops, case-insensitive alphanumeric
+# labels of at most 25 characters.
+#
+# Differences from the clova code: the two datasets are concatenated, not sampled half and
+# half in each batch; the crops are resized with antialiased bilinear interpolation on RGB,
+# then made grey by the graph, not resized with PIL bicubic on grey images.
+recipe: recipe/1
+model: tysirai/CRNN-STR@v1
+init: scratch
+data:
+  train:
+    - {dataset: tysirai/MJSynth-STR@v1, split: train}
+    - {dataset: tysirai/SynthText-STR@v1, split: train}
+  media: image
+  target: text
+  resize: [32, 100]
+  filter_targets: true
+loss: {type: ctc, logits: "permute_2:out"}
+optimizer: {name: adadelta, lr: 1.0, rho: 0.95, eps: 1.0e-8}
+schedule: {name: constant}
+steps: 300000
+batch_size: 192
+grad_clip: 5.0
+seed: 1111
+checkpoint_every: 10000
