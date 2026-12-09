@@ -1,6 +1,6 @@
 # Adding a model
 
-This guide ports a model from its original code to TysirAI: the nodes, the graph, the weights, the card, the fidelity set and the zoo test. The worked example, `examples/porting/port_tiny_classifier.py`, runs every step on a small classifier; run it in an empty folder with `python port_tiny_classifier.py`. A real port follows the same steps with larger nodes.
+This guide ports a model from its original code to TysirAI: the nodes, the graph, the weights, the card, the fidelity set and the zoo test. The worked example, `examples/porting/port_tiny_classifier.py`, runs every step on a small classifier; run it in an empty folder by its path in a clone of the repository (`python /path/to/tysirai/examples/porting/port_tiny_classifier.py`). Its node is registered only in its own process, so it checks the saved model in that process; a node in a pack or a plugin is also found by `tysirai models check` in a new process. A real port follows the same steps with larger nodes.
 
 ## 1. Nodes
 
