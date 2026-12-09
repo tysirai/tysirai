@@ -215,7 +215,7 @@ class AdaFace(Node):
     def forward(self, **inputs: Any) -> dict[str, Any]:
         faces = inputs["faces"]
         if len(faces) == 0:
-            return {"embedding": torch.zeros(0, 512)}
+            return {"embedding": torch.zeros(0, 512, device=self.anchor.device)}
         net = self.load()
         x = _unit_input(faces.to(self.anchor.device))
         return {"embedding": nn.functional.normalize(net(x).float(), dim=1)}
