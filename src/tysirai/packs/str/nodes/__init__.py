@@ -27,6 +27,7 @@ from tysirai.packs.str.nodes.mgp import (
 )
 from tysirai.packs.str.nodes.moran import CustomASRNModel, CustomMORNModel
 from tysirai.packs.str.nodes.parseq import PARSeqModel, PARSeqTokenizer
+from tysirai.packs.str.nodes.pbbn import PBBN
 from tysirai.packs.str.nodes.prediction import TextRecognitionAttentionModel
 from tysirai.packs.str.nodes.processing import ImageProcessor
 from tysirai.packs.str.nodes.sequence import BiLSTMModel
@@ -46,6 +47,7 @@ register_taxonomy(files("tysirai.packs.str") / "taxonomy.yaml")
 register_blueprint(files("tysirai.packs.str") / "blueprints" / "text-str.yaml")
 
 __all__ = [
+    "PBBN",
     "ABINetModel",
     "ASTERSequenceModelingWrapper",
     "ASTERTPSModel",

@@ -1,0 +1,23 @@
+# PBBN P4B2 (Bekhouche et al., Neural Networks 2022) with a linear CTC head, trained from scratch on
+# MJSynth and SynthText with the settings of crnn-mjst-v1.yaml, so that only the model differs.
+# The graph is a file: run from the root of the repository. See docs/str-nodes.md for the
+# changes made to PBBN for text crops (strides, and stride 2 in the starting block).
+recipe: recipe/1
+model: src/tysirai/packs/str/graphs/pbbn-p4b2-ctc.json
+init: scratch
+data:
+  train:
+    - {dataset: tysirai/MJSynth-STR@v1, split: train}
+    - {dataset: tysirai/SynthText-STR@v1, split: train}
+  media: image
+  target: text
+  resize: [32, 100]
+  filter_targets: true
+loss: {type: ctc, logits: "prediction:out"}
+optimizer: {name: adadelta, lr: 1.0, rho: 0.95, eps: 1.0e-8}
+schedule: {name: constant}
+steps: 300000
+batch_size: 192
+grad_clip: 5.0
+seed: 1111
+checkpoint_every: 10000
