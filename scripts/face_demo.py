@@ -1,0 +1,65 @@
+"""The face demo on a video file or a camera: every face of every frame, with its track and its
+age, as a JSON log (face demo, step D4; TYSIR.md decisions 40 to 43).
+
+    python scripts/face_demo.py VIDEO --log faces.jsonl [--every 2] [--slot age=file://...]
+
+Each line of the log is one face of one frame: `frame`, `time` (seconds), `track` (-1 when the
+face starts no track), `box` (x, y, w, h in pixels), `score` and `age` (years). The first line
+records the provenance: the stack, its slots and the version of TysirAI. Run with the extras
+`face` and `tracking`; the default age model (MiVOLO v2) also needs `vision` and
+`--trust-code`.
+
+Built on: tysirai (build, read_video), torch.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import torch
+
+import tysirai
+from tysirai.data.readers.video import read_video
+
+STACK = Path(__file__).resolve().parents[1] / "examples" / "stacks" / "face_age_video.json"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("video", help="a video file, or the number of a camera")
+    parser.add_argument("--log", required=True, help="JSON lines output")
+    parser.add_argument("--stack", default=str(STACK))
+    parser.add_argument("--slot", action="append", default=[], help="NAME=MODEL")
+    parser.add_argument("--every", type=int, default=1, help="keep one frame in N")
+    parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--trust-code", action="store_true")
+    args = parser.parse_args()
+    slots = dict(s.split("=", 1) for s in args.slot)
+    stack = tysirai.build(args.stack, slots=slots, trust_code=args.trust_code)
+    stack = stack.to(args.device).eval()
+    source = int(args.video) if args.video.isdigit() else args.video
+    faces = 0
+    with open(args.log, "w", encoding="utf-8") as log, torch.inference_mode():
+        head = {"stack": Path(args.stack).name, "slots": slots, "tysirai": tysirai.__version__}
+        log.write(json.dumps(head) + "\n")
+        for frame in read_video(source, every=args.every):
+            out = stack(images=frame.image[None].to(args.device))
+            for box, score, track, age in zip(
+                out["boxes"].tolist(),
+                out["scores"].tolist(),
+                out["track"].tolist(),
+                out["age:years"].tolist(),
+                strict=True,
+            ):
+                row = {"frame": frame.index, "time": round(frame.time, 3), "track": track,
+                       "box": [round(v, 1) for v in box], "score": round(score, 3),
+                       "age": round(age, 1)}  # fmt: skip
+                log.write(json.dumps(row) + "\n")
+                faces += 1
+    print(f"{args.log}: {faces} faces")
+
+
+if __name__ == "__main__":
+    main()

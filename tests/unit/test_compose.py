@@ -424,3 +424,22 @@ def test_the_all_faces_stack_example_gives_one_age_per_face(tmp_path: Path) -> N
     out = stack(images=torch.full((3, 3, 64, 48), 200, dtype=torch.uint8))
     assert out["image"].tolist() == [0, 1, 2]
     assert out["age:years"].shape == (3,) and out["boxes"].shape == (3, 4)
+
+
+def test_the_video_stack_example_keeps_the_track_of_a_face(tmp_path: Path) -> None:
+    pytest.importorskip("cv2")
+    pytest.importorskip("supervision")
+    detector, age = tmp_path / "det", tmp_path / "age"
+    outputs = {k: f"d:{k}" for k in DETECTIONS}
+    GraphModel({"schema": "graph/1", "inputs": {"images": "image"},
+                "nodes": {"d": {"type": "composetest.OneFace@1", "inputs": {"images": "images"}}},
+                "outputs": outputs}).save_pretrained(detector)  # fmt: skip
+    GraphModel({"schema": "graph/1", "inputs": {"images": "face"},
+                "nodes": {"m": {"type": "composetest.FaceMean@1", "inputs": {"images": "images"}}},
+                "outputs": {"age:years": "m:years"}}).save_pretrained(age)  # fmt: skip
+    example = Path(__file__).resolve().parents[2] / "examples" / "stacks" / "face_age_video.json"
+    stack = compose(example, slots={"detector": "file://" + detector.as_posix(),
+                                    "age": "file://" + age.as_posix()})  # fmt: skip
+    frame = torch.full((1, 3, 64, 48), 200, dtype=torch.uint8)
+    tracks = [stack(images=frame)["track"].tolist() for _ in range(3)]
+    assert tracks[0] == tracks[1] == tracks[2] and tracks[0][0] >= 0
