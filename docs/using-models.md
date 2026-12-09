@@ -17,11 +17,12 @@ models of a domain with their scores: [STR](str-results.md), [age](age-results.m
 ## 2. Look at it
 
 ```bash
-tysirai describe tysirai/CRNN-STR@v1     # public inputs, outputs and parameters
 tysirai models get tysirai/CRNN-STR@v1   # download it; print its folder and version
+tysirai describe FOLDER                  # public inputs, outputs and parameters of that folder
 tysirai models check tysirai/CRNN-STR@v1 # run it on its fidelity set
 ```
 
+`describe` reads a local folder or graph file: give it the folder that `models get` prints.
 `models check` compares the outputs of the model on your machine with the outputs published
 with it ([Fidelity sets](fidelity.md)).
 

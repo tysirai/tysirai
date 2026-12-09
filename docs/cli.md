@@ -8,7 +8,7 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | Command | What it does | Page |
 |---|---|---|
 | `tysirai validate GRAPH` | Validate a graph file without loading any weights. | [Quickstart](quickstart.md) |
-| `tysirai describe MODEL` | List the public inputs, outputs and parameters of a model or graph. | [Quickstart](quickstart.md) |
+| `tysirai describe PATH` | List the public inputs, outputs and parameters of a saved model folder or a graph file. | [Quickstart](quickstart.md) |
 | `tysirai render GRAPH` | Render a graph as Graphviz DOT, Mermaid, or an image (needs Graphviz). | [Quickstart](quickstart.md) |
 | `tysirai models get NAME` | Download a model into the local cache; print its folder and resolved version. | [Using a published model](using-models.md) |
 | `tysirai models check NAME` | Run a model on its fidelity set; exit with 1 and list the outputs that differ. | [Fidelity sets](fidelity.md) |
