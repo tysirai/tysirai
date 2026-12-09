@@ -1,0 +1,41 @@
+"""scripts/face_demo.py: valid JSON for a missing age, the slots actually used, and no output
+over the input video."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).parents[2] / "scripts" / "face_demo.py"
+_spec = importlib.util.spec_from_file_location("face_demo", SCRIPT)
+assert _spec is not None and _spec.loader is not None
+face_demo = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(face_demo)
+
+
+def test_a_missing_age_is_json_null() -> None:
+    assert face_demo.finite(23.456) == 23.5
+    assert face_demo.finite(math.nan) is None and face_demo.finite(math.inf) is None
+    assert json.loads(json.dumps({"age": face_demo.finite(math.nan)})) == {"age": None}
+
+
+def test_the_log_records_the_slots_actually_used(tmp_path: Path) -> None:
+    stack = tmp_path / "stack.json"
+    stack.write_text(json.dumps({"slots": {"detector": "a/Det@v1", "age": "a/Age@v1"}}))
+    assert face_demo.effective_slots(str(stack), {"age": "file:///x"}) == {
+        "detector": "a/Det@v1",
+        "age": "file:///x",
+    }
+
+
+def test_an_output_cannot_be_the_input_video(tmp_path: Path) -> None:
+    video = tmp_path / "clip.avi"
+    video.write_bytes(b"x")
+    face_demo.check_outputs(str(video), [str(tmp_path / "log.jsonl"), None])
+    face_demo.check_outputs("0", [str(video)])  # a camera
+    with pytest.raises(SystemExit, match="input video"):
+        face_demo.check_outputs(str(video), [str(tmp_path / "." / "clip.avi")])
