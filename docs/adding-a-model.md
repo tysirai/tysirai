@@ -12,6 +12,11 @@ class TinyClassifier(Node):
     inputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", 16)}
     outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", 3, semantic="cls.logits")}
 
+    def __init__(self, hidden: int = 32) -> None:
+        super().__init__()
+        self.encoder = nn.Sequential(nn.Linear(16, hidden), nn.ReLU())
+        self.head = nn.Linear(hidden, 3)
+
     def forward(self, **inputs):
         return {"logits": self.head(self.encoder(inputs["features"]))}
 ```
@@ -80,4 +85,4 @@ check_card(folder)
 ## 6. Publication and the zoo test
 
 1. Publish the folder to the model host at a version tag, then add the model to a board specification of the catalog (`catalog/boards/*.yaml`) when it is evaluated there.
-2. The zoo test (`tests/zoo/test_zoo.py`) then checks the published model against its fidelity set on every pull request, so a later change of a node that changes its outputs fails CI. VLMs and `rebuild` models are left out of CI; they are checked as [Stability](stability.md), Section 2, describes.
+2. The zoo test (`tests/zoo/test_zoo.py`) then checks the published model against its fidelity set on every pull request, so a later change of a node that changes its outputs fails CI. VLMs and `rebuild` models are left out of CI; they are checked as [Stability](stability.md), Section 2, describes. The zoo job installs TysirAI with its extras only, so a model of a board must use nodes of the package: a node of an outside plugin is moved into a pack first.
