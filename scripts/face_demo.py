@@ -4,10 +4,10 @@ age, as a JSON log (face demo, step D4; TYSIR.md decisions 40 to 43).
     python scripts/face_demo.py VIDEO --log faces.jsonl [--every 2] [--slot age=file://...]
 
 Each line of the log is one face of one frame: `frame`, `time` (seconds), `track` (-1 when the
-face starts no track), `box` (x, y, w, h in pixels), `score` and `age` (years). The first line
-records the provenance: the stack, its slots and the version of TysirAI. Run with the extras
-`face` and `tracking`; the default age model (MiVOLO v2) also needs `vision` and
-`--trust-code`.
+face starts no track), `box` (x, y, w, h in pixels), `score` and `age` (years; null when the
+age model gives no number). The first line records the provenance: the stack, its slots and
+the version of TysirAI. Run with the extras `face` and `tracking`; the default age model
+(MiVOLO v2) also needs `vision` and `--trust-code`.
 
 Built on: tysirai (build, read_video), torch.
 """
@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 
 import torch
@@ -55,7 +56,7 @@ def main() -> None:
             ):
                 row = {"frame": frame.index, "time": round(frame.time, 3), "track": track,
                        "box": [round(v, 1) for v in box], "score": round(score, 3),
-                       "age": round(age, 1)}  # fmt: skip
+                       "age": round(age, 1) if math.isfinite(age) else None}  # fmt: skip
                 log.write(json.dumps(row) + "\n")
                 faces += 1
     print(f"{args.log}: {faces} faces")
