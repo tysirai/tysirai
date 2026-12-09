@@ -6,10 +6,10 @@ annotated video (face demo, steps D4 and D6; TYSIR.md decisions 40 to 43).
         [--gallery DIR] [--every 2] [--slot age=file://...] [--trust-code]
 
 Each line of the log is one face of one frame: `frame`, `time` (seconds), `track` (-1 when the
-face starts no track), `box` (x, y, w, h in pixels), `score`, `age` (years), `quality` and,
-with a gallery, `identity` (a name, or null) and `similarity`. The first line records the
-provenance: the stack, its slots, the version of TysirAI and the number of people in the
-gallery.
+face starts no track), `box` (x, y, w, h in pixels), `score`, `age` (years; null when the age
+model gives no number), `quality` and, with a gallery, `identity` (a name, or null) and
+`similarity`. The first line records the provenance: the stack, its slots, the version of
+TysirAI and the number of people in the gallery.
 
 `--gallery DIR` holds one folder per person, named after the person, with photos of that
 person only. Use it only with people who agreed in writing (decision 42); the gallery and the
@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +68,11 @@ def load_gallery(stack: Any, folder: Path, device: str) -> list[str]:
     return names
 
 
+def _finite(value: float) -> float | None:
+    """A value rounded to 0.1, or None (JSON null) when the model gave no number (NaN)."""
+    return round(value, 1) if math.isfinite(value) else None
+
+
 def draw(image: torch.Tensor, rows: list[dict[str, Any]]) -> np.ndarray:
     """The frame as a BGR array with a box and a label per face."""
     import cv2
@@ -74,7 +80,8 @@ def draw(image: torch.Tensor, rows: list[dict[str, Any]]) -> np.ndarray:
     bgr = np.ascontiguousarray(image.permute(1, 2, 0).cpu().numpy()[..., ::-1])
     for row in rows:
         x, y, w, h = (int(v) for v in row["box"])
-        label = f"#{row['track']} {row['age']:.0f}y q{row['quality']:.2f}"
+        age = "?" if row["age"] is None else f"{row['age']:.0f}"
+        label = f"#{row['track']} {age}y q{row['quality']:.2f}"
         if row.get("identity"):
             label += f" {row['identity']}"
         cv2.rectangle(bgr, (x, y), (x + w, y + h), (0, 200, 0), 2)
@@ -115,7 +122,7 @@ def main() -> None:
                     "track": int(out["track"][i]),
                     "box": [round(v, 1) for v in out["boxes"][i].tolist()],
                     "score": round(float(out["scores"][i]), 3),
-                    "age": round(float(out["age:years"][i]), 1),
+                    "age": _finite(float(out["age:years"][i])),
                     "quality": round(float(out["quality"][i]), 3),
                 }
                 if names:
