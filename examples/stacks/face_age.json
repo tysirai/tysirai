@@ -1,0 +1,19 @@
+{
+  "schema": "graph/1",
+  "inputs": {"images": "image"},
+  "slots": {"detector": "tysirai/YuNet-FaceDet@v1", "age": "tysirai/FairFace-ViT-Groups-Age@v1"},
+  "nodes": {
+    "det": {"type": "graph", "source": "${detector}", "inputs": {"images": "images"}},
+    "keep": {
+      "type": "face.KeepOne@1",
+      "inputs": {"boxes": "det:boxes", "landmarks": "det:landmarks", "valid": "det:valid"}
+    },
+    "align": {
+      "type": "face.Align5@1",
+      "args": {"crop_size": 224, "margin": 0.4},
+      "inputs": {"images": "images", "landmarks": "keep:landmarks", "found": "keep:found"}
+    },
+    "age": {"type": "graph", "source": "${age}", "inputs": {"images": "align:faces"}}
+  },
+  "outputs": {"age:group": "age:age:group", "found": "keep:found"}
+}
