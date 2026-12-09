@@ -32,7 +32,7 @@ from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.train import checkpoint
-from tysirai.train.losses import make_loss
+from tysirai.train.losses import make_loss, target_filter
 from tysirai.train.recipe import Recipe
 
 __all__ = ["TrainingError", "train"]
@@ -86,6 +86,11 @@ def train(
     model = _model(recipe, trust_code)
     (input_name,) = _single_input(model)
     rows = data if data is not None else _data(recipe)
+    if recipe.data.filter_targets:
+        fits = target_filter(recipe.loss.type, model, recipe.loss.logits)
+        before = len(rows)
+        rows = rows.filter(fits, input_columns=recipe.data.target)
+        say(f"filter_targets: kept {len(rows)} of {before} samples")
     batches_per_epoch = len(rows) // recipe.batch_size
     if batches_per_epoch == 0:
         raise TrainingError(f"{len(rows)} samples: fewer than one batch of {recipe.batch_size}")
@@ -223,7 +228,9 @@ def _optimizer(recipe: Recipe, model: GraphModel) -> torch.optim.Optimizer:
     if o.name == "adam":
         return torch.optim.Adam(params, lr=o.lr, weight_decay=o.weight_decay)
     if o.name == "adadelta":
-        return torch.optim.Adadelta(params, lr=o.lr, weight_decay=o.weight_decay)
+        return torch.optim.Adadelta(
+            params, lr=o.lr, rho=o.rho, eps=o.eps, weight_decay=o.weight_decay
+        )
     return torch.optim.SGD(params, lr=o.lr, momentum=o.momentum, weight_decay=o.weight_decay)
 
 

@@ -10,7 +10,7 @@ Built on: torch.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from itertools import pairwise
 from typing import Any
 
@@ -35,15 +35,37 @@ def make_loss(kind: str, model: GraphModel, logits: str) -> Any:
     raise LossError(f"unknown loss {kind!r}")
 
 
-def _alphabet(model: GraphModel, logits: str) -> list[str]:
-    """The classes of the CTC decoder that reads `logits` (class 0 the blank)."""
+def _decoder(model: GraphModel, logits: str) -> Any:
+    """The CTC decoder that reads `logits`: a node with `character` (class 0 the blank)."""
     for name, bound in model.graph.nodes.items():
         if name in model.executor.keys and logits in bound.inputs.values():  # built nodes only
             module = model.executor.node(name)
             characters = getattr(module, "character", None)
             if characters is not None and characters[0] == "[blank]":
-                return list(characters)
+                return module
     raise LossError(f"no CTC decoder (str.CTCTokenizer) reads {logits!r}")
+
+
+def _alphabet(model: GraphModel, logits: str) -> list[str]:
+    """The classes of the CTC decoder that reads `logits` (class 0 the blank)."""
+    return list(_decoder(model, logits).character)
+
+
+def target_filter(kind: str, model: GraphModel, logits: str) -> Callable[[str], bool]:
+    """For `data.filter_targets`: True for a target the CTC decoder can read (every character
+    in its alphabet once case folded as the loss does, at most its `max_length` characters)."""
+    if kind != "ctc":
+        raise LossError("data.filter_targets applies to the ctc loss only")
+    decoder = _decoder(model, logits)
+    known = set(decoder.character[1:])
+    cased = any(c != c.lower() for c in known)
+    limit = getattr(decoder, "max_length", None)
+
+    def fits(text: str) -> bool:
+        text = text if cased else text.lower()
+        return (limit is None or len(text) <= limit) and all(c in known for c in text)
+
+    return fits
 
 
 def _ctc(alphabet: list[str]) -> Any:

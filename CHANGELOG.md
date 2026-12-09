@@ -6,6 +6,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Recipes: `data.filter_targets` keeps the samples whose label the CTC decoder can read, and
+  `adadelta` takes `rho` and `eps`. `packs/str/recipes/crnn-mjst-v1.yaml` retrains CRNN on
+  MJSynth and SynthText with the settings of the clova training code (#188).
 - Composition: `tysirai.build` builds a stack of published components. A node of type `graph`
   names a model (a pinned name, a `file://` folder or a slot `${name}`); its public outputs
   are read as `<node>:<output>`, and `slots` in the document or the call choose the
