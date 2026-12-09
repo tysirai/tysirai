@@ -32,9 +32,9 @@ import tysirai
 from torchvision.io import read_image
 
 model = tysirai.load("tysirai/CRNN-STR@v1").eval()
-image = read_image("word.png")            # (3, H, W), uint8
-out = model(images=image[None])           # a batch of one image
-print(out["text:labels"])                 # ["hello"]
+image = read_image("word.png")  # (3, H, W), uint8
+out = model(images=image[None])  # a batch of one image
+print(out["text:labels"])  # ["hello"]
 ```
 
 1. Write the version (`@v1`). A name without it gives the latest version, with a warning.
