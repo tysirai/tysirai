@@ -81,7 +81,7 @@ The cards of the STR catalog describe the parquet copies used in the DTR study: 
 `data/<split>-00000-of-00001*.parquet` files. Their terms are in
 [STR dataset licenses](str-dataset-licenses.md); none clearly allows redistribution.
 SynthText describes a local copy only, in 43 train files (`data/train-000NN-of-00043.parquet`),
-and no copy is distributed (from tysirai/catalog#8 on).
+and no copy is distributed (from `tysirai/catalog@v4` on).
 
 ## 5. Cards on Hugging Face
 
