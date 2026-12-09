@@ -1,6 +1,6 @@
 # Adding a model
 
-This guide ports a model from its original code to TysirAI: the nodes, the graph, the weights, the card, the fidelity set and the zoo test. The worked example, `examples/porting/port_tiny_classifier.py`, runs every step on a small classifier; run it in an empty folder by its path in a clone of the repository (`python /path/to/tysirai/examples/porting/port_tiny_classifier.py`). Its node is registered only in its own process, so it checks the saved model in that process; a node in a pack or a plugin is also found by `tysirai models check` in a new process. A real port follows the same steps with larger nodes.
+This guide ports a model from its original code to TysirAI: the nodes, the graph, the weights, the card, the fidelity set and the zoo test. The worked example, `examples/porting/port_tiny_classifier.py`, runs every step on a small classifier; run it in an empty folder by its path in a clone of the repository (`python /path/to/tysirai/examples/porting/port_tiny_classifier.py`). Its node is registered only in its own process, so it checks the saved model in that process; a node imported by a pack's entry point, or by a plugin's, is also found by `tysirai models check` in a new process. A real port follows the same steps with larger nodes.
 
 ## 1. Nodes
 
@@ -19,7 +19,7 @@ class TinyClassifier(Node):
 1. The type name ends with a version (`@1`). Once a model that uses it is published, the node is frozen: a change of its outputs is a new version (see [Stability](stability.md)).
 2. Reuse the existing nodes first: `docs/str-nodes.md`, `docs/face-nodes.md` and `cls.LinearHead@1` cover most STR, face and classification models.
 3. Keep the layer names of the original code where you can: the weight map is then a few prefixes.
-4. Nodes of a pack live in `src/tysirai/packs/<pack>/`; a node outside the package is installed as a plugin, which registers it. A graph that names a type that is not registered (an import path) can only be loaded with `trust_code=True`.
+4. Nodes of a pack live in `src/tysirai/packs/<pack>/`, and the module that the pack declares in the `tysirai.nodes` entry points of `pyproject.toml` (for STR, `tysirai.packs.str.nodes`) must import the new module: a file that nothing imports registers nothing. A new pack adds its own entry point. A node outside the package is installed as a plugin, a package with a `tysirai.nodes` entry point of its own. A graph that names a type that is not registered (an import path) can only be loaded with `trust_code=True`.
 
 ## 2. Graph
 
