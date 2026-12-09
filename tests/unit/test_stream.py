@@ -166,8 +166,14 @@ def test_workers_use_the_inference_mode_of_the_caller() -> None:
         }
     )
     stream = StreamExecutor(g)
+    seen: list[tuple[bool, bool]] = []
+
+    def source():  # runs in the source thread
+        seen.append((torch.is_inference_mode_enabled(), torch.is_grad_enabled()))
+        yield {"x": torch.ones(1, 3)}
+
     with torch.inference_mode():
-        out = list(stream.run([{"x": torch.ones(1, 3)}]))
-    assert out[0]["y"].is_inference()
-    out = list(stream.run([{"x": torch.ones(1, 3)}]))
-    assert out[0]["y"].requires_grad  # grad stays on when the caller has it on
+        out = list(stream.run(source()))
+    assert out[0]["y"].is_inference() and seen[-1] == (True, False)
+    out = list(stream.run(source()))
+    assert out[0]["y"].requires_grad and seen[-1] == (False, True)  # grad stays on
