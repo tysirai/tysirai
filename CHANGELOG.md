@@ -8,7 +8,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 - Recipes: `data.filter_targets` keeps the samples whose label the CTC decoder can read, and
   `adadelta` takes `rho` and `eps`. `packs/str/recipes/crnn-mjst-v1.yaml` retrains CRNN on
-  MJSynth and SynthText with the settings of the clova training code (#188).
+  MJSynth and SynthText with the settings of the clova training code (#188); its SynthText
+  copy needs a catalog from tysirai/catalog#8 on.
 - `face.KeepOne@1`: glue from a detector that keeps every face to the nodes that take one face
   per image (the largest valid face). `examples/stacks/face_age.json` stacks a face detector,
   this node, `face.Align5@1` and an age model, with the detector and the age model as slots
