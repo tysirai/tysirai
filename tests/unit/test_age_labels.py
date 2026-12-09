@@ -61,6 +61,12 @@ def test_paplham_labels_and_splits(pinned: None) -> None:
     }
 
 
+def test_names_differing_only_in_case_are_matched(pinned: None) -> None:
+    files = ["release/26_1_4_20170103235712113.JPG"]
+    found = labels.read_labels("UTKFace", Path("."), files)
+    assert found == {files[0]: {"age": 26.0, "gender": "female", "race": "4"}}
+
+
 def test_imdb_clean_is_matched_by_folder_and_file(pinned: None) -> None:
     files = [
         os.path.join("crops", "13", "nm0000313_rm1_1949-12-4_2010.jpg"),
