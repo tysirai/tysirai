@@ -17,7 +17,7 @@ Results of the age models of v0.0.6 on the age protocols ([protocols](protocols.
 
 The tables below are written by `scripts/age_results.py` from the run directories (Section 4).
 
-<!-- age-tables:start -->
+<!-- age-tables:crops-2021:start -->
 
 ### `age/fg-net@v1`: FG-NET, all images
 
@@ -103,7 +103,7 @@ Dataset variant: `crops-2021`. 1 test set; primary metric Accuracy (%).
 |---|---:|---:|---:|---:|---:|
 | FairFace-ViT-Groups-Age | 41.09 | 84.39 | 10,402 of 10,415 | 13 | 0 |
 
-<!-- age-tables:end -->
+<!-- age-tables:crops-2021:end -->
 
 ## 3. Comparison with published values
 
