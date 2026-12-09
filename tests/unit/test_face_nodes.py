@@ -248,3 +248,21 @@ def test_keep_one_takes_the_largest_valid_face() -> None:
     none = pad_detections([np.zeros((0, 15), np.float32)])  # no face in the batch: N = 0
     out = KeepOne()(boxes=none["boxes"], landmarks=none["landmarks"], valid=none["valid"])
     assert out["found"].tolist() == [False] and out["landmarks"].shape == (1, 5, 2)
+
+
+def test_every_face_keeps_the_valid_faces_with_their_image() -> None:
+    from tysirai.packs.face.nodes import EveryFace
+
+    valid = torch.tensor([[True, True], [False, False], [True, False]])
+    faces = torch.arange(3 * 2).view(3, 2, 1, 1, 1).expand(3, 2, 3, 4, 4).to(torch.uint8)
+    out = EveryFace()(faces=faces, boxes=torch.rand(3, 2, 4), scores=torch.rand(3, 2), valid=valid)
+    assert out["image"].tolist() == [0, 0, 2]
+    assert out["faces"][:, 0, 0, 0].tolist() == [0, 1, 4]
+    assert out["boxes"].shape == (3, 4) and out["scores"].shape == (3,)
+    empty = EveryFace()(
+        faces=torch.zeros(2, 0, 3, 4, 4, dtype=torch.uint8),
+        boxes=torch.zeros(2, 0, 4),
+        scores=torch.zeros(2, 0),
+        valid=torch.zeros(2, 0, dtype=torch.bool),
+    )
+    assert empty["faces"].shape == (0, 3, 4, 4) and empty["image"].tolist() == []

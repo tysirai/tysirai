@@ -264,6 +264,8 @@ class MiVOLO(Node):
         return torch.cat([x, person.expand(len(out), -1, -1, -1)], dim=1)
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
+        if len(inputs["faces"]) == 0:  # a frame without a face (face.EveryFace@1)
+            return {"years": torch.zeros(0, device=self.anchor.device)}
         net = self.load()
         x = self.preprocess(inputs["faces"]).to(self.anchor.device, getattr(torch, self.dtype))
         raw = net(x)[:, self.num_classes_gender :].float()
