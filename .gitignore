@@ -13,3 +13,4 @@ dist/
 *.pt
 *.ckpt
 /.zoo-cache/
+/site/

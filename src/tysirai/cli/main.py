@@ -594,7 +594,7 @@ def train_command(
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
 ) -> None:
-    """Train the model of a recipe (needs [train]); the trained model is written to OUT/model."""
+    """Train the model of a recipe (needs the train extra); the model is written to OUT/model."""
     from pydantic import ValidationError
 
     from tysirai.core.model import UntrustedCodeError
@@ -824,7 +824,7 @@ def mcp_command(
         ),
     ] = False,
 ) -> None:
-    """Start the MCP server: search, describe, run and validate as tools (needs [mcp])."""
+    """Start the MCP server: search, describe, run and validate as tools (needs the mcp extra)."""
     from tysirai.mcp_server import ToolError, build_server
 
     try:

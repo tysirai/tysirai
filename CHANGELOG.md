@@ -11,6 +11,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   starting block. `packs/str/graphs/` holds PBBN P4B2 with a CTC head and with a BiLSTM and a
   CTC head, and `packs/str/recipes/pbbn-{ctc,bilstm}-mjst-v1.yaml` train them as the CRNN
   recipe does (#208).
+- Documentation site, built from `docs/` with Zensical (`zensical.toml`, the `docs`
+  dependency group) and published at tysirai.com/docs with each release. New pages:
+  Installation (the extras, GPU, from source, where the files are kept), Using a published
+  model, and Command line, which a unit test keeps in step with the commands. CI builds the
+  site in strict mode, so a broken link fails the pull request (#193).
+- `docs/adding-a-model.md`: how to port a model (nodes, graph, weights, card, fidelity set,
+  zoo test), with `examples/porting/port_tiny_classifier.py`, which a unit test runs (#193).
 - Recipes: `data.filter_targets` keeps the samples whose label the CTC decoder can read, and
   `adadelta` takes `rho` and `eps`. `packs/str/recipes/crnn-mjst-v1.yaml` retrains CRNN on
   MJSynth and SynthText with the settings of the clova training code (#188); its SynthText
@@ -52,6 +59,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The catalog adds Qwen3-VL-32B-FP8-STR to the STR board (tysirai/catalog#7): 27 models, 19 STR
   models and 8 VLMs. The board snapshot `2026.5` has it, and runs CLIP4STR-B-Synth-STR again
   with 0.0.7.
+
+### Fixed
+
+- The help of `tysirai train` and `tysirai mcp` named the extra they need as `[train]` and
+  `[mcp]`, which the terminal formatting dropped ("needs )"); it now says "the train extra" and
+  "the mcp extra".
 
 ## [0.0.9] - 2026-12-08
 
