@@ -36,6 +36,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +51,8 @@ from tysirai.runtime.stream import StreamExecutor
 
 STACK = Path(__file__).resolve().parents[1] / "examples" / "stacks" / "face_demo.json"
 PHOTOS = (".jpg", ".jpeg", ".png", ".bmp")
+IMAGES = 32  # --stream keeps the images of the newest frames only, so a stall cannot fill memory
+NO_IMAGE = torch.empty(0, dtype=torch.uint8)
 
 
 def load_gallery(stack: Any, folder: Path, device: str) -> list[str]:
@@ -148,6 +151,9 @@ def streamed(
             if paced:  # a file is read at its own frame rate, as a camera would give it
                 time.sleep(max(0.0, frame.time - (time.monotonic() - start)))
             kept[read - 1] = frame
+            old = kept.get(read - 1 - IMAGES)
+            if old is not None:  # still waited for: keep its index and time, free its image
+                kept[read - 1 - IMAGES] = replace(old, image=NO_IMAGE)
             yield {"images": frame.image[None].to(device)}
 
     for seq, out in stream.run_indexed(inputs()):
@@ -237,7 +243,7 @@ def main() -> None:
                 rows.append(row)
                 log.write(json.dumps(row) + "\n")
             faces += len(rows)
-            if args.video_out:
+            if args.video_out and frame.image.numel():  # a frame late by IMAGES is not drawn
                 import cv2
 
                 bgr = draw(frame.image, rows)

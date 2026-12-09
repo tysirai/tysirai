@@ -137,3 +137,26 @@ def test_the_gallery_takes_the_largest_face_and_the_mean_per_person(tmp_path: Pa
 
     with pytest.raises(SystemExit, match="no face"):
         face_demo.load_gallery(stack, tmp_path / "empty", "cpu")
+
+
+def test_a_late_output_keeps_its_time_but_not_its_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    import torch
+
+    from tysirai.data.readers.video import Frame
+
+    class Stream:  # every frame read before the first output, as in a stall
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def run_indexed(self, inputs):  # type: ignore[no-untyped-def]
+            n = sum(1 for _ in inputs)
+            yield from ((seq, {}) for seq in (0, n - 1))
+
+    monkeypatch.setattr(face_demo, "StreamExecutor", Stream)
+    monkeypatch.setattr(face_demo, "detector_node", lambda executor: "det")
+    monkeypatch.setattr(face_demo, "control", lambda *args: None)
+    frames = (Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8)) for i in range(100))
+    stack = type("Stack", (), {"executor": None})()
+    (first, _), (last, _) = face_demo.streamed(stack, frames, "cpu")
+    assert (first.index, first.time, first.image.numel()) == (0, 0.0, 0)
+    assert last.index == 99 and last.image.numel() == 12
