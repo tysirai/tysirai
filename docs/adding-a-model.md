@@ -44,7 +44,7 @@ model = GraphModel(graph).eval()
 
 ## 3. Weights
 
-1. Read the original checkpoint with `load_checkpoint`: a pickle is scanned before it is loaded, and no pickled code runs (see [Converting checkpoints](converting-checkpoints.md)).
+1. Read the original checkpoint with `load_checkpoint`: a pickle is scanned before it is loaded, and no pickled code runs (see [Converting checkpoints](converting-checkpoints.md)). Pickle checkpoints need torch 2.6 or later, and so does the worked example.
 2. Rename the tensors to the names of the graph (`executor.nodes.<node>.<layer>`), then load them with `strict=True`, so a missing or extra tensor is an error.
 3. When the license of the weights does not allow us to host them, publish a rebuild repository instead: the graph and the weight map, and users produce the weights from the authors' file (see [Rebuild repositories](rebuild.md)).
 
@@ -80,4 +80,4 @@ check_card(folder)
 ## 6. Publication and the zoo test
 
 1. Publish the folder to the model host at a version tag, then add the model to a board specification of the catalog (`catalog/boards/*.yaml`) when it is evaluated there.
-2. The zoo test (`tests/zoo/test_zoo.py`) then checks the published model against its fidelity set on every pull request, so a later change of a node that changes its outputs fails CI.
+2. The zoo test (`tests/zoo/test_zoo.py`) then checks the published model against its fidelity set on every pull request, so a later change of a node that changes its outputs fails CI. VLMs and `rebuild` models are left out of CI; they are checked as [Stability](stability.md), Section 2, describes.

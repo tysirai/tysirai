@@ -1,6 +1,6 @@
 """Worked example of docs/adding-a-model.md: port a small PyTorch classifier to TysirAI.
 
-Run it from a clean install (`pip install tysirai`) in an empty folder:
+Run it from a clean install (`pip install tysirai`, torch 2.6 or later) in an empty folder:
 `python port_tiny_classifier.py`. It writes `original.pt` (standing in for the authors'
 checkpoint) and the ported model `tiny-classifier/`, then checks the model against its
 fidelity set as `tysirai models check` does.
@@ -104,4 +104,5 @@ check_card(folder)
 
 # 7. The check that the zoo test runs for published models: same outputs from the saved folder.
 card, report = check_model(str(folder.resolve()))
-print("fidelity check passed:", report.ok)
+assert report.ok, [f"{r.name}: {r.detail}" for r in report.failures]
+print("fidelity check passed")
