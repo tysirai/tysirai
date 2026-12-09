@@ -34,6 +34,7 @@ import numpy as np
 import torch
 
 import tysirai
+from tysirai.core.schema.graph import load_document
 from tysirai.data.readers.video import read_video
 
 STACK = Path(__file__).resolve().parents[1] / "examples" / "stacks" / "face_demo.json"
@@ -75,7 +76,7 @@ def finite(value: float) -> float | None:
 
 def effective_slots(stack: str, overrides: dict[str, str]) -> dict[str, str]:
     """The slots of the stack file with the `--slot` overrides: the models actually used."""
-    return {**json.loads(Path(stack).read_text(encoding="utf-8")).get("slots", {}), **overrides}
+    return {**load_document(Path(stack)).slots, **overrides}  # JSON or YAML, as build() reads it
 
 
 def check_outputs(video: str, outputs: list[str | None]) -> None:
