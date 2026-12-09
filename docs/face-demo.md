@@ -20,8 +20,11 @@ The face demo runs one graph on a video file or a camera: every face of every fr
 
 ## 2. Running it
 
+The script and the stack are in the repository, not in the package: run them from the root of a checkout ([installation from source](installation.md#3-from-source)).
+
 ```bash
-pip install "tysirai[face,tracking,vision]"
+git clone https://github.com/tysirai/tysirai && cd tysirai
+pip install -e ".[face,tracking,vision]"
 python scripts/face_demo.py VIDEO --log faces.jsonl --video-out annotated.mp4 --trust-code
 ```
 

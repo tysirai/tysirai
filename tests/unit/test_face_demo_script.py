@@ -43,3 +43,9 @@ def test_an_output_cannot_be_the_input_video(tmp_path: Path) -> None:
     face_demo.check_outputs("0", [str(video)])  # a camera
     with pytest.raises(SystemExit, match="input video"):
         face_demo.check_outputs(str(video), [str(tmp_path / "." / "clip.avi")])
+
+
+def test_the_two_outputs_cannot_be_one_file(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="twice"):
+        face_demo.check_outputs("0", [str(tmp_path / "a.mp4"), str(tmp_path / "." / "a.mp4")])
+    face_demo.check_outputs("0", [str(tmp_path / "a.jsonl"), str(tmp_path / "a.mp4"), None])

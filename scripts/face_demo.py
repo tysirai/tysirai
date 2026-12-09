@@ -80,12 +80,30 @@ def effective_slots(stack: str, overrides: dict[str, str]) -> dict[str, str]:
 
 
 def check_outputs(video: str, outputs: list[str | None]) -> None:
-    """Refuse an output path that is the input video (opening it would truncate the video)."""
+    """Refuse an output path that is the input video or another output (opening it would
+    truncate the video, or two writers would share one file)."""
+    paths = [Path(out) for out in outputs if out]
+    for i, a in enumerate(paths):
+        for b in paths[:i]:
+            if a.resolve() == b.resolve() or (a.exists() and b.exists() and a.samefile(b)):
+                raise SystemExit(f"{a} is given twice as an output; choose another path")
     if video.isdigit() or not Path(video).exists():
         return
     for out in outputs:
         if out and Path(out).exists() and Path(out).samefile(video):
             raise SystemExit(f"{out} is the input video; choose another output path")
+
+
+def frame_rate(source: str | int) -> float:
+    """The frame rate of a video file; 30 for a camera or when the file gives none."""
+    import cv2
+
+    if isinstance(source, int):
+        return 30.0  # shortcut: cameras are not probed (a second open can fail); measure if needed
+    capture = cv2.VideoCapture(source)
+    fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
+    capture.release()
+    return float(fps)
 
 
 def draw(image: torch.Tensor, rows: list[dict[str, Any]]) -> np.ndarray:
@@ -155,8 +173,11 @@ def main() -> None:
                 bgr = draw(frame.image, rows)
                 if writer is None:
                     fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-                    writer = cv2.VideoWriter(args.video_out, fourcc, 30.0 / args.every,
+                    writer = cv2.VideoWriter(args.video_out, fourcc,
+                                             frame_rate(source) / args.every,
                                              (bgr.shape[1], bgr.shape[0]))  # fmt: skip
+                    if not writer.isOpened():
+                        raise SystemExit(f"{args.video_out}: cannot open the video for writing")
                 writer.write(bgr)
     if writer is not None:
         writer.release()
