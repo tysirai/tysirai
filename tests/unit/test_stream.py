@@ -130,5 +130,14 @@ def test_bad_executors_and_inputs() -> None:
         StreamExecutor(graph(), executors={"a": ["p", "s"], "b": ["q", "r"]})
     with pytest.raises(ValueError, match="unknown or repeated"):
         StreamExecutor(graph(), executors={"a": ["p"], "b": ["p"]})
+    with pytest.raises(ValueError, match="reserved"):
+        StreamExecutor(graph(), executors={"": ["p"]})
+    with pytest.raises(ValueError, match="non-CONSTANT"):
+        StreamExecutor(
+            graph({"edges": {"s:y": {"policy": "CONSTANT"}, "p:y": {"policy": "CONSTANT"}}})
+        )
+    stream = StreamExecutor(graph(), executors={"p": ["q"]})  # the name of another node
+    assert sorted(n for names in stream.groups.values() for n in names) == ["p", "q", "r", "s"]
+    assert len(list(stream.run(items(3)))) == 3
     with pytest.raises(ExecutionError, match="missing"):
         list(StreamExecutor(graph()).run([{"y": torch.ones(1, 1)}]))

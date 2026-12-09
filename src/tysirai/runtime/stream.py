@@ -48,6 +48,8 @@ class StreamExecutor:
         order = self.eager.order
         groups = {k: list(v) for k, v in (executors or {}).items()}
         owner: dict[str, str] = {}
+        if "" in groups:
+            raise ValueError("the executor name '' is reserved for the caller")
         for group, names in groups.items():
             for name in names:
                 if name not in order or name in owner:
@@ -55,8 +57,11 @@ class StreamExecutor:
                 owner[name] = group
         for name in order:
             if name not in owner:
-                groups[name] = [name]
-                owner[name] = name
+                group = name
+                while group in groups:  # never replace an executor named by the caller
+                    group += "_"
+                groups[group] = [name]
+                owner[name] = group
         rank = {g: min(order.index(n) for n in names) for g, names in groups.items()}
         self.groups = {
             g: sorted(groups[g], key=order.index) for g in sorted(groups, key=rank.__getitem__)
@@ -79,8 +84,11 @@ class StreamExecutor:
         runtime = graph.document.runtime
         self.edges = runtime.edges if runtime is not None else {}
         for group, keys in self.reads.items():
-            if group and keys and all(self._policy(k) == "CONSTANT" for k in keys):
-                raise ValueError(f"executor {group!r} reads CONSTANT links only")
+            # shortcut: a step needs one streaming link to know its input; nodes without
+            # inputs and CONSTANT-only readers are rejected until a demo needs them
+            if all(self._policy(k) == "CONSTANT" for k in keys):
+                who = f"executor {group!r}" if group else "the graph outputs"
+                raise ValueError(f"{who} must read at least one non-CONSTANT link")
         self.links: dict[str, dict[str, Link]] = {}
         self._control: dict[str, queue.SimpleQueue[SetParam]] = {}
 
@@ -106,7 +114,12 @@ class StreamExecutor:
         return out
 
     def run(self, inputs: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
-        """Yield the public outputs of each input that reaches the end of the graph."""
+        """Yield the public outputs of each input that reaches the end of the graph.
+
+        `inputs` is read in a thread of its own. When the stream stops while that thread is
+        blocked in `next(inputs)` (a camera that waits for a frame), the thread ends at its
+        next item, not before; a source that can block for long should time out by itself.
+        """
         self.links = {
             group: {key: self._link(key) for key in keys} for group, keys in self.reads.items()
         }
