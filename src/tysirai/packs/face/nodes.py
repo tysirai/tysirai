@@ -62,6 +62,7 @@ __all__ = [
     "YUNET_SHA256",
     "Align5",
     "Align5All",
+    "KeepOne",
     "YuNetDetector",
     "YuNetDetectorAll",
     "fetch_pinned",
@@ -269,6 +270,31 @@ def similarity(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
     matrix[:, :2] = scale * rotation
     matrix[:, 2] = dst_mean - matrix[:, :2] @ src_mean
     return matrix
+
+
+@register_node("face.KeepOne@1")
+class KeepOne(Node):
+    """Glue from a detector that keeps every face (`DETECTIONS`) to the nodes that take one face
+    per image: the landmarks of the largest valid face, and `found` False for an image without
+    one (its landmarks are zeros)."""
+
+    inputs: ClassVar[dict[str, Port]] = {
+        "boxes": DETECTIONS["boxes"],
+        "landmarks": _ALL_POINTS,
+        "valid": _VALID,
+    }
+    outputs: ClassVar[dict[str, Port]] = {"landmarks": _POINTS, "found": _FOUND}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        boxes, landmarks, valid = inputs["boxes"], inputs["landmarks"], inputs["valid"]
+        b = len(landmarks)
+        if landmarks.shape[1] == 0:  # no face in the whole batch
+            return {"landmarks": landmarks.new_zeros(b, 5, 2), "found": valid.new_zeros(b)}
+        area = (boxes[..., 2] * boxes[..., 3]).masked_fill(~valid, -1)
+        best = area.argmax(1)
+        found = valid.any(1)
+        points = landmarks[torch.arange(b), best] * found[:, None, None]
+        return {"landmarks": points, "found": found}
 
 
 @register_node("face.Align5@1")

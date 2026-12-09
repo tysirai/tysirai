@@ -15,6 +15,7 @@ from tysirai.packs.face.nodes import (
     ARCFACE_112,
     Align5,
     Align5All,
+    KeepOne,
     YuNetDetector,
     YuNetDetectorAll,
     pad_detections,
@@ -234,3 +235,16 @@ def test_the_all_faces_alignment_matches_version_1() -> None:
     assert torch.equal(out[0, 1], one(images[0], points[1]))
     assert torch.equal(out[1, 0], one(images[1], points[2]))
     assert not torch.equal(out[0, 0], out[0, 1]) and out[1, 1].sum() == 0
+
+
+def test_keep_one_takes_the_largest_valid_face() -> None:
+    small = np.r_[0, 0, 10, 10, np.full(10, 1.0), 0.9].astype(np.float32)
+    large = np.r_[0, 0, 40, 40, np.full(10, 2.0), 0.5].astype(np.float32)
+    det = pad_detections([np.stack([small, large]), np.zeros((0, 15), np.float32)])
+    out = KeepOne()(boxes=det["boxes"], landmarks=det["landmarks"], valid=det["valid"])
+    assert out["found"].tolist() == [True, False]
+    assert torch.equal(out["landmarks"][0], torch.full((5, 2), 2.0))  # the larger, not the first
+    assert torch.equal(out["landmarks"][1], torch.zeros(5, 2))
+    none = pad_detections([np.zeros((0, 15), np.float32)])  # no face in the batch: N = 0
+    out = KeepOne()(boxes=none["boxes"], landmarks=none["landmarks"], valid=none["valid"])
+    assert out["found"].tolist() == [False] and out["landmarks"].shape == (1, 5, 2)
