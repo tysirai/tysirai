@@ -6,6 +6,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `str.PBBN@1`, the Pyramid Bottleneck Block Network of Bekhouche et al. (Neural Networks
+  2022) as a backbone of text crops, with a stride per block and for the pooling of the
+  starting block. `packs/str/graphs/` holds PBBN P4B2 with a CTC head and with a BiLSTM and a
+  CTC head, and `packs/str/recipes/pbbn-{ctc,bilstm}-mjst-v1.yaml` train them as the CRNN
+  recipe does (#208).
 - Recipes: `data.filter_targets` keeps the samples whose label the CTC decoder can read, and
   `adadelta` takes `rho` and `eps`. `packs/str/recipes/crnn-mjst-v1.yaml` retrains CRNN on
   MJSynth and SynthText with the settings of the clova training code (#188); its SynthText
