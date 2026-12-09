@@ -43,3 +43,73 @@ def test_an_output_cannot_be_the_input_video(tmp_path: Path) -> None:
     face_demo.check_outputs("0", [str(video)])  # a camera
     with pytest.raises(SystemExit, match="input video"):
         face_demo.check_outputs(str(video), [str(tmp_path / "." / "clip.avi")])
+
+
+def test_the_two_outputs_cannot_be_one_file(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit, match="twice"):
+        face_demo.check_outputs("0", [str(tmp_path / "a.mp4"), str(tmp_path / "." / "a.mp4")])
+    face_demo.check_outputs("0", [str(tmp_path / "a.jsonl"), str(tmp_path / "a.mp4"), None])
+
+
+def test_the_writer_rate_is_the_rate_of_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    cv2 = pytest.importorskip("cv2")
+    opened: list[str] = []
+
+    class Capture:
+        def __init__(self, source: str) -> None:
+            opened.append(source)
+
+        def get(self, prop: int) -> float:
+            return {"a.mp4": 25.0}.get(opened[-1], 0.0)
+
+        def release(self) -> None:
+            opened.append("released")
+
+    monkeypatch.setattr(cv2, "VideoCapture", Capture)
+    assert face_demo.frame_rate("a.mp4") / 2 == 12.5
+    assert face_demo.frame_rate("b.mp4") == 30.0  # the file gives no rate
+    assert opened == ["a.mp4", "released", "b.mp4", "released"]
+    assert face_demo.frame_rate(0) == 30.0 and len(opened) == 4  # a camera is not opened twice
+
+
+def test_the_gallery_takes_the_largest_face_and_the_mean_per_person(tmp_path: Path) -> None:
+    cv2 = pytest.importorskip("cv2")
+    import numpy as np
+    import torch
+
+    for person, photos in {"ann": ["1.png", "2.png"], "bob": ["1.png", "notes.txt"]}.items():
+        (tmp_path / person).mkdir()
+        for i, name in enumerate(photos):
+            if name.endswith(".png"):
+                cv2.imwrite(str(tmp_path / person / name), np.full((4, 4, 3), i, np.uint8))
+            else:
+                (tmp_path / person / name).write_text("not a photo")
+    (tmp_path / "empty").mkdir()
+
+    class Node:
+        def set_gallery(self, names: list[str], embeddings: torch.Tensor) -> None:
+            self.names, self.embeddings = names, embeddings
+
+        def reset(self) -> None:
+            self.was_reset = True
+
+    class Stack:
+        def __init__(self) -> None:
+            self.nodes = {"gallery": Node(), "track": Node()}
+            self.executor = self
+
+        def node(self, name: str) -> Node:
+            return self.nodes[name]
+
+        def __call__(self, images: torch.Tensor) -> dict[str, torch.Tensor]:
+            v = float(images[0, 0, 0, 0])  # the photo: 0 or 1
+            boxes = torch.tensor([[0, 0, 1, 1], [0, 0, 3, 3.0]])  # the second face is larger
+            return {"boxes": boxes, "embedding": torch.tensor([[9.0, 9.0], [v, 1.0]])}
+
+    stack = Stack()
+    assert face_demo.load_gallery(stack, tmp_path, "cpu") == ["ann", "bob"]
+    assert torch.equal(stack.nodes["gallery"].embeddings, torch.tensor([[0.5, 1.0], [0.0, 1.0]]))
+    assert stack.nodes["track"].was_reset
+
+    with pytest.raises(SystemExit, match="no face"):
+        face_demo.load_gallery(stack, tmp_path / "empty", "cpu")

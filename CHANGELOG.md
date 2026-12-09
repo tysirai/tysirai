@@ -6,6 +6,16 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- The face demo ([face demo](docs/face-demo.md), step D6): `face.EDifFIQA@1` (face quality,
+  eDifFIQA(T) of the OpenCV Zoo), `face.AdaFace@1` (AdaFace IR-101 of CVLface, ported, from
+  `model.safetensors` only), `face.Gallery@1` (identity only with a gallery given at run time),
+  `examples/stacks/face_demo.json`, and in `scripts/face_demo.py` a gallery of consenting
+  people and an annotated video.
+- Video and face tracking (face demo, step D4): `tysirai.data.readers.video.read_video`, the
+  frames of a file or a camera in order; `face.ByteTrack@1`, a track id per face kept across
+  frames (ByteTrack of `supervision` 0.30.0, new `tracking` extra);
+  `examples/stacks/face_age_video.json`; and `scripts/face_demo.py`, one JSON line per face and
+  frame.
 - `tysirai.runtime.stream.StreamExecutor`, the `stream` mode: executors as threads, `FIFO`,
   `LIFO`, `CONSTANT` and `BROADCAST` links from the `runtime` section, `set_param` between
   steps, and the outputs of the reference executor on lossless links (face demo, step D5).
