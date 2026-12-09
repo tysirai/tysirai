@@ -11,6 +11,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `model.safetensors` only), `face.Gallery@1` (identity only with a gallery given at run time),
   `examples/stacks/face_demo.json`, and in `scripts/face_demo.py` a gallery of consenting
   people and an annotated video.
+- Video and face tracking (face demo, step D4): `tysirai.data.readers.video.read_video`, the
+  frames of a file or a camera in order; `face.ByteTrack@1`, a track id per face kept across
+  frames (ByteTrack of `supervision` 0.30.0, new `tracking` extra);
+  `examples/stacks/face_age_video.json`; and `scripts/face_demo.py`, one JSON line per face and
+  frame.
 - `face.EveryFace@1` and `examples/stacks/face_age_all.json`: the age model runs on every face
   of an image (MiVOLO v2 by default) and returns one age per face, with its box, its score and
   the index of its image (face demo, step D3).
