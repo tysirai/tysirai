@@ -6,6 +6,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Documentation site, built from `docs/` with Zensical (`zensical.toml`, the `docs`
+  dependency group) and published at tysirai.com/docs with each release. New pages:
+  Installation (the extras, GPU, from source, where the files are kept), Using a published
+  model, and Command line, which a unit test keeps in step with the commands. CI builds the
+  site in strict mode, so a broken link fails the pull request (#193).
 - `face.KeepOne@1`: glue from a detector that keeps every face to the nodes that take one face
   per image (the largest valid face). `examples/stacks/face_age.json` stacks a face detector,
   this node, `face.Align5@1` and an age model, with the detector and the age model as slots
@@ -43,6 +48,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The catalog adds Qwen3-VL-32B-FP8-STR to the STR board (tysirai/catalog#7): 27 models, 19 STR
   models and 8 VLMs. The board snapshot `2026.5` has it, and runs CLIP4STR-B-Synth-STR again
   with 0.0.7.
+
+### Fixed
+
+- The help of `tysirai train` and `tysirai mcp` named the extra they need as `[train]` and
+  `[mcp]`, which the terminal formatting dropped ("needs )"); it now says "the train extra" and
+  "the mcp extra".
 
 ## [0.0.9] - 2026-12-08
 

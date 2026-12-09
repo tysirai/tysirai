@@ -37,7 +37,7 @@ models:
 | `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
 | `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). |
 
-The STR board is [catalog/boards/str.yaml](../catalog/boards/str.yaml): the 19 STR models and the 8 VLMs on
+The STR board is [catalog/boards/str.yaml](https://github.com/tysirai/catalog/blob/main/boards/str.yaml): the 19 STR models and the 8 VLMs on
 `str/benchmark@v1`, ranked by the mean word accuracy over the 17 averaged datasets
 (`incomplete-ori` is reported but not averaged).
 
@@ -140,9 +140,9 @@ and is what should be cited.
 The Space [tysirai/STR-Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard) shows
 it. It is a static Space (Gradio and Docker Spaces of an organization need a paid plan; static
 ones do not): the browser reads the published results, and no model or server code runs. The
-code shared by the board Spaces is in [boards/spaces/common/](../boards/spaces/common):
+code shared by the board Spaces is in [boards/spaces/common/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/common):
 `board.js` shapes the results (tested with Node from the test suite), `app.js` draws the page,
-`style.css` holds the layout. Each Space has its own folder, [boards/spaces/str/](../boards/spaces/str)
+`style.css` holds the layout. Each Space has its own folder, [boards/spaces/str/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/str)
 here, with its card (`README.md`), its page (`index.html`) and its settings (`config.js`: the
 results dataset, the metric, the column titles, the ranking text, and where the dataset cards
 are). Every value from the results is written as text, and no script comes from another
@@ -180,7 +180,7 @@ template "Request a model"; we port, check, publish and evaluate them ourselves.
 
 The face detection board has its own Space,
 [tysirai/Face-Detection-Leaderboard](https://huggingface.co/spaces/tysirai/Face-Detection-Leaderboard),
-from [boards/spaces/face-detection/](../boards/spaces/face-detection), with the results in
+from [boards/spaces/face-detection/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/face-detection), with the results in
 [tysirai/Face-Detection-Leaderboard-results](https://huggingface.co/datasets/tysirai/Face-Detection-Leaderboard-results):
 
 ```bash

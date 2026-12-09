@@ -31,6 +31,18 @@ jobs:
       - name: pre-commit hooks
         run: uv run pre-commit run --all-files --show-diff-on-failure
 
+  docs:
+    name: Documentation site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      # strict: a broken link or a page missing from the menu fails the build
+      - run: uv run --only-group docs --frozen zensical build --strict
+
   test:
     name: Tests (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}
