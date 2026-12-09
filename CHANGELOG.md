@@ -8,6 +8,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 - `docs/adding-a-model.md`: how to port a model (nodes, graph, weights, card, fidelity set,
   zoo test), with `examples/porting/port_tiny_classifier.py`, which a unit test runs (#193).
+- `face.KeepOne@1`: glue from a detector that keeps every face to the nodes that take one face
+  per image (the largest valid face). `examples/stacks/face_age.json` stacks a face detector,
+  this node, `face.Align5@1` and an age model, with the detector and the age model as slots
+  (#189).
 - Composition: `tysirai.build` builds a stack of published components. A node of type `graph`
   names a model (a pinned name, a `file://` folder or a slot `${name}`); its public outputs
   are read as `<node>:<output>`, and `slots` in the document or the call choose the
