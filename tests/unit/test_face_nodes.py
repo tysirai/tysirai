@@ -134,6 +134,9 @@ def test_coordinates_are_restored_per_axis(monkeypatch: pytest.MonkeyPatch) -> N
         def setInputSize(self, size):
             seen["size"] = size
 
+        def setScoreThreshold(self, value):
+            seen["threshold"] = value
+
         def detect(self, array):
             return 1, np.array([row(10, 20, 30, 10)], np.float32)
 
@@ -141,6 +144,7 @@ def test_coordinates_are_restored_per_axis(monkeypatch: pytest.MonkeyPatch) -> N
     faces = node.detect(torch.zeros(3, 333, 1000, dtype=torch.uint8))
     sx, sy = 1000 / seen["size"][0], 333 / seen["size"][1]
     assert seen["size"] == (64, 21)
+    assert seen["threshold"] == node.score_threshold  # read at each step (set_param)
     assert np.allclose(faces[0, :4], [10 * sx, 20 * sy, 30 * sx, 10 * sy])
     assert np.allclose(faces[0, 4:6], [0, 1 * sy]) and faces[0, 14] == pytest.approx(0.9)
 
@@ -193,6 +197,9 @@ def test_the_all_faces_detector_keeps_every_face(monkeypatch: pytest.MonkeyPatch
 
     class Fake:
         def setInputSize(self, size):
+            pass
+
+        def setScoreThreshold(self, value):
             pass
 
         def detect(self, array):

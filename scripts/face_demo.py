@@ -3,7 +3,7 @@ age, its quality and, when a gallery is given, its identity, as a JSON log and a
 annotated video (face demo, steps D4 and D6; TYSIR.md decisions 40 to 43).
 
     python scripts/face_demo.py VIDEO --log faces.jsonl [--video-out out.mp4]
-        [--gallery DIR] [--every 2] [--slot age=file://...] [--trust-code]
+        [--gallery DIR] [--every 2] [--stream] [--slot age=file://...] [--trust-code]
 
 Each line of the log is one face of one frame: `frame`, `time` (seconds), `track` (-1 when the
 face starts no track), `box` (x, y, w, h in pixels), `score`, `age` (years; null when the age
@@ -16,6 +16,11 @@ person only. Use it only with people who agreed in writing (decision 42); the ga
 log stay on the machine that runs the demo. The largest face of each photo is embedded, and a
 person is the mean of their embeddings.
 
+`--stream` runs the stack with the stream executor (TYSIR.md Section 7, decision 40): each
+node runs in its own thread and the input keeps only the newest frame (LIFO), so a camera is
+never late; the frames the stack cannot follow are skipped and their number is printed at the
+end. While it runs, type `threshold 0.8` and Enter to change the detection threshold.
+
 Run with the extras `face`, `tracking` and `vision`; the default age model (MiVOLO v2) also
 needs `--trust-code`.
 
@@ -27,6 +32,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
+import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +43,9 @@ import torch
 
 import tysirai
 from tysirai.core.schema.graph import load_document
-from tysirai.data.readers.video import read_video
+from tysirai.core.schema.runtime import EdgeSpec
+from tysirai.data.readers.video import Frame, read_video
+from tysirai.runtime.stream import StreamExecutor
 
 STACK = Path(__file__).resolve().parents[1] / "examples" / "stacks" / "face_demo.json"
 PHOTOS = (".jpg", ".jpeg", ".png", ".bmp")
@@ -88,6 +98,52 @@ def check_outputs(video: str, outputs: list[str | None]) -> None:
             raise SystemExit(f"{out} is the input video; choose another output path")
 
 
+def detector_node(executor: Any) -> str:
+    """The name of the face detector in the built stack (the node with a score threshold)."""
+    for name in executor.keys:
+        if hasattr(executor.node(name), "score_threshold"):
+            return name
+    raise SystemExit("the stack has no detector with a score threshold")
+
+
+def control(stream: StreamExecutor, detector: str, lines: Any = sys.stdin) -> None:
+    """Apply `threshold X` commands read from `lines` to the detector of a running stream."""
+    for line in lines:
+        words = line.split()
+        try:
+            if len(words) != 2 or words[0] != "threshold":
+                raise ValueError("expected: threshold X")
+            value = float(words[1])
+            if not 0.0 < value < 1.0:
+                raise ValueError("the threshold must be in (0, 1)")
+        except ValueError as error:
+            print(f"ignored {line.strip()!r}: {error}", file=sys.stderr)
+            continue
+        stream.set_param(detector, "score_threshold", value)
+        print(f"detection threshold set to {value}", file=sys.stderr)
+
+
+def streamed(
+    stack: Any, frames: Iterator[Frame], device: str
+) -> Iterator[tuple[Frame, dict[str, Any]]]:
+    """Run the stack on `frames` with the stream executor; the input keeps the newest frame."""
+    stream = StreamExecutor(stack.executor, edges={"images": EdgeSpec(policy="LIFO", max=1)})
+    detector = detector_node(stack.executor)
+    threading.Thread(target=control, args=(stream, detector), daemon=True).start()
+    kept: dict[int, Frame] = {}
+
+    def inputs() -> Iterator[dict[str, Any]]:
+        for seq, frame in enumerate(frames):
+            kept[seq] = frame
+            yield {"images": frame.image[None].to(device)}
+
+    for seq, out in stream.run_indexed(inputs()):
+        for old in [k for k in list(kept) if k < seq]:  # frames dropped by the LIFO input
+            del kept[old]
+        yield kept.pop(seq), out
+    print(f"skipped frames: {sum(stream.dropped().values())}", file=sys.stderr)
+
+
 def draw(image: torch.Tensor, rows: list[dict[str, Any]]) -> np.ndarray:
     """The frame as a BGR array with a box and a label per face."""
     import cv2
@@ -114,6 +170,7 @@ def main() -> None:
     parser.add_argument("--stack", default=str(STACK))
     parser.add_argument("--slot", action="append", default=[], help="NAME=MODEL")
     parser.add_argument("--every", type=int, default=1, help="keep one frame in N")
+    parser.add_argument("--stream", action="store_true", help="live: skip late frames")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--trust-code", action="store_true")
     args = parser.parse_args()
@@ -126,11 +183,16 @@ def main() -> None:
     with open(args.log, "w", encoding="utf-8") as log, torch.inference_mode():
         names = load_gallery(stack, Path(args.gallery), args.device) if args.gallery else []
         head = {"stack": Path(args.stack).name, "slots": effective_slots(args.stack, slots),
-                "tysirai": tysirai.__version__,
+                "tysirai": tysirai.__version__, "stream": args.stream,
                 "gallery_people": len(names)}  # fmt: skip
         log.write(json.dumps(head) + "\n")
-        for frame in read_video(source, every=args.every):
-            out = stack(images=frame.image[None].to(args.device))
+        frames = read_video(source, every=args.every)
+        results = (
+            streamed(stack, frames, args.device)
+            if args.stream
+            else ((f, stack(images=f.image[None].to(args.device))) for f in frames)
+        )
+        for frame, out in results:
             rows = []
             for i in range(len(out["boxes"])):
                 row: dict[str, Any] = {

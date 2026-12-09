@@ -6,6 +6,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `scripts/face_demo.py --stream`: the face demo on the stream executor, with the newest frame
+  only (LIFO input) and the detection threshold changed live from the keyboard;
+  `StreamExecutor` accepts a built executor and `edges` overrides, and `run_indexed` gives
+  the input number of each output.
 - The face demo ([face demo](docs/face-demo.md), step D6): `face.EDifFIQA@1` (face quality,
   eDifFIQA(T) of the OpenCV Zoo), `face.AdaFace@1` (AdaFace IR-101 of CVLface, ported, from
   `model.safetensors` only), `face.Gallery@1` (identity only with a gallery given at run time),

@@ -43,3 +43,27 @@ def test_an_output_cannot_be_the_input_video(tmp_path: Path) -> None:
     face_demo.check_outputs("0", [str(video)])  # a camera
     with pytest.raises(SystemExit, match="input video"):
         face_demo.check_outputs(str(video), [str(tmp_path / "." / "clip.avi")])
+
+
+def test_threshold_commands_reach_the_detector_and_bad_ones_are_ignored() -> None:
+    class Stream:
+        def __init__(self) -> None:
+            self.calls: list[tuple] = []
+
+        def set_param(self, node: str, name: str, value: float) -> None:
+            self.calls.append((node, name, value))
+
+    stream = Stream()
+    face_demo.control(stream, "det/yunet", ["threshold 0.8\n", "threshold 2\n", "hello\n"])
+    assert stream.calls == [("det/yunet", "score_threshold", 0.8)]
+
+
+def test_the_detector_is_found_by_its_threshold() -> None:
+    class Executor:
+        def __init__(self) -> None:
+            self.keys = {"align": "a", "det/yunet": "b"}
+
+        def node(self, name: str) -> object:
+            return type("N", (), {"score_threshold": 0.6} if name == "det/yunet" else {})()
+
+    assert face_demo.detector_node(Executor()) == "det/yunet"

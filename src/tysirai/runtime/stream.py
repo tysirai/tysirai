@@ -17,13 +17,14 @@ from __future__ import annotations
 import contextlib
 import queue
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 import torch
 
 from tysirai.core.executor import ExecutionError, Executor
 from tysirai.core.graph import Graph
+from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.runtime.control import SetParam
 from tysirai.runtime.links import END, Closed, Link
 
@@ -39,12 +40,16 @@ class StreamExecutor:
 
     def __init__(
         self,
-        graph: Graph,
+        graph: Graph | Executor,
         *,
         executors: dict[str, list[str]] | None = None,
         device: torch.device | str | None = None,
+        edges: Mapping[str, EdgeSpec] | None = None,
     ) -> None:
-        self.eager = Executor(graph, device=device)
+        if isinstance(graph, Executor):  # the nodes of a loaded model, with its weights
+            self.eager, graph = graph, graph.graph
+        else:
+            self.eager = Executor(graph, device=device)
         self.graph = graph
         order = self.eager.order
         groups = {k: list(v) for k, v in (executors or {}).items()}
@@ -83,7 +88,7 @@ class StreamExecutor:
             self.reads[group] = keys
         self.reads[""] = sorted(set(graph.document.outputs.values()))
         runtime = graph.document.runtime
-        self.edges = runtime.edges if runtime is not None else {}
+        self.edges = {**(runtime.edges if runtime is not None else {}), **(edges or {})}
         for group, keys in self.reads.items():
             # shortcut: a step needs one streaming link to know its input; nodes without
             # inputs and CONSTANT-only readers are rejected until a demo needs them
@@ -115,7 +120,13 @@ class StreamExecutor:
         return out
 
     def run(self, inputs: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
-        """Yield the public outputs of each input that reaches the end of the graph.
+        """Yield the public outputs of each input that reaches the end of the graph."""
+        for _, outputs in self.run_indexed(inputs):
+            yield outputs
+
+    def run_indexed(self, inputs: Iterable[dict[str, Any]]) -> Iterator[tuple[int, dict[str, Any]]]:
+        """As `run`, with the number of the input of each output (counted from 0); an input
+        dropped by a `LIFO` link gives no output.
 
         `inputs` is read in a thread of its own. When the stream stops while that thread is
         blocked in `next(inputs)` (a camera that waits for a frame), the thread ends at its
@@ -140,8 +151,9 @@ class StreamExecutor:
                     break
                 if got is None:
                     break
-                values = got[1]
-                yield {public: values[ref] for public, ref in self.graph.document.outputs.items()}
+                seq, values = got
+                outputs = self.graph.document.outputs.items()
+                yield seq, {public: values[ref] for public, ref in outputs}
         finally:
             run.close()
             for thread in threads:

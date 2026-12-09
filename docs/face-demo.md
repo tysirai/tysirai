@@ -30,6 +30,7 @@ python scripts/face_demo.py VIDEO --log faces.jsonl --video-out annotated.mp4 --
 3. `--video-out` writes the frames with a box and a label (`#track age quality name`) per face.
 4. `--every N` keeps one frame in N. The tracker matches faces between kept frames, so a large N lets faces move too far and their tracks restart.
 5. `--slot NAME=MODEL` replaces a slot, for example another detector or a local copy of an age model.
+6. `--stream` runs the stack with the stream executor (graph format Section 7.1): each node runs in its own thread, and the input keeps only the newest frame (a `LIFO` link of size 1), so on a camera the output is never late and the frames the stack cannot follow are skipped. Their number is printed at the end, and the log has only the frames that were processed. While it runs, type `threshold 0.8` and Enter to change the detection threshold of the detector; it applies from its next frame.
 
 ## 3. Components
 
@@ -56,5 +57,4 @@ On the lab GPU server, a generated 90-frame clip with two moving faces from UTKF
 
 ## 6. Not yet
 
-1. The `stream` executor (step D5): the same graph live on a camera with link policies and control messages. Until then the demo runs the reference executor frame by frame.
-2. `split` and `merge` kinds that state a batch of faces in the ports; `face.EveryFace@1` stands in for the split.
+1. `split` and `merge` kinds that state a batch of faces in the ports; `face.EveryFace@1` stands in for the split.
