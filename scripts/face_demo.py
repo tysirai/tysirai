@@ -34,6 +34,7 @@ import json
 import math
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -124,24 +125,31 @@ def control(stream: StreamExecutor, detector: str, lines: Any = sys.stdin) -> No
 
 
 def streamed(
-    stack: Any, frames: Iterator[Frame], device: str
+    stack: Any, frames: Iterator[Frame], device: str, paced: bool = False
 ) -> Iterator[tuple[Frame, dict[str, Any]]]:
-    """Run the stack on `frames` with the stream executor; the input keeps the newest frame."""
+    """Run the stack on `frames` with the stream executor; the input keeps the newest frame.
+    `paced` gives the frames at their time (a video file) instead of as fast as they come."""
     stream = StreamExecutor(stack.executor, edges={"images": EdgeSpec(policy="LIFO", max=1)})
     detector = detector_node(stack.executor)
     threading.Thread(target=control, args=(stream, detector), daemon=True).start()
     kept: dict[int, Frame] = {}
+    read, done = 0, 0
 
     def inputs() -> Iterator[dict[str, Any]]:
-        for seq, frame in enumerate(frames):
-            kept[seq] = frame
+        nonlocal read
+        start = time.monotonic()
+        for read, frame in enumerate(frames, 1):
+            if paced:  # a file is read at its own frame rate, as a camera would give it
+                time.sleep(max(0.0, frame.time - (time.monotonic() - start)))
+            kept[read - 1] = frame
             yield {"images": frame.image[None].to(device)}
 
     for seq, out in stream.run_indexed(inputs()):
         for old in [k for k in list(kept) if k < seq]:  # frames dropped by the LIFO input
             del kept[old]
+        done += 1
         yield kept.pop(seq), out
-    print(f"skipped frames: {sum(stream.dropped().values())}", file=sys.stderr)
+    print(f"skipped frames: {read - done} of {read}", file=sys.stderr)
 
 
 def draw(image: torch.Tensor, rows: list[dict[str, Any]]) -> np.ndarray:
@@ -188,7 +196,7 @@ def main() -> None:
         log.write(json.dumps(head) + "\n")
         frames = read_video(source, every=args.every)
         results = (
-            streamed(stack, frames, args.device)
+            streamed(stack, frames, args.device, paced=not isinstance(source, int))
             if args.stream
             else ((f, stack(images=f.image[None].to(args.device))) for f in frames)
         )
