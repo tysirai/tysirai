@@ -5,7 +5,7 @@ version: 1
 roles:
   processor: {required: true, families: [resize, resize_pad]}
   transformation: {required: false, families: [tps, morn, affine_stn]}
-  backbone: {required: true, families: [vgg, resnet, vit, foundation_encoder]}
+  backbone: {required: true, families: [vgg, resnet, vit, foundation_encoder, pbbn]}
   sequence: {required: false, families: [bilstm, transformer_encoder]}
   prediction: {required: true, families: [ctc, attention, srn, parallel_lm, decoupled, multi_granularity]}
   decoder: {required: true, coupled_with: prediction}

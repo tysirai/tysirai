@@ -1,6 +1,6 @@
 # STR nodes
 
-The STR pack registers the node types of the DTR (DeepTextRecognition) STR models, so that a converted DTR configuration (see [DTR configurations](dtr.md)) runs with TysirAI's own nodes. This page lists the types of the 12 DTR models: the CLOVA family (CRNN, VGG and ResNet with CTC, TPS-ResNet-BiLSTM with CTC or attention), ASTER, DAN, LMIM, MORAN and ResNet-TEncoder-SRN, and the types of MGP-STR, PARSeq, CLIP4STR and MAERec, which were never in DTR (Sections 1.4 to 1.7).
+The STR pack registers the node types of the DTR (DeepTextRecognition) STR models, so that a converted DTR configuration (see [DTR configurations](dtr.md)) runs with TysirAI's own nodes. This page lists the types of the 12 DTR models: the CLOVA family (CRNN, VGG and ResNet with CTC, TPS-ResNet-BiLSTM with CTC or attention), ASTER, DAN, LMIM, MORAN and ResNet-TEncoder-SRN, the types of MGP-STR, PARSeq, CLIP4STR, MAERec and ABINet, which were never in DTR (Sections 1.4 to 1.8), and PBBN, a backbone that no published model uses yet (Section 1.9).
 
 The nodes are registered by the `str` entry point of the `tysirai.nodes` group (`tysirai.packs.str.nodes`) and need the `vision` extra (torchvision, Pillow, timm):
 
@@ -124,6 +124,17 @@ pip install "tysirai[vision,vlm]"
 2. The language model reads the softmax of the last prediction up to its length (the first end, included; at least 2); each image is computed on its own, so its labels do not depend on the batch.
 3. The released model is the ABINet of the PARSeq release (baudm/parseq v1.0.0, trained on the real data of PARSeq). Its fidelity set comes from the original code run as a black box (`scripts/str_original.py`, runner `abinet`, which gives the original decoder layers the attribute and arguments that recent PyTorch expects).
 
+### 1.9 PBBN
+
+| Type | Inputs | Outputs | Arguments |
+|---|---|---|---|
+| `str.PBBN@1` | `images (B, C, H, W)` | `features (B, D, h, w)` [features] | `input_channel` (1), `channels` (64), `pyramids` (3), `branches` (3), `strides` (`[2, 2]` per pyramid), `pool_stride` (1) |
+
+1. `PBBN` is the 2D Pyramid Bottleneck Block Network of Bekhouche et al. ("Spatiotemporal CNN with Pyramid Bottleneck Blocks: Application to eye blinking detection", Neural Networks 152, 2022, doi:10.1016/j.neunet.2022.04.010), written from Section 3.3 and Fig. 4 of the paper, without its global pooling and classifier. A starting block (3x3 convolution, batch norm, ReLU, 3x3 max pooling) is followed by `pyramids` PB blocks. Branch b of a block has convolutions of size 2b-1, 2b-3, ..., 3, each with batch norm and ReLU, then a 1x1 convolution with the stride of the block and batch norm; the branches are added, then ReLU. Block i has `channels * 2**i` kernels. The paper names a network by its pyramids and branches: P3B3 has 3 blocks of 3 branches.
+2. Two arguments adapt it to text crops. `strides` gives the stride (height, width) of each block: the paper halves both sides in every block, while for CTC the width must keep one frame per position. `pool_stride` is the stride of the max pooling of the starting block: 1 in the paper; 2 halves both sides before the first block, whose large kernels otherwise run at the size of the input (on one L4 and batches of 192 crops of 32 x 100, P3B3 trains 2.3 times faster with it).
+3. Not in the paper: the convolutions have no bias, since batch norm follows each of them.
+4. `src/tysirai/packs/str/graphs/pbbn-p4b2-ctc.json` and `pbbn-p4b2-bilstm.json` are P4B2 with `pool_stride` 2 and strides `[2, 1]`, which gives 512 channels, height 1 and 50 frames for 32 x 100 crops, with the processing and tokenizer of the VGG CTC models: a linear CTC head (2.1M parameters), or a BiLSTM and a CTC head (5.0M). Their recipes, `src/tysirai/packs/str/recipes/pbbn-ctc-mjst-v1.yaml` and `pbbn-bilstm-mjst-v1.yaml`, train them as `crnn-mjst-v1.yaml` trains CRNN.
+
 ## 2. Differences from DTR
 
 1. **MORN.** DTR's `CustomMORNModel` called MORN in its training mode at evaluation: with probability 1/2 it returned the input resized to the target size, otherwise one rectification pass without refinement. Its output was random. `str.CustomMORNModel@1` runs MORAN's test mode with `enhance` refinement passes. The default, `enhance=0`, computes exactly the rectifying branch of DTR, the deterministic part of what DTR computed; `enhance=1` is MORAN's own default. The accuracy that DTR measured for MORAN-STR mixed the two branches, so the converted graph cannot reproduce it exactly.
@@ -146,6 +157,7 @@ Three sources could not be ported under Apache-2.0 (two of DTR, one of baudm/par
 |---|---|---|
 | `ImageProcessor`, `PermuteModule`, `SqueezeModule`, `AdaptiveAvgPoolModule`, `SRNTokenizer` | DTR | Apache-2.0 |
 | `CustomCNNv1` | DTR, from meijieru/crnn.pytorch | Apache-2.0 (DTR), MIT (crnn.pytorch) |
+| `PBBN` | Written here from the paper of Bekhouche et al. (Neural Networks 2022) | Apache-2.0 |
 | `VGGModel`, `ResNetModel` (`DTRB`), `TPSModel`, `TextRecognitionAttentionModel`, `CTCTokenizer`, `AttentionTokenizer` | DTR, from clovaai/deep-text-recognition-benchmark | Apache-2.0 |
 | `BiLSTMModel` | DTR, from clovaai/deep-text-recognition-benchmark and meijieru/crnn.pytorch (sequence-first layout) | Apache-2.0, MIT |
 | `ASTERTPSModel`, `ResNetModel` (`ASTER`), `ASTERSequenceModelingWrapper`, `ASTERTokenizer` | DTR, from ayumiymk/aster.pytorch | Apache-2.0 (DTR), MIT (aster.pytorch) |
