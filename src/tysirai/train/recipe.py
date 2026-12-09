@@ -46,6 +46,10 @@ class Data(_Strict):
     media: str = "image"
     target: str = "text"
     resize: tuple[int, int] | None = None
+    filter_targets: bool = False
+    """Keep only the samples whose target the CTC decoder can read: every character in its
+    alphabet (case folded as the loss does) and at most its `max_length` characters, as the
+    training code of the clova STR models does."""
 
 
 class Loss(_Strict):
@@ -60,6 +64,10 @@ class Optimizer(_Strict):
     weight_decay: float = 0.0
     momentum: float = 0.9
     """For `sgd` only."""
+    rho: float = Field(default=0.9, gt=0, lt=1)
+    """For `adadelta` only (torch's default; the clova STR models used 0.95)."""
+    eps: float = Field(default=1e-6, gt=0)
+    """For `adadelta` only (torch's default; the clova STR models used 1e-8)."""
 
 
 class Schedule(_Strict):

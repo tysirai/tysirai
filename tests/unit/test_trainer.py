@@ -245,3 +245,42 @@ def test_resume_refuses_a_changed_recipe(tmp_path: Path) -> None:
         train(_recipe(tmp_path, steps=4, seed=1), tmp_path / "run", data=_data(), device="cpu",
               resume=True)  # fmt: skip
     train(recipe, tmp_path / "run", data=_data(), device="cpu", resume=True)
+
+
+def test_filter_targets_keeps_what_the_decoder_reads(tmp_path: Path) -> None:
+    from tysirai.train.losses import LossError, target_filter
+
+    texts = ["ab", "a-b", "AB", "abababababa", "aaaaa"]  # aaaaa needs 9 frames, the model has 8
+    rows = _data(5).map(lambda r, i: {"text": texts[i]}, with_indices=True)
+    messages: list[str] = []
+    recipe = _recipe(tmp_path, steps=1, batch_size=2,
+                     data={"train": [{"dataset": "toy/Text@v1", "split": "train"}],
+                           "filter_targets": True},
+                     optimizer={"name": "adadelta", "lr": 1.0, "rho": 0.95,
+                                "eps": 1e-8})  # fmt: skip
+    train(recipe, tmp_path / "run", data=rows, device="cpu", progress=messages.append)
+    assert "filter_targets: kept 2 of 5 samples" in messages  # a-b, 11 > 8 characters, aaaaa
+    model = GraphModel(GRAPH)
+    with pytest.raises(LossError, match="ctc loss only"):
+        target_filter("cross_entropy", model, "cols:logits")
+
+
+def test_a_checkpoint_saves_weights_that_share_storage(tmp_path: Path) -> None:
+    from tysirai.train import checkpoint
+
+    class Tied(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            flat = torch.nn.Parameter(torch.arange(6.0))
+            self.a = torch.nn.Parameter(flat.data[:3])  # two views of one buffer, as cuDNN does
+            self.b = torch.nn.Parameter(flat.data[3:])
+
+    model = Tied()
+    opt = torch.optim.SGD(model.parameters(), lr=0.1)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: 1.0)
+    folder = checkpoint.save(tmp_path, 1, model, opt, sched)
+    other = Tied()
+    with torch.no_grad():
+        other.a.zero_()
+    assert checkpoint.load(folder, other, opt, sched) == 1
+    assert torch.equal(other.a, torch.tensor([0.0, 1.0, 2.0]))

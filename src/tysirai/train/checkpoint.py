@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from safetensors.torch import load_model, save_model
+from safetensors.torch import load_file, save_file
 from torch import nn
 
 WEIGHTS = "model.safetensors"
@@ -32,7 +32,9 @@ def save(
     tmp = folder / f".step-{step:09d}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
-    save_model(model, str(tmp / WEIGHTS))
+    # copies: cuDNN packs LSTM weights into one shared buffer, which save_model refuses
+    weights = {k: v.detach().to("cpu").contiguous().clone() for k, v in model.state_dict().items()}
+    save_file(weights, str(tmp / WEIGHTS))
     state = {
         "step": step,
         "optimizer": optimizer.state_dict(),
@@ -57,7 +59,7 @@ def load(
     checkpoint: Path, model: nn.Module, optimizer: Any, schedule: Any, scaler: Any = None
 ) -> int:
     """Restore the state of a checkpoint; return its step."""
-    load_model(model, str(checkpoint / WEIGHTS))
+    model.load_state_dict(load_file(str(checkpoint / WEIGHTS)))
     state = torch.load(checkpoint / STATE, map_location="cpu", weights_only=True)
     optimizer.load_state_dict(state["optimizer"])
     schedule.load_state_dict(state["schedule"])

@@ -42,6 +42,18 @@ checkpoint_every: 10000
 3. `cross_entropy` reads class scores `(B, K)` and integer targets.
 4. `schedule`: `constant`, `cosine` or `linear` decay to zero at the last step, after `warmup_steps` of linear warmup.
 5. `resize` is applied when the batch is made. Without it, the images of a batch must have the same size, unless the graph input accepts images of different sizes.
+6. `data.filter_targets: true` keeps only the samples whose label the CTC decoder can read: every character in its alphabet (case folded as the loss does), at most its `max_length` characters, and no more frames than the model gives (one per character, plus a blank between two equal characters; the frames are measured on the first sample, so set `resize`). The clova STR training code filters on the first two. Without the filter, a label that cannot be aligned to the frames of the model stops the training.
+7. `adadelta` takes `rho` and `eps` (torch's defaults 0.9 and 1e-6; the clova STR models used 0.95 and 1e-8).
+
+### 1.1 Reference recipe: CRNN on MJSynth and SynthText
+
+`src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml` retrains `tysirai/CRNN-STR@v1` from scratch with the settings of the clova training code (Adadelta, batch 192, 300,000 iterations). It needs local copies of MJSynth and SynthText, recognized by `tysirai data scan`. The SynthText copy is described by the catalog from commit `1339eb3` of [tysirai/catalog](https://github.com/tysirai/catalog) on. Until a published catalog version holds it, use a clone of that repository (`TYSIRAI_CATALOG=file:///path/to/catalog`); once it is published, unset `TYSIRAI_CATALOG` and run `tysirai catalog refresh`. The file lists where it differs from the clova code. The commands run from the root of a clone of tysirai/tysirai; in an installed package, the recipe is `recipes/crnn-mjst-v1.yaml` under the folder of `tysirai.packs.str` (`python -c "from importlib.resources import files; print(files('tysirai.packs.str') / 'recipes' / 'crnn-mjst-v1.yaml')"`).
+
+```bash
+tysirai data scan /path/to/MJSynth_STR /path/to/SynthText_STR
+tysirai train src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml --out runs/crnn-mjst
+tysirai evaluate file://runs/crnn-mjst/model --protocol str/benchmark@v1
+```
 
 ## 2. Output folder
 
