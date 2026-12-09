@@ -1,0 +1,68 @@
+"""face.ByteTrack@1 keeps a track id from frame to frame; the video reader gives the frames in
+order (face demo, step D4)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+import torch
+
+pytest.importorskip("supervision")
+
+from tysirai.packs.face.tracking import ByteTrack
+
+
+def _frame(tracker: ByteTrack, boxes: list[list[float]]) -> list[int]:
+    n = len(boxes)
+    out = tracker(
+        boxes=torch.tensor(boxes, dtype=torch.float32).reshape(n, 4),
+        scores=torch.full((n,), 0.9),
+        image=torch.zeros(n, dtype=torch.int64),
+        valid=torch.ones(1, max(n, 1), dtype=torch.bool)[:, :n],
+    )
+    return out["track"].tolist()
+
+
+def test_a_face_keeps_its_track_and_a_new_face_gets_a_new_one() -> None:
+    tracker = ByteTrack()
+    first = _frame(tracker, [[10, 10, 40, 40], [200, 50, 40, 40]])
+    second = _frame(tracker, [[203, 52, 40, 40], [12, 11, 40, 40]])  # same faces, swapped order
+    assert first[0] != first[1] and min(first) >= 0
+    assert second == [first[1], first[0]]
+    assert _frame(tracker, []) == []  # a frame without a face
+    third = _frame(tracker, [[14, 12, 40, 40], [400, 300, 40, 40]])
+    assert third[0] == first[0] and third[1] not in first
+    tracker.reset()
+    assert _frame(tracker, [[10, 10, 40, 40]])[0] >= 0
+
+
+def test_frames_of_one_call_are_tracked_in_order() -> None:
+    tracker = ByteTrack()
+    out = tracker(
+        boxes=torch.tensor([[10.0, 10, 40, 40], [12.0, 11, 40, 40]]),
+        scores=torch.tensor([0.9, 0.9]),
+        image=torch.tensor([0, 2]),  # frame 1 has no face
+        valid=torch.tensor([[True], [False], [True]]),
+    )
+    assert out["track"][0] == out["track"][1] >= 0
+
+
+def test_the_video_reader_gives_every_frame_in_order(tmp_path: Path) -> None:
+    cv2 = pytest.importorskip("cv2")
+    from tysirai.data.readers.video import read_video
+
+    path = tmp_path / "clip.avi"
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (32, 24))
+    for i in range(5):
+        writer.write(np.full((24, 32, 3), 40 * i, np.uint8))
+    writer.release()
+    frames = list(read_video(path))
+    assert [f.index for f in frames] == [0, 1, 2, 3, 4]
+    assert frames[0].image.shape == (3, 24, 32) and frames[0].image.dtype == torch.uint8
+    assert [round(f.time, 2) for f in frames] == [0.0, 0.1, 0.2, 0.3, 0.4]
+    assert int(frames[4].image.float().mean()) in range(150, 170)
+    assert [f.index for f in read_video(path, every=2)] == [0, 2, 4]
+    with pytest.raises(OSError):
+        next(read_video(tmp_path / "missing.avi"))
