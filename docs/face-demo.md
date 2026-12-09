@@ -58,4 +58,3 @@ On the lab GPU server, a generated 90-frame clip with two moving faces from UTKF
 
 1. The `stream` executor (step D5): the same graph live on a camera with link policies and control messages. Until then the demo runs the reference executor frame by frame.
 2. `split` and `merge` kinds that state a batch of faces in the ports; `face.EveryFace@1` stands in for the split.
-3. MiVOLO v2 is not yet published as `tysirai/MiVOLO-v2-Age@v1`; until it is, pass `--slot age=...` with a local copy.
