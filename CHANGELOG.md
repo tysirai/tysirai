@@ -8,9 +8,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 - `str.PBBN@1`, the Pyramid Bottleneck Block Network of Bekhouche et al. (Neural Networks
   2022) as a backbone of text crops, with a stride per block and for the pooling of the
-  starting block. `packs/str/graphs/` holds PBBN P4B2 with a CTC head and with a BiLSTM and a
-  CTC head, and `packs/str/recipes/pbbn-{ctc,bilstm}-mjst-v1.yaml` train them as the CRNN
-  recipe does (#208).
+  starting block. `src/tysirai/packs/str/graphs/` holds PBBN P4B2 with a CTC head and with a
+  BiLSTM and a CTC head, and `src/tysirai/packs/str/recipes/pbbn-{ctc,bilstm}-mjst-v1.yaml`
+  train them as the CRNN recipe does (#208).
 - Documentation site, built from `docs/` with Zensical (`zensical.toml`, the `docs`
   dependency group) and published at tysirai.com/docs with each release. New pages:
   Installation (the extras, GPU, from source, where the files are kept), Using a published
@@ -19,7 +19,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - `docs/adding-a-model.md`: how to port a model (nodes, graph, weights, card, fidelity set,
   zoo test), with `examples/porting/port_tiny_classifier.py`, which a unit test runs (#193).
 - Recipes: `data.filter_targets` keeps the samples whose label the CTC decoder can read, and
-  `adadelta` takes `rho` and `eps`. `packs/str/recipes/crnn-mjst-v1.yaml` retrains CRNN on
+  `adadelta` takes `rho` and `eps`. `src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml` retrains CRNN on
   MJSynth and SynthText with the settings of the clova training code (#188); its SynthText
   copy needs a catalog from tysirai/catalog#8 on.
 - `face.KeepOne@1`: glue from a detector that keeps every face to the nodes that take one face
