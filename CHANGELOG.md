@@ -6,6 +6,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `tysirai.runtime.stream.StreamExecutor`, the `stream` mode: executors as threads, `FIFO`,
+  `LIFO`, `CONSTANT` and `BROADCAST` links from the `runtime` section, `set_param` between
+  steps, and the outputs of the reference executor on lossless links (face demo, step D5).
 - `scripts/age_mivolo_original.py`: runs the original MiVOLO v2 code (timm 0.8.13.dev0) on
   the fidelity set of `age.MiVOLO@1`; the ages agree within 0.000008 years (#116).
 - `str.PBBN@1`, the Pyramid Bottleneck Block Network of Bekhouche et al. (Neural Networks

@@ -1,1 +1,229 @@
-"""Stream executor."""
+"""Stream executor (TYSIR.md 7.1, 7.2, 7.4 and 7.5; decision 40).
+
+The nodes of a graph are grouped into executors, one thread each (by default one executor per
+node). Inside an executor, nodes run in topological order with direct values; between
+executors, values go through links with the policy of the producer key in the `runtime`
+section (`FIFO` by default). Items carry the sequence number of their input, so a node that
+reads two paths, one of which dropped items, gets values of the same input.
+
+The nodes are built by the reference executor, so on lossless links `run` yields the outputs of
+`Executor.forward`, input by input and in order.
+
+Built on: torch (through the reference executor), threading, queue.
+"""
+
+from __future__ import annotations
+
+import queue
+import threading
+from collections.abc import Iterable, Iterator
+from typing import Any
+
+import torch
+
+from tysirai.core.executor import ExecutionError, Executor
+from tysirai.core.graph import Graph
+from tysirai.runtime.control import SetParam
+from tysirai.runtime.links import END, Closed, Link
+
+__all__ = ["StreamExecutor"]
+
+
+class StreamExecutor:
+    """Runs a validated graph on a stream of inputs.
+
+    `executors` maps an executor name to its node names; nodes not listed get an executor of
+    their own. An executor may read only from earlier executors.
+    """
+
+    def __init__(
+        self,
+        graph: Graph,
+        *,
+        executors: dict[str, list[str]] | None = None,
+        device: torch.device | str | None = None,
+    ) -> None:
+        self.eager = Executor(graph, device=device)
+        self.graph = graph
+        order = self.eager.order
+        groups = {k: list(v) for k, v in (executors or {}).items()}
+        owner: dict[str, str] = {}
+        for group, names in groups.items():
+            for name in names:
+                if name not in order or name in owner:
+                    raise ValueError(f"executor {group!r}: unknown or repeated node {name!r}")
+                owner[name] = group
+        for name in order:
+            if name not in owner:
+                groups[name] = [name]
+                owner[name] = name
+        rank = {g: min(order.index(n) for n in names) for g, names in groups.items()}
+        self.groups = {
+            g: sorted(groups[g], key=order.index) for g in sorted(groups, key=rank.__getitem__)
+        }
+        self.owner = owner
+        self.reads: dict[str, list[str]] = {}
+        """Executor (or `""` for the caller) to the keys it reads from outside."""
+        for group, names in self.groups.items():
+            keys: list[str] = []
+            for name in names:
+                for ref in graph.nodes[name].inputs.values():
+                    producer = ref.partition(":")[0] if ":" in ref else None
+                    if producer in names or ref in keys:
+                        continue
+                    if producer is not None and rank[owner[producer]] > rank[group]:
+                        raise ValueError(f"executor {group!r} reads {ref!r} of a later executor")
+                    keys.append(ref)
+            self.reads[group] = keys
+        self.reads[""] = sorted(set(graph.document.outputs.values()))
+        runtime = graph.document.runtime
+        self.edges = runtime.edges if runtime is not None else {}
+        for group, keys in self.reads.items():
+            if group and keys and all(self._policy(k) == "CONSTANT" for k in keys):
+                raise ValueError(f"executor {group!r} reads CONSTANT links only")
+        self.links: dict[str, dict[str, Link]] = {}
+        self._control: dict[str, queue.SimpleQueue[SetParam]] = {}
+
+    def _policy(self, key: str) -> str:
+        spec = self.edges.get(key)
+        return spec.policy if spec is not None else "FIFO"
+
+    def set_param(self, node: str, name: str, value: Any) -> None:
+        """Set an attribute of a built node; its executor applies it before its next step."""
+        if node not in self.owner or not hasattr(self.eager.node(node), name):
+            raise ValueError(f"node {node!r} has no parameter {name!r}")
+        self._control.setdefault(self.owner[node], queue.SimpleQueue()).put(
+            SetParam(node, name, value)
+        )
+
+    def dropped(self) -> dict[str, int]:
+        """Items dropped by the `LIFO` links of the current run, per producer key."""
+        out: dict[str, int] = {}
+        for links in self.links.values():
+            for key, link in links.items():
+                if link.policy == "LIFO":
+                    out[key] = out.get(key, 0) + link.dropped
+        return out
+
+    def run(self, inputs: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+        """Yield the public outputs of each input that reaches the end of the graph."""
+        self.links = {
+            group: {key: self._link(key) for key in keys} for group, keys in self.reads.items()
+        }
+        self.errors: list[BaseException] = []
+        threads = [threading.Thread(target=self._source, args=(inputs,), daemon=True)]
+        threads += [
+            threading.Thread(target=self._executor, args=(group,), daemon=True)
+            for group in self.groups
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            while True:
+                try:
+                    got = _gather(self.links[""])
+                except Closed:
+                    break
+                if got is None:
+                    break
+                values = got[1]
+                yield {public: values[ref] for public, ref in self.graph.document.outputs.items()}
+        finally:
+            self._close()
+            for thread in threads:
+                thread.join(timeout=5)
+        if self.errors:
+            error = self.errors[0]
+            if isinstance(error, ExecutionError):
+                raise error
+            raise ExecutionError(f"stream failed: {error}") from error
+
+    def _link(self, key: str) -> Link:
+        spec = self.edges.get(key)
+        return Link(spec.policy, spec.max) if spec is not None else Link()
+
+    def _consumers(self, key: str) -> list[Link]:
+        return [links[key] for links in self.links.values() if key in links]
+
+    def _close(self) -> None:
+        for links in self.links.values():
+            for link in links.values():
+                link.close()
+
+    def _fail(self, error: BaseException) -> None:
+        self.errors.append(error)
+        self._close()
+
+    def _send(self, keys: Iterable[str], seq: int, values: dict[str, Any]) -> None:
+        for key in keys:
+            for link in self._consumers(key):
+                link.put((seq, values[key]))
+
+    def _finish(self, keys: Iterable[str]) -> None:
+        for key in keys:
+            for link in self._consumers(key):
+                link.put(END)
+
+    def _source(self, inputs: Iterable[dict[str, Any]]) -> None:
+        names = set(self.graph.document.inputs)
+        try:
+            for seq, item in enumerate(inputs):
+                if set(item) != names:
+                    missing, unknown = sorted(names - set(item)), sorted(set(item) - names)
+                    raise ExecutionError(f"inputs: missing {missing}, unknown {unknown}")
+                self._send(names, seq, item)
+            self._finish(names)
+        except Closed:
+            pass
+        except BaseException as exc:
+            self._fail(exc)
+
+    def _executor(self, group: str) -> None:
+        names = self.groups[group]
+        outputs = {f"{name}:{port}" for name in names for port in self.eager.node(name).wanted} & {
+            key for keys in self.reads.values() for key in keys
+        }
+        control = self._control.setdefault(group, queue.SimpleQueue())
+        try:
+            while True:
+                got = _gather(self.links[group])
+                if got is None:
+                    break
+                seq, values = got
+                while not control.empty():
+                    message = control.get()
+                    setattr(self.eager.node(message.node), message.name, message.value)
+                for name in names:
+                    self.eager.step(name, values)
+                self._send(outputs, seq, values)
+            self._finish(outputs)
+        except Closed:
+            pass
+        except BaseException as exc:
+            self._fail(exc)
+
+
+def _gather(links: dict[str, Link]) -> tuple[int, dict[str, Any]] | None:
+    """One value per link, all of the same input; `None` at the end of the stream.
+
+    Links that dropped items are ahead: the others skip their older items to catch up.
+    """
+    streams = {k: link for k, link in links.items() if link.policy != "CONSTANT"}
+    items = {k: link.get() for k, link in streams.items()}
+    while True:
+        if any(item is END for item in items.values()):
+            return None
+        top = max(item[0] for item in items.values())
+        behind = [k for k, item in items.items() if item[0] < top]
+        if not behind:
+            break
+        for k in behind:
+            items[k] = streams[k].get()
+    values = {k: item[1] for k, item in items.items()}
+    for k, link in links.items():
+        if link.policy == "CONSTANT":
+            item = link.get()
+            if item is END:
+                return None
+            values[k] = item[1]
+    return top, values
