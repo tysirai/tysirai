@@ -6,6 +6,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- The face demo ([face demo](docs/face-demo.md), step D6): `face.EDifFIQA@1` (face quality,
+  eDifFIQA(T) of the OpenCV Zoo), `face.AdaFace@1` (AdaFace IR-101 of CVLface, ported, from
+  `model.safetensors` only), `face.Gallery@1` (identity only with a gallery given at run time),
+  `examples/stacks/face_demo.json`, and in `scripts/face_demo.py` a gallery of consenting
+  people and an annotated video.
 - `face.EveryFace@1` and `examples/stacks/face_age_all.json`: the age model runs on every face
   of an image (MiVOLO v2 by default) and returns one age per face, with its box, its score and
   the index of its image (face demo, step D3).
