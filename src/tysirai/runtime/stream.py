@@ -14,6 +14,7 @@ Built on: torch (through the reference executor), threading, queue.
 
 from __future__ import annotations
 
+import contextlib
 import queue
 import threading
 from collections.abc import Iterable, Iterator
@@ -120,13 +121,13 @@ class StreamExecutor:
         blocked in `next(inputs)` (a camera that waits for a frame), the thread ends at its
         next item, not before; a source that can block for long should time out by itself.
         """
-        self.links = {
-            group: {key: self._link(key) for key in keys} for group, keys in self.reads.items()
-        }
-        self.errors: list[BaseException] = []
-        threads = [threading.Thread(target=self._source, args=(inputs,), daemon=True)]
+        run = _Run(
+            {group: {key: self._link(key) for key in keys} for group, keys in self.reads.items()}
+        )
+        self.links = run.links  # for `dropped`; the threads of this run use `run` only
+        threads = [threading.Thread(target=self._source, args=(run, inputs), daemon=True)]
         threads += [
-            threading.Thread(target=self._executor, args=(group,), daemon=True)
+            threading.Thread(target=self._executor, args=(run, group), daemon=True)
             for group in self.groups
         ]
         for thread in threads:
@@ -134,7 +135,7 @@ class StreamExecutor:
         try:
             while True:
                 try:
-                    got = _gather(self.links[""])
+                    got = _gather(run.links[""])
                 except Closed:
                     break
                 if got is None:
@@ -142,11 +143,11 @@ class StreamExecutor:
                 values = got[1]
                 yield {public: values[ref] for public, ref in self.graph.document.outputs.items()}
         finally:
-            self._close()
+            run.close()
             for thread in threads:
                 thread.join(timeout=5)
-        if self.errors:
-            error = self.errors[0]
+        if run.errors:
+            error = run.errors[0]
             if isinstance(error, ExecutionError):
                 raise error
             raise ExecutionError(f"stream failed: {error}") from error
@@ -155,65 +156,84 @@ class StreamExecutor:
         spec = self.edges.get(key)
         return Link(spec.policy, spec.max) if spec is not None else Link()
 
-    def _consumers(self, key: str) -> list[Link]:
-        return [links[key] for links in self.links.values() if key in links]
-
-    def _close(self) -> None:
-        for links in self.links.values():
-            for link in links.values():
-                link.close()
-
-    def _fail(self, error: BaseException) -> None:
-        self.errors.append(error)
-        self._close()
-
-    def _send(self, keys: Iterable[str], seq: int, values: dict[str, Any]) -> None:
-        for key in keys:
-            for link in self._consumers(key):
-                link.put((seq, values[key]))
-
-    def _finish(self, keys: Iterable[str]) -> None:
-        for key in keys:
-            for link in self._consumers(key):
-                link.put(END)
-
-    def _source(self, inputs: Iterable[dict[str, Any]]) -> None:
+    def _source(self, run: _Run, inputs: Iterable[dict[str, Any]]) -> None:
         names = set(self.graph.document.inputs)
         try:
-            for seq, item in enumerate(inputs):
-                if set(item) != names:
-                    missing, unknown = sorted(names - set(item)), sorted(set(item) - names)
-                    raise ExecutionError(f"inputs: missing {missing}, unknown {unknown}")
-                self._send(names, seq, item)
-            self._finish(names)
+            with run.modes():
+                for seq, item in enumerate(inputs):
+                    if set(item) != names:
+                        missing, unknown = sorted(names - set(item)), sorted(set(item) - names)
+                        raise ExecutionError(f"inputs: missing {missing}, unknown {unknown}")
+                    run.send(names, seq, item)
+                run.finish(names)
         except Closed:
             pass
         except BaseException as exc:
-            self._fail(exc)
+            run.fail(exc)
 
-    def _executor(self, group: str) -> None:
+    def _executor(self, run: _Run, group: str) -> None:
         names = self.groups[group]
         outputs = {f"{name}:{port}" for name in names for port in self.eager.node(name).wanted} & {
             key for keys in self.reads.values() for key in keys
         }
         control = self._control.setdefault(group, queue.SimpleQueue())
         try:
-            while True:
-                got = _gather(self.links[group])
-                if got is None:
-                    break
-                seq, values = got
-                while not control.empty():
-                    message = control.get()
-                    setattr(self.eager.node(message.node), message.name, message.value)
-                for name in names:
-                    self.eager.step(name, values)
-                self._send(outputs, seq, values)
-            self._finish(outputs)
+            with run.modes():
+                while True:
+                    got = _gather(run.links[group])
+                    if got is None:
+                        break
+                    seq, values = got
+                    while not control.empty():
+                        message = control.get()
+                        setattr(self.eager.node(message.node), message.name, message.value)
+                    for name in names:
+                        self.eager.step(name, values)
+                    run.send(outputs, seq, values)
+                run.finish(outputs)
         except Closed:
             pass
         except BaseException as exc:
-            self._fail(exc)
+            run.fail(exc)
+
+
+class _Run:
+    """The links, errors and autograd modes of one call of `run`, shared by its threads only,
+    so a thread of a stopped run never writes into a later run."""
+
+    def __init__(self, links: dict[str, dict[str, Link]]) -> None:
+        self.links = links
+        self.errors: list[BaseException] = []
+        self.grad = torch.is_grad_enabled()  # thread-local in torch: the workers copy them
+        self.inference = torch.is_inference_mode_enabled()
+
+    def modes(self) -> contextlib.ExitStack:
+        stack = contextlib.ExitStack()
+        stack.enter_context(torch.inference_mode(self.inference))
+        stack.enter_context(torch.set_grad_enabled(self.grad))
+        return stack
+
+    def consumers(self, key: str) -> list[Link]:
+        return [links[key] for links in self.links.values() if key in links]
+
+    def close(self) -> None:
+        for links in self.links.values():
+            for link in links.values():
+                link.close()
+
+    def fail(self, error: BaseException) -> None:
+        self.errors.append(error)
+        self.close()
+
+    def send(self, keys: Iterable[str], seq: int, values: dict[str, Any]) -> None:
+        for key in keys:
+            for link in self.consumers(key):
+                link.put((seq, values[key]))
+
+    def finish(self, keys: Iterable[str]) -> None:
+        for key in keys:
+            for link in self.consumers(key):
+                link.put(END)
 
 
 def _gather(links: dict[str, Link]) -> tuple[int, dict[str, Any]] | None:

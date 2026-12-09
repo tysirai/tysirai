@@ -141,3 +141,33 @@ def test_bad_executors_and_inputs() -> None:
     assert len(list(stream.run(items(3)))) == 3
     with pytest.raises(ExecutionError, match="missing"):
         list(StreamExecutor(graph()).run([{"y": torch.ones(1, 1)}]))
+
+
+@register_node("streamtest.Linear@1")
+class Linear(Node):
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": _X}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear = torch.nn.Linear(3, 3)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": self.linear(inputs["x"])}
+
+
+def test_workers_use_the_inference_mode_of_the_caller() -> None:
+    g = Graph.build(
+        {
+            "schema": "graph/1",
+            "inputs": {"x": "features"},
+            "nodes": {"l": {"type": "streamtest.Linear@1", "inputs": {"x": "x"}}},
+            "outputs": {"y": "l:y"},
+        }
+    )
+    stream = StreamExecutor(g)
+    with torch.inference_mode():
+        out = list(stream.run([{"x": torch.ones(1, 3)}]))
+    assert out[0]["y"].is_inference()
+    out = list(stream.run([{"x": torch.ones(1, 3)}]))
+    assert out[0]["y"].requires_grad  # grad stays on when the caller has it on
