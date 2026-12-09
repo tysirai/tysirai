@@ -20,6 +20,7 @@ Existing age estimators, ported as nodes of the age pack, with their weights loa
 3. MiVOLO reads a face crop and a person crop. Here it gets the face crop of the protocol prefix (YuNet and 5-point alignment), not the crops of its own YOLO detector, and the person crop is the zero image that the original preprocessing uses for a missing crop. Its results on the age protocols can therefore differ from those of its paper.
 4. Preprocessing as the original: resize to 384 x 384 with OpenCV (a square crop needs no letterbox padding), scale to [0, 1], ImageNet normalization.
 5. The configuration is `catalog/configs/age/MiVOLO-v2-Age/config.json`; `scripts/age_models.py stage` writes the model folder, the fidelity set (8 drawn faces, no photograph of a person) and the card.
+6. The port was checked against the original code: `scripts/age_mivolo_original.py` runs the remote code of `iitolstykh/mivolo_v2` with the MiVOLO repository (commit 37475e3f) and timm 0.8.13.dev0 in a separate environment, on the inputs of the fidelity set, both in float32 on CPU. The largest difference of the 8 ages was 0.000008 years, within the tolerance of the card (0.001).
 
 ## 2. FairFace age groups (ViT-B/16)
 
