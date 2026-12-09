@@ -45,6 +45,30 @@ def test_an_output_cannot_be_the_input_video(tmp_path: Path) -> None:
         face_demo.check_outputs(str(video), [str(tmp_path / "." / "clip.avi")])
 
 
+def test_threshold_commands_reach_the_detector_and_bad_ones_are_ignored() -> None:
+    class Stream:
+        def __init__(self) -> None:
+            self.calls: list[tuple] = []
+
+        def set_param(self, node: str, name: str, value: float) -> None:
+            self.calls.append((node, name, value))
+
+    stream = Stream()
+    face_demo.control(stream, "det/yunet", ["threshold 0.8\n", "threshold 2\n", "hello\n"])
+    assert stream.calls == [("det/yunet", "score_threshold", 0.8)]
+
+
+def test_the_detector_is_found_by_its_threshold() -> None:
+    class Executor:
+        def __init__(self) -> None:
+            self.keys = {"align": "a", "det/yunet": "b"}
+
+        def node(self, name: str) -> object:
+            return type("N", (), {"score_threshold": 0.6} if name == "det/yunet" else {})()
+
+    assert face_demo.detector_node(Executor()) == "det/yunet"
+
+
 def test_the_two_outputs_cannot_be_one_file(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="twice"):
         face_demo.check_outputs("0", [str(tmp_path / "a.mp4"), str(tmp_path / "." / "a.mp4")])
@@ -113,3 +137,26 @@ def test_the_gallery_takes_the_largest_face_and_the_mean_per_person(tmp_path: Pa
 
     with pytest.raises(SystemExit, match="no face"):
         face_demo.load_gallery(stack, tmp_path / "empty", "cpu")
+
+
+def test_a_late_output_keeps_its_time_but_not_its_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    import torch
+
+    from tysirai.data.readers.video import Frame
+
+    class Stream:  # every frame read before the first output, as in a stall
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def run_indexed(self, inputs):  # type: ignore[no-untyped-def]
+            n = sum(1 for _ in inputs)
+            yield from ((seq, {}) for seq in (0, n - 1))
+
+    monkeypatch.setattr(face_demo, "StreamExecutor", Stream)
+    monkeypatch.setattr(face_demo, "detector_node", lambda executor: "det")
+    monkeypatch.setattr(face_demo, "control", lambda *args: None)
+    frames = (Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8)) for i in range(100))
+    stack = type("Stack", (), {"executor": None})()
+    (first, _), (last, _) = face_demo.streamed(stack, frames, "cpu")
+    assert (first.index, first.time, first.image.numel()) == (0, 0.0, 0)
+    assert last.index == 99 and last.image.numel() == 12
