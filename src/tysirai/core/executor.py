@@ -85,24 +85,28 @@ class Executor(nn.Module):
             raise ExecutionError(f"inputs: missing {sorted(missing)}, unknown {sorted(unknown)}")
         values: dict[str, Any] = dict(inputs)
         for name in self.order:
-            node = self.node(name)
-            bound = self.graph.nodes[name]
-            kwargs = {port: values[ref] for port, ref in bound.inputs.items()}
-            try:
-                result = node(**kwargs)
-            except Exception as exc:
-                where = f"node {name!r} ({bound.node_type.name})"
-                raise ExecutionError(f"{where} failed: {exc}") from exc
-            if not isinstance(result, dict):
-                raise ExecutionError(f"node {name!r} returned {type(result).__name__}, not a dict")
-            for port in node.wanted:
-                if port not in result:
-                    raise ExecutionError(f"node {name!r} did not return output {port!r}")
-            for port, value in result.items():
-                values[f"{name}:{port}"] = value
+            self.step(name, values)
         outputs = {public: values[ref] for public, ref in self.graph.document.outputs.items()}
         extra = {key: values[key] for key in self.extra_outputs}
         return {"outputs": outputs, "values": extra}
+
+    def step(self, name: str, values: dict[str, Any]) -> None:
+        """Run one node on `values` (input names and `node:port` keys) and add its outputs."""
+        node = self.node(name)
+        bound = self.graph.nodes[name]
+        kwargs = {port: values[ref] for port, ref in bound.inputs.items()}
+        try:
+            result = node(**kwargs)
+        except Exception as exc:
+            where = f"node {name!r} ({bound.node_type.name})"
+            raise ExecutionError(f"{where} failed: {exc}") from exc
+        if not isinstance(result, dict):
+            raise ExecutionError(f"node {name!r} returned {type(result).__name__}, not a dict")
+        for port in node.wanted:
+            if port not in result:
+                raise ExecutionError(f"node {name!r} did not return output {port!r}")
+        for port, value in result.items():
+            values[f"{name}:{port}"] = value
 
 
 def _module_keys(names: list[str]) -> dict[str, str]:

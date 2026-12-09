@@ -6,6 +6,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `tysirai.runtime.stream.StreamExecutor`, the `stream` mode: executors as threads, `FIFO`,
+  `LIFO`, `CONSTANT` and `BROADCAST` links from the `runtime` section, `set_param` between
+  steps, and the outputs of the reference executor on lossless links (face demo, step D5).
 - `face.EveryFace@1` and `examples/stacks/face_age_all.json`: the age model runs on every face
   of an image (MiVOLO v2 by default) and returns one age per face, with its box, its score and
   the index of its image (face demo, step D3).
