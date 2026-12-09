@@ -51,9 +51,13 @@ def _alphabet(model: GraphModel, logits: str) -> list[str]:
     return list(_decoder(model, logits).character)
 
 
-def target_filter(kind: str, model: GraphModel, logits: str) -> Callable[[str], bool]:
+def target_filter(
+    kind: str, model: GraphModel, logits: str, frames: int | None = None
+) -> Callable[[str], bool]:
     """For `data.filter_targets`: True for a target the CTC decoder can read (every character
-    in its alphabet once case folded as the loss does, at most its `max_length` characters)."""
+    in its alphabet once case folded as the loss does, at most its `max_length` characters)
+    and that the CTC loss can align to `frames` frames (one per character, plus a blank
+    between two equal characters)."""
     if kind != "ctc":
         raise LossError("data.filter_targets applies to the ctc loss only")
     decoder = _decoder(model, logits)
@@ -63,7 +67,10 @@ def target_filter(kind: str, model: GraphModel, logits: str) -> Callable[[str], 
 
     def fits(text: str) -> bool:
         text = text if cased else text.lower()
-        return (limit is None or len(text) <= limit) and all(c in known for c in text)
+        if (limit is not None and len(text) > limit) or any(c not in known for c in text):
+            return False
+        need = len(text) + sum(a == b for a, b in pairwise(text))
+        return frames is None or need <= frames
 
     return fits
 

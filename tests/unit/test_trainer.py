@@ -250,8 +250,8 @@ def test_resume_refuses_a_changed_recipe(tmp_path: Path) -> None:
 def test_filter_targets_keeps_what_the_decoder_reads(tmp_path: Path) -> None:
     from tysirai.train.losses import LossError, target_filter
 
-    rows = _data(4).map(lambda r, i: {"text": ["ab", "a-b", "AB", "abababababa"][i]},
-                        with_indices=True)  # fmt: skip
+    texts = ["ab", "a-b", "AB", "abababababa", "aaaaa"]  # aaaaa needs 9 frames, the model has 8
+    rows = _data(5).map(lambda r, i: {"text": texts[i]}, with_indices=True)
     messages: list[str] = []
     recipe = _recipe(tmp_path, steps=1, batch_size=2,
                      data={"train": [{"dataset": "toy/Text@v1", "split": "train"}],
@@ -259,7 +259,7 @@ def test_filter_targets_keeps_what_the_decoder_reads(tmp_path: Path) -> None:
                      optimizer={"name": "adadelta", "lr": 1.0, "rho": 0.95,
                                 "eps": 1e-8})  # fmt: skip
     train(recipe, tmp_path / "run", data=rows, device="cpu", progress=messages.append)
-    assert "filter_targets: kept 2 of 4 samples" in messages  # 'a-b' and 11 > 8 characters dropped
+    assert "filter_targets: kept 2 of 5 samples" in messages  # a-b, 11 > 8 characters, aaaaa
     model = GraphModel(GRAPH)
     with pytest.raises(LossError, match="ctc loss only"):
         target_filter("cross_entropy", model, "cols:logits")

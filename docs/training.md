@@ -42,7 +42,7 @@ checkpoint_every: 10000
 3. `cross_entropy` reads class scores `(B, K)` and integer targets.
 4. `schedule`: `constant`, `cosine` or `linear` decay to zero at the last step, after `warmup_steps` of linear warmup.
 5. `resize` is applied when the batch is made. Without it, the images of a batch must have the same size, unless the graph input accepts images of different sizes.
-6. `data.filter_targets: true` keeps only the samples whose label the CTC decoder can read: every character in its alphabet (case folded as the loss does) and at most its `max_length` characters. The clova STR training code filters its data in the same way. Without it, a label that cannot be aligned to the frames of the model stops the training.
+6. `data.filter_targets: true` keeps only the samples whose label the CTC decoder can read: every character in its alphabet (case folded as the loss does), at most its `max_length` characters, and no more frames than the model gives (one per character, plus a blank between two equal characters; the frames are measured on the first sample, so set `resize`). The clova STR training code filters on the first two. Without the filter, a label that cannot be aligned to the frames of the model stops the training.
 7. `adadelta` takes `rho` and `eps` (torch's defaults 0.9 and 1e-6; the clova STR models used 0.95 and 1e-8).
 
 ### 1.1 Reference recipe: CRNN on MJSynth and SynthText
