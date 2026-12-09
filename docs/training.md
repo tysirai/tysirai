@@ -47,7 +47,7 @@ checkpoint_every: 10000
 
 ### 1.1 Reference recipe: CRNN on MJSynth and SynthText
 
-`src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml` retrains `tysirai/CRNN-STR@v1` from scratch with the settings of the clova training code (Adadelta, batch 192, 300,000 iterations). It needs local copies of MJSynth and SynthText, recognized by `tysirai data scan`. The SynthText copy is described by the catalog from commit `1339eb3` of [tysirai/catalog](https://github.com/tysirai/catalog) on. Until a published catalog version holds it, use a clone of that repository (`TYSIRAI_CATALOG=file:///path/to/catalog`); once it is published, run `tysirai catalog refresh`. The file lists where it differs from the clova code.
+`src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml` retrains `tysirai/CRNN-STR@v1` from scratch with the settings of the clova training code (Adadelta, batch 192, 300,000 iterations). It needs local copies of MJSynth and SynthText, recognized by `tysirai data scan`. The SynthText copy is described by the catalog from commit `1339eb3` of [tysirai/catalog](https://github.com/tysirai/catalog) on. Until a published catalog version holds it, use a clone of that repository (`TYSIRAI_CATALOG=file:///path/to/catalog`); once it is published, unset `TYSIRAI_CATALOG` and run `tysirai catalog refresh`. The file lists where it differs from the clova code. The commands run from the root of a clone of tysirai/tysirai; in an installed package, the recipe is `recipes/crnn-mjst-v1.yaml` under the folder of `tysirai.packs.str` (`python -c "from importlib.resources import files; print(files('tysirai.packs.str') / 'recipes' / 'crnn-mjst-v1.yaml')"`).
 
 ```bash
 tysirai data scan /path/to/MJSynth_STR /path/to/SynthText_STR
