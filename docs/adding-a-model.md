@@ -30,8 +30,13 @@ graph = {
     "schema": "graph/1",
     "task": "cls/toy",
     "inputs": {"features": "features"},
-    "nodes": {"net": {"type": "example.TinyClassifier@1", "args": {"hidden": 32},
-                      "inputs": {"features": "features"}}},
+    "nodes": {
+        "net": {
+            "type": "example.TinyClassifier@1",
+            "args": {"hidden": 32},
+            "inputs": {"features": "features"},
+        }
+    },
     "outputs": {"class:logits": "net:logits"},
 }
 model = GraphModel(graph).eval()
@@ -57,9 +62,13 @@ Run the original code and the port on the same inputs and compare the outputs: e
 ```python
 model.save_pretrained(folder)
 make_fidelity_set(model, {"features": x}, folder / "fidelity")
-card = make_card(folder, name="example/TinyClassifier", version="v1",
-                 licenses={"code": "Apache-2.0", "weights": "Apache-2.0", "training_data": "unknown"},
-                 fidelity={"set": "fidelity", "tolerances": {"class:logits": {"atol": 1e-6, "rtol": 1e-5}}})
+card = make_card(
+    folder,
+    name="example/TinyClassifier",
+    version="v1",
+    licenses={"code": "Apache-2.0", "weights": "Apache-2.0", "training_data": "unknown"},
+    fidelity={"set": "fidelity", "tolerances": {"class:logits": {"atol": 1e-6, "rtol": 1e-5}}},
+)
 card.save(folder)
 check_card(folder)
 ```
