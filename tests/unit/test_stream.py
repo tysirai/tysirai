@@ -96,6 +96,24 @@ def test_lifo_input_drops_old_items_and_paths_stay_aligned() -> None:
         assert torch.equal(out["out"], eager(x=x)["out"])
 
 
+def test_reuses_an_executor_and_overrides_edges() -> None:
+    from tysirai.core.schema.runtime import EdgeSpec
+
+    eager = Executor(graph())
+    stream = StreamExecutor(eager, edges={"x": EdgeSpec(policy="LIFO", max=1)})
+    assert stream.eager is eager  # same nodes: loaded weights and galleries are shared
+    eager.node("p").delay = 0.01
+    got = list(stream.run_indexed(items(100)))
+    seqs = [seq for seq, _ in got]
+    assert 0 < len(got) < 100 and seqs == sorted(seqs) and len(set(seqs)) == len(seqs)
+    for seq, out in got:  # the index names the input the output came from
+        assert torch.equal(out["first"], torch.full((2, 3), 2.0 * seq + 1))
+
+
+def test_run_indexed_is_dense_on_lossless_links() -> None:
+    assert [seq for seq, _ in StreamExecutor(graph()).run_indexed(items(20))] == list(range(20))
+
+
 def test_set_param_applies_between_steps() -> None:
     stream = StreamExecutor(graph())
     gate = threading.Event()

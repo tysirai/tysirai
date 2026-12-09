@@ -200,6 +200,7 @@ class YuNetDetector(Node):
             array = cv2.resize(array, size, interpolation=cv2.INTER_AREA)
         detector = self.load()
         detector.setInputSize((array.shape[1], array.shape[0]))
+        detector.setScoreThreshold(self.score_threshold)  # read at each step: set_param works
         _, faces = detector.detect(array)
         if faces is None:
             return np.zeros((0, 15), np.float32)
