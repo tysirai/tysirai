@@ -263,3 +263,24 @@ def test_filter_targets_keeps_what_the_decoder_reads(tmp_path: Path) -> None:
     model = GraphModel(GRAPH)
     with pytest.raises(LossError, match="ctc loss only"):
         target_filter("cross_entropy", model, "cols:logits")
+
+
+def test_a_checkpoint_saves_weights_that_share_storage(tmp_path: Path) -> None:
+    from tysirai.train import checkpoint
+
+    class Tied(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            flat = torch.nn.Parameter(torch.arange(6.0))
+            self.a = torch.nn.Parameter(flat.data[:3])  # two views of one buffer, as cuDNN does
+            self.b = torch.nn.Parameter(flat.data[3:])
+
+    model = Tied()
+    opt = torch.optim.SGD(model.parameters(), lr=0.1)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: 1.0)
+    folder = checkpoint.save(tmp_path, 1, model, opt, sched)
+    other = Tied()
+    with torch.no_grad():
+        other.a.zero_()
+    assert checkpoint.load(folder, other, opt, sched) == 1
+    assert torch.equal(other.a, torch.tensor([0.0, 1.0, 2.0]))
