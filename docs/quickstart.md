@@ -9,19 +9,8 @@ pip install tysirai
 tysirai --version
 ```
 
-From source (for development, or before a release is on PyPI):
-
-```bash
-git clone --recurse-submodules https://github.com/tysirai/tysirai
-cd tysirai
-pip install .
-```
-
-With uv, run `uv sync` instead, and prefix the commands below with `uv run` (for example
-`uv run tysirai --version`), or activate `.venv` first. `uv sync` installs the CPU build of
-PyTorch; for a GPU, see [the GPU setup](../CONTRIBUTING.md#setup).
-
-TysirAI needs Python 3.11 or newer and PyTorch 2.4 or newer.
+TysirAI needs Python 3.11 or newer and PyTorch 2.4 or newer. [Installation](installation.md)
+gives the extras, the GPU setup and the install from source.
 
 ## 2. Write a graph
 
@@ -102,5 +91,6 @@ the model into the local cache and prints its folder and resolved version.
 
 ## Next
 
+- [Using a published model](using-models.md): load a model by name, run it, evaluate it.
 - [The graph format](graph-format.md): every field, node kinds, port types and versions.
-- More examples: the [`examples/`](../examples) folder.
+- More examples: the [`examples/`](https://github.com/tysirai/tysirai/tree/main/examples) folder.
