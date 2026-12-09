@@ -22,7 +22,10 @@ from tysirai.core.types import Port, Tensor
 
 
 def _conv(c_in: int, c_out: int, k: int, stride: Sequence[int] = (1, 1)) -> list[nn.Module]:
-    return [nn.Conv2d(c_in, c_out, k, tuple(stride), k // 2, bias=False), nn.BatchNorm2d(c_out)]
+    return [
+        nn.Conv2d(c_in, c_out, k, (stride[0], stride[1]), k // 2, bias=False),
+        nn.BatchNorm2d(c_out),
+    ]
 
 
 class PyramidBottleneck(nn.Module):
@@ -59,7 +62,9 @@ class PBBN(Node):
 
     `strides` gives the stride (height, width) of the last convolution of each block. The
     paper halves both sides in every block (`[2, 2]`); for text, the later blocks halve the
-    height only, so that the width keeps one frame per position for CTC.
+    height only, so that the width keeps one frame per position for CTC. `pool_stride` is the
+    stride of the max pooling of the starting block: 1 in the paper; 2 halves both sides
+    before the first block, whose large kernels otherwise run at the input size.
 
     Not in the paper: the convolutions have no bias, since batch norm follows each of them.
     """
@@ -77,6 +82,7 @@ class PBBN(Node):
         pyramids: int = 3,
         branches: int = 3,
         strides: Sequence[Sequence[int]] | None = None,
+        pool_stride: int = 1,
     ) -> None:
         super().__init__()
         strides = [[2, 2]] * pyramids if strides is None else [list(s) for s in strides]
@@ -85,7 +91,7 @@ class PBBN(Node):
         self.start = nn.Sequential(
             *_conv(input_channel, channels, 3),
             nn.ReLU(inplace=True),
-            nn.MaxPool2d(3, 1, 1),
+            nn.MaxPool2d(3, pool_stride, 1),
         )
         blocks = []
         c = channels
