@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import torch
 from torch import nn
@@ -51,3 +53,21 @@ def test_default_strides_halve_both_sides() -> None:
 def test_one_stride_per_pyramid() -> None:
     with pytest.raises(ValueError, match="3 pyramids need 3 strides"):
         PBBN(pyramids=3, strides=[[2, 2]])
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.parametrize("head", ["ctc", "bilstm"])
+def test_recipes_build_their_graph(head: str) -> None:
+    pytest.importorskip("PIL.Image")
+    from tysirai.core.model import GraphModel
+    from tysirai.train.recipe import Recipe
+
+    recipe = Recipe.load(ROOT / f"src/tysirai/packs/str/recipes/pbbn-{head}-mjst-v1.yaml")
+    model = GraphModel(ROOT / recipe.model).eval()
+    node, _, port = recipe.loss.logits.partition(":")
+    assert port in model.graph.nodes[node].cls.outputs
+    with torch.no_grad():
+        labels = model(images=torch.rand(2, 3, 32, 100))["text:labels"]
+    assert len(labels) == 2
