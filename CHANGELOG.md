@@ -68,6 +68,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - The help of `tysirai train` and `tysirai mcp` named the extra they need as `[train]` and
   `[mcp]`, which the terminal formatting dropped ("needs )"); it now says "the train extra" and
   "the mcp extra".
+- The age label readers matched file names by exact case, so 15 images of the official FG-NET
+  release (`001A02.JPG` where the split file has `001a02.JPG`) got no label. A name now also
+  matches without case when only one entry of the split file does (#195).
 
 ## [0.0.9] - 2026-12-08
 

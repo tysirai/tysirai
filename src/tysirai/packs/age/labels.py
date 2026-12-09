@@ -183,11 +183,18 @@ def assignments(dataset: str) -> dict[str, str]:
 
 
 def read_labels(dataset: str, root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
-    """The fields of each file of a copy; files that the table does not know are left out."""
+    """The fields of each file of a copy; files that the table does not know are left out.
+
+    A name is matched exactly, else without case when only one entry of the table matches
+    (the official FG-NET release has `001A02.JPG` where the split file has `001a02.JPG`)."""
     depth, table = _table(dataset)
+    folded: dict[str, Any] = {}
+    for key, value in table.items():
+        folded[key.casefold()] = None if key.casefold() in folded else value
     out = {}
     for rel in files:
-        found = table.get(_key(rel, depth))
+        key = _key(rel, depth)
+        found = table.get(key) or folded.get(key.casefold())
         if found is not None:
             out[rel] = found[1]
     return out
