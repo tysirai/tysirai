@@ -406,3 +406,21 @@ def test_the_face_stack_example_composes_with_local_components(tmp_path: Path) -
     out = stack(images=images)
     assert out["found"].tolist() == [True, True]
     assert out["age:group"].shape == (2,) and float(out["age:group"].min()) > 0  # a real crop
+
+
+def test_the_all_faces_stack_example_gives_one_age_per_face(tmp_path: Path) -> None:
+    pytest.importorskip("cv2")
+    detector, age = tmp_path / "det", tmp_path / "age"
+    outputs = {k: f"d:{k}" for k in DETECTIONS}
+    GraphModel({"schema": "graph/1", "inputs": {"images": "image"},
+                "nodes": {"d": {"type": "composetest.OneFace@1", "inputs": {"images": "images"}}},
+                "outputs": outputs}).save_pretrained(detector)  # fmt: skip
+    GraphModel({"schema": "graph/1", "inputs": {"images": "face"},
+                "nodes": {"m": {"type": "composetest.FaceMean@1", "inputs": {"images": "images"}}},
+                "outputs": {"age:years": "m:years"}}).save_pretrained(age)  # fmt: skip
+    example = Path(__file__).resolve().parents[2] / "examples" / "stacks" / "face_age_all.json"
+    stack = compose(example, slots={"detector": "file://" + detector.as_posix(),
+                                    "age": "file://" + age.as_posix()})  # fmt: skip
+    out = stack(images=torch.full((3, 3, 64, 48), 200, dtype=torch.uint8))
+    assert out["image"].tolist() == [0, 1, 2]
+    assert out["age:years"].shape == (3,) and out["boxes"].shape == (3, 4)
