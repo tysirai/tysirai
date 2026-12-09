@@ -11,6 +11,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   Installation (the extras, GPU, from source, where the files are kept), Using a published
   model, and Command line, which a unit test keeps in step with the commands. CI builds the
   site in strict mode, so a broken link fails the pull request (#193).
+- `docs/adding-a-model.md`: how to port a model (nodes, graph, weights, card, fidelity set,
+  zoo test), with `examples/porting/port_tiny_classifier.py`, which a unit test runs (#193).
+- Recipes: `data.filter_targets` keeps the samples whose label the CTC decoder can read, and
+  `adadelta` takes `rho` and `eps`. `packs/str/recipes/crnn-mjst-v1.yaml` retrains CRNN on
+  MJSynth and SynthText with the settings of the clova training code (#188); its SynthText
+  copy needs a catalog from tysirai/catalog#8 on.
 - `face.KeepOne@1`: glue from a detector that keeps every face to the nodes that take one face
   per image (the largest valid face). `examples/stacks/face_age.json` stacks a face detector,
   this node, `face.Align5@1` and an age model, with the detector and the age model as slots
