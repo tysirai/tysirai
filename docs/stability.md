@@ -32,3 +32,4 @@ Before v0.1.0, releases 0.0.x made no such promise.
 1. The unit tests and the zoo test pass on the release commit.
 2. The release test (`TYSIR.md`, Section 5.11.5, item 4): the lab server evaluates every board model again on its reference datasets and compares the metrics with its card and with the current board snapshot. Board numbers come from CUDA runs.
 3. `CHANGELOG.md` lists every deprecation and removal of the release.
+4. The documentation site is built from the release commit (`uv run --group docs zensical build`) and published at [tysirai.com/docs](https://tysirai.com/docs/) by the pull request that updates the website for the release.

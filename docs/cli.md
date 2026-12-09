@@ -1,0 +1,36 @@
+# Command line
+
+`tysirai --help` lists the commands, and `tysirai <command> --help` gives the options of one
+command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
+
+## 1. Graphs and models
+
+| Command | What it does | Page |
+|---|---|---|
+| `tysirai validate GRAPH` | Validate a graph file without loading any weights. | [Quickstart](quickstart.md) |
+| `tysirai describe PATH` | List the public inputs, outputs and parameters of a saved model folder or a graph file. | [Quickstart](quickstart.md) |
+| `tysirai render GRAPH` | Render a graph as Graphviz DOT, Mermaid, or an image (needs Graphviz). | [Quickstart](quickstart.md) |
+| `tysirai models get NAME` | Download a model into the local cache; print its folder and resolved version. | [Using a published model](using-models.md) |
+| `tysirai models check NAME` | Run a model on its fidelity set; exit with 1 and list the outputs that differ. | [Fidelity sets](fidelity.md) |
+| `tysirai models rebuild NAME --original FILE` | Make the weights of a rebuild model from its original files. | [Rebuild repositories](rebuild.md) |
+
+## 2. Data, evaluation and training
+
+| Command | What it does | Page |
+|---|---|---|
+| `tysirai data scan FOLDERS` | Recognize local copies of the catalog datasets, check their files, record them. | [Datasets](data.md) |
+| `tysirai data list` | List the datasets of the catalogs, their terms, and the splits available locally. | [Datasets](data.md) |
+| `tysirai catalog status` | Show the catalog setting, the version in use and the latest version. | [Datasets](data.md) |
+| `tysirai catalog refresh` | Fetch the latest version of the catalog (or the pinned one) and use it. | [Datasets](data.md) |
+| `tysirai evaluate MODEL --protocol P` | Evaluate a model on a protocol; the run is written to the run store, or reused. | [Evaluation and runs](evaluation.md) |
+| `tysirai benchmark-latency MODEL` | Time a model one image at a time; print its latency and peak memory as JSON. | [Evaluation and runs](evaluation.md) |
+| `tysirai runs list` | List the runs of the run store. | [Evaluation and runs](evaluation.md) |
+| `tysirai runs merge STORE` | Copy the complete runs of another store into this one; report conflicts. | [Evaluation and runs](evaluation.md) |
+| `tysirai train RECIPE --out DIR` | Train the model of a recipe (needs the `train` extra). | [Training](training.md) |
+| `tysirai leaderboard build SPEC` | Build a board: check one run per model, write the results and the predictions. | [Leaderboards](leaderboards.md) |
+
+## 3. Agents
+
+| Command | What it does | Page |
+|---|---|---|
+| `tysirai mcp` | Start the MCP server: search, describe, run and validate as tools (needs the `mcp` extra). | [MCP server](mcp.md) |

@@ -79,6 +79,9 @@ str = "tysirai.packs.str.nodes"
 age = "tysirai.packs.age"
 face = "tysirai.packs.face"
 
+[dependency-groups]
+docs = ["zensical>=0.1.6"]  # the documentation site (zensical.toml)
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/tysirai"]
 

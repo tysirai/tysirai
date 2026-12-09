@@ -1,0 +1,98 @@
+# The documentation site, built from docs/ with Zensical (https://zensical.org):
+#   uv run --group docs zensical build    (into site/)
+#   uv run --group docs zensical serve    (preview at http://localhost:8000)
+# It is published at https://tysirai.com/docs/ with each release (docs/stability.md, Section 4).
+
+[project]
+site_name = "TysirAI"
+site_description = "Research framework: one model graph for training, evaluation, composition and leaderboards."
+site_url = "https://tysirai.com/docs/"
+repo_url = "https://github.com/tysirai/tysirai"
+repo_name = "tysirai/tysirai"
+edit_uri = "edit/main/docs/"
+copyright = "Copyright 2026 TysirAI contributors. Code under Apache-2.0."
+docs_dir = "docs"
+site_dir = "site"
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    "installation.md",
+    "quickstart.md",
+    "using-models.md",
+  ] },
+  { "Guides" = [
+    "data.md",
+    "evaluation.md",
+    "training.md",
+    "adding-a-model.md",
+    "converting-checkpoints.md",
+    "rebuild.md",
+    "dtr.md",
+    "vlm.md",
+    "mcp.md",
+  ] },
+  { "Reference" = [
+    "cli.md",
+    "graph-format.md",
+    "model-cards.md",
+    "dataset-cards.md",
+    "protocols.md",
+    "taxonomy.md",
+    "leaderboards.md",
+    "fidelity.md",
+    "stability.md",
+  ] },
+  { "Models and nodes" = [
+    "str-nodes.md",
+    "face-nodes.md",
+    "age-models.md",
+  ] },
+  { "Results" = [
+    "str-results.md",
+    "age-results.md",
+    "face-detection-results.md",
+  ] },
+  { "Dataset licenses" = [
+    "str-dataset-licenses.md",
+    "age-dataset-licenses.md",
+  ] },
+]
+
+[project.theme]
+language = "en"
+features = [
+  "content.action.edit",
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.path",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to light mode"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.highlight.anchor_linenums = true
+pymdownx.inlinehilite = {}
+pymdownx.superfences = {}
+pymdownx.details = {}
