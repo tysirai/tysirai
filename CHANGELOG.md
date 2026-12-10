@@ -13,7 +13,6 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   board (`catalog/boards/age.yaml`), its results `tysirai/Facial-Age-Estimation-Leaderboard-results` and its Space
   `tysirai/Facial-Age-Estimation-Leaderboard` (`boards/spaces/age/`). `tysirai/Qwen3-VL-2B-Age@v1` is
   published.
-
 - Benchmarks: named, versioned and cited ways of splitting one dataset,
   `benchmarks/<domain>/<name>-<version>.yaml`, with folds and parts that are official splits of
   the card or files of sample ids (`tysirai.catalog.benchmarks`). A protocol entry can name its
