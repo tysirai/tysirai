@@ -6,6 +6,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Age results on the official releases of FG-NET, UTKFace, CACD and APPA-REAL (MiVOLO v2, five
+  VLMs, the FairFace age groups) next to the `crops-2021` results ([age results](docs/age-results.md));
+  `scripts/age_results.py --variant` writes the tables of one dataset variant.
 - `scripts/age_mivolo_original.py`: runs the original MiVOLO v2 code (timm 0.8.13.dev0) on
   the fidelity set of `age.MiVOLO@1`; the ages agree within 0.000008 years (#116).
 - `str.PBBN@1`, the Pyramid Bottleneck Block Network of Bekhouche et al. (Neural Networks
