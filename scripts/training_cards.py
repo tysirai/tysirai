@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -56,6 +57,16 @@ def _text(repo: str, filename: str, revision: str) -> str | None:
         return Path(hf_hub_download(repo, filename, revision=revision)).read_text(encoding="utf-8")
     except EntryNotFoundError:
         return None
+
+
+def at_commit(commit: str, path: str) -> bool:
+    """Whether `path` is a file of the repository at `commit`, read from the local clone."""
+    done = subprocess.run(
+        ["git", "cat-file", "-e", f"{commit}:{path}"],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+    )
+    return done.returncode == 0
 
 
 def record(run: Path, model: str, version: str, recipe_file: str, commit: str) -> dict[str, Any]:
@@ -121,6 +132,11 @@ def main() -> None:
         sys.exit(f"{args.model}: no {CARD_NAME} at {head}")
     card = ModelCard.parse(yaml.safe_load(card_text), source=f"{args.model}@{head}")
     doc = record(args.run, args.model, version, args.recipe_file, args.commit)
+    model = str(doc["recipe"].get("model", ""))
+    cited = [args.recipe_file, *([model] if model.startswith("src/tysirai/") else [])]
+    for path in cited:  # the README links them at the commit: they must be public there
+        if not at_commit(args.commit, path):
+            sys.exit(f"{path} is not in the repository at {args.commit} (git fetch first?)")
     section = training_section(doc, card)  # checks the record before anything is written
     old = _text(args.model, README_NAME, head)
     results = HubCard(old).data.eval_results if old else None  # the board results, kept

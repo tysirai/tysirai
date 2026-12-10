@@ -87,6 +87,7 @@ def _main(
     }
     texts = {training_cards.HOST_MANIFEST: json.dumps(manifest), training_cards.CARD_NAME: "{}"}
     monkeypatch.setattr(training_cards, "HfApi", lambda: api)
+    monkeypatch.setattr(training_cards, "at_commit", lambda commit, path: True)
     monkeypatch.setattr(training_cards, "_text", lambda repo, name, rev: texts.get(name))
     monkeypatch.setattr(training_cards, "ModelCard", SimpleNamespace(parse=lambda *a, **k: None))
     monkeypatch.setattr(training_cards, "training_section", lambda doc, card: "## Training")
@@ -115,3 +116,8 @@ def test_another_version_or_graph_is_refused(
     with pytest.raises(SystemExit, match=message):
         _main(monkeypatch, tmp_path, api, version, config)
     assert api.commits == []  # nothing written
+
+
+def test_a_file_at_a_commit_is_read_from_the_clone() -> None:
+    assert training_cards.at_commit("HEAD", "pyproject.toml")
+    assert not training_cards.at_commit("HEAD", "src/tysirai/no-such-graph.json")
