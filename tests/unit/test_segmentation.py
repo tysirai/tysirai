@@ -13,7 +13,7 @@ import pytest
 import torch
 
 from tysirai.catalog.cards import DatasetCard
-from tysirai.catalog.scanner import Registry, ScanError, scan
+from tysirai.catalog.scanner import Registry, scan
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
@@ -190,7 +190,7 @@ def test_isic_reader_upper_case_extension(tmp_path: Path) -> None:
 def test_changed_mask_is_refused(env: dict[str, Any]) -> None:
     mask = env["copy"] / "truth" / "a_segmentation.png"
     PIL.fromarray(np.zeros((8, 12), dtype=np.uint8)).save(mask)
-    with pytest.raises(ScanError, match=r"a_segmentation.png does not match its SHA-256"):
+    with pytest.raises(EvaluationError, match=r"a_segmentation\.png does not match its SHA-256"):
         evaluate(
             GraphModel(MODEL), Protocol.parse(PROTOCOL), device="cpu",
             catalogs=env["catalogs"], store=env["store"],

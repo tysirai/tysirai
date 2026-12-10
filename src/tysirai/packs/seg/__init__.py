@@ -3,8 +3,8 @@
 The label reader `seg.isic` gives, for each image of a copy of an ISIC lesion segmentation
 release, the path of its ground-truth mask, `<image name>_segmentation.png`, found anywhere in
 the copy (the official archives keep the images and the masks in separate folders). The suffix
-is matched without case: ISIC 2016 names its masks `_Segmentation.png`. The loader checks each
-mask against the SHA-256 the card gives it, as it checks the images.
+is matched without case: ISIC 2016 names its masks `_Segmentation.png`. The evaluator checks
+each mask against the SHA-256 the card gives it, as the loader checks the images.
 
 Built on: the standard library.
 """

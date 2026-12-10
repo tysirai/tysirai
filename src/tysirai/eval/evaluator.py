@@ -41,7 +41,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from tysirai.catalog.scanner import Registry
+from tysirai.catalog.scanner import Registry, ScanError, verify_files
 from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.source import in_use as catalog_in_use
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
@@ -296,6 +296,27 @@ def _score_masks(
     return out
 
 
+def _check_masks(entry: Any, srcs: list[SplitSource], masks: list[Any], registry: Registry) -> None:
+    """Each label mask of a run must be a file of a copy it reads, with the SHA-256 its card
+    gives it, as the image files are; the run identity holds these hashes through the card."""
+    found: dict[int, list[str]] = {}
+    for mask in masks:
+        path = Path(str(mask)).resolve()
+        for k, src in enumerate(srcs):
+            if path.is_relative_to(Path(src.copy.root).resolve()):
+                found.setdefault(k, []).append(
+                    path.relative_to(Path(src.copy.root).resolve()).as_posix()
+                )
+                break
+        else:
+            raise EvaluationError(f"{entry.name}: the label mask {mask} is not in a copy it reads")
+    for k, rels in found.items():
+        try:
+            verify_files(srcs[k].copy, srcs[k].card, rels, registry)
+        except ScanError as exc:
+            raise EvaluationError(f"{entry.name}: {exc}") from exc
+
+
 def _check_training_data(
     model: GraphModel, entry: Any, srcs: list[SplitSource], ids: list[str]
 ) -> None:
@@ -486,6 +507,8 @@ def _make_run(
         cache = None
         ids = data["sample_id"][:n]
         _check_training_data(model, entry, srcs, list(ids))
+        if protocol.is_segmentation:
+            _check_masks(entry, srcs, list(data[protocol.target][:n]), registry)
         if prefix_doc is not None and protocol.prefix is not None and len(set(ids)) < len(ids):
             say(f"{entry.name}: sample ids repeat across its splits; the prefix cache is not used")
         elif prefix is not None and prefix_doc is not None and protocol.prefix is not None:

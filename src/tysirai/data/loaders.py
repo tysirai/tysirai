@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.catalog.cards import DatasetCard
-from tysirai.catalog.scanner import Copy, Registry, verify_files, verify_split
+from tysirai.catalog.scanner import Copy, Registry, verify_split
 from tysirai.catalog.tiers import find_card
 
 __all__ = [
@@ -142,7 +142,7 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
     except ImportError as exc:  # pragma: no cover - depends on the environment
         raise ImportError("load_dataset needs datasets: pip install 'tysirai[data]'") from exc
     if variant.format == "image-folder":
-        return _read_images(source, paths, registry, rehash)
+        return _read_images(source, paths)
     if variant.format != "parquet":
         raise DataNotFoundError(f"{card.name}: format {variant.format!r} cannot be read yet")
     data = datasets.load_dataset("parquet", data_files=[str(p) for p in paths], split="train")
@@ -155,7 +155,7 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
     return data.select_columns(["sample_id", *variant.columns])
 
 
-def _read_images(source: SplitSource, paths: list[Path], registry: Registry, rehash: bool) -> Any:
+def _read_images(source: SplitSource, paths: list[Path]) -> Any:
     """A folder of images: one row per file of the split, the fields from the label reader."""
     import datasets
 
@@ -171,19 +171,6 @@ def _read_images(source: SplitSource, paths: list[Path], registry: Registry, reh
                 f"{card.name}: the label reader {variant.labels!r} gives no labels for "
                 f"{len(missing)} files of split {split!r}, for example {missing[0]}"
             )
-        # a label that is a file of the copy (a mask) is checked like the files of the split
-        root = Path(copy.root).resolve()
-        files = sorted(
-            {
-                Path(v).resolve().relative_to(root).as_posix()
-                for fields in labels.values()
-                for v in fields.values()
-                if isinstance(v, str)
-                and Path(v).is_absolute()
-                and Path(v).resolve().is_relative_to(root)
-            }
-        )
-        verify_files(copy, card, files, registry, rehash)
     columns: dict[str, list[Any]] = {
         "sample_id": [
             card.samples.id.format(split=split, row=i, path=r) for i, r in enumerate(rels)
