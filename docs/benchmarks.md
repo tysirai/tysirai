@@ -10,8 +10,10 @@ changing the card.
 from tysirai.catalog.benchmarks import load_benchmark
 
 benchmark = load_benchmark("isic/isic2016-split80@v1")
-benchmark.part("test")                     # an official split of the card: official='test'
-benchmark.file_ids(benchmark.part("train"))  # the sample ids of a file part, checked against its SHA-256
+benchmark.part("test")  # an official split of the card: official='test'
+benchmark.file_ids(
+    benchmark.part("train")
+)  # the sample ids of a file part, checked against its SHA-256
 ```
 
 ## 1. Fields (`benchmark/1`)

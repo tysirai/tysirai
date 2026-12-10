@@ -14,7 +14,6 @@ from packaging.version import Version
 from torch import nn
 from typer.testing import CliRunner
 
-from tests.unit.test_benchmarks import write_benchmark
 from tysirai.catalog import benchmarks
 from tysirai.catalog.cards import DatasetCard
 from tysirai.catalog.scanner import Registry, scan
@@ -519,8 +518,7 @@ def model_card(**item: Any) -> SimpleNamespace:
 
 
 def test_evaluator_refuses_a_test_on_training_samples(
-    env: dict[str, Any],
-    monkeypatch: pytest.MonkeyPatch,
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, write_benchmark: Any
 ) -> None:
     root = env["tmp"] / "core"
     write_benchmark(root, ["a/1", "a/3"])
@@ -531,12 +529,16 @@ def test_evaluator_refuses_a_test_on_training_samples(
     env["model"].card = model_card(benchmark="toy/split@v1", part="test")  # the official split b
     with pytest.raises(EvaluationError, match="B: 3 test samples"):
         run(env)
-    write_benchmark(root, ["c/0"])  # samples of no tested split
     env["model"].card = model_card(benchmark="toy/split@v1", part="train")
+    write_benchmark(root, ["a/3"])
+    assert run(env, limit=1).metrics["datasets"]["A"]["n"] == 1  # a/3 is not read
+    write_benchmark(root, ["c/0"])  # samples of no tested split
     assert run(env).metrics["datasets"]["A"]["n"] == 4
 
 
-def test_protocol_benchmark_field(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_protocol_benchmark_field(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, write_benchmark: Any
+) -> None:
     protocol = env["protocol"]
     assert all("benchmark" not in d for d in protocol.identity()["datasets"])  # same old hash
     root = env["tmp"] / "core"

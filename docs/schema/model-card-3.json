@@ -434,10 +434,17 @@
           "title": "Part"
         },
         "fold": {
-          "default": 0,
-          "minimum": 0,
-          "title": "Fold",
-          "type": "integer"
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fold"
         }
       },
       "required": [

@@ -245,9 +245,12 @@ def _predict_detections(
     return out
 
 
-def _check_training_data(model: GraphModel, sources: list[tuple[Any, list[SplitSource]]]) -> None:
+def _check_training_data(
+    model: GraphModel, sources: list[tuple[Any, list[SplitSource]]], limit: int | None
+) -> None:
     """Refuse a run whose test samples are in the training data of the model, as its card
-    names it by benchmark and part (`TYSIR.md` 5.4.4, item 6)."""
+    names it by benchmark and part (`TYSIR.md` 5.4.4, item 6). Only the samples the run reads
+    are checked: the first `limit` of each dataset."""
     from tysirai.catalog.benchmarks import load_benchmark
 
     card = getattr(model, "card", None)
@@ -256,17 +259,19 @@ def _check_training_data(model: GraphModel, sources: list[tuple[Any, list[SplitS
         if item.benchmark is None or item.part is None:
             continue
         benchmark = load_benchmark(item.benchmark)
-        part = benchmark.part(item.part, item.fold)
+        part = benchmark.part(item.part, item.fold or 0)
         for entry, srcs in sources:
             if f"{srcs[0].card.name}@{srcs[0].card.version}" != benchmark.dataset:
                 continue
             card_, variant = srcs[0].card, srcs[0].copy.variant
-            tested = [i for src in srcs for i in split_ids(card_, variant, src.split)]
+            tested = [(src.split, i) for src in srcs for i in split_ids(card_, variant, src.split)][
+                :limit
+            ]
             if part.official is not None:  # official splits of a card do not share samples
-                leaked = tested if part.official in entry.splits else []
+                leaked = [i for split, i in tested if split == part.official]
             else:
                 trained = set(benchmark.file_ids(part))
-                leaked = [i for i in tested if i in trained]
+                leaked = [i for _, i in tested if i in trained]
             if leaked:
                 raise EvaluationError(
                     f"{entry.name}: {len(leaked)} test samples are in the training data of the "
@@ -331,7 +336,7 @@ def evaluate(
                 f"{entry.name}: its splits come from different variants of the card: {variants}"
             )
         sources.append((entry, srcs))
-    _check_training_data(model, sources)
+    _check_training_data(model, sources, limit)
     from tysirai import __version__
 
     model_id = model_identity(model)
