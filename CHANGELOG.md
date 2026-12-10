@@ -6,6 +6,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- The three STR models trained from the recipes, published on the Hub: `tysirai/CRNN-MJST-STR@v1`,
+  `tysirai/PBBN-CTC-MJST-STR@v1` and `tysirai/PBBN-BiLSTM-MJST-STR@v1`
+  ([Training](docs/training.md), Section 1.2).
 - Age results on the official releases of FG-NET, UTKFace, CACD and APPA-REAL (MiVOLO v2, five
   VLMs, the FairFace age groups) next to the `crops-2021` results ([age results](docs/age-results.md));
   `scripts/age_results.py --variant` writes the tables of one dataset variant.
