@@ -183,46 +183,73 @@ METRIC_NAMES = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED"}
 
 
 def board_results(
-    row: dict[str, Any], protocol: Protocol, *, board: str, repo: str, snapshot: str
+    row: dict[str, Any],
+    protocols: Protocol | list[Protocol],
+    *,
+    board: str,
+    repo: str,
+    snapshot: str,
+    averaged: list[str] | None = None,
 ) -> list[EvalResult]:
     """The `model-index` results of one row of a built board.
 
-    One result per dataset of the protocol and metric, then the board average (the mean over
+    One result per dataset of each protocol and metric, then the board average (the mean over
     the averaged datasets) with the results dataset `repo` at the tag `snapshot` as dataset.
-    Values are percentages rounded to 2 decimals, as on the board page. `board` names the
-    board (`str`); every result cites the snapshot and the run of the row.
+    Values are rounded to 2 decimals, as on the board page: an error metric (MAE) in its unit,
+    any other metric in percent. `board` names the board (`str`); every result cites the
+    snapshot and the run of its protocol (a board on several protocols has one run each); the
+    average cites the runs of the `averaged` protocol refs (default: all). A score the row does
+    not have (a test set where the model scored no sample) is left out, not invented.
     """
-    common = {
-        "task_type": HUB_TASKS.get(row["task"], row["task"]),
-        "source_name": f"TysirAI {board} board {snapshot}, run {row['run']}",
-        "source_url": f"https://huggingface.co/datasets/{repo}/tree/{snapshot}",
-    }
+    from tysirai.runs.leaderboard.spec import LOWER_IS_BETTER
+
+    protocols = protocols if isinstance(protocols, list) else [protocols]
+
+    def value(metric: str, x: float) -> float:
+        return round(x if metric in LOWER_IS_BETTER else 100 * x, 2)
+
+    def common(run: str) -> dict[str, Any]:
+        return {
+            "task_type": HUB_TASKS.get(row["task"], row["task"]),
+            "source_name": f"TysirAI {board} board {snapshot}, run {run}",
+            "source_url": f"https://huggingface.co/datasets/{repo}/tree/{snapshot}",
+        }
+
+    runs = row["run"] if isinstance(row["run"], dict) else {p.ref: row["run"] for p in protocols}
     results = []
-    for entry in protocol.datasets:
-        dataset, _, version = entry.dataset.partition("@")
-        for metric in protocol.metrics:
-            results.append(
-                EvalResult(
-                    dataset_type=dataset,
-                    dataset_name=entry.name,
-                    dataset_split="+".join(entry.splits),
-                    dataset_revision=version or None,
-                    metric_type=metric,
-                    metric_name=METRIC_NAMES.get(metric, metric),
-                    metric_value=round(100 * row["datasets"][entry.name][metric], 2),
-                    **common,
+    for protocol in protocols:
+        for entry in protocol.datasets:
+            dataset, _, version = entry.dataset.partition("@")
+            for metric in protocol.metrics:
+                score = row["datasets"].get(entry.name, {}).get(metric)
+                if score is None:
+                    continue
+                results.append(
+                    EvalResult(
+                        dataset_type=dataset,
+                        dataset_name=entry.name,
+                        dataset_split="+".join(entry.splits),
+                        dataset_revision=version or None,
+                        metric_type=metric,
+                        metric_name=METRIC_NAMES.get(metric, metric),
+                        metric_value=value(metric, score),
+                        **common(runs[protocol.ref]),
+                    )
                 )
-            )
-    for metric in protocol.metrics:
+    label = f"{protocols[0].ref} average" if len(protocols) == 1 else f"{board} board average"
+    contributors = averaged if averaged is not None else [p.ref for p in protocols]
+    for metric, x in row["average"].items():
+        if x is None:
+            continue
         results.append(
             EvalResult(
                 dataset_type=repo,
-                dataset_name=f"{protocol.ref} average",
+                dataset_name=label,
                 dataset_revision=snapshot,
                 metric_type=metric,
                 metric_name=f"{METRIC_NAMES.get(metric, metric)}, average",
-                metric_value=round(100 * row["average"][metric], 2),
-                **common,
+                metric_value=value(metric, x),
+                **common(", ".join(runs[ref] for ref in contributors)),
             )
         )
     return results

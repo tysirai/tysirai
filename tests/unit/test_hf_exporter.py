@@ -353,6 +353,38 @@ def test_board_results_become_the_model_index(card: ModelCard) -> None:
     assert export_readme(card, []) == export_readme(card)
 
 
+def test_board_results_of_several_protocols(card: ModelCard) -> None:
+    from tysirai.eval.protocol import load_protocol
+    from tysirai.hosts.exporters.huggingface import board_results
+
+    protocols = [load_protocol("age/fg-net@v1"), load_protocol("age/cacd@v1")]
+    names = [d.name for p in protocols for d in p.datasets]
+    row = {
+        "run": {"age/fg-net@v1": "r1", "age/cacd@v1": "r2"},
+        "task": "vision/age-estimation",
+        "datasets": {n: {"mae": 3.456, "cs@5": 0.7} for n in names},
+        "average": {"mae": 3.5, "cs@5": 0.75},
+    }
+    results = board_results(
+        row, protocols, board="age", repo="tysirai/Age-results", snapshot="2026.1"
+    )
+    assert len(results) == sum(len(p.datasets) * len(p.metrics) for p in protocols) + 2
+    mae = [r for r in results if r.metric_type == "mae"]
+    assert {r.metric_value for r in mae} == {3.46, 3.5}  # an error stays in its unit
+    assert {r.metric_value for r in results if r.metric_type == "cs@5"} == {70.0, 75.0}
+    assert "run r2" in next(r for r in mae if r.dataset_name == "CACD").source_name
+    assert mae[-1].dataset_name == "age board average" and "r1, r2" in mae[-1].source_name
+    assert check_readme(export_readme(card, results), card) == []
+    # a display-only protocol: not in the citation of the average, and a missing score is left out
+    row["datasets"]["CACD"]["mae"] = None
+    shown = board_results(
+        row, protocols, board="age", repo="tysirai/Age-results", snapshot="2026.1",
+        averaged=["age/fg-net@v1"],
+    )  # fmt: skip
+    assert len(shown) == len(results) - 1
+    assert shown[-1].source_name.endswith("run r1")
+
+
 def test_a_vlm_readme_lists_its_external_weights(card: ModelCard) -> None:
     source = {"repository": "org/vlm", "revision": "a" * 40, "license": "Apache-2.0"}
     vlm = card.model_copy(update={"model_type": "vlm", "external": [ExternalModel(**source)]})

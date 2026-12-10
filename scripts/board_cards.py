@@ -9,9 +9,15 @@ Face README of the model is generated again from its card with the scores of the
 snapshot and the run. The values are never typed by hand.
 
 Every model is read at one commit, the head of its repository: the version of that commit
-(its `manifest.json`), the card and the current README. A model whose head is not the board's
-version is skipped: the head README describes the head version (a publish commits the head
-before it tags the version, so the tags alone could be late). The new README is committed with
+(its `manifest.json`), the card and the current README. A model is skipped when its head is
+not the board's version (the head README describes the head version, and a publish commits
+the head before it tags the version, so the tags alone could be late), when its head manifest
+(the hashes of its files) differs from the one at the version tag, when that tag is not the
+revision the row's runs read (`revision`), or when a file at the head does not have the
+SHA-256 its manifest records (the Hub's hash of a large file, the hash of the downloaded bytes
+of a small one). A board built from another host, a filesystem
+mirror for example, records no revision: its rows are skipped with that reason, and the board
+must be built from Hugging Face to write them. The new README is committed with
 that head as parent, so a commit made in between makes the upload fail instead of being
 replaced. The tags, and so the published versions, do not change: the README is host
 metadata, outside the manifest. Publishing a new version regenerates the README without
@@ -36,13 +42,18 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from huggingface_hub import HfApi, hf_hub_download
+
+try:  # the HTTP library of huggingface_hub: httpx2 in recent versions, httpx before
+    import httpx2 as _http
+except ImportError:  # pragma: no cover - depends on the huggingface_hub version
+    import httpx as _http
+from huggingface_hub import HfApi, RepoFile, hf_hub_download
 from huggingface_hub import ModelCard as HubCard
-from huggingface_hub.utils import EntryNotFoundError
+from huggingface_hub.utils import EntryNotFoundError, RevisionNotFoundError
 
 from tysirai.eval.protocol import load_protocol
 from tysirai.hosts.exporters.huggingface import README_NAME, board_results, export_readme
-from tysirai.hosts.integrity import HOST_MANIFEST
+from tysirai.hosts.integrity import HOST_MANIFEST, sha256_file
 from tysirai.models.cards import CARD_NAME, ModelCard
 from tysirai.runs.store import canonical_hash
 
@@ -50,9 +61,44 @@ from tysirai.runs.store import canonical_hash
 def _text(repo: str, filename: str, revision: str, repo_type: str | None = None) -> str | None:
     try:
         path = hf_hub_download(repo, filename, revision=revision, repo_type=repo_type)
-    except EntryNotFoundError:
+    except (EntryNotFoundError, RevisionNotFoundError):
         return None
     return Path(path).read_text(encoding="utf-8")
+
+
+def _tagged_matches(
+    model: str, tagged: str | None, record: dict[str, Any], evaluated: str | None
+) -> bool:
+    """Whether the version tag is at `evaluated`, the host revision the board's runs read (so
+    the board evaluated this host's files), and the manifest at the tag is `record`, the head
+    manifest (so the head holds those files). A missing tag or manifest, one that is not UTF-8
+    JSON, or a tag at another revision does not match."""
+    if tagged is None or tagged != evaluated:
+        return False
+    try:
+        text = _text(model, HOST_MANIFEST, tagged)
+        return text is not None and json.loads(text) == record
+    except ValueError:  # UnicodeDecodeError and JSONDecodeError
+        return False
+
+
+def _head_holds(api: HfApi, model: str, head: str, files: dict[str, str]) -> bool:
+    """Whether every file of the manifest is at `head` with its SHA-256: the hash the Hub
+    stores for a large (LFS) file, and the hash of the downloaded bytes for a small one."""
+    if not files:
+        return False
+    found = {f.path: f for f in api.get_paths_info(model, list(files), revision=head, expand=True)}
+    for path, digest in files.items():
+        info = found.get(path)
+        if not isinstance(info, RepoFile):
+            return False
+        if info.lfs is not None:
+            actual = info.lfs.sha256
+        else:
+            actual = sha256_file(hf_hub_download(model, path, revision=head))
+        if actual != digest:
+            return False
+    return True
 
 
 def _board(repo: str, snapshot: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -77,34 +123,48 @@ def main() -> None:
         sys.exit(f"{args.repo} has no tag {args.snapshot!r}; publish the snapshot first")
     board, rows = _board(args.repo, args.snapshot)
     name = board["spec"]["name"]
-    protocol = load_protocol(board["protocol"]["ref"])
-    if canonical_hash(protocol.identity()) != board["protocol"]["sha256"]:
-        sys.exit(f"the board was built with another {protocol.ref} than the installed one")
+    built = board["protocols"] if board.get("protocols") else [board["protocol"]]
+    protocols = [load_protocol(p["ref"]) for p in built]
+    for protocol, p in zip(protocols, built, strict=True):
+        if canonical_hash(protocol.identity()) != p["sha256"]:
+            sys.exit(f"the board was built with another {protocol.ref} than the installed one")
 
-    changed = skipped = 0
-    for row in rows:
+    def one(row: dict[str, Any]) -> str:
+        """Check and write the README of one row; return skipped, same or changed."""
         model = row["model"]
+        if not row.get("revision"):
+            print(f"skip {model}: the row has no host revision; build the board from Hugging Face")
+            return "skipped"
         head = str(api.model_info(model).sha)
         record = json.loads(_text(model, HOST_MANIFEST, head) or "{}")
         if record.get("version") != row["version"]:
             print(
                 f"skip {model}: the board has {row['version']}, the head is {record.get('version')}"
             )
-            skipped += 1
-            continue
+            return "skipped"
+        tags = {t.name: t.target_commit for t in api.list_repo_refs(model).tags}
+        if not _tagged_matches(model, tags.get(row["version"]), record, row.get("revision")):
+            # the files at the head must be those of the version tag, which the board evaluated
+            print(f"skip {model}: the tag {row['version']} is not the evaluated files at the head")
+            return "skipped"
+        if not _head_holds(api, model, head, record.get("files", {})):
+            print(f"skip {model}: a file at the head differs from its manifest")
+            return "skipped"
         card_text = _text(model, CARD_NAME, head)
         if card_text is None:
             sys.exit(f"{model}: no {CARD_NAME} at {head}")
         card = ModelCard.parse(yaml.safe_load(card_text), source=f"{model}@{head}")
         if (card.name, card.version) != (model, row["version"]):
             sys.exit(f"{model}: the card at {head} is {card.name}@{card.version}")
-        results = board_results(row, protocol, board=name, repo=args.repo, snapshot=args.snapshot)
+        averaged = [p["ref"] for p in built if p.get("average", True)]
+        results = board_results(
+            row, protocols, board=name, repo=args.repo, snapshot=args.snapshot, averaged=averaged
+        )
         readme = export_readme(card, results)
         if _text(model, README_NAME, head) == readme:
             print(f"same {model}")
-            continue
+            return "same"
         HubCard(readme).validate()  # the Hub's own check of the metadata, before any write
-        changed += 1
         print(f"{'write' if args.apply else 'would write'} {model}: {len(results)} results")
         if args.apply:
             api.upload_file(
@@ -114,7 +174,19 @@ def main() -> None:
                 commit_message=f"Results of the {name} board {args.snapshot}",
                 parent_commit=head,  # fails if the head moved since it was read
             )
-    print(f"{len(rows)} models: {changed} changed, {skipped} skipped")
+        return "changed"
+
+    counts = {"skipped": 0, "same": 0, "changed": 0, "failed": 0}
+    for row in rows:
+        try:
+            counts[one(row)] += 1
+        except (OSError, _http.HTTPError) as exc:  # a Hub or network error stops only its model
+            print(f"failed {row['model']}: {exc}")
+            counts["failed"] += 1
+    changed, skipped, failed = counts["changed"], counts["skipped"], counts["failed"]
+    print(f"{len(rows)} models: {changed} changed, {skipped} skipped, {failed} failed")
+    if failed:
+        sys.exit(f"{failed} models failed; run the script again for them")
 
 
 if __name__ == "__main__":
