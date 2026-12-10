@@ -21,6 +21,8 @@ The tables below are written by `scripts/age_results.py` from the run directorie
 
 ### 2.1 Official releases
 
+These runs make the [Facial Age Estimation Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard) (snapshot `2026.1`), which ranks the models by the mean MAE over FG-NET, UTKFace and CACD ([leaderboards](leaderboards.md)).
+
 <!-- age-tables:release:start -->
 
 ### `age/fg-net@v1`: FG-NET, all images
