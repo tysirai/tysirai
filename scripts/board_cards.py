@@ -165,8 +165,8 @@ def main() -> None:
         results = board_results(
             row, protocols, board=name, repo=args.repo, snapshot=args.snapshot, averaged=averaged
         )
-        training_text = _text(model, TRAINING_NAME, head)  # kept: the record of a trained model
-        try:
+        try:  # kept: the record of a trained model; a bad one skips this model only
+            training_text = _text(model, TRAINING_NAME, head)
             training = None if training_text is None else json.loads(training_text)
             readme = export_readme(card, results, training)
         except ValueError as exc:  # a training record of another version, or not valid

@@ -43,3 +43,12 @@ def test_the_record_of_a_run(tmp_path: Path) -> None:
 def test_a_run_that_stopped_early_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SystemExit, match="does not reach the 4 steps"):
         training_cards.record(_run(tmp_path, 3), "org/m", "v1", "recipes/r.yaml", "a" * 40)
+
+
+def test_a_cpu_run_has_no_gpu_or_cuda(tmp_path: Path) -> None:
+    run = _run(tmp_path, 4)
+    train = json.loads((run / "train.json").read_text())
+    train["environment"].update(gpu=None, cuda=None)
+    (run / "train.json").write_text(json.dumps(train))
+    doc = training_cards.record(run, "org/m", "v1", "recipes/r.yaml", "a" * 40)
+    assert doc["environment"] == {"PyTorch": "2.15.0", "Python": "3.11.17"}

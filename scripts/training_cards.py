@@ -77,11 +77,15 @@ def record(run: Path, model: str, version: str, recipe_file: str, commit: str) -
         "recipe_file": recipe_file,
         "code_commit": commit,
         "recipe": recipe,
-        "environment": {
-            "GPU": env["gpu"],
-            "CUDA": env["cuda"],
-            "PyTorch": env["libraries"]["torch"],
-            "Python": env["python"],
+        "environment": {  # versions only; a CPU run has no GPU or CUDA
+            label: str(value)
+            for label, value in (
+                ("GPU", env.get("gpu")),
+                ("CUDA", env.get("cuda")),
+                ("PyTorch", env["libraries"]["torch"]),
+                ("Python", env["python"]),
+            )
+            if value
         },
         "loss": {"final": losses[-1]["loss"], "mean_last_1000": sum(last) / len(last)},
     }

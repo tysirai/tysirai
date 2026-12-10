@@ -494,6 +494,19 @@ def test_a_training_record_adds_a_training_section(card: ModelCard) -> None:
     assert "300,000, batch 192" in body and "0.0693" in body and "`4608ae0`" in body
     assert "blob/4608ae041c5e27805eecda2375f3b9eb8e746e01/src/tysirai/packs/str/recipes/" in body
     assert check_readme(text, card) == []  # the card's own body is unchanged
+    assert check_readme(text.replace("\n", "\r\n"), card) == []  # CRLF as well
+
+
+@pytest.mark.parametrize(
+    "source", ["file://model", "/home/x/model.yaml", "C:/runs/model", "..\\model", "~/m"]
+)
+def test_a_recipe_with_a_local_source_is_refused(card: ModelCard, source: str) -> None:
+    from tysirai.hosts.exporters.huggingface import training_section
+
+    record = _training_record(card)
+    record["recipe"] = {**record["recipe"], "model": source}
+    with pytest.raises(ValueError, match="local sources"):
+        training_section(record, card)
 
 
 @pytest.mark.parametrize(
@@ -504,6 +517,10 @@ def test_a_training_record_adds_a_training_section(card: ModelCard) -> None:
         {"loss": {"final": 0.1}},
         {"schema": "training-record/0"},
         {"recipe_file": "../outside.yaml"},
+        {"loss": {"final": "low", "mean_last_1000": 0.1}},
+        {"loss": [0.1]},
+        {"environment": ["NVIDIA L4"]},
+        {"environment": {"GPU": {"name": "NVIDIA L4"}}},
     ],
 )
 def test_a_bad_training_record_is_refused(card: ModelCard, change: dict[str, Any]) -> None:

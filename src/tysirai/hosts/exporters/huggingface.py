@@ -291,6 +291,15 @@ _USED = {
 """The settings that each optimizer of the trainer uses (`tysirai.train.trainer`)."""
 
 
+def _local(ref: str) -> bool:
+    """Whether a model or dataset reference of a recipe names a local file, not a host."""
+    return (
+        ref.startswith(("file:", "/", "~", "."))
+        or "\\" in ref
+        or re.match(r"[A-Za-z]:", ref) is not None
+    )
+
+
 def training_section(record: dict[str, Any], card: ModelCard) -> str:
     """The Training section of a README from a training record (`TRAINING_SCHEMA`): the recipe
     as it was run, the code commit, the hardware and the final loss. The record must be of the
@@ -306,10 +315,22 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         raise ValueError(f"{TRAINING_NAME}: code_commit must be a full commit SHA")
     missing = [k for k in ("recipe", "recipe_file", "environment", "loss") if k not in record]
-    if missing or not {"final", "mean_last_1000"} <= set(record.get("loss") or {}):
-        raise ValueError(f"{TRAINING_NAME}: missing {missing or ['loss values']}")
+    if missing:
+        raise ValueError(f"{TRAINING_NAME}: missing {missing}")
+    env, loss = record["environment"], record["loss"]
+    if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
+        raise ValueError(f"{TRAINING_NAME}: environment must map names to version strings")
+    number = (int, float)
+    if not isinstance(loss, dict) or not all(
+        isinstance(loss.get(k), number) and not isinstance(loss.get(k), bool)
+        for k in ("final", "mean_last_1000")
+    ):
+        raise ValueError(f"{TRAINING_NAME}: loss needs the numbers final and mean_last_1000")
     recipe = Recipe.model_validate(record["recipe"])
-    env, loss, file = record["environment"], record["loss"], str(record["recipe_file"])
+    local = [r for r in [recipe.model, *(d.dataset for d in recipe.data.train)] if _local(r)]
+    if local:  # the record is published: a local path would leak the machine's layout
+        raise ValueError(f"{TRAINING_NAME}: the recipe names local sources {local}")
+    file = str(record["recipe_file"])
     try:
         check_relative(file)
     except IntegrityError as exc:  # a path outside the repository
@@ -447,7 +468,8 @@ def check_readme(text: str, card: ModelCard) -> list[str]:
     for key in ("license_name", "datasets"):
         if key in found and key not in readme_metadata(card):
             problems.append(f"{README_NAME}: {key} is not in the card")
-    body = HubCard(text).text.split(f"\n{_TRAINING_HEADING}\n")[0]  # the record's section
+    text = text.replace("\r\n", "\n")  # a README saved with CRLF
+    body = HubCard(text).text.split(f"\n{_TRAINING_HEADING}\n")[0]  # without the Training
     if _normalize(body) != _normalize(_body(card)):
         problems.append(f"{README_NAME}: the body differs from the one generated from the card")
     return problems

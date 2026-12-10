@@ -125,5 +125,7 @@ python scripts/training_cards.py tysirai/CRNN-MJST-STR --run <out> \
    mean of the last 1,000 steps) and the README generated again with a `## Training` section,
    in one commit. The board results already in the README are kept, and
    `scripts/board_cards.py` keeps the section.
-3. The record holds no local path or host name. Without `--apply` the script prints the section
-   and writes nothing.
+3. The hardware is given as versions only (GPU, CUDA, PyTorch, Python), with no host name. A
+   recipe whose model or datasets are local paths is refused, as the recipe is published as it
+   was run. Without `--apply` the script prints the section and writes nothing: read it before
+   publishing.
