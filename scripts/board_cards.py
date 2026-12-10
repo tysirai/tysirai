@@ -12,8 +12,10 @@ Every model is read at one commit, the head of its repository: the version of th
 (its `manifest.json`), the card and the current README. A model is skipped when its head is
 not the board's version (the head README describes the head version, and a publish commits
 the head before it tags the version, so the tags alone could be late), when its head manifest
-(the hashes of its files) differs from the one at the version tag, or when that tag is not the
-revision the row's runs read (`revision`). A board built from another host, a filesystem
+(the hashes of its files) differs from the one at the version tag, when that tag is not the
+revision the row's runs read (`revision`), or when a file at the head does not have the
+SHA-256 its manifest records (the Hub's hash of a large file, the hash of the downloaded bytes
+of a small one). A board built from another host, a filesystem
 mirror for example, records no revision: its rows are skipped with that reason, and the board
 must be built from Hugging Face to write them. The new README is committed with
 that head as parent, so a commit made in between makes the upload fail instead of being
@@ -40,13 +42,13 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from huggingface_hub import HfApi, hf_hub_download
+from huggingface_hub import HfApi, RepoFile, hf_hub_download
 from huggingface_hub import ModelCard as HubCard
 from huggingface_hub.utils import EntryNotFoundError, RevisionNotFoundError
 
 from tysirai.eval.protocol import load_protocol
 from tysirai.hosts.exporters.huggingface import README_NAME, board_results, export_readme
-from tysirai.hosts.integrity import HOST_MANIFEST
+from tysirai.hosts.integrity import HOST_MANIFEST, sha256_file
 from tysirai.models.cards import CARD_NAME, ModelCard
 from tysirai.runs.store import canonical_hash
 
@@ -73,6 +75,25 @@ def _tagged_matches(
         return text is not None and json.loads(text) == record
     except ValueError:  # UnicodeDecodeError and JSONDecodeError
         return False
+
+
+def _head_holds(api: HfApi, model: str, head: str, files: dict[str, str]) -> bool:
+    """Whether every file of the manifest is at `head` with its SHA-256: the hash the Hub
+    stores for a large (LFS) file, and the hash of the downloaded bytes for a small one."""
+    if not files:
+        return False
+    found = {f.path: f for f in api.get_paths_info(model, list(files), revision=head, expand=True)}
+    for path, digest in files.items():
+        info = found.get(path)
+        if not isinstance(info, RepoFile):
+            return False
+        if info.lfs is not None:
+            actual = info.lfs.sha256
+        else:
+            actual = sha256_file(hf_hub_download(model, path, revision=head))
+        if actual != digest:
+            return False
+    return True
 
 
 def _board(repo: str, snapshot: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -106,6 +127,10 @@ def main() -> None:
     changed = skipped = 0
     for row in rows:
         model = row["model"]
+        if not row.get("revision"):
+            print(f"skip {model}: the row has no host revision; build the board from Hugging Face")
+            skipped += 1
+            continue
         head = str(api.model_info(model).sha)
         record = json.loads(_text(model, HOST_MANIFEST, head) or "{}")
         if record.get("version") != row["version"]:
@@ -114,14 +139,14 @@ def main() -> None:
             )
             skipped += 1
             continue
-        if not row.get("revision"):
-            print(f"skip {model}: the row has no host revision; build the board from Hugging Face")
-            skipped += 1
-            continue
         tags = {t.name: t.target_commit for t in api.list_repo_refs(model).tags}
         if not _tagged_matches(model, tags.get(row["version"]), record, row.get("revision")):
             # the files at the head must be those of the version tag, which the board evaluated
             print(f"skip {model}: the tag {row['version']} is not the evaluated files at the head")
+            skipped += 1
+            continue
+        if not _head_holds(api, model, head, record.get("files", {})):
+            print(f"skip {model}: a file at the head differs from its manifest")
             skipped += 1
             continue
         card_text = _text(model, CARD_NAME, head)
