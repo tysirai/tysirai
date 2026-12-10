@@ -13,7 +13,7 @@ generated from it.
 | `kind` | `hosted` (the weights are in the repository) or `rebuild` (they are produced locally). |
 | `task` | Task of the graph, for example `str/recognition`. |
 | `interface` | Public inputs, outputs and parameters, generated from the graph. |
-| `lineage` | Paper, original code, original weights, training data (`undisclosed` if unknown). |
+| `lineage` | Paper, original code, original weights, training data (`undisclosed` if unknown). Each training dataset can name the [benchmark](benchmarks.md), `part` and `fold` it was trained on; the evaluator then refuses tests on those samples. |
 | `licenses` | `code`, `weights` and `training_data`, all required (`unknown` is allowed). |
 | `files` | SHA-256 of every file of the model folder, except the card and the files of the hosts: `manifest.json` and `README.md` (generated from the card). |
 | `taxonomy` | The taxonomy record, generated from the graph: the task, the version of its taxonomy, and the nodes in each role with their family and method (see [Taxonomy](taxonomy.md)). |

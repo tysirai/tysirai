@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 CLASSIFIER: dict[str, Any] = {
     "schema": "graph/1",
@@ -50,3 +52,42 @@ def core_catalog_folder(monkeypatch: pytest.MonkeyPatch) -> Path:
     commit), never the hosts."""
     monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + CATALOG.as_posix())
     return CATALOG
+
+
+def _write_benchmark(root: Path, ids: list[str], **extra: Any) -> Path:
+    """`toy/split@v1` of `lab/Toy-STR@v1`: `train` is a file of `ids`, `test` the split `b`."""
+    folder = root / "benchmarks" / "toy"
+    (folder / "splits").mkdir(parents=True, exist_ok=True)
+    data = "".join(f"{i}\n" for i in ids).encode()
+    (folder / "splits" / "train.txt").write_bytes(data)
+    doc = {
+        "benchmark": "benchmark/1",
+        "name": "toy/split",
+        "version": "v1",
+        "title": "Toy split",
+        "dataset": "lab/Toy-STR@v1",
+        "defined_by": "[CITATION NEEDED]",
+        "kind": "file",
+        "folds": [
+            {
+                "parts": {
+                    "train": {
+                        "file": "splits/train.txt",
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "size": len(ids),
+                    },
+                    "test": {"official": "b", "size": 3},
+                }
+            }
+        ],
+        **extra,
+    }
+    path = folder / "split-v1.yaml"
+    path.write_text(yaml.safe_dump(doc), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def write_benchmark() -> Any:
+    """Writes `toy/split@v1` of `lab/Toy-STR@v1` (see `_write_benchmark`)."""
+    return _write_benchmark

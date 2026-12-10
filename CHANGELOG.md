@@ -13,7 +13,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   board (`catalog/boards/age.yaml`), its results `tysirai/Facial-Age-Estimation-Leaderboard-results` and its Space
   `tysirai/Facial-Age-Estimation-Leaderboard` (`boards/spaces/age/`). `tysirai/Qwen3-VL-2B-Age@v1` is
   published.
-
+- Benchmarks: named, versioned and cited ways of splitting one dataset,
+  `benchmarks/<domain>/<name>-<version>.yaml`, with folds and parts that are official splits of
+  the card or files of sample ids (`tysirai.catalog.benchmarks`). A protocol entry can name its
+  benchmark, a model card names the benchmark and part it was trained on, and the evaluator
+  refuses a run whose tested samples are in that part ([Benchmarks](docs/benchmarks.md)).
 - The three STR models trained from the recipes, published on the Hub: `tysirai/CRNN-MJST-STR@v1`,
   `tysirai/PBBN-CTC-MJST-STR@v1` and `tysirai/PBBN-BiLSTM-MJST-STR@v1`
   ([Training](docs/training.md), Section 1.2).

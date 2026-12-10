@@ -79,7 +79,10 @@ def load(
     `model.provenance` the host, revision and file checksums. `overrides` changes node
     arguments, as `{"processing.keep_ratio": True}` (`GraphModel.from_pretrained`).
     """
+    from tysirai.models.cards import CARD_NAME, ModelCard
+
     folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
+    card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
     if resolved is not None:
         rebuilt = WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)
         check_model_files(resolved, rebuild=rebuilt)
@@ -89,6 +92,7 @@ def load(
         folder, strict=strict, trust_code=trust_code, overrides=overrides
     )
     model.loaded_from = pinned
+    model.card = card
     if resolved is not None:
         model.provenance = {
             "name": pinned,

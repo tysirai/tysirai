@@ -162,6 +162,10 @@ class DatasetEntry(_Strict):
     split: NonEmpty | Annotated[list[NonEmpty], Field(min_length=1)]
     """A split of the card, or several splits read one after the other as one set."""
     group: NonEmpty
+    benchmark: NonEmpty | None = None
+    """The benchmark that defines the scored samples (`TYSIR.md` 5.4.4), for example
+    `isic/isic2018-official@v1`: its `test` part of fold 0 must be the official split `split`
+    of `dataset`."""
     label_map: dict[str, str] = Field(default_factory=dict)
     """Text labels replaced before scoring, for example `{"10": "0"}` for SVHN; not allowed with
     numeric metrics."""
@@ -322,6 +326,9 @@ class Protocol(_Strict):
         for name in ADDED_FIELDS:
             if data[name] == type(self).model_fields[name].get_default(call_default_factory=True):
                 del data[name]
+        for entry in data["datasets"]:
+            if entry["benchmark"] is None:  # added to the entries in tysirai 0.1
+                del entry["benchmark"]
         return data
 
     def check_datasets(self, catalogs: list[Path] | None = None) -> list[str]:
@@ -336,6 +343,8 @@ class Protocol(_Strict):
             for split in entry.splits:
                 if split not in card.splits:
                     problems.append(f"{entry.name}: {card.name} has no split {split!r}")
+            if entry.benchmark is not None:
+                problems.extend(f"{entry.name}: {p}" for p in _benchmark_problems(entry))
             for layer in (self.target, self.target_std, *self.subsets):
                 if layer is not None and layer not in card.layers:
                     problems.append(f"{entry.name}: {card.name} has no layer {layer!r}")
@@ -465,6 +474,23 @@ class Protocol(_Strict):
         protocol._folder = path.parent
         protocol._catalog = "local file"  # `load_protocol` replaces it with the catalog name
         return protocol
+
+
+def _benchmark_problems(entry: DatasetEntry) -> list[str]:
+    from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
+
+    assert entry.benchmark is not None
+    try:
+        benchmark = load_benchmark(entry.benchmark)
+        test = benchmark.part("test")
+    except BenchmarkError as exc:
+        return [str(exc)]
+    problems = []
+    if benchmark.dataset != entry.dataset:
+        problems.append(f"{benchmark.ref} is a benchmark of {benchmark.dataset}")
+    if test.official is None or entry.splits != [test.official]:
+        problems.append(f"the test part of {benchmark.ref} is not the official split {entry.split}")
+    return problems
 
 
 def _value(scores: TextScores | NumberScores | DetectionScores, metric: str) -> float | None:
