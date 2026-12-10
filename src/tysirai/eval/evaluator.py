@@ -580,7 +580,8 @@ def _read_all(srcs: list[SplitSource], registry: Registry) -> Any:
         size = src.card.splits[src.split].size
         if len(part) != size:
             raise EvaluationError(
-                f"{src.card.name} split {src.split!r} has {len(part)} samples; its card states {size}"
+                f"{src.card.name} split {src.split!r} has {len(part)} samples; "
+                f"its card states {size}"
             )
     if len(parts) == 1:
         return parts[0]
