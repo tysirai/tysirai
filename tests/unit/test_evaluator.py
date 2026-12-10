@@ -551,3 +551,11 @@ def test_protocol_benchmark_field(
     assert changed.identity()["datasets"][1]["benchmark"] == "toy/split@v1"
     problems = changed.check_datasets(env["catalogs"])
     assert problems == ["A: the test part of toy/split@v1 is not the official split a"]
+
+
+def test_a_split_of_another_size_than_its_card_is_refused(env: dict[str, Any]) -> None:
+    path = env["catalogs"][0] / "Toy-STR" / "card.yaml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("size: 4", "size: 5", 1), encoding="utf-8")
+    with pytest.raises(EvaluationError, match="split 'a' has 4 samples; its card states 5"):
+        run(env)
