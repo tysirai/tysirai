@@ -127,6 +127,7 @@ python scripts/training_cards.py tysirai/CRNN-MJST-STR --version v1 --run <out> 
    `scripts/board_cards.py` keeps the section.
 3. The hardware is given as versions only (GPU, CUDA, PyTorch, Python), with no host name. A
    recipe whose model or datasets are not host names (`org/name@version`) is refused, as the
-   recipe is published as it was run. Without `--apply` the script prints the section and
+   recipe is published as it was run; the model may also be a graph file of the repository
+   (`src/tysirai/...`), which the code commit publishes. Without `--apply` the script prints the section and
    writes nothing: read it before publishing. A version whose manifest lists a
    `training.json` of its own is left unchanged.
