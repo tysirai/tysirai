@@ -95,7 +95,10 @@ def main() -> None:
             )
             skipped += 1
             continue
-        if _text(model, HOST_MANIFEST, row["version"]) != _text(model, HOST_MANIFEST, head):
+        tags = {t.name: t.target_commit for t in api.list_repo_refs(model).tags}
+        tagged = tags.get(row["version"])
+        tagged_files = None if tagged is None else _text(model, HOST_MANIFEST, tagged)
+        if tagged_files is None or json.loads(tagged_files) != record:
             # the files at the head must be those of the version tag, which the board evaluated
             print(f"skip {model}: the head and the tag {row['version']} hold other files")
             skipped += 1
