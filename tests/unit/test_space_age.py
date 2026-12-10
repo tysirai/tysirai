@@ -76,7 +76,7 @@ def test_space_card_and_page() -> None:
     text = (SPACE / "README.md").read_text(encoding="utf-8")
     front = yaml.safe_load(text.split("---")[1])
     assert front["sdk"] == "static" and front["app_file"] == "index.html"
-    assert front["datasets"] == ["tysirai/Age-Estimation-Leaderboard-results"]
+    assert front["datasets"] == ["tysirai/Facial-Age-Estimation-Leaderboard-results"]
     page = (SPACE / "index.html").read_text(encoding="utf-8")
     scripts = ("config.js", "board.js", "app.js")
     places = [page.index(f'<script src="{n}"></script>') for n in scripts]

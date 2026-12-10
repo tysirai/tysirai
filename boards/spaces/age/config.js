@@ -1,8 +1,8 @@
-// Settings of the Age Estimation Leaderboard Space, read by board.js (globalThis.SPACE).
+// Settings of the Facial Age Estimation Leaderboard Space, read by board.js (globalThis.SPACE).
 "use strict";
 
 globalThis.SPACE = {
-  resultsRepo: "tysirai/Age-Estimation-Leaderboard-results",
+  resultsRepo: "tysirai/Facial-Age-Estimation-Leaderboard-results",
   // one column per protocol: the mean MAE over its test sets
   groupTitles: {
     "age/fg-net": "FG-NET", "age/utkface": "UTKFace", "age/cacd": "CACD",

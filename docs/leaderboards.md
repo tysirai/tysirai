@@ -202,17 +202,17 @@ hidden; the dataset name links to the card in the catalog, since WIDER FACE is n
 the Hub. The detectors run in OpenCV, where parameters and FLOPs are not counted: the board
 writes an uncounted value (0) as unknown, and the page leaves the cell empty.
 
-The age estimation board, [catalog/boards/age.yaml](https://github.com/tysirai/catalog/blob/main/boards/age.yaml),
+The facial age estimation board, [catalog/boards/age.yaml](https://github.com/tysirai/catalog/blob/main/boards/age.yaml),
 is a board on four protocols: `age/fg-net@v1`, `age/utkface@v1` and `age/cacd@v1` (real age)
 rank the rows by their mean MAE (`mean_over_protocols`, lowest first), and
 `age/appa-real@v1` (apparent age) is shown but not averaged. It takes only runs on the official
 releases (`data_variant: release`). Its Space is
-[tysirai/Age-Estimation-Leaderboard](https://huggingface.co/spaces/tysirai/Age-Estimation-Leaderboard),
+[tysirai/Facial-Age-Estimation-Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard),
 from [boards/spaces/age/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/age), with the
-results in [tysirai/Age-Estimation-Leaderboard-results](https://huggingface.co/datasets/tysirai/Age-Estimation-Leaderboard-results):
+results in [tysirai/Facial-Age-Estimation-Leaderboard-results](https://huggingface.co/datasets/tysirai/Facial-Age-Estimation-Leaderboard-results):
 
 ```bash
-python scripts/publish_space.py --folder boards/spaces/age --space tysirai/Age-Estimation-Leaderboard
+python scripts/publish_space.py --folder boards/spaces/age --space tysirai/Facial-Age-Estimation-Leaderboard
 ```
 
 Its settings show the errors in years (`percent: false`), CS@5 in percent, the per-dataset tab

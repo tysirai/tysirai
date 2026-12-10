@@ -196,7 +196,8 @@ def test_local_changes_stop_the_publication(monkeypatch: pytest.MonkeyPatch, fol
 def test_committed_reads_a_file_at_a_commit() -> None:
     folder = Path(__file__).parents[2] / "boards" / "spaces" / "str"
     revision = publish.head(folder)
-    assert b"title: STR Leaderboard" in publish.committed(folder, revision, "README.md")
+    readme = publish.committed(folder, revision, "README.md")
+    assert b"title: Scene Text Recognition Leaderboard" in readme
 
 
 def test_another_folder_must_name_its_space(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
