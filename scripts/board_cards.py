@@ -10,7 +10,8 @@ snapshot and the run. The values are never typed by hand.
 
 Every model is read at one commit, the head of its repository: the version of that commit
 (its `manifest.json`), the card and the current README. A model whose head is not the board's
-version is skipped: the head README describes the head version (a publish commits the head
+version, or whose head manifest (the hashes of its files) differs from the one at the version
+tag, is skipped: the head README describes the head version (a publish commits the head
 before it tags the version, so the tags alone could be late). The new README is committed with
 that head as parent, so a commit made in between makes the upload fail instead of being
 replaced. The tags, and so the published versions, do not change: the README is host
@@ -38,7 +39,7 @@ from typing import Any
 import yaml
 from huggingface_hub import HfApi, hf_hub_download
 from huggingface_hub import ModelCard as HubCard
-from huggingface_hub.utils import EntryNotFoundError
+from huggingface_hub.utils import EntryNotFoundError, RevisionNotFoundError
 
 from tysirai.eval.protocol import load_protocol
 from tysirai.hosts.exporters.huggingface import README_NAME, board_results, export_readme
@@ -50,7 +51,7 @@ from tysirai.runs.store import canonical_hash
 def _text(repo: str, filename: str, revision: str, repo_type: str | None = None) -> str | None:
     try:
         path = hf_hub_download(repo, filename, revision=revision, repo_type=repo_type)
-    except EntryNotFoundError:
+    except (EntryNotFoundError, RevisionNotFoundError):
         return None
     return Path(path).read_text(encoding="utf-8")
 
@@ -92,6 +93,11 @@ def main() -> None:
             print(
                 f"skip {model}: the board has {row['version']}, the head is {record.get('version')}"
             )
+            skipped += 1
+            continue
+        if _text(model, HOST_MANIFEST, row["version"]) != _text(model, HOST_MANIFEST, head):
+            # the files at the head must be those of the version tag, which the board evaluated
+            print(f"skip {model}: the head and the tag {row['version']} hold other files")
             skipped += 1
             continue
         card_text = _text(model, CARD_NAME, head)
