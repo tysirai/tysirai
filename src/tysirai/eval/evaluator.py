@@ -573,8 +573,15 @@ def _make_run(
 
 
 def _read_all(srcs: list[SplitSource], registry: Registry) -> Any:
-    """The splits of one entry, read one after the other as one set."""
+    """The splits of one entry, read one after the other as one set. Each split must have the
+    size its card states: the training data check counts on it (`_check_training_data`)."""
     parts = [read_split(src, registry) for src in srcs]
+    for src, part in zip(srcs, parts, strict=True):
+        size = src.card.splits[src.split].size
+        if len(part) != size:
+            raise EvaluationError(
+                f"{src.card.name} split {src.split!r} has {len(part)} samples; its card states {size}"
+            )
     if len(parts) == 1:
         return parts[0]
     import datasets
