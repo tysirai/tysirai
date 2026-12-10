@@ -97,10 +97,10 @@ def main() -> None:
             continue
         tags = {t.name: t.target_commit for t in api.list_repo_refs(model).tags}
         tagged = tags.get(row["version"])
-        tagged_files = None if tagged is None else _text(model, HOST_MANIFEST, tagged)
         try:
+            tagged_files = None if tagged is None else _text(model, HOST_MANIFEST, tagged)
             same = tagged_files is not None and json.loads(tagged_files) == record
-        except ValueError:  # an invalid manifest at the tag is not the evaluated one
+        except ValueError:  # not UTF-8 or not JSON: an invalid manifest is not the evaluated one
             same = False
         if not same:
             # the files at the head must be those of the version tag, which the board evaluated
