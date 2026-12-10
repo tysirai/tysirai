@@ -107,8 +107,11 @@ The statistics follow TYSIR.md 9.4.5 and are computed from the per-sample scores
 predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
 
 1. **Interval.** `ci` is the percentile bootstrap interval of the primary value: the samples of
-   each averaged dataset are resampled with replacement, separately, and the unweighted mean
-   over the datasets is computed again, `resamples` times.
+   each averaged dataset are resampled with replacement, separately, and the primary value is
+   computed again, `resamples` times: the unweighted mean over the datasets
+   (`mean_over_datasets`), or, for `mean_over_protocols`, the mean with each dataset weighted
+   by 1 over the number of averaged datasets of its protocol, so that every protocol has the
+   same weight (the five UTKFace splits count as much as FG-NET).
 2. **Rank groups.** Rows are taken in rank order. A row joins the group of the row before it
    when the bootstrap interval of its paired difference (per sample, on the same samples) with
    the first row of that group contains 0; otherwise it starts a new group. Comparing with the
