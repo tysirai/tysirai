@@ -66,8 +66,9 @@ def test_the_head_files_must_have_their_manifest_hashes(
     assert not board_cards._head_holds(FakeApi("a" * 64, both), "org/m", "h", {})
 
 
+@pytest.mark.parametrize("error", ["http", "network"])
 def test_a_hub_error_stops_only_its_model(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    error: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from types import SimpleNamespace
 
@@ -76,7 +77,9 @@ def test_a_hub_error_stops_only_its_model(
             return SimpleNamespace(tags=[SimpleNamespace(name="s1", target_commit="c")])
 
         def model_info(self, model: str) -> None:
-            raise OSError("503 Service Unavailable")  # HfHubHTTPError is an OSError
+            if error == "http":
+                raise OSError("503 Service Unavailable")  # HfHubHTTPError is an OSError
+            raise board_cards._http.ConnectError("503 connection refused")  # not an OSError
 
     rows = [
         {"model": "org/a", "version": "v1", "revision": "r1"},  # its Hub lookup fails

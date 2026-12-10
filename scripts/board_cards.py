@@ -42,6 +42,11 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+
+try:  # the HTTP library of huggingface_hub: httpx2 in recent versions, httpx before
+    import httpx2 as _http
+except ImportError:  # pragma: no cover - depends on the huggingface_hub version
+    import httpx as _http
 from huggingface_hub import HfApi, RepoFile, hf_hub_download
 from huggingface_hub import ModelCard as HubCard
 from huggingface_hub.utils import EntryNotFoundError, RevisionNotFoundError
@@ -175,7 +180,7 @@ def main() -> None:
     for row in rows:
         try:
             counts[one(row)] += 1
-        except OSError as exc:  # a Hub (HfHubHTTPError) or network error stops only this model
+        except (OSError, _http.HTTPError) as exc:  # a Hub or network error stops only its model
             print(f"failed {row['model']}: {exc}")
             counts["failed"] += 1
     changed, skipped, failed = counts["changed"], counts["skipped"], counts["failed"]
