@@ -1,1 +1,274 @@
-"""Stream executor."""
+"""Stream executor (TYSIR.md 7.1, 7.2, 7.4 and 7.5; decision 40).
+
+The nodes of a graph are grouped into executors, one thread each (by default one executor per
+node). Inside an executor, nodes run in topological order with direct values; between
+executors, values go through links with the policy of the producer key in the `runtime`
+section (`FIFO` by default). Items carry the sequence number of their input, so a node that
+reads two paths, one of which dropped items, gets values of the same input.
+
+The nodes are built by the reference executor, so on lossless links `run` yields the outputs of
+`Executor.forward`, input by input and in order.
+
+Built on: torch (through the reference executor), threading, queue.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import queue
+import threading
+from collections.abc import Iterable, Iterator, Mapping
+from typing import Any
+
+import torch
+
+from tysirai.core.executor import ExecutionError, Executor
+from tysirai.core.graph import Graph
+from tysirai.core.schema.runtime import EdgeSpec
+from tysirai.runtime.control import SetParam
+from tysirai.runtime.links import END, Closed, Link
+
+__all__ = ["StreamExecutor"]
+
+
+class StreamExecutor:
+    """Runs a validated graph on a stream of inputs.
+
+    `executors` maps an executor name to its node names; nodes not listed get an executor of
+    their own. An executor may read only from earlier executors.
+    """
+
+    def __init__(
+        self,
+        graph: Graph | Executor,
+        *,
+        executors: dict[str, list[str]] | None = None,
+        device: torch.device | str | None = None,
+        edges: Mapping[str, EdgeSpec] | None = None,
+    ) -> None:
+        if isinstance(graph, Executor):  # the nodes of a loaded model, with its weights
+            self.eager, graph = graph, graph.graph
+        else:
+            self.eager = Executor(graph, device=device)
+        self.graph = graph
+        order = self.eager.order
+        groups = {k: list(v) for k, v in (executors or {}).items()}
+        owner: dict[str, str] = {}
+        if "" in groups:
+            raise ValueError("the executor name '' is reserved for the caller")
+        for group, names in groups.items():
+            for name in names:
+                if name not in order or name in owner:
+                    raise ValueError(f"executor {group!r}: unknown or repeated node {name!r}")
+                owner[name] = group
+        for name in order:
+            if name not in owner:
+                group = name
+                while group in groups:  # never replace an executor named by the caller
+                    group += "_"
+                groups[group] = [name]
+                owner[name] = group
+        rank = {g: min(order.index(n) for n in names) for g, names in groups.items()}
+        self.groups = {
+            g: sorted(groups[g], key=order.index) for g in sorted(groups, key=rank.__getitem__)
+        }
+        self.owner = owner
+        self.reads: dict[str, list[str]] = {}
+        """Executor (or `""` for the caller) to the keys it reads from outside."""
+        for group, names in self.groups.items():
+            keys: list[str] = []
+            for name in names:
+                for ref in graph.nodes[name].inputs.values():
+                    producer = ref.partition(":")[0] if ":" in ref else None
+                    if producer in names or ref in keys:
+                        continue
+                    if producer is not None and rank[owner[producer]] > rank[group]:
+                        raise ValueError(f"executor {group!r} reads {ref!r} of a later executor")
+                    keys.append(ref)
+            self.reads[group] = keys
+        self.reads[""] = sorted(set(graph.document.outputs.values()))
+        runtime = graph.document.runtime
+        self.edges = {**(runtime.edges if runtime is not None else {}), **(edges or {})}
+        for group, keys in self.reads.items():
+            # shortcut: a step needs one streaming link to know its input; nodes without
+            # inputs and CONSTANT-only readers are rejected until a demo needs them
+            if all(self._policy(k) == "CONSTANT" for k in keys):
+                who = f"executor {group!r}" if group else "the graph outputs"
+                raise ValueError(f"{who} must read at least one non-CONSTANT link")
+        self.links: dict[str, dict[str, Link]] = {}
+        self._control: dict[str, queue.SimpleQueue[SetParam]] = {}
+
+    def _policy(self, key: str) -> str:
+        spec = self.edges.get(key)
+        return spec.policy if spec is not None else "FIFO"
+
+    def set_param(self, node: str, name: str, value: Any) -> None:
+        """Set an attribute of a built node; its executor applies it before its next step."""
+        if node not in self.owner or not hasattr(self.eager.node(node), name):
+            raise ValueError(f"node {node!r} has no parameter {name!r}")
+        self._control.setdefault(self.owner[node], queue.SimpleQueue()).put(
+            SetParam(node, name, value)
+        )
+
+    def dropped(self) -> dict[str, int]:
+        """Items dropped by the `LIFO` links of the current run, per producer key."""
+        out: dict[str, int] = {}
+        for links in self.links.values():
+            for key, link in links.items():
+                if link.policy == "LIFO":
+                    out[key] = out.get(key, 0) + link.dropped
+        return out
+
+    def run(self, inputs: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+        """Yield the public outputs of each input that reaches the end of the graph."""
+        for _, outputs in self.run_indexed(inputs):
+            yield outputs
+
+    def run_indexed(self, inputs: Iterable[dict[str, Any]]) -> Iterator[tuple[int, dict[str, Any]]]:
+        """As `run`, with the number of the input of each output (counted from 0); an input
+        dropped by a `LIFO` link gives no output.
+
+        `inputs` is read in a thread of its own. When the stream stops while that thread is
+        blocked in `next(inputs)` (a camera that waits for a frame), the thread ends at its
+        next item, not before; a source that can block for long should time out by itself.
+        """
+        run = _Run(
+            {group: {key: self._link(key) for key in keys} for group, keys in self.reads.items()}
+        )
+        self.links = run.links  # for `dropped`; the threads of this run use `run` only
+        threads = [threading.Thread(target=self._source, args=(run, inputs), daemon=True)]
+        threads += [
+            threading.Thread(target=self._executor, args=(run, group), daemon=True)
+            for group in self.groups
+        ]
+        for thread in threads:
+            thread.start()
+        try:
+            while True:
+                try:
+                    got = _gather(run.links[""])
+                except Closed:
+                    break
+                if got is None:
+                    break
+                seq, values = got
+                outputs = self.graph.document.outputs.items()
+                yield seq, {public: values[ref] for public, ref in outputs}
+        finally:
+            run.close()
+            for thread in threads:
+                thread.join(timeout=5)
+        if run.errors:
+            error = run.errors[0]
+            if isinstance(error, ExecutionError):
+                raise error
+            raise ExecutionError(f"stream failed: {error}") from error
+
+    def _link(self, key: str) -> Link:
+        spec = self.edges.get(key)
+        return Link(spec.policy, spec.max) if spec is not None else Link()
+
+    def _source(self, run: _Run, inputs: Iterable[dict[str, Any]]) -> None:
+        names = set(self.graph.document.inputs)
+        try:
+            with run.modes():
+                for seq, item in enumerate(inputs):
+                    if set(item) != names:
+                        missing, unknown = sorted(names - set(item)), sorted(set(item) - names)
+                        raise ExecutionError(f"inputs: missing {missing}, unknown {unknown}")
+                    run.send(names, seq, item)
+                run.finish(names)
+        except Closed:
+            pass
+        except BaseException as exc:
+            run.fail(exc)
+
+    def _executor(self, run: _Run, group: str) -> None:
+        names = self.groups[group]
+        outputs = {f"{name}:{port}" for name in names for port in self.eager.node(name).wanted} & {
+            key for keys in self.reads.values() for key in keys
+        }
+        control = self._control.setdefault(group, queue.SimpleQueue())
+        try:
+            with run.modes():
+                while True:
+                    got = _gather(run.links[group])
+                    if got is None:
+                        break
+                    seq, values = got
+                    while not control.empty():
+                        message = control.get()
+                        setattr(self.eager.node(message.node), message.name, message.value)
+                    for name in names:
+                        self.eager.step(name, values)
+                    run.send(outputs, seq, values)
+                run.finish(outputs)
+        except Closed:
+            pass
+        except BaseException as exc:
+            run.fail(exc)
+
+
+class _Run:
+    """The links, errors and autograd modes of one call of `run`, shared by its threads only,
+    so a thread of a stopped run never writes into a later run."""
+
+    def __init__(self, links: dict[str, dict[str, Link]]) -> None:
+        self.links = links
+        self.errors: list[BaseException] = []
+        self.grad = torch.is_grad_enabled()  # thread-local in torch: the workers copy them
+        self.inference = torch.is_inference_mode_enabled()
+
+    def modes(self) -> contextlib.ExitStack:
+        stack = contextlib.ExitStack()
+        stack.enter_context(torch.inference_mode(self.inference))
+        stack.enter_context(torch.set_grad_enabled(self.grad))
+        return stack
+
+    def consumers(self, key: str) -> list[Link]:
+        return [links[key] for links in self.links.values() if key in links]
+
+    def close(self) -> None:
+        for links in self.links.values():
+            for link in links.values():
+                link.close()
+
+    def fail(self, error: BaseException) -> None:
+        self.errors.append(error)
+        self.close()
+
+    def send(self, keys: Iterable[str], seq: int, values: dict[str, Any]) -> None:
+        for key in keys:
+            for link in self.consumers(key):
+                link.put((seq, values[key]))
+
+    def finish(self, keys: Iterable[str]) -> None:
+        for key in keys:
+            for link in self.consumers(key):
+                link.put(END)
+
+
+def _gather(links: dict[str, Link]) -> tuple[int, dict[str, Any]] | None:
+    """One value per link, all of the same input; `None` at the end of the stream.
+
+    Links that dropped items are ahead: the others skip their older items to catch up.
+    """
+    streams = {k: link for k, link in links.items() if link.policy != "CONSTANT"}
+    items = {k: link.get() for k, link in streams.items()}
+    while True:
+        if any(item is END for item in items.values()):
+            return None
+        top = max(item[0] for item in items.values())
+        behind = [k for k, item in items.items() if item[0] < top]
+        if not behind:
+            break
+        for k in behind:
+            items[k] = streams[k].get()
+    values = {k: item[1] for k, item in items.items()}
+    for k, link in links.items():
+        if link.policy == "CONSTANT":
+            item = link.get()
+            if item is END:
+                return None
+            values[k] = item[1]
+    return top, values

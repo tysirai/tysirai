@@ -134,6 +134,9 @@ def test_coordinates_are_restored_per_axis(monkeypatch: pytest.MonkeyPatch) -> N
         def setInputSize(self, size):
             seen["size"] = size
 
+        def setScoreThreshold(self, value):
+            seen["threshold"] = value
+
         def detect(self, array):
             return 1, np.array([row(10, 20, 30, 10)], np.float32)
 
@@ -141,6 +144,7 @@ def test_coordinates_are_restored_per_axis(monkeypatch: pytest.MonkeyPatch) -> N
     faces = node.detect(torch.zeros(3, 333, 1000, dtype=torch.uint8))
     sx, sy = 1000 / seen["size"][0], 333 / seen["size"][1]
     assert seen["size"] == (64, 21)
+    assert seen["threshold"] == node.score_threshold  # read at each step (set_param)
     assert np.allclose(faces[0, :4], [10 * sx, 20 * sy, 30 * sx, 10 * sy])
     assert np.allclose(faces[0, 4:6], [0, 1 * sy]) and faces[0, 14] == pytest.approx(0.9)
 
@@ -193,6 +197,9 @@ def test_the_all_faces_detector_keeps_every_face(monkeypatch: pytest.MonkeyPatch
 
     class Fake:
         def setInputSize(self, size):
+            pass
+
+        def setScoreThreshold(self, value):
             pass
 
         def detect(self, array):
@@ -248,3 +255,21 @@ def test_keep_one_takes_the_largest_valid_face() -> None:
     none = pad_detections([np.zeros((0, 15), np.float32)])  # no face in the batch: N = 0
     out = KeepOne()(boxes=none["boxes"], landmarks=none["landmarks"], valid=none["valid"])
     assert out["found"].tolist() == [False] and out["landmarks"].shape == (1, 5, 2)
+
+
+def test_every_face_keeps_the_valid_faces_with_their_image() -> None:
+    from tysirai.packs.face.nodes import EveryFace
+
+    valid = torch.tensor([[True, True], [False, False], [True, False]])
+    faces = torch.arange(3 * 2).view(3, 2, 1, 1, 1).expand(3, 2, 3, 4, 4).to(torch.uint8)
+    out = EveryFace()(faces=faces, boxes=torch.rand(3, 2, 4), scores=torch.rand(3, 2), valid=valid)
+    assert out["image"].tolist() == [0, 0, 2]
+    assert out["faces"][:, 0, 0, 0].tolist() == [0, 1, 4]
+    assert out["boxes"].shape == (3, 4) and out["scores"].shape == (3,)
+    empty = EveryFace()(
+        faces=torch.zeros(2, 0, 3, 4, 4, dtype=torch.uint8),
+        boxes=torch.zeros(2, 0, 4),
+        scores=torch.zeros(2, 0),
+        valid=torch.zeros(2, 0, dtype=torch.bool),
+    )
+    assert empty["faces"].shape == (0, 3, 4, 4) and empty["image"].tolist() == []

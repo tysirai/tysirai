@@ -1,0 +1,63 @@
+# The face demo
+
+The face demo runs one graph on a video file or a camera: every face of every frame gets a track, an age, a quality score and, when a gallery of consenting people is given, an identity. It checks in practice that the same graph, with the same weights, is a benchmark model and a deployed system. The weights of the age and recognition models are for non-commercial research only, so the demo is a research demo, shown as recordings, not as a public service.
+
+## 1. The stack
+
+`examples/stacks/face_demo.json` is one graph:
+
+| Node | Type | Output |
+|---|---|---|
+| `det` | slot `detector` (YuNet by default) | every face of the frame, with 5 landmarks |
+| `align`, `every` | `face.Align5@2` (224 x 224, margin 0.4), `face.EveryFace@1` | one batch of face crops, as in the age protocols |
+| `age` | slot `age` (MiVOLO v2 by default) | `age:years` per face |
+| `align112`, `every112` | `face.Align5@2` (112 x 112), `face.EveryFace@1` | crops on the template of the quality and recognition models |
+| `quality` | `face.EDifFIQA@1` | `quality` per face; higher is better |
+| `embed`, `gallery` | `face.AdaFace@1`, `face.Gallery@1` | `embedding`, and `identity` and `similarity` when a gallery is set |
+| `track` | `face.ByteTrack@1` | `track` per face, kept from frame to frame |
+
+`face.EveryFace@1` turns the padded all-faces output of a detector into one batch of faces, with the box, the score and the index of the image of each face (output `image`). The smaller stacks `face_age_all.json` (age of every face of an image) and `face_age_video.json` (with the tracker) are steps of the same graph.
+
+## 2. Running it
+
+The script and the stack are in the repository, not in the package: run them from the root of a checkout ([installation from source](installation.md#3-from-source)).
+
+```bash
+git clone https://github.com/tysirai/tysirai && cd tysirai
+pip install -e ".[face,tracking,vision]"
+python scripts/face_demo.py VIDEO --log faces.jsonl --video-out annotated.mp4 --trust-code
+```
+
+1. `VIDEO` is a video file, or the number of a camera (`0`).
+2. The log has one JSON line per face and frame: `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and with a gallery `identity` and `similarity`. Its first line gives the stack, the slots, the version of TysirAI and the number of people in the gallery.
+3. `--video-out` writes the frames with a box and a label (`#track age quality name`) per face.
+4. `--every N` keeps one frame in N. The tracker matches faces between kept frames, so a large N lets faces move too far and their tracks restart.
+5. `--slot NAME=MODEL` replaces a slot, for example another detector or a local copy of an age model.
+6. `--stream` runs the stack with the stream executor (graph format Section 7.1): each node runs in its own thread, and the input keeps only the newest frame (a `LIFO` link of size 1), so the stack always starts on the newest frame and the frames it cannot follow are skipped (the links between nodes still queue up to 8 items). A video file is read at its own frame rate, as a camera would give it. The number of skipped frames is printed at the end, and the log has only the frames that were processed. Only the images of the newest 32 frames are held for the annotated video; a frame that comes out later than that is logged but not drawn. While it runs, type `threshold 0.8` and Enter to change the detection threshold of the detector; it applies from its next frame.
+
+## 3. Components
+
+1. **Video reader.** `tysirai.data.readers.video.read_video` gives the frames of a file or a camera in order, as `3, H, W` uint8 RGB tensors with their index and time.
+2. **Tracking.** `face.ByteTrack@1` is ByteTrack (Zhang et al., ECCV 2022) from `supervision` 0.30.0 (MIT), the last release that has it without `opencv-python`; the `tracking` extra installs it. The node is stateful: each call is the next frames of one video, and `reset()` starts a new one. A face that starts no track gets -1.
+3. **Quality.** `face.EDifFIQA@1` is eDifFIQA(T) (Babnik et al., IEEE TBIOM 2024) from the OpenCV Zoo (`ediffiqa_tiny_jun2024.onnx`, CC BY 4.0, 7,272,678 bytes), at the commit of YuNet, run by OpenCV on the RGB face scaled to [-1, 1].
+4. **Recognition.** `face.AdaFace@1` is the AdaFace IR-101 of CVLface trained on WebFace4M (`minchul/cvlface_adaface_ir101_webface4m` at commit `f2b38d9e`). The IResNet is ported from the CVLface code (MIT) with the same module names; it loads `model.safetensors` (260,980,552 bytes, SHA-256 checked), never the pickle files of the repository. On 8 random inputs it gives the same embeddings as the CVLface network with the same weights (largest difference 0.0, float32 on CPU). The output is the unit-length 512-dimensional embedding.
+5. **Gallery.** `face.Gallery@1` gives the closest gallery entry by cosine similarity, or -1 below `threshold` (0.3). It holds no gallery until `set_gallery(names, embeddings)` is called, and the gallery is never saved with the model.
+
+## 4. The gallery and privacy
+
+1. `--gallery DIR` holds one folder per person, named after the person, with photos of that person only. The largest face of each photo is embedded, and a person is the mean of their embeddings.
+2. Only people who agreed in writing go into a gallery (TYSIR.md decision 42). The gallery, the log and the annotated video stay on the machine that runs the demo; they are not committed, published or kept in run directories.
+3. Without a gallery, the demo gives no identity.
+
+## 5. Checks
+
+On the lab GPU server, a generated 90-frame clip with two moving faces from UTKFace (one leaves the frame for 10 frames) gave:
+
+1. one track per face for the whole clip, including the face that left and came back;
+2. ages within 2.4 years per track (MiVOLO v2);
+3. quality between 0.63 and 0.69 for one face and between 0.24 and 0.31 for the other;
+4. a cosine similarity of at least 0.80 between embeddings of the same face, and at most 0.10 between the two faces.
+
+## 6. Not yet
+
+1. `split` and `merge` kinds that state a batch of faces in the ports; `face.EveryFace@1` stands in for the split.

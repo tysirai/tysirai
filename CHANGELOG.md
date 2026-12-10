@@ -9,6 +9,29 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Age results on the official releases of FG-NET, UTKFace, CACD and APPA-REAL (MiVOLO v2, five
   VLMs, the FairFace age groups) next to the `crops-2021` results ([age results](docs/age-results.md));
   `scripts/age_results.py --variant` writes the tables of one dataset variant.
+- Results of the three STR recipes (CRNN, PBBN with CTC, PBBN with BiLSTM and CTC) trained
+  on MJSynth and SynthText and evaluated on `str/benchmark@v1`
+  ([Training](docs/training.md), Section 1.2).
+- `scripts/face_demo.py --stream`: the face demo on the stream executor, with the newest frame
+  only (LIFO input) and the detection threshold changed live from the keyboard;
+  `StreamExecutor` accepts a built executor and `edges` overrides, and `run_indexed` gives
+  the input number of each output.
+- The face demo ([face demo](docs/face-demo.md), step D6): `face.EDifFIQA@1` (face quality,
+  eDifFIQA(T) of the OpenCV Zoo), `face.AdaFace@1` (AdaFace IR-101 of CVLface, ported, from
+  `model.safetensors` only), `face.Gallery@1` (identity only with a gallery given at run time),
+  `examples/stacks/face_demo.json`, and in `scripts/face_demo.py` a gallery of consenting
+  people and an annotated video.
+- Video and face tracking (face demo, step D4): `tysirai.data.readers.video.read_video`, the
+  frames of a file or a camera in order; `face.ByteTrack@1`, a track id per face kept across
+  frames (ByteTrack of `supervision` 0.30.0, new `tracking` extra);
+  `examples/stacks/face_age_video.json`; and `scripts/face_demo.py`, one JSON line per face and
+  frame.
+- `tysirai.runtime.stream.StreamExecutor`, the `stream` mode: executors as threads, `FIFO`,
+  `LIFO`, `CONSTANT` and `BROADCAST` links from the `runtime` section, `set_param` between
+  steps, and the outputs of the reference executor on lossless links (face demo, step D5).
+- `face.EveryFace@1` and `examples/stacks/face_age_all.json`: the age model runs on every face
+  of an image (MiVOLO v2 by default) and returns one age per face, with its box, its score and
+  the index of its image (face demo, step D3).
 - `scripts/age_mivolo_original.py`: runs the original MiVOLO v2 code (timm 0.8.13.dev0) on
   the fidelity set of `age.MiVOLO@1`; the ages agree within 0.000008 years (#116).
 - `str.PBBN@1`, the Pyramid Bottleneck Block Network of Bekhouche et al. (Neural Networks

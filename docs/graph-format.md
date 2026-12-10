@@ -103,6 +103,39 @@ It describes how a graph is served (devices, placement, link policies `FIFO`, `L
 `CONSTANT`, `BATCH`, `BROADCAST`, taps). It never changes what the graph computes. The
 reference executor ignores it.
 
+### 7.1 The `stream` mode
+
+`tysirai.runtime.stream.StreamExecutor` runs a graph on a stream of inputs, for example the
+frames of a video or a camera.
+
+```python
+from tysirai.core.graph import Graph
+from tysirai.runtime.stream import StreamExecutor
+
+stream = StreamExecutor(Graph.build(document), executors={"front": ["det", "align"]})
+for outputs in stream.run({"images": frame} for frame in frames):
+    ...
+stream.set_param("det", "max_size", 480)  # applied before the next step of "det"
+```
+
+1. **Executors.** Each executor is one thread. `executors` groups nodes; a node not listed gets
+   an executor of its own. Inside an executor, nodes run in order with direct values. An
+   executor reads only from earlier executors.
+2. **Links.** Between executors, each value goes through a link with the policy of its
+   producer key (`node:port`, or the name of a graph input) in `runtime.edges`. `FIFO` (the
+   default, size `max` or 8) waits when full and loses nothing. `LIFO` (size `max` or 1) keeps
+   the newest items, drops the older ones and counts them (`stream.dropped()`). `CONSTANT`
+   holds the last value. `BROADCAST` gives each consumer every item. `BATCH` is not in the
+   `stream` mode yet.
+3. **Same outputs.** The nodes are built by the reference executor. On lossless links, `run`
+   yields the outputs of the reference executor, input by input and in order. Every item
+   carries the number of its input, so a node that reads two paths gets values of the same
+   input even when one path dropped items.
+4. **Control.** `set_param(node, name, value)` sets an attribute of a built node; its executor
+   applies it between two steps. It has an effect only on attributes that the node reads at
+   each step.
+5. **Errors.** A failing node stops every executor, and `run` raises `ExecutionError`.
+
 ## 8. Saved models
 
 `GraphModel.save_pretrained(folder)` writes:
@@ -142,4 +175,6 @@ A stack attaches published components into one model (`TYSIR.md`, Section 5.8). 
 
 `examples/stacks/face_age.json` is the face stack: a detector slot (`tysirai/YuNet-FaceDet@v1`), the glue node `face.KeepOne@1` that keeps the largest face of each image, `face.Align5@1`, and an age slot (`tysirai/FairFace-ViT-Groups-Age@v1`). `tysirai.build("examples/stacks/face_age.json", slots={"detector": "tysirai/RetinaFace-MobileNet0.25-FaceDet@v1"})` swaps the detector.
 
-Not yet: glue nodes that split an image into all its faces and gather the results (`split` and `merge` kinds), and `Oracle` components that read the ground truth.
+`examples/stacks/face_age_all.json` runs the age model on every face: `face.Align5@2` crops all the faces of each image, and the glue node `face.EveryFace@1` turns the padded crops into one batch of faces, with the box, the score and the index of the image of each face (output `image`). The age slot is `tysirai/MiVOLO-v2-Age@v1`, so the stack gives an age in years per face (`age:years`).
+
+Not yet: `split` and `merge` kinds that state a batch of faces in the ports (`face.EveryFace@1` stands in for the split), and `Oracle` components that read the ground truth.

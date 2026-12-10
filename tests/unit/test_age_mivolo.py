@@ -91,3 +91,12 @@ def test_invalid_arguments() -> None:
         MiVOLO(revision="main")
     with pytest.raises(ValueError, match="variant"):
         MiVOLO(variant="mivolo_d9")
+
+
+def test_no_face_gives_no_age_without_loading() -> None:
+    from tysirai.packs.age.groups import ImageClassifier
+
+    empty = torch.zeros(0, 3, 224, 224, dtype=torch.uint8)
+    assert MiVOLO()(faces=empty)["years"].shape == (0,)
+    groups = ImageClassifier("org/model", "0" * 40, ["0-2", "3-9"])
+    assert groups(faces=empty)["group"].shape == (0,)
