@@ -18,6 +18,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   the pixel counts and the HD95 of each image, which the run records instead of the masks
   (`tysirai.eval.metrics.segmentation`); the label reader `seg.isic` for the ISIC lesion
   segmentation releases; the extra `seg` (medpy) ([Protocols](docs/protocols.md), Section 9).
+- `scripts/board_cards.py` and `board_results` accept a board on several protocols (the age
+  board): the results of every protocol, each citing its own run, error metrics (MAE) in their
+  unit instead of percent, and an average named after the board.
 - Benchmarks: named, versioned and cited ways of splitting one dataset,
   `benchmarks/<domain>/<name>-<version>.yaml`, with folds and parts that are official splits of
   the card or files of sample ids (`tysirai.catalog.benchmarks`). A protocol entry can name its
