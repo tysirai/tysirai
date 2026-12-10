@@ -297,22 +297,22 @@ def _score_masks(
 
 
 def _check_masks(entry: Any, srcs: list[SplitSource], masks: list[Any], registry: Registry) -> None:
-    """Each label mask of a run must be a file of a copy it reads, with the SHA-256 its card
-    gives it, as the image files are; the run identity holds these hashes through the card."""
-    found: dict[int, list[str]] = {}
-    for mask in masks:
-        path = Path(str(mask)).resolve()
-        for k, src in enumerate(srcs):
-            if path.is_relative_to(Path(src.copy.root).resolve()):
-                found.setdefault(k, []).append(
-                    path.relative_to(Path(src.copy.root).resolve()).as_posix()
-                )
-                break
-        else:
-            raise EvaluationError(f"{entry.name}: the label mask {mask} is not in a copy it reads")
-    for k, rels in found.items():
+    """Each label mask of a run must be a file of the copy of its own split, with the SHA-256
+    its card gives it, as the image files are; the run identity holds these hashes through the
+    card. The rows are the splits one after the other, each of the size its card states."""
+    start = 0
+    for src in srcs:
+        root = Path(src.copy.root).resolve()
+        size = src.card.splits[src.split].size
+        rels = []
+        for mask in masks[start : start + size]:
+            path = Path(str(mask)).resolve()
+            if not path.is_relative_to(root):
+                raise EvaluationError(f"{entry.name}: the label mask {mask} is not in its copy")
+            rels.append(path.relative_to(root).as_posix())
+        start += size
         try:
-            verify_files(srcs[k].copy, srcs[k].card, rels, registry)
+            verify_files(src.copy, src.card, rels, registry)
         except ScanError as exc:
             raise EvaluationError(f"{entry.name}: {exc}") from exc
 
