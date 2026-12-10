@@ -141,12 +141,12 @@ def main() -> None:
         sys.exit(f"{args.model}: no {CARD_NAME} at {head}")
     card = ModelCard.parse(yaml.safe_load(card_text), source=f"{args.model}@{head}")
     doc = record(args.run, args.model, version, args.recipe_file, args.commit)
+    section = training_section(doc, card)  # checks the record before anything is written
     model = str(doc["recipe"].get("model", ""))
     cited = [args.recipe_file, *([model] if model.startswith("src/tysirai/") else [])]
-    for path in cited:  # the README links them at the commit: they must be public there
+    for path in cited:  # paths the exporter accepted; the README links them at the commit
         if not at_commit(args.commit, path):
             sys.exit(f"{path} is not a file of {REPOSITORY} at {args.commit} (push it first)")
-    section = training_section(doc, card)  # checks the record before anything is written
     old = _text(args.model, README_NAME, head)
     results = HubCard(old).data.eval_results if old else None  # the board results, kept
     readme = export_readme(card, results or None, doc)
