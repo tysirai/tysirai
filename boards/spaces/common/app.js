@@ -156,7 +156,7 @@ function drawPlot() {
     add("text", { x: L - 8, y: sy(vy) + 4, class: "tick", "text-anchor": "end" }, vy.toFixed(1));
   }
   add("text", { x: (L + W - R) / 2, y: H - 10, class: "axis", "text-anchor": "middle" }, x);
-  add("text", { x: 16, y: (T + H - Bm) / 2, class: "axis", "text-anchor": "middle", transform: `rotate(-90 16 ${(T + H - Bm) / 2})` }, `${y} (%)`);
+  add("text", { x: 16, y: (T + H - Bm) / 2, class: "axis", "text-anchor": "middle", transform: `rotate(-90 16 ${(T + H - Bm) / 2})` }, `${y}${B.space().yUnit === undefined ? " (%)" : B.space().yUnit}`);
   for (const p of pts) {
     const dot = add("circle", { cx: sx(p.x), cy: sy(p.y), r: 6, class: "dot" });
     dot.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "title")).textContent = `${p.model}: ${p.y} (${x} ${p.x})`;

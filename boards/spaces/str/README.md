@@ -1,5 +1,5 @@
 ---
-title: STR Leaderboard
+title: Scene Text Recognition Leaderboard
 emoji: 🔤
 colorFrom: blue
 colorTo: indigo
@@ -15,7 +15,7 @@ datasets:
   - tysirai/STR-Leaderboard-results
 ---
 
-# STR Leaderboard
+# Scene Text Recognition Leaderboard
 
 Scene text recognition models of the `tysirai` organization, evaluated by
 [TysirAI](https://github.com/tysirai/tysirai) on `str/benchmark@v1`. It is a static page: the

@@ -9,6 +9,10 @@ separately, so every resample keeps the datasets and their sizes:
   first row of the group is not significant (its interval contains 0). Comparing with the
   first row, not with the previous one, keeps a group from chaining rows that differ.
 
+A per-sample value may be NaN: a sample without a value (an age model that found no face, or
+gave no number) is left out of its row, and out of the paired differences with it. `weights`
+gives each dataset its weight in the mean (default: equal; they are normalized).
+
 A metric that is not a mean of per-sample values (AP sums counts over the images) is
 resampled by its own code; `resampled_ci` and `resampled_rank_groups` take the value of each
 resample, the same resamples for every row (paired):
@@ -38,26 +42,38 @@ def mean_of_means_ci(
     confidence: float = 0.95,
     resamples: int = 1000,
     seed: int = 0,
+    weights: Sequence[float] | None = None,
 ) -> tuple[float, float]:
-    """Percentile bootstrap interval of the unweighted mean over datasets of per-sample values.
+    """Percentile bootstrap interval of the (weighted) mean over datasets of per-sample values.
 
-    Each dataset is resampled on its own (stratified bootstrap). A dataset needs at least one
-    sample. A dataset whose values are all equal (one sample, for example) gives the same mean
-    in every resample: it enters as a fixed value, with its weight in the mean over datasets.
+    Each dataset is resampled on its own (stratified bootstrap); NaN values are left out. A
+    dataset needs at least one value. A dataset whose values are all equal (one sample, for
+    example) gives the same mean in every resample: it enters as a fixed value, with its
+    weight in the mean over datasets.
     """
     from scipy.stats import bootstrap
 
     data = [np.asarray(d, dtype=np.float64) for d in datasets]
-    if not data or any(d.ndim != 1 or d.size == 0 for d in data):
+    if not data or any(d.ndim != 1 for d in data):
         raise ValueError("every dataset needs at least one per-sample value")
-    varying = [d for d in data if not np.all(d == d[0])]
-    fixed = sum(float(d[0]) for d in data if np.all(d == d[0]))
+    data = [d[~np.isnan(d)] for d in data]
+    if any(d.size == 0 for d in data):
+        raise ValueError("every dataset needs at least one per-sample value")
+    w = np.ones(len(data)) if weights is None else np.asarray(weights, dtype=np.float64)
+    if w.shape != (len(data),) or (w <= 0).any():
+        raise ValueError("one positive weight per dataset")
+    total = float(w.sum())  # weights of 1 keep the arithmetic of the unweighted mean
+    constant = [bool(np.all(d == d[0])) for d in data]
+    varying = [d for d, c in zip(data, constant, strict=True) if not c]
+    vw = [float(x) for x, c in zip(w, constant, strict=True) if not c]
+    fixed = sum(float(d[0]) * float(x) for d, x, c in zip(data, w, constant, strict=True) if c)
     if not varying:  # no variation: the interval is the value
-        value = fixed / len(data)
+        value = fixed / total
         return value, value
 
     def statistic(*samples: Any, axis: int = -1) -> Any:
-        return (fixed + np.sum([s.mean(axis=axis) for s in samples], axis=0)) / len(data)
+        means = [x * s.mean(axis=axis) for x, s in zip(vw, samples, strict=True)]
+        return (fixed + np.sum(means, axis=0)) / total
 
     result = bootstrap(
         varying,
@@ -80,12 +96,14 @@ def rank_groups(
     confidence: float = 0.95,
     resamples: int = 1000,
     seed: int = 0,
+    weights: Sequence[float] | None = None,
 ) -> list[int]:
     """Rank group (1, 2, ...) of each row; `rows` are in rank order, best first.
 
     A row holds per-sample values per dataset, on the same samples in the same order for every
-    row (paired). A row joins the group of the row before it when the interval of its paired
-    difference with the first row of that group contains 0.
+    row (paired); a NaN value leaves its sample out of the differences with that row. A row
+    joins the group of the row before it when the interval of its paired difference with the
+    first row of that group contains 0.
     """
     groups: list[int] = []
     leader: Sequence[Sequence[float]] | None = None
@@ -102,7 +120,9 @@ def rank_groups(
             np.asarray(a, dtype=np.float64) - np.asarray(b, dtype=np.float64)
             for a, b in zip(leader, row, strict=True)
         ]
-        low, high = mean_of_means_ci(diff, confidence=confidence, resamples=resamples, seed=seed)
+        low, high = mean_of_means_ci(
+            diff, confidence=confidence, resamples=resamples, seed=seed, weights=weights
+        )
         if low <= 0.0 <= high:
             groups.append(groups[-1])
         else:

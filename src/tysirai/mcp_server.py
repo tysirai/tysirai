@@ -407,15 +407,16 @@ def _items() -> list[dict[str, Any]]:
         )
     for path in sorted((root / "boards").glob("*.yaml")):
         board = load_board(path)
-        task = tasks.get(board.protocol)
-        if task is None and protocol_path(board.protocol, root).is_file():
-            task = Protocol.load(protocol_path(board.protocol, root)).task
+        refs = [e.ref for e in board.entries]
+        task = tasks.get(refs[0])
+        if task is None and protocol_path(refs[0], root).is_file():
+            task = Protocol.load(protocol_path(refs[0], root)).task
         items.append(
             {
                 "kind": "board",
                 "name": board.name,
                 "title": board.title,
-                "protocol": board.protocol,
+                "protocol": board.protocol or refs,
                 "task": task,
                 "models": list(board.models),
             }
