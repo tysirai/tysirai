@@ -91,6 +91,7 @@ def _main(
     monkeypatch.setattr(training_cards, "ModelCard", SimpleNamespace(parse=lambda *a, **k: None))
     monkeypatch.setattr(training_cards, "training_section", lambda doc, card: "## Training")
     monkeypatch.setattr(training_cards, "export_readme", lambda *a: "---\nlicense: mit\n---\n")
+    monkeypatch.setattr(training_cards.HubCard, "validate", lambda self: None)  # no network
     argv = ["training_cards.py", "org/m", "--version", version, "--run", str(run)]
     argv += ["--recipe-file", "recipes/r.yaml", "--commit", "a" * 40, "--apply"]
     monkeypatch.setattr(sys, "argv", argv)

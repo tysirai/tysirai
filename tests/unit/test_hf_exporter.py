@@ -493,8 +493,11 @@ def test_a_training_record_adds_a_training_section(card: ModelCard) -> None:
     assert "momentum" not in body.split("## Training")[1].split("```json")[0]  # not used
     assert "300,000, batch 192" in body and "0.0693" in body and "`4608ae0`" in body
     assert "blob/4608ae041c5e27805eecda2375f3b9eb8e746e01/src/tysirai/packs/str/recipes/" in body
-    assert check_readme(text, card) == []  # the card's own body is unchanged
-    assert check_readme(text.replace("\n", "\r\n"), card) == []  # CRLF as well
+    record = _training_record(card)
+    assert check_readme(text, card, record) == []
+    assert check_readme(text.replace("\n", "\r\n"), card, record) == []  # CRLF as well
+    assert check_readme(text, card)  # a Training section without its record
+    assert check_readme(text + "\n## Other\n\nLicense: MIT\n", card, record)  # extra text
 
 
 @pytest.mark.parametrize(

@@ -125,5 +125,5 @@ A model trained by TysirAI can also carry a `training.json` record next to the R
 by `scripts/training_cards.py` (see [training.md](training.md), Section 5). The README then ends
 with a `## Training` section: the training data, the settings of the recipe, the hardware, the
 final loss, a link to the recipe at the code commit that ran it, and the recipe as it was run.
-`check_readme` compares only the body before that section. Like the README, the record is host
-metadata outside the manifest: a new publish removes it.
+`check_readme(text, card, training)` checks that section against the record. Like the README,
+the record is host metadata outside the manifest: a new publish removes it.

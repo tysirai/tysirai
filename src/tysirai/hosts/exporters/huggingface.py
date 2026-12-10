@@ -449,8 +449,9 @@ def export_dataset_readme(card: DatasetCard) -> str:
     return f"---\n{data.to_yaml()}\n---\n\n" + "\n".join(lines)
 
 
-def check_readme(text: str, card: ModelCard) -> list[str]:
-    """Problems of a README against its card; empty if they agree."""
+def check_readme(text: str, card: ModelCard, training: dict[str, Any] | None = None) -> list[str]:
+    """Problems of a README against its card, and against its training record when it has one
+    (the body must then end with the section generated from it); empty if they agree."""
     try:
         found = HubCard(text).data.to_dict()
     except Exception as exc:  # the Hub parser raises several types for a bad header
@@ -469,9 +470,11 @@ def check_readme(text: str, card: ModelCard) -> list[str]:
     for key in ("license_name", "datasets"):
         if key in found and key not in readme_metadata(card):
             problems.append(f"{README_NAME}: {key} is not in the card")
-    text = text.replace("\r\n", "\n")  # a README saved with CRLF
-    body = HubCard(text).text.split(f"\n{_TRAINING_HEADING}\n")[0]  # without the Training
-    if _normalize(body) != _normalize(_body(card)):
+    body = HubCard(text.replace("\r\n", "\n")).text  # a README saved with CRLF as well
+    want = _body(card)
+    if training is not None:
+        want += "\n" + training_section(training, card)
+    if _normalize(body) != _normalize(want):
         problems.append(f"{README_NAME}: the body differs from the one generated from the card")
     return problems
 
