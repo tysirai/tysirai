@@ -1,12 +1,12 @@
 """The training record of a model trained by TysirAI, on its Hugging Face page.
 
-    python scripts/training_cards.py ORG/NAME --run RUN_DIR --recipe-file PATH --commit SHA
-                                     [--apply]
+    python scripts/training_cards.py ORG/NAME --version V --run RUN_DIR --recipe-file PATH
+                                     --commit SHA [--apply]
 
 `RUN_DIR` is the output folder of `tysirai train` (`train.json`, `recipe.json`, `log.jsonl` and
-`model/`). The script checks that the run trained the published weights (the SHA-256 of
-`model/model.safetensors` is the one the manifest at the head records), that the log reaches
-the steps of the recipe, and that the head is a version of the model. It then writes
+`model/`). The script checks that the head is the version given and that the run trained it
+(the SHA-256 of `model/config.json` and `model/model.safetensors` are those the manifest at
+the head records), and that the log reaches the steps of the recipe. It then writes
 `training.json` (the recipe as it was run, the code commit, the hardware and the final loss)
 and the README generated again with its Training section, in one commit whose parent is the
 head it read. The board results already in the README (`model-index`) are kept.
@@ -48,6 +48,7 @@ from tysirai.hosts.integrity import HOST_MANIFEST, sha256_file
 from tysirai.models.cards import CARD_NAME, ModelCard
 
 WEIGHTS = "model.safetensors"
+TRAINED = ("config.json", WEIGHTS)  # the graph and the weights the run produced
 
 
 def _text(repo: str, filename: str, revision: str) -> str | None:
@@ -94,6 +95,7 @@ def record(run: Path, model: str, version: str, recipe_file: str, commit: str) -
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("model", help="model repository, e.g. tysirai/CRNN-MJST-STR")
+    parser.add_argument("--version", required=True, help="the version the run trained, e.g. v1")
     parser.add_argument("--run", type=Path, required=True, help="output folder of the training")
     parser.add_argument("--recipe-file", required=True, help="path of the recipe in the repo")
     parser.add_argument("--commit", required=True, help="full commit of the code that ran it")
@@ -106,12 +108,14 @@ def main() -> None:
     version = manifest.get("version")
     if not version:
         sys.exit(f"{args.model}: no manifest at the head {head}")
+    if version != args.version:
+        sys.exit(f"{args.model}: the head is {version}, not {args.version}")
     if TRAINING_NAME in manifest.get("files", {}):  # a file of the version, not a record
         sys.exit(f"{args.model}: {TRAINING_NAME} is a file of {version}; not replaced")
-    published = manifest.get("files", {}).get(WEIGHTS)
-    trained = sha256_file(args.run / "model" / WEIGHTS)
-    if trained != published:
-        sys.exit(f"{args.model}@{version}: the run's {WEIGHTS} is not the published one")
+    for name in TRAINED:  # the same graph and weights, not only the same weights
+        published = manifest.get("files", {}).get(name)
+        if sha256_file(args.run / "model" / name) != published:
+            sys.exit(f"{args.model}@{version}: the run's {name} is not the published one")
     card_text = _text(args.model, CARD_NAME, head)
     if card_text is None:
         sys.exit(f"{args.model}: no {CARD_NAME} at {head}")

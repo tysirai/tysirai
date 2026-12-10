@@ -113,13 +113,13 @@ A model trained with `tysirai train` and published on Hugging Face can show how 
 on its page:
 
 ```bash
-python scripts/training_cards.py tysirai/CRNN-MJST-STR --run <out> \
+python scripts/training_cards.py tysirai/CRNN-MJST-STR --version v1 --run <out> \
     --recipe-file src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml --commit <full sha> [--apply]
 ```
 
-1. The script checks that the run trained the published weights (the SHA-256 of
-   `<out>/model/model.safetensors` is the one of the manifest at the head) and that the log
-   reaches the steps of the recipe.
+1. The script checks that the head is the version given and that the run trained it (the
+   SHA-256 of `<out>/model/config.json` and `model.safetensors` are those of the manifest at
+   the head), and that the log reaches the steps of the recipe.
 2. It writes `training.json` (schema `training-record/1`: the recipe as it was run, the recipe
    file, the code commit, the GPU, CUDA, PyTorch and Python versions, the final loss and the
    mean of the last 1,000 steps) and the README generated again with a `## Training` section,
