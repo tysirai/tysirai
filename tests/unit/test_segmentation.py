@@ -130,7 +130,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     for name, (value, size) in IMAGES.items():
         PIL.new("RGB", size, color=(value,) * 3).save(copy / "images" / name)
         mask = PIL.fromarray(label_of(name, size).astype(np.uint8) * 255)
-        mask.save(copy / "truth" / f"{Path(name).stem}_segmentation.png")
+        suffix = "_Segmentation.png" if name == "b.jpg" else "_segmentation.png"  # as ISIC 2016
+        mask.save(copy / "truth" / f"{Path(name).stem}{suffix}")
     rels = [f"images/{name}" for name in IMAGES]
     card = DatasetCard.parse(
         {

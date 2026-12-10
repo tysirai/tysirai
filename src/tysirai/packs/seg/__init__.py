@@ -2,7 +2,8 @@
 
 The label reader `seg.isic` gives, for each image of a copy of an ISIC lesion segmentation
 release, the path of its ground-truth mask, `<image name>_segmentation.png`, found anywhere in
-the copy (the official archives keep the images and the masks in separate folders).
+the copy (the official archives keep the images and the masks in separate folders). The suffix
+is matched without case: ISIC 2016 names its masks `_Segmentation.png`.
 
 Built on: the standard library.
 """
@@ -21,7 +22,11 @@ MASK_SUFFIX = "_segmentation.png"
 
 def read_isic(root: Path, rels: list[str]) -> dict[str, dict[str, Any]]:
     """The label reader `seg.isic`: the mask file of each image of the copy, by image name."""
-    masks = {p.name.removesuffix(MASK_SUFFIX): p for p in root.rglob(f"*{MASK_SUFFIX}")}
+    masks = {
+        p.name[: -len(MASK_SUFFIX)]: p
+        for p in root.rglob("*.png")
+        if p.name.lower().endswith(MASK_SUFFIX)
+    }
     out = {}
     for rel in rels:
         mask = masks.get(Path(rel).stem)
