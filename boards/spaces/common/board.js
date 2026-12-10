@@ -67,7 +67,7 @@ function pct(value) {
 
 /** A value as shown: in percent (fractions such as accuracies, the default of a Space), or as
  * it is (an error in years, `percent: false` in the Space settings or on a column). */
-function shown(value, percent = space().percent !== false) {
+function asShown(value, percent = space().percent !== false) {
   if (value === null || value === undefined) return null;
   return percent ? pct(value) : Math.round(100 * value) / 100;
 }
@@ -213,7 +213,7 @@ function ciHeader(board, rows) {
 
 function ciCell(row) {
   if (!Array.isArray(row.ci)) return { text: "" };
-  const [low, high] = row.ci.map((v) => shown(v));
+  const [low, high] = row.ci.map((v) => asShown(v));
   return { text: `${low.toFixed(2)} to ${high.toFixed(2)}`, value: low };
 }
 
@@ -240,11 +240,11 @@ function table(board, rows, everyDataset) {
       ...(ci ? [{ text: group === null ? "" : String(group), value: group ?? undefined }] : []),
       modelCell(r),
       ...(typed ? [{ text: typeTitle(typeOf(r)) }] : []),
-      num(shown(r.primary)),
+      num(asShown(r.primary)),
       ...(ci ? [ciCell(r)] : []),
-      ...groups.map((g) => num(shown((r.groups[g] || {})[metric]))),
-      ...datasets.map((d) => num(shown(r.datasets[d][metric]))),
-      ...averageColumns.map((c) => num(shown(r.average[c.key], percentOf(c)))),
+      ...groups.map((g) => num(asShown((r.groups[g] || {})[metric]))),
+      ...datasets.map((d) => num(asShown(r.datasets[d][metric]))),
+      ...averageColumns.map((c) => num(asShown(r.average[c.key], percentOf(c)))),
       num(scaled(c.parameters, 1e6)),
       num(scaled(c.flops, 1e9)),
       num(scaled(c.weights_bytes, 2 ** 20)),
@@ -273,7 +273,7 @@ function datasetTable(rows, dataset) {
     return [
       { text: String(i + 1), value: i + 1 },
       modelCell(r),
-      ...datasetColumns.map((c) => num(shown(d[c.key], percentOf(c)))),
+      ...datasetColumns.map((c) => num(asShown(d[c.key], percentOf(c)))),
       { text: String(d.n), value: d.n },
       { text: String(r.rank), value: r.rank },
     ];
@@ -302,7 +302,7 @@ function points(rows, x, y) {
     if (raw === null || raw === undefined) continue;
     const value = y === space().primaryTitle ? r.primary : (r.groups[byTitle[y]] || {})[space().metric];
     if (value === null || value === undefined) continue;  // no value: no point (not 0)
-    out.push({ model: r.model.split("/").pop(), x: scaled(raw, unit), y: shown(value) });
+    out.push({ model: r.model.split("/").pop(), x: scaled(raw, unit), y: asShown(value) });
   }
   return out;
 }
@@ -330,7 +330,7 @@ const Board = {
   space, LIVE, ALL, X_AXES, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
   families, filterRows, table, datasetTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
-  datasetsTable, protocolRefs, shown,
+  datasetsTable, protocolRefs, asShown,
 };
 
 if (typeof module !== "undefined") module.exports = Board;
