@@ -40,7 +40,7 @@ the unweighted averages of the protocol groups.
 | Qwen3-VL-32B-FP8-STR | 96.7 | 90.0 | 94.0 | 93.8 | 78.5 | 80.9 | 94.4 | 51.6 | 64.8 | 88.2 | 89.2 | 81.6 | 74.6 | 80.9 | 59.1 | 90.2 | 71.2 | 99.1 | 89.8 | 68.2 | 78.1 |
 
 The runs of the first 10 models were made with TysirAI 0.0.2, PyTorch 2.9.1 (ROCm 7.2.1) on one
-AMD Radeon RX 7900 XTX, batch size 64. The runs of ASTER-STR and of the VLMs were made with
+AMD Radeon RX 7900 XTX, batch size 64. The runs of ASTER-STR and of the first seven VLMs (all but Qwen3-VL-32B-FP8-STR) were made with
 TysirAI 0.0.3 (with the VLM nodes of this release), PyTorch 2.15.0 (CUDA 13.2) on one NVIDIA L4
 each; the VLMs use the batch size of their configuration (`max_batch`). The runs of the two
 MGP-STR models were made with the same setup and the code of the next release (the runs record
@@ -48,13 +48,13 @@ MGP-STR models were made with the same setup and the code of the next release (t
 original code (AlibabaResearch/AdvancedLiterateMachinery, its `test_final.py` decoding) on
 99.96% of the samples, and the accuracies of the two differ by at most 0.07 point per dataset.
 The run of PARSeq-STR was made the same way; its predictions equal those of the original code
-(baudm/parseq v1.0.0, decoded as its `read.py`) on 99.989% of the samples. The runs of the two CLIP4STR models were made the same way; their predictions equal those of
+(baudm/parseq v1.0.0, decoded as its `read.py`) on 99.989% of the samples. The first runs of the two CLIP4STR models were made the same way; their predictions equal those of
 the original code (VamosC/CLIP4STR, decoded as its `test.py`, one image at a time) on all the
 samples (Section 8). The run of MAERec-B-STR was made the same way; its predictions equal those of
 the original code (Mountchicken/Union14M on MMOCR 1.x: its network and attention postprocessor,
 on the inputs of our image processor) on 99.984% of the samples (Section 9). The run of
 ABINet-STR was made the same way; its predictions equal those of the original code (baudm/parseq
-v1.0.0, run as a black box, decoded as its `read.py`) on 99.983% of the samples (Section 10). The runs of ABINet-Synth-STR, of CLIP4STR-B-Synth-STR (run again), of Qwen3-VL-32B-FP8-STR and of the three models trained by TysirAI (CRNN-MJST-STR, PBBN-CTC-MJST-STR and PBBN-BiLSTM-MJST-STR, see [Training](training.md)) were made with PyTorch 2.15.0 (CUDA 13.2) on one NVIDIA L4 each, with the code of later releases (the runs record 0.0.7, the version of the installed package metadata). Every model is named
+v1.0.0, run as a black box, decoded as its `read.py`) on 99.983% of the samples (Section 10). The runs of ABINet-Synth-STR, of CLIP4STR-B-Synth-STR (run again: the table gives this run, whose predictions differ from those of its first run on 399 samples, for a cause not identified; Section 8 compares the first run), of Qwen3-VL-32B-FP8-STR and of the three models trained by TysirAI (CRNN-MJST-STR, PBBN-CTC-MJST-STR and PBBN-BiLSTM-MJST-STR, see [Training](training.md)) were made with PyTorch 2.15.0 (CUDA 13.2) on one NVIDIA L4 each, with the code of later releases (the runs record 0.0.7, the version of the installed package metadata). Every model is named
 `tysirai/<name>` at the version of [catalog/boards/str.yaml](https://github.com/tysirai/catalog/blob/main/boards/str.yaml) (`@v2` for Qwen3-VL-8B,
 Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, `@v1` for the others). The table is written by
 `scripts/str_compare.py --markdown OUT` from the run store.
@@ -382,6 +382,8 @@ The README of the original (VamosC/CLIP4STR, commit 893ed62) reports the word ac
 released CLIP4STR-B models, trained on MJSynth and SynthText (MJ+ST, `tysirai/CLIP4STR-B-Synth-STR`)
 and on the real data of PARSeq (Real(3.3M), `tysirai/CLIP4STR-B-STR`). The values are in
 percent; the test sets of the README are named as there, with their sizes.
+
+The TysirAI column gives the first runs (TysirAI 0.0.3); the table of Section 1 has the later run of CLIP4STR-B-Synth-STR.
 
 | Model | Dataset (README) | README | TysirAI | Our test set |
 |---|---|---|---|---|
