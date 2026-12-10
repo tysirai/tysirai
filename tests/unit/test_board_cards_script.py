@@ -64,3 +64,32 @@ def test_the_head_files_must_have_their_manifest_hashes(
     small.write_text("{ }", encoding="utf-8")  # a small file changed at the head
     assert not board_cards._head_holds(FakeApi("a" * 64, both), "org/m", "h", files)
     assert not board_cards._head_holds(FakeApi("a" * 64, both), "org/m", "h", {})
+
+
+def test_a_hub_error_stops_only_its_model(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from types import SimpleNamespace
+
+    class FakeApi:
+        def list_repo_refs(self, repo: str, **_: object) -> SimpleNamespace:
+            return SimpleNamespace(tags=[SimpleNamespace(name="s1", target_commit="c")])
+
+        def model_info(self, model: str) -> None:
+            raise OSError("503 Service Unavailable")  # HfHubHTTPError is an OSError
+
+    rows = [
+        {"model": "org/a", "version": "v1", "revision": "r1"},  # its Hub lookup fails
+        {"model": "org/b", "version": "v1"},  # still processed: skipped, no revision
+    ]
+    board = {"spec": {"name": "toy"}, "protocol": {"ref": "toy/p@v1", "sha256": "h"}}
+    monkeypatch.setattr(board_cards, "HfApi", FakeApi)
+    monkeypatch.setattr(board_cards, "_board", lambda repo, snapshot: (board, rows))
+    monkeypatch.setattr(board_cards, "load_protocol", lambda ref: SimpleNamespace(identity=dict))
+    monkeypatch.setattr(board_cards, "canonical_hash", lambda doc: "h")
+    monkeypatch.setattr("sys.argv", ["board_cards.py", "org/results", "--snapshot", "s1"])
+    with pytest.raises(SystemExit, match="1 models failed"):
+        board_cards.main()
+    out = capsys.readouterr().out
+    assert "failed org/a: 503" in out and "skip org/b: the row has no host revision" in out
+    assert "2 models: 0 changed, 1 skipped, 1 failed" in out

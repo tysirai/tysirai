@@ -124,31 +124,27 @@ def main() -> None:
         if canonical_hash(protocol.identity()) != p["sha256"]:
             sys.exit(f"the board was built with another {protocol.ref} than the installed one")
 
-    changed = skipped = 0
-    for row in rows:
+    def one(row: dict[str, Any]) -> str:
+        """Check and write the README of one row; return skipped, same or changed."""
         model = row["model"]
         if not row.get("revision"):
             print(f"skip {model}: the row has no host revision; build the board from Hugging Face")
-            skipped += 1
-            continue
+            return "skipped"
         head = str(api.model_info(model).sha)
         record = json.loads(_text(model, HOST_MANIFEST, head) or "{}")
         if record.get("version") != row["version"]:
             print(
                 f"skip {model}: the board has {row['version']}, the head is {record.get('version')}"
             )
-            skipped += 1
-            continue
+            return "skipped"
         tags = {t.name: t.target_commit for t in api.list_repo_refs(model).tags}
         if not _tagged_matches(model, tags.get(row["version"]), record, row.get("revision")):
             # the files at the head must be those of the version tag, which the board evaluated
             print(f"skip {model}: the tag {row['version']} is not the evaluated files at the head")
-            skipped += 1
-            continue
+            return "skipped"
         if not _head_holds(api, model, head, record.get("files", {})):
             print(f"skip {model}: a file at the head differs from its manifest")
-            skipped += 1
-            continue
+            return "skipped"
         card_text = _text(model, CARD_NAME, head)
         if card_text is None:
             sys.exit(f"{model}: no {CARD_NAME} at {head}")
@@ -162,9 +158,8 @@ def main() -> None:
         readme = export_readme(card, results)
         if _text(model, README_NAME, head) == readme:
             print(f"same {model}")
-            continue
+            return "same"
         HubCard(readme).validate()  # the Hub's own check of the metadata, before any write
-        changed += 1
         print(f"{'write' if args.apply else 'would write'} {model}: {len(results)} results")
         if args.apply:
             api.upload_file(
@@ -174,7 +169,19 @@ def main() -> None:
                 commit_message=f"Results of the {name} board {args.snapshot}",
                 parent_commit=head,  # fails if the head moved since it was read
             )
-    print(f"{len(rows)} models: {changed} changed, {skipped} skipped")
+        return "changed"
+
+    counts = {"skipped": 0, "same": 0, "changed": 0, "failed": 0}
+    for row in rows:
+        try:
+            counts[one(row)] += 1
+        except OSError as exc:  # a Hub (HfHubHTTPError) or network error stops only this model
+            print(f"failed {row['model']}: {exc}")
+            counts["failed"] += 1
+    changed, skipped, failed = counts["changed"], counts["skipped"], counts["failed"]
+    print(f"{len(rows)} models: {changed} changed, {skipped} skipped, {failed} failed")
+    if failed:
+        sys.exit(f"{failed} models failed; run the script again for them")
 
 
 if __name__ == "__main__":
