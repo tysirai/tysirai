@@ -77,9 +77,11 @@ def main() -> None:
         sys.exit(f"{args.repo} has no tag {args.snapshot!r}; publish the snapshot first")
     board, rows = _board(args.repo, args.snapshot)
     name = board["spec"]["name"]
-    protocol = load_protocol(board["protocol"]["ref"])
-    if canonical_hash(protocol.identity()) != board["protocol"]["sha256"]:
-        sys.exit(f"the board was built with another {protocol.ref} than the installed one")
+    built = board["protocols"] if board.get("protocols") else [board["protocol"]]
+    protocols = [load_protocol(p["ref"]) for p in built]
+    for protocol, p in zip(protocols, built, strict=True):
+        if canonical_hash(protocol.identity()) != p["sha256"]:
+            sys.exit(f"the board was built with another {protocol.ref} than the installed one")
 
     changed = skipped = 0
     for row in rows:
@@ -98,7 +100,7 @@ def main() -> None:
         card = ModelCard.parse(yaml.safe_load(card_text), source=f"{model}@{head}")
         if (card.name, card.version) != (model, row["version"]):
             sys.exit(f"{model}: the card at {head} is {card.name}@{card.version}")
-        results = board_results(row, protocol, board=name, repo=args.repo, snapshot=args.snapshot)
+        results = board_results(row, protocols, board=name, repo=args.repo, snapshot=args.snapshot)
         readme = export_readme(card, results)
         if _text(model, README_NAME, head) == readme:
             print(f"same {model}")
