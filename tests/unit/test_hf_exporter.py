@@ -511,6 +511,8 @@ def test_a_training_record_adds_a_training_section(card: ModelCard) -> None:
         "private/customer/graph.yaml",
         "graph.json",
         "org/graph.yaml",
+        "src/tysirai/../../private/graph.json",
+        "src/other/graph.json",
     ],
 )
 def test_a_recipe_with_a_local_source_is_refused(card: ModelCard, source: str) -> None:
@@ -543,7 +545,15 @@ def test_a_bad_training_record_is_refused(card: ModelCard, change: dict[str, Any
         training_section({**_training_record(card), **change}, card)
 
 
-@pytest.mark.parametrize("source", ["org/m.yaml@v1", "hf://org/m.yaml@v1", "tysirai/CRNN-STR@v1"])
+@pytest.mark.parametrize(
+    "source",
+    [
+        "org/m.yaml@v1",
+        "hf://org/m.yaml@v1",
+        "tysirai/CRNN-STR@v1",
+        "src/tysirai/packs/str/graphs/pbbn-p4b2-ctc.json",  # a graph file of the repository
+    ],
+)
 def test_a_recipe_with_a_host_source_is_accepted(card: ModelCard, source: str) -> None:
     from tysirai.hosts.exporters.huggingface import training_section
 

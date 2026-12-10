@@ -87,6 +87,7 @@ def _main(
     }
     texts = {training_cards.HOST_MANIFEST: json.dumps(manifest), training_cards.CARD_NAME: "{}"}
     monkeypatch.setattr(training_cards, "HfApi", lambda: api)
+    monkeypatch.setattr(training_cards, "at_commit", lambda commit, path: True)
     monkeypatch.setattr(training_cards, "_text", lambda repo, name, rev: texts.get(name))
     monkeypatch.setattr(training_cards, "ModelCard", SimpleNamespace(parse=lambda *a, **k: None))
     monkeypatch.setattr(training_cards, "training_section", lambda doc, card: "## Training")
@@ -115,3 +116,24 @@ def test_another_version_or_graph_is_refused(
     with pytest.raises(SystemExit, match=message):
         _main(monkeypatch, tmp_path, api, version, config)
     assert api.commits == []  # nothing written
+
+
+@pytest.mark.parametrize(
+    ("answer", "public"),
+    [({"type": "file"}, True), ([{"type": "file"}], False), ({"type": "dir"}, False), (404, False)],
+)
+def test_only_a_public_file_at_the_commit_counts(
+    monkeypatch: pytest.MonkeyPatch, answer: object, public: bool
+) -> None:
+    import io
+    from urllib.error import HTTPError
+
+    def urlopen(url: str, timeout: float) -> io.BytesIO:
+        assert url.startswith("https://api.github.com/repos/tysirai/tysirai/contents/")
+        assert url.endswith("?ref=" + "a" * 40)
+        if answer == 404:
+            raise HTTPError(url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
+        return io.BytesIO(json.dumps(answer).encode())
+
+    monkeypatch.setattr(training_cards, "urlopen", urlopen)
+    assert training_cards.at_commit("a" * 40, "src/tysirai/g.json") is public

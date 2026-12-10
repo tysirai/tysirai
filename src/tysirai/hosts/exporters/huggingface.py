@@ -298,7 +298,24 @@ def _local(ref: str) -> bool:
     optionally `hf://`): a local folder, or a graph file the trainer reads from disk (the
     trainer's rule: the suffix of the whole reference, so `org/m.yaml@v1` is a host name)."""
     host = re.fullmatch(r"(hf://)?[A-Za-z0-9][\w.-]*/[\w.-]+(@[\w.-]+)?", ref)
-    return host is None or PurePosixPath(ref).suffix in (".json", ".yaml", ".yml")
+    return host is None or PurePosixPath(ref).suffix in _GRAPHS
+
+
+_GRAPHS = (".json", ".yaml", ".yml")  # graph files, as the trainer reads them
+
+
+def _repo_graph(ref: str) -> bool:
+    """Whether a recipe model is a graph file of the TysirAI repository (`src/tysirai/...`),
+    which the record's code commit publishes, rather than a file of the machine."""
+    from tysirai.hosts.integrity import IntegrityError, check_relative
+
+    if not ref.startswith("src/tysirai/") or PurePosixPath(ref).suffix not in _GRAPHS:
+        return False
+    try:
+        check_relative(ref)
+    except IntegrityError:  # `..` or another way out of the repository
+        return False
+    return True
 
 
 def training_section(record: dict[str, Any], card: ModelCard) -> str:
@@ -329,6 +346,8 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
         raise ValueError(f"{TRAINING_NAME}: loss needs the numbers final and mean_last_1000")
     recipe = Recipe.model_validate(record["recipe"])
     local = [r for r in [recipe.model, *(d.dataset for d in recipe.data.train)] if _local(r)]
+    if recipe.model in local and _repo_graph(recipe.model):  # public at the code commit
+        local.remove(recipe.model)
     if local:  # the record is published: a local path would leak the machine's layout
         raise ValueError(f"{TRAINING_NAME}: the recipe names local sources {local}")
     file = str(record["recipe_file"])
