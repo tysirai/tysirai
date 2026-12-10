@@ -259,4 +259,8 @@ board. The values come from `results.jsonl`, never from hand. Without `--apply` 
 the READMEs that would change; every changed README passes the Hub's metadata check first. Only
 the README at the head of the model repository changes, in a commit whose parent is the head
 the script read: the tags, and so the published versions, stay the same, and a concurrent
-commit makes the upload fail. A model whose head is not the version on the board is skipped.
+commit makes the upload fail. A model is skipped when its head is not the version on the
+board, when the files of its head differ from those of the version tag, or when that tag is not
+the revision the runs of its row read (`revision`). A board built from another host, a
+filesystem mirror for example, records no revision; its results are written only after the
+board is built from Hugging Face.

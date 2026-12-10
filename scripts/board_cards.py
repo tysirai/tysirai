@@ -9,10 +9,13 @@ Face README of the model is generated again from its card with the scores of the
 snapshot and the run. The values are never typed by hand.
 
 Every model is read at one commit, the head of its repository: the version of that commit
-(its `manifest.json`), the card and the current README. A model whose head is not the board's
-version, or whose head manifest (the hashes of its files) differs from the one at the version
-tag, is skipped: the head README describes the head version (a publish commits the head
-before it tags the version, so the tags alone could be late). The new README is committed with
+(its `manifest.json`), the card and the current README. A model is skipped when its head is
+not the board's version (the head README describes the head version, and a publish commits
+the head before it tags the version, so the tags alone could be late), when its head manifest
+(the hashes of its files) differs from the one at the version tag, or when that tag is not the
+revision the row's runs read (`revision`). A board built from another host, a filesystem
+mirror for example, records no revision: its rows are skipped with that reason, and the board
+must be built from Hugging Face to write them. The new README is committed with
 that head as parent, so a commit made in between makes the upload fail instead of being
 replaced. The tags, and so the published versions, do not change: the README is host
 metadata, outside the manifest. Publishing a new version regenerates the README without
@@ -109,6 +112,10 @@ def main() -> None:
             print(
                 f"skip {model}: the board has {row['version']}, the head is {record.get('version')}"
             )
+            skipped += 1
+            continue
+        if not row.get("revision"):
+            print(f"skip {model}: the row has no host revision; build the board from Hugging Face")
             skipped += 1
             continue
         tags = {t.name: t.target_commit for t in api.list_repo_refs(model).tags}
