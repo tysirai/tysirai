@@ -559,3 +559,17 @@ def test_a_split_of_another_size_than_its_card_is_refused(env: dict[str, Any]) -
     path.write_text(text.replace("size: 4", "size: 5", 1), encoding="utf-8")
     with pytest.raises(EvaluationError, match="split 'a' has 4 samples; its card states 5"):
         run(env)
+
+
+def test_a_reused_run_is_checked_against_the_training_data(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, write_benchmark: Any
+) -> None:
+    first = run(env)  # no card: the run is made
+    root = env["tmp"] / "core"
+    write_benchmark(root, ["a/2"])
+    monkeypatch.setattr(benchmarks, "core_root", lambda: root)
+    env["model"].card = model_card(benchmark="toy/split@v1", part="train")
+    with pytest.raises(EvaluationError, match=r"A: 1 test samples .* a/2"):
+        run(env)  # the same run id: the stored predictions are checked
+    env["model"].card = None
+    assert run(env).id == first.id

@@ -246,11 +246,11 @@ def _predict_detections(
 
 
 def _check_training_data(
-    model: GraphModel, sources: list[tuple[Any, list[SplitSource]]], limit: int | None
+    model: GraphModel, entry: Any, srcs: list[SplitSource], ids: list[str]
 ) -> None:
-    """Refuse a run whose test samples are in the training data of the model, as its card
-    names it by benchmark and part (`TYSIR.md` 5.4.4, item 6). Only the samples the run reads
-    are checked: the first `limit` of each dataset."""
+    """Refuse a run whose scored samples `ids` are in the training data of the model, as its
+    card names it by benchmark and part (`TYSIR.md` 5.4.4, item 6). Sample ids are unique within
+    a card, so an official part is the set of the ids of its split."""
     from tysirai.catalog.benchmarks import load_benchmark
 
     card = getattr(model, "card", None)
@@ -259,24 +259,19 @@ def _check_training_data(
         if item.benchmark is None or item.part is None:
             continue
         benchmark = load_benchmark(item.benchmark)
+        if f"{srcs[0].card.name}@{srcs[0].card.version}" != benchmark.dataset:
+            continue
         part = benchmark.part(item.part, item.fold or 0)
-        for entry, srcs in sources:
-            if f"{srcs[0].card.name}@{srcs[0].card.version}" != benchmark.dataset:
-                continue
-            card_, variant = srcs[0].card, srcs[0].copy.variant
-            tested = [(src.split, i) for src in srcs for i in split_ids(card_, variant, src.split)][
-                :limit
-            ]
-            if part.official is not None:  # official splits of a card do not share samples
-                leaked = [i for split, i in tested if split == part.official]
-            else:
-                trained = set(benchmark.file_ids(part))
-                leaked = [i for _, i in tested if i in trained]
-            if leaked:
-                raise EvaluationError(
-                    f"{entry.name}: {len(leaked)} test samples are in the training data of the "
-                    f"model ({benchmark.ref}, part {item.part}), for example {leaked[0]}"
-                )
+        if part.official is None:
+            trained = set(benchmark.file_ids(part))
+        else:
+            trained = set(split_ids(srcs[0].card, srcs[0].copy.variant, part.official))
+        leaked = [i for i in ids if i in trained]
+        if leaked:
+            raise EvaluationError(
+                f"{entry.name}: {len(leaked)} test samples are in the training data of the "
+                f"model ({benchmark.ref}, part {item.part}), for example {leaked[0]}"
+            )
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -336,7 +331,6 @@ def evaluate(
                 f"{entry.name}: its splits come from different variants of the card: {variants}"
             )
         sources.append((entry, srcs))
-    _check_training_data(model, sources, limit)
     from tysirai import __version__
 
     model_id = model_identity(model)
@@ -378,11 +372,17 @@ def evaluate(
     rid = run_id(identity)
     existing = store.get(rid)
     if existing is not None:
+        for entry, srcs in sources:  # the samples the stored run scored
+            scored = [r["sample_id"] for r in existing.predictions(entry.name)]
+            _check_training_data(model, entry, srcs, scored)
         say(f"run {rid} exists; reused")
         return existing
     with store.lock(rid):  # one writer per run id; a second one waits, then reuses the run
         existing = store.get(rid)
         if existing is not None:
+            for entry, srcs in sources:
+                scored = [r["sample_id"] for r in existing.predictions(entry.name)]
+                _check_training_data(model, entry, srcs, scored)
             say(f"run {rid} was made meanwhile; reused")
             return existing
         return _make_run(
@@ -431,6 +431,7 @@ def _make_run(
         n = len(data) if limit is None else min(limit, len(data))
         cache = None
         ids = data["sample_id"][:n]
+        _check_training_data(model, entry, srcs, list(ids))
         if prefix_doc is not None and protocol.prefix is not None and len(set(ids)) < len(ids):
             say(f"{entry.name}: sample ids repeat across its splits; the prefix cache is not used")
         elif prefix is not None and prefix_doc is not None and protocol.prefix is not None:
@@ -574,7 +575,7 @@ def _make_run(
 
 def _read_all(srcs: list[SplitSource], registry: Registry) -> Any:
     """The splits of one entry, read one after the other as one set. Each split must have the
-    size its card states: the training data check counts on it (`_check_training_data`)."""
+    size its card states."""
     parts = [read_split(src, registry) for src in srcs]
     for src, part in zip(srcs, parts, strict=True):
         size = src.card.splits[src.split].size
