@@ -6,6 +6,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Results of the three STR recipes (CRNN, PBBN with CTC, PBBN with BiLSTM and CTC) trained
+  on MJSynth and SynthText and evaluated on `str/benchmark@v1`
+  ([Training](docs/training.md), Section 1.2).
 - `scripts/face_demo.py --stream`: the face demo on the stream executor, with the newest frame
   only (LIFO input) and the detection threshold changed live from the keyboard;
   `StreamExecutor` accepts a built executor and `edges` overrides, and `run_indexed` gives
