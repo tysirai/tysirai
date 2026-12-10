@@ -69,6 +69,11 @@ The three recipes of `src/tysirai/packs/str/recipes/` were run to 300,000 steps 
 1. The retrained CRNN is 2.5 points above the published CRNN-STR on the classic average and 14.7 points above it on the harder average, mostly on SVHN (58.8 against 30.7) and COCO-Text-V2. The published weights (crnn.pytorch) were trained on MJSynth only; the recipe adds SynthText, as the clova training code does. The two are therefore not the same training, and the retrained model is not expected to fall within the interval of the published one.
 2. PBBN with a linear CTC head stays far below CRNN (final training loss 0.40, against 0.07 for CRNN): without a sequence model, each frame sees only the receptive field of the network. With a BiLSTM it reaches CRNN within 1 point on the classic average with 60% of its parameters (final loss 0.09).
 3. All three are weak on the Union14M-Benchmark subsets (u14m), as the other CTC models of [STR results](str-results.md) (22.2 to 28.8).
+4. The three trained models are published on the Hub: `tysirai/CRNN-MJST-STR@v1`, `tysirai/PBBN-CTC-MJST-STR@v1` and `tysirai/PBBN-BiLSTM-MJST-STR@v1` (Apache-2.0 weights). Their training data, SynthText, is licensed for research only (VGG Terms of Access): check its terms before any commercial use. Each fidelity set holds the model's own outputs on 16 rendered words, so `tysirai models check` checks that a later release loads and runs the weights unchanged.
+
+```bash
+tysirai evaluate tysirai/PBBN-BiLSTM-MJST-STR@v1 --protocol str/benchmark@v1
+```
 
 Speed on one L4, batches of 192 crops of 32 x 100, random inputs, without data loading (milliseconds per step, measured before training, #210):
 
