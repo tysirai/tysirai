@@ -262,10 +262,13 @@ def _check_training_data(
         if f"{srcs[0].card.name}@{srcs[0].card.version}" != benchmark.dataset:
             continue
         part = benchmark.part(item.part, item.fold or 0)
+        card_, variant = srcs[0].card, srcs[0].copy.variant
         if part.official is None:
             trained = set(benchmark.file_ids(part))
-        else:
-            trained = set(split_ids(srcs[0].card, srcs[0].copy.variant, part.official))
+        elif part.official in card_.variants[variant].splits:
+            trained = set(split_ids(card_, variant, part.official))
+        else:  # the variant read has no file of that split, so no scored sample is in it
+            continue
         leaked = [i for i in ids if i in trained]
         if leaked:
             raise EvaluationError(

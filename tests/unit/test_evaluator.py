@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 
 import pytest
 import torch
+import yaml
 from packaging.version import Version
 from torch import nn
 from typer.testing import CliRunner
@@ -573,3 +574,23 @@ def test_a_reused_run_is_checked_against_the_training_data(
         run(env)  # the same run id: the stored predictions are checked
     env["model"].card = None
     assert run(env).id == first.id
+
+
+def test_a_training_split_outside_the_variant_is_no_leak(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = env["catalogs"][0] / "Toy-STR" / "card.yaml"
+    card = yaml.safe_load(path.read_text(encoding="utf-8"))
+    card["splits"]["c"] = {"size": 2}  # an official split of which the copy has no file
+    path.write_text(yaml.safe_dump(card, sort_keys=False), encoding="utf-8")
+    root = env["tmp"] / "core" / "benchmarks" / "toy"
+    root.mkdir(parents=True)
+    parts = {"train": {"official": "c", "size": 2}, "test": {"official": "b", "size": 3}}
+    doc = {
+        "name": "toy/split", "version": "v1", "title": "Toy", "dataset": "lab/Toy-STR@v1",
+        "defined_by": "[CITATION NEEDED]", "kind": "official", "folds": [{"parts": parts}],
+    }  # fmt: skip
+    (root / "split-v1.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    monkeypatch.setattr(benchmarks, "core_root", lambda: env["tmp"] / "core")
+    env["model"].card = model_card(benchmark="toy/split@v1", part="train")
+    assert run(env).metrics["datasets"]["B"]["n"] == 3
