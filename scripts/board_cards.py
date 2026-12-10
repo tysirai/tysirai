@@ -169,6 +169,8 @@ def main() -> None:
             owned = TRAINING_NAME in record.get("files", {})  # a file of the version, not a record
             training_text = None if owned else _text(model, TRAINING_NAME, head)
             training = None if training_text is None else json.loads(training_text)
+            if training_text is not None and not isinstance(training, dict):  # e.g. null
+                raise ValueError(f"{TRAINING_NAME} is not a training record")
             readme = export_readme(card, results, training)
         except ValueError as exc:  # a training record of another version, or not valid
             print(f"skip {model}: {exc}")
