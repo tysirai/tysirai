@@ -70,6 +70,18 @@ The three recipes of `src/tysirai/packs/str/recipes/` were run to 300,000 steps 
 2. PBBN with a linear CTC head stays far below CRNN (final training loss 0.40, against 0.07 for CRNN): without a sequence model, each frame sees only the receptive field of the network. With a BiLSTM it reaches CRNN within 1 point on the classic average with 60% of its parameters (final loss 0.09).
 3. All three are weak on the Union14M-Benchmark subsets (u14m), as the other CTC models of [STR results](str-results.md) (22.2 to 28.8).
 
+Speed on one L4, batches of 192 crops of 32 x 100, random inputs, without data loading (milliseconds per step, measured before training, #210):
+
+| Model | Parameters | Train | Inference |
+|---|---|---|---|
+| CRNN | 8.3M | 70.9 | 20.6 |
+| PBBN P3B3, as in the paper | 2.5M | 216.5 | 61.8 |
+| PBBN P3B3, `pool_stride` 2 | 2.5M | 93.0 | 24.6 |
+| PBBN P4B2, `pool_stride` 2, CTC head | 2.1M | 54.3 | 15.0 |
+| PBBN P4B2, `pool_stride` 2, BiLSTM and CTC head | 5.0M | 73.0 | 19.2 |
+
+Only the two P4B2 graphs were trained.
+
 ## 2. Output folder
 
 | File | Content |
