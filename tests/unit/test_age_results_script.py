@@ -37,3 +37,13 @@ def test_latest_complete_full_run_of_a_known_graph(tmp_path: Path) -> None:
     found = age_results.latest_runs([tmp_path], {"g1": "Model"})
     assert list(found) == [("age/fg-net@v1", "Model")]
     assert found["age/fg-net@v1", "Model"]["metrics"] == {"run": "new"}
+
+
+def test_only_runs_on_the_variant_count(tmp_path: Path) -> None:
+    crops = {"model": {"graph": "g1"}, "data": [{"variant": "crops-2021"}]}
+    _run(tmp_path, "crops", "2026-12-02", identity=crops)
+    _run(tmp_path, "release", "2026-12-01", identity={"model": {"graph": "g1"}, "data": [{}]})
+    found = age_results.latest_runs([tmp_path], {"g1": "Model"}, "release")
+    assert found["age/fg-net@v1", "Model"]["metrics"] == {"run": "release"}
+    found = age_results.latest_runs([tmp_path], {"g1": "Model"}, "crops-2021")
+    assert found["age/fg-net@v1", "Model"]["metrics"] == {"run": "crops"}

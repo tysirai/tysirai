@@ -6,6 +6,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Age results on the official releases of FG-NET, UTKFace, CACD and APPA-REAL (MiVOLO v2, five
+  VLMs, the FairFace age groups) next to the `crops-2021` results ([age results](docs/age-results.md));
+  `scripts/age_results.py --variant` writes the tables of one dataset variant.
 - Results of the three STR recipes (CRNN, PBBN with CTC, PBBN with BiLSTM and CTC) trained
   on MJSynth and SynthText and evaluated on `str/benchmark@v1`
   ([Training](docs/training.md), Section 1.2).

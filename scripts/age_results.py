@@ -1,14 +1,15 @@
 """Tables of the age results, made from run directories, into `docs/age-results.md`.
 
-    python scripts/age_results.py --runs RUNS [--runs RUNS2] [--doc docs/age-results.md]
+    python scripts/age_results.py --variant VARIANT --runs RUNS [--runs RUNS2] [--doc FILE]
 
-Reads the complete runs of the age protocols (`age/...`) in the run folders, names each run by
-its graph (the hash of the graph document, matched with `catalog/configs/age/<name>/config.json`;
-a run of another graph is left out), keeps the latest run of each model and protocol, and
-writes one table per protocol between the markers `<!-- age-tables:start -->` and
-`<!-- age-tables:end -->` of the document. Each table gives the average over the test sets of the
-protocol (the unweighted mean, as the protocol defines it), the samples scored, the images
-without a face and the answers without a number, and the dataset variant of the runs.
+Reads the complete runs of the age protocols (`age/...`) on the dataset variant `VARIANT`
+(`release` for the official releases) in the run folders, names each run by its graph (the hash
+of the graph document, matched with `catalog/configs/age/<name>/config.json`; a run of another
+graph is left out), keeps the latest run of each model and protocol, and writes one table per
+protocol between the markers `<!-- age-tables:VARIANT:start -->` and
+`<!-- age-tables:VARIANT:end -->` of the document. Each table gives the average over the test
+sets of the protocol (the unweighted mean, as the protocol defines it), the samples scored, the
+images without a face and the answers without a number, and the dataset variant of the runs.
 
 Built on: tysirai (load_protocol, load_document, canonical_hash), json.
 """
@@ -26,8 +27,7 @@ from tysirai.runs.store import canonical_hash
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIGS = ROOT / "catalog" / "configs" / "age"
-START, END = "<!-- age-tables:start -->", "<!-- age-tables:end -->"
-ORDER = ["fg-net", "utkface", "agedb", "cacd"]
+ORDER = ["fg-net", "utkface", "agedb", "cacd", "appa-real"]
 """Datasets in the order of the document; real age first, then the age groups."""
 TITLES = {
     "mae": "MAE",
@@ -46,8 +46,16 @@ def graph_names() -> dict[str, str]:
     return names
 
 
-def latest_runs(folders: list[Path], names: dict[str, str]) -> dict[tuple[str, str], dict]:
-    """(protocol, model) to the latest complete run, with its record and metrics."""
+def variant_of(record: dict) -> str:
+    """The dataset variant of a run (`release` when the run names none)."""
+    data = record["identity"].get("data") or [{}]
+    return ", ".join(sorted({d.get("variant") or "release" for d in data}))
+
+
+def latest_runs(
+    folders: list[Path], names: dict[str, str], variant: str | None = None
+) -> dict[tuple[str, str], dict]:
+    """(protocol, model) to the latest complete run on `variant` (any when None)."""
     found: dict[tuple[str, str], dict] = {}
     for folder in folders:
         for path in sorted(folder.glob("*/run.json")):
@@ -58,6 +66,8 @@ def latest_runs(folders: list[Path], names: dict[str, str]) -> dict[tuple[str, s
                 continue
             if record["identity"].get("limit"):
                 continue  # a run on a few samples only
+            if variant is not None and variant_of(record) != variant:
+                continue
             metrics = json.loads((path.parent / "metrics.json").read_text(encoding="utf-8"))
             key = (protocol, name)
             run = {"record": record, "metrics": metrics}
@@ -83,13 +93,7 @@ def table(protocol: str, runs: dict[str, dict]) -> list[str]:
         value = item[1]["metrics"]["averages"][group].get(p.primary)
         return float("inf") if value is None else (value if lower else -value)
 
-    variants = sorted(
-        {
-            d.get("variant") or "release"
-            for r in runs.values()
-            for d in r["record"]["identity"]["data"]
-        }
-    )
+    variants = sorted({variant_of(r["record"]) for r in runs.values()})
     if len(variants) > 1:
         # rows of one table must be comparable: never rank runs on different images together
         raise SystemExit(f"{protocol}: runs on several dataset variants ({', '.join(variants)})")
@@ -134,19 +138,22 @@ def render(found: dict[tuple[str, str], dict]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
+    parser.add_argument("--variant", required=True, help="dataset variant, e.g. release")
     parser.add_argument("--runs", action="append", required=True, help="a folder of runs")
     parser.add_argument("--doc", default=str(ROOT / "docs" / "age-results.md"))
     args = parser.parse_args()
-    found = latest_runs([Path(r) for r in args.runs], graph_names())
+    found = latest_runs([Path(r) for r in args.runs], graph_names(), args.variant)
     if not found:
-        raise SystemExit("no complete run of an age protocol and a known age model")
+        raise SystemExit(f"no complete age run of a known age model on {args.variant}")
+    start = f"<!-- age-tables:{args.variant}:start -->"
+    end = f"<!-- age-tables:{args.variant}:end -->"
     doc = Path(args.doc)
     text = doc.read_text(encoding="utf-8")
-    if text.count(START) != 1 or text.count(END) != 1:
-        raise SystemExit(f"{doc}: expected one {START} and one {END}")
-    head, rest = text.split(START)
-    _, tail = rest.split(END)
-    doc.write_bytes(f"{head}{START}\n\n{render(found)}\n{END}{tail}".encode())
+    if text.count(start) != 1 or text.count(end) != 1:
+        raise SystemExit(f"{doc}: expected one {start} and one {end}")
+    head, rest = text.split(start)
+    _, tail = rest.split(end)
+    doc.write_bytes(f"{head}{start}\n\n{render(found)}\n{end}{tail}".encode())
     print(f"{doc}: {len(found)} runs, {len({p for p, _ in found})} protocols")
 
 
