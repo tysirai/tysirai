@@ -172,7 +172,7 @@ def main() -> None:
             if training_text is not None and not isinstance(training, dict):  # e.g. null
                 raise ValueError(f"{TRAINING_NAME} is not a training record")
             readme = export_readme(card, results, training)
-        except ValueError as exc:  # a training record of another version, or not valid
+        except (ValueError, RecursionError, OverflowError) as exc:  # a record that is not valid
             print(f"skip {model}: {exc}")
             return "skipped"
         if _text(model, README_NAME, head) == readme:
