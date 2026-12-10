@@ -1,6 +1,6 @@
 # STR models: measured results
 
-The 18 published STR models and the 7 VLMs of the STR board evaluated with `str/benchmark@v1`
+The 22 published STR models and the 8 VLMs of the STR board evaluated with `str/benchmark@v1`
 (see [Protocols](protocols.md)), one run per model. The VLMs are zero-shot (see [VLMs](vlm.md)). The values are word accuracy in percent; `classic`, `harder` and `u14m` are
 the unweighted averages of the protocol groups.
 
@@ -23,9 +23,13 @@ the unweighted averages of the protocol groups.
 | MGP-STR-Base-Union14M-STR | 98.1 | 98.3 | 98.1 | 98.3 | 90.0 | 95.5 | 97.9 | 87.2 | 86.9 | 95.1 | 95.3 | 92.9 | 87.7 | 89.9 | 91.7 | 86.6 | 96.6 | 100.0 | 96.6 | 89.7 | 91.5 |
 | PARSeq-STR | 98.4 | 97.5 | 97.7 | 98.3 | 89.6 | 94.7 | 98.6 | 87.5 | 81.2 | 95.3 | 92.4 | 90.9 | 82.9 | 89.2 | 86.7 | 86.9 | 98.1 | 100.0 | 96.4 | 88.0 | 89.6 |
 | CLIP4STR-B-STR | 98.7 | 98.0 | 97.6 | 98.2 | 90.5 | 96.6 | 99.0 | 87.5 | 83.1 | 95.1 | 96.3 | 95.8 | 86.4 | 92.4 | 90.7 | 88.2 | 95.6 | 99.8 | 96.9 | 88.6 | 92.2 |
-| CLIP4STR-B-Synth-STR | 96.8 | 94.4 | 95.3 | 95.2 | 83.5 | 90.4 | 94.4 | 68.7 | 68.9 | 92.1 | 70.7 | 26.0 | 62.8 | 65.9 | 77.7 | 65.0 | 91.4 | 99.9 | 92.9 | 76.6 | 65.6 |
+| CLIP4STR-B-Synth-STR | 97.0 | 94.4 | 95.3 | 95.2 | 83.8 | 90.5 | 94.4 | 68.8 | 69.2 | 92.2 | 71.0 | 26.0 | 63.3 | 66.5 | 77.9 | 65.7 | 91.8 | 99.9 | 93.0 | 76.7 | 66.0 |
 | MAERec-B-STR | 98.4 | 97.5 | 97.2 | 98.5 | 89.2 | 94.1 | 99.0 | 88.0 | 83.1 | 95.2 | 93.3 | 90.1 | 87.2 | 93.1 | 90.9 | 91.4 | 97.1 | 99.9 | 96.3 | 88.8 | 91.9 |
 | ABINet-STR | 98.1 | 97.4 | 97.3 | 97.7 | 88.5 | 93.8 | 97.2 | 85.9 | 78.8 | 94.1 | 88.2 | 76.3 | 77.2 | 82.7 | 82.0 | 81.5 | 98.3 | 99.7 | 95.7 | 86.3 | 83.8 |
+| ABINet-Synth-STR | 96.4 | 94.4 | 92.6 | 93.5 | 82.1 | 89.3 | 89.6 | 62.3 | 65.4 | 89.8 | 60.9 | 14.1 | 47.6 | 46.9 | 65.8 | 48.4 | 91.9 | 99.5 | 91.1 | 72.5 | 53.6 |
+| CRNN-MJST-STR | 82.2 | 82.5 | 89.3 | 84.4 | 62.3 | 68.1 | 62.8 | 58.8 | 51.5 | 78.2 | 3.9 | 0.4 | 24.0 | 27.0 | 6.8 | 23.0 | 83.2 | 86.2 | 75.9 | 62.8 | 24.0 |
+| PBBN-CTC-MJST-STR | 63.9 | 55.6 | 70.9 | 68.9 | 34.0 | 34.3 | 33.7 | 26.6 | 26.2 | 59.5 | 0.7 | 0.4 | 6.8 | 21.6 | 2.8 | 25.1 | 63.5 | 64.7 | 51.6 | 37.5 | 17.3 |
+| PBBN-BiLSTM-MJST-STR | 81.7 | 81.1 | 88.9 | 85.1 | 61.2 | 67.4 | 59.4 | 54.9 | 50.7 | 77.2 | 3.1 | 0.6 | 21.4 | 27.0 | 4.9 | 24.7 | 82.6 | 83.9 | 75.0 | 60.9 | 23.5 |
 | Florence-2-large-STR | 71.3 | 54.4 | 56.9 | 62.2 | 30.7 | 29.8 | 50.3 | 31.2 | 17.7 | 43.4 | 29.3 | 11.6 | 23.9 | 23.1 | 14.9 | 54.6 | 55.1 | 76.5 | 50.8 | 30.8 | 30.4 |
 | GOT-OCR-2.0-STR | 96.7 | 93.2 | 95.0 | 95.6 | 84.4 | 87.4 | 92.7 | 80.0 | 72.3 | 91.4 | 72.8 | 40.7 | 60.8 | 73.0 | 70.7 | 83.8 | 92.6 | 99.5 | 92.2 | 81.2 | 70.6 |
 | Qwen3-VL-2B-STR | 95.4 | 92.7 | 94.2 | 92.1 | 81.8 | 87.6 | 93.1 | 59.0 | 67.4 | 87.8 | 87.0 | 80.2 | 75.3 | 73.8 | 65.9 | 81.5 | 40.4 | 98.6 | 91.0 | 71.4 | 72.0 |
@@ -33,6 +37,7 @@ the unweighted averages of the protocol groups.
 | Qwen2.5-VL-7B-STR | 95.3 | 93.5 | 93.3 | 93.0 | 85.7 | 91.9 | 94.4 | 43.4 | 64.5 | 87.3 | 85.9 | 81.2 | 73.4 | 69.4 | 67.7 | 47.4 | 45.8 | 98.9 | 92.5 | 65.1 | 67.3 |
 | LLaVA-NeXT-Mistral-7B-STR | 88.1 | 86.6 | 83.7 | 82.6 | 70.2 | 78.0 | 83.3 | 32.0 | 51.5 | 71.0 | 75.1 | 53.5 | 62.4 | 28.5 | 52.9 | 26.7 | 17.5 | 95.8 | 81.8 | 51.5 | 45.2 |
 | InternVL3-8B-STR | 92.1 | 91.3 | 90.1 | 91.1 | 77.6 | 84.0 | 89.6 | 29.9 | 58.0 | 83.5 | 83.3 | 61.5 | 69.1 | 70.9 | 67.1 | 81.7 | 73.8 | 98.7 | 88.0 | 57.2 | 72.5 |
+| Qwen3-VL-32B-FP8-STR | 96.7 | 90.0 | 94.0 | 93.8 | 78.5 | 80.9 | 94.4 | 51.6 | 64.8 | 88.2 | 89.2 | 81.6 | 74.6 | 80.9 | 59.1 | 90.2 | 71.2 | 99.1 | 89.8 | 68.2 | 78.1 |
 
 The runs of the first 10 models were made with TysirAI 0.0.2, PyTorch 2.9.1 (ROCm 7.2.1) on one
 AMD Radeon RX 7900 XTX, batch size 64. The runs of ASTER-STR and of the VLMs were made with
@@ -49,7 +54,7 @@ samples (Section 8). The run of MAERec-B-STR was made the same way; its predicti
 the original code (Mountchicken/Union14M on MMOCR 1.x: its network and attention postprocessor,
 on the inputs of our image processor) on 99.984% of the samples (Section 9). The run of
 ABINet-STR was made the same way; its predictions equal those of the original code (baudm/parseq
-v1.0.0, run as a black box, decoded as its `read.py`) on 99.983% of the samples (Section 10). Every model is named
+v1.0.0, run as a black box, decoded as its `read.py`) on 99.983% of the samples (Section 10). The runs of ABINet-Synth-STR, of CLIP4STR-B-Synth-STR (run again), of Qwen3-VL-32B-FP8-STR and of the three models trained by TysirAI (CRNN-MJST-STR, PBBN-CTC-MJST-STR and PBBN-BiLSTM-MJST-STR, see [Training](training.md)) were made with PyTorch 2.15.0 (CUDA 13.2) on one NVIDIA L4 each, with the code of later releases (the runs record 0.0.7, the version of the installed package metadata). Every model is named
 `tysirai/<name>` at the version of [catalog/boards/str.yaml](https://github.com/tysirai/catalog/blob/main/boards/str.yaml) (`@v2` for Qwen3-VL-8B,
 Qwen2.5-VL-7B, LLaVA-NeXT and InternVL3, `@v1` for the others). The table is written by
 `scripts/str_compare.py --markdown OUT` from the run store.
