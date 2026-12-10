@@ -66,3 +66,10 @@ CI runs `pytest` on Linux and Windows with Python 3.11 and 3.13, and runs `ruff`
 | `good first issue` | small and well defined |
 
 Every issue has one `type:` label and at least one `area:` label when it touches code. Issues of a release belong to its milestone.
+
+## Releasing
+
+1. In one pull request: set `version` in `pyproject.toml`, rename `[Unreleased]` in `CHANGELOG.md` to the version and date, and update the status line of `README.md`.
+2. At a new minor version during 0.x (0.1 to 0.2) or a new major version after 1.0, move the sections of the previous series from `CHANGELOG.md`, unchanged, into `docs/changelog/<series>.md` (for example `0.0.md`), add the page to the `Changelog` section of `zensical.toml`, and list it under "Older versions" in `CHANGELOG.md`. The section of the version being released stays in `CHANGELOG.md`: the release workflow reads it.
+3. After the merge, push the tag `v<version>`: `.github/workflows/release.yml` builds the package, publishes it to PyPI and makes the GitHub release with the section of the version as its notes. Run the workflow by hand first to publish to TestPyPI only.
+4. Update the website (`tysirai.github.io`) in a pull request of its own.

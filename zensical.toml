@@ -55,6 +55,9 @@ nav = [
     "age-results.md",
     "face-detection-results.md",
   ] },
+  { "Changelog" = [
+    "changelog/0.0.md",
+  ] },
   { "Dataset licenses" = [
     "str-dataset-licenses.md",
     "age-dataset-licenses.md",
