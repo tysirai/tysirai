@@ -279,6 +279,10 @@ def _score_masks(
         if protocol.prediction not in result:
             raise EvaluationError(f"the model has no output {protocol.prediction!r}")
         masks = result[protocol.prediction]
+        if len(masks) != len(indices):
+            raise EvaluationError(
+                f"{protocol.prediction!r} gives {len(masks)} masks for {len(indices)} images"
+            )
         for b, i in enumerate(indices):
             mask = masks[b].detach().float().cpu()
             mask = mask[0] if mask.dim() == 3 and mask.shape[0] == 1 else mask

@@ -13,7 +13,7 @@ import pytest
 import torch
 
 from tysirai.catalog.cards import DatasetCard
-from tysirai.catalog.scanner import Registry, scan
+from tysirai.catalog.scanner import Registry, ScanError, scan
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
@@ -156,7 +156,10 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
                     "labels": "seg.isic",
                     "columns": {"image": "path", "mask": "mask"},
                     "splits": {"test": rels},
-                    "files": {rel: sha256_file(copy / rel) for rel in rels},
+                    "files": {
+                        p.relative_to(copy).as_posix(): sha256_file(p)
+                        for p in sorted(copy.rglob("*.*"))
+                    },
                 }
             },
         }
@@ -177,6 +180,41 @@ def test_isic_reader(env: dict[str, Any]) -> None:
     found = read_isic(env["copy"], ["images/a.jpg", "images/z.jpg"])
     assert list(found) == ["images/a.jpg"]  # no mask file for z
     assert Path(found["images/a.jpg"]["mask"]).name == "a_segmentation.png"
+
+
+def test_isic_reader_upper_case_extension(tmp_path: Path) -> None:
+    (tmp_path / "a_Segmentation.PNG").write_bytes(b"")
+    assert read_isic(tmp_path, ["a.jpg"])["a.jpg"]["mask"].endswith("a_Segmentation.PNG")
+
+
+def test_changed_mask_is_refused(env: dict[str, Any]) -> None:
+    mask = env["copy"] / "truth" / "a_segmentation.png"
+    PIL.fromarray(np.zeros((8, 12), dtype=np.uint8)).save(mask)
+    with pytest.raises(ScanError, match=r"a_segmentation.png does not match its SHA-256"):
+        evaluate(
+            GraphModel(MODEL), Protocol.parse(PROTOCOL), device="cpu",
+            catalogs=env["catalogs"], store=env["store"],
+        )  # fmt: skip
+
+
+def test_wrong_number_of_masks(env: dict[str, Any]) -> None:
+    doc = json.loads(json.dumps(MODEL))
+    doc["nodes"]["drop"] = {"type": "segtest.DropFirst@1", "inputs": {"masks": "seg:masks"}}
+    doc["outputs"] = {"masks": "drop:masks"}
+    with pytest.raises(EvaluationError, match=r"gives 0 masks for 1 images"):
+        evaluate(
+            GraphModel(doc), Protocol.parse(PROTOCOL), device="cpu", batch_size=2,
+            catalogs=env["catalogs"], store=env["store"],
+        )  # fmt: skip
+
+
+@register_node("segtest.DropFirst@1")
+class DropFirst(Node):
+    inputs: ClassVar[dict[str, Port]] = {"masks": Tensor("B", "H", "W", semantic="seg.mask")}
+    outputs: ClassVar[dict[str, Port]] = {"masks": Tensor("B", "H", "W", semantic="seg.mask")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"masks": inputs["masks"][1:]}
 
 
 def test_end_to_end(env: dict[str, Any]) -> None:
