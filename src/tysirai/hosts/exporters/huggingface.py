@@ -29,6 +29,7 @@ Built on: huggingface_hub (ModelCard, ModelCardData).
 from __future__ import annotations
 
 import html
+import json
 import keyword
 import re
 import unicodedata
@@ -43,6 +44,11 @@ if TYPE_CHECKING:
     from tysirai.models.cards import ModelCard
 
 README_NAME = "README.md"
+TRAINING_NAME = "training.json"
+"""The training record of a model trained by TysirAI: host metadata next to the README, outside
+the manifest, rendered as the Training section of the README (`export_readme`)."""
+TRAINING_SCHEMA = "training-record/1"
+_TRAINING_HEADING = "## Training"
 _MARKDOWN = re.compile(r"[\\`*_{}\[\]<>|#!~]")
 """Characters escaped in card text, so that a card can only write literal text."""
 _URL = re.compile(r"https?://[^\s<>`\"'\\]+")
@@ -255,16 +261,99 @@ def board_results(
     return results
 
 
-def export_readme(card: ModelCard, results: list[EvalResult] | None = None) -> str:
+def export_readme(
+    card: ModelCard,
+    results: list[EvalResult] | None = None,
+    training: dict[str, Any] | None = None,
+) -> str:
     """The Hugging Face `README.md` of a card: metadata header and generated body.
 
     `results` (from `board_results`) adds the `model-index` of the card's board scores.
+    `training`, the training record of this version (`TRAINING_NAME`), adds a Training section
+    at the end of the body (`training_section`).
     """
     extra: dict[str, Any] = {}
     if results:
         extra = {"model_name": card.name, "eval_results": results}
     data = ModelCardData(**readme_metadata(card), **extra)
-    return f"---\n{data.to_yaml()}\n---\n\n{_body(card)}"
+    body = _body(card)
+    if training is not None:
+        body += "\n" + training_section(training, card)
+    return f"---\n{data.to_yaml()}\n---\n\n{body}"
+
+
+_USED = {
+    "adamw": ("lr", "weight_decay"),
+    "adam": ("lr", "weight_decay"),
+    "adadelta": ("lr", "rho", "eps", "weight_decay"),
+    "sgd": ("lr", "momentum", "weight_decay"),
+}
+"""The settings that each optimizer of the trainer uses (`tysirai.train.trainer`)."""
+
+
+def training_section(record: dict[str, Any], card: ModelCard) -> str:
+    """The Training section of a README from a training record (`TRAINING_SCHEMA`): the recipe
+    as it was run, the code commit, the hardware and the final loss. The record must be of the
+    card's model and version, and its recipe a valid recipe."""
+    from tysirai.hosts.integrity import IntegrityError, check_relative
+    from tysirai.train.recipe import Recipe
+
+    if not isinstance(record, dict) or record.get("schema") != TRAINING_SCHEMA:
+        raise ValueError(f"{TRAINING_NAME}: schema must be {TRAINING_SCHEMA!r}")
+    if (record.get("model"), record.get("version")) != (card.name, card.version):
+        raise ValueError(f"{TRAINING_NAME}: the record is not of {card.name}@{card.version}")
+    commit = str(record.get("code_commit"))
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError(f"{TRAINING_NAME}: code_commit must be a full commit SHA")
+    missing = [k for k in ("recipe", "recipe_file", "environment", "loss") if k not in record]
+    if missing or not {"final", "mean_last_1000"} <= set(record.get("loss") or {}):
+        raise ValueError(f"{TRAINING_NAME}: missing {missing or ['loss values']}")
+    recipe = Recipe.model_validate(record["recipe"])
+    env, loss, file = record["environment"], record["loss"], str(record["recipe_file"])
+    try:
+        check_relative(file)
+    except IntegrityError as exc:  # a path outside the repository
+        raise ValueError(f"{TRAINING_NAME}: {exc}") from exc
+    o = recipe.optimizer
+    used = ", ".join(f"{k.replace('_', ' ')} {getattr(o, k)}" for k in _USED[o.name])
+    data = ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in recipe.data.train)
+    size = recipe.data.resize
+    rows = [
+        ("Training data", data),
+        ("Start", "new random weights" if recipe.init == "scratch" else "the loaded weights"),
+        ("Images", f"resized to {size[0]} x {size[1]}" if size else "as read"),
+        ("Targets", "only those the decoder can read" if recipe.data.filter_targets else "all"),
+        ("Loss", _code(recipe.loss.type)),
+        ("Optimizer", f"{_code(o.name)}: {used}"),
+        ("Schedule", f"{_code(recipe.schedule.name)}, {recipe.schedule.warmup_steps} warmup steps"),
+        ("Steps", f"{recipe.steps:,}, batch {recipe.batch_size}"),
+        ("Gradient clipping", str(recipe.grad_clip) if recipe.grad_clip else "none"),
+        ("Precision", "float32" if recipe.precision == "no" else _code(recipe.precision)),
+        ("Seed", str(recipe.seed)),
+        ("Hardware", _text(", ".join(f"{k} {v}" for k, v in env.items()))),
+        (
+            "Final loss",
+            f"{loss['final']:.4f} (mean of the last 1,000 steps: {loss['mean_last_1000']:.4f})",
+        ),
+    ]
+    url = f"https://github.com/tysirai/tysirai/blob/{commit}/{file}"
+    lines = [
+        _TRAINING_HEADING,
+        "",
+        f"Trained by TysirAI with the recipe [{_code(file)}]({url}), code at commit "
+        f"{_code(commit[:7])}.",
+        "",
+        "| Setting | Value |",
+        "|---|---|",
+        *[f"| {k} | {v} |" for k, v in rows],
+        "",
+        "The recipe as it was run:",
+        "",
+        "```json",
+        json.dumps(record["recipe"], indent=2),
+        "```",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def export_dataset_readme(card: DatasetCard) -> str:
@@ -358,7 +447,8 @@ def check_readme(text: str, card: ModelCard) -> list[str]:
     for key in ("license_name", "datasets"):
         if key in found and key not in readme_metadata(card):
             problems.append(f"{README_NAME}: {key} is not in the card")
-    if _normalize(HubCard(text).text) != _normalize(_body(card)):
+    body = HubCard(text).text.split(f"\n{_TRAINING_HEADING}\n")[0]  # the record's section
+    if _normalize(body) != _normalize(_body(card)):
         problems.append(f"{README_NAME}: the body differs from the one generated from the card")
     return problems
 

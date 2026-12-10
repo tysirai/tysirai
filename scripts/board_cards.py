@@ -52,7 +52,12 @@ from huggingface_hub import ModelCard as HubCard
 from huggingface_hub.utils import EntryNotFoundError, RevisionNotFoundError
 
 from tysirai.eval.protocol import load_protocol
-from tysirai.hosts.exporters.huggingface import README_NAME, board_results, export_readme
+from tysirai.hosts.exporters.huggingface import (
+    README_NAME,
+    TRAINING_NAME,
+    board_results,
+    export_readme,
+)
 from tysirai.hosts.integrity import HOST_MANIFEST, sha256_file
 from tysirai.models.cards import CARD_NAME, ModelCard
 from tysirai.runs.store import canonical_hash
@@ -160,7 +165,13 @@ def main() -> None:
         results = board_results(
             row, protocols, board=name, repo=args.repo, snapshot=args.snapshot, averaged=averaged
         )
-        readme = export_readme(card, results)
+        training_text = _text(model, TRAINING_NAME, head)  # kept: the record of a trained model
+        try:
+            training = None if training_text is None else json.loads(training_text)
+            readme = export_readme(card, results, training)
+        except ValueError as exc:  # a training record of another version, or not valid
+            print(f"skip {model}: {exc}")
+            return "skipped"
         if _text(model, README_NAME, head) == readme:
             print(f"same {model}")
             return "same"

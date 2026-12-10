@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
+import yaml
 from huggingface_hub import ModelCard as HubCard
 from test_huggingface_host import FakeHub
 
@@ -463,3 +465,49 @@ def test_publish_refuses_a_record_changed_between_reads(
         HuggingFaceHost("hf", "tysirai", cache=tmp_path / "cache", api=FakeHub()).publish(
             folder, "tysirai/toy", "v1"
         )
+
+
+def _training_record(card: ModelCard) -> dict[str, Any]:
+    from tysirai.hosts.exporters.huggingface import TRAINING_SCHEMA
+
+    recipe_file = "src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml"
+    recipe = yaml.safe_load((Path(__file__).resolve().parents[2] / recipe_file).read_text())
+    return {
+        "schema": TRAINING_SCHEMA,
+        "model": card.name,
+        "version": card.version,
+        "recipe_file": recipe_file,
+        "code_commit": "4608ae041c5e27805eecda2375f3b9eb8e746e01",
+        "recipe": recipe,
+        "environment": {"GPU": "NVIDIA L4", "CUDA": "13.2"},
+        "loss": {"final": 0.0693, "mean_last_1000": 0.125},
+    }
+
+
+def test_a_training_record_adds_a_training_section(card: ModelCard) -> None:
+    record = _training_record(card)
+    text = export_readme(card, None, record)
+    body = HubCard(text).text
+    assert body.index("## Training") > body.index("## Interface")
+    assert "`adadelta`: lr 1.0, rho 0.95, eps 1e-08, weight decay 0.0" in body
+    assert "momentum" not in body.split("## Training")[1].split("```json")[0]  # not used
+    assert "300,000, batch 192" in body and "0.0693" in body and "`4608ae0`" in body
+    assert "blob/4608ae041c5e27805eecda2375f3b9eb8e746e01/src/tysirai/packs/str/recipes/" in body
+    assert check_readme(text, card) == []  # the card's own body is unchanged
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"version": "v9"},
+        {"code_commit": "4608ae0"},
+        {"loss": {"final": 0.1}},
+        {"schema": "training-record/0"},
+        {"recipe_file": "../outside.yaml"},
+    ],
+)
+def test_a_bad_training_record_is_refused(card: ModelCard, change: dict[str, Any]) -> None:
+    from tysirai.hosts.exporters.huggingface import training_section
+
+    with pytest.raises(ValueError):
+        training_section({**_training_record(card), **change}, card)
