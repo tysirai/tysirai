@@ -118,6 +118,22 @@ def test_another_version_or_graph_is_refused(
     assert api.commits == []  # nothing written
 
 
-def test_a_file_at_a_commit_is_read_from_the_clone() -> None:
-    assert training_cards.at_commit("HEAD", "pyproject.toml")
-    assert not training_cards.at_commit("HEAD", "src/tysirai/no-such-graph.json")
+@pytest.mark.parametrize(
+    ("answer", "public"),
+    [({"type": "file"}, True), ([{"type": "file"}], False), ({"type": "dir"}, False), (404, False)],
+)
+def test_only_a_public_file_at_the_commit_counts(
+    monkeypatch: pytest.MonkeyPatch, answer: object, public: bool
+) -> None:
+    import io
+    from urllib.error import HTTPError
+
+    def urlopen(url: str, timeout: float) -> io.BytesIO:
+        assert url.startswith("https://api.github.com/repos/tysirai/tysirai/contents/")
+        assert url.endswith("?ref=" + "a" * 40)
+        if answer == 404:
+            raise HTTPError(url, 404, "Not Found", {}, None)  # type: ignore[arg-type]
+        return io.BytesIO(json.dumps(answer).encode())
+
+    monkeypatch.setattr(training_cards, "urlopen", urlopen)
+    assert training_cards.at_commit("a" * 40, "src/tysirai/g.json") is public

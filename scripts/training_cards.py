@@ -28,10 +28,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.error import HTTPError
+from urllib.parse import quote
+from urllib.request import urlopen
 
 import yaml
 from huggingface_hub import CommitOperationAdd, HfApi, hf_hub_download
@@ -59,14 +61,21 @@ def _text(repo: str, filename: str, revision: str) -> str | None:
         return None
 
 
+REPOSITORY = "tysirai/tysirai"  # the README links the recipe there
+
+
 def at_commit(commit: str, path: str) -> bool:
-    """Whether `path` is a file of the repository at `commit`, read from the local clone."""
-    done = subprocess.run(
-        ["git", "cat-file", "-e", f"{commit}:{path}"],
-        cwd=Path(__file__).resolve().parents[1],
-        capture_output=True,
-    )
-    return done.returncode == 0
+    """Whether `path` is a file (not a folder) of the public repository at `commit`, as the
+    GitHub contents API gives it: a commit that was never pushed is not found."""
+    url = f"https://api.github.com/repos/{REPOSITORY}/contents/{quote(path)}?ref={commit}"
+    try:
+        with urlopen(url, timeout=30) as response:
+            entry = json.load(response)
+    except HTTPError as exc:
+        if exc.code == 404:
+            return False
+        raise
+    return isinstance(entry, dict) and entry.get("type") == "file"
 
 
 def record(run: Path, model: str, version: str, recipe_file: str, commit: str) -> dict[str, Any]:
@@ -136,7 +145,7 @@ def main() -> None:
     cited = [args.recipe_file, *([model] if model.startswith("src/tysirai/") else [])]
     for path in cited:  # the README links them at the commit: they must be public there
         if not at_commit(args.commit, path):
-            sys.exit(f"{path} is not in the repository at {args.commit} (git fetch first?)")
+            sys.exit(f"{path} is not a file of {REPOSITORY} at {args.commit} (push it first)")
     section = training_section(doc, card)  # checks the record before anything is written
     old = _text(args.model, README_NAME, head)
     results = HubCard(old).data.eval_results if old else None  # the board results, kept

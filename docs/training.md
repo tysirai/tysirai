@@ -129,6 +129,6 @@ python scripts/training_cards.py tysirai/CRNN-MJST-STR --version v1 --run <out> 
    recipe whose model or datasets are not host names (`org/name@version`) is refused, as the
    recipe is published as it was run; the model may also be a graph file of the repository
    (`src/tysirai/...`), which the code commit publishes. The recipe file and such a graph must
-   be in the repository at that commit (the script reads the local clone: fetch it first). Without `--apply` the script prints the section and
+   be files of `tysirai/tysirai` at that commit on GitHub, so push the commit first. Without `--apply` the script prints the section and
    writes nothing: read it before publishing. A version whose manifest lists a
    `training.json` of its own is left unchanged.
