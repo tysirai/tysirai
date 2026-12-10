@@ -189,6 +189,7 @@ def board_results(
     board: str,
     repo: str,
     snapshot: str,
+    averaged: list[str] | None = None,
 ) -> list[EvalResult]:
     """The `model-index` results of one row of a built board.
 
@@ -196,7 +197,9 @@ def board_results(
     the averaged datasets) with the results dataset `repo` at the tag `snapshot` as dataset.
     Values are rounded to 2 decimals, as on the board page: an error metric (MAE) in its unit,
     any other metric in percent. `board` names the board (`str`); every result cites the
-    snapshot and the run of its protocol (a board on several protocols has one run each).
+    snapshot and the run of its protocol (a board on several protocols has one run each); the
+    average cites the runs of the `averaged` protocol refs (default: all). A score the row does
+    not have (a test set where the model scored no sample) is left out, not invented.
     """
     from tysirai.runs.leaderboard.spec import LOWER_IS_BETTER
 
@@ -218,6 +221,9 @@ def board_results(
         for entry in protocol.datasets:
             dataset, _, version = entry.dataset.partition("@")
             for metric in protocol.metrics:
+                score = row["datasets"].get(entry.name, {}).get(metric)
+                if score is None:
+                    continue
                 results.append(
                     EvalResult(
                         dataset_type=dataset,
@@ -226,12 +232,15 @@ def board_results(
                         dataset_revision=version or None,
                         metric_type=metric,
                         metric_name=METRIC_NAMES.get(metric, metric),
-                        metric_value=value(metric, row["datasets"][entry.name][metric]),
+                        metric_value=value(metric, score),
                         **common(runs[protocol.ref]),
                     )
                 )
     label = f"{protocols[0].ref} average" if len(protocols) == 1 else f"{board} board average"
+    contributors = averaged if averaged is not None else [p.ref for p in protocols]
     for metric, x in row["average"].items():
+        if x is None:
+            continue
         results.append(
             EvalResult(
                 dataset_type=repo,
@@ -240,7 +249,7 @@ def board_results(
                 metric_type=metric,
                 metric_name=f"{METRIC_NAMES.get(metric, metric)}, average",
                 metric_value=value(metric, x),
-                **common(", ".join(runs[p.ref] for p in protocols)),
+                **common(", ".join(runs[ref] for ref in contributors)),
             )
         )
     return results

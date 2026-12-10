@@ -100,7 +100,10 @@ def main() -> None:
         card = ModelCard.parse(yaml.safe_load(card_text), source=f"{model}@{head}")
         if (card.name, card.version) != (model, row["version"]):
             sys.exit(f"{model}: the card at {head} is {card.name}@{card.version}")
-        results = board_results(row, protocols, board=name, repo=args.repo, snapshot=args.snapshot)
+        averaged = [p["ref"] for p in built if p.get("average", True)]
+        results = board_results(
+            row, protocols, board=name, repo=args.repo, snapshot=args.snapshot, averaged=averaged
+        )
         readme = export_readme(card, results)
         if _text(model, README_NAME, head) == readme:
             print(f"same {model}")

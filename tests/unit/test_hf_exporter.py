@@ -375,6 +375,14 @@ def test_board_results_of_several_protocols(card: ModelCard) -> None:
     assert "run r2" in next(r for r in mae if r.dataset_name == "CACD").source_name
     assert mae[-1].dataset_name == "age board average" and "r1, r2" in mae[-1].source_name
     assert check_readme(export_readme(card, results), card) == []
+    # a display-only protocol: not in the citation of the average, and a missing score is left out
+    row["datasets"]["CACD"]["mae"] = None
+    shown = board_results(
+        row, protocols, board="age", repo="tysirai/Age-results", snapshot="2026.1",
+        averaged=["age/fg-net@v1"],
+    )  # fmt: skip
+    assert len(shown) == len(results) - 1
+    assert shown[-1].source_name.endswith("run r1")
 
 
 def test_a_vlm_readme_lists_its_external_weights(card: ModelCard) -> None:
