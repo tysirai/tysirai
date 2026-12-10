@@ -292,12 +292,10 @@ _USED = {
 
 
 def _local(ref: str) -> bool:
-    """Whether a model or dataset reference of a recipe names a local file, not a host."""
-    return (
-        ref.startswith(("file:", "/", "~", "."))
-        or "\\" in ref
-        or re.match(r"[A-Za-z]:", ref) is not None
-    )
+    """Whether a model or dataset reference of a recipe is not a host name (`org/name@version`,
+    optionally `hf://`): a local folder, or a graph file the trainer reads from disk."""
+    host = re.fullmatch(r"(hf://)?[A-Za-z0-9][\w.-]*/[\w.-]+(@[\w.-]+)?", ref)
+    return host is None or ref.split("@")[0].endswith((".json", ".yaml", ".yml"))
 
 
 def training_section(record: dict[str, Any], card: ModelCard) -> str:

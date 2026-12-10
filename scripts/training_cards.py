@@ -106,6 +106,8 @@ def main() -> None:
     version = manifest.get("version")
     if not version:
         sys.exit(f"{args.model}: no manifest at the head {head}")
+    if TRAINING_NAME in manifest.get("files", {}):  # a file of the version, not a record
+        sys.exit(f"{args.model}: {TRAINING_NAME} is a file of {version}; not replaced")
     published = manifest.get("files", {}).get(WEIGHTS)
     trained = sha256_file(args.run / "model" / WEIGHTS)
     if trained != published:

@@ -498,7 +498,16 @@ def test_a_training_record_adds_a_training_section(card: ModelCard) -> None:
 
 
 @pytest.mark.parametrize(
-    "source", ["file://model", "/home/x/model.yaml", "C:/runs/model", "..\\model", "~/m"]
+    "source",
+    [
+        "file://model",
+        "/home/x/model.yaml",
+        "C:/runs/model",
+        "..\\model",
+        "~/m",
+        "private/customer/graph.yaml",
+        "graph.json",
+    ],
 )
 def test_a_recipe_with_a_local_source_is_refused(card: ModelCard, source: str) -> None:
     from tysirai.hosts.exporters.huggingface import training_section
