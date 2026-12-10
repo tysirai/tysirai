@@ -21,7 +21,7 @@ The tables below are written by `scripts/age_results.py` from the run directorie
 
 ### 2.1 Official releases
 
-These runs make the [Facial Age Estimation Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard) (snapshot `2026.1`), which ranks the models by the mean MAE over FG-NET, UTKFace and CACD ([leaderboards](leaderboards.md)).
+The MAE runs of MiVOLO v2 and the five VLMs make the [Facial Age Estimation Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard) (snapshot `2026.1`), which ranks the models by the mean MAE over FG-NET, UTKFace and CACD ([leaderboards](leaderboards.md)). The age-group runs of the FairFace model are not on the board.
 
 <!-- age-tables:release:start -->
 

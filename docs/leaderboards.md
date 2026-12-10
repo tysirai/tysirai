@@ -209,7 +209,10 @@ The facial age estimation board, [catalog/boards/age.yaml](https://github.com/ty
 is a board on four protocols: `age/fg-net@v1`, `age/utkface@v1` and `age/cacd@v1` (real age)
 rank the rows by their mean MAE (`mean_over_protocols`, lowest first), and
 `age/appa-real@v1` (apparent age) is shown but not averaged. It takes only runs on the official
-releases (`data_variant: release`). Its Space is
+releases (`data_variant: release`). The `release` variants of the age cards, with their manifests,
+are kept in a private catalog ([#195](https://github.com/tysirai/tysirai/issues/195)): the public cards host no data and have no variant, so
+the runs of this board are made with that catalog added (`catalogs` in the configuration). Its
+Space is
 [tysirai/Facial-Age-Estimation-Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard),
 built from [boards/spaces/age/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/age),
 with the results in
