@@ -35,6 +35,7 @@ import re
 import unicodedata
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from huggingface_hub import DatasetCardData, EvalResult, ModelCardData
 from huggingface_hub import ModelCard as HubCard
@@ -357,7 +358,7 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
             f"{loss['final']:.4f} (mean of the last 1,000 steps: {loss['mean_last_1000']:.4f})",
         ),
     ]
-    url = f"https://github.com/tysirai/tysirai/blob/{commit}/{file}"
+    url = f"https://github.com/tysirai/tysirai/blob/{commit}/{quote(file)}"  # '#' and spaces
     lines = [
         _TRAINING_HEADING,
         "",
