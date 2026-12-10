@@ -45,6 +45,14 @@ assert.ok(t.rows[0].some((c) => c.text === "70.00"));  // CS@5 in percent
 const d = B.datasetTable(rows, "APPA-REAL");  // lowest MAE first: B (1.5) before A (2.23)
 assert.strictEqual(d.rows[0][1].text, "B-Age");
 assert.ok(B.summary(board, rows, "live").includes("age/fg-net@v1, age/appa-real@v1"));
+const none = row("tysirai/C-Age", 3, 5.0);
+none.datasets["APPA-REAL"].mae = null;  // no image scored
+none.groups["age/appa-real"].mae = null;
+none.complexity = { parameters: 1e6 };
+const withNone = B.datasetTable([none, ...rows], "APPA-REAL");
+assert.strictEqual(withNone.rows[2][1].text, "C-Age");  // a missing MAE is listed last
+const appa = "APPA-REAL (apparent, not averaged)";
+assert.deepStrictEqual(B.points([none], "Parameters (M)", appa), []);
 assert.deepStrictEqual(B.protocolRefs({ protocol: { ref: "x@v1" } }), ["x@v1"]);
 console.log("ok");
 """

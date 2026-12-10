@@ -242,7 +242,7 @@ function table(board, rows, everyDataset) {
       ...(typed ? [{ text: typeTitle(typeOf(r)) }] : []),
       num(shown(r.primary)),
       ...(ci ? [ciCell(r)] : []),
-      ...groups.map((g) => num(shown(r.groups[g][metric]))),
+      ...groups.map((g) => num(shown((r.groups[g] || {})[metric]))),
       ...datasets.map((d) => num(shown(r.datasets[d][metric]))),
       ...averageColumns.map((c) => num(shown(r.average[c.key], percentOf(c)))),
       num(scaled(c.parameters, 1e6)),
@@ -260,11 +260,13 @@ function table(board, rows, everyDataset) {
 function datasetTable(rows, dataset) {
   const { metric, datasetColumns, samplesTitle } = space();
   const sign = space().lowerIsBetter ? -1 : 1;
-  const ranked = [...rows].sort(
-    (a, b) =>
-      sign * (b.datasets[dataset][metric] - a.datasets[dataset][metric]) ||
-      a.model.localeCompare(b.model),
-  );
+  const missing = (v) => v === null || v === undefined;
+  const ranked = [...rows].sort((a, b) => {
+    const x = a.datasets[dataset][metric];
+    const y = b.datasets[dataset][metric];
+    if (missing(x) || missing(y)) return missing(x) - missing(y) || a.model.localeCompare(b.model);
+    return sign * (y - x) || a.model.localeCompare(b.model);
+  });
   const headers = ["Rank", "Model", ...datasetColumns.map((c) => c.title), samplesTitle, "Board rank"];
   const cells = ranked.map((r, i) => {
     const d = r.datasets[dataset];
@@ -298,7 +300,8 @@ function points(rows, x, y) {
   for (const r of rows) {
     const raw = key === "year" ? r.year : (r.complexity || {})[key];
     if (raw === null || raw === undefined) continue;
-    const value = y === space().primaryTitle ? r.primary : r.groups[byTitle[y]][space().metric];
+    const value = y === space().primaryTitle ? r.primary : (r.groups[byTitle[y]] || {})[space().metric];
+    if (value === null || value === undefined) continue;  // no value: no point (not 0)
     out.push({ model: r.model.split("/").pop(), x: scaled(raw, unit), y: shown(value) });
   }
   return out;

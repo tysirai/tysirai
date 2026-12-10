@@ -327,10 +327,9 @@ def _row(
         if missing:
             raise BoardError([f"{name}: run {run.id} has no scores for {missing}"])
         datasets |= {d.name: scores[d.name] for d in part.protocol.datasets}
+    ranked = [p for p in parts if p.entry.average]
     metrics = [
-        m
-        for m in parts[0].protocol.metrics
-        if all(m in p.protocol.metrics for p in parts if p.entry.average)
+        m for m in ranked[0].protocol.metrics if all(m in p.protocol.metrics for p in ranked)
     ]
     average = {m: _mean(datasets, averaged, weights, m) for m in metrics}
     if average.get(spec.primary.metric) is None:
@@ -346,6 +345,7 @@ def _row(
                 for m in p.protocol.metrics
             }
             for p in parts
+            if p.own_averaged  # a protocol without averaged group has no summary
         }
     card = model.card
     complexity = first.record.get("complexity") or {}
@@ -556,7 +556,7 @@ def build_board(
         if loaded.ref != entry.ref:
             raise BoardError([f"the protocol {loaded.ref} is not {entry.ref}"])
         own = [d.name for d in loaded.datasets if loaded.groups[d.group].average]
-        if not own:
+        if not own and entry.average:
             raise BoardError([f"{entry.ref} has no averaged dataset to rank the rows"])
         parts.append(_Part(entry, loaded, canonical_hash(loaded.identity()), own))
     for part in parts:
@@ -564,11 +564,16 @@ def build_board(
             raise BoardError(
                 [f"primary.metric {spec.primary.metric!r} is not a metric of {part.ref}"]
             )
+    names = [p.protocol.name for p in parts]
+    if len(set(names)) != len(names):  # the summaries of the rows are keyed by protocol name
+        raise BoardError([f"two versions of one protocol on a board: {sorted(names)}"])
     where: dict[str, _Part] = {}
+    folded: set[str] = set()
     for part in parts:
         for d in part.protocol.datasets:
-            if d.name in where:
+            if d.name.casefold() in folded:  # one predictions file per name on any file system
                 raise BoardError([f"the dataset name {d.name} is in two protocols"])
+            folded.add(d.name.casefold())
             where[d.name] = part
     averaged = [d for p in parts if p.entry.average for d in p.own_averaged]
     weights = {  # the weight of each averaged dataset in the primary value

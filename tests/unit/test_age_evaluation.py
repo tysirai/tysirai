@@ -465,3 +465,108 @@ def test_a_board_takes_only_runs_on_its_data_variant(env: dict[str, Any], tmp_pa
         **options,
     ).rows
     assert len(rows) == 1
+
+
+def test_splits_of_one_dataset_from_two_variants_are_refused(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run records one variant per dataset, so its splits must all come from it."""
+    import dataclasses
+
+    import tysirai.eval.evaluator as evaluator_module
+    from tysirai.eval.evaluator import EvaluationError
+
+    resolve = evaluator_module.resolve_split
+
+    def mixed(name: str, split: str, **kw: Any) -> Any:
+        source = resolve(name, split, **kw)
+        if split == "f1":  # f1 read from another copy of the card
+            copy = dataclasses.replace(source.copy, variant="other")
+            return dataclasses.replace(source, copy=copy)
+        return source
+
+    monkeypatch.setattr(evaluator_module, "resolve_split", mixed)
+    with pytest.raises(EvaluationError, match="different variants"):
+        evaluate(GraphModel(MODEL), env["protocol"], device="cpu", catalogs=env["catalogs"])
+
+
+def _two_protocol_board(env: dict[str, Any], tmp_path: Path, entries: list[Any], other: Any) -> Any:
+    from tysirai.models.cards import ModelCard
+    from tysirai.runs.leaderboard import BoardSpec, PublishedModel, build_board
+
+    files = {"config.json": "a" * 64}
+    model = GraphModel(MODEL)
+    model.loaded_from = "lab/toy@v1"
+    model.provenance = {"name": "lab/toy@v1", "host": "fs", "revision": "r1", "files": files}
+    for protocol in (env["protocol"], other):
+        evaluate(model, protocol, device="cpu", catalogs=env["catalogs"], store=env["store"])
+    card = {
+        "name": "lab/toy",
+        "version": "v1",
+        "kind": "hosted",
+        "task": "toy/age",
+        "interface": {"inputs": {"images": "face"}},
+        "licenses": {"code": "MIT", "weights": "MIT", "training_data": "unknown"},
+    }
+    spec = BoardSpec.parse(
+        {
+            "name": "toy-age",
+            "title": "Toy ages",
+            "protocols": entries,
+            "primary": {"metric": "mae", "aggregate": "mean_over_protocols"},
+            "models": ["lab/toy@v1"],
+        }
+    )
+    return build_board(
+        spec,
+        [env["store"]],
+        tmp_path / "board",
+        models=lambda name: PublishedModel(ModelCard.parse(card), files, "r1"),
+        protocols={env["protocol"].ref: env["protocol"], other.ref: other},
+        cards=lambda ref: find_card(ref, env["catalogs"]).card,
+    )
+
+
+def test_a_shown_protocol_first_does_not_choose_the_metrics(
+    env: dict[str, Any], tmp_path: Path
+) -> None:
+    """A display-only protocol without MAE and without averaged group, listed first."""
+    first = env["protocol"].datasets[0].model_copy(update={"name": "shown"})
+    shown = env["protocol"].model_copy(
+        update={
+            "name": "toy/shown",
+            "metrics": ["cs@5"],
+            "primary": "cs@5",
+            "groups": {"all": env["protocol"].groups["all"].model_copy(update={"average": False})},
+            "datasets": [first],
+        }
+    )
+    report = _two_protocol_board(
+        env, tmp_path, [{"ref": "toy/shown@v1", "average": False}, {"ref": "toy/age@v1"}], shown
+    )
+    row = report.rows[0]
+    assert "mae" in row["average"] and "shown" in row["datasets"]
+    assert set(row["groups"]) == {"toy/age"}  # no summary without an averaged group
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"version": "v2"}, "two versions of one protocol"),
+        ({"name": "toy/age-b", "rename": "BOTH"}, "is in two protocols"),
+    ],
+)
+def test_protocols_that_would_overwrite_each_other_are_refused(
+    env: dict[str, Any], tmp_path: Path, change: dict[str, str], message: str
+) -> None:
+    from tysirai.runs.leaderboard import BoardError
+
+    name = change.pop("rename", "third")
+    other = env["protocol"].model_copy(
+        update={
+            **change,
+            "datasets": [env["protocol"].datasets[0].model_copy(update={"name": name})],
+        }
+    )
+    with pytest.raises(BoardError, match=message):
+        _two_protocol_board(env, tmp_path, [{"ref": "toy/age@v1"}, {"ref": other.ref}], other)
