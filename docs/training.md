@@ -57,7 +57,7 @@ tysirai evaluate file://runs/crnn-mjst/model --protocol str/benchmark@v1
 
 ### 1.2 Results of the STR recipes
 
-The three recipes of `src/tysirai/packs/str/recipes/` were run to 300,000 steps from scratch, each on one NVIDIA L4 (TysirAI 0.0.7, PyTorch 2.15.0, CUDA 13.2), and the final models were evaluated on `str/benchmark@v1`. Word accuracy (%):
+The three recipes of `src/tysirai/packs/str/recipes/` were run to 300,000 steps from scratch, each on one NVIDIA L4 (PyTorch 2.15.0, CUDA 13.2). The code was not a release: CRNN was trained at commit `4608ae0` (the branch of #205) and the two PBBN models at commit `d6defca` (the branch of #210); the runs record 0.0.7, the version of the installed package metadata, and the final models were evaluated on `str/benchmark@v1`. Word accuracy (%):
 
 | Model | Parameters | IIIT5K | SVT | IC03 | IC13 | IC15 | SVTP | CUTE80 | SVHN | COCO-Text-V2 | TextZoom | classic | harder | u14m |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
