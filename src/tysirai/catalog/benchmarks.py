@@ -1,0 +1,192 @@
+"""Benchmarks: named, versioned and cited ways of splitting one dataset (`TYSIR.md` 5.4.4).
+
+A benchmark is a file of the catalog, `benchmarks/<domain>/<name>-<version>.yaml`, separate
+from the dataset card, so anyone can add one without changing the card. It has one or more
+folds, and each fold has named parts (`train`, `val`, `test`). A part is an official split of
+the card (`official: test`) or a list of sample ids stored next to the benchmark
+(`file: splits/train.txt`, one id per line, with its SHA-256).
+
+```yaml
+benchmark: benchmark/1
+name: isic/isic2016-split80
+version: v1
+title: ISIC 2016, 80/20 split of the training images, official test set
+dataset: tysirai/ISIC-2016-Seg@v1
+defined_by: "[CITATION NEEDED]"
+kind: file
+folds:
+  - parts:
+      train: {file: splits/isic2016-split80/train.txt, sha256: ..., size: 720}
+      val: {file: splits/isic2016-split80/val.txt, sha256: ..., size: 180}
+      test: {official: test, size: 379}
+```
+
+`kind: official` takes only official parts; `kind: file` has at least one file part. Rules
+(`leave_one_subject_out`, `subject_exclusive`) come with protocols that train per fold.
+
+Built on: pydantic, PyYAML.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+from typing import Annotated, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
+
+from tysirai.catalog.source import core_root
+from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
+
+__all__ = [
+    "BENCHMARK_SCHEMA",
+    "Benchmark",
+    "BenchmarkError",
+    "Part",
+    "benchmark_path",
+    "load_benchmark",
+]
+
+BENCHMARK_SCHEMA: Literal["benchmark/1"] = "benchmark/1"
+NonEmpty = Annotated[str, Field(min_length=1)]
+Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
+_NAME = re.compile(r"[a-z0-9_]+/[a-z0-9_-]+")
+
+
+class BenchmarkError(ValueError):
+    """A benchmark that cannot be read, or whose files do not match it."""
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Part(_Strict):
+    """One part of a fold: an official split of the card, or a file of sample ids."""
+
+    official: NonEmpty | None = None
+    """A split of the dataset card, for example `test`."""
+    file: NonEmpty | None = None
+    """Relative to the folder of the benchmark file; one sample id per line."""
+    sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")] | None = None
+    size: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _one_source(self) -> Part:
+        if (self.official is None) == (self.file is None):
+            raise ValueError("give either official or file")
+        if (self.file is None) != (self.sha256 is None):
+            raise ValueError("a file part needs its sha256, an official part has none")
+        return self
+
+
+class Fold(_Strict):
+    parts: dict[NonEmpty, Part] = Field(min_length=1)
+
+
+class Benchmark(_Strict):
+    """A versioned way of splitting one dataset."""
+
+    _folder: Path | None = PrivateAttr(default=None)
+
+    benchmark: Literal["benchmark/1"] = BENCHMARK_SCHEMA
+    name: NonEmpty
+    """`<domain>/<name>`, for example `isic/isic2018-official`."""
+    version: NonEmpty
+    title: Line
+    dataset: NonEmpty
+    """Pinned card, for example `tysirai/ISIC-2016-Seg@v1`."""
+    defined_by: Line
+    """Who defined the split: a citation, or `[CITATION NEEDED]`."""
+    kind: Literal["official", "file"]
+    folds: list[Fold] = Field(min_length=1)
+    notes: list[Line] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self) -> Benchmark:
+        if not _NAME.fullmatch(self.name):
+            raise ValueError(f"name: expected '<domain>/<name>', got {self.name!r}")
+        check_version(self.version)
+        try:
+            ref = parse_ref(self.dataset)
+        except RefError as exc:
+            raise ValueError(f"dataset: {exc}") from None
+        if ref.kind != "logical" or ref.version in (None, LATEST):
+            raise ValueError(f"dataset: pin a version, for example {self.dataset}@v1")
+        parts = [p for fold in self.folds for p in fold.parts.values()]
+        has_file = any(p.file is not None for p in parts)
+        if self.kind == "official" and has_file:
+            raise ValueError("kind official: every part must be official")
+        if self.kind == "file" and not has_file:
+            raise ValueError("kind file: at least one part must be a file")
+        return self
+
+    @property
+    def ref(self) -> str:
+        return f"{self.name}@{self.version}"
+
+    def part(self, name: str, fold: int = 0) -> Part:
+        if not 0 <= fold < len(self.folds):
+            raise BenchmarkError(f"{self.ref} has {len(self.folds)} folds, not fold {fold}")
+        parts = self.folds[fold].parts
+        if name not in parts:
+            raise BenchmarkError(f"{self.ref} fold {fold} has no part {name!r}: {sorted(parts)}")
+        return parts[name]
+
+    def file_ids(self, part: Part) -> list[str]:
+        """The sample ids of a file part, checked against its SHA-256 and size."""
+        if part.file is None or part.sha256 is None:
+            raise BenchmarkError("an official part has no file; read it from the card")
+        if self._folder is None:
+            raise BenchmarkError(f"{self.ref} was not read from a file")
+        path = self._folder / part.file
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            raise BenchmarkError(f"{self.ref}: cannot read {part.file}: {exc}") from None
+        if hashlib.sha256(data).hexdigest() != part.sha256:
+            raise BenchmarkError(f"{self.ref}: {part.file} does not match its sha256")
+        ids = [line for line in data.decode("utf-8").splitlines() if line.strip()]
+        if len(ids) != part.size or len(set(ids)) != len(ids):
+            raise BenchmarkError(
+                f"{self.ref}: {part.file} has {len(ids)} ids ({len(set(ids))} distinct), "
+                f"expected {part.size}"
+            )
+        return ids
+
+    @classmethod
+    def load(cls, path: str | Path) -> Benchmark:
+        path = Path(path)
+        try:
+            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            benchmark = cls.model_validate(data)
+        except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError) as exc:
+            raise BenchmarkError(f"{path}: {exc}") from None
+        benchmark._folder = path.parent
+        return benchmark
+
+
+def benchmark_path(name: str, root: Path | None = None) -> Path:
+    """The file of `<domain>/<name>@<version>` in the core catalog (or the catalog `root`)."""
+    base, sep, version = name.partition("@")
+    if not sep or not _NAME.fullmatch(base):
+        raise BenchmarkError(f"expected '<domain>/<name>@v1', got {name!r}")
+    try:
+        check_version(version)
+    except RefError as exc:
+        raise BenchmarkError(str(exc)) from None
+    domain, rest = base.split("/", 1)
+    return (root or core_root()) / "benchmarks" / domain / f"{rest}-{version}.yaml"
+
+
+def load_benchmark(name: str, root: Path | None = None) -> Benchmark:
+    """Load `<domain>/<name>@<version>`, for example `isic/isic2018-official@v1`."""
+    path = benchmark_path(name, root)
+    if not path.is_file():
+        raise BenchmarkError(f"benchmark {name} not found")
+    benchmark = Benchmark.load(path)
+    if benchmark.ref != name:
+        raise BenchmarkError(f"{path.name} describes {benchmark.ref}, not {name}")
+    return benchmark
