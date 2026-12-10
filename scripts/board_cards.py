@@ -56,6 +56,17 @@ def _text(repo: str, filename: str, revision: str, repo_type: str | None = None)
     return Path(path).read_text(encoding="utf-8")
 
 
+def _tagged_matches(model: str, tagged: str | None, record: dict[str, Any]) -> bool:
+    """Whether the manifest at the commit `tagged` of the version tag is `record`, the head
+    manifest: the head then holds the files the board evaluated. A missing tag or manifest, or
+    one that is not UTF-8 JSON, does not match."""
+    try:
+        text = None if tagged is None else _text(model, HOST_MANIFEST, tagged)
+        return text is not None and json.loads(text) == record
+    except ValueError:  # UnicodeDecodeError and JSONDecodeError
+        return False
+
+
 def _board(repo: str, snapshot: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     board = _text(repo, "board.json", snapshot, "dataset")
     results = _text(repo, "results.jsonl", snapshot, "dataset")
@@ -96,13 +107,7 @@ def main() -> None:
             skipped += 1
             continue
         tags = {t.name: t.target_commit for t in api.list_repo_refs(model).tags}
-        tagged = tags.get(row["version"])
-        try:
-            tagged_files = None if tagged is None else _text(model, HOST_MANIFEST, tagged)
-            same = tagged_files is not None and json.loads(tagged_files) == record
-        except ValueError:  # not UTF-8 or not JSON: an invalid manifest is not the evaluated one
-            same = False
-        if not same:
+        if not _tagged_matches(model, tags.get(row["version"]), record):
             # the files at the head must be those of the version tag, which the board evaluated
             print(f"skip {model}: the head and the tag {row['version']} hold other files")
             skipped += 1
