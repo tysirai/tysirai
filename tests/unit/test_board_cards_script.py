@@ -27,8 +27,10 @@ def test_an_invalid_tagged_manifest_skips_only_its_model(monkeypatch: pytest.Mon
         return json.dumps(record, indent=2)  # other formatting, same manifest
 
     monkeypatch.setattr(board_cards, "_text", fake_text)
-    assert not board_cards._tagged_matches("org/bad", "c1", record)
-    assert not board_cards._tagged_matches("org/broken", "c1", record)
-    assert not board_cards._tagged_matches("org/good", None, record)  # no version tag
-    assert board_cards._tagged_matches("org/good", "c1", record)
-    assert not board_cards._tagged_matches("org/good", "c1", {**record, "version": "v2"})
+    assert not board_cards._tagged_matches("org/bad", "c1", record, "c1")
+    assert not board_cards._tagged_matches("org/broken", "c1", record, "c1")
+    assert not board_cards._tagged_matches("org/good", None, record, "c1")  # no version tag
+    assert board_cards._tagged_matches("org/good", "c1", record, "c1")
+    # the board evaluated another revision (another host with the same name and version)
+    assert not board_cards._tagged_matches("org/good", "c1", record, "c2")
+    assert not board_cards._tagged_matches("org/good", "c1", {**record, "version": "v2"}, "c1")
