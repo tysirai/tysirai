@@ -1,4 +1,4 @@
-// Settings of the STR Leaderboard Space, read by board.js (globalThis.SPACE).
+// Settings of the Scene Text Recognition Leaderboard Space, read by board.js (globalThis.SPACE).
 "use strict";
 
 globalThis.SPACE = {

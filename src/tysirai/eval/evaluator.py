@@ -296,6 +296,11 @@ def evaluate(
             resolve_split(entry.dataset, split, registry=registry, catalogs=catalogs)
             for split in entry.splits
         ]
+        variants = sorted({src.copy.variant for src in srcs})
+        if len(variants) > 1:  # the run records one variant per dataset (boards select by it)
+            raise EvaluationError(
+                f"{entry.name}: its splits come from different variants of the card: {variants}"
+            )
         sources.append((entry, srcs))
     from tysirai import __version__
 
