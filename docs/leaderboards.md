@@ -33,7 +33,9 @@ models:
 | `board` | Schema version, `board/1`. |
 | `name`, `title` | Short name (lowercase letters, digits, `-`, `_`) and title. |
 | `protocol` | The protocol with its version. |
-| `primary` | The metric that ranks the rows, and its aggregation. `mean_over_datasets`: the unweighted mean over the datasets of the averaged groups of the protocol. |
+| `protocols` | In place of `protocol`, for a board on several protocols: a list of `{ref, average}`, in table order. `average: false` shows the datasets of a protocol without counting them in the primary value (default `true`). |
+| `primary` | The metric that ranks the rows, and its aggregation. `mean_over_datasets`: the unweighted mean over the datasets of the averaged groups of the averaged protocols. `mean_over_protocols`: the unweighted mean over the averaged protocols of the mean over their averaged datasets, so a protocol with five test sets weighs as one with one. The rows are ranked highest first, or lowest first for an error metric (`mae`, `epsilon_error`). |
+| `data_variant` | Optional: only runs that read every dataset from this variant of its card make rows (for example `release`, the official images). |
 | `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
 | `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). |
 
@@ -49,7 +51,10 @@ For each model, the build reads the run stores (`--runs`, repeatable; default: t
 1. was made with that model version: the run records the name and the SHA-256 of every file of
    the model, which must be the files the host publishes for that version;
 2. follows the board's protocol: the same name, version and content (hash);
-3. covers every sample (no `--limit`), and is complete (its files match its record).
+3. covers every sample (no `--limit`), and is complete (its files match its record);
+4. when the board names a `data_variant`, read every dataset from that variant of its card.
+
+On a board with `protocols`, every model needs such a run on each protocol.
 
 When several runs qualify, the run made with the newest TysirAI version is taken, then the one
 finished last (a run found in several stores is compared copy by copy; the run id and its files
@@ -70,9 +75,9 @@ be read is reported and skipped.
 ```
 
 `board.json` has the schema `board-results/2` (version 1 had no statistics). A row of
-`results.jsonl` holds: `rank`, `rank_group`, `ci` (Section 4), `model`, `version`, `run` (the run id), `tysirai` (the
+`results.jsonl` holds: `rank`, `rank_group`, `ci` (Section 4), `model`, `version`, `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
 version that made the run), `revision` (the host revision of the model), `primary`, `average`
-(each metric over the averaged datasets), `groups` (the group averages of the protocol),
+(each metric over the averaged datasets, with the weights of the aggregation), `groups` (the group averages of the protocol; on a board with `protocols`, per protocol name the mean of its averaged datasets),
 `datasets` (per dataset: `n` and each metric), `complexity` (parameters, bytes of the weights,
 FLOPs and the counter that measured them), and from the model card: `task`, `type` (the model
 type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
@@ -118,7 +123,12 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    build fails when two rows do not hold the same samples of a dataset.
 6. **Fixed datasets.** A dataset whose per-sample scores are all equal (one sample, for example)
    has the same mean in every resample; it enters the mean as a fixed value.
-7. **Detection metrics.** AP (`ap`, `ap@<subset>`) is not a mean of per-sample values: it sums
+7. **Errors.** For MAE the per-sample value is the absolute error of the clipped prediction. A
+   sample without a prediction (no face found by the prefix, or no number in the answer) has
+   none: it is left out of its row and of the paired differences with it, so two rows are
+   compared on the samples both score. With `mean_over_protocols` each dataset enters the mean
+   with its weight.
+8. **Detection metrics.** AP (`ap`, `ap@<subset>`) is not a mean of per-sample values: it sums
    counts over the images (`tysirai.eval.metrics.detection`). For these metrics the images of
    each averaged dataset are resampled with replacement and AP is computed again from the
    counts of the drawn images, `resamples` times, with the scores normalized once over the full
@@ -191,6 +201,23 @@ Its board has one dataset and one group, so the group columns and "Show every te
 hidden; the dataset name links to the card in the catalog, since WIDER FACE is not mirrored on
 the Hub. The detectors run in OpenCV, where parameters and FLOPs are not counted: the board
 writes an uncounted value (0) as unknown, and the page leaves the cell empty.
+
+The age estimation board, [catalog/boards/age.yaml](https://github.com/tysirai/catalog/blob/main/boards/age.yaml),
+is a board on four protocols: `age/fg-net@v1`, `age/utkface@v1` and `age/cacd@v1` (real age)
+rank the rows by their mean MAE (`mean_over_protocols`, lowest first), and
+`age/appa-real@v1` (apparent age) is shown but not averaged. It takes only runs on the official
+releases (`data_variant: release`). Its Space is
+[tysirai/Age-Estimation-Leaderboard](https://huggingface.co/spaces/tysirai/Age-Estimation-Leaderboard),
+from [boards/spaces/age/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/age), with the
+results in [tysirai/Age-Estimation-Leaderboard-results](https://huggingface.co/datasets/tysirai/Age-Estimation-Leaderboard-results):
+
+```bash
+python scripts/publish_space.py --folder boards/spaces/age --space tysirai/Age-Estimation-Leaderboard
+```
+
+Its settings show the errors in years (`percent: false`), CS@5 in percent, the per-dataset tab
+lowest first (`lowerIsBetter`), and one group column per protocol. The predictions are
+published without labels, as for the other boards.
 
 ## 6. Release check
 

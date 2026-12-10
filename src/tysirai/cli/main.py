@@ -791,11 +791,13 @@ def leaderboard_build(
         "Rank", "Group", "Model", Column("Primary", justify="right"),
         Column("Interval", justify="right"), "Run",
     )  # fmt: skip
+    scale = 1 if board.primary.lower_is_better else 100  # errors in their unit, else percent
     for row in report.rows:
         low, high = row["ci"]
+        run = row["run"] if isinstance(row["run"], str) else ", ".join(row["run"].values())
         table.add_row(
             str(row["rank"]), str(row["rank_group"]), escape(f"{row['model']}@{row['version']}"),
-            f"{100 * row['primary']:.2f}", f"{100 * low:.2f} to {100 * high:.2f}", row["run"],
+            f"{scale * row['primary']:.2f}", f"{scale * low:.2f} to {scale * high:.2f}", run,
         )  # fmt: skip
     console.print(table)
     console.print(f"{len(report.rows)} rows written to {escape(str(report.out))}")

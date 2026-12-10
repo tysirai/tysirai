@@ -65,6 +65,18 @@ function pct(value) {
   return value === null || value === undefined ? null : Math.round(10000 * value) / 100;
 }
 
+/** A value as shown: in percent (fractions such as accuracies, the default of a Space), or as
+ * it is (an error in years, `percent: false` in the Space settings or on a column). */
+function shown(value, percent = space().percent !== false) {
+  if (value === null || value === undefined) return null;
+  return percent ? pct(value) : Math.round(100 * value) / 100;
+}
+
+/** Whether a column of the settings is in percent (its own `percent`, else the Space's). */
+function percentOf(column) {
+  return column.percent === undefined ? space().percent !== false : column.percent;
+}
+
 function scaled(value, unit) {
   return value === null || value === undefined ? null : Math.round((100 * value) / unit) / 100;
 }
@@ -201,11 +213,11 @@ function ciHeader(board, rows) {
 
 function ciCell(row) {
   if (!Array.isArray(row.ci)) return { text: "" };
-  const [low, high] = row.ci.map(pct);
+  const [low, high] = row.ci.map((v) => shown(v));
   return { text: `${low.toFixed(2)} to ${high.toFixed(2)}`, value: low };
 }
 
-/** The leaderboard: headers and rows of cells ({text, href?, value?}); accuracies in percent.
+/** The leaderboard: headers and rows of cells ({text, href?, value?}); fractions in percent.
  * Boards with statistics (board-results/2) add the rank group and the interval of the average. */
 function table(board, rows, everyDataset) {
   const groups = groupOrder(rows);
@@ -228,11 +240,11 @@ function table(board, rows, everyDataset) {
       ...(ci ? [{ text: group === null ? "" : String(group), value: group ?? undefined }] : []),
       modelCell(r),
       ...(typed ? [{ text: typeTitle(typeOf(r)) }] : []),
-      num(pct(r.primary)),
+      num(shown(r.primary)),
       ...(ci ? [ciCell(r)] : []),
-      ...groups.map((g) => num(pct(r.groups[g][metric]))),
-      ...datasets.map((d) => num(pct(r.datasets[d][metric]))),
-      ...averageColumns.map((c) => num(pct(r.average[c.key]))),
+      ...groups.map((g) => num(shown(r.groups[g][metric]))),
+      ...datasets.map((d) => num(shown(r.datasets[d][metric]))),
+      ...averageColumns.map((c) => num(shown(r.average[c.key], percentOf(c)))),
       num(scaled(c.parameters, 1e6)),
       num(scaled(c.flops, 1e9)),
       num(scaled(c.weights_bytes, 2 ** 20)),
@@ -244,12 +256,13 @@ function table(board, rows, everyDataset) {
   return { headers, rows: cells, links: datasetLinks(board) };
 }
 
-/** The models ranked on one dataset. */
+/** The models ranked on one dataset (lowest first for an error, `lowerIsBetter`). */
 function datasetTable(rows, dataset) {
   const { metric, datasetColumns, samplesTitle } = space();
+  const sign = space().lowerIsBetter ? -1 : 1;
   const ranked = [...rows].sort(
     (a, b) =>
-      b.datasets[dataset][metric] - a.datasets[dataset][metric] ||
+      sign * (b.datasets[dataset][metric] - a.datasets[dataset][metric]) ||
       a.model.localeCompare(b.model),
   );
   const headers = ["Rank", "Model", ...datasetColumns.map((c) => c.title), samplesTitle, "Board rank"];
@@ -258,7 +271,7 @@ function datasetTable(rows, dataset) {
     return [
       { text: String(i + 1), value: i + 1 },
       modelCell(r),
-      ...datasetColumns.map((c) => num(pct(d[c.key]))),
+      ...datasetColumns.map((c) => num(shown(d[c.key], percentOf(c)))),
       { text: String(d.n), value: d.n },
       { text: String(r.rank), value: r.rank },
     ];
@@ -277,7 +290,7 @@ function yAxes(rows) {
   return [space().primaryTitle, ...groupOrder(rows).map(groupTitle)];
 }
 
-/** One point per model with a known x value: {model, x, y} (accuracy in percent). */
+/** One point per model with a known x value: {model, x, y} (y as the board shows it). */
 function points(rows, x, y) {
   const [key, unit] = X_AXES[x];
   const byTitle = Object.fromEntries(groupOrder(rows).map((g) => [groupTitle(g), g]));
@@ -286,9 +299,14 @@ function points(rows, x, y) {
     const raw = key === "year" ? r.year : (r.complexity || {})[key];
     if (raw === null || raw === undefined) continue;
     const value = y === space().primaryTitle ? r.primary : r.groups[byTitle[y]][space().metric];
-    out.push({ model: r.model.split("/").pop(), x: scaled(raw, unit), y: pct(value) });
+    out.push({ model: r.model.split("/").pop(), x: scaled(raw, unit), y: shown(value) });
   }
   return out;
+}
+
+/** The protocols of a board: one (`protocol`), or several (`protocols`). */
+function protocolRefs(board) {
+  return board.protocols ? board.protocols.map((p) => p.ref) : [board.protocol.ref];
 }
 
 function summary(board, rows, edition) {
@@ -297,7 +315,7 @@ function summary(board, rows, edition) {
     ? " Rows in one group do not differ significantly from the first row of the group (paired bootstrap)."
     : "";
   return (
-    `${rows.length} models on ${board.protocol.ref}, ranked by ` +
+    `${rows.length} models on ${protocolRefs(board).join(", ")}, ranked by ` +
     `${space().ranking.replace("{n}", String(board.averaged.length))} (${where}).${groups}`
   );
 }
@@ -309,7 +327,7 @@ const Board = {
   space, LIVE, ALL, X_AXES, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
   families, filterRows, table, datasetTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
-  datasetsTable,
+  datasetsTable, protocolRefs, shown,
 };
 
 if (typeof module !== "undefined") module.exports = Board;

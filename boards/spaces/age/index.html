@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Age Estimation Leaderboard</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Age Estimation Leaderboard</h1>
+  <p>
+    Age estimation models evaluated by
+    <a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">TysirAI</a>
+    on the official releases of four datasets: FG-NET, UTKFace and CACD (real age) and
+    APPA-REAL (apparent age). Every row is a published model at a pinned version, run by us;
+    every number comes from the
+    <a href="https://huggingface.co/datasets/tysirai/Age-Estimation-Leaderboard-results" target="_blank" rel="noopener">published results and predictions</a>.
+    Lower MAE is better.
+  </p>
+
+  <div class="controls">
+    <label>Edition <select id="edition"><option value="live">live</option></select></label>
+    <label id="type-control" hidden>Models <select id="type"></select></label>
+    <label id="family-control" hidden>Prediction <select id="family"></select></label>
+    <span id="status" role="status"></span>
+  </div>
+
+  <div role="tablist" class="tabs">
+    <button role="tab" aria-selected="true" aria-controls="tab-board">Leaderboard</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-dataset">Per dataset</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-datasets">Datasets</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-analysis">Analysis</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-about">About</button>
+  </div>
+
+  <section id="tab-board" role="tabpanel">
+    <div class="controls">
+      <span id="caption"></span>
+      <label><input type="checkbox" id="every"> Show every test set</label>
+    </div>
+    <div id="board-table" class="table-wrap"></div>
+  </section>
+
+  <section id="tab-dataset" role="tabpanel" hidden>
+    <div class="controls">
+      <label>Test set <select id="dataset"></select></label>
+      <a id="dataset-card" target="_blank" rel="noopener" hidden>Dataset card</a>
+    </div>
+    <div id="dataset-table" class="table-wrap"></div>
+  </section>
+
+  <section id="tab-datasets" role="tabpanel" hidden>
+    <p>
+      The test sets of the four protocols, as their dataset cards describe them: source, paper
+      and the terms of the data. The name links to its card. The board publishes no images
+      and no labels: the data stays with its authors, and the runs read local copies of the
+      official releases.
+    </p>
+    <div id="datasets-table" class="table-wrap"></div>
+  </section>
+
+  <section id="tab-analysis" role="tabpanel" hidden>
+    <div class="controls">
+      <label>X axis <select id="x-axis"></select></label>
+      <label>Y axis <select id="y-axis"><option>MAE</option></select></label>
+    </div>
+    <div id="plot"></div>
+  </section>
+
+  <section id="tab-about" role="tabpanel" hidden>
+    <h2>How the board is made</h2>
+    <ol>
+      <li><strong>Protocols.</strong> <code>age/fg-net@v1</code> (all 1,002 images),
+        <code>age/utkface@v1</code> (the test folders of the 5 splits of Paplham and Franc),
+        <code>age/cacd@v1</code> (their test folder) and <code>age/appa-real@v1</code> (the
+        official test split, apparent age). Every image goes through the same face prefix:
+        YuNet keeps the largest face, which is aligned by its 5 landmarks to a 224 x 224 crop.
+        Predictions are clipped to [0, 120] years.</li>
+      <li><strong>Images.</strong> Only runs on the official releases of the datasets
+        (<code>data_variant: release</code> of the board) make rows.</li>
+      <li><strong>Rows.</strong> Each row is a model of the <code>tysirai</code> organization at a
+        pinned version. Its runs must use exactly the published files of that version, the
+        protocols with the same content, and every image of the test sets.</li>
+      <li><strong>Training.</strong> No model is trained here. The VLMs answer zero-shot, with one
+        prompt and a parser that reads the first number of the answer.</li>
+      <li><strong>Ranking.</strong> The mean MAE over the three real-age protocols, each with the
+        same weight (UTKFace is the mean of its 5 splits), lowest first. APPA-REAL measures
+        apparent age, so it is shown but not averaged. Click a column header to sort.</li>
+      <li><strong>Unscored images.</strong> An image where YuNet finds no face, or an answer
+        without a number, has no prediction and is not scored; the per-dataset tab gives the
+        number of scored images.</li>
+      <li><strong>Uncertainty.</strong> A 95% percentile bootstrap: the images of each test set
+        are resampled 1,000 times. Rows share a group when the paired bootstrap interval of
+        their difference with the first row of the group contains 0 (on the images both
+        score), so a small difference is not shown as a win.</li>
+      <li><strong>Predictions.</strong> Published for every row, without labels: the labels belong
+        to the datasets. With local copies of the releases, anyone can score them again.</li>
+      <li><strong>Editions.</strong> <code>live</code> is the main branch of the results. A snapshot
+        (<code>2026.1</code>, ...) is a tag: it fixes the models, the runs and the predictions, and
+        it is what should be cited.</li>
+    </ol>
+    <h2>Request a model</h2>
+    <p>
+      Open a <a href="https://github.com/tysirai/tysirai/issues/new?template=request-model.yml" target="_blank" rel="noopener">model request</a>
+      on GitHub. We port the model, check it against the original code, publish it in the
+      organization and evaluate it; there are no self-reported results.
+    </p>
+  </section>
+</main>
+<script src="config.js"></script>
+<script src="board.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

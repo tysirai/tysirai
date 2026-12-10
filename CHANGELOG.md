@@ -6,6 +6,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- The age estimation board (#164): boards on several protocols (`protocols`, with `average`
+  per protocol, and the aggregate `mean_over_protocols`), error metrics ranked lowest first
+  with per-sample absolute errors for the intervals and rank groups (samples without a
+  prediction are left out), and `data_variant` to take only runs on the official releases. The
+  board (`catalog/boards/age.yaml`), its results `tysirai/Age-Estimation-Leaderboard-results` and its Space
+  `tysirai/Age-Estimation-Leaderboard` (`boards/spaces/age/`). `tysirai/Qwen3-VL-2B-Age@v1` is
+  published.
 - The three STR models trained from the recipes, published on the Hub: `tysirai/CRNN-MJST-STR@v1`,
   `tysirai/PBBN-CTC-MJST-STR@v1` and `tysirai/PBBN-BiLSTM-MJST-STR@v1`
   ([Training](docs/training.md), Section 1.2).

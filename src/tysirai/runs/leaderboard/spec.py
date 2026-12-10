@@ -9,11 +9,23 @@
     models:
       - tysirai/CRNN-STR@v1
 
+A board on several protocols lists them in `protocols` instead, each with `average` (whether
+its datasets enter the primary value; default true):
+
+    protocols:
+      - {ref: age/fg-net@v1}
+      - {ref: age/appa-real@v1, average: false}   # shown, not ranked
+    primary: {metric: mae, aggregate: mean_over_protocols}
+
 A board is generated from runs by its specification, never edited (TYSIR.md, decision 19).
-Every model is pinned to a version; the protocol is pinned to a version too. `primary` names
+Every model is pinned to a version; the protocols are pinned to a version too. `primary` names
 the metric that ranks the rows and how it is aggregated: `mean_over_datasets` is the
-unweighted mean over the datasets of the averaged groups of the protocol. `statistics` sets
-the bootstrap of the confidence intervals and rank groups (`tysirai.eval.stats`).
+unweighted mean over the datasets of the averaged groups of the averaged protocols;
+`mean_over_protocols` is the unweighted mean over the averaged protocols of the mean over the
+datasets of their averaged groups (one protocol with five datasets weighs as one with one).
+The rows are ranked highest first, or lowest first for an error metric (`LOWER_IS_BETTER`).
+`statistics` sets the bootstrap of the confidence intervals and rank groups
+(`tysirai.eval.stats`).
 
 Built on: pydantic.
 """
@@ -24,13 +36,31 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from tysirai.hosts.names import RefError, check_version, parse_ref
 
-__all__ = ["BOARD_SCHEMA", "BoardError", "BoardSpec", "Primary", "Statistics", "load_board"]
+__all__ = [
+    "BOARD_SCHEMA",
+    "LOWER_IS_BETTER",
+    "BoardError",
+    "BoardProtocol",
+    "BoardSpec",
+    "Primary",
+    "Statistics",
+    "load_board",
+]
 
 BOARD_SCHEMA: Literal["board/1"] = "board/1"
+LOWER_IS_BETTER = frozenset({"mae", "epsilon_error"})
+"""Metrics whose rows are ranked lowest first."""
 
 
 class BoardError(ValueError):
@@ -50,7 +80,11 @@ class Primary(_Strict):
     """The value that ranks the rows: a metric of the protocol and its aggregation."""
 
     metric: Annotated[str, Field(min_length=1)]
-    aggregate: Literal["mean_over_datasets"] = "mean_over_datasets"
+    aggregate: Literal["mean_over_datasets", "mean_over_protocols"] = "mean_over_datasets"
+
+    @property
+    def lower_is_better(self) -> bool:
+        return self.metric in LOWER_IS_BETTER
 
 
 class Statistics(_Strict):
@@ -61,25 +95,67 @@ class Statistics(_Strict):
     seed: Annotated[int, Field(ge=0)] = 0
 
 
+def _pinned(value: str) -> str:
+    if "@" not in value:
+        raise ValueError(f"the protocol must be pinned to a version, got {value!r}")
+    return value
+
+
+class BoardProtocol(_Strict):
+    """One protocol of a board on several protocols."""
+
+    ref: Annotated[str, Field(min_length=1)]
+    """Protocol with its version, for example `age/fg-net@v1`."""
+    average: bool = True
+    """Whether its datasets enter the primary value; if not, they are only shown."""
+
+    _ref_pinned = field_validator("ref")(_pinned)
+
+
 class BoardSpec(_Strict):
     """A versioned board specification."""
 
     board: Literal["board/1"] = BOARD_SCHEMA
     name: Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9_-]*$")]
     title: Annotated[str, Field(min_length=1)]
-    protocol: Annotated[str, Field(min_length=1)]
+    protocol: Annotated[str, Field(min_length=1)] | None = None
     """Protocol with its version, for example `str/benchmark@v1`."""
+    protocols: list[BoardProtocol] | None = Field(default=None, min_length=1)
+    """Several protocols, in table order; in place of `protocol`."""
     primary: Primary
+    data_variant: Annotated[str, Field(min_length=1)] | None = None
+    """If given, only runs that read every dataset from this variant of its card (for example
+    `release`, the official images) make rows."""
     statistics: Statistics = Statistics()
     models: list[str] = Field(min_length=1)
     """Published models, each pinned to a version (`org/name@v1`), distinct ignoring case."""
 
     @field_validator("protocol")
     @classmethod
-    def _protocol_pinned(cls, value: str) -> str:
-        if "@" not in value:
-            raise ValueError(f"the protocol must be pinned to a version, got {value!r}")
-        return value
+    def _protocol_pinned(cls, value: str | None) -> str | None:
+        return None if value is None else _pinned(value)
+
+    @model_validator(mode="after")
+    def _one_protocol_field(self) -> BoardSpec:
+        if (self.protocol is None) == (self.protocols is None):
+            raise ValueError("give either protocol or protocols")
+        if self.protocols is not None:
+            refs = [p.ref for p in self.protocols]
+            if len(set(refs)) != len(refs):
+                raise ValueError(
+                    f"repeated protocols: {sorted({r for r in refs if refs.count(r) > 1})}"
+                )
+            if not any(p.average for p in self.protocols):
+                raise ValueError("no protocol is averaged, so nothing ranks the rows")
+        return self
+
+    @property
+    def entries(self) -> list[BoardProtocol]:
+        """The protocols of the board (one for `protocol`)."""
+        if self.protocols is not None:
+            return list(self.protocols)
+        assert self.protocol is not None
+        return [BoardProtocol(ref=self.protocol)]
 
     @field_validator("models")
     @classmethod
