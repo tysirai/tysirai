@@ -63,7 +63,7 @@ The three recipes of `src/tysirai/packs/str/recipes/` were run to 300,000 steps 
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | CRNN-STR (published weights) | 8.3M | 80.2 | 82.1 | 83.6 | 81.8 | 59.8 | 66.7 | 59.4 | 30.7 | 41.5 | 72.2 | 73.4 | 48.1 | 22.2 |
 | CRNN, `crnn-mjst-v1` | 8.3M | 82.2 | 82.5 | 89.3 | 84.4 | 62.3 | 68.1 | 62.8 | 58.8 | 51.5 | 78.2 | 75.9 | 62.8 | 24.0 |
-| PBBN P4B2 + CTC, `pbbn-ctc-mjst-v1` | 2.1M | 63.9 | 55.6 | 70.9 | 68.9 | 34.0 | 34.3 | 33.7 | 26.7 | 26.2 | 59.5 | 51.6 | 37.5 | 17.3 |
+| PBBN P4B2 + CTC, `pbbn-ctc-mjst-v1` | 2.1M | 63.9 | 55.6 | 70.9 | 68.9 | 34.0 | 34.3 | 33.7 | 26.6 | 26.2 | 59.5 | 51.6 | 37.5 | 17.3 |
 | PBBN P4B2 + BiLSTM + CTC, `pbbn-bilstm-mjst-v1` | 5.0M | 81.7 | 81.1 | 88.9 | 85.1 | 61.2 | 67.4 | 59.4 | 54.9 | 50.7 | 77.2 | 75.0 | 60.9 | 23.5 |
 
 1. The retrained CRNN is 2.5 points above the published CRNN-STR on the classic average and 14.7 points above it on the harder average, mostly on SVHN (58.8 against 30.7) and COCO-Text-V2. The published weights (crnn.pytorch) were trained on MJSynth only; the recipe adds SynthText, as the clova training code does. The two are therefore not the same training, and the retrained model is not expected to fall within the interval of the published one.
