@@ -106,3 +106,27 @@ The order of the samples depends only on the seed and the epoch, and a checkpoin
 1. One device; multi-GPU training (DDP, FSDP) comes with step 1.1b.
 2. No augmentation in the recipe yet; the joint transforms of `tysirai.data.transforms` are for use in code.
 3. No validation during training: evaluate the trained model with `tysirai evaluate file://<out>/model --protocol ...`.
+
+## 5. Training record on the Hub
+
+A model trained with `tysirai train` and published on Hugging Face can show how it was trained
+on its page:
+
+```bash
+python scripts/training_cards.py tysirai/CRNN-MJST-STR --version v1 --run <out> \
+    --recipe-file src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml --commit <full sha> [--apply]
+```
+
+1. The script checks that the head is the version given and that the run trained it (the
+   SHA-256 of `<out>/model/config.json` and `model.safetensors` are those of the manifest at
+   the head), and that the log reaches the steps of the recipe.
+2. It writes `training.json` (schema `training-record/1`: the recipe as it was run, the recipe
+   file, the code commit, the GPU, CUDA, PyTorch and Python versions, the final loss and the
+   mean of the last 1,000 steps) and the README generated again with a `## Training` section,
+   in one commit. The board results already in the README are kept, and
+   `scripts/board_cards.py` keeps the section.
+3. The hardware is given as versions only (GPU, CUDA, PyTorch, Python), with no host name. A
+   recipe whose model or datasets are not host names (`org/name@version`) is refused, as the
+   recipe is published as it was run. Without `--apply` the script prints the section and
+   writes nothing: read it before publishing. A version whose manifest lists a
+   `training.json` of its own is left unchanged.

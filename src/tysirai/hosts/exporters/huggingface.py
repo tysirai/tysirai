@@ -29,10 +29,13 @@ Built on: huggingface_hub (ModelCard, ModelCardData).
 from __future__ import annotations
 
 import html
+import json
 import keyword
 import re
 import unicodedata
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
 from huggingface_hub import DatasetCardData, EvalResult, ModelCardData
 from huggingface_hub import ModelCard as HubCard
@@ -43,6 +46,11 @@ if TYPE_CHECKING:
     from tysirai.models.cards import ModelCard
 
 README_NAME = "README.md"
+TRAINING_NAME = "training.json"
+"""The training record of a model trained by TysirAI: host metadata next to the README, outside
+the manifest, rendered as the Training section of the README (`export_readme`)."""
+TRAINING_SCHEMA = "training-record/1"
+_TRAINING_HEADING = "## Training"
 _MARKDOWN = re.compile(r"[\\`*_{}\[\]<>|#!~]")
 """Characters escaped in card text, so that a card can only write literal text."""
 _URL = re.compile(r"https?://[^\s<>`\"'\\]+")
@@ -255,16 +263,119 @@ def board_results(
     return results
 
 
-def export_readme(card: ModelCard, results: list[EvalResult] | None = None) -> str:
+def export_readme(
+    card: ModelCard,
+    results: list[EvalResult] | None = None,
+    training: dict[str, Any] | None = None,
+) -> str:
     """The Hugging Face `README.md` of a card: metadata header and generated body.
 
     `results` (from `board_results`) adds the `model-index` of the card's board scores.
+    `training`, the training record of this version (`TRAINING_NAME`), adds a Training section
+    at the end of the body (`training_section`).
     """
     extra: dict[str, Any] = {}
     if results:
         extra = {"model_name": card.name, "eval_results": results}
     data = ModelCardData(**readme_metadata(card), **extra)
-    return f"---\n{data.to_yaml()}\n---\n\n{_body(card)}"
+    body = _body(card)
+    if training is not None:
+        body += "\n" + training_section(training, card)
+    return f"---\n{data.to_yaml()}\n---\n\n{body}"
+
+
+_USED = {
+    "adamw": ("lr", "weight_decay"),
+    "adam": ("lr", "weight_decay"),
+    "adadelta": ("lr", "rho", "eps", "weight_decay"),
+    "sgd": ("lr", "momentum", "weight_decay"),
+}
+"""The settings that each optimizer of the trainer uses (`tysirai.train.trainer`)."""
+
+
+def _local(ref: str) -> bool:
+    """Whether a model or dataset reference of a recipe is not a host name (`org/name@version`,
+    optionally `hf://`): a local folder, or a graph file the trainer reads from disk (the
+    trainer's rule: the suffix of the whole reference, so `org/m.yaml@v1` is a host name)."""
+    host = re.fullmatch(r"(hf://)?[A-Za-z0-9][\w.-]*/[\w.-]+(@[\w.-]+)?", ref)
+    return host is None or PurePosixPath(ref).suffix in (".json", ".yaml", ".yml")
+
+
+def training_section(record: dict[str, Any], card: ModelCard) -> str:
+    """The Training section of a README from a training record (`TRAINING_SCHEMA`): the recipe
+    as it was run, the code commit, the hardware and the final loss. The record must be of the
+    card's model and version, and its recipe a valid recipe."""
+    from tysirai.hosts.integrity import IntegrityError, check_relative
+    from tysirai.train.recipe import Recipe
+
+    if not isinstance(record, dict) or record.get("schema") != TRAINING_SCHEMA:
+        raise ValueError(f"{TRAINING_NAME}: schema must be {TRAINING_SCHEMA!r}")
+    if (record.get("model"), record.get("version")) != (card.name, card.version):
+        raise ValueError(f"{TRAINING_NAME}: the record is not of {card.name}@{card.version}")
+    commit = str(record.get("code_commit"))
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError(f"{TRAINING_NAME}: code_commit must be a full commit SHA")
+    missing = [k for k in ("recipe", "recipe_file", "environment", "loss") if k not in record]
+    if missing:
+        raise ValueError(f"{TRAINING_NAME}: missing {missing}")
+    env, loss = record["environment"], record["loss"]
+    if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
+        raise ValueError(f"{TRAINING_NAME}: environment must map names to version strings")
+    number = (int, float)
+    if not isinstance(loss, dict) or not all(
+        isinstance(loss.get(k), number) and not isinstance(loss.get(k), bool)
+        for k in ("final", "mean_last_1000")
+    ):
+        raise ValueError(f"{TRAINING_NAME}: loss needs the numbers final and mean_last_1000")
+    recipe = Recipe.model_validate(record["recipe"])
+    local = [r for r in [recipe.model, *(d.dataset for d in recipe.data.train)] if _local(r)]
+    if local:  # the record is published: a local path would leak the machine's layout
+        raise ValueError(f"{TRAINING_NAME}: the recipe names local sources {local}")
+    file = str(record["recipe_file"])
+    try:
+        check_relative(file)
+    except IntegrityError as exc:  # a path outside the repository
+        raise ValueError(f"{TRAINING_NAME}: {exc}") from exc
+    o = recipe.optimizer
+    used = ", ".join(f"{k.replace('_', ' ')} {getattr(o, k)}" for k in _USED[o.name])
+    data = ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in recipe.data.train)
+    size = recipe.data.resize
+    rows = [
+        ("Training data", data),
+        ("Start", "new random weights" if recipe.init == "scratch" else "the loaded weights"),
+        ("Images", f"resized to {size[0]} x {size[1]}" if size else "as read"),
+        ("Targets", "only those the decoder can read" if recipe.data.filter_targets else "all"),
+        ("Loss", _code(recipe.loss.type)),
+        ("Optimizer", f"{_code(o.name)}: {used}"),
+        ("Schedule", f"{_code(recipe.schedule.name)}, {recipe.schedule.warmup_steps} warmup steps"),
+        ("Steps", f"{recipe.steps:,}, batch {recipe.batch_size}"),
+        ("Gradient clipping", str(recipe.grad_clip) if recipe.grad_clip else "none"),
+        ("Precision", "float32" if recipe.precision == "no" else _code(recipe.precision)),
+        ("Seed", str(recipe.seed)),
+        ("Hardware", _text(", ".join(f"{k} {v}" for k, v in env.items()))),
+        (
+            "Final loss",
+            f"{loss['final']:.4f} (mean of the last 1,000 steps: {loss['mean_last_1000']:.4f})",
+        ),
+    ]
+    url = f"https://github.com/tysirai/tysirai/blob/{commit}/{quote(file)}"  # '#' and spaces
+    lines = [
+        _TRAINING_HEADING,
+        "",
+        f"Trained by TysirAI with the recipe [{_code(file)}]({url}), code at commit "
+        f"{_code(commit[:7])}.",
+        "",
+        "| Setting | Value |",
+        "|---|---|",
+        *[f"| {k} | {v} |" for k, v in rows],
+        "",
+        "The recipe as it was run:",
+        "",
+        "```json",
+        json.dumps(record["recipe"], indent=2),
+        "```",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def export_dataset_readme(card: DatasetCard) -> str:
@@ -338,8 +449,9 @@ def export_dataset_readme(card: DatasetCard) -> str:
     return f"---\n{data.to_yaml()}\n---\n\n" + "\n".join(lines)
 
 
-def check_readme(text: str, card: ModelCard) -> list[str]:
-    """Problems of a README against its card; empty if they agree."""
+def check_readme(text: str, card: ModelCard, training: dict[str, Any] | None = None) -> list[str]:
+    """Problems of a README against its card, and against its training record when it has one
+    (the body must then end with the section generated from it); empty if they agree."""
     try:
         found = HubCard(text).data.to_dict()
     except Exception as exc:  # the Hub parser raises several types for a bad header
@@ -358,7 +470,11 @@ def check_readme(text: str, card: ModelCard) -> list[str]:
     for key in ("license_name", "datasets"):
         if key in found and key not in readme_metadata(card):
             problems.append(f"{README_NAME}: {key} is not in the card")
-    if _normalize(HubCard(text).text) != _normalize(_body(card)):
+    body = HubCard(text.replace("\r\n", "\n")).text  # a README saved with CRLF as well
+    want = _body(card)
+    if training is not None:
+        want += "\n" + training_section(training, card)
+    if _normalize(body) != _normalize(want):
         problems.append(f"{README_NAME}: the body differs from the one generated from the card")
     return problems
 

@@ -6,6 +6,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Training records on the Hub: `scripts/training_cards.py` writes a `training.json` record
+  (recipe, code commit, hardware, final loss) to a model trained by TysirAI, after checking that
+  the run trained the published weights, and `export_readme` adds a `## Training` section from
+  it; `scripts/board_cards.py` keeps the section ([Training](docs/training.md), Section 5).
 - The facial age estimation board (#164): boards on several protocols (`protocols`, with `average`
   per protocol, and the aggregate `mean_over_protocols`), error metrics ranked lowest first
   with per-sample absolute errors for the intervals and rank groups (samples without a
