@@ -13,6 +13,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   board (`catalog/boards/age.yaml`), its results `tysirai/Facial-Age-Estimation-Leaderboard-results` and its Space
   `tysirai/Facial-Age-Estimation-Leaderboard` (`boards/spaces/age/`). `tysirai/Qwen3-VL-2B-Age@v1` is
   published.
+- Segmentation metrics and the `seg` pack: protocols with `dice`, `iou`, `accuracy`,
+  `precision`, `recall`, `specificity`, `pooled_dice`, `pooled_iou` and `hd95`, computed from
+  the pixel counts and the HD95 of each image, which the run records instead of the masks
+  (`tysirai.eval.metrics.segmentation`); the label reader `seg.isic` for the ISIC lesion
+  segmentation releases; the extra `seg` (medpy) ([Protocols](docs/protocols.md), Section 9).
 - Benchmarks: named, versioned and cited ways of splitting one dataset,
   `benchmarks/<domain>/<name>-<version>.yaml`, with folds and parts that are official splits of
   the card or files of sample ids (`tysirai.catalog.benchmarks`). A protocol entry can name its

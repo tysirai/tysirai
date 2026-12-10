@@ -309,9 +309,18 @@ def verify_split(
     checked bytes: the checks protect against accidental changes of the user's own data, not
     against another party that can write the files while they are read.
     """
+    return verify_files(copy, card, card.variants[copy.variant].splits[split], registry, rehash)
+
+
+def verify_files(
+    copy: Copy, card: DatasetCard, rels: list[str], registry: Registry, rehash: bool = False
+) -> list[Path]:
+    """The files `rels` of `copy`, each checked against the SHA-256 the card gives it."""
     variant = card.variants[copy.variant]
     paths = []
-    for rel in variant.splits[split]:
+    for rel in rels:
+        if rel not in variant.files:
+            raise ScanError(f"{card.name}@{card.version}: {rel} is not a file of the card")
         path = Path(copy.root) / rel
         if not path.is_file():
             raise ScanError(f"{card.name}@{card.version}: {path} is missing; scan again")

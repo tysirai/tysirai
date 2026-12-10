@@ -168,3 +168,24 @@ evaluation (`ap@easy`, `ap@medium`, `ap@hard`; primary `ap@hard`). The boxes and
 come from the ground-truth files of the evaluation tools, read by the face pack (label reader
 `face.wider`). Each detector resizes the images as its card states, so the board gives the test
 setting of each model.
+
+## 9. Segmentation metrics
+
+A segmentation model gives one binary mask per image, at the size of the image (`(B, H, W)` or
+`(B, 1, H, W)`; values above 0.5 are foreground): resizing to its input size and back is part
+of the model. The label is a mask file, read by the label reader of the card (`seg.isic` gives
+`<image name>_segmentation.png`); pixels above 127 are foreground. The run records, per image,
+the pixel counts `[TP, FP, FN, TN]` and the HD95, not the masks
+(`tysirai.eval.metrics.segmentation`):
+
+| Metric | Definition |
+|---|---|
+| `dice`, `iou` | Per image, `(2 TP + s) / (2 TP + FP + FN + s)` and `(TP + s) / (TP + FP + FN + s)`, then averaged over the images. |
+| `accuracy`, `precision`, `recall`, `specificity` | Per image, from the same counts, then averaged. |
+| `pooled_dice`, `pooled_iou` | From the counts summed over the images. |
+| `hd95` | 95th percentile Hausdorff distance in pixels (`medpy.metric.binary.hd95`); 0 when both masks are empty, the image diagonal when one is; averaged. |
+
+The smoothing term is `s = 1e-7`, as the reference code of the ISIC models, so an image whose
+masks are both empty has a Dice of 1. Segmentation metrics take no prefix, clip or age groups,
+and are not mixed with other metrics. HD95 needs the `seg` extra. Hand-computed cases are in
+`tests/unit/test_segmentation.py`.
