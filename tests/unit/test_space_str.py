@@ -4,6 +4,7 @@ with the STR settings (config.js). board.js and app.js are shared, in boards/spa
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -181,3 +182,24 @@ def test_page_loads_its_scripts_and_no_remote_code() -> None:
     assert json.dumps("tysirai/STR-Leaderboard-results")[1:-1] in (SPACE / "config.js").read_text(
         encoding="utf-8"
     )
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+@pytest.mark.parametrize("space", ["str", "age", "face-detection"])
+def test_the_scripts_of_a_page_share_one_scope(space: str, tmp_path: Path) -> None:
+    """The classic scripts of a page share their top-level names: the page fails to load when
+    two of them declare the same name, which the tests of board.js alone do not see."""
+    folder = SPACE.parent / space
+    page = (folder / "index.html").read_text(encoding="utf-8")
+    names = re.findall(r'<script src="([^"]+)"', page)
+    assert names, space
+    code = []
+    for name in names:
+        path = folder / name if (folder / name).is_file() else COMMON / name
+        code.append(path.read_text(encoding="utf-8"))
+    combined = tmp_path / "page.js"
+    combined.write_text("\n;\n".join(code), encoding="utf-8")
+    result = subprocess.run(
+        [str(NODE), "--check", str(combined)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
