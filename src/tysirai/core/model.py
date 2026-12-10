@@ -78,6 +78,8 @@ class GraphModel(nn.Module):
         """Node arguments changed at load time (`{"processing.keep_ratio": True}`)."""
         self.components: dict[str, str] = {}
         """Sub-graph node name to the model it was built from, for a stack (`core.compose`)."""
+        self.card: Any = None
+        """The model card of the folder, if it has one (`ModelCard`), set by `tysirai.load`."""
 
     @property
     def document(self) -> GraphDocument:

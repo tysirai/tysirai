@@ -37,6 +37,7 @@ __all__ = [
     "read_split",
     "register_labels",
     "resolve_split",
+    "split_ids",
 ]
 
 LabelReader = Callable[[Path, list[str]], dict[str, dict[str, Any]]]
@@ -120,6 +121,15 @@ def resolve_split(
     return SplitSource(
         card, copy, split, {rel: variant.files[rel] for rel in variant.splits[split]}
     )
+
+
+def split_ids(card: DatasetCard, variant: str, split: str) -> list[str]:
+    """The sample ids of a split of a variant of the card, in reading order: one per file of
+    an image folder, one per row (the size of the split in the card) of parquet files."""
+    if card.variants[variant].format == "parquet":
+        return [card.samples.id.format(split=split, row=i) for i in range(card.splits[split].size)]
+    rels = card.variants[variant].splits[split]
+    return [card.samples.id.format(split=split, row=i, path=r) for i, r in enumerate(rels)]
 
 
 def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False) -> Any:

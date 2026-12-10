@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
@@ -13,6 +14,8 @@ from packaging.version import Version
 from torch import nn
 from typer.testing import CliRunner
 
+from tests.unit.test_benchmarks import write_benchmark
+from tysirai.catalog import benchmarks
 from tysirai.catalog.cards import DatasetCard
 from tysirai.catalog.scanner import Registry, scan
 from tysirai.cli.main import app
@@ -23,6 +26,7 @@ from tysirai.core.types import Port, Tensor, Text
 from tysirai.eval.evaluator import EvaluationError, evaluate, model_identity
 from tysirai.eval.protocol import Protocol, ProtocolError
 from tysirai.hosts.integrity import sha256_file
+from tysirai.models.cards import TrainingData
 from tysirai.runs.store import RunError, RunStore, check_run, merge_runs
 
 datasets = pytest.importorskip("datasets")
@@ -504,3 +508,44 @@ def test_latency_times_one_image_at_a_time(env: dict[str, Any], monkeypatch) -> 
 def test_latency_command_checks_its_options() -> None:
     result = CliRunner().invoke(app, ["benchmark-latency", "lab/Toy@v1", "-n", "1"])
     assert result.exit_code == 2 and "n must be at least 2" in result.output
+
+
+# Benchmarks (TYSIR.md 5.4.4): the training data of the model against the tested samples.
+
+
+def model_card(**item: Any) -> SimpleNamespace:
+    used = [TrainingData(dataset="lab/Toy-STR", **item)]
+    return SimpleNamespace(lineage=SimpleNamespace(training_data=used))
+
+
+def test_evaluator_refuses_a_test_on_training_samples(
+    env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = env["tmp"] / "core"
+    write_benchmark(root, ["a/1", "a/3"])
+    monkeypatch.setattr(benchmarks, "core_root", lambda: root)
+    env["model"].card = model_card(benchmark="toy/split@v1", part="train")
+    with pytest.raises(EvaluationError, match=r"A: 2 test samples .* for example a/1"):
+        run(env)
+    env["model"].card = model_card(benchmark="toy/split@v1", part="test")  # the official split b
+    with pytest.raises(EvaluationError, match="B: 3 test samples"):
+        run(env)
+    write_benchmark(root, ["c/0"])  # samples of no tested split
+    env["model"].card = model_card(benchmark="toy/split@v1", part="train")
+    assert run(env).metrics["datasets"]["A"]["n"] == 4
+
+
+def test_protocol_benchmark_field(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    protocol = env["protocol"]
+    assert all("benchmark" not in d for d in protocol.identity()["datasets"])  # same old hash
+    root = env["tmp"] / "core"
+    write_benchmark(root, ["a/0"])
+    monkeypatch.setattr(benchmarks, "core_root", lambda: root)
+    data = protocol.model_dump(mode="json")
+    data["datasets"][1]["benchmark"] = "toy/split@v1"  # its test part is the split b: right
+    data["datasets"][0]["benchmark"] = "toy/split@v1"  # A is the split a: wrong
+    changed = type(protocol).parse(data)
+    assert changed.identity()["datasets"][1]["benchmark"] == "toy/split@v1"
+    problems = changed.check_datasets(env["catalogs"])
+    assert problems == ["A: the test part of toy/split@v1 is not the official split a"]

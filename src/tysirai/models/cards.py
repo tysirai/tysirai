@@ -87,6 +87,18 @@ class TrainingData(_Strict):
     dataset: NonEmpty
     role: Literal["train", "validation", "pretrain", "finetune"] = "train"
     version: str | None = None
+    benchmark: NonEmpty | None = None
+    """The benchmark whose part the model was trained on (`TYSIR.md` 5.4.4), for example
+    `isic/isic2018-official@v1`; the evaluator refuses a test on these samples."""
+    part: NonEmpty | None = None
+    """The part of the benchmark, for example `train`; needs `benchmark`."""
+    fold: int = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def _benchmark_part(self) -> TrainingData:
+        if (self.benchmark is None) != (self.part is None):
+            raise ValueError("give benchmark and part together")
+        return self
 
 
 class Lineage(_Strict):

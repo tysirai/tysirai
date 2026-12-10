@@ -46,7 +46,7 @@ from tysirai.catalog.source import in_use as catalog_in_use
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
-from tysirai.data.loaders import SplitSource, read_split, resolve_split
+from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
 from tysirai.eval.complexity import complexity
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
@@ -245,6 +245,35 @@ def _predict_detections(
     return out
 
 
+def _check_training_data(model: GraphModel, sources: list[tuple[Any, list[SplitSource]]]) -> None:
+    """Refuse a run whose test samples are in the training data of the model, as its card
+    names it by benchmark and part (`TYSIR.md` 5.4.4, item 6)."""
+    from tysirai.catalog.benchmarks import load_benchmark
+
+    card = getattr(model, "card", None)
+    used = [] if card is None else card.lineage.training_data
+    for item in used if isinstance(used, list) else []:
+        if item.benchmark is None or item.part is None:
+            continue
+        benchmark = load_benchmark(item.benchmark)
+        part = benchmark.part(item.part, item.fold)
+        for entry, srcs in sources:
+            if f"{srcs[0].card.name}@{srcs[0].card.version}" != benchmark.dataset:
+                continue
+            card_, variant = srcs[0].card, srcs[0].copy.variant
+            tested = [i for src in srcs for i in split_ids(card_, variant, src.split)]
+            if part.official is not None:  # official splits of a card do not share samples
+                leaked = tested if part.official in entry.splits else []
+            else:
+                trained = set(benchmark.file_ids(part))
+                leaked = [i for i in tested if i in trained]
+            if leaked:
+                raise EvaluationError(
+                    f"{entry.name}: {len(leaked)} test samples are in the training data of the "
+                    f"model ({benchmark.ref}, part {item.part}), for example {leaked[0]}"
+                )
+
+
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
@@ -302,6 +331,7 @@ def evaluate(
                 f"{entry.name}: its splits come from different variants of the card: {variants}"
             )
         sources.append((entry, srcs))
+    _check_training_data(model, sources)
     from tysirai import __version__
 
     model_id = model_identity(model)

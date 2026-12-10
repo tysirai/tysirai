@@ -38,6 +38,7 @@ nav = [
     "graph-format.md",
     "model-cards.md",
     "dataset-cards.md",
+    "benchmarks.md",
     "protocols.md",
     "taxonomy.md",
     "leaderboards.md",
