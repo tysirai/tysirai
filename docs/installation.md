@@ -21,6 +21,7 @@ pip install "tysirai[vision,text]"    # STR models and str/benchmark@v1
 | `vision` | torchvision, Pillow, timm | image models: the STR nodes, the age nodes, image inputs |
 | `text` | rapidfuzz | the text metrics of the STR protocols |
 | `face` | OpenCV, SciPy | the face nodes (detection, alignment) and the WIDER FACE labels |
+| `seg` | medpy, Pillow | HD95 of the segmentation metrics and the ISIC label reader |
 | `tracking` | supervision | face tracking in the [face demo](face-demo.md) |
 | `vlm` | transformers, accelerate, torchvision, Pillow | vision-language models ([VLMs](vlm.md)) |
 | `data` | datasets | reading the parquet copies of the datasets ([Datasets](data.md)) |

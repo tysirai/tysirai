@@ -44,6 +44,7 @@ from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
 from tysirai.eval.metrics.detection import DetectionScores
 from tysirai.eval.metrics.regression import NumberScores
+from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS, SegmentationScores
 from tysirai.eval.metrics.text import TextScores
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 
@@ -71,7 +72,8 @@ Metric = Annotated[
     Field(
         pattern=(
             r"^(word_accuracy|one_minus_ned|mae|epsilon_error|cs@[1-9][0-9]?"
-            r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?)$"
+            r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?"
+            r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95)$"
         )
     ),
 ]
@@ -268,6 +270,11 @@ class Protocol(_Strict):
             problems.append("age_groups: the edges must increase")
         if self.classes != sorted(set(self.classes)):
             problems.append("classes: the edges must increase")
+        by_mask = {m in SEGMENTATION_METRICS for m in self.metrics}
+        if len(by_mask) > 1:
+            problems.append("metrics: segmentation metrics are not mixed with other metrics")
+        elif by_mask == {True} and (self.prefix or self.clip or self.age_groups or self.target_std):
+            problems.append("metrics: segmentation metrics take no prefix, clip or age_groups")
         by_class = {m in CLASS_METRICS for m in self.metrics}
         if len(by_class) > 1:
             problems.append("metrics: class metrics are not mixed with other metrics")
@@ -302,6 +309,11 @@ class Protocol(_Strict):
     def is_detection(self) -> bool:
         """Detection metrics (`ap`, `ap@<subset>`)."""
         return bool(DETECTION_METRIC.match(self.metrics[0]))
+
+    @property
+    def is_segmentation(self) -> bool:
+        """Segmentation metrics (`dice`, `iou`, `hd95`, ...)."""
+        return self.metrics[0] in SEGMENTATION_METRICS
 
     @property
     def subsets(self) -> list[str]:
@@ -388,6 +400,13 @@ class Protocol(_Strict):
 
         return score_detections(predictions, labels, subsets, metrics=self.metrics)
 
+    def score_images(self, records: list[dict[str, Any]]) -> SegmentationScores:
+        """Scores of one dataset with segmentation metrics, from the records of the images
+        (see `tysirai.eval.metrics.segmentation`)."""
+        from tysirai.eval.metrics.segmentation import score_images
+
+        return score_images(records, self.metrics)
+
     @property
     def catalog(self) -> str | None:
         """The catalog that gave the protocol (`load_protocol`), or `local file`, as runs record
@@ -417,7 +436,12 @@ class Protocol(_Strict):
 
     def averages(
         self,
-        scores: dict[str, TextScores] | dict[str, NumberScores] | dict[str, DetectionScores],
+        scores: (
+            dict[str, TextScores]
+            | dict[str, NumberScores]
+            | dict[str, DetectionScores]
+            | dict[str, SegmentationScores]
+        ),
     ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
         mean weighted by the number of samples (`<metric>_weighted`). Every dataset of the
@@ -493,7 +517,9 @@ def _benchmark_problems(entry: DatasetEntry) -> list[str]:
     return problems
 
 
-def _value(scores: TextScores | NumberScores | DetectionScores, metric: str) -> float | None:
+def _value(
+    scores: TextScores | NumberScores | DetectionScores | SegmentationScores, metric: str
+) -> float | None:
     if isinstance(scores, TextScores):
         return float(getattr(scores, metric))
     return scores.get(metric)

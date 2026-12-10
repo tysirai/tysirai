@@ -38,6 +38,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import torch
 
 from tysirai.catalog.scanner import Registry
@@ -219,17 +220,9 @@ def _predict_detections(
     (input_name,) = protocol.inputs
     assert protocol.detection is not None
     tensors = [_to_tensor(img).to(device) for img in images]
-    groups: list[tuple[list[int], Any]]
-    if model.graph.accepts_ragged(input_name):
-        groups = [(list(range(len(tensors))), tensors)]
-    else:
-        by_shape: dict[tuple[int, ...], list[int]] = {}
-        for i, t in enumerate(tensors):
-            by_shape.setdefault(tuple(t.shape), []).append(i)
-        groups = [(idx, torch.stack([tensors[i] for i in idx])) for idx in by_shape.values()]
     out: list[list[list[float]]] = [[] for _ in tensors]
     names = (protocol.prediction, protocol.detection.scores, protocol.detection.valid)
-    for indices, batch in groups:
+    for indices, batch in _by_shape(model, input_name, tensors):
         result = model(**{input_name: batch})
         missing = [n for n in names if n not in result]
         if missing:
@@ -242,6 +235,60 @@ def _predict_detections(
         rows = torch.cat([boxes.float(), scores.float()[..., None]], dim=-1)
         for b, i in enumerate(indices):
             out[i] = rows[b][valid[b].bool()].tolist()
+    return out
+
+
+def _by_shape(
+    model: GraphModel, input_name: str, tensors: list[torch.Tensor]
+) -> list[tuple[list[int], Any]]:
+    """Batches of images of different sizes: one list when the model takes a list (ragged),
+    else one stacked batch per size, with the indices of its images."""
+    if model.graph.accepts_ragged(input_name):
+        return [(list(range(len(tensors))), tensors)]
+    by_shape: dict[tuple[int, ...], list[int]] = {}
+    for i, t in enumerate(tensors):
+        by_shape.setdefault(tuple(t.shape), []).append(i)
+    return [(idx, torch.stack([tensors[i] for i in idx])) for idx in by_shape.values()]
+
+
+def _read_mask(path: str) -> np.ndarray:
+    """A label mask file as a boolean array: pixels above 127 are foreground."""
+    from PIL import Image
+
+    with Image.open(path) as image:
+        return np.asarray(image.convert("L")) > 127
+
+
+def _score_masks(
+    model: GraphModel,
+    protocol: Protocol,
+    images: list[Any],
+    labels: list[str],
+    device: torch.device,
+) -> list[dict[str, Any]]:
+    """Per image, the pixel counts and HD95 of the predicted mask against its label mask. The
+    model gives one mask per image at the size of the image, `(B, H, W)` or `(B, 1, H, W)`;
+    values above 0.5 are foreground."""
+    from tysirai.eval.metrics.segmentation import image_counts
+
+    (input_name,) = protocol.inputs
+    tensors = [_to_tensor(img).to(device) for img in images]
+    out: list[dict[str, Any]] = [{} for _ in tensors]
+    for indices, batch in _by_shape(model, input_name, tensors):
+        result = model(**{input_name: batch})
+        if protocol.prediction not in result:
+            raise EvaluationError(f"the model has no output {protocol.prediction!r}")
+        masks = result[protocol.prediction]
+        for b, i in enumerate(indices):
+            mask = masks[b].detach().float().cpu()
+            mask = mask[0] if mask.dim() == 3 and mask.shape[0] == 1 else mask
+            if mask.dim() != 2 or tuple(mask.shape) != tuple(tensors[i].shape[-2:]):
+                raise EvaluationError(
+                    f"{protocol.prediction!r} gives a mask of {tuple(mask.shape)} for an image "
+                    f"of {tuple(tensors[i].shape[-2:])}; give one mask at the size of the image"
+                )
+            label = _read_mask(labels[i])
+            out[i] = image_counts(mask.numpy() > 0.5, label)
     return out
 
 
@@ -464,6 +511,16 @@ def _make_run(
             for start in range(0, n, batch_size):
                 rows = data[start : min(start + batch_size, n)]
                 media = rows[media_name]
+                if protocol.is_segmentation:
+                    with torch.inference_mode():
+                        found_masks = _score_masks(
+                            model, protocol, media, rows[protocol.target], torch_device
+                        )
+                    records += [
+                        {"sample_id": sid, **found_masks[i]}
+                        for i, sid in enumerate(rows["sample_id"])
+                    ]
+                    continue
                 if protocol.is_detection:
                     with torch.inference_mode():
                         found_boxes = _predict_detections(model, protocol, media, torch_device)
@@ -513,6 +570,13 @@ def _make_run(
                     crops = prefix(**{input_name: [first]})[protocol.prefix.output]
                 if isinstance(crops, torch.Tensor) and len(crops):
                     sample_input = {input_name: crops[:1].to(torch_device).clone()}
+        if protocol.is_segmentation:
+            masks = protocol.score_images(records)
+            scores[entry.name] = masks
+            value = masks.get(protocol.primary)
+            shown = "none" if value is None else f"{value:.4f}"
+            say(f"{entry.name}: {protocol.primary} {shown} ({masks.n} images)")
+            continue
         if protocol.is_detection:
             detections = protocol.score_detections(
                 [r["prediction"] for r in records],
