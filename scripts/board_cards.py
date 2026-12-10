@@ -166,7 +166,8 @@ def main() -> None:
             row, protocols, board=name, repo=args.repo, snapshot=args.snapshot, averaged=averaged
         )
         try:  # kept: the record of a trained model; a bad one skips this model only
-            training_text = _text(model, TRAINING_NAME, head)
+            owned = TRAINING_NAME in record.get("files", {})  # a file of the version, not a record
+            training_text = None if owned else _text(model, TRAINING_NAME, head)
             training = None if training_text is None else json.loads(training_text)
             readme = export_readme(card, results, training)
         except ValueError as exc:  # a training record of another version, or not valid

@@ -33,6 +33,7 @@ import json
 import keyword
 import re
 import unicodedata
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 from huggingface_hub import DatasetCardData, EvalResult, ModelCardData
@@ -293,9 +294,10 @@ _USED = {
 
 def _local(ref: str) -> bool:
     """Whether a model or dataset reference of a recipe is not a host name (`org/name@version`,
-    optionally `hf://`): a local folder, or a graph file the trainer reads from disk."""
+    optionally `hf://`): a local folder, or a graph file the trainer reads from disk (the
+    trainer's rule: the suffix of the whole reference, so `org/m.yaml@v1` is a host name)."""
     host = re.fullmatch(r"(hf://)?[A-Za-z0-9][\w.-]*/[\w.-]+(@[\w.-]+)?", ref)
-    return host is None or ref.split("@")[0].endswith((".json", ".yaml", ".yml"))
+    return host is None or PurePosixPath(ref).suffix in (".json", ".yaml", ".yml")
 
 
 def training_section(record: dict[str, Any], card: ModelCard) -> str:

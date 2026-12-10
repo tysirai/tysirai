@@ -507,6 +507,7 @@ def test_a_training_record_adds_a_training_section(card: ModelCard) -> None:
         "~/m",
         "private/customer/graph.yaml",
         "graph.json",
+        "org/graph.yaml",
     ],
 )
 def test_a_recipe_with_a_local_source_is_refused(card: ModelCard, source: str) -> None:
@@ -537,3 +538,12 @@ def test_a_bad_training_record_is_refused(card: ModelCard, change: dict[str, Any
 
     with pytest.raises(ValueError):
         training_section({**_training_record(card), **change}, card)
+
+
+@pytest.mark.parametrize("source", ["org/m.yaml@v1", "hf://org/m.yaml@v1", "tysirai/CRNN-STR@v1"])
+def test_a_recipe_with_a_host_source_is_accepted(card: ModelCard, source: str) -> None:
+    from tysirai.hosts.exporters.huggingface import training_section
+
+    record = _training_record(card)
+    record["recipe"] = {**record["recipe"], "model": source}
+    assert "## Training" in training_section(record, card)
