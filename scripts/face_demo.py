@@ -142,11 +142,22 @@ def check_embed(document: Any) -> None:
     if missing:  # the log reads both once a gallery is set
         raise SystemExit(f"a gallery needs the outputs {sorted(missing)} of the stack")
     ours, theirs = load_document(GALLERY_STACK).nodes, document.nodes
-    for name in ("align112", "embed"):  # the recognition preprocessing and model
-        node = theirs.get(name)
-        if node is None or (node.type, node.args) != (ours[name].type, ours[name].args):
-            raise SystemExit(f"a gallery needs a `{name}` node of type {ours[name].type} with "
-                             f"the arguments {ours[name].args} in the stack")  # fmt: skip
+    detector = None  # the node that gives the landmarks: every detector input must come from it
+    for name in ("align112", "every112", "embed"):  # the face path, from the image to `embed`
+        node, want = theirs.get(name), ours[name]
+        if node is None or (node.type, node.args) != (want.type, want.args):
+            raise SystemExit(f"a gallery needs a `{name}` node of type {want.type} with "
+                             f"the arguments {want.args} in the stack")  # fmt: skip
+        if detector is None:
+            detector = node.inputs.get("landmarks", "").split(":")[0]
+        for port, source in want.inputs.items():  # the detector node name differs once inlined
+            got = node.inputs.get(port, "")
+            same = got.split(":")[0] == detector if source.startswith("det:") else got == source
+            if not same:
+                raise SystemExit(f"a gallery needs the input `{port}` of `{name}` wired as in "
+                                 f"{GALLERY_STACK.name}")  # fmt: skip
+        if set(node.inputs) != set(want.inputs):
+            raise SystemExit(f"a gallery needs `{name}` to have the inputs {sorted(want.inputs)}")
 
 
 def face_detector(document: Any, components: dict[str, str]) -> tuple[str, str]:

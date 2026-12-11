@@ -99,6 +99,26 @@ def test_a_gallery_needs_the_recognition_nodes_of_the_gallery_stack(
         face_demo.check_embed(face_demo.load_document(other))
 
 
+@pytest.mark.parametrize(
+    ("node", "port", "source"),
+    [
+        ("embed", "faces", "align224:faces"),  # another alignment feeds the recognition
+        ("every112", "faces", "align224:faces"),
+        ("every112", "valid", "other:valid"),  # a detector input from another node
+        ("align112", "images", "small"),
+    ],
+)
+def test_a_gallery_needs_the_face_path_of_the_gallery_stack(
+    tmp_path: Path, node: str, port: str, source: str
+) -> None:
+    doc = json.loads((SCRIPT.parents[1] / "examples" / "stacks" / "face_demo.json").read_text())
+    doc["nodes"][node]["inputs"][port] = source
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(SystemExit, match=f"`{port}` of `{node}`"):
+        face_demo.check_embed(face_demo.load_document(other))
+
+
 def test_the_gallery_detector_is_the_one_that_feeds_the_alignment() -> None:
     from types import SimpleNamespace
 
