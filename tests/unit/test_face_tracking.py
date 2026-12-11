@@ -105,3 +105,26 @@ def test_a_frame_index_that_goes_back_starts_a_new_video() -> None:
             valid=torch.ones(2, 1, dtype=torch.bool),
             frames=torch.tensor([5]),
         )
+
+
+@pytest.mark.parametrize("rate", [30, 60])
+def test_a_long_gap_gives_what_every_frame_gives(rate: int) -> None:
+    """A face back after a long gap gets a new track, as when the tracker sees every frame."""
+
+    def run(tracker: ByteTrackFrames, f: int, faces: int = 1) -> list[int]:
+        return tracker(
+            boxes=torch.tensor([[10.0, 50, 40, 40]] * faces).reshape(faces, 4),
+            scores=torch.full((faces,), 0.9),
+            image=torch.zeros(faces, dtype=torch.int64),
+            valid=torch.ones(1, faces, dtype=torch.bool),
+            frames=torch.tensor([f]),
+        )["track"].tolist()
+
+    gap, full = ByteTrackFrames(frame_rate=rate), ByteTrackFrames(frame_rate=rate)
+    for f in range(3):
+        before = run(gap, f)
+        run(full, f)
+    for f in range(3, 1000):
+        run(full, f, faces=0)
+    assert run(full, 1000) != before  # every frame: the lost track is gone
+    assert run(gap, 1000) != before  # the gap gives the same outcome

@@ -177,3 +177,20 @@ def test_dot_and_mermaid_escape_names(classifier_doc: dict) -> None:
     mermaid = graph.to_mermaid()
     assert "score#quot;raw" in mermaid
     assert mermaid.count("([") == 1 + 3  # one input and three distinct outputs
+
+
+def test_an_input_type_of_a_pack_is_known_in_a_fresh_process() -> None:
+    """A saved graph with an input type that a pack registers (`frame_index`, face pack) builds
+    in a new process that has not imported the pack: the plugins are loaded first."""
+    import subprocess
+    import sys
+
+    code = (
+        "from tysirai.core.graph import validate\n"
+        "doc = {'schema': 'graph/1', 'inputs': {'frames': 'frame_index'}, 'nodes': {'head': "
+        "{'type': 'cls.LinearHead@1', 'args': {'dim': 2, 'classes': 2}, "
+        "'inputs': {'features': 'frames'}}}, 'outputs': {'x': 'head:logits'}}\n"
+        "print([e for e in validate(doc) if 'unknown input type' in e])\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"

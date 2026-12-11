@@ -103,8 +103,9 @@ class ByteTrack(Node):
 class ByteTrackFrames(ByteTrack):
     """`face.ByteTrack@1` with the index of each frame in the video (`frames`, one per image of
     the batch): the frames skipped since the last call move the tracks without detections (at
-    most `lost_frames + 1` of them: by then every track is lost), then the frame is matched. A
-    frame index that does not grow starts a new video."""
+    most the lost buffer of the tracker plus 2: one more to lose every track, one to drop it
+    from matching), then the frame is matched. A frame index that does not grow starts a new
+    video."""
 
     inputs: ClassVar[dict[str, Port]] = {
         **ByteTrack.inputs,
@@ -125,7 +126,7 @@ class ByteTrackFrames(ByteTrack):
             if self.last is not None and index <= self.last:
                 self.reset()
             if self.last is not None:
-                skipped = min(index - self.last - 1, self.settings["lost_track_buffer"] + 1)
+                skipped = min(index - self.last - 1, self.tracker.max_time_lost + 2)
                 for _ in range(skipped):
                     self.tracker.update_with_detections(_supervision().Detections.empty())
             self.last = index

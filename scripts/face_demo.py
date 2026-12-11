@@ -272,6 +272,7 @@ def streamed(
     `gallery` is the `gallery DIR` command and `paused` the event of `pause` (`control`)."""
     # the frame index is small: a long FIFO, so the source never waits for the tracker
     edges = {"images": EdgeSpec(policy="LIFO", max=1), "frames": EdgeSpec(max=4096)}
+    edges = {name: edge for name, edge in edges.items() if name in stack.document.inputs}
     stream = StreamExecutor(stack.executor, edges=edges)
     detector = detector_node(stack.executor)
     paused = paused or threading.Event()
@@ -296,7 +297,7 @@ def streamed(
             if old is not None:  # still waited for: keep its index and time, free its image
                 kept[sent - IMAGES] = replace(old, image=NO_IMAGE)
             sent += 1
-            yield {"images": frame.image[None].to(device), "frames": frame_tensor(frame)}
+            yield frame_inputs(stack, frame, device)
 
     for seq, out in stream.run_indexed(inputs()):
         for old in [k for k in list(kept) if k < seq]:  # frames dropped by the LIFO input
@@ -306,9 +307,13 @@ def streamed(
     print(f"skipped frames: {read - done - held} of {read}, paused: {held}", file=sys.stderr)
 
 
-def frame_tensor(frame: Frame) -> torch.Tensor:
-    """The `frames` input of the stack: the index of the frame in the video."""
-    return torch.tensor([frame.index], dtype=torch.int64)
+def frame_inputs(stack: Any, frame: Frame, device: str) -> dict[str, torch.Tensor]:
+    """The graph inputs of one frame: `images`, and `frames` (the index of the frame in the
+    video) only when the stack declares it, so a stack with `face.ByteTrack@1` still runs."""
+    given = {"images": frame.image[None].to(device)}
+    if "frames" in stack.document.inputs:
+        given["frames"] = torch.tensor([frame.index], dtype=torch.int64)
+    return given
 
 
 def frame_rate(source: str | int) -> float:
@@ -407,10 +412,7 @@ def main() -> None:
         results = (
             streamed(stack, frames, args.device, not isinstance(source, int), gallery)
             if args.stream
-            else (
-                (f, stack(images=f.image[None].to(args.device), frames=frame_tensor(f)))
-                for f in frames
-            )
+            else ((f, stack(**frame_inputs(stack, f, args.device))) for f in frames)
         )
         for frame, out in results:
             rows = []
