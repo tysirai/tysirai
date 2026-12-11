@@ -70,10 +70,22 @@ class _Api:
 
 
 def _main(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, api: _Api, version: str, config: str
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    api: _Api,
+    version: str,
+    config: str,
+    read: str | None = None,
 ) -> None:
-    """Run `main --apply` on a run whose weights match the head manifest (version v1)."""
+    """Run `main --apply` on a run whose weights match the head manifest (version v1). With
+    `read`, the recipe trains the repository graph `src/tysirai/g.json`, whose blob at the
+    commit is "b" * 40, and the run recorded `read` as the blob it read."""
     run = _run(tmp_path, 4)
+    if read is not None:
+        recipe = {"recipe": "recipe/1", "steps": 4, "model": "src/tysirai/g.json"}
+        (run / "recipe.json").write_text(json.dumps(recipe))
+        train = json.loads((run / "train.json").read_text())
+        (run / "train.json").write_text(json.dumps({**train, "graph_blob": read}))
     (run / "model").mkdir()
     (run / "model" / "model.safetensors").write_bytes(b"weights")
     (run / "model" / "config.json").write_text(config)
@@ -87,7 +99,7 @@ def _main(
     }
     texts = {training_cards.HOST_MANIFEST: json.dumps(manifest), training_cards.CARD_NAME: "{}"}
     monkeypatch.setattr(training_cards, "HfApi", lambda: api)
-    monkeypatch.setattr(training_cards, "at_commit", lambda commit, path: True)
+    monkeypatch.setattr(training_cards, "at_commit", lambda commit, path: "b" * 40)
     monkeypatch.setattr(training_cards, "_text", lambda repo, name, rev: texts.get(name))
     monkeypatch.setattr(training_cards, "ModelCard", SimpleNamespace(parse=lambda *a, **k: None))
     monkeypatch.setattr(training_cards, "training_section", lambda doc, card: "## Training")
@@ -118,12 +130,35 @@ def test_another_version_or_graph_is_refused(
     assert api.commits == []  # nothing written
 
 
+def test_the_graph_the_run_read_is_the_file_at_the_commit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    api = _Api()
+    _main(monkeypatch, tmp_path, api, "v1", "graph", read="b" * 40)
+    assert api.commits == ["org/m"]
+
+
+@pytest.mark.parametrize("read", ["c" * 40, ""])  # another file, or a run that did not record it
+def test_another_graph_than_the_commit_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, read: str
+) -> None:
+    api = _Api()
+    with pytest.raises(SystemExit, match="not the file at"):
+        _main(monkeypatch, tmp_path, api, "v1", "graph", read=read)
+    assert api.commits == []
+
+
 @pytest.mark.parametrize(
-    ("answer", "public"),
-    [({"type": "file"}, True), ([{"type": "file"}], False), ({"type": "dir"}, False), (404, False)],
+    ("answer", "blob"),
+    [
+        ({"type": "file", "sha": "b" * 40}, "b" * 40),
+        ([{"type": "file"}], None),
+        ({"type": "dir"}, None),
+        (404, None),
+    ],
 )
 def test_only_a_public_file_at_the_commit_counts(
-    monkeypatch: pytest.MonkeyPatch, answer: object, public: bool
+    monkeypatch: pytest.MonkeyPatch, answer: object, blob: str | None
 ) -> None:
     import io
     from urllib.error import HTTPError
@@ -136,4 +171,4 @@ def test_only_a_public_file_at_the_commit_counts(
         return io.BytesIO(json.dumps(answer).encode())
 
     monkeypatch.setattr(training_cards, "urlopen", urlopen)
-    assert training_cards.at_commit("a" * 40, "src/tysirai/g.json") is public
+    assert training_cards.at_commit("a" * 40, "src/tysirai/g.json") == blob

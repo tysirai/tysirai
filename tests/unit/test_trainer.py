@@ -20,7 +20,7 @@ from tysirai.core.node import Node  # noqa: E402
 from tysirai.core.registry import register_node  # noqa: E402
 from tysirai.core.types import Port, Tensor  # noqa: E402
 from tysirai.train.recipe import Recipe  # noqa: E402
-from tysirai.train.trainer import TrainingError, train  # noqa: E402
+from tysirai.train.trainer import TrainingError, git_blob, train  # noqa: E402
 
 
 @register_node("traintest.Columns@1")
@@ -105,7 +105,9 @@ def test_the_loss_goes_down_and_the_model_reads_the_text(tmp_path: Path) -> None
     assert sorted(p.name for p in (out / "checkpoints").iterdir()) == [
         "step-000000100", "step-000000200"
     ]  # fmt: skip
-    assert json.loads((out / "train.json").read_text(encoding="utf-8"))["steps"] == 200
+    record = json.loads((out / "train.json").read_text(encoding="utf-8"))
+    assert record["steps"] == 200
+    assert record["graph_blob"] == git_blob((tmp_path / "graph.json").read_bytes())
 
 
 def test_a_stopped_run_resumes_exactly(tmp_path: Path) -> None:
@@ -118,6 +120,25 @@ def test_a_stopped_run_resumes_exactly(tmp_path: Path) -> None:
     a = GraphModel.from_pretrained(whole).state_dict()
     b = GraphModel.from_pretrained(parts).state_dict()
     assert all(torch.equal(a[k], b[k]) for k in a)
+
+
+def test_resume_refuses_a_changed_graph_file(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
+    out = tmp_path / "run"
+    train(recipe, out, data=_data(), device="cpu", stop_after=5)
+    graph = tmp_path / "graph.json"
+    graph.write_text(graph.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    with pytest.raises(TrainingError, match="changed since the run started"):
+        train(recipe, out, data=_data(), device="cpu", resume=True)
+
+
+def test_a_run_started_without_graph_blob_records_none(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
+    out = tmp_path / "run"
+    train(recipe, out, data=_data(), device="cpu", stop_after=5)
+    (out / "graph.blob").unlink()  # as a run started before graph.blob existed
+    train(recipe, out, data=_data(), device="cpu", resume=True)
+    assert "graph_blob" not in json.loads((out / "train.json").read_text(encoding="utf-8"))
 
 
 def test_recipes_that_do_not_fit_are_refused(tmp_path: Path) -> None:
