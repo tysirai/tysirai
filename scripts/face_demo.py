@@ -136,7 +136,11 @@ def effective_slots(stack: str, overrides: dict[str, str]) -> dict[str, str]:
 def check_embed(stack: str) -> None:
     """Refuse a gallery when the stack aligns or embeds faces otherwise than the gallery stack:
     the two embeddings would not be comparable."""
-    ours, theirs = load_document(GALLERY_STACK).nodes, load_document(Path(stack)).nodes
+    document = load_document(Path(stack))
+    missing = {"identity", "similarity"} - set(document.outputs)
+    if missing:  # the log reads both once a gallery is set
+        raise SystemExit(f"a gallery needs the outputs {sorted(missing)} in {Path(stack).name}")
+    ours, theirs = load_document(GALLERY_STACK).nodes, document.nodes
     for name in ("align112", "embed"):  # the recognition preprocessing and model
         node = theirs.get(name)
         if node is None or (node.type, node.args) != (ours[name].type, ours[name].args):

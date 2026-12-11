@@ -99,6 +99,15 @@ def test_a_gallery_needs_the_recognition_nodes_of_the_gallery_stack(
         face_demo.check_embed(str(other))
 
 
+def test_a_gallery_needs_the_identity_outputs(tmp_path: Path) -> None:
+    doc = json.loads((SCRIPT.parents[1] / "examples" / "stacks" / "face_demo.json").read_text())
+    del doc["outputs"]["identity"]
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(SystemExit, match="identity"):
+        face_demo.check_embed(str(other))
+
+
 def test_an_identity_keeps_its_name_across_galleries() -> None:
     import torch
 
