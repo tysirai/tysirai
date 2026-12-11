@@ -204,10 +204,11 @@ def main() -> None:
     parser.add_argument("--slot", action="append", default=[], help="NAME=MODEL")
     parser.add_argument("--every", type=int, default=1, help="keep one frame in N")
     parser.add_argument("--stream", action="store_true", help="live: skip late frames")
-    parser.add_argument("--device", default=default_device(), help="cuda:0, npu:0, cpu, ...")
+    parser.add_argument("--device", help="cuda:0, npu:0, cpu, ... (default: the first accelerator)")
     parser.add_argument("--trust-code", action="store_true")
     args = parser.parse_args()
-    args.device = str(as_device(args.device))  # registers torch_npu for an npu string
+    # discovery only when no device is given; as_device registers torch_npu for an npu string
+    args.device = str(as_device(args.device or default_device()))
     slots = dict(s.split("=", 1) for s in args.slot)
     check_outputs(args.video, [args.log, args.video_out])
     stack = tysirai.build(args.stack, slots=slots, trust_code=args.trust_code)
