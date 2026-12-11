@@ -316,8 +316,8 @@ def main() -> None:
     def gallery(folder: Path) -> int:
         if not enrol:
             check_embed(stack.document)  # the running graph, not the file as it is now
-            used = effective_slots(args.stack, slots)  # the detector the stack really uses
-            detector = {"detector": used["detector"]} if "detector" in used else {}
+            # the detector the running stack was built with (its `det` component)
+            detector = {"detector": stack.components["det"]} if "det" in stack.components else {}
             built = tysirai.build(GALLERY_STACK, slots=detector, trust_code=args.trust_code)
             enrol.append(built.to(args.device).eval())
         with torch.inference_mode():  # also in the control thread
