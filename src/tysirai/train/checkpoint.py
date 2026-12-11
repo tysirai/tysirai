@@ -37,12 +37,14 @@ def save(
     # copies: cuDNN packs LSTM weights into one shared buffer, which save_model refuses
     weights = {k: v.detach().to("cpu").contiguous().clone() for k, v in model.state_dict().items()}
     save_file(weights, str(tmp / WEIGHTS))
+    rng = get_rng_states()
     state = {
         "step": step,
         "optimizer": optimizer.state_dict(),
         "schedule": schedule.state_dict(),
         "rng": torch.get_rng_state(),
-        "device_rng": get_rng_states(),  # every available accelerator type
+        "device_rng": rng,  # every available accelerator type
+        "cuda_rng": rng.get("cuda", []),  # still read by TysirAI 0.1.0
         "scaler": scaler.state_dict() if scaler is not None else {},
     }
     torch.save(state, tmp / STATE)

@@ -48,7 +48,7 @@ from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
-from tysirai.devices import default_device
+from tysirai.devices import as_device, default_device
 from tysirai.eval.complexity import complexity
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
@@ -393,6 +393,7 @@ def evaluate(
     if batch_size < 1 or (limit is not None and limit < 1):
         raise ValueError("batch_size and limit must be positive")
     device = device or default_device()
+    as_device(device)  # registers torch_npu before the model is moved to an npu string
     registry = registry if registry is not None else Registry()
     store = store if store is not None else RunStore()
     sources: list[tuple[Any, list[SplitSource]]] = []

@@ -19,6 +19,7 @@ import torch
 
 __all__ = [
     "ACCELERATORS",
+    "as_device",
     "default_device",
     "device_name",
     "get_rng_states",
@@ -40,7 +41,7 @@ def _module(kind: str) -> Any:
     if kind == "npu":
         try:
             importlib.import_module("torch_npu")  # registers torch.npu
-        except ImportError:
+        except Exception:  # not installed, or it refuses this host (e.g. a CUDA machine)
             return None
     try:
         return torch.get_device_module(kind)
@@ -51,9 +52,20 @@ def _module(kind: str) -> Any:
 def _available(kind: str) -> bool:
     module = _module(kind)
     try:
+        if kind == "mps":  # torch.mps of PyTorch 2.4 has no is_available
+            return module is not None and torch.backends.mps.is_available()
         return bool(module is not None and module.is_available())
     except (AttributeError, RuntimeError):
         return False
+
+
+def as_device(device: str | torch.device) -> torch.device:
+    """`torch.device(device)`, after registering `torch_npu` for an `npu` string: PyTorch knows
+    the `npu` type only once `torch_npu` is imported. Call it before a model is moved to a
+    device given by the user."""
+    if isinstance(device, str) and device.split(":", 1)[0] == "npu":
+        _module("npu")
+    return torch.device(device)
 
 
 def default_device() -> str:
@@ -63,48 +75,48 @@ def default_device() -> str:
 
 def synchronize(device: str | torch.device) -> None:
     """Wait for the work queued on `device`; nothing on the CPU."""
-    kind = torch.device(device).type
+    kind = as_device(device).type
     if kind == "cpu" or not _available(kind):
         return
     module = _module(kind)
     if kind == "mps":
         module.synchronize()  # one device, no argument
     else:
-        module.synchronize(torch.device(device))
+        module.synchronize(as_device(device))
 
 
 def reset_peak_memory(device: str | torch.device) -> None:
     """Start a new peak of allocated memory on `device`, when the device reports one."""
-    kind = torch.device(device).type
+    kind = as_device(device).type
     function = getattr(_module(kind), "reset_peak_memory_stats", None)
     if function is not None and _available(kind):
-        function(torch.device(device))
+        function(as_device(device))
 
 
 def peak_memory_gb(device: str | torch.device) -> float | None:
     """The peak of memory allocated by PyTorch on `device` since `reset_peak_memory`, in GiB;
     None on the CPU or a device that does not report it."""
-    kind = torch.device(device).type
+    kind = as_device(device).type
     function = getattr(_module(kind), "max_memory_allocated", None)
     if function is None or not _available(kind):
         return None
-    return float(function(torch.device(device))) / 2**30
+    return float(function(as_device(device))) / 2**30
 
 
 def device_name(device: str | torch.device) -> str:
     """The name of the device (`NVIDIA L4`, `AMD Radeon RX 7900 XTX`), or its type when the
     device gives no name (`cpu`, `mps`)."""
-    torch_device = torch.device(device)
+    torch_device = as_device(device)
     function = getattr(_module(torch_device.type), "get_device_name", None)
     if function is None or not _available(torch_device.type):
         return torch_device.type
-    return str(function(torch_device.index or 0))
+    return str(function(torch_device.index))  # None: the current device
 
 
 def runtime(device: str | torch.device) -> dict[str, str]:
     """The runtime of the device: `cuda` or `hip` (a ROCm build) for the `cuda` type, `xpu`,
     or the `torch_npu` version for Ascend; empty on the CPU."""
-    kind = torch.device(device).type
+    kind = as_device(device).type
     found: dict[str, Any] = {}
     if kind == "cuda":
         found = {"cuda": torch.version.cuda, "hip": getattr(torch.version, "hip", None)}

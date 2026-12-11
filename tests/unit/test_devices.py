@@ -31,7 +31,7 @@ class FakeDevice:
     def max_memory_allocated(self, device: Any) -> int:
         return 3 * 2**30
 
-    def get_device_name(self, index: int) -> str:
+    def get_device_name(self, index: int | None) -> str:
         return f"Fake {index}"
 
     def get_rng_state_all(self) -> list[torch.Tensor]:
@@ -70,6 +70,7 @@ def test_timing_memory_and_name_go_to_the_module_of_the_device(fake) -> None:
     assert xpu.calls == [("synchronize", torch.device("xpu:1")), ("reset", torch.device("xpu:1"))]
     assert devices.peak_memory_gb("xpu:1") == 3.0
     assert devices.device_name("xpu:1") == "Fake 1"
+    assert devices.device_name("xpu") == "Fake None"  # no index: the current device
     devices.synchronize("cuda")  # not available: nothing is called
     assert fake["cuda"].calls == [] and devices.peak_memory_gb("cuda") is None
 
@@ -99,3 +100,32 @@ def test_random_states_round_trip_and_old_checkpoints_still_load(fake) -> None:
     assert fake["npu"].state[0].tolist() == [1, 2]
     devices.set_rng_states({"cuda": [torch.zeros(2)]})  # an old cuda_rng, no CUDA here: ignored
     assert fake["cuda"].state[0].tolist() == [1, 2]
+
+
+def test_mps_is_found_without_is_available(fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake["npu"].available = False
+    del FakeDevice.is_available  # torch.mps of PyTorch 2.4
+    try:
+        monkeypatch.setattr(torch.backends.mps, "is_available", lambda: True)
+        assert devices.default_device() == "mps"
+    finally:
+        FakeDevice.is_available = lambda self: self.available  # type: ignore[method-assign]
+
+
+def test_an_npu_string_registers_torch_npu_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = []
+    monkeypatch.setattr(devices, "_module", lambda kind: seen.append(kind))
+    assert devices.as_device("cuda:1") == torch.device("cuda:1") and seen == []
+    with pytest.raises(RuntimeError):  # the fake registers nothing, so torch still refuses it
+        devices.as_device("npu:0")
+    assert seen == ["npu"]
+
+
+def test_a_torch_npu_that_refuses_the_host_counts_as_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refuse(name: str) -> None:
+        raise RuntimeError("torch_npu cannot run next to CUDA")
+
+    monkeypatch.setattr(devices.importlib, "import_module", refuse)
+    assert devices._module("npu") is None and not devices._available("npu")

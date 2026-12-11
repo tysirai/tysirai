@@ -26,6 +26,7 @@ from tysirai.catalog.scanner import Registry
 from tysirai.core.model import GraphModel
 from tysirai.data.loaders import resolve_split
 from tysirai.devices import (
+    as_device,
     default_device,
     device_name,
     peak_memory_gb,
@@ -77,8 +78,8 @@ def benchmark_latency(
     images = data.select(range(warmup + n))[protocol.inputs[input_name]]
     labels = data.select(range(warmup, warmup + n))[protocol.target]
     device = device or default_device()
-    torch_device = torch.device(device)
-    model = model.to(device).eval()
+    torch_device = as_device(device)  # registers torch_npu for an npu string
+    model = model.to(torch_device).eval()
 
     def timed(image: Any) -> tuple[float, str]:
         synchronize(torch_device)
