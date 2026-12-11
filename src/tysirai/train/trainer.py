@@ -173,7 +173,15 @@ def train(
             lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
             lines.flush()
             if step % recipe.checkpoint_every == 0 or step == end:
-                checkpoint.save(ckpt_dir, step, inner, optimizer, schedule, accelerator.scaler)
+                checkpoint.save(
+                    ckpt_dir,
+                    step,
+                    inner,
+                    optimizer,
+                    schedule,
+                    accelerator.scaler,
+                    accelerator.device,
+                )
                 say(f"step {step}: loss {value:.4f}")
     if step < recipe.steps:
         say(f"stopped at step {step} of {recipe.steps}; resume to continue")

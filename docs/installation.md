@@ -46,6 +46,22 @@ pip install "tysirai[vision,text]"
 python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
 ```
 
+TysirAI names no GPU vendor in its code: `tysirai.devices` finds the device module of PyTorch
+for each device type. Without `--device`, a command uses the first available of `cuda`, `npu`,
+`xpu` and `mps`, else the CPU.
+
+| GPU | PyTorch build | Device | Checked |
+|---|---|---|---|
+| NVIDIA | CUDA build | `cuda` | yes (L4, CUDA 13.2, PyTorch 2.15) |
+| AMD | ROCm build from pytorch.org | `cuda` (ROCm keeps the name) | yes (Radeon RX 7900 XTX, ROCm 7.2, PyTorch 2.9) |
+| Huawei Ascend | PyTorch with `torch_npu` from Huawei | `npu` | no, not tested yet |
+| Intel | XPU build | `xpu` | no, not tested yet |
+| Apple | the macOS wheel | `mps` | no, not tested yet |
+
+The run record gives the device name and its runtime (`cuda`, `hip`, `xpu` or `torch_npu`), so a
+result says on which hardware it was measured. A checkpoint keeps the random state of every
+available device type, and a checkpoint written before 0.1.1 still resumes.
+
 ## 3. From source
 
 For development, or for a change that is not released yet:

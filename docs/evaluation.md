@@ -103,10 +103,11 @@ The setting is that of the STR study (DTR `scripts/latency.py`):
    2 times (`--repeats`).
 3. Each image is timed around the call that `evaluate` makes: the conversion to a tensor, the
    copy to the device, and the model with its preprocessing and decoding (generation for a VLM).
-   Reading the dataset is not timed. On a GPU the time is taken after `torch.cuda.synchronize`.
-4. Peak memory is `torch.cuda.max_memory_allocated` over the timed passes, weights included
-   (`null` on the CPU). The peak counter of the device is reset after the warm-up
-   (`torch.cuda.reset_peak_memory_stats`), for the whole process.
+   Reading the dataset is not timed. On a GPU the time is taken after the device synchronizes (`tysirai.devices.synchronize`).
+4. Peak memory is the memory allocated by PyTorch on the device over the timed passes, weights
+   included (`max_memory_allocated` of the device module; `null` on the CPU or a device that does
+   not report it). The peak counter of the device is reset after the warm-up, for the whole
+   process.
 
 The JSON gives the mean, median and 90th percentile in milliseconds per image, the peak memory in
 GiB, the word accuracy of the first timed pass (a check that the model works), the device name,
