@@ -90,16 +90,19 @@ def train(
     model, blob = _model(recipe, trust_code)
     mark = out / "graph.blob"  # the graph of the first step, for every resume
     if blob is not None:
-        if mark.is_file():
+        restoring = resume and checkpoint.latest(ckpt_dir) is not None
+        if restoring and mark.is_file():
             if mark.read_text(encoding="utf-8").strip() != blob:
                 raise TrainingError(
                     f"resume: {recipe.model} changed since the run started; restore it "
                     "or train in another folder"
                 )
-        elif resume and checkpoint.latest(ckpt_dir) is not None:
+        elif restoring:
             blob = None  # started before graph.blob existed: the first graph is unknown
-        else:
-            mark.write_text(blob + "\n", encoding="utf-8")
+        else:  # from step 0: this graph is the first one
+            part = mark.with_name(mark.name + ".tmp")
+            part.write_text(blob + "\n", encoding="utf-8")
+            os.replace(part, mark)
     (input_name,) = _single_input(model)
     rows = data if data is not None else _data(recipe)
     if recipe.data.filter_targets:
