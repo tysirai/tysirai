@@ -32,7 +32,7 @@ def test_the_gallery_matches_only_above_the_threshold() -> None:
     out = gallery(embedding=probe)
     assert out["identity"].tolist() == [0, 1, -1]
     assert out["similarity"].tolist() == pytest.approx([1.0, 0.6, 0.0])
-    assert "_gallery" not in gallery.state_dict() and not gallery.state_dict()
+    assert not gallery.state_dict() and gallery.names == ["ann", "bob"]
     gallery.set_gallery([], torch.zeros(0, 4))
     assert gallery(embedding=probe)["identity"].tolist() == [-1, -1, -1]
     with pytest.raises(ValueError, match="one name"):

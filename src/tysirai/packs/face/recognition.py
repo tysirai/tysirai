@@ -11,7 +11,9 @@ WebFace4M and are for non-commercial research only (decision 42).
 
 `face.Gallery@1` matches embeddings to a gallery given at run time (`set_gallery`). Without a
 gallery it matches nothing: identity is an output only when a gallery is supplied (Appendix
-A.8, item 7). The gallery is never saved with the model.
+A.8, item 7). The gallery is never saved with the model. `set_gallery` replaces the names and
+the embeddings in one assignment, so a call running in another thread (the stream executor)
+sees the old gallery or the new one, never a mix.
 
 Built on: OpenCV (opencv-python-headless), safetensors, huggingface_hub, torch.
 """
@@ -235,24 +237,29 @@ class Gallery(Node):
     def __init__(self, threshold: float = 0.3) -> None:
         super().__init__()
         self.threshold = threshold
-        self.names: list[str] = []
-        self._gallery = torch.zeros(0, 0)  # a plain attribute: never in the state dict
+        # plain attributes, never in the state dict; replaced together by set_gallery
+        self._entries: tuple[list[str], torch.Tensor] = ([], torch.zeros(0, 0))
 
     def set_gallery(self, names: Sequence[str], embeddings: torch.Tensor) -> None:
         """Replace the gallery: one name per row of unit-length `embeddings`. An empty list
         removes it."""
         if len(names) != len(embeddings):
             raise ValueError("one name per embedding")
-        self.names = list(names)
-        self._gallery = nn.functional.normalize(embeddings.detach().float(), dim=1)
+        gallery = nn.functional.normalize(embeddings.detach().float(), dim=1)
+        self._entries = (list(names), gallery)
+
+    @property
+    def names(self) -> list[str]:
+        return self._entries[0]
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         embedding = inputs["embedding"].float()
         n = len(embedding)
-        if not self.names or n == 0:
+        names, gallery = self._entries  # one gallery for the whole call
+        if not names or n == 0:
             return {"identity": torch.full((n,), -1, dtype=torch.int64),
                     "similarity": torch.zeros(n)}  # fmt: skip
-        sims = embedding @ self._gallery.to(embedding.device).T
+        sims = embedding @ gallery.to(embedding.device).T
         best, index = sims.max(dim=1)
         index = torch.where(best >= self.threshold, index, torch.full_like(index, -1))
         return {"identity": index.cpu(), "similarity": best.cpu()}

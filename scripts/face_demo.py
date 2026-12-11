@@ -3,23 +3,31 @@ age, its quality and, when a gallery is given, its identity, as a JSON log and a
 annotated video (face demo, steps D4 and D6; TYSIR.md decisions 40 to 43).
 
     python scripts/face_demo.py VIDEO --log faces.jsonl [--video-out out.mp4]
-        [--gallery DIR] [--every 2] [--stream] [--slot age=file://...] [--trust-code]
+        [--gallery DIR] [--every 2] [--min-quality 0.3] [--stream] [--slot age=file://...]
+        [--trust-code]
 
 Each line of the log is one face of one frame: `frame`, `time` (seconds), `track` (-1 when the
 face starts no track), `box` (x, y, w, h in pixels), `score`, `age` (years; null when the age
 model gives no number), `quality` and, with a gallery, `identity` (a name, or null) and
 `similarity`. The first line records the provenance: the stack, its slots, the version of
-TysirAI and the number of people in the gallery.
+TysirAI, the number of people in the gallery, the SHA-256 of the weights of the stack
+(`weights`) and, per component, its model and the SHA-256 of its weights (`models`).
+
+`--min-quality Q` gives no age (null) to a face whose quality is below Q: a blurred or turned
+face gives a poor age (TYSIR.md decision 41).
 
 `--gallery DIR` holds one folder per person, named after the person, with photos of that
 person only. Use it only with people who agreed in writing (decision 42); the gallery and the
 log stay on the machine that runs the demo. The largest face of each photo is embedded, and a
-person is the mean of their embeddings.
+person is the mean of their embeddings. The photos are embedded by a small stack of their
+own (`examples/stacks/face_gallery.json`: the detector of the demo, the 112 x 112 alignment
+and AdaFace), so they never pass through the tracker.
 
 `--stream` runs the stack with the stream executor (TYSIR.md Section 7, decision 40): each
 node runs in its own thread and the input keeps only the newest frame (LIFO), so a camera is
 never late; the frames the stack cannot follow are skipped and their number is printed at the
-end. While it runs, type `threshold 0.8` and Enter to change the detection threshold.
+end. While it runs, type a command and Enter: `threshold 0.8` changes the detection
+threshold, `pause` drops the frames until `resume`, and `gallery DIR` sets a new gallery.
 
 Run with the extras `face`, `tracking` and `vision`; the default age model (MiVOLO v2) also
 needs `--trust-code`.
@@ -47,16 +55,19 @@ import tysirai
 from tysirai.core.schema.graph import load_document
 from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.data.readers.video import Frame, read_video
+from tysirai.eval.evaluator import weights_hash
 from tysirai.runtime.stream import StreamExecutor
 
 STACK = Path(__file__).resolve().parents[1] / "examples" / "stacks" / "face_demo.json"
+GALLERY_STACK = STACK.with_name("face_gallery.json")
 PHOTOS = (".jpg", ".jpeg", ".png", ".bmp")
 IMAGES = 32  # --stream keeps the images of the newest frames only, so a stall cannot fill memory
 NO_IMAGE = torch.empty(0, dtype=torch.uint8)
 
 
-def load_gallery(stack: Any, folder: Path, device: str) -> list[str]:
-    """Embed the photos of `folder/<name>/` with the stack and set its gallery."""
+def load_gallery(stack: Any, folder: Path, device: str) -> tuple[list[str], torch.Tensor]:
+    """The people of `folder/<name>/` and the mean embedding of each, embedded with `stack`
+    (the gallery stack: outputs `boxes` and `embedding`)."""
     import cv2
 
     names, means = [], []
@@ -78,14 +89,41 @@ def load_gallery(stack: Any, folder: Path, device: str) -> list[str]:
             means.append(torch.stack(embeddings).mean(0))
     if not names:
         raise SystemExit(f"{folder}: no face found in the photos of the gallery")
-    stack.executor.node("gallery").set_gallery(names, torch.stack(means))
-    stack.executor.node("track").reset()  # the photos are not frames of the video
-    return names
+    return names, torch.stack(means)
+
+
+def set_people(node: Any, people: list[str], names: list[str], means: torch.Tensor) -> None:
+    """Set the gallery `names` on the gallery node. `people` (every name given in this run)
+    only grows, and the node gets all of it, with a zero embedding (similarity 0, never a
+    match) for the people not in this gallery: an identity read from a frame that ran with
+    an earlier gallery still names the right person."""
+    for name in names:
+        if name not in people:
+            people.append(name)
+    rows = torch.zeros(len(people), means.shape[1])
+    for name, mean in zip(names, means, strict=True):
+        rows[people.index(name)] = mean
+    node.set_gallery(list(people), rows)
+
+
+def provenance(stack: Any) -> dict[str, Any]:
+    """The SHA-256 of the weights of the stack, and the model and weights of each component."""
+    executor, models = stack.executor, {}
+    for name, model in stack.components.items():
+        mine = [k for k in executor.keys if k == name or k.startswith(name + "/")]
+        parts = torch.nn.ModuleDict({executor.keys[k]: executor.node(k) for k in mine})
+        models[name] = {"model": model, "weights": weights_hash(parts)}
+    return {"weights": weights_hash(stack), "models": models}
 
 
 def finite(value: float) -> float | None:
     """A value rounded to 0.1, or None (JSON null) when the model gave no number (NaN)."""
     return round(value, 1) if math.isfinite(value) else None
+
+
+def shown_age(age: float, quality: float, min_quality: float | None) -> float | None:
+    """The age to log: None for a face below `min_quality`, or when the model gave no number."""
+    return None if min_quality is not None and quality < min_quality else finite(age)
 
 
 def effective_slots(stack: str, overrides: dict[str, str]) -> dict[str, str]:
@@ -116,13 +154,31 @@ def detector_node(executor: Any) -> str:
     raise SystemExit("the stack has no detector with a score threshold")
 
 
-def control(stream: StreamExecutor, detector: str, lines: Any = sys.stdin) -> None:
-    """Apply `threshold X` commands read from `lines` to the detector of a running stream."""
+def control(
+    stream: StreamExecutor,
+    detector: str,
+    lines: Any = sys.stdin,
+    paused: threading.Event | None = None,
+    gallery: Any = None,
+) -> None:
+    """Apply the commands read from `lines` to a running stream: `threshold X` (the
+    detector), `pause` and `resume` (the `paused` event) and `gallery DIR` (`gallery(DIR)`
+    sets a new gallery and gives its number of people)."""
     for line in lines:
         words = line.split()
+        if paused is not None and words in (["pause"], ["resume"]):
+            paused.set() if words == ["pause"] else paused.clear()
+            print("paused" if paused.is_set() else "resumed", file=sys.stderr)
+            continue
+        if gallery is not None and len(words) == 2 and words[0] == "gallery":
+            try:
+                print(f"gallery: {gallery(Path(words[1]))} people", file=sys.stderr)
+            except (SystemExit, OSError) as error:  # the stream goes on with the old one
+                print(f"ignored {line.strip()!r}: {error}", file=sys.stderr)
+            continue
         try:
             if len(words) != 2 or words[0] != "threshold":
-                raise ValueError("expected: threshold X")
+                raise ValueError("expected: threshold X, pause, resume or gallery DIR")
             value = float(words[1])
             if not 0.0 < value < 1.0:
                 raise ValueError("the threshold must be in (0, 1)")
@@ -134,22 +190,29 @@ def control(stream: StreamExecutor, detector: str, lines: Any = sys.stdin) -> No
 
 
 def streamed(
-    stack: Any, frames: Iterator[Frame], device: str, paced: bool = False
+    stack: Any, frames: Iterator[Frame], device: str, paced: bool = False, gallery: Any = None
 ) -> Iterator[tuple[Frame, dict[str, Any]]]:
     """Run the stack on `frames` with the stream executor; the input keeps the newest frame.
-    `paced` gives the frames at their time (a video file) instead of as fast as they come."""
+    `paced` gives the frames at their time (a video file) instead of as fast as they come;
+    `gallery` is the `gallery DIR` command (`control`)."""
     stream = StreamExecutor(stack.executor, edges={"images": EdgeSpec(policy="LIFO", max=1)})
     detector = detector_node(stack.executor)
-    threading.Thread(target=control, args=(stream, detector), daemon=True).start()
+    paused = threading.Event()
+    threading.Thread(
+        target=control, args=(stream, detector, sys.stdin, paused, gallery), daemon=True
+    ).start()
     kept: dict[int, Frame] = {}
-    read, done = 0, 0
+    read, done, held = 0, 0, 0
 
     def inputs() -> Iterator[dict[str, Any]]:
-        nonlocal read
+        nonlocal read, held
         start = time.monotonic()
         for read, frame in enumerate(frames, 1):
             if paced:  # a file is read at its own frame rate, as a camera would give it
                 time.sleep(max(0.0, frame.time - (time.monotonic() - start)))
+            if paused.is_set():  # read and dropped: the video goes on, as a camera does
+                held += 1
+                continue
             kept[read - 1] = frame
             old = kept.get(read - 1 - IMAGES)
             if old is not None:  # still waited for: keep its index and time, free its image
@@ -161,7 +224,7 @@ def streamed(
             del kept[old]
         done += 1
         yield kept.pop(seq), out
-    print(f"skipped frames: {read - done} of {read}", file=sys.stderr)
+    print(f"skipped frames: {read - done - held} of {read}, paused: {held}", file=sys.stderr)
 
 
 def frame_rate(source: str | int) -> float:
@@ -202,6 +265,7 @@ def main() -> None:
     parser.add_argument("--stack", default=str(STACK))
     parser.add_argument("--slot", action="append", default=[], help="NAME=MODEL")
     parser.add_argument("--every", type=int, default=1, help="keep one frame in N")
+    parser.add_argument("--min-quality", type=float, help="no age below this quality")
     parser.add_argument("--stream", action="store_true", help="live: skip late frames")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--trust-code", action="store_true")
@@ -212,33 +276,48 @@ def main() -> None:
     stack = stack.to(args.device).eval()
     source = int(args.video) if args.video.isdigit() else args.video
     faces, writer = 0, None
+    people: list[str] = []  # every name of every gallery of this run, in order
+    enrol: list[Any] = []  # the gallery stack, built on first use
+
+    def gallery(folder: Path) -> int:
+        if not enrol:
+            detector = {k: v for k, v in slots.items() if k == "detector"}
+            built = tysirai.build(GALLERY_STACK, slots=detector, trust_code=args.trust_code)
+            enrol.append(built.to(args.device).eval())
+        with torch.inference_mode():  # also in the control thread
+            names, means = load_gallery(enrol[0], folder, args.device)
+        set_people(stack.executor.node("gallery"), people, names, means)
+        return len(names)
+
     with open(args.log, "w", encoding="utf-8") as log, torch.inference_mode():
-        names = load_gallery(stack, Path(args.gallery), args.device) if args.gallery else []
+        given = gallery(Path(args.gallery)) if args.gallery else 0
         head = {"stack": Path(args.stack).name, "slots": effective_slots(args.stack, slots),
                 "tysirai": tysirai.__version__, "stream": args.stream,
-                "gallery_people": len(names)}  # fmt: skip
+                "gallery_people": given, "min_quality": args.min_quality,
+                **provenance(stack)}  # fmt: skip
         log.write(json.dumps(head) + "\n")
         frames = read_video(source, every=args.every)
         results = (
-            streamed(stack, frames, args.device, paced=not isinstance(source, int))
+            streamed(stack, frames, args.device, not isinstance(source, int), gallery)
             if args.stream
             else ((f, stack(images=f.image[None].to(args.device))) for f in frames)
         )
         for frame, out in results:
             rows = []
             for i in range(len(out["boxes"])):
+                quality = float(out["quality"][i])
                 row: dict[str, Any] = {
                     "frame": frame.index,
                     "time": round(frame.time, 3),
                     "track": int(out["track"][i]),
                     "box": [round(v, 1) for v in out["boxes"][i].tolist()],
                     "score": round(float(out["scores"][i]), 3),
-                    "age": finite(float(out["age:years"][i])),
-                    "quality": round(float(out["quality"][i]), 3),
+                    "age": shown_age(float(out["age:years"][i]), quality, args.min_quality),
+                    "quality": round(quality, 3),
                 }
-                if names:
+                if people:
                     who = int(out["identity"][i])
-                    row["identity"] = names[who] if who >= 0 else None
+                    row["identity"] = people[who] if who >= 0 else None
                     row["similarity"] = round(float(out["similarity"][i]), 3)
                 rows.append(row)
                 log.write(json.dumps(row) + "\n")

@@ -58,6 +58,79 @@ def test_threshold_commands_reach_the_detector_and_bad_ones_are_ignored() -> Non
     assert stream.calls == [("det/yunet", "score_threshold", 0.8)]
 
 
+def test_pause_resume_and_gallery_commands() -> None:
+    import threading
+
+    class Stream:
+        def set_param(self, node: str, name: str, value: float) -> None:
+            raise AssertionError("no threshold command was given")
+
+    paused, given = threading.Event(), []
+
+    def gallery(folder: Path) -> int:
+        if folder.name == "empty":
+            raise SystemExit("no face found")
+        given.append(folder.name)
+        return 2
+
+    lines = ["pause\n", "gallery lab\n", "gallery empty\n", "resume\n", "pause now\n"]
+    face_demo.control(Stream(), "det", lines, paused, gallery)
+    assert given == ["lab"] and not paused.is_set()  # a failed gallery is ignored
+    face_demo.control(Stream(), "det", ["pause\n"], paused, gallery)
+    assert paused.is_set()
+
+
+def test_an_identity_keeps_its_name_across_galleries() -> None:
+    import torch
+
+    class Node:
+        def set_gallery(self, names: list[str], embeddings: torch.Tensor) -> None:
+            self.names, self.embeddings = names, embeddings
+
+    node, people = Node(), []
+    face_demo.set_people(node, people, ["ann", "bob"], torch.tensor([[1.0, 0], [0, 1.0]]))
+    face_demo.set_people(node, people, ["cid", "ann"], torch.tensor([[1.0, 1], [2.0, 0]]))
+    assert people == node.names == ["ann", "bob", "cid"]  # index 1 is still bob
+    assert torch.equal(node.embeddings, torch.tensor([[2.0, 0], [0, 0], [1.0, 1]]))
+
+
+def test_min_quality_hides_the_age_of_poor_faces() -> None:
+    assert face_demo.shown_age(31.24, 0.5, None) == 31.2
+    assert face_demo.shown_age(31.24, 0.5, 0.3) == 31.2
+    assert face_demo.shown_age(31.24, 0.2, 0.3) is None
+    assert face_demo.shown_age(float("nan"), 0.9, 0.3) is None
+
+
+def test_the_log_names_the_weights_of_each_component() -> None:
+    import torch
+
+    from tysirai.eval.evaluator import weights_hash
+
+    a, b = torch.nn.Linear(2, 2), torch.nn.Linear(2, 3)
+
+    class Executor:
+        def __init__(self) -> None:
+            self.keys = {k: k for k in ("det/net", "age/net", "gallery")}
+
+        def node(self, name: str) -> torch.nn.Module:
+            return {"det/net": a, "age/net": b, "gallery": torch.nn.Identity()}[name]
+
+    class Stack(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.a, self.b = a, b
+            self.executor = Executor()
+            self.components = {"det": "org/det@v1", "age": "org/age@v2"}
+
+    out = face_demo.provenance(Stack())
+    assert out["models"]["age"] == {
+        "model": "org/age@v2",
+        "weights": weights_hash(torch.nn.ModuleDict({"age/net": b})),
+    }
+    assert out["models"]["det"]["weights"] != out["models"]["age"]["weights"]
+    assert len(out["weights"]) == 64
+
+
 def test_the_detector_is_found_by_its_threshold() -> None:
     class Executor:
         def __init__(self) -> None:
@@ -110,30 +183,14 @@ def test_the_gallery_takes_the_largest_face_and_the_mean_per_person(tmp_path: Pa
                 (tmp_path / person / name).write_text("not a photo")
     (tmp_path / "empty").mkdir()
 
-    class Node:
-        def set_gallery(self, names: list[str], embeddings: torch.Tensor) -> None:
-            self.names, self.embeddings = names, embeddings
+    def stack(images: torch.Tensor) -> dict[str, torch.Tensor]:
+        v = float(images[0, 0, 0, 0])  # the photo: 0 or 1
+        boxes = torch.tensor([[0, 0, 1, 1], [0, 0, 3, 3.0]])  # the second face is larger
+        return {"boxes": boxes, "embedding": torch.tensor([[9.0, 9.0], [v, 1.0]])}
 
-        def reset(self) -> None:
-            self.was_reset = True
-
-    class Stack:
-        def __init__(self) -> None:
-            self.nodes = {"gallery": Node(), "track": Node()}
-            self.executor = self
-
-        def node(self, name: str) -> Node:
-            return self.nodes[name]
-
-        def __call__(self, images: torch.Tensor) -> dict[str, torch.Tensor]:
-            v = float(images[0, 0, 0, 0])  # the photo: 0 or 1
-            boxes = torch.tensor([[0, 0, 1, 1], [0, 0, 3, 3.0]])  # the second face is larger
-            return {"boxes": boxes, "embedding": torch.tensor([[9.0, 9.0], [v, 1.0]])}
-
-    stack = Stack()
-    assert face_demo.load_gallery(stack, tmp_path, "cpu") == ["ann", "bob"]
-    assert torch.equal(stack.nodes["gallery"].embeddings, torch.tensor([[0.5, 1.0], [0.0, 1.0]]))
-    assert stack.nodes["track"].was_reset
+    names, means = face_demo.load_gallery(stack, tmp_path, "cpu")
+    assert names == ["ann", "bob"]
+    assert torch.equal(means, torch.tensor([[0.5, 1.0], [0.0, 1.0]]))
 
     with pytest.raises(SystemExit, match="no face"):
         face_demo.load_gallery(stack, tmp_path / "empty", "cpu")
