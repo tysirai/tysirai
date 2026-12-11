@@ -9,9 +9,11 @@ al., IEEE TBIOM 2024), with the ONNX file of the OpenCV Zoo (CC BY 4.0) through 
 pinned commit; the pickle files of the repository are never read. The weights are trained on
 WebFace4M and are for non-commercial research only (decision 42).
 
-`face.Gallery@1` matches embeddings to a gallery given at run time (`set_gallery`). Without a
-gallery it matches nothing: identity is an output only when a gallery is supplied (Appendix
-A.8, item 7). The gallery is never saved with the model.
+`face.Gallery@1` and `face.Gallery@2` match embeddings to a gallery given at run time
+(`set_gallery`). Without a gallery it matches nothing: identity is an output only when a
+gallery is supplied (Appendix A.8, item 7). The gallery is never saved with the model.
+`set_gallery` replaces the names and the embeddings in one assignment, so a call running in
+another thread (the stream executor) sees the old gallery or the new one, never a mix.
 
 Built on: OpenCV (opencv-python-headless), safetensors, huggingface_hub, torch.
 """
@@ -33,6 +35,7 @@ from tysirai.hosts.pinned import fetch_hub, fetch_pinned
 from tysirai.packs.face.nodes import YUNET_REPOSITORY, YUNET_REVISION
 
 QUALITY = register_tag("face.quality")
+GENERATION = register_tag("id.gallery")
 
 EDIFFIQA_FILE = "models/face_image_quality_assessment_ediffiqa/ediffiqa_tiny_jun2024.onnx"
 EDIFFIQA_SHA256 = "9426c899cc0f01665240cb7d9e7f98e18e24e456c178326c771a43da289bfc6a"
@@ -235,24 +238,55 @@ class Gallery(Node):
     def __init__(self, threshold: float = 0.3) -> None:
         super().__init__()
         self.threshold = threshold
-        self.names: list[str] = []
-        self._gallery = torch.zeros(0, 0)  # a plain attribute: never in the state dict
+        # plain attributes, never in the state dict; names, rows and the gallery number are
+        # replaced together by set_gallery, so a call sees one gallery
+        self._entries: tuple[list[str], torch.Tensor, int] = ([], torch.zeros(0, 0), 0)
 
     def set_gallery(self, names: Sequence[str], embeddings: torch.Tensor) -> None:
         """Replace the gallery: one name per row of unit-length `embeddings`. An empty list
         removes it."""
         if len(names) != len(embeddings):
             raise ValueError("one name per embedding")
-        self.names = list(names)
-        self._gallery = nn.functional.normalize(embeddings.detach().float(), dim=1)
+        gallery = nn.functional.normalize(embeddings.detach().float(), dim=1)
+        self._entries = (list(names), gallery, self._entries[2] + 1)
 
-    def forward(self, **inputs: Any) -> dict[str, Any]:
-        embedding = inputs["embedding"].float()
+    @property
+    def names(self) -> list[str]:
+        return self._entries[0]
+
+    def _match(self, embedding: torch.Tensor, skip_zero_rows: bool) -> dict[str, Any]:
         n = len(embedding)
-        if not self.names or n == 0:
+        names, gallery, number = self._entries  # one gallery for the whole call
+        used = torch.full((n,), number, dtype=torch.int64)
+        active = (
+            gallery.norm(dim=1) > 0
+            if skip_zero_rows
+            else torch.ones(len(gallery), dtype=torch.bool)
+        )
+        if not names or n == 0 or not bool(active.any()):
             return {"identity": torch.full((n,), -1, dtype=torch.int64),
-                    "similarity": torch.zeros(n)}  # fmt: skip
-        sims = embedding @ self._gallery.to(embedding.device).T
+                    "similarity": torch.zeros(n), "gallery": used}  # fmt: skip
+        sims = embedding @ gallery.to(embedding.device).T
+        sims[:, ~active.to(sims.device)] = float("-inf")
         best, index = sims.max(dim=1)
         index = torch.where(best >= self.threshold, index, torch.full_like(index, -1))
-        return {"identity": index.cpu(), "similarity": best.cpu()}
+        return {"identity": index.cpu(), "similarity": best.cpu(), "gallery": used}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        out = self._match(inputs["embedding"].float(), skip_zero_rows=False)
+        return {"identity": out["identity"], "similarity": out["similarity"]}
+
+
+@register_node("face.Gallery@2")
+class GalleryNumbered(Gallery):
+    """`face.Gallery@1`, and a row of zeros (a person removed by a later gallery) never matches.
+    `gallery` is the number of the gallery that gave each result: 0 before the first
+    `set_gallery`, then 1, 2, ... (one more per call)."""
+
+    outputs: ClassVar[dict[str, Port]] = {
+        **Gallery.outputs,
+        "gallery": Tensor("B", dtype="int64", semantic=GENERATION),
+    }
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return self._match(inputs["embedding"].float(), skip_zero_rows=True)

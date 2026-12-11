@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import torch
 
-from tysirai.packs.face.recognition import AdaFace, EDifFIQA, Gallery, IResNet
+from tysirai.packs.face.recognition import AdaFace, EDifFIQA, Gallery, GalleryNumbered, IResNet
 
 
 def test_the_iresnet_port_has_the_module_names_of_cvlface() -> None:
@@ -23,20 +23,42 @@ def test_the_iresnet_port_has_the_module_names_of_cvlface() -> None:
 
 
 def test_the_gallery_matches_only_above_the_threshold() -> None:
-    gallery = Gallery(threshold=0.5)
+    gallery = GalleryNumbered(threshold=0.5)
     a, b = torch.eye(4)[:2]
     probe = torch.stack([a, b * 0.6 + torch.eye(4)[2] * 0.8, torch.eye(4)[3]])
     none = gallery(embedding=probe)
     assert none["identity"].tolist() == [-1, -1, -1]  # no gallery: no identity
+    assert none["gallery"].tolist() == [0, 0, 0]  # no gallery set yet
     gallery.set_gallery(["ann", "bob"], torch.stack([a, b]) * 3)
     out = gallery(embedding=probe)
     assert out["identity"].tolist() == [0, 1, -1]
+    assert out["gallery"].tolist() == [1, 1, 1]  # the first gallery gave these
     assert out["similarity"].tolist() == pytest.approx([1.0, 0.6, 0.0])
-    assert "_gallery" not in gallery.state_dict() and not gallery.state_dict()
+    assert not gallery.state_dict() and gallery.names == ["ann", "bob"]
     gallery.set_gallery([], torch.zeros(0, 4))
-    assert gallery(embedding=probe)["identity"].tolist() == [-1, -1, -1]
+    after = gallery(embedding=probe)
+    assert after["identity"].tolist() == [-1, -1, -1] and after["gallery"].tolist() == [2, 2, 2]
     with pytest.raises(ValueError, match="one name"):
         gallery.set_gallery(["ann"], torch.zeros(2, 4))
+
+
+def test_a_removed_person_never_matches() -> None:
+    gallery = GalleryNumbered(threshold=-1.0)  # every similarity passes
+    a = torch.eye(4)[0]
+    gallery.set_gallery(["ann", "gone"], torch.stack([a, torch.zeros(4)]))
+    assert gallery(embedding=-a[None])["identity"].tolist() == [0]  # not the zero row
+    gallery.set_gallery(["gone"], torch.zeros(1, 4))
+    out = gallery(embedding=a[None])
+    assert out["identity"].tolist() == [-1] and out["similarity"].tolist() == [0.0]
+
+
+def test_the_released_gallery_keeps_its_outputs() -> None:
+    gallery = Gallery(threshold=-1.0)  # face.Gallery@1 as in 0.1.0: no number, no row skipped
+    a = torch.eye(4)[0]
+    gallery.set_gallery(["ann", "gone"], torch.stack([a, torch.zeros(4)]))
+    out = gallery(embedding=-a[None])
+    assert set(out) == {"identity", "similarity"} and set(Gallery.outputs) == set(out)
+    assert out["identity"].tolist() == [1]  # the zero row (0.0) beats -1.0, as released
 
 
 def test_no_face_gives_empty_outputs_without_loading() -> None:

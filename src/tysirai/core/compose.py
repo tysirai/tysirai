@@ -87,6 +87,11 @@ def compose(
                     component.executor.node(inner).state_dict()
                 )
     model.components = sources
+    model.component_provenance = {
+        name: component.provenance
+        for name, component in components.items()
+        if component.provenance is not None  # a local folder has none
+    }
     return model
 
 
