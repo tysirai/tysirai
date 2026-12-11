@@ -47,6 +47,7 @@ import tysirai
 from tysirai.core.schema.graph import load_document
 from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.data.readers.video import Frame, read_video
+from tysirai.devices import default_device
 from tysirai.runtime.stream import StreamExecutor
 
 STACK = Path(__file__).resolve().parents[1] / "examples" / "stacks" / "face_demo.json"
@@ -203,7 +204,7 @@ def main() -> None:
     parser.add_argument("--slot", action="append", default=[], help="NAME=MODEL")
     parser.add_argument("--every", type=int, default=1, help="keep one frame in N")
     parser.add_argument("--stream", action="store_true", help="live: skip late frames")
-    parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--device", default=default_device(), help="cuda:0, npu:0, cpu, ...")
     parser.add_argument("--trust-code", action="store_true")
     args = parser.parse_args()
     slots = dict(s.split("=", 1) for s in args.slot)

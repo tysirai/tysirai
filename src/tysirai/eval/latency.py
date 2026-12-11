@@ -25,6 +25,13 @@ import torch
 from tysirai.catalog.scanner import Registry
 from tysirai.core.model import GraphModel
 from tysirai.data.loaders import resolve_split
+from tysirai.devices import (
+    default_device,
+    device_name,
+    peak_memory_gb,
+    reset_peak_memory,
+    synchronize,
+)
 from tysirai.eval.evaluator import EvaluationError, _predict, _read_all
 from tysirai.eval.protocol import Protocol, load_protocol
 
@@ -69,25 +76,21 @@ def benchmark_latency(
         raise EvaluationError(f"{dataset} has {len(data)} samples; {warmup + n} are needed")
     images = data.select(range(warmup + n))[protocol.inputs[input_name]]
     labels = data.select(range(warmup, warmup + n))[protocol.target]
-    device = device or ("cuda" if torch.cuda.is_available() else "cpu")
+    device = device or default_device()
     torch_device = torch.device(device)
-    cuda = torch_device.type == "cuda"
     model = model.to(device).eval()
 
     def timed(image: Any) -> tuple[float, str]:
-        if cuda:
-            torch.cuda.synchronize(torch_device)
+        synchronize(torch_device)
         start = time.perf_counter()
         (text,) = _predict(model, protocol, [image], torch_device)
-        if cuda:
-            torch.cuda.synchronize(torch_device)
+        synchronize(torch_device)
         return (time.perf_counter() - start) * 1000, text
 
     with torch.inference_mode():
         for image in images[:warmup]:
             timed(image)
-        if cuda:
-            torch.cuda.reset_peak_memory_stats(torch_device)
+        reset_peak_memory(torch_device)
         passes = [[timed(image) for image in images[warmup:]] for _ in range(repeats)]
     times = [ms for one in passes for ms, _ in one]
     score = protocol.score(entry, [text for _, text in passes[0]], list(labels))
@@ -102,9 +105,9 @@ def benchmark_latency(
         "ms_per_crop_mean": statistics.fmean(times),
         "ms_per_crop_median": statistics.median(times),
         "ms_per_crop_p90": statistics.quantiles(times, n=10)[-1],
-        "peak_memory_gb": torch.cuda.max_memory_allocated(torch_device) / 2**30 if cuda else None,
+        "peak_memory_gb": peak_memory_gb(torch_device),
         "word_accuracy": score.word_accuracy,  # of the first pass: a check that the model works
-        "device": torch.cuda.get_device_name(torch_device) if cuda else "cpu",
+        "device": device_name(torch_device),
         "torch": torch.__version__,
         "torch_threads": torch.get_num_threads(),
     }
