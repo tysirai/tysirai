@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.core.node import Node
-from tysirai.core.registry import REGISTRY, NodeType, Registry, RegistryError
+from tysirai.core.registry import REGISTRY, NodeType, Registry, RegistryError, load_plugins
 from tysirai.core.schema import GraphDocument, SchemaError, load_document
 from tysirai.core.types import (
     ELLIPSIS,
@@ -237,6 +237,8 @@ class _Builder:
         self.errors.append(msg)
 
     def run(self) -> Graph:
+        if any(kind not in _INPUT_TYPES for kind in self.doc.inputs.values()):
+            load_plugins()  # a pack registers its input types when it is imported
         for name, kind in self.doc.inputs.items():
             if kind not in _INPUT_TYPES:
                 self.err(

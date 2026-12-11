@@ -18,6 +18,8 @@ assert _spec is not None and _spec.loader is not None
 face_demo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(face_demo)
 
+DEMO_INPUTS = type("Document", (), {"inputs": {"images": "image", "frames": "frame_index"}})()
+
 
 def test_a_missing_age_is_json_null() -> None:
     assert face_demo.finite(23.456) == 23.5
@@ -201,6 +203,18 @@ def test_a_gallery_needs_one_gallery_node_for_its_outputs(tmp_path: Path, change
         face_demo.check_embed(face_demo.load_document(other))
 
 
+def test_the_frame_index_is_given_only_to_a_stack_that_reads_it() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.data.readers.video import Frame
+
+    frame = Frame(index=7, time=0.25, image=torch.zeros(3, 4, 4, dtype=torch.uint8))
+    images_only = SimpleNamespace(document=SimpleNamespace(inputs={"images": "image"}))
+    both = SimpleNamespace(document=SimpleNamespace(inputs={"images": "image", "frames": "x"}))
+    assert set(face_demo.frame_inputs(images_only, frame, "cpu")) == {"images"}
+    assert face_demo.frame_inputs(both, frame, "cpu")["frames"].tolist() == [7]
+
+
 def test_an_identity_keeps_its_name_across_galleries() -> None:
     import torch
 
@@ -319,7 +333,7 @@ def test_a_late_output_keeps_its_time_but_not_its_image(monkeypatch: pytest.Monk
     monkeypatch.setattr(face_demo, "detector_node", lambda executor: "det")
     monkeypatch.setattr(face_demo, "control", lambda *args: None)
     frames = (Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8)) for i in range(100))
-    stack = type("Stack", (), {"executor": None})()
+    stack = type("Stack", (), {"executor": None, "document": DEMO_INPUTS})()
     (first, _), (last, _) = face_demo.streamed(stack, frames, "cpu")
     assert (first.index, first.time, first.image.numel()) == (0, 0.0, 0)
     assert last.index == 99 and last.image.numel() == 12
@@ -349,7 +363,7 @@ def test_frames_after_a_pause_keep_their_own_index(monkeypatch: pytest.MonkeyPat
             paused.set() if i in (2, 3, 4) else paused.clear()  # pause during frames 2 to 4
             yield Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8))
 
-    stack = type("Stack", (), {"executor": None})()
+    stack = type("Stack", (), {"executor": None, "document": DEMO_INPUTS})()
     out = face_demo.streamed(stack, frames(), "cpu", paused=paused)
     assert [frame.index for frame, _ in out] == [0, 1, 5, 6, 7]
 
