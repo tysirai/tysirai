@@ -231,3 +231,16 @@ def test_frames_after_a_pause_keep_their_own_index(monkeypatch: pytest.MonkeyPat
     stack = type("Stack", (), {"executor": None})()
     out = face_demo.streamed(stack, frames(), "cpu", paused=paused)
     assert [frame.index for frame, _ in out] == [0, 1, 5, 6, 7]
+
+
+def test_a_label_at_the_edge_stays_inside_the_frame() -> None:
+    pytest.importorskip("cv2")
+    import torch
+
+    image = torch.zeros(3, 120, 160, dtype=torch.uint8)
+    row = {"track": 12, "age": None, "quality": 0.24, "identity": "p2", "box": [150, 0, 8, 8]}
+    bgr = face_demo.draw(image, [row])
+    assert bgr.shape == (120, 160, 3)
+    green = (bgr[..., 1] == 200) & (bgr[..., 0] == 0)
+    rows, cols = green.nonzero()
+    assert rows.min() == 0 and cols.max() <= 159 and cols.min() < 100  # moved left, not cut

@@ -253,15 +253,24 @@ def draw(image: torch.Tensor, rows: list[dict[str, Any]]) -> np.ndarray:
     import cv2
 
     bgr = np.ascontiguousarray(image.permute(1, 2, 0).cpu().numpy()[..., ::-1])
+    height, width = bgr.shape[:2]
+    scale = max(0.6, min(height, width) / 500)  # readable on a small clip and on 1080p
+    thick = max(1, round(scale * 1.5))
+    font, green, black = cv2.FONT_HERSHEY_SIMPLEX, (0, 200, 0), (0, 0, 0)
     for row in rows:
         x, y, w, h = (int(v) for v in row["box"])
         age = "?" if row["age"] is None else f"{row['age']:.0f}"
         label = f"#{row['track']} {age}y q{row['quality']:.2f}"
         if row.get("identity"):
             label += f" {row['identity']}"
-        cv2.rectangle(bgr, (x, y), (x + w, y + h), (0, 200, 0), 2)
-        cv2.putText(bgr, label, (x, max(y - 6, 12)), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
-                    (0, 200, 0), 1, cv2.LINE_AA)  # fmt: skip
+        cv2.rectangle(bgr, (x, y), (x + w, y + h), green, thick + 1)
+        (tw, th), base = cv2.getTextSize(label, font, scale, thick)
+        pad = max(2, thick)
+        lx = min(max(x, 0), max(width - tw - 2 * pad, 0))  # the label stays inside the frame
+        top = y - th - base - 2 * pad  # above the box, or inside it at the top edge
+        ly = top if top >= 0 else max(y, 0)
+        cv2.rectangle(bgr, (lx, ly), (lx + tw + 2 * pad, ly + th + base + 2 * pad), green, -1)
+        cv2.putText(bgr, label, (lx + pad, ly + pad + th), font, scale, black, thick, cv2.LINE_AA)
     return bgr
 
 
