@@ -127,8 +127,10 @@ def runtime(device: str | torch.device) -> dict[str, str]:
     return {key: str(value) for key, value in found.items() if value}
 
 
-def get_rng_states() -> dict[str, Any]:
-    """The random state of every available accelerator type, for an exact resume."""
+def get_rng_states(used: str | torch.device | None = None) -> dict[str, Any]:
+    """The random state of every available accelerator type, for an exact resume. A failure is
+    raised for the type of `used`, the device of the run, and skipped for any other type."""
+    needed = as_device(used).type if used is not None else None
     states = {}
     for kind in ACCELERATORS:
         if not _available(kind):
@@ -137,8 +139,10 @@ def get_rng_states() -> dict[str, Any]:
         get_all = getattr(module, "get_rng_state_all", None)
         try:
             states[kind] = get_all() if get_all is not None else [module.get_rng_state()]
-        except Exception:  # a backend the run does not use must not stop a checkpoint
-            continue
+        except Exception:
+            if kind == needed:  # without it the resume would not be exact
+                raise
+            continue  # a backend the run does not use must not stop a checkpoint
     return states
 
 

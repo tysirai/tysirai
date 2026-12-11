@@ -139,5 +139,8 @@ def test_a_failing_random_state_skips_that_device(fake) -> None:
     def broken() -> list[torch.Tensor]:
         raise RuntimeError("the driver refused")
 
-    fake["npu"].get_rng_state_all = broken  # type: ignore[method-assign]
-    assert devices.get_rng_states() == {}
+    fake["xpu"].available = True
+    fake["xpu"].get_rng_state_all = broken  # type: ignore[method-assign]
+    assert list(devices.get_rng_states("cpu")) == ["npu"]  # xpu is not used by the run
+    with pytest.raises(RuntimeError, match="driver"):
+        devices.get_rng_states("xpu:0")  # the device of the run: no checkpoint without it
