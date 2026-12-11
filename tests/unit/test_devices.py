@@ -50,6 +50,8 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> dict[str, FakeDevice]:
     npu.__version__ = "2.6.0"  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "torch_npu", npu)
     monkeypatch.setattr(torch, "get_device_module", lambda kind: found[kind])
+    # devices.py asks torch.backends.mps, so a Mac would otherwise find its real GPU
+    monkeypatch.setattr(torch.backends.mps, "is_available", lambda: found["mps"].available)
     return found
 
 
@@ -113,12 +115,14 @@ def test_mps_is_found_without_is_available(fake, monkeypatch: pytest.MonkeyPatch
 
 
 def test_an_npu_string_registers_torch_npu_first(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen = []
-    monkeypatch.setattr(devices, "_module", lambda kind: seen.append(kind))
-    assert devices.as_device("cuda:1") == torch.device("cuda:1") and seen == []
-    with pytest.raises(RuntimeError):  # the fake registers nothing, so torch still refuses it
-        devices.as_device("npu:0")
-    assert seen == ["npu"]
+    seen: list[str] = []
+    monkeypatch.setattr(devices, "_module", lambda kind: seen.append(f"register {kind}"))
+    monkeypatch.setattr(torch, "device", lambda name: seen.append(f"parse {name}") or name)
+    devices.as_device("cuda:1")
+    assert seen == ["parse cuda:1"]  # no registration for another type
+    seen.clear()
+    devices.as_device("npu:0")
+    assert seen == ["register npu", "parse npu:0"]
 
 
 def test_a_torch_npu_that_refuses_the_host_counts_as_absent(

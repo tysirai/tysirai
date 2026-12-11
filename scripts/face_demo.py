@@ -47,7 +47,7 @@ import tysirai
 from tysirai.core.schema.graph import load_document
 from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.data.readers.video import Frame, read_video
-from tysirai.devices import default_device
+from tysirai.devices import as_device, default_device
 from tysirai.runtime.stream import StreamExecutor
 
 STACK = Path(__file__).resolve().parents[1] / "examples" / "stacks" / "face_demo.json"
@@ -207,6 +207,7 @@ def main() -> None:
     parser.add_argument("--device", default=default_device(), help="cuda:0, npu:0, cpu, ...")
     parser.add_argument("--trust-code", action="store_true")
     args = parser.parse_args()
+    args.device = str(as_device(args.device))  # registers torch_npu for an npu string
     slots = dict(s.split("=", 1) for s in args.slot)
     check_outputs(args.video, [args.log, args.video_out])
     stack = tysirai.build(args.stack, slots=slots, trust_code=args.trust_code)
