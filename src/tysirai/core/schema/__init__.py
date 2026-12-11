@@ -10,6 +10,7 @@ from tysirai.core.schema.graph import (
     json_schema,
     load_document,
     parse_document,
+    parse_raw,
     read_raw,
 )
 from tysirai.core.schema.nodes import NodeSpec
@@ -25,5 +26,6 @@ __all__ = [
     "json_schema",
     "load_document",
     "parse_document",
+    "parse_raw",
     "read_raw",
 ]

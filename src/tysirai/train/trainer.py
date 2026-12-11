@@ -9,7 +9,9 @@ and runs `recipe.steps` optimizer steps. The output folder holds:
 4. `model/`: the trained model, saved with `save_pretrained` (load it with
    `GraphModel.from_pretrained` or evaluate it as `file://<out>/model`);
 5. `train.json`: the model source, the framework version and the environment; for a graph
-   file, also its git blob id (`graph_blob`), so the run can be tied to the file at a commit.
+   file, also its git blob id (`graph_blob`), so the run can be tied to the file at a commit;
+6. `graph.blob`: that blob id, written when the run starts, so a resume after the graph
+   file changed is refused.
 
 The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the
 random states, so a run stopped and resumed (`resume=True`) gives the same steps as a run
@@ -32,7 +34,7 @@ import torch
 
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
-from tysirai.core.schema.graph import load_document
+from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.train import checkpoint
 from tysirai.train.losses import make_loss, target_filter
 from tysirai.train.recipe import Recipe
@@ -86,6 +88,18 @@ def train(
 
     torch.manual_seed(recipe.seed)
     model, blob = _model(recipe, trust_code)
+    mark = out / "graph.blob"  # the graph of the first step, for every resume
+    if blob is not None:
+        if mark.is_file():
+            if mark.read_text(encoding="utf-8").strip() != blob:
+                raise TrainingError(
+                    f"resume: {recipe.model} changed since the run started; restore it "
+                    "or train in another folder"
+                )
+        elif resume and checkpoint.latest(ckpt_dir) is not None:
+            blob = None  # started before graph.blob existed: the first graph is unknown
+        else:
+            mark.write_text(blob + "\n", encoding="utf-8")
     (input_name,) = _single_input(model)
     rows = data if data is not None else _data(recipe)
     if recipe.data.filter_targets:
@@ -176,14 +190,16 @@ def _model(recipe: Recipe, trust_code: bool) -> tuple[GraphModel, str | None]:
     source = Path(recipe.model)
     blob = None
     if source.suffix in (".json", ".yaml", ".yml") and source.is_file():
-        blob = git_blob(source.read_bytes())
-        risky = [] if trust_code else untrusted_types(load_document(source))
+        content = source.read_bytes()  # read once: the blob is of the graph that is built
+        blob = git_blob(content)
+        document = load_document(parse_raw(content, source))
+        risky = [] if trust_code else untrusted_types(document)
         if risky:
             raise UntrustedCodeError(
                 f"{source.name} names code that building it would run: {risky}. "
                 "Review the file, then train with trust_code=True"
             )
-        model = GraphModel(source)
+        model = GraphModel(document)
     else:
         from tysirai.api import load
 

@@ -8,7 +8,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 - `tysirai train` records the git blob id of the graph file it trains (`graph_blob` in
   `train.json`), and `scripts/training_cards.py` refuses a run whose graph is not the file at
-  the cited commit ([Training](docs/training.md), Section 5).
+  the cited commit ([Training](docs/training.md), Section 5). A resume after the graph file
+  changed is refused.
 
 ## [0.1.0] - 2026-12-11
 

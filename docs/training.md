@@ -96,6 +96,7 @@ Only the two P4B2 graphs were trained.
 | `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states), read with `weights_only=True` |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
 | `train.json` | model source, steps, framework version, environment; for a graph file, its git blob id (`graph_blob`) |
+| `graph.blob` | the git blob id of the graph file when the run started; a resume after the file changed is refused |
 
 ## 3. Exact resume
 

@@ -122,6 +122,25 @@ def test_a_stopped_run_resumes_exactly(tmp_path: Path) -> None:
     assert all(torch.equal(a[k], b[k]) for k in a)
 
 
+def test_resume_refuses_a_changed_graph_file(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
+    out = tmp_path / "run"
+    train(recipe, out, data=_data(), device="cpu", stop_after=5)
+    graph = tmp_path / "graph.json"
+    graph.write_text(graph.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    with pytest.raises(TrainingError, match="changed since the run started"):
+        train(recipe, out, data=_data(), device="cpu", resume=True)
+
+
+def test_a_run_started_without_graph_blob_records_none(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
+    out = tmp_path / "run"
+    train(recipe, out, data=_data(), device="cpu", stop_after=5)
+    (out / "graph.blob").unlink()  # as a run started before graph.blob existed
+    train(recipe, out, data=_data(), device="cpu", resume=True)
+    assert "graph_blob" not in json.loads((out / "train.json").read_text(encoding="utf-8"))
+
+
 def test_recipes_that_do_not_fit_are_refused(tmp_path: Path) -> None:
     with pytest.raises(TrainingError, match="no output"):
         train(_recipe(tmp_path, loss={"type": "ctc", "logits": "cols:nothing"}), tmp_path / "a",
