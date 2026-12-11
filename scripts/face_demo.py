@@ -141,6 +141,15 @@ def check_embed(document: Any) -> None:
     missing = {"identity", "similarity", "gallery"} - set(document.outputs)
     if missing:  # the log reads both once a gallery is set
         raise SystemExit(f"a gallery needs the outputs {sorted(missing)} of the stack")
+    node = document.nodes.get("gallery")  # the node that `set_people` updates
+    wired = all(
+        document.outputs[out] == f"gallery:{out}" for out in ("identity", "similarity", "gallery")
+    )
+    if node is None or node.type != "face.Gallery@2" or not wired:
+        raise SystemExit("a gallery needs `identity`, `similarity` and `gallery` to be the outputs "
+                         "of one `gallery` node of type face.Gallery@2")  # fmt: skip
+    if node.inputs.get("embedding") != "embed:embedding":
+        raise SystemExit("a gallery needs the `gallery` node to read `embed:embedding`")
     ours, theirs = load_document(GALLERY_STACK).nodes, document.nodes
     detector = None  # the node that gives the landmarks: every detector input must come from it
     for name in ("align112", "every112", "embed"):  # the face path, from the image to `embed`

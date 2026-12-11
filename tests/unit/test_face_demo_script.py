@@ -147,6 +147,25 @@ def test_a_gallery_needs_the_identity_outputs(tmp_path: Path) -> None:
         face_demo.check_embed(face_demo.load_document(other))
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"outputs": {"gallery": "other:gallery"}},  # the number from another matcher
+        {"nodes": {"gallery": {"type": "face.Gallery@1"}}},
+        {"nodes": {"gallery": {"inputs": {"embedding": "other:embedding"}}}},
+    ],
+)
+def test_a_gallery_needs_one_gallery_node_for_its_outputs(tmp_path: Path, change: dict) -> None:
+    doc = json.loads((SCRIPT.parents[1] / "examples" / "stacks" / "face_demo.json").read_text())
+    doc["outputs"].update(change.get("outputs", {}))
+    for name, fields in change.get("nodes", {}).items():
+        doc["nodes"][name].update(fields)
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(SystemExit, match="`gallery`"):
+        face_demo.check_embed(face_demo.load_document(other))
+
+
 def test_an_identity_keeps_its_name_across_galleries() -> None:
     import torch
 
