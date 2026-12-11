@@ -138,7 +138,7 @@ def check_embed(document: Any) -> None:
     """Refuse a gallery when the graph (`GraphModel.document` of the running stack) aligns or
     embeds faces otherwise than the gallery stack, so that the two embeddings would not be
     comparable, or does not output what the log reads."""
-    missing = {"identity", "similarity"} - set(document.outputs)
+    missing = {"identity", "similarity", "gallery"} - set(document.outputs)
     if missing:  # the log reads both once a gallery is set
         raise SystemExit(f"a gallery needs the outputs {sorted(missing)} of the stack")
     ours, theirs = load_document(GALLERY_STACK).nodes, document.nodes
@@ -153,11 +153,11 @@ def face_detector(document: Any, components: dict[str, str]) -> str:
     """The model of the component that gives `align112` its landmarks in the running graph
     (`GraphModel.document` and `.components`): the gallery photos must use the same detector."""
     node = document.nodes["align112"].inputs.get("landmarks", "").split(":")[0]
-    found = [model for name, model in components.items() if node.startswith(f"{name}{SEP}")]
-    if len(found) != 1:
+    name = node.split(SEP, 1)[0]  # an inlined node is named <component>__<node>
+    if SEP not in node or name not in components:
         raise SystemExit("a gallery needs the landmarks of `align112` to come from a published "
                          "detector component of the stack")  # fmt: skip
-    return found[0]
+    return components[name]
 
 
 def check_outputs(video: str, outputs: list[str | None]) -> None:
@@ -366,6 +366,7 @@ def main() -> None:
                     who = int(out["identity"][i])
                     row["identity"] = people[who] if who >= 0 else None
                     row["similarity"] = round(float(out["similarity"][i]), 3)
+                    row["gallery"] = int(out["gallery"][i])  # the gallery that gave the match
                 rows.append(row)
                 log.write(json.dumps(row) + "\n")
             faces += len(rows)

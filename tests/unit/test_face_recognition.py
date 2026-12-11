@@ -28,13 +28,16 @@ def test_the_gallery_matches_only_above_the_threshold() -> None:
     probe = torch.stack([a, b * 0.6 + torch.eye(4)[2] * 0.8, torch.eye(4)[3]])
     none = gallery(embedding=probe)
     assert none["identity"].tolist() == [-1, -1, -1]  # no gallery: no identity
+    assert none["gallery"].tolist() == [0, 0, 0]  # no gallery set yet
     gallery.set_gallery(["ann", "bob"], torch.stack([a, b]) * 3)
     out = gallery(embedding=probe)
     assert out["identity"].tolist() == [0, 1, -1]
+    assert out["gallery"].tolist() == [1, 1, 1]  # the first gallery gave these
     assert out["similarity"].tolist() == pytest.approx([1.0, 0.6, 0.0])
     assert not gallery.state_dict() and gallery.names == ["ann", "bob"]
     gallery.set_gallery([], torch.zeros(0, 4))
-    assert gallery(embedding=probe)["identity"].tolist() == [-1, -1, -1]
+    after = gallery(embedding=probe)
+    assert after["identity"].tolist() == [-1, -1, -1] and after["gallery"].tolist() == [2, 2, 2]
     with pytest.raises(ValueError, match="one name"):
         gallery.set_gallery(["ann"], torch.zeros(2, 4))
 

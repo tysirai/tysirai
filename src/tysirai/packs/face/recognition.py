@@ -35,6 +35,7 @@ from tysirai.hosts.pinned import fetch_hub, fetch_pinned
 from tysirai.packs.face.nodes import YUNET_REPOSITORY, YUNET_REVISION
 
 QUALITY = register_tag("face.quality")
+GENERATION = register_tag("id.gallery")
 
 EDIFFIQA_FILE = "models/face_image_quality_assessment_ediffiqa/ediffiqa_tiny_jun2024.onnx"
 EDIFFIQA_SHA256 = "9426c899cc0f01665240cb7d9e7f98e18e24e456c178326c771a43da289bfc6a"
@@ -226,19 +227,21 @@ class AdaFace(Node):
 @register_node("face.Gallery@1")
 class Gallery(Node):
     """The gallery entry closest to each embedding (cosine similarity), or -1 when the best
-    similarity is below `threshold` or no gallery is set."""
+    similarity is below `threshold` or no gallery is set. `gallery` is the number of the gallery
+    that gave the match (0 before the first `set_gallery`, then 1, 2, ...)."""
 
     inputs: ClassVar[dict[str, Port]] = {"embedding": _EMBEDDING}
     outputs: ClassVar[dict[str, Port]] = {
         "identity": Tensor("B", dtype="int64", semantic="id.label"),
         "similarity": Tensor("B", semantic="id.score"),
+        "gallery": Tensor("B", dtype="int64", semantic=GENERATION),
     }
 
     def __init__(self, threshold: float = 0.3) -> None:
         super().__init__()
         self.threshold = threshold
         # plain attributes, never in the state dict; replaced together by set_gallery
-        self._entries: tuple[list[str], torch.Tensor] = ([], torch.zeros(0, 0))
+        self._entries: tuple[list[str], torch.Tensor, int] = ([], torch.zeros(0, 0), 0)
 
     def set_gallery(self, names: Sequence[str], embeddings: torch.Tensor) -> None:
         """Replace the gallery: one name per row of unit-length `embeddings`. An empty list
@@ -246,7 +249,7 @@ class Gallery(Node):
         if len(names) != len(embeddings):
             raise ValueError("one name per embedding")
         gallery = nn.functional.normalize(embeddings.detach().float(), dim=1)
-        self._entries = (list(names), gallery)
+        self._entries = (list(names), gallery, self._entries[2] + 1)
 
     @property
     def names(self) -> list[str]:
@@ -255,16 +258,17 @@ class Gallery(Node):
     def forward(self, **inputs: Any) -> dict[str, Any]:
         embedding = inputs["embedding"].float()
         n = len(embedding)
-        names, gallery = self._entries  # one gallery for the whole call
+        names, gallery, number = self._entries  # one gallery for the whole call
+        used = torch.full((n,), number, dtype=torch.int64)
         if not names or n == 0:
             return {"identity": torch.full((n,), -1, dtype=torch.int64),
-                    "similarity": torch.zeros(n)}  # fmt: skip
+                    "similarity": torch.zeros(n), "gallery": used}  # fmt: skip
         active = gallery.norm(dim=1) > 0  # removed people keep a zero row
         if not bool(active.any()):
             return {"identity": torch.full((n,), -1, dtype=torch.int64),
-                    "similarity": torch.zeros(n)}  # fmt: skip
+                    "similarity": torch.zeros(n), "gallery": used}  # fmt: skip
         sims = embedding @ gallery.to(embedding.device).T
         sims[:, ~active.to(sims.device)] = float("-inf")
         best, index = sims.max(dim=1)
         index = torch.where(best >= self.threshold, index, torch.full_like(index, -1))
-        return {"identity": index.cpu(), "similarity": best.cpu()}
+        return {"identity": index.cpu(), "similarity": best.cpu(), "gallery": used}

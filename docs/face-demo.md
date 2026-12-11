@@ -13,7 +13,7 @@ The face demo runs one graph on a video file or a camera: every face of every fr
 | `age` | slot `age` (MiVOLO v2 by default) | `age:years` per face |
 | `align112`, `every112` | `face.Align5@2` (112 x 112), `face.EveryFace@1` | crops on the template of the quality and recognition models |
 | `quality` | `face.EDifFIQA@1` | `quality` per face; higher is better |
-| `embed`, `gallery` | `face.AdaFace@1`, `face.Gallery@1` | `embedding`, and `identity` and `similarity` when a gallery is set |
+| `embed`, `gallery` | `face.AdaFace@1`, `face.Gallery@1` | `embedding`, and `identity`, `similarity` and `gallery` when a gallery is set |
 | `track` | `face.ByteTrack@1` | `track` per face, kept from frame to frame |
 
 `face.EveryFace@1` turns the padded all-faces output of a detector into one batch of faces, with the box, the score and the index of the image of each face (output `image`). The smaller stacks `face_age_all.json` (age of every face of an image) and `face_age_video.json` (with the tracker) are steps of the same graph.
@@ -29,7 +29,7 @@ python scripts/face_demo.py VIDEO --log faces.jsonl --video-out annotated.mp4 --
 ```
 
 1. `VIDEO` is a video file, or the number of a camera (`0`).
-2. The log has one JSON line per face and frame: `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and with a gallery `identity` and `similarity`. Its first line gives the stack, the slots, the version of TysirAI, the number of people in the gallery, `min_quality` and, per component (`det`, `age`), the model of its slot and, for a published one, the host, the revision and the SHA-256 of each of its files as loaded (`models`), so a recording can be traced to the exact weights. The quality and recognition models are pinned in the code of the nodes (a file SHA-256 and a commit, Section 3), so the version of TysirAI names them; they are not listed in `models`.
+2. The log has one JSON line per face and frame: `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and with a gallery `identity`, `similarity` and `gallery`, the number of the gallery that gave the match (1 for `--gallery`, then one more for each `gallery DIR` command), so a match after a live change can be traced to the gallery that made it. Its first line gives the stack, the slots, the version of TysirAI, the number of people in the gallery, `min_quality` and, per component (`det`, `age`), the model of its slot and, for a published one, the host, the revision and the SHA-256 of each of its files as loaded (`models`), so a recording can be traced to the exact weights. The quality and recognition models are pinned in the code of the nodes (a file SHA-256 and a commit, Section 3), so the version of TysirAI names them; they are not listed in `models`.
 3. `--video-out` writes the frames with a box and a label (`#track age quality name`) per face.
 4. `--min-quality Q` gives no age (null in the log, `?` on the video) to a face whose quality is below Q: a blurred or turned face gives a poor age (TYSIR.md decision 41). Without it, every face gets an age.
 5. `--every N` keeps one frame in N. The tracker matches faces between kept frames, so a large N lets faces move too far and their tracks restart.

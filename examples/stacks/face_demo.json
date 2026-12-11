@@ -103,6 +103,7 @@
     "quality": "quality:quality",
     "identity": "gallery:identity",
     "similarity": "gallery:similarity",
+    "gallery": "gallery:gallery",
     "embedding": "embed:embedding"
   }
 }
