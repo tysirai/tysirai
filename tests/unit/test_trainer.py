@@ -20,7 +20,7 @@ from tysirai.core.node import Node  # noqa: E402
 from tysirai.core.registry import register_node  # noqa: E402
 from tysirai.core.types import Port, Tensor  # noqa: E402
 from tysirai.train.recipe import Recipe  # noqa: E402
-from tysirai.train.trainer import TrainingError, train  # noqa: E402
+from tysirai.train.trainer import TrainingError, git_blob, train  # noqa: E402
 
 
 @register_node("traintest.Columns@1")
@@ -105,7 +105,9 @@ def test_the_loss_goes_down_and_the_model_reads_the_text(tmp_path: Path) -> None
     assert sorted(p.name for p in (out / "checkpoints").iterdir()) == [
         "step-000000100", "step-000000200"
     ]  # fmt: skip
-    assert json.loads((out / "train.json").read_text(encoding="utf-8"))["steps"] == 200
+    record = json.loads((out / "train.json").read_text(encoding="utf-8"))
+    assert record["steps"] == 200
+    assert record["graph_blob"] == git_blob((tmp_path / "graph.json").read_bytes())
 
 
 def test_a_stopped_run_resumes_exactly(tmp_path: Path) -> None:

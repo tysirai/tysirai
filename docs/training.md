@@ -95,7 +95,7 @@ Only the two P4B2 graphs were trained.
 | `log.jsonl` | one line per step: `step`, `loss`, `lr` |
 | `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states), read with `weights_only=True` |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
-| `train.json` | model source, steps, framework version, environment |
+| `train.json` | model source, steps, framework version, environment; for a graph file, its git blob id (`graph_blob`) |
 
 ## 3. Exact resume
 
@@ -129,6 +129,8 @@ python scripts/training_cards.py tysirai/CRNN-MJST-STR --version v1 --run <out> 
    recipe whose model or datasets are not host names (`org/name@version`) is refused, as the
    recipe is published as it was run; the model may also be a graph file of the repository
    (`src/tysirai/...`), which the code commit publishes. The recipe file and such a graph must
-   be files of `tysirai/tysirai` at that commit on GitHub, so push the commit first. Without `--apply` the script prints the section and
-   writes nothing: read it before publishing. A version whose manifest lists a
+   be files of `tysirai/tysirai` at that commit on GitHub, so push the commit first. For such
+   a graph, the blob id that `tysirai train` recorded must equal the blob of the file at the
+   commit: a run that read an edited copy, or that did not record it, is refused. Without
+   `--apply` the script prints the section and writes nothing: read it before publishing. A version whose manifest lists a
    `training.json` of its own is left unchanged.

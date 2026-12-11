@@ -8,7 +8,8 @@ and runs `recipe.steps` optimizer steps. The output folder holds:
 3. `checkpoints/step-<N>/`: the state for exact resume (`tysirai.train.checkpoint`);
 4. `model/`: the trained model, saved with `save_pretrained` (load it with
    `GraphModel.from_pretrained` or evaluate it as `file://<out>/model`);
-5. `train.json`: the model source, the framework version and the environment.
+5. `train.json`: the model source, the framework version and the environment; for a graph
+   file, also its git blob id (`graph_blob`), so the run can be tied to the file at a commit.
 
 The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the
 random states, so a run stopped and resumed (`resume=True`) gives the same steps as a run
@@ -19,6 +20,7 @@ Built on: accelerate, torch, datasets.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -83,7 +85,7 @@ def train(
     out.mkdir(parents=True, exist_ok=True)
 
     torch.manual_seed(recipe.seed)
-    model = _model(recipe, trust_code)
+    model, blob = _model(recipe, trust_code)
     (input_name,) = _single_input(model)
     rows = data if data is not None else _data(recipe)
     if recipe.data.filter_targets:
@@ -159,13 +161,22 @@ def train(
     if step < recipe.steps:
         say(f"stopped at step {step} of {recipe.steps}; resume to continue")
         return out
-    return _finish(out, inner, recipe, accelerator.device)
+    return _finish(out, inner, recipe, accelerator.device, blob)
 
 
-def _model(recipe: Recipe, trust_code: bool) -> GraphModel:
-    """The model of the recipe, with an executor that also returns the scores of the loss."""
+def git_blob(data: bytes) -> str:
+    """The git blob id of a text file, with CRLF read as LF as git stores it."""
+    data = data.replace(b"\r\n", b"\n")
+    return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+
+
+def _model(recipe: Recipe, trust_code: bool) -> tuple[GraphModel, str | None]:
+    """The model of the recipe, with an executor that also returns the scores of the loss,
+    and the git blob id of the graph file it was built from (None for a hosted model)."""
     source = Path(recipe.model)
+    blob = None
     if source.suffix in (".json", ".yaml", ".yml") and source.is_file():
+        blob = git_blob(source.read_bytes())
         risky = [] if trust_code else untrusted_types(load_document(source))
         if risky:
             raise UntrustedCodeError(
@@ -185,7 +196,7 @@ def _model(recipe: Recipe, trust_code: bool) -> GraphModel:
     if recipe.init == "loaded":
         _copy_nodes(model.executor, trained)
     model.executor = trained
-    return model
+    return model, blob
 
 
 def _frames(model: GraphModel, rows: Any, recipe: Recipe, input_name: str) -> int:
@@ -290,7 +301,7 @@ def _cut_log(log: Path, step: int) -> None:
     os.replace(tmp, log)  # the log is replaced whole or not at all
 
 
-def _finish(out: Path, model: GraphModel, recipe: Recipe, device: Any) -> Path:
+def _finish(out: Path, model: GraphModel, recipe: Recipe, device: Any, blob: str | None) -> Path:
     """Save the trained model (as a plain graph model) and the record of the run."""
     from tysirai import __version__
     from tysirai.runs.provenance import environment
@@ -305,5 +316,7 @@ def _finish(out: Path, model: GraphModel, recipe: Recipe, device: Any) -> Path:
         "tysirai": __version__,
         "environment": environment(str(device)),
     }
+    if blob:
+        record["graph_blob"] = blob
     (out / "train.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     return folder
