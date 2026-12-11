@@ -83,14 +83,19 @@ def test_pause_resume_and_gallery_commands() -> None:
     assert paused.is_set()
 
 
-def test_a_gallery_needs_the_embed_node_of_the_gallery_stack(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("node", "args"), [("embed", {"layers": 50}), ("align112", {"margin": 0.4})]
+)
+def test_a_gallery_needs_the_recognition_nodes_of_the_gallery_stack(
+    tmp_path: Path, node: str, args: dict
+) -> None:
     demo = SCRIPT.parents[1] / "examples" / "stacks" / "face_demo.json"
     face_demo.check_embed(str(demo))
     doc = json.loads(demo.read_text())
-    doc["nodes"]["embed"]["args"] = {"layers": 50}
+    doc["nodes"][node]["args"] = {**doc["nodes"][node].get("args", {}), **args}
     other = tmp_path / "other.json"
     other.write_text(json.dumps(doc), encoding="utf-8")
-    with pytest.raises(SystemExit, match="embed"):
+    with pytest.raises(SystemExit, match=node):
         face_demo.check_embed(str(other))
 
 

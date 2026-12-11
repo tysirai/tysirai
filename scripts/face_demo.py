@@ -134,13 +134,14 @@ def effective_slots(stack: str, overrides: dict[str, str]) -> dict[str, str]:
 
 
 def check_embed(stack: str) -> None:
-    """Refuse a gallery when the stack embeds faces with another node than the gallery stack:
+    """Refuse a gallery when the stack aligns or embeds faces otherwise than the gallery stack:
     the two embeddings would not be comparable."""
-    ours = load_document(GALLERY_STACK).nodes["embed"]
-    theirs = load_document(Path(stack)).nodes.get("embed")
-    if theirs is None or (theirs.type, theirs.args) != (ours.type, ours.args):
-        raise SystemExit(f"a gallery needs an `embed` node of type {ours.type} with the "
-                         f"arguments {ours.args} in {Path(stack).name}")  # fmt: skip
+    ours, theirs = load_document(GALLERY_STACK).nodes, load_document(Path(stack)).nodes
+    for name in ("align112", "embed"):  # the recognition preprocessing and model
+        node = theirs.get(name)
+        if node is None or (node.type, node.args) != (ours[name].type, ours[name].args):
+            raise SystemExit(f"a gallery needs a `{name}` node of type {ours[name].type} with "
+                             f"the arguments {ours[name].args} in {Path(stack).name}")  # fmt: skip
 
 
 def check_outputs(video: str, outputs: list[str | None]) -> None:
