@@ -331,9 +331,13 @@ def main() -> None:
         if not enrol:
             check_embed(stack.document)  # the running graph, not the file as it is now
             name, model = face_detector(stack.document, stack.components)
-            built = tysirai.build(
-                GALLERY_STACK, slots={"detector": model}, trust_code=args.trust_code
-            )
+            # never with trust_code: this second resolution of the detector must run no code of
+            # its own before its provenance is compared with the running one
+            try:
+                built = tysirai.build(GALLERY_STACK, slots={"detector": model})
+            except Exception as error:
+                raise SystemExit(f"the gallery stack cannot load {model} without "
+                                 f"--trust-code: {error}") from error  # fmt: skip
             # shortcut: a local detector folder has no provenance, so a change of it in place
             # is not seen; record its files with provenance if local detectors are used for this
             if built.component_provenance.get("det") != stack.component_provenance.get(name):
