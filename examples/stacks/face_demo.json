@@ -1,7 +1,8 @@
 {
   "schema": "graph/1",
   "inputs": {
-    "images": "image"
+    "images": "image",
+    "frames": "frame_index"
   },
   "slots": {
     "detector": "tysirai/YuNet-FaceDet@v1",
@@ -44,12 +45,13 @@
       }
     },
     "track": {
-      "type": "face.ByteTrack@1",
+      "type": "face.ByteTrack@2",
       "inputs": {
         "boxes": "every:boxes",
         "scores": "every:scores",
         "image": "every:image",
-        "valid": "det:valid"
+        "valid": "det:valid",
+        "frames": "frames"
       }
     },
     "align112": {

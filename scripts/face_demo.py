@@ -270,7 +270,9 @@ def streamed(
     """Run the stack on `frames` with the stream executor; the input keeps the newest frame.
     `paced` gives the frames at their time (a video file) instead of as fast as they come;
     `gallery` is the `gallery DIR` command and `paused` the event of `pause` (`control`)."""
-    stream = StreamExecutor(stack.executor, edges={"images": EdgeSpec(policy="LIFO", max=1)})
+    # the frame index is small: a long FIFO, so the source never waits for the tracker
+    edges = {"images": EdgeSpec(policy="LIFO", max=1), "frames": EdgeSpec(max=4096)}
+    stream = StreamExecutor(stack.executor, edges=edges)
     detector = detector_node(stack.executor)
     paused = paused or threading.Event()
     threading.Thread(
@@ -294,7 +296,7 @@ def streamed(
             if old is not None:  # still waited for: keep its index and time, free its image
                 kept[sent - IMAGES] = replace(old, image=NO_IMAGE)
             sent += 1
-            yield {"images": frame.image[None].to(device)}
+            yield {"images": frame.image[None].to(device), "frames": frame_tensor(frame)}
 
     for seq, out in stream.run_indexed(inputs()):
         for old in [k for k in list(kept) if k < seq]:  # frames dropped by the LIFO input
@@ -302,6 +304,11 @@ def streamed(
         done += 1
         yield kept.pop(seq), out
     print(f"skipped frames: {read - done - held} of {read}, paused: {held}", file=sys.stderr)
+
+
+def frame_tensor(frame: Frame) -> torch.Tensor:
+    """The `frames` input of the stack: the index of the frame in the video."""
+    return torch.tensor([frame.index], dtype=torch.int64)
 
 
 def frame_rate(source: str | int) -> float:
@@ -400,7 +407,10 @@ def main() -> None:
         results = (
             streamed(stack, frames, args.device, not isinstance(source, int), gallery)
             if args.stream
-            else ((f, stack(images=f.image[None].to(args.device))) for f in frames)
+            else (
+                (f, stack(images=f.image[None].to(args.device), frames=frame_tensor(f)))
+                for f in frames
+            )
         )
         for frame, out in results:
             rows = []

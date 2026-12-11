@@ -24,6 +24,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `face.Gallery@1`, plus `gallery`, the number of the gallery that gave each match, which the log
   records, and a removed person (a row of zeros) never matches. `face.Gallery@1` is unchanged
   in its outputs and now replaces its names and embeddings in one assignment.
+- `face.ByteTrack@2`: ByteTrack that also reads the index of each frame (input type
+  `frame_index`) and moves its tracks over the frames skipped since its last call; the face demo
+  uses it, so `--stream` keeps the track of a face across skipped frames.
 
 ## [0.1.0] - 2026-12-11
 

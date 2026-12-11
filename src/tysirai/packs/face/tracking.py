@@ -3,6 +3,11 @@
 `face.ByteTrack@1` gives each face a track id that is kept from frame to frame. It is stateful:
 each call is the next frames of one video, in order; `reset()` starts a new video.
 
+`face.ByteTrack@2` also reads the index of each frame in the video (graph input type
+`frame_index`). When frames were skipped since its last call (the `--stream` mode of the face
+demo drops the frames it cannot follow), it moves its tracks over each skipped frame before
+matching, so it predicts over the real gap and keeps the track of a face that moved.
+
 Built on: supervision (ByteTrack, MIT), numpy, torch.
 """
 
@@ -14,14 +19,17 @@ from typing import Any, ClassVar
 import numpy as np
 import torch
 
+from tysirai.core.graph import register_input_type
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, register_tag
 from tysirai.packs.face.nodes import DETECTIONS, IMAGE_INDEX
 
 TRACK = register_tag("face.track")
+FRAME_INDEX = register_tag("video.frame")
+register_input_type("frame_index", Tensor("B", dtype="int64", semantic=FRAME_INDEX))
 
-__all__ = ["TRACK", "ByteTrack"]
+__all__ = ["FRAME_INDEX", "TRACK", "ByteTrack", "ByteTrackFrames"]
 
 
 def _supervision() -> Any:
@@ -89,3 +97,44 @@ class ByteTrack(Node):
             if len(kept):
                 track[kept.data["row"]] = kept.tracker_id
         return {"track": torch.from_numpy(track)}
+
+
+@register_node("face.ByteTrack@2")
+class ByteTrackFrames(ByteTrack):
+    """`face.ByteTrack@1` with the index of each frame in the video (`frames`, one per image of
+    the batch): the frames skipped since the last call move the tracks without detections (at
+    most `lost_frames + 1` of them: by then every track is lost), then the frame is matched. A
+    frame index that does not grow starts a new video."""
+
+    inputs: ClassVar[dict[str, Port]] = {
+        **ByteTrack.inputs,
+        "frames": Tensor("B", dtype="int64", semantic=FRAME_INDEX),
+    }
+
+    def reset(self) -> None:
+        super().reset()
+        self.last: int | None = None
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        frames = inputs["frames"].cpu().tolist()
+        if len(frames) != inputs["valid"].shape[0]:
+            raise ValueError("frames: one index per image")
+        rows = inputs["image"].cpu()
+        track = torch.full((len(rows),), -1, dtype=torch.int64)
+        for b, index in enumerate(frames):  # one call of the parent per frame, after its gap
+            if self.last is not None and index <= self.last:
+                self.reset()
+            if self.last is not None:
+                skipped = min(index - self.last - 1, self.settings["lost_track_buffer"] + 1)
+                for _ in range(skipped):
+                    self.tracker.update_with_detections(_supervision().Detections.empty())
+            self.last = index
+            mine = rows == b
+            out = super().forward(
+                boxes=inputs["boxes"][mine],
+                scores=inputs["scores"][mine],
+                image=torch.zeros(int(mine.sum()), dtype=torch.int64),
+                valid=inputs["valid"][b : b + 1],
+            )
+            track[mine] = out["track"]
+        return {"track": track}
