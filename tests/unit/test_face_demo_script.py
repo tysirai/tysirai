@@ -99,6 +99,18 @@ def test_a_gallery_needs_the_recognition_nodes_of_the_gallery_stack(
         face_demo.check_embed(face_demo.load_document(other))
 
 
+def test_the_gallery_detector_is_the_one_that_feeds_the_alignment() -> None:
+    from types import SimpleNamespace
+
+    def graph(landmarks: str) -> SimpleNamespace:
+        return SimpleNamespace(nodes={"align112": SimpleNamespace(inputs={"landmarks": landmarks})})
+
+    components = {"age": "tysirai/MiVOLO-v2-Age@v1", "faces": "file:///det"}
+    assert face_demo.face_detector(graph("faces__detect:landmarks"), components) == "file:///det"
+    with pytest.raises(SystemExit, match="detector"):
+        face_demo.face_detector(graph("my_landmarks:landmarks"), components)
+
+
 def test_a_gallery_needs_the_identity_outputs(tmp_path: Path) -> None:
     doc = json.loads((SCRIPT.parents[1] / "examples" / "stacks" / "face_demo.json").read_text())
     del doc["outputs"]["identity"]

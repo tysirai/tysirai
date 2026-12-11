@@ -52,6 +52,7 @@ import numpy as np
 import torch
 
 import tysirai
+from tysirai.core.compose import SEP
 from tysirai.core.schema.graph import load_document
 from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.data.readers.video import Frame, read_video
@@ -146,6 +147,17 @@ def check_embed(document: Any) -> None:
         if node is None or (node.type, node.args) != (ours[name].type, ours[name].args):
             raise SystemExit(f"a gallery needs a `{name}` node of type {ours[name].type} with "
                              f"the arguments {ours[name].args} in the stack")  # fmt: skip
+
+
+def face_detector(document: Any, components: dict[str, str]) -> str:
+    """The model of the component that gives `align112` its landmarks in the running graph
+    (`GraphModel.document` and `.components`): the gallery photos must use the same detector."""
+    node = document.nodes["align112"].inputs.get("landmarks", "").split(":")[0]
+    found = [model for name, model in components.items() if node.startswith(f"{name}{SEP}")]
+    if len(found) != 1:
+        raise SystemExit("a gallery needs the landmarks of `align112` to come from a published "
+                         "detector component of the stack")  # fmt: skip
+    return found[0]
 
 
 def check_outputs(video: str, outputs: list[str | None]) -> None:
@@ -316,8 +328,7 @@ def main() -> None:
     def gallery(folder: Path) -> int:
         if not enrol:
             check_embed(stack.document)  # the running graph, not the file as it is now
-            # the detector the running stack was built with (its `det` component)
-            detector = {"detector": stack.components["det"]} if "det" in stack.components else {}
+            detector = {"detector": face_detector(stack.document, stack.components)}
             built = tysirai.build(GALLERY_STACK, slots=detector, trust_code=args.trust_code)
             enrol.append(built.to(args.device).eval())
         with torch.inference_mode():  # also in the control thread
