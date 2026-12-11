@@ -133,19 +133,19 @@ def effective_slots(stack: str, overrides: dict[str, str]) -> dict[str, str]:
     return {**load_document(Path(stack)).slots, **overrides}  # JSON or YAML, as build() reads it
 
 
-def check_embed(stack: str) -> None:
-    """Refuse a gallery when the stack aligns or embeds faces otherwise than the gallery stack:
-    the two embeddings would not be comparable."""
-    document = load_document(Path(stack))
+def check_embed(document: Any) -> None:
+    """Refuse a gallery when the graph (`GraphModel.document` of the running stack) aligns or
+    embeds faces otherwise than the gallery stack, so that the two embeddings would not be
+    comparable, or does not output what the log reads."""
     missing = {"identity", "similarity"} - set(document.outputs)
     if missing:  # the log reads both once a gallery is set
-        raise SystemExit(f"a gallery needs the outputs {sorted(missing)} in {Path(stack).name}")
+        raise SystemExit(f"a gallery needs the outputs {sorted(missing)} of the stack")
     ours, theirs = load_document(GALLERY_STACK).nodes, document.nodes
     for name in ("align112", "embed"):  # the recognition preprocessing and model
         node = theirs.get(name)
         if node is None or (node.type, node.args) != (ours[name].type, ours[name].args):
             raise SystemExit(f"a gallery needs a `{name}` node of type {ours[name].type} with "
-                             f"the arguments {ours[name].args} in {Path(stack).name}")  # fmt: skip
+                             f"the arguments {ours[name].args} in the stack")  # fmt: skip
 
 
 def check_outputs(video: str, outputs: list[str | None]) -> None:
@@ -315,7 +315,7 @@ def main() -> None:
 
     def gallery(folder: Path) -> int:
         if not enrol:
-            check_embed(args.stack)
+            check_embed(stack.document)  # the running graph, not the file as it is now
             used = effective_slots(args.stack, slots)  # the detector the stack really uses
             detector = {"detector": used["detector"]} if "detector" in used else {}
             built = tysirai.build(GALLERY_STACK, slots=detector, trust_code=args.trust_code)
