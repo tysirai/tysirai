@@ -15,9 +15,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   the host, revision and file SHA-256 of each published component (`GraphModel.component_provenance`,
   kept by `compose`). The gallery photos are
   embedded by `examples/stacks/face_gallery.json`. The labels of the annotated video are larger
-  (scaled to the frame), on a filled background, and stay inside the frame (a label wider than the frame is cut at its right edge). `face.Gallery@1` replaces its names and
-  embeddings in one assignment and outputs `gallery`, the number of the gallery that gave each
-  match, which the log records.
+  (scaled to the frame), on a filled background, and stay inside the frame (a label wider than the frame is cut at its right edge). `face.Gallery@2` (used by the demo stack): as
+  `face.Gallery@1`, plus `gallery`, the number of the gallery that gave each match, which the log
+  records, and a removed person (a row of zeros) never matches. `face.Gallery@1` is unchanged
+  in its outputs and now replaces its names and embeddings in one assignment.
 
 ## [0.1.0] - 2026-12-11
 

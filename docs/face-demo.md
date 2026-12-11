@@ -13,7 +13,7 @@ The face demo runs one graph on a video file or a camera: every face of every fr
 | `age` | slot `age` (MiVOLO v2 by default) | `age:years` per face |
 | `align112`, `every112` | `face.Align5@2` (112 x 112), `face.EveryFace@1` | crops on the template of the quality and recognition models |
 | `quality` | `face.EDifFIQA@1` | `quality` per face; higher is better |
-| `embed`, `gallery` | `face.AdaFace@1`, `face.Gallery@1` | `embedding`, and `identity`, `similarity` and `gallery` when a gallery is set |
+| `embed`, `gallery` | `face.AdaFace@1`, `face.Gallery@2` | `embedding`, and `identity`, `similarity` and `gallery` when a gallery is set |
 | `track` | `face.ByteTrack@1` | `track` per face, kept from frame to frame |
 
 `face.EveryFace@1` turns the padded all-faces output of a detector into one batch of faces, with the box, the score and the index of the image of each face (output `image`). The smaller stacks `face_age_all.json` (age of every face of an image) and `face_age_video.json` (with the tracker) are steps of the same graph.
@@ -45,7 +45,7 @@ python scripts/face_demo.py VIDEO --log faces.jsonl --video-out annotated.mp4 --
 2. **Tracking.** `face.ByteTrack@1` is ByteTrack (Zhang et al., ECCV 2022) from `supervision` 0.30.0 (MIT), the last release that has it without `opencv-python`; the `tracking` extra installs it. The node is stateful: each call is the next frames of one video, and `reset()` starts a new one. A face that starts no track gets -1.
 3. **Quality.** `face.EDifFIQA@1` is eDifFIQA(T) (Babnik et al., IEEE TBIOM 2024) from the OpenCV Zoo (`ediffiqa_tiny_jun2024.onnx`, CC BY 4.0, 7,272,678 bytes), at the commit of YuNet, run by OpenCV on the RGB face scaled to [-1, 1].
 4. **Recognition.** `face.AdaFace@1` is the AdaFace IR-101 of CVLface trained on WebFace4M (`minchul/cvlface_adaface_ir101_webface4m` at commit `f2b38d9e`). The IResNet is ported from the CVLface code (MIT) with the same module names; it loads `model.safetensors` (260,980,552 bytes, SHA-256 checked), never the pickle files of the repository. On 8 random inputs it gives the same embeddings as the CVLface network with the same weights (largest difference 0.0, float32 on CPU). The output is the unit-length 512-dimensional embedding.
-5. **Gallery.** `face.Gallery@1` gives the closest gallery entry by cosine similarity, or -1 below `threshold` (0.3). It holds no gallery until `set_gallery(names, embeddings)` is called, and the gallery is never saved with the model. A row of zeros (a person of an earlier gallery) never matches.
+5. **Gallery.** `face.Gallery@2` gives the closest gallery entry by cosine similarity, or -1 below `threshold` (0.3). It holds no gallery until `set_gallery(names, embeddings)` is called, and the gallery is never saved with the model. A row of zeros (a person of an earlier gallery) never matches, and `gallery` gives the number of the gallery used. `face.Gallery@1`, released in 0.1.0, is unchanged: it has no `gallery` output and does not skip rows of zeros.
 
 ## 4. The gallery and privacy
 

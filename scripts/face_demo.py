@@ -149,15 +149,17 @@ def check_embed(document: Any) -> None:
                              f"the arguments {ours[name].args} in the stack")  # fmt: skip
 
 
-def face_detector(document: Any, components: dict[str, str]) -> str:
-    """The model of the component that gives `align112` its landmarks in the running graph
-    (`GraphModel.document` and `.components`): the gallery photos must use the same detector."""
+def face_detector(document: Any, components: dict[str, str]) -> tuple[str, str]:
+    """The name and model of the component that gives `align112` its landmarks in the running
+    graph (`GraphModel.document` and `.components`): the gallery photos must use the same
+    detector. An inlined node is named `<component>__<node>`, and a name may itself hold `__`,
+    so two components can claim a node; that is refused unless both are the same model."""
     node = document.nodes["align112"].inputs.get("landmarks", "").split(":")[0]
-    name = node.split(SEP, 1)[0]  # an inlined node is named <component>__<node>
-    if SEP not in node or name not in components:
-        raise SystemExit("a gallery needs the landmarks of `align112` to come from a published "
+    owners = {name: model for name, model in components.items() if node.startswith(f"{name}{SEP}")}
+    if len(set(owners.values())) != 1:
+        raise SystemExit("a gallery needs the landmarks of `align112` to come from one published "
                          "detector component of the stack")  # fmt: skip
-    return components[name]
+    return next(iter(owners.items()))
 
 
 def check_outputs(video: str, outputs: list[str | None]) -> None:
@@ -328,8 +330,14 @@ def main() -> None:
     def gallery(folder: Path) -> int:
         if not enrol:
             check_embed(stack.document)  # the running graph, not the file as it is now
-            detector = {"detector": face_detector(stack.document, stack.components)}
-            built = tysirai.build(GALLERY_STACK, slots=detector, trust_code=args.trust_code)
+            name, model = face_detector(stack.document, stack.components)
+            built = tysirai.build(
+                GALLERY_STACK, slots={"detector": model}, trust_code=args.trust_code
+            )
+            # shortcut: a local detector folder has no provenance, so a change of it in place
+            # is not seen; record its files with provenance if local detectors are used for this
+            if built.component_provenance.get("det") != stack.component_provenance.get(name):
+                raise SystemExit(f"the detector {model} resolved to other files than at start")
             enrol.append(built.to(args.device).eval())
         with torch.inference_mode():  # also in the control thread
             names, means = load_gallery(enrol[0], folder, args.device)

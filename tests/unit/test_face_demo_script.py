@@ -106,9 +106,16 @@ def test_the_gallery_detector_is_the_one_that_feeds_the_alignment() -> None:
         return SimpleNamespace(nodes={"align112": SimpleNamespace(inputs={"landmarks": landmarks})})
 
     components = {"age": "tysirai/MiVOLO-v2-Age@v1", "faces": "file:///det"}
-    assert face_demo.face_detector(graph("faces__detect:landmarks"), components) == "file:///det"
+    found = face_demo.face_detector(graph("faces__detect:landmarks"), components)
+    assert found == ("faces", "file:///det")
     with pytest.raises(SystemExit, match="detector"):
         face_demo.face_detector(graph("my_landmarks:landmarks"), components)
+    # `a` (inner node b__x) and `a__b` (inner node x) both claim a__b__x
+    nested = {"a": "file:///one", "a__b": "file:///two"}
+    with pytest.raises(SystemExit, match="one published"):
+        face_demo.face_detector(graph("a__b__x:landmarks"), nested)
+    same = {"a": "file:///one", "a__b": "file:///one"}
+    assert face_demo.face_detector(graph("a__b__x:landmarks"), same)[1] == "file:///one"
 
 
 def test_a_gallery_needs_the_identity_outputs(tmp_path: Path) -> None:
