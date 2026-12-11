@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 
 import pytest
+import torch
 import yaml
 
 SCRIPT = Path(__file__).parents[2] / "scripts" / "face_demo.py"
@@ -117,6 +118,40 @@ def test_a_gallery_needs_the_face_path_of_the_gallery_stack(
     other.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match=f"`{port}` of `{node}`"):
         face_demo.check_embed(face_demo.load_document(other))
+
+
+def test_the_gallery_detector_must_be_a_node_of_the_component() -> None:
+    from types import SimpleNamespace
+
+    def model(nodes: dict, landmarks: str = "") -> SimpleNamespace:
+        spec = {k: SimpleNamespace(type="face.YuNet@1", args=a) for k, (a, _) in nodes.items()}
+        if landmarks:
+            spec["align112"] = SimpleNamespace(inputs={"landmarks": landmarks})
+        layers = {k: torch.nn.Linear(2, 2) for k in nodes}
+        for k, (_, w) in nodes.items():
+            torch.nn.init.constant_(layers[k].weight, w)
+            torch.nn.init.zeros_(layers[k].bias)
+        executor = SimpleNamespace(node=lambda k: layers[k])
+        return SimpleNamespace(document=SimpleNamespace(nodes=spec), executor=executor)
+
+    built = model({"det__detect": ({"score": 0.6}, 1.0)})
+    same = model({"faces__detect": ({"score": 0.6}, 1.0)}, "faces__detect:landmarks")
+    face_demo.check_detector(same, built, "faces")
+    for running in (
+        model({"faces__fake": ({"score": 0.6}, 1.0)}, "faces__fake:landmarks"),  # top level
+        model({"faces__detect": ({"score": 0.9}, 1.0)}, "faces__detect:landmarks"),
+        model({"faces__detect": ({"score": 0.6}, 2.0)}, "faces__detect:landmarks"),  # weights
+    ):
+        with pytest.raises(SystemExit, match="not the detector"):
+            face_demo.check_detector(running, built, "faces")
+
+
+def test_an_unreadable_photo_refuses_the_gallery(tmp_path: Path) -> None:
+    pytest.importorskip("cv2")
+    (tmp_path / "ann").mkdir()
+    (tmp_path / "ann" / "1.jpg").write_bytes(b"not an image")
+    with pytest.raises(SystemExit, match="cannot read"):
+        face_demo.load_gallery(lambda **_: {}, tmp_path, "cpu")
 
 
 def test_the_gallery_detector_is_the_one_that_feeds_the_alignment() -> None:

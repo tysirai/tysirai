@@ -77,8 +77,8 @@ def load_gallery(stack: Any, folder: Path, device: str) -> tuple[list[str], torc
             if photo.suffix.lower() not in PHOTOS:
                 continue
             bgr = cv2.imread(str(photo))
-            if bgr is None:
-                continue
+            if bgr is None:  # refused, so the gallery in use stays as it is
+                raise SystemExit(f"{photo}: cannot read this photo")
             image = torch.from_numpy(bgr[..., ::-1].copy()).permute(2, 0, 1)[None]
             out = stack(images=image.to(device))
             if len(out["boxes"]):
@@ -180,6 +180,23 @@ def face_detector(document: Any, components: dict[str, str]) -> tuple[str, str]:
         raise SystemExit("a gallery needs the landmarks of `align112` to come from one published "
                          "detector component of the stack")  # fmt: skip
     return next(iter(owners.items()))
+
+
+def check_detector(stack: Any, built: Any, name: str) -> None:
+    """Refuse a gallery when the node that gives `align112` its landmarks in the running graph
+    is not the same as its twin in the gallery stack `built` (detector component `det`): same
+    type, arguments and weights. A top-level node named `<name>__x` is not part of the
+    component, and this check refuses it."""
+    node = stack.document.nodes["align112"].inputs["landmarks"].split(":")[0]
+    twin = f"det{SEP}{node[len(name) + len(SEP) :]}"
+    ours, theirs = stack.document.nodes[node], built.document.nodes.get(twin)
+    same = theirs is not None and (ours.type, ours.args) == (theirs.type, theirs.args)
+    if same:
+        a = stack.executor.node(node).state_dict()
+        b = built.executor.node(twin).state_dict()
+        same = a.keys() == b.keys() and all(torch.equal(a[k].cpu(), b[k].cpu()) for k in a)
+    if not same:
+        raise SystemExit(f"`{node}` is not the detector of the component `{name}`")
 
 
 def check_outputs(video: str, outputs: list[str | None]) -> None:
@@ -362,6 +379,7 @@ def main() -> None:
             # is not seen; record its files with provenance if local detectors are used for this
             if built.component_provenance.get("det") != stack.component_provenance.get(name):
                 raise SystemExit(f"the detector {model} resolved to other files than at start")
+            check_detector(stack, built, name)
             enrol.append(built.to(args.device).eval())
         with torch.inference_mode():  # also in the control thread
             names, means = load_gallery(enrol[0], folder, args.device)
