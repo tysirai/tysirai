@@ -85,7 +85,7 @@
       }
     },
     "gallery": {
-      "type": "face.Gallery@1",
+      "type": "face.Gallery@2",
       "args": {
         "threshold": 0.3
       },
@@ -103,6 +103,7 @@
     "quality": "quality:quality",
     "identity": "gallery:identity",
     "similarity": "gallery:similarity",
+    "gallery": "gallery:gallery",
     "embedding": "embed:embedding"
   }
 }

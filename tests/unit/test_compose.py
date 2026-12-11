@@ -131,6 +131,23 @@ def test_a_stack_equals_its_components_run_one_after_the_other(parts: dict[str, 
     assert torch.equal(got["score"], expected)
     assert sorted(stack.graph.nodes) == ["det__n", "head__n"]
     assert stack.components == {"det": parts["det2"], "head": parts["head"]}
+    assert stack.component_provenance == {}  # local folders: nothing published to record
+
+
+def test_a_stack_keeps_the_provenance_of_its_published_components(
+    parts: dict[str, str],
+) -> None:
+    def open_model(name: str) -> GraphModel:
+        model = GraphModel.from_pretrained(name.removeprefix("file://"))
+        if name == parts["head"]:
+            model.provenance = {"name": "org/head@v1", "files": {"model.safetensors": "ab"}}
+        return model
+
+    slots = {"detector": parts["det2"], "head": parts["head"]}
+    stack = compose(STACK, open_model, slots=slots)
+    assert stack.component_provenance == {
+        "head": {"name": "org/head@v1", "files": {"model.safetensors": "ab"}}
+    }
 
 
 def test_a_component_is_swapped_by_its_slot(parts: dict[str, str]) -> None:
