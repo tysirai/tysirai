@@ -33,9 +33,9 @@ def environment(device: str) -> dict[str, Any]:
         "libraries": {name: _version(name) for name in LIBRARIES},
         "device": device,
     }
-    if device.startswith("cuda") and torch.cuda.is_available():
-        index = torch.device(device).index or 0
-        record["gpu"] = torch.cuda.get_device_name(index)
-        record["cuda"] = torch.version.cuda
-        record["hip"] = getattr(torch.version, "hip", None)
+    if torch.device(device).type != "cpu":
+        from tysirai.devices import device_name, runtime
+
+        record["gpu"] = device_name(device)  # any accelerator: NVIDIA, AMD, Ascend, ...
+        record.update(runtime(device))  # cuda, hip, xpu or torch_npu
     return record

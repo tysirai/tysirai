@@ -20,14 +20,23 @@ import torch
 from safetensors.torch import load_file, save_file
 from torch import nn
 
+from tysirai.devices import get_rng_states, set_rng_states
+
 WEIGHTS = "model.safetensors"
 STATE = "state.pt"
 
 
 def save(
-    folder: Path, step: int, model: nn.Module, optimizer: Any, schedule: Any, scaler: Any = None
+    folder: Path,
+    step: int,
+    model: nn.Module,
+    optimizer: Any,
+    schedule: Any,
+    scaler: Any = None,
+    device: Any = None,
 ) -> Path:
-    """Write the checkpoint of `step` under `folder`; return its path."""
+    """Write the checkpoint of `step` under `folder`; return its path. The random state of
+    `device` (the device of the run) must be read, or no checkpoint is written."""
     target = folder / f"step-{step:09d}"
     tmp = folder / f".step-{step:09d}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
@@ -35,12 +44,14 @@ def save(
     # copies: cuDNN packs LSTM weights into one shared buffer, which save_model refuses
     weights = {k: v.detach().to("cpu").contiguous().clone() for k, v in model.state_dict().items()}
     save_file(weights, str(tmp / WEIGHTS))
+    rng = get_rng_states(device)
     state = {
         "step": step,
         "optimizer": optimizer.state_dict(),
         "schedule": schedule.state_dict(),
         "rng": torch.get_rng_state(),
-        "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+        "device_rng": rng,  # every available accelerator type
+        "cuda_rng": rng.get("cuda", []),  # still read by TysirAI 0.1.0
         "scaler": scaler.state_dict() if scaler is not None else {},
     }
     torch.save(state, tmp / STATE)
@@ -66,6 +77,6 @@ def load(
     if scaler is not None and state.get("scaler"):
         scaler.load_state_dict(state["scaler"])
     torch.set_rng_state(state["rng"])
-    if state["cuda_rng"] and torch.cuda.is_available():
-        torch.cuda.set_rng_state_all(state["cuda_rng"])
+    # checkpoints written before device_rng hold the CUDA states as cuda_rng
+    set_rng_states(state.get("device_rng", {"cuda": state.get("cuda_rng", [])}))
     return int(state["step"])
