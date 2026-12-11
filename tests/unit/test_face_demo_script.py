@@ -202,3 +202,32 @@ def test_a_late_output_keeps_its_time_but_not_its_image(monkeypatch: pytest.Monk
     (first, _), (last, _) = face_demo.streamed(stack, frames, "cpu")
     assert (first.index, first.time, first.image.numel()) == (0, 0.0, 0)
     assert last.index == 99 and last.image.numel() == 12
+
+
+def test_frames_after_a_pause_keep_their_own_index(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+
+    import torch
+
+    from tysirai.data.readers.video import Frame
+
+    class Stream:  # every input comes out, numbered from 0 as the stream executor does
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def run_indexed(self, inputs):  # type: ignore[no-untyped-def]
+            yield from ((seq, {}) for seq, _ in enumerate(inputs))
+
+    monkeypatch.setattr(face_demo, "StreamExecutor", Stream)
+    monkeypatch.setattr(face_demo, "detector_node", lambda executor: "det")
+    monkeypatch.setattr(face_demo, "control", lambda *args: None)
+    paused = threading.Event()
+
+    def frames():  # type: ignore[no-untyped-def]
+        for i in range(8):
+            paused.set() if i in (2, 3, 4) else paused.clear()  # pause during frames 2 to 4
+            yield Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8))
+
+    stack = type("Stack", (), {"executor": None})()
+    out = face_demo.streamed(stack, frames(), "cpu", paused=paused)
+    assert [frame.index for frame, _ in out] == [0, 1, 5, 6, 7]

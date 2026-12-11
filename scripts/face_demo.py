@@ -192,33 +192,40 @@ def control(
 
 
 def streamed(
-    stack: Any, frames: Iterator[Frame], device: str, paced: bool = False, gallery: Any = None
+    stack: Any,
+    frames: Iterator[Frame],
+    device: str,
+    paced: bool = False,
+    gallery: Any = None,
+    paused: threading.Event | None = None,
 ) -> Iterator[tuple[Frame, dict[str, Any]]]:
     """Run the stack on `frames` with the stream executor; the input keeps the newest frame.
     `paced` gives the frames at their time (a video file) instead of as fast as they come;
-    `gallery` is the `gallery DIR` command (`control`)."""
+    `gallery` is the `gallery DIR` command and `paused` the event of `pause` (`control`)."""
     stream = StreamExecutor(stack.executor, edges={"images": EdgeSpec(policy="LIFO", max=1)})
     detector = detector_node(stack.executor)
-    paused = threading.Event()
+    paused = paused or threading.Event()
     threading.Thread(
         target=control, args=(stream, detector, sys.stdin, paused, gallery), daemon=True
     ).start()
-    kept: dict[int, Frame] = {}
-    read, done, held = 0, 0, 0
+    kept: dict[int, Frame] = {}  # by the number of the input given to the stream
+    read, sent, done, held = 0, 0, 0, 0
 
     def inputs() -> Iterator[dict[str, Any]]:
-        nonlocal read, held
+        nonlocal read, sent, held
         start = time.monotonic()
-        for read, frame in enumerate(frames, 1):
+        for frame in frames:
+            read += 1
             if paced:  # a file is read at its own frame rate, as a camera would give it
                 time.sleep(max(0.0, frame.time - (time.monotonic() - start)))
             if paused.is_set():  # read and dropped: the video goes on, as a camera does
                 held += 1
                 continue
-            kept[read - 1] = frame
-            old = kept.get(read - 1 - IMAGES)
+            kept[sent] = frame  # not by `read`: the paused frames are not inputs
+            old = kept.get(sent - IMAGES)
             if old is not None:  # still waited for: keep its index and time, free its image
-                kept[read - 1 - IMAGES] = replace(old, image=NO_IMAGE)
+                kept[sent - IMAGES] = replace(old, image=NO_IMAGE)
+            sent += 1
             yield {"images": frame.image[None].to(device)}
 
     for seq, out in stream.run_indexed(inputs()):
