@@ -74,6 +74,16 @@ def test_timing_memory_and_name_go_to_the_module_of_the_device(fake) -> None:
     assert fake["cuda"].calls == [] and devices.peak_memory_gb("cuda") is None
 
 
+def test_the_run_record_names_any_accelerator(fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.runs.provenance import environment
+
+    fake["xpu"].available = True
+    monkeypatch.setattr(torch.version, "xpu", "20250101", raising=False)
+    record = environment("xpu:0")
+    assert record["gpu"] == "Fake 0" and record["xpu"] == "20250101"
+    assert "gpu" not in environment("cpu")
+
+
 def test_the_cpu_needs_no_accelerator() -> None:
     devices.synchronize("cpu")
     devices.reset_peak_memory("cpu")
@@ -87,5 +97,5 @@ def test_random_states_round_trip_and_old_checkpoints_still_load(fake) -> None:
     fake["npu"].state = []
     devices.set_rng_states(states)
     assert fake["npu"].state[0].tolist() == [1, 2]
-    devices.set_rng_states({"cuda": [torch.zeros(2)]})  # no CUDA here: ignored
+    devices.set_rng_states({"cuda": [torch.zeros(2)]})  # an old cuda_rng, no CUDA here: ignored
     assert fake["cuda"].state[0].tolist() == [1, 2]
