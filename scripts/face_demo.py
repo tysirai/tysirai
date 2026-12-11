@@ -386,8 +386,8 @@ def main() -> None:
         set_people(stack.executor.node("gallery"), people, names, means)
         return len(names)
 
+    given = gallery(Path(args.gallery)) if args.gallery else 0  # before the log is truncated
     with open(args.log, "w", encoding="utf-8") as log, torch.inference_mode():
-        given = gallery(Path(args.gallery)) if args.gallery else 0
         head = {"stack": Path(args.stack).name, "slots": effective_slots(args.stack, slots),
                 "tysirai": tysirai.__version__, "stream": args.stream,
                 "gallery_people": given, "min_quality": args.min_quality,
