@@ -12,8 +12,10 @@ and the README generated again with its Training section, in one commit whose pa
 head it read. The board results already in the README (`model-index`) are kept.
 
 `--recipe-file` is the path of the recipe in the repository and `--commit` the full commit of
-the code that ran it: the README links the recipe at that commit. The record holds no local
-path: the hardware is the GPU, CUDA, PyTorch and Python versions of `train.json`.
+the code that ran it: the README links the recipe at that commit. When the recipe trains a
+graph file of the repository, the git blob id that `tysirai train` recorded for it
+(`graph_blob` in `train.json`) must equal the blob of that file at the commit. The record
+holds no local path: the hardware is the GPU, CUDA, PyTorch and Python versions of `train.json`.
 
 Without `--apply` the script prints the Training section and writes nothing. The record is
 host metadata, outside the manifest: publishing a new version removes it, as it regenerates
@@ -64,18 +66,21 @@ def _text(repo: str, filename: str, revision: str) -> str | None:
 REPOSITORY = "tysirai/tysirai"  # the README links the recipe there
 
 
-def at_commit(commit: str, path: str) -> bool:
-    """Whether `path` is a file (not a folder) of the public repository at `commit`, as the
-    GitHub contents API gives it: a commit that was never pushed is not found."""
+def at_commit(commit: str, path: str) -> str | None:
+    """The git blob id of `path` in the public repository at `commit`, or None when it is not a
+    file there (a folder, or a commit that was never pushed), as the GitHub contents API
+    gives it."""
     url = f"https://api.github.com/repos/{REPOSITORY}/contents/{quote(path)}?ref={commit}"
     try:
         with urlopen(url, timeout=30) as response:
             entry = json.load(response)
     except HTTPError as exc:
         if exc.code == 404:
-            return False
+            return None
         raise
-    return isinstance(entry, dict) and entry.get("type") == "file"
+    if isinstance(entry, dict) and entry.get("type") == "file":
+        return str(entry["sha"])
+    return None
 
 
 def record(run: Path, model: str, version: str, recipe_file: str, commit: str) -> dict[str, Any]:
@@ -145,8 +150,16 @@ def main() -> None:
     model = str(doc["recipe"].get("model", ""))
     cited = [args.recipe_file, *([model] if model.startswith("src/tysirai/") else [])]
     for path in cited:  # paths the exporter accepted; the README links them at the commit
-        if not at_commit(args.commit, path):
+        blob = at_commit(args.commit, path)
+        if blob is None:
             sys.exit(f"{path} is not a file of {REPOSITORY} at {args.commit} (push it first)")
+        if path == model:  # the graph the run read must be the file at the commit
+            read = json.loads((args.run / "train.json").read_text(encoding="utf-8"))
+            if read.get("graph_blob") != blob:
+                sys.exit(
+                    f"{path}: the run read blob {read.get('graph_blob')}, "
+                    f"not the file at {args.commit} ({blob})"
+                )
     old = _text(args.model, README_NAME, head)
     results = HubCard(old).data.eval_results if old else None  # the board results, kept
     readme = export_readme(card, results or None, doc)

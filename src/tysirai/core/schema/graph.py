@@ -89,8 +89,18 @@ def read_raw(path: str | Path) -> dict[str, Any]:
     """Read a JSON or YAML file into a dict, without validation."""
     p = Path(path)
     try:
-        text = p.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
+        data = p.read_bytes()
+    except OSError as exc:
+        raise SchemaError([f"cannot read file: {exc}"], source=str(p)) from exc
+    return parse_raw(data, p)
+
+
+def parse_raw(content: bytes, path: str | Path) -> dict[str, Any]:
+    """Parse the bytes of the JSON or YAML file `path` into a dict, without validation."""
+    p = Path(path)
+    try:
+        text = content.decode("utf-8")
+    except UnicodeDecodeError as exc:
         raise SchemaError([f"cannot read file: {exc}"], source=str(p)) from exc
     try:
         data = yaml.safe_load(text) if p.suffix.lower() in {".yaml", ".yml"} else json.loads(text)
