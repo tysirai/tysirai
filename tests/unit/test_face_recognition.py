@@ -39,6 +39,16 @@ def test_the_gallery_matches_only_above_the_threshold() -> None:
         gallery.set_gallery(["ann"], torch.zeros(2, 4))
 
 
+def test_a_removed_person_never_matches() -> None:
+    gallery = Gallery(threshold=-1.0)  # every similarity passes
+    a = torch.eye(4)[0]
+    gallery.set_gallery(["ann", "gone"], torch.stack([a, torch.zeros(4)]))
+    assert gallery(embedding=-a[None])["identity"].tolist() == [0]  # not the zero row
+    gallery.set_gallery(["gone"], torch.zeros(1, 4))
+    out = gallery(embedding=a[None])
+    assert out["identity"].tolist() == [-1] and out["similarity"].tolist() == [0.0]
+
+
 def test_no_face_gives_empty_outputs_without_loading() -> None:
     faces = torch.zeros(0, 3, 112, 112, dtype=torch.uint8)
     assert EDifFIQA()(faces=faces)["quality"].shape == (0,)

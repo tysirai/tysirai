@@ -259,7 +259,12 @@ class Gallery(Node):
         if not names or n == 0:
             return {"identity": torch.full((n,), -1, dtype=torch.int64),
                     "similarity": torch.zeros(n)}  # fmt: skip
+        active = gallery.norm(dim=1) > 0  # removed people keep a zero row
+        if not bool(active.any()):
+            return {"identity": torch.full((n,), -1, dtype=torch.int64),
+                    "similarity": torch.zeros(n)}  # fmt: skip
         sims = embedding @ gallery.to(embedding.device).T
+        sims[:, ~active.to(sims.device)] = float("-inf")
         best, index = sims.max(dim=1)
         index = torch.where(best >= self.threshold, index, torch.full_like(index, -1))
         return {"identity": index.cpu(), "similarity": best.cpu()}

@@ -133,6 +133,16 @@ def effective_slots(stack: str, overrides: dict[str, str]) -> dict[str, str]:
     return {**load_document(Path(stack)).slots, **overrides}  # JSON or YAML, as build() reads it
 
 
+def check_embed(stack: str) -> None:
+    """Refuse a gallery when the stack embeds faces with another node than the gallery stack:
+    the two embeddings would not be comparable."""
+    ours = load_document(GALLERY_STACK).nodes["embed"]
+    theirs = load_document(Path(stack)).nodes.get("embed")
+    if theirs is None or (theirs.type, theirs.args) != (ours.type, ours.args):
+        raise SystemExit(f"a gallery needs an `embed` node of type {ours.type} with the "
+                         f"arguments {ours.args} in {Path(stack).name}")  # fmt: skip
+
+
 def check_outputs(video: str, outputs: list[str | None]) -> None:
     """Refuse an output path that is the input video or another output (opening it would
     truncate the video, or two writers would share one file)."""
@@ -172,10 +182,11 @@ def control(
             paused.set() if words == ["pause"] else paused.clear()
             print("paused" if paused.is_set() else "resumed", file=sys.stderr)
             continue
-        if gallery is not None and len(words) == 2 and words[0] == "gallery":
+        if gallery is not None and len(words) >= 2 and words[0] == "gallery":
+            folder = line.strip()[len("gallery") :].strip()  # the path may hold spaces
             try:
-                print(f"gallery: {gallery(Path(words[1]))} people", file=sys.stderr)
-            except (SystemExit, OSError) as error:  # the stream goes on with the old one
+                print(f"gallery: {gallery(Path(folder))} people", file=sys.stderr)
+            except (SystemExit, Exception) as error:  # the stream goes on with the old one
                 print(f"ignored {line.strip()!r}: {error}", file=sys.stderr)
             continue
         try:
@@ -299,7 +310,9 @@ def main() -> None:
 
     def gallery(folder: Path) -> int:
         if not enrol:
-            detector = {k: v for k, v in slots.items() if k == "detector"}
+            check_embed(args.stack)
+            used = effective_slots(args.stack, slots)  # the detector the stack really uses
+            detector = {"detector": used["detector"]} if "detector" in used else {}
             built = tysirai.build(GALLERY_STACK, slots=detector, trust_code=args.trust_code)
             enrol.append(built.to(args.device).eval())
         with torch.inference_mode():  # also in the control thread

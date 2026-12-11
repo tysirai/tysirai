@@ -15,7 +15,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   the host, revision and file SHA-256 of each published component (`GraphModel.component_provenance`,
   kept by `compose`). The gallery photos are
   embedded by `examples/stacks/face_gallery.json`. The labels of the annotated video are larger
-  (scaled to the frame), on a filled background, and stay inside the frame. `face.Gallery@1` replaces its names and
+  (scaled to the frame), on a filled background, and stay inside the frame (a label wider than the frame is cut at its right edge). `face.Gallery@1` replaces its names and
   embeddings in one assignment.
 
 ## [0.1.0] - 2026-12-11

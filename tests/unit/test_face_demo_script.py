@@ -70,14 +70,28 @@ def test_pause_resume_and_gallery_commands() -> None:
     def gallery(folder: Path) -> int:
         if folder.name == "empty":
             raise SystemExit("no face found")
+        if folder.name == "broken":
+            raise RuntimeError("a damaged photo")
         given.append(folder.name)
         return 2
 
-    lines = ["pause\n", "gallery lab\n", "gallery empty\n", "resume\n", "pause now\n"]
+    lines = ["pause\n", "gallery lab\n", "gallery empty\n", "gallery broken\n",
+             "gallery  my lab \n", "resume\n", "pause now\n"]  # fmt: skip
     face_demo.control(Stream(), "det", lines, paused, gallery)
-    assert given == ["lab"] and not paused.is_set()  # a failed gallery is ignored
+    assert given == ["lab", "my lab"] and not paused.is_set()  # a failed gallery is ignored
     face_demo.control(Stream(), "det", ["pause\n"], paused, gallery)
     assert paused.is_set()
+
+
+def test_a_gallery_needs_the_embed_node_of_the_gallery_stack(tmp_path: Path) -> None:
+    demo = SCRIPT.parents[1] / "examples" / "stacks" / "face_demo.json"
+    face_demo.check_embed(str(demo))
+    doc = json.loads(demo.read_text())
+    doc["nodes"]["embed"]["args"] = {"layers": 50}
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(doc), encoding="utf-8")
+    with pytest.raises(SystemExit, match="embed"):
+        face_demo.check_embed(str(other))
 
 
 def test_an_identity_keeps_its_name_across_galleries() -> None:
