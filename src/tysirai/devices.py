@@ -135,7 +135,10 @@ def get_rng_states() -> dict[str, Any]:
             continue
         module = _module(kind)
         get_all = getattr(module, "get_rng_state_all", None)
-        states[kind] = get_all() if get_all is not None else [module.get_rng_state()]
+        try:
+            states[kind] = get_all() if get_all is not None else [module.get_rng_state()]
+        except Exception:  # a backend the run does not use must not stop a checkpoint
+            continue
     return states
 
 

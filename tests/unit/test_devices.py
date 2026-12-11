@@ -133,3 +133,11 @@ def test_a_torch_npu_that_refuses_the_host_counts_as_absent(
 
     monkeypatch.setattr(devices.importlib, "import_module", refuse)
     assert devices._module("npu") is None and not devices._available("npu")
+
+
+def test_a_failing_random_state_skips_that_device(fake) -> None:
+    def broken() -> list[torch.Tensor]:
+        raise RuntimeError("the driver refused")
+
+    fake["npu"].get_rng_state_all = broken  # type: ignore[method-assign]
+    assert devices.get_rng_states() == {}
