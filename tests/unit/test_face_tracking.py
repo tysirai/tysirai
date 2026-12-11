@@ -11,7 +11,7 @@ import torch
 
 pytest.importorskip("supervision")
 
-from tysirai.packs.face.tracking import ByteTrack
+from tysirai.packs.face.tracking import ByteTrack, ByteTrackFrames
 
 
 def _frame(tracker: ByteTrack, boxes: list[list[float]]) -> list[int]:
@@ -66,3 +66,65 @@ def test_the_video_reader_gives_every_frame_in_order(tmp_path: Path) -> None:
     assert [f.index for f in read_video(path, every=2)] == [0, 2, 4]
     with pytest.raises(OSError):
         next(read_video(tmp_path / "missing.avi"))
+
+
+def _moving(tracker: ByteTrack, frames: list[int]) -> list[int]:
+    """A face moving 6 pixels per frame, seen only on `frames`; its track id on each."""
+    ids = []
+    for f in frames:
+        box = torch.tensor([[10.0 + 6 * f, 50, 40, 40]])
+        inputs = {
+            "boxes": box,
+            "scores": torch.full((1,), 0.9),
+            "image": torch.zeros(1, dtype=torch.int64),
+            "valid": torch.ones(1, 1, dtype=torch.bool),
+        }
+        if isinstance(tracker, ByteTrackFrames):
+            inputs["frames"] = torch.tensor([f])
+        ids.append(int(tracker(**inputs)["track"][0]))
+    return ids
+
+
+def test_skipped_frames_keep_the_track_when_the_tracker_knows_the_index() -> None:
+    seen = [0, 1, 2, 3, 4, *range(12, 60, 8)]  # then one frame in 8, as --stream skips them
+    assert len(set(_moving(ByteTrackFrames(), seen))) == 1
+    assert len(set(_moving(ByteTrack(), seen))) > 1  # @1 predicts one frame ahead only
+
+
+def test_a_frame_index_that_goes_back_starts_a_new_video() -> None:
+    tracker = ByteTrackFrames()
+    assert len(set(_moving(tracker, [0, 1, 2]))) == 1
+    before = tracker.tracker
+    _moving(tracker, [0, 1])
+    assert tracker.tracker is not before and tracker.last == 1  # a new tracker for a new video
+    with pytest.raises(ValueError, match="one index per image"):
+        tracker(
+            boxes=torch.zeros(0, 4),
+            scores=torch.zeros(0),
+            image=torch.zeros(0, dtype=torch.int64),
+            valid=torch.ones(2, 1, dtype=torch.bool),
+            frames=torch.tensor([5]),
+        )
+
+
+@pytest.mark.parametrize("rate", [30, 60])
+def test_a_long_gap_gives_what_every_frame_gives(rate: int) -> None:
+    """A face back after a long gap gets a new track, as when the tracker sees every frame."""
+
+    def run(tracker: ByteTrackFrames, f: int, faces: int = 1) -> list[int]:
+        return tracker(
+            boxes=torch.tensor([[10.0, 50, 40, 40]] * faces).reshape(faces, 4),
+            scores=torch.full((faces,), 0.9),
+            image=torch.zeros(faces, dtype=torch.int64),
+            valid=torch.ones(1, faces, dtype=torch.bool),
+            frames=torch.tensor([f]),
+        )["track"].tolist()
+
+    gap, full = ByteTrackFrames(frame_rate=rate), ByteTrackFrames(frame_rate=rate)
+    for f in range(3):
+        before = run(gap, f)
+        run(full, f)
+    for f in range(3, 1000):
+        run(full, f, faces=0)
+    assert run(full, 1000) != before  # every frame: the lost track is gone
+    assert run(gap, 1000) != before  # the gap gives the same outcome
