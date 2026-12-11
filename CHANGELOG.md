@@ -10,6 +10,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `train.json`), and `scripts/training_cards.py` refuses a run whose graph is not the file at
   the cited commit ([Training](docs/training.md), Section 5). A resume after the graph file
   changed is refused.
+- Face demo ([face demo](docs/face-demo.md)): `--min-quality` gives no age to a face of low
+  quality; in `--stream`, the `pause`, `resume` and `gallery DIR` commands; the log header gives
+  the SHA-256 of the weights of the stack and of each component. The gallery photos are
+  embedded by `examples/stacks/face_gallery.json`. `face.Gallery@1` replaces its names and
+  embeddings in one assignment.
 
 ## [0.1.0] - 2026-12-11
 

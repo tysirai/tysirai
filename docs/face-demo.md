@@ -29,11 +29,15 @@ python scripts/face_demo.py VIDEO --log faces.jsonl --video-out annotated.mp4 --
 ```
 
 1. `VIDEO` is a video file, or the number of a camera (`0`).
-2. The log has one JSON line per face and frame: `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and with a gallery `identity` and `similarity`. Its first line gives the stack, the slots, the version of TysirAI and the number of people in the gallery.
+2. The log has one JSON line per face and frame: `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and with a gallery `identity` and `similarity`. Its first line gives the stack, the slots, the version of TysirAI, the number of people in the gallery, `min_quality`, the SHA-256 of the weights of the stack (`weights`) and, per component (`det`, `age`), its model and the SHA-256 of its weights (`models`), so a recording can be traced to the exact weights. The weights of the ONNX quality model are not in these hashes; its file is checked by SHA-256 when it is loaded.
 3. `--video-out` writes the frames with a box and a label (`#track age quality name`) per face.
-4. `--every N` keeps one frame in N. The tracker matches faces between kept frames, so a large N lets faces move too far and their tracks restart.
-5. `--slot NAME=MODEL` replaces a slot, for example another detector or a local copy of an age model.
-6. `--stream` runs the stack with the stream executor (graph format Section 7.1): each node runs in its own thread, and the input keeps only the newest frame (a `LIFO` link of size 1), so the stack always starts on the newest frame and the frames it cannot follow are skipped (the links between nodes still queue up to 8 items). A video file is read at its own frame rate, as a camera would give it. The number of skipped frames is printed at the end, and the log has only the frames that were processed. Only the images of the newest 32 frames are held for the annotated video; a frame that comes out later than that is logged but not drawn. While it runs, type `threshold 0.8` and Enter to change the detection threshold of the detector; it applies from its next frame.
+4. `--min-quality Q` gives no age (null in the log, `?` on the video) to a face whose quality is below Q: a blurred or turned face gives a poor age (TYSIR.md decision 41). Without it, every face gets an age.
+5. `--every N` keeps one frame in N. The tracker matches faces between kept frames, so a large N lets faces move too far and their tracks restart.
+6. `--slot NAME=MODEL` replaces a slot, for example another detector or a local copy of an age model.
+7. `--stream` runs the stack with the stream executor (graph format Section 7.1): each node runs in its own thread, and the input keeps only the newest frame (a `LIFO` link of size 1), so the stack always starts on the newest frame and the frames it cannot follow are skipped (the links between nodes still queue up to 8 items). A video file is read at its own frame rate, as a camera would give it. The number of skipped frames is printed at the end, and the log has only the frames that were processed. Only the images of the newest 32 frames are held for the annotated video; a frame that comes out later than that is logged but not drawn. While it runs, type a command and Enter:
+   1. `threshold 0.8` changes the detection threshold of the detector; it applies from its next frame;
+   2. `pause` drops the frames (the video goes on, as a camera does) until `resume`; the paused frames are counted apart from the skipped ones;
+   3. `gallery DIR` sets a new gallery (Section 4) without stopping; a folder with no face is ignored and the old gallery stays.
 
 ## 3. Components
 
@@ -45,7 +49,7 @@ python scripts/face_demo.py VIDEO --log faces.jsonl --video-out annotated.mp4 --
 
 ## 4. The gallery and privacy
 
-1. `--gallery DIR` holds one folder per person, named after the person, with photos of that person only. The largest face of each photo is embedded, and a person is the mean of their embeddings.
+1. `--gallery DIR` holds one folder per person, named after the person, with photos of that person only. The largest face of each photo is embedded, and a person is the mean of their embeddings. The photos are embedded by a small stack of their own, `examples/stacks/face_gallery.json` (the detector of the demo, the 112 x 112 alignment and AdaFace), so they never pass through the tracker. A name keeps its number for the whole run, so a frame matched with an earlier gallery still gets the right name.
 2. Only people who agreed in writing go into a gallery (TYSIR.md decision 42). The gallery, the log and the annotated video stay on the machine that runs the demo; they are not committed, published or kept in run directories.
 3. Without a gallery, the demo gives no identity.
 
