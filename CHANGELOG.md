@@ -12,7 +12,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   changed is refused.
 - Face demo ([face demo](docs/face-demo.md)): `--min-quality` gives no age to a face of low
   quality; in `--stream`, the `pause`, `resume` and `gallery DIR` commands; the log header gives
-  the SHA-256 of the weights of the stack and of each component. The gallery photos are
+  the host, revision and file SHA-256 of each published component (`GraphModel.component_provenance`,
+  kept by `compose`). The gallery photos are
   embedded by `examples/stacks/face_gallery.json`. `face.Gallery@1` replaces its names and
   embeddings in one assignment.
 

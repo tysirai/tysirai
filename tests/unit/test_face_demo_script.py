@@ -101,34 +101,19 @@ def test_min_quality_hides_the_age_of_poor_faces() -> None:
     assert face_demo.shown_age(float("nan"), 0.9, 0.3) is None
 
 
-def test_the_log_names_the_weights_of_each_component() -> None:
-    import torch
-
-    from tysirai.eval.evaluator import weights_hash
-
-    a, b = torch.nn.Linear(2, 2), torch.nn.Linear(2, 3)
-
-    class Executor:
-        def __init__(self) -> None:
-            self.keys = {k: k for k in ("det/net", "age/net", "gallery")}
-
-        def node(self, name: str) -> torch.nn.Module:
-            return {"det/net": a, "age/net": b, "gallery": torch.nn.Identity()}[name]
-
-    class Stack(torch.nn.Module):
-        def __init__(self) -> None:
-            super().__init__()
-            self.a, self.b = a, b
-            self.executor = Executor()
-            self.components = {"det": "org/det@v1", "age": "org/age@v2"}
-
-    out = face_demo.provenance(Stack())
-    assert out["models"]["age"] == {
-        "model": "org/age@v2",
-        "weights": weights_hash(torch.nn.ModuleDict({"age/net": b})),
+def test_the_log_names_the_files_of_each_component() -> None:
+    files = {"model.safetensors": "ab" * 32}
+    stack = type("Stack", (), {})()
+    stack.components = {"det": "org/det@v1", "age": "file:///local/age"}
+    stack.component_provenance = {
+        "det": {"name": "org/det@v1", "host": "hf", "revision": "r1", "files": files}
     }
-    assert out["models"]["det"]["weights"] != out["models"]["age"]["weights"]
-    assert len(out["weights"]) == 64
+    assert face_demo.provenance(stack) == {
+        "models": {
+            "det": {"model": "org/det@v1", "host": "hf", "revision": "r1", "files": files},
+            "age": {"model": "file:///local/age"},  # a local folder: no published record
+        }
+    }
 
 
 def test_the_detector_is_found_by_its_threshold() -> None:

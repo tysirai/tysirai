@@ -10,8 +10,8 @@ Each line of the log is one face of one frame: `frame`, `time` (seconds), `track
 face starts no track), `box` (x, y, w, h in pixels), `score`, `age` (years; null when the age
 model gives no number), `quality` and, with a gallery, `identity` (a name, or null) and
 `similarity`. The first line records the provenance: the stack, its slots, the version of
-TysirAI, the number of people in the gallery, the SHA-256 of the weights of the stack
-(`weights`) and, per component, its model and the SHA-256 of its weights (`models`).
+TysirAI, the number of people in the gallery and, per component (`models`), the model of
+its slot and, for a published one, the host, the revision and the SHA-256 of its files.
 
 `--min-quality Q` gives no age (null) to a face whose quality is below Q: a blurred or turned
 face gives a poor age (TYSIR.md decision 41).
@@ -55,7 +55,6 @@ import tysirai
 from tysirai.core.schema.graph import load_document
 from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.data.readers.video import Frame, read_video
-from tysirai.eval.evaluator import weights_hash
 from tysirai.runtime.stream import StreamExecutor
 
 STACK = Path(__file__).resolve().parents[1] / "examples" / "stacks" / "face_demo.json"
@@ -107,13 +106,16 @@ def set_people(node: Any, people: list[str], names: list[str], means: torch.Tens
 
 
 def provenance(stack: Any) -> dict[str, Any]:
-    """The SHA-256 of the weights of the stack, and the model and weights of each component."""
-    executor, models = stack.executor, {}
+    """Per component: the model of its slot and, when it is published, the host, the
+    revision and the SHA-256 of its files, as loaded. The files are the record: some
+    components keep their weights outside the torch state dict (OpenCV, ONNX), or load them
+    on first use."""
+    found = stack.component_provenance
+    models = {}
     for name, model in stack.components.items():
-        mine = [k for k in executor.keys if k == name or k.startswith(name + "/")]
-        parts = torch.nn.ModuleDict({executor.keys[k]: executor.node(k) for k in mine})
-        models[name] = {"model": model, "weights": weights_hash(parts)}
-    return {"weights": weights_hash(stack), "models": models}
+        record = {k: v for k, v in found.get(name, {}).items() if k != "name"}
+        models[name] = {"model": model, **record}
+    return {"models": models}
 
 
 def finite(value: float) -> float | None:
