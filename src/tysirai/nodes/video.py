@@ -38,7 +38,7 @@ __all__ = [
 ]
 
 TOKENS = register_tag("video.tokens")
-_PIXELS = Tensor("B", "T", "C", "H", "W", dtype="float32", semantic="video")
+_PIXELS = Tensor("B", "T", 3, "H", "W", dtype="float32", semantic="video")  # C: classes
 _LOGITS: dict[str, Port] = {
     "logits": Tensor("B", "C", semantic="cls.logits"),
     "probs": Tensor("B", "C", semantic="cls.probs", optional=True),
