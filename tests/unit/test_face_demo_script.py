@@ -217,6 +217,23 @@ def test_the_frame_index_is_given_only_to_a_stack_that_reads_it() -> None:
     assert face_demo.frame_inputs(both, frame, "cpu")["frames"].tolist() == [7]
 
 
+def test_the_frame_readers_that_run_share_one_executor(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    def node(*refs: str) -> SimpleNamespace:
+        return SimpleNamespace(inputs={f"in{i}": ref for i, ref in enumerate(refs)})
+
+    nodes = {"det": node("images"), "align": node("images", "det:x"), "spare": node("images")}
+    stack = SimpleNamespace(
+        document=SimpleNamespace(inputs={"images": "image"}, nodes=nodes),
+        executor=SimpleNamespace(order=["det", "align"]),  # `spare` feeds no output
+    )
+    seen: dict = {}
+    monkeypatch.setattr(face_demo, "StreamExecutor", lambda executor, **kw: seen.update(kw))
+    face_demo.stream_executor(stack)
+    assert seen["executors"] == {"frame": ["det", "align"]} and set(seen["edges"]) == {"images"}
+
+
 def test_an_identity_keeps_its_name_across_galleries() -> None:
     import torch
 
@@ -335,7 +352,9 @@ def test_a_late_output_keeps_its_time_but_not_its_image(monkeypatch: pytest.Monk
     monkeypatch.setattr(face_demo, "detector_node", lambda executor: "det")
     monkeypatch.setattr(face_demo, "control", lambda *args: None)
     frames = (Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8)) for i in range(100))
-    stack = type("Stack", (), {"executor": None, "document": DEMO_INPUTS})()
+    stack = type(
+        "Stack", (), {"executor": type("E", (), {"order": []})(), "document": DEMO_INPUTS}
+    )()
     (first, _), (last, _) = face_demo.streamed(stack, frames, "cpu")
     assert (first.index, first.time, first.image.numel()) == (0, 0.0, 0)
     assert last.index == 99 and last.image.numel() == 12
@@ -365,7 +384,9 @@ def test_frames_after_a_pause_keep_their_own_index(monkeypatch: pytest.MonkeyPat
             paused.set() if i in (2, 3, 4) else paused.clear()  # pause during frames 2 to 4
             yield Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8))
 
-    stack = type("Stack", (), {"executor": None, "document": DEMO_INPUTS})()
+    stack = type(
+        "Stack", (), {"executor": type("E", (), {"order": []})(), "document": DEMO_INPUTS}
+    )()
     out = face_demo.streamed(stack, frames(), "cpu", paused=paused)
     assert [frame.index for frame, _ in out] == [0, 1, 5, 6, 7]
 

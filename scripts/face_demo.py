@@ -259,6 +259,19 @@ def control(
         print(f"detection threshold set to {value}", file=sys.stderr)
 
 
+def stream_executor(stack: Any) -> StreamExecutor:
+    """The stream executor of `--stream`: the input keeps the newest frame. Built before the
+    log is opened, so a stack it refuses leaves an earlier log as it was."""
+    # the frame index is small: a long FIFO, so the source never waits for the tracker
+    edges = {"images": EdgeSpec(policy="LIFO", max=1), "frames": EdgeSpec(max=4096)}
+    edges = {name: edge for name, edge in edges.items() if name in stack.document.inputs}
+    # every built node that reads the frame runs in one executor, on the same frame: two LIFO
+    # links would drop different frames, and an alignment would wait for one the detector skipped
+    nodes = stack.document.nodes
+    frame = [n for n in stack.executor.order if "images" in nodes[n].inputs.values()]
+    return StreamExecutor(stack.executor, executors={"frame": frame}, edges=edges)
+
+
 def streamed(
     stack: Any,
     frames: Iterator[Frame],
@@ -266,17 +279,12 @@ def streamed(
     paced: bool = False,
     gallery: Any = None,
     paused: threading.Event | None = None,
+    stream: StreamExecutor | None = None,
 ) -> Iterator[tuple[Frame, dict[str, Any]]]:
-    """Run the stack on `frames` with the stream executor; the input keeps the newest frame.
+    """Run the stack on `frames` with the stream executor (`stream`, or `stream_executor`).
     `paced` gives the frames at their time (a video file) instead of as fast as they come;
     `gallery` is the `gallery DIR` command and `paused` the event of `pause` (`control`)."""
-    # the frame index is small: a long FIFO, so the source never waits for the tracker
-    edges = {"images": EdgeSpec(policy="LIFO", max=1), "frames": EdgeSpec(max=4096)}
-    edges = {name: edge for name, edge in edges.items() if name in stack.document.inputs}
-    # every node that reads the frame runs in one executor, on the same frame: two LIFO links
-    # would drop different frames, and the alignment would wait for a frame the detector skipped
-    frame = [n for n, spec in stack.document.nodes.items() if "images" in spec.inputs.values()]
-    stream = StreamExecutor(stack.executor, executors={"frame": frame}, edges=edges)
+    stream = stream or stream_executor(stack)
     detector = detector_node(stack.executor)
     paused = paused or threading.Event()
     threading.Thread(
@@ -405,6 +413,7 @@ def main() -> None:
         return len(names)
 
     given = gallery(Path(args.gallery)) if args.gallery else 0  # before the log is truncated
+    runner = stream_executor(stack) if args.stream else None  # also checks the stack first
     with open(args.log, "w", encoding="utf-8") as log, torch.inference_mode():
         head = {"stack": Path(args.stack).name, "slots": effective_slots(args.stack, slots),
                 "tysirai": tysirai.__version__, "stream": args.stream,
@@ -413,7 +422,7 @@ def main() -> None:
         log.write(json.dumps(head) + "\n")
         frames = read_video(source, every=args.every)
         results = (
-            streamed(stack, frames, args.device, not isinstance(source, int), gallery)
+            streamed(stack, frames, args.device, not isinstance(source, int), gallery, None, runner)
             if args.stream
             else ((f, stack(**frame_inputs(stack, f, args.device))) for f in frames)
         )
