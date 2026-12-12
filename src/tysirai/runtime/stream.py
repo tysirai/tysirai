@@ -111,6 +111,14 @@ class StreamExecutor:
             streaming = [k for k in keys if self._policy(k) != "CONSTANT"]
             if batched and not group:
                 raise ValueError(f"the graph outputs cannot read the BATCH key {batched[0]!r}")
+            if batched and len(streaming) < len(keys):
+                # shortcut: a CONSTANT value is one value per batch, not one per row; refuse it
+                # until a graph needs constants repeated per item
+                raise ValueError(
+                    f"executor {group!r} reads the BATCH key {batched[0]!r} and CONSTANT keys "
+                    f"{[k for k in keys if k not in streaming]}; a batching executor reads no "
+                    "CONSTANT key"
+                )
             if batched and len(streaming) > 1:
                 # shortcut: one streaming key per batching executor; a join of a BATCH key with
                 # another path waits for items in two shapes, add it when a graph needs it
@@ -318,14 +326,16 @@ def _gather_batch(
     links: dict[str, Link], key: str
 ) -> tuple[list[int], list[int], dict[str, Any]] | None:
     """The items of one batch of the `BATCH` link `key`: their sequence numbers, their sizes
-    along the first dimension and the merged values; `None` at the end of the stream. The
-    `CONSTANT` values are read once for the whole batch."""
+    along the first dimension and the merged values; `None` at the end of the stream."""
     items = links[key].get_batch()
     if items[0] is END:
         return None
     seqs = [seq for seq, _ in items]
     parts = [value for _, value in items]
     if all(isinstance(v, torch.Tensor) and v.dim() > 0 for v in parts):
+        kinds = sorted({f"{v.dtype} on {v.device}" for v in parts})
+        if len(kinds) > 1:  # `cat` would promote one item to the dtype of another
+            raise ExecutionError(f"BATCH {key!r}: items of {kinds} cannot be batched")
         try:
             values: dict[str, Any] = {key: torch.cat(parts)}
         except RuntimeError as exc:  # items of other shapes: the graph must not batch them
@@ -338,12 +348,6 @@ def _gather_batch(
     else:
         kinds = sorted({type(v).__name__ for v in parts})
         raise ExecutionError(f"BATCH {key!r}: only tensors and lists are batched, got {kinds}")
-    for k, link in links.items():
-        if link.policy == "CONSTANT":
-            item = link.get()
-            if item is END:
-                return None
-            values[k] = item[1]
     return seqs, [len(v) for v in parts], values
 
 

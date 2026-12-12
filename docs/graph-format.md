@@ -147,9 +147,9 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
    that pads to the largest item (such as a detector that pads its boxes) or that turns images
    into faces is refused. With rowwise nodes on lossless links, the outputs are those of the
    reference executor, up to the numerics of a larger batch. A batching executor reads one
-   streaming key (and any `CONSTANT` keys, read once per batch); the graph outputs cannot read
-   a `BATCH` key; items that cannot be concatenated, or an output whose first dimension is not
-   the batch's, stop the run. `stream.batched()` gives, per key, the number of
+   streaming key and no `CONSTANT` key; the graph outputs cannot read a `BATCH` key; items of
+   other shapes, dtypes or devices, or an output whose first dimension is not the batch's, stop
+   the run. With gradients on, the items of a batch share one forward graph. `stream.batched()` gives, per key, the number of
    batches, their items, the largest batch and the time they waited.
 
 ### 7.2 Placement

@@ -278,8 +278,15 @@ def test_a_batch_link_needs_one_reader_and_splittable_outputs() -> None:
     }
     with pytest.raises(ValueError, match="reads one streaming key"):
         StreamExecutor(Graph.build(doc))
+    doc["runtime"]["edges"]["x"] = {"policy": "CONSTANT"}
+    with pytest.raises(ValueError, match="reads no CONSTANT key"):
+        StreamExecutor(Graph.build(doc), executors={"front": ["p"]})
     with pytest.raises(ValueError, match=r"nodes \['q'\] are not rowwise"):
         StreamExecutor(chain({"policy": "BATCH"}, "streamtest.Linear@1"))  # not declared
+    mixed = [{"x": torch.zeros(1, 3)}, {"x": torch.zeros(1, 3, dtype=torch.float64)}]
+    stream = StreamExecutor(chain({"policy": "BATCH", "max": 2, "timeout_ms": 1000}))
+    with pytest.raises(ExecutionError, match="cannot be batched"):
+        list(stream.run(mixed))  # float64 would be promoted: refused, not converted
     stream = StreamExecutor(chain({"policy": "BATCH", "max": 4}, "streamtest.Total@1"))
     with pytest.raises(ExecutionError, match="cannot be split back per item"):
         list(stream.run(items(8)))
