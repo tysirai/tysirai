@@ -21,7 +21,7 @@ from __future__ import annotations
 import contextlib
 import queue
 import threading
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from typing import Any
 
 import torch
@@ -200,7 +200,9 @@ class StreamExecutor:
         for _, outputs in self.run_indexed(inputs):
             yield outputs
 
-    def run_indexed(self, inputs: Iterable[dict[str, Any]]) -> Iterator[tuple[int, dict[str, Any]]]:
+    def run_indexed(
+        self, inputs: Iterable[dict[str, Any]]
+    ) -> Generator[tuple[int, dict[str, Any]]]:
         """As `run`, with the number of the input of each output (counted from 0); an input
         dropped by a `LIFO` link gives no output.
 

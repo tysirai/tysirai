@@ -228,8 +228,9 @@ class Server:
             with self._admit:
                 self._closed.set()
             self._done.set()
-            if self.stream.threads and self.stream.threads[0].ident is not None:
-                self.stream.threads[0].join()  # the source: it takes nothing more after this
+            for thread in self.stream.threads:  # answer running requests once no node reads them
+                if thread.ident is not None and thread is not threading.current_thread():
+                    thread.join()
             left = [*self._started.values(), *self._carry]
             while True:
                 try:
@@ -246,9 +247,9 @@ class Server:
         while not stopped[0]:
             started = self._started = {}  # by `seq`, the number of the item in the stream
             done = self._done = threading.Event()  # set: the source takes no more requests
+            items = self.stream.run_indexed(self._requests(started, stopped, done))
             try:
-                source = self._requests(started, stopped, done)
-                for seq, outputs in self.stream.run_indexed(source):
+                for seq, outputs in items:
                     request = started[seq]
                     late = TimeoutError("the request timed out")
                     if request.late():
@@ -275,6 +276,7 @@ class Server:
                 started.clear()
             finally:
                 done.set()
+                items.close()  # closes the run on any error, so its node threads stop
 
     def _requests(
         self, started: dict[int, _Request], stopped: list[bool], done: threading.Event
