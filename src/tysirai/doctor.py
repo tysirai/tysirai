@@ -15,6 +15,7 @@ Built on: tysirai.core (validation, build), tysirai.runs.provenance, tysirai.run
 from __future__ import annotations
 
 import contextlib
+import copy
 import math
 import os
 import shutil
@@ -296,7 +297,9 @@ def diagnose(
     else:
         checks = _machine(device)
         usable = checks[-1].status != "fail"
-    if not isinstance(stack, Mapping):  # one read: the graph, the build and the placement agree
+    if isinstance(stack, Mapping):  # a copy: the caller may change its mapping meanwhile
+        stack = copy.deepcopy(dict(stack))
+    else:  # one read: the graph, the build and the placement agree
         try:
             stack = read_raw(stack)
         except (OSError, SchemaError) as exc:
@@ -331,7 +334,7 @@ def diagnose(
             ),
         ]
     except Exception as exc:  # a host, a slot or a node that cannot be built
-        fix = "check the slots and the hosts of the components (tysirai load NAME)"
+        fix = "check the slots and the hosts of the components (tysirai models get NAME)"
         return [*checks, Check("build", "fail", f"the stack cannot be built: {exc}", fix)]
     checks.append(Check("packages", "ok", "every node of the stack imports and builds"))
     if not usable:

@@ -171,6 +171,7 @@ def test_the_weights_are_checked_on_the_device_of_each_placed_node(
     free = {"cuda:1": 2**29}  # 0.5 GB free on the placed GPU
     monkeypatch.setattr(devices, "as_device", lambda d: torch.device(d))
     monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (free[str(d)], 2**34))
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 0)  # the GPUs of this machine
     placed = stack("doctortest.External@1")
     placed["runtime"] = {"placement": {"light": "cuda:1"}}
     resource = next(c for c in doctor.diagnose(placed, device="cpu") if c.area == "resources")
