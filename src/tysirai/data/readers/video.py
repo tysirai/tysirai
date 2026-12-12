@@ -39,7 +39,8 @@ def redact(value: object) -> object:
         return value
     # every authority, also one nested in another URL (`concat:rtsp://user:pass@host`), and
     # without parsing, which fails on some URLs (`http://[`)
-    value = re.sub(r"//[^/?#]*@", "//***@", value)
+    # URL parsers drop tabs and line breaks (`rtsp:/\t/user:pass@host` still opens)
+    value = re.sub(r"//[^/?#]*@", "//***@", re.sub(r"[\t\r\n]", "", value))
     return re.split(r"[?#]", value, maxsplit=1)[0] if "://" in value else value
 
 
