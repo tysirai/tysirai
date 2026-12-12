@@ -7,24 +7,30 @@ graph format) gathers the items of several requests, runs the node once, and spl
 back per request, so a GPU node runs batches across clients.
 
 1. Placement: `runtime.placement` of the graph, with `place` on top, as `tysirai run` does.
-2. Limits: at most `max_pending` requests are in the server (queued or running); `submit`
-   waits for a free place up to `wait` seconds, then raises `Busy`. A request with a
-   `timeout` that has not started when it expires fails with `TimeoutError` and is not run; a
-   result that comes later than the timeout is dropped and the request fails the same way.
-3. Every request gets an answer: `LIFO` links, which drop items, are refused.
-4. A node error fails the requests in the stream at that time; the server then starts a new
-   stream for the next requests.
+2. Limits: at most `max_pending` requests are in the server (queued, running, or cancelled
+   but still queued); `submit` waits for a free place up to `wait` seconds, then raises
+   `Busy`. A `timeout` bounds the whole request, the wait for a place included: a request
+   that has not started when it expires fails with `TimeoutError` and is not run; a result
+   that comes later is dropped and the request fails the same way.
+3. Every request gets its own answer: `LIFO` links, which drop items, and `CONSTANT` links,
+   which give the value of one request to the next ones, are refused. Result tensors are
+   copied per request, so a result shares no memory with another request's.
+4. A node error fails the requests in the stream at that time, each with its own
+   `ExecutionError` that carries the message only; the server waits for the threads of that
+   stream to stop, then starts a new stream for the next requests.
 5. The graph runs in inference mode: a server computes no gradients.
+6. The serving configuration is checked before the placement changes the model.
 
 Built on: the stream executor, threading, queue, concurrent.futures.
 """
 
 from __future__ import annotations
 
+import itertools
 import queue
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import Future
 from typing import Any
 
@@ -51,6 +57,15 @@ class _Request:
     def late(self) -> bool:
         return self.deadline is not None and time.monotonic() > self.deadline
 
+    def left(self) -> float | None:
+        """Seconds until the deadline (None: no deadline)."""
+        return None if self.deadline is None else max(0.0, self.deadline - time.monotonic())
+
+
+def _owned(outputs: dict[str, Any]) -> dict[str, Any]:
+    """The outputs with every tensor copied: split batch outputs are views of the whole batch."""
+    return {k: v.clone() if isinstance(v, torch.Tensor) else v for k, v in outputs.items()}
+
 
 _STOP = object()
 
@@ -76,21 +91,23 @@ class Server:
 
         if max_pending < 1:
             raise ValueError("max_pending must be at least 1")
+        self.stream = StreamExecutor(model.executor, executors=executors, edges=edges)
+        for policy, why in (("LIFO", "drop items"), ("CONSTANT", "share one request's value")):
+            keys = sorted(k for k, spec in self.stream.edges.items() if spec.policy == policy)
+            if keys:
+                raise ValueError(f"serve mode answers each request: the {policy} keys {keys} {why}")
         runtime = model.document.runtime
         placement = {**(runtime.placement if runtime is not None else {}), **(place or {})}
         if placement:  # each node straight to its device, as `tysirai run`
             model.executor.place({k: as_device(v) for k, v in placement.items()}, default=device)
         elif device is not None:
             model.to(device)
-        self.stream = StreamExecutor(model.executor, executors=executors, edges=edges)
-        lifo = sorted(k for k, spec in self.stream.edges.items() if spec.policy == "LIFO")
-        if lifo:
-            raise ValueError(f"serve mode answers every request: the LIFO keys {lifo} drop items")
         self.names = set(model.document.inputs)
         self._queue: queue.Queue[Any] = queue.Queue()
         self._places = threading.BoundedSemaphore(max_pending)  # requests not answered yet
         self.max_pending = max_pending
         self._closed = threading.Event()
+        self._admit = threading.Lock()  # a request is queued before the stop marker, or refused
         self._carry: list[Any] = []  # requests taken from the queue by a stream that ended
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
@@ -103,23 +120,32 @@ class Server:
         wait: float | None = None,
     ) -> Future[dict[str, Any]]:
         """Queue a request; its future gives its outputs. `timeout` (seconds) bounds the whole
-        request; `wait` bounds the wait for a place in the queue (None: wait as long as needed)."""
+        request, the wait for a place included; `wait` bounds the wait for a place in the queue
+        (None: as long as needed)."""
         if self._closed.is_set():
             raise RuntimeError("the server is closed")
         if set(inputs) != self.names:  # refused here, so it never fails other requests
             missing, unknown = sorted(self.names - set(inputs)), sorted(set(inputs) - self.names)
             raise ValueError(f"inputs: missing {missing}, unknown {unknown}")
-        deadline = None if timeout is None else time.monotonic() + timeout
-        if not self._places.acquire(timeout=wait):
-            raise Busy(f"{self.max_pending} requests are in the server; try again later")
-        request = _Request(dict(inputs), deadline)
-        request.future.add_done_callback(lambda _: self._places.release())
-        self._queue.put(request)
+        request = _Request(dict(inputs), None if timeout is None else time.monotonic() + timeout)
+        left = request.left()
+        limit = left if wait is None else wait if left is None else min(wait, left)
+        if not self._places.acquire(timeout=limit):
+            if wait is not None and (left is None or wait < left):
+                raise Busy(f"{self.max_pending} requests are in the server; try again later")
+            raise TimeoutError("the request timed out waiting for a place")
+        with self._admit:
+            if self._closed.is_set():
+                self._places.release()
+                raise RuntimeError("the server is closed")
+            self._queue.put(request)
         return request.future
 
     def infer(self, inputs: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
-        """The outputs of one request (waits for them)."""
-        return self.submit(inputs, timeout=timeout).result(timeout)
+        """The outputs of one request (waits for them); `timeout` bounds the whole request."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        future = self.submit(inputs, timeout=timeout)
+        return future.result(None if deadline is None else max(0.0, deadline - time.monotonic()))
 
     def batched(self) -> dict[str, dict[str, float]]:
         """The batch counters of the `BATCH` links (`StreamExecutor.batched`)."""
@@ -127,9 +153,10 @@ class Server:
 
     def close(self) -> None:
         """Answer the requests already queued, then stop."""
-        if not self._closed.is_set():
-            self._closed.set()
-            self._queue.put(_STOP)
+        with self._admit:
+            if not self._closed.is_set():
+                self._closed.set()
+                self._queue.put(_STOP)
         self._thread.join()
 
     def __enter__(self) -> Server:
@@ -145,27 +172,34 @@ class Server:
     def _serve_requests(self) -> None:
         stopped = [False]
         while not stopped[0]:
-            started: list[_Request] = []  # in stream order: the output `seq` is its index
+            started: dict[int, _Request] = {}  # by `seq`, the number of the item in the stream
             done = threading.Event()  # the source of a failed stream takes no more requests
             try:
                 source = self._requests(started, stopped, done)
                 for seq, outputs in self.stream.run_indexed(source):
-                    request = started[seq]
+                    request = started.pop(seq)
                     if request.late():
                         request.future.set_exception(TimeoutError("the request timed out"))
                     else:
-                        request.future.set_result(outputs)
+                        request.future.set_result(_owned(outputs))
             except ExecutionError as exc:  # fail this stream's requests; serve the next ones
-                for request in started:
+                done.set()
+                for thread in self.stream.threads:  # no old call may overlap the next stream
+                    thread.join()
+                message = str(exc)  # not the error itself: its traceback holds other inputs
+                for request in started.values():
                     if not request.future.done():
-                        request.future.set_exception(exc)
+                        request.future.set_exception(ExecutionError(message))
+                started.clear()
             finally:
                 done.set()
 
     def _requests(
-        self, started: list[_Request], stopped: list[bool], done: threading.Event
+        self, started: dict[int, _Request], stopped: list[bool], done: threading.Event
     ) -> Iterator[dict[str, Any]]:
         links = [link for group in self.stream.links.values() for link in group.values()]
+        numbers = itertools.count()
+        release: Callable[[Any], None] = lambda _: self._places.release()  # noqa: E731
 
         def ended() -> bool:  # this stream failed (its links close) or was left
             return done.is_set() or any(link.closed for link in links)
@@ -184,10 +218,12 @@ class Server:
             if request is _STOP:
                 stopped[0] = True
                 return
+            # its place is freed once it has left the queue and has an answer (now, if cancelled)
+            request.future.add_done_callback(release)
             if not request.future.set_running_or_notify_cancel():
                 continue  # cancelled by its client
             if request.late():
                 request.future.set_exception(TimeoutError("the request timed out in the queue"))
                 continue
-            started.append(request)
+            started[next(numbers)] = request
             yield request.inputs

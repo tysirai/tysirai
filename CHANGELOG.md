@@ -10,9 +10,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `tysirai.runtime.serve.Server` runs one graph for many clients. `submit` gives a future per
   request, and a `BATCH` link runs the items of several requests at once, for example the
   faces of all clients before the age model. Limits: `max_pending` requests (`Busy` when
-  full), a timeout per request, no `LIFO` link; a node error fails only the requests in the
-  stream at that time. `age.MiVOLO@1` is declared rowwise. `scripts/serve_benchmark.py`
-  measures a stack with N clients against one client in eager.
+  full), a timeout per request, no `LIFO` or `CONSTANT` link, results copied per request; a
+  node error fails only the requests in the stream at that time. `age.MiVOLO@1` is declared
+  rowwise. `scripts/serve_benchmark.py` measures a stack with N clients against one client in
+  eager.
 - Split and merge nodes (#207, [graph format](docs/graph-format.md), Sections 4 and 5): the
   reference and stream executors run `split` and `merge` nodes, and the graph checks units on
   every binding, so a per-face value cannot feed a per-image input. `face.EveryFace@2` is

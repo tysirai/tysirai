@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import statistics
 import threading
 import time
@@ -51,7 +52,10 @@ def difference(a: dict[str, Any], b: dict[str, Any]) -> float:
             if value.shape != other.shape:
                 return float("inf")
             if value.numel():
-                worst = max(worst, (value.float().cpu() - other.float().cpu()).abs().max().item())
+                gap = (value.float().cpu() - other.float().cpu()).abs().max().item()
+                if not math.isfinite(gap):  # max(0.0, nan) would keep 0.0
+                    return float("inf")
+                worst = max(worst, gap)
         elif value != other:
             return float("inf")
     return worst
@@ -64,23 +68,30 @@ def serve(
     clients: int,
     edges: dict[str, EdgeSpec],
     batch_key: str,
+    device: str,
 ) -> dict[str, Any]:
     """The frames served to `clients` threads, each sending its share one request at a time."""
     latencies: list[float] = []
+    failures: list[BaseException] = []
     worst = [0.0]
     lock = threading.Lock()
     with torch.inference_mode(), Server(model, edges=edges, max_pending=4 * clients) as server:
         server.infer({"images": frames[0]})  # warm-up of the threads
 
         def client(c: int) -> None:
-            for i in range(c, len(frames), clients):  # the frames, shared out
-                t = time.perf_counter()
-                outputs = server.infer({"images": frames[i]}, timeout=120)
-                took = time.perf_counter() - t
-                gap = difference(outputs, reference[i])
+            try:
+                for i in range(c, len(frames), clients):  # the frames, shared out
+                    t = time.perf_counter()
+                    outputs = server.infer({"images": frames[i]}, timeout=120)
+                    synchronize(device)  # the same completion point as eager
+                    took = time.perf_counter() - t
+                    gap = difference(outputs, reference[i])
+                    with lock:
+                        latencies.append(took)
+                        worst[0] = max(worst[0], gap)
+            except BaseException as exc:  # reported after the join: a thread does not re-raise
                 with lock:
-                    latencies.append(took)
-                    worst[0] = max(worst[0], gap)
+                    failures.append(exc)
 
         start = time.perf_counter()
         threads = [threading.Thread(target=client, args=(c,)) for c in range(clients)]
@@ -90,6 +101,10 @@ def serve(
             t.join()
         seconds = time.perf_counter() - start
         stats = server.batched().get(batch_key, {})
+    if failures:
+        raise RuntimeError(f"{len(failures)} of {clients} clients failed") from failures[0]
+    if len(latencies) != len(frames):
+        raise RuntimeError(f"{len(latencies)} of {len(frames)} requests answered")
     row: dict[str, Any] = summary(latencies, seconds)
     row["max_difference_to_eager"] = worst[0]
     if stats.get("batches"):
@@ -133,7 +148,7 @@ def main() -> None:
         args.batch_key: EdgeSpec(policy="BATCH", max=args.batch_max, timeout_ms=args.timeout_ms)
     }
     for clients in [int(c) for c in args.clients.split(",")]:
-        row = serve(model, frames, reference, clients, edges, args.batch_key)
+        row = serve(model, frames, reference, clients, edges, args.batch_key, args.device)
         results[f"serve_{clients}"] = row
         print(json.dumps({f"serve_{clients}": row}))
     print(json.dumps({"eager": results["eager"]}))

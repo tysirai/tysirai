@@ -215,6 +215,7 @@ class StreamExecutor:
             threading.Thread(target=self._executor, args=(run, group), daemon=True)
             for group in self.groups
         ]
+        self.threads = threads  # so that a caller can wait for a failed run to stop
         for thread in threads:
             thread.start()
         try:

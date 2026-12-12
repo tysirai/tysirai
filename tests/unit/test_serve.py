@@ -75,6 +75,7 @@ def test_each_request_gets_its_outputs_and_requests_are_batched_together() -> No
     assert len(results) == 40
     for x, y in results.values():
         assert torch.equal(y, 2 * x + 1)  # the outputs of eager, request by request
+        assert y.untyped_storage().nbytes() == y.nbytes  # not a view of the whole batch
     assert stats["items"] == 40 and stats["largest"] > 1  # a call ran several requests
     assert max(affine.calls) > 3  # rows of several requests in one call
 
@@ -104,6 +105,8 @@ def test_a_node_error_fails_its_request_and_the_server_goes_on() -> None:
 def test_requests_that_cannot_be_answered_are_refused() -> None:
     with pytest.raises(ValueError, match="LIFO"):
         Server(model(), edges={"x": EdgeSpec(policy="LIFO")})
+    with pytest.raises(ValueError, match="CONSTANT"):
+        Server(model(), edges={"x": EdgeSpec(policy="CONSTANT")})
     with Server(model()) as server, pytest.raises(ValueError, match="missing"):
         server.submit({"z": torch.ones(1, 2)})
     with pytest.raises(RuntimeError, match="closed"):
@@ -124,3 +127,25 @@ def test_requests_run_without_gradients() -> None:
     with Server(m) as server:
         y = server.infer({"x": x}, timeout=30)["y"]
     assert m.executor.node("f").inference == [True] and torch.equal(y, torch.full((1, 2), 3.0))
+
+
+def test_each_failed_request_gets_its_own_error() -> None:
+    m = model({"edges": {"x": {"policy": "BATCH", "max": 4, "timeout_ms": 200}}})
+    with Server(m) as server:
+        futures = [server.submit({"x": -torch.ones(1, 2)}) for _ in range(3)]
+        errors = [f.exception(30) for f in futures]
+    assert all(e is not None and "negative input" in str(e) for e in errors)
+    assert len({id(e) for e in errors}) == 3 and all(e.__traceback__ is None for e in errors)
+
+
+def test_the_timeout_bounds_the_wait_for_a_place() -> None:
+    m = model()
+    m.executor.node("f").delay = 1.0
+    with Server(m, max_pending=1) as server:
+        server.submit({"x": torch.ones(1, 2)})
+        began = time.monotonic()
+        with pytest.raises(TimeoutError):
+            server.infer({"x": torch.ones(1, 2)}, timeout=0.05)
+        assert time.monotonic() - began < 0.5
+        with pytest.raises(Busy):
+            server.submit({"x": torch.ones(1, 2)}, timeout=5, wait=0)

@@ -210,13 +210,18 @@ with Server(model, device="cuda", edges=batch) as server:
    up to the numerics of a larger batch.
 2. Placement: `runtime.placement` of the graph, with `place` on top, as `tysirai run` does
    (Section 7.2); without a placement, `device` moves the whole model.
-3. Limits: at most `max_pending` requests are in the server, queued or running; `submit`
-   waits for a place up to `wait` seconds, then raises `Busy`. A request whose `timeout`
-   expires before it starts is not run, and a result that comes after it is dropped: the
-   request fails with `TimeoutError`.
-4. Every request gets an answer: a `LIFO` link is refused.
-5. A node error fails the requests in the stream at that time; the server starts a new stream
-   for the next ones. `close` answers the queued requests, then stops.
+3. Limits: at most `max_pending` requests are in the server, queued or running (a cancelled
+   request holds its place until it leaves the queue); `submit` waits for a place up to
+   `wait` seconds, then raises `Busy`. `timeout` bounds the whole request, the wait for a
+   place included: a request whose `timeout` expires before it starts is not run, and a
+   result that comes after it is dropped; the request fails with `TimeoutError`.
+4. Every request gets its own answer: `LIFO` links (they drop items) and `CONSTANT` links
+   (they give one request's value to the next ones) are refused, and result tensors are
+   copied per request. These checks run before the placement moves the model.
+5. A node error fails the requests in the stream at that time, each with its own
+   `ExecutionError` holding the message only; the server waits for the threads of that stream
+   to stop and starts a new stream for the next ones. `close` answers the queued requests,
+   then stops; a `submit` that races with `close` is either queued before it or refused.
 6. `server.batched()` gives the batches of the `BATCH` links, as in `stream`.
    `scripts/serve_benchmark.py` measures a stack with N clients against one client in eager.
 7. Python only for now: no network server.
