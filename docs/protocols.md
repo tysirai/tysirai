@@ -220,3 +220,22 @@ first trials (`tysirai.eval.metrics.verification`):
 The definitions are those of the evaluation code they are ported from (`evaluate.py`,
 `tar_at_far.py`, MIT, see NOTICE), so its numbers are reproduced to the last digit. Hand-computed cases are in
 `tests/unit/test_verification_evaluation.py`.
+
+## 11. `voice/kinship-matched@v1` and `voice/kinship-legacy@v1`
+
+Parent-child trials of the test split of KinshipVoice (`tysirai/KinshipVoice-Kinship@v1`,
+Bekhouche et al.), clips named `<pair_id>/parent` and `<pair_id>/child`.
+
+1. `voice/kinship-matched@v1` (the primary protocol of the paper): 315 positives, each genuine
+   pair once, and 901 negatives, up to 3 per positive, from other families of the split with
+   the same relation type and child gender whose child shares the parent's ISO country and at
+   least one ISO language. Positives whose own parent and child do not match, or that have no
+   eligible negative, are left out. Primary metric `eer`.
+2. `voice/kinship-legacy@v1`: one negative per positive, matched on relation type and child
+   gender only (417 and 417), as earlier work on kinship from voice; a metadata-only baseline
+   reaches an EER of 0.122 on these trials in the paper, so a comparison of models uses the
+   matched protocol. Primary metric `eer_roc`.
+
+The trials are those of seed 0 of the paper's code (`protocol/negatives.csv.gz`), exported from
+its `PairSet.parent_child_pairs` and checked against its EERs. The speaker models of the voice
+pack give the paper's zero-shot numbers ([Voice models](voice-models.md), Section 3).
