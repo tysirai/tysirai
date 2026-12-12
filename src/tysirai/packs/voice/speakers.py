@@ -153,8 +153,6 @@ class ReDimNet(_Speaker):
 
     def __init__(self, config: Mapping[str, Any]) -> None:
         super().__init__()
-        from tysirai.packs.voice.redimnet.model import ReDimNetWrap
-
         settings = dict(config)
         refused = {  # the embedding path of the port: no classifier head or other variants
             "num_classes": None, "head_activation": None, "return_all_outputs": False,
@@ -166,8 +164,10 @@ class ReDimNet(_Speaker):
         if settings.get("feat_type", "pt") not in ("pt", "pt_mel"):
             raise ValueError(f"voice.ReDimNet@1: feat_type={settings['feat_type']!r} is not "
                              "supported; expected 'pt' or 'pt_mel'")  # fmt: skip
+        from tysirai.packs.voice.redimnet.model import ReDimNetWrap  # after the checks
+
         self.dim = int(settings.get("embed_dim", 192))
-        self.shortest = 512  # the MelBanks window: a shorter clip cannot be reflected-padded
+        self.shortest = 256  # n_fft // 2 of MelBanks: a clip this short cannot be reflect-padded
         self.net = ReDimNetWrap(**settings)
         for module in self.net.modules():  # the STFT window is a view; safetensors saves no views
             for key, buffer in module._buffers.items():

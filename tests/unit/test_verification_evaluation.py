@@ -478,5 +478,6 @@ def test_redimnet_gives_no_embedding_for_a_clip_shorter_than_its_window() -> Non
 
     node = speakers.ReDimNet(TINY_REDIMNET).eval()
     with torch.inference_mode():
-        assert torch.isnan(node.embed(torch.randn(512))).all()
+        assert torch.isnan(node.embed(torch.randn(256))).all()
+        assert torch.isfinite(node.embed(torch.randn(300) * 0.1)).all()
         assert torch.isfinite(node.embed(torch.randn(8000) * 0.1)).all()

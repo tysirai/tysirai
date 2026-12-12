@@ -455,12 +455,13 @@ def _score_trials(
 
     names = sorted({t[side] for t in trials for side in ("left", "right")})
     wanted = {name: clip(name) for name in names}
-    check([data["sample_id"][row] for row, _ in sorted(set(wanted.values()))])
+    ids = data["sample_id"]  # the whole column, read once
+    check([ids[row] for row, _ in sorted(set(wanted.values()))])
     with torch.inference_mode():
         embedded, first = _embed_clips(
             model, protocol, sorted(set(wanted.values())), data, device, batch_size
         )
-    ids, groups = data["sample_id"], data[protocol.target]
+    groups = data[protocol.target]
     records = []
     for t in trials:
         a, b = embedded[wanted[t["left"]]], embedded[wanted[t["right"]]]
