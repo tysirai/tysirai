@@ -100,8 +100,9 @@ Node classes declare their ports; the document only binds them.
 ```
 
 It describes how a graph is served (devices, placement, link policies `FIFO`, `LIFO`,
-`CONSTANT`, `BATCH`, `BROADCAST`, taps). It never changes what the graph computes. The
-reference executor ignores it.
+`CONSTANT`, `BATCH`, `BROADCAST`, taps). It never changes what the graph computes. Of it, the
+executors apply `placement` (Section 7.2) and the stream executor the link policies; the rest
+is read by later modes.
 
 ### 7.1 The `stream` mode
 
@@ -137,6 +138,25 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
    applies it between two steps. It has an effect only on attributes that the node reads at
    each step.
 5. **Errors.** A failing node stops every executor, and `run` raises `ExecutionError`.
+
+### 7.2 Placement
+
+`runtime.placement` puts nodes on devices, for example the detector on one GPU and the age
+model on another:
+
+```json
+"runtime": {"placement": {"det": "cuda:0", "age": "cuda:1"}}
+```
+
+1. A key is a node, or a component of a stack: a component names all its inlined nodes
+   (`<component>__<node>`, Section 9). The longest matching key wins.
+2. `Executor.place(placement, default)` moves each node to its device, and the nodes not named
+   to `default`. Before a placed node runs, its inputs are moved to its device (the transfer at
+   the link, also inside lists and dicts), in eager and stream mode alike. So the outputs are
+   those of one device, up to the numerics of each device.
+3. `tysirai run` applies the placement of the pipeline file and `--place NAME=DEVICE`, which
+   overrides it; the other nodes run on `--device` ([pipelines](pipelines.md)).
+4. An unknown node or component is refused before the run starts.
 
 ## 8. Saved models
 

@@ -9,7 +9,7 @@ Built on: torch.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import nullcontext
 from typing import Any, cast
 
@@ -60,6 +60,8 @@ class Executor(nn.Module):
                 f"got {kinds}"
             )
         self.nodes = nn.ModuleDict()
+        self.devices: dict[str, torch.device] = {}
+        """Node to the device its inputs are moved to before it runs (set by `place`)."""
         self.keys = _module_keys(self.order)
         """Graph node name to its key in `nodes` (the same name unless it clashes)."""
         with torch.device(device) if device is not None else nullcontext():
@@ -72,6 +74,28 @@ class Executor(nn.Module):
     def node(self, name: str) -> Node:
         """The built module of a graph node, by its name in the graph."""
         return cast(Node, self.nodes[self.keys[name]])
+
+    def place(
+        self, placement: Mapping[str, torch.device | str], default: torch.device | str | None = None
+    ) -> None:
+        """Put nodes on devices (`runtime.placement`): each key is a node, or a component of
+        a stack, whose inlined nodes are named `<component>__<node>`; the longest matching key
+        wins, and the other nodes go to `default` when it is given. A placed node gets its
+        inputs moved to its device before it runs, in eager and stream mode alike."""
+        matched = {key: False for key in placement}
+        for name in self.order:
+            keys = [k for k in placement if name == k or name.startswith(f"{k}__")]
+            for key in keys:
+                matched[key] = True
+            target = placement[max(keys, key=len)] if keys else default
+            if target is None:
+                continue
+            device = torch.device(target)
+            self.node(name).to(device)
+            self.devices[name] = device
+        unknown = sorted(key for key, found in matched.items() if not found)
+        if unknown:
+            raise ValueError(f"placement: no node or component named {unknown}")
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         """Run the graph; return the public outputs."""
@@ -95,6 +119,8 @@ class Executor(nn.Module):
         node = self.node(name)
         bound = self.graph.nodes[name]
         kwargs = {port: values[ref] for port, ref in bound.inputs.items()}
+        if name in self.devices:  # a transfer at the link into a placed node
+            kwargs = {port: _moved(value, self.devices[name]) for port, value in kwargs.items()}
         try:
             result = node(**kwargs)
         except Exception as exc:
@@ -107,6 +133,17 @@ class Executor(nn.Module):
                 raise ExecutionError(f"node {name!r} did not return output {port!r}")
         for port, value in result.items():
             values[f"{name}:{port}"] = value
+
+
+def _moved(value: Any, device: torch.device) -> Any:
+    """`value` with its tensors on `device` (also inside lists, tuples and dicts)."""
+    if isinstance(value, torch.Tensor):
+        return value.to(device)
+    if isinstance(value, (list, tuple)):
+        return type(value)(_moved(v, device) for v in value)
+    if isinstance(value, dict):
+        return {k: _moved(v, device) for k, v in value.items()}
+    return value
 
 
 def _module_keys(names: list[str]) -> dict[str, str]:

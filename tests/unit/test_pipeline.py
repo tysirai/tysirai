@@ -475,3 +475,29 @@ def test_a_camera_rate_is_over_every() -> None:
     from tysirai.runtime.sources import Video
 
     assert Video(camera=0, every=2).fps == 15.0  # the rate of the frames given, not probed
+
+
+def test_a_placed_node_runs_on_its_device_with_its_inputs_moved() -> None:
+    Collect.seen.clear()
+    pipeline.run(doc(), device="cpu", overrides={"numbers.n": 2}, place={"double": "meta"})
+    assert [v["y"].device.type for v in Collect.seen] == ["meta", "meta"]  # moved at the link
+    Collect.seen.clear()
+    pipeline.run(
+        doc(), stream=True, device="cpu", overrides={"numbers.n": 2}, place={"double": "meta"}
+    )
+    assert [v["y"].device.type for v in Collect.seen] == ["meta", "meta"]  # stream mode too
+    Collect.seen.clear()
+    pipeline.run(doc(), device="cpu", overrides={"numbers.n": 2}, place={"double": "cpu"})
+    assert torch.equal(Collect.seen[1]["y"], torch.full((1, 2), 2.0))  # same values
+    with pytest.raises(ValueError, match="no node or component named"):
+        pipeline.run(doc(), device="cpu", place={"nope": "cpu"})
+
+
+def test_a_component_is_placed_with_all_its_inlined_nodes() -> None:
+    d = doc()
+    d["nodes"]["comp__double"] = d["nodes"].pop("double")
+    d["nodes"]["sink"]["inputs"]["y"] = "comp__double:y"
+    d["runtime"] = {"placement": {"comp": "meta"}}  # from the file
+    Collect.seen.clear()
+    pipeline.run(d, device="cpu", overrides={"numbers.n": 1})
+    assert Collect.seen[0]["y"].device.type == "meta"
