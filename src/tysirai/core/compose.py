@@ -122,10 +122,10 @@ def _check_inputs(
             if ":" in flat_ref:
                 node, port = flat_ref.split(":", 1)
                 bound = graph.nodes.get(node)
-                if bound is None or port not in bound.cls.outputs:
+                if bound is None or port not in bound.outputs:
                     errors.append(f"{where}: unknown producer {ref!r}")
                     continue
-                producer, unit, sizes = bound.cls.outputs[port], graph.units.get(node), bound.sizes
+                producer, unit, sizes = bound.outputs[port], graph.units.get(node), bound.sizes
                 owner, _, public = ref.partition(":")
                 if unit is None and owner in components and public:
                     # the unit the component knew (from its public input type) is lost once

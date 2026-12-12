@@ -216,7 +216,7 @@ def _model(recipe: Recipe, trust_code: bool) -> tuple[GraphModel, str | None]:
 
         model = load(recipe.model, trust_code=trust_code)
     node, _, port = recipe.loss.logits.partition(":")
-    if node not in model.graph.nodes or port not in model.graph.nodes[node].cls.outputs:
+    if node not in model.graph.nodes or port not in model.graph.nodes[node].outputs:
         raise TrainingError(f"loss.logits: the graph has no output {recipe.loss.logits!r}")
     torch.manual_seed(recipe.seed)
     trained = Executor(model.graph, extra_outputs=[recipe.loss.logits])  # new random weights

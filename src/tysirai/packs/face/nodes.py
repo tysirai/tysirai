@@ -392,8 +392,7 @@ class EveryFace(Node):
         "scores": DETECTIONS["scores"],
         "valid": _VALID,
     }
-    # shortcut: the outputs have a batch of faces, not of images, which ports cannot state
-    # yet (their first dimension is always B); replace with the `split` kind of #207.
+    # the outputs have a batch of faces, not of images: `face.EveryFace@2` states it (#207)
     outputs: ClassVar[dict[str, Port]] = {
         "faces": Tensor("B", 3, "S", "S", dtype="uint8", semantic="face"),
         "boxes": Tensor("B", 4, semantic="det.boxes"),
@@ -410,3 +409,13 @@ class EveryFace(Node):
             "scores": inputs["scores"][valid],
             "image": image,
         }
+
+
+@register_node("face.EveryFace@2")
+class EveryFaceSplit(EveryFace):
+    """`face.EveryFace@1` as a `split` node: its outputs count faces (unit `face`), so the
+    graph checks that a per-face value is not read with a per-image one, and `glue.Merge@1`
+    gives the per-face values back per image (with `valid` of the detector)."""
+
+    kind: ClassVar[str] = "split"
+    unit: ClassVar[str | None] = "face"

@@ -29,7 +29,7 @@
       }
     },
     "every": {
-      "type": "face.EveryFace@1",
+      "type": "face.EveryFace@2",
       "inputs": {
         "faces": "align:faces",
         "boxes": "det:boxes",
@@ -66,7 +66,7 @@
       }
     },
     "every112": {
-      "type": "face.EveryFace@1",
+      "type": "face.EveryFace@2",
       "inputs": {
         "faces": "align112:faces",
         "boxes": "det:boxes",
