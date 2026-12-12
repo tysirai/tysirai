@@ -130,7 +130,7 @@ def _predict(
 def _numbers(values: Any, n: int, name: str) -> list[float | None]:
     """A model output as one number (or `None`) per sample."""
     if isinstance(values, torch.Tensor):
-        values = values.detach().double().reshape(-1).tolist()  # exact: 1 + 1e-8 is not class 1
+        values = values.detach().cpu().double().reshape(-1).tolist()  # mps has no float64
     out = list(values)
     if len(out) != n or not all(v is None or isinstance(v, int | float) for v in out):
         raise EvaluationError(f"{name!r} is not one number per image")
