@@ -1,5 +1,5 @@
 # MIT License
-# 
+#
 # Copyright (c) 2024 ID R&D, Inc.
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -48,10 +48,10 @@ class ConvBlock2d(nn.Module):
     def __init__(self, c, f, block_type="convnext_like", Gdiv=1):
         super().__init__()
         if block_type == "convnext_like":
-            self.conv_block = ConvNeXtLikeBlock(c, dim=2, kernel_sizes=[(3,3)], 
+            self.conv_block = ConvNeXtLikeBlock(c, dim=2, kernel_sizes=[(3,3)],
                                                 Gdiv=Gdiv, padding='same', activation='gelu')
         elif block_type == "convnext_like_relu":
-            self.conv_block = ConvNeXtLikeBlock(c, dim=2, kernel_sizes=[(3,3)], 
+            self.conv_block = ConvNeXtLikeBlock(c, dim=2, kernel_sizes=[(3,3)],
                                                 Gdiv=Gdiv, padding='same', activation='relu')
         elif block_type == "basic_resnet":
             self.conv_block = ResBasicBlock(c, c, f, stride=1, se_channels=min(64,max(c,32)), Gdiv=Gdiv, use_fwSE=False)
@@ -75,13 +75,13 @@ class PosEncConv(nn.Module):
                               padding=ks//2,
                               groups=C if groups is None else groups)
         self.norm = LayerNorm(C, eps=1e-6, data_format="channels_first")
-        
-    def forward(self,x):        
+
+    def forward(self,x):
         return x + self.norm(self.conv(x))
 
 class TimeContextBlock1d(nn.Module):
-    def __init__(self, 
-        C, 
+    def __init__(self,
+        C,
         hC,
         pos_ker_sz = 59,
         block_type = 'att',
@@ -89,8 +89,8 @@ class TimeContextBlock1d(nn.Module):
         exp_dim_conv = None
     ):
         super().__init__()
-        assert pos_ker_sz 
-        
+        assert pos_ker_sz
+
         self.red_dim_conv = nn.Sequential(
             nn.Conv1d(C,hC,1),
             LayerNorm(hC, eps=1e-6, data_format="channels_first")
@@ -98,7 +98,7 @@ class TimeContextBlock1d(nn.Module):
         if block_type == 'fc':
             self.tcm = nn.Sequential(
                 nn.Conv1d(hC,hC*2,1),
-                LayerNorm(hC*2, eps=1e-6, 
+                LayerNorm(hC*2, eps=1e-6,
                           data_format="channels_first"),
                 nn.GELU(),
                 nn.Conv1d(hC*2,hC,1)
@@ -113,8 +113,8 @@ class TimeContextBlock1d(nn.Module):
             self.tcm = nn.Sequential(
                 PosEncConv(hC, ks=pos_ker_sz, groups=hC),
                 TransformerEncoderLayer(
-                    n_state=hC, 
-                    n_mlp=hC*2, 
+                    n_state=hC,
+                    n_mlp=hC*2,
                     n_head=4
                 )
             )
@@ -126,16 +126,16 @@ class TimeContextBlock1d(nn.Module):
                 ConvNeXtLikeBlock(hC, dim=1, kernel_sizes=[31], Gdiv=1, padding='same'),
                 ConvNeXtLikeBlock(hC, dim=1, kernel_sizes=[59], Gdiv=1, padding='same'),
                 TransformerEncoderLayer(
-                    n_state=hC, 
-                    n_mlp=hC, 
+                    n_state=hC,
+                    n_mlp=hC,
                     n_head=4
                 )
             )
         else:
             raise NotImplemented()
-            
+
         self.exp_dim_conv = nn.Conv1d(hC,C,1)
-        
+
     def forward(self,x):
         skip = x
         x = self.red_dim_conv(x)
@@ -163,7 +163,7 @@ class ReDimNet(nn.Module):
         stages_setup = [
             # stride, num_blocks, conv_exp, kernel_size, layer_ext, att_block_red
             (1,2,1,[(3,3)],None), # 16
-            (2,3,1,[(3,3)],None), # 32 
+            (2,3,1,[(3,3)],None), # 32
             (3,4,1,[(3,3)],8), # 64, (72*12 // 8) = 108 - channels in attention block
             (2,5,1,[(3,3)],8), # 128
             (1,5,1,[(7,1)],8), # 128 # TDNN - time context
@@ -191,23 +191,23 @@ class ReDimNet(nn.Module):
 
         self.feat_agg_dropout = feat_agg_dropout
         self.return_2d_output = return_2d_output
-        
+
         # Subnet stuff
         self.is_subnet = is_subnet
         self.offset_fm_weights = offset_fm_weights
         self.return_all_outputs = return_all_outputs
-        
+
         self.build(F,C,stages_setup,group_divisor,out_channels,offset_fm_weights,is_subnet)
-        
+
     def build(self,F,C,stages_setup,group_divisor,out_channels,offset_fm_weights,is_subnet):
         self.F = F
         self.C = C
-        
+
         c = C
         f = F
         s = 1
         self.num_stages = len(stages_setup)
-        
+
         if not is_subnet:
             self.stem = nn.Sequential(
                 nn.Conv2d(1, int(c), kernel_size=3, stride=1, padding='same'),
@@ -225,7 +225,7 @@ class ReDimNet(nn.Module):
 
         Block1d = functools.partial(TimeContextBlock1d,block_type=self.block_1d_type)
         Block2d = functools.partial(ConvBlock2d,block_type=self.block_2d_type)
-        
+
         self.stages_cfs = []
         for stage_ind, (stride, num_blocks, conv_exp, kernel_sizes, att_block_red) in enumerate(stages_setup):
             assert stride in [1,2,3]
@@ -233,33 +233,33 @@ class ReDimNet(nn.Module):
             # Pool frequencies & expand channels if needed
             num_feats_to_weight = offset_fm_weights+stage_ind+1
             layers = [
-                weigth1d(N=num_feats_to_weight, C=F*C if num_feats_to_weight>1 else 1, 
+                weigth1d(N=num_feats_to_weight, C=F*C if num_feats_to_weight>1 else 1,
                          requires_grad=num_feats_to_weight>1),
                 to2d(f=f, c=c),
-                
-                nn.Conv2d(int(c), int(stride*c*conv_exp), 
-                          kernel_size=(stride,1), 
+
+                nn.Conv2d(int(c), int(stride*c*conv_exp),
+                          kernel_size=(stride,1),
                           stride=(stride,1),
                           padding=0, groups=1),
             ]
-            
+
             self.stages_cfs.append((c,f))
 
             c = stride * c
             assert f % stride == 0
             f = f // stride
-        
+
             for block_ind in range(num_blocks):
                 # ConvBlock2d(f, c, block_type="convnext_like", Gdiv=1)
                 layers.append(Block2d(c=int(c*conv_exp), f=f, Gdiv=group_divisor))
-            
+
             if conv_exp != 1:
                 # Squeeze back channels to align with ReDimNet c+f reshaping:
                 _group_divisor = group_divisor
                 # if c // group_divisor == 0:
                     # _group_divisor = c
                 layers.append(nn.Sequential(
-                    nn.Conv2d(int(c*conv_exp), c, kernel_size=(3,3), stride=1, padding='same', 
+                    nn.Conv2d(int(c*conv_exp), c, kernel_size=(3,3), stride=1, padding='same',
                               groups=c // _group_divisor if _group_divisor is not None else 1),
                     nn.BatchNorm2d(c, eps=1e-6,),
                     nn.ReLU() if (('relu' in self.block_1d_type) and ('relu' in self.block_2d_type)) else nn.GELU(),
@@ -267,17 +267,17 @@ class ReDimNet(nn.Module):
                 ))
 
             layers.append(to1d())
-            
+
             if att_block_red is not None:
                 layers.append(Block1d(C*F,hC=(C*F)//att_block_red))
-                
+
             setattr(self,f'stage{stage_ind}',nn.Sequential(*layers))
 
 
         num_feats_to_weight_fin = offset_fm_weights+len(stages_setup)+1
-        self.fin_wght1d = weigth1d(N=num_feats_to_weight_fin, C=F*C, 
+        self.fin_wght1d = weigth1d(N=num_feats_to_weight_fin, C=F*C,
                          requires_grad=num_feats_to_weight>1)
-        
+
         if out_channels is not None:
             self.mfa = nn.Sequential(
                 nn.Conv1d(self.F * self.C, out_channels, kernel_size=1, padding='same'),
@@ -291,12 +291,12 @@ class ReDimNet(nn.Module):
             self.fin_to2d = to2d(f=f,c=c)
         else:
             self.fin_to2d = nn.Identity()
-    
+
     def run_stage(self,prev_outs_1d, stage_ind):
         stage = getattr(self,f'stage{stage_ind}')
         x = stage(prev_outs_1d)
         return x
-        
+
     def forward(self,inp):
         if not self.is_subnet:
             x = self.stem(inp)
@@ -308,10 +308,10 @@ class ReDimNet(nn.Module):
             x = self.stem(inp)
             # outputs_1d.append(self.to1d(x))
             outputs_1d.append(x)
-            
+
         for stage_ind in range(self.num_stages):
             # outputs_1d.append(self.run_stage(outputs_1d,stage_ind))
-            outputs_1d.append(F.dropout(self.run_stage(outputs_1d,stage_ind), 
+            outputs_1d.append(F.dropout(self.run_stage(outputs_1d,stage_ind),
                                         p=self.feat_agg_dropout, training=self.training))
         # x = self.weigth1d(outputs_1d,-1)
         x = self.fin_wght1d(outputs_1d)
@@ -322,10 +322,10 @@ class ReDimNet(nn.Module):
             return x, outputs_1d
         else:
             return x
-    
+
 class ReDimNetWrap(nn.Module):
     def __init__(self,
-        F = 72,     
+        F = 72,
         C = 16,
         block_1d_type = "att",
         block_2d_type = "convnext_like",
@@ -333,7 +333,7 @@ class ReDimNetWrap(nn.Module):
         stages_setup = [
             # stride, num_blocks, kernel_size, layer_ext, drop_path_prob, att_block_red
             (1,2,1,[(3,3)],12),
-            (2,2,1,[(3,3)],12), 
+            (2,2,1,[(3,3)],12),
             (1,3,1,[(3,3)],12),
             (2,4,1,[(3,3)],8),
             (1,4,1,[(3,3)],8),
@@ -355,7 +355,7 @@ class ReDimNetWrap(nn.Module):
         #-------------------------
         spec_params = dict(
             do_spec_aug=False,
-            freq_mask_width = (0, 6), 
+            freq_mask_width = (0, 6),
             time_mask_width = (0, 8),
         ),
         #-------------------------
@@ -373,7 +373,7 @@ class ReDimNetWrap(nn.Module):
             _ReDimNet = ReDimNetTFOpt
         else:
             _ReDimNet = ReDimNet
-        
+
         self.backbone = _ReDimNet(
             F,C,
             block_1d_type,
@@ -393,12 +393,12 @@ class ReDimNetWrap(nn.Module):
             self.spec = features_tf.TFMelBanks(n_mels=F,hop_length=hop_length,**spec_params)
         elif feat_type == 'tf_spec':
             self.spec = features_tf.TFSpectrogram(**spec_params)
-        
+
         if out_channels is None:
             out_channels = C*F
         self.pool = getattr(pooling_layers, pooling_func)(
             in_dim=out_channels, global_context_att=global_context_att)
-        
+
         self.pool_out_dim = self.pool.get_out_dim()
         self.bn = nn.BatchNorm1d(self.pool_out_dim)
         self.linear = nn.Linear(self.pool_out_dim, embed_dim)
@@ -417,29 +417,29 @@ class ReDimNetWrap(nn.Module):
             )
         else:
             self.cls_head = None
-            
+
     def forward(self,x):
         x = self.spec(x)
         if self.tf_optimized_arch:
             x = x.permute(0,2,1)
-            
+
         if x.ndim == 3:
             x = x.unsqueeze(1)
-        
+
         if self.return_all_outputs:
             out, all_outs_1d = self.backbone(x)
         else:
             out = self.backbone(x)
-            
+
         out = self.bn(self.pool(out))
         out = self.linear(out)
-        
+
         if self.bn2 is not None:
             out = self.bn2(out)
-            
+
         if self.cls_head is not None:
             out = self.cls_head(out)
-            
+
         if self.return_all_outputs:
             return out, all_outs_1d
         else:

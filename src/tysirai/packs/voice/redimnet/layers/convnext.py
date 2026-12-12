@@ -1,5 +1,5 @@
 # MIT License
-# 
+#
 # Copyright (c) 2024 ID R&D, Inc.
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -58,7 +58,7 @@ class ConvNeXtLikeBlock(nn.Module):
         # if C//Gdiv==0:
         #     Gdiv = C
         self.dwconvs = nn.ModuleList(modules=[
-            ConvNd[dim](C, C, kernel_size=ks, 
+            ConvNd[dim](C, C, kernel_size=ks,
                                 padding=padding, groups=C//Gdiv if Gdiv is not None else 1) for ks in kernel_sizes
         ])
         self.norm = BatchNormNd[dim](C * len(kernel_sizes))
