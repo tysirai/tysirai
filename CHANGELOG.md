@@ -12,6 +12,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   and the live commands `pause`, `resume` and `set`. The runner takes the source and the sinks
   out before the graph is built, so graphs and executors are unchanged. Example:
   `examples/pipelines/face_age_video.json`.
+- Audio and verification: the voice pack (`tysirai.packs.voice`, `audio` extra) with the graph
+  input `audio` and four speaker models (`voice.ECAPA@1`, `voice.ReDimNet@1`,
+  `voice.WavLMXVector@1`, `voice.UniSpeechSatXVector@1`); audio media of parquet copies, read
+  by `tysirai.data.audio.decode_audio`; verification protocols (`verification`, per-dataset
+  `trials` files with their SHA-256) scored by cosine similarity with `eer`, its bootstrap
+  interval, `eer_roc` and `tar@far<x>` ([Voice models](docs/voice-models.md),
+  [Protocols](docs/protocols.md), Section 10).
 - `tysirai.devices`: the default device, synchronization, peak memory, device name, runtime and
   random states for any accelerator type (`cuda`, `npu`, `xpu`, `mps`). Latency, evaluation, run
   provenance, checkpoints and the face demo use it and name no vendor; checked on NVIDIA and AMD
