@@ -41,7 +41,7 @@ With `realtime`, a file is read at its own frame rate in `--stream` mode, as a c
 
 1. `--set NODE.ARG=VALUE` changes a node argument; the value is read as JSON when it parses (`video.camera=1`, `video.limit=100`), as text otherwise (`video.path=clip.mp4`). It is repeatable.
 2. `--slot NAME=MODEL` replaces a component, as in `tysirai.build`.
-3. A sink path that is the source file or the path of another sink is refused before anything is opened.
+3. A sink path that is the source file, the pipeline file or the path of another sink is refused before anything is opened. Other paths are written as given: a pipeline file chooses what it reads and writes, so run only pipeline files you trust, as you would a script.
 4. `--device` chooses the device (by default the first accelerator, [installation](installation.md)).
 5. Without `--stream`, every frame goes through the graph, one after the other. With `--stream`, each node runs in its own thread and the image input keeps only the newest frame, so the frames the graph cannot follow are skipped. The nodes that read the image, and the nodes between them, share one thread so that they work on the same frame. The other source values (the frame index) are queued, so a node that joins them with the image path gets the values of the same frame.
 6. In `--stream` mode, type a command and Enter while it runs: `pause`, `resume`, or `set NODE.ARG VALUE` (for example `set det__detect.score_threshold 0.8`). A wrong command is ignored with a message.

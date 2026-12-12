@@ -311,6 +311,8 @@ def test_a_sink_cannot_write_the_source_or_another_sink(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="same file"):
         _check_paths(split(d))
     assert clip.read_bytes() == b"video"
+    with pytest.raises(ValueError, match="the pipeline file"):
+        _check_paths(split(d), clip)
     d["nodes"]["log"]["args"]["path"] = str(tmp_path / "log.jsonl")
     d["nodes"]["out"] = {
         "type": "io.JSONL@1",

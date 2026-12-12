@@ -252,7 +252,7 @@ def run(
     raw = read_raw(path) if not isinstance(path, Mapping) else dict(path)
     overrides = dict(overrides or {})
     pipeline = split(apply_sets(raw, overrides))
-    _check_paths(pipeline)  # before anything is built or opened
+    _check_paths(pipeline, None if isinstance(path, Mapping) else path)  # before any open
     device = str(as_device(device or default_device()))
     model = build(pipeline.graph, slots=slots, trust_code=trust_code).to(device).eval()
     source = SOURCES[pipeline.source_type](**pipeline.source_args)
@@ -300,12 +300,13 @@ def run(
     return counts
 
 
-def _check_paths(pipeline: Pipeline) -> None:
-    """Refuse a sink path that is the source file or the path of another sink: opening it would
-    truncate the video, or two sinks would write one file."""
+def _check_paths(pipeline: Pipeline, document: str | Path | None = None) -> None:
+    """Refuse a sink path that is the source file, the pipeline file or the path of another
+    sink: opening it would truncate the video or the pipeline, or two sinks would write one
+    file."""
     args = pipeline.source_args
     camera = args.get("camera")
-    named = [(pipeline.source, args.get("path"))]
+    named = [("the pipeline file", document), (pipeline.source, args.get("path"))]
     if isinstance(camera, os.PathLike) or (isinstance(camera, str) and "://" not in camera):
         named.append((pipeline.source, camera))  # a stream URL is not a local file
     named += [(name, args.get("path")) for name, (_, args, _) in pipeline.sinks.items()]
