@@ -65,7 +65,15 @@ Node classes declare their ports; the document only binds them.
   is the tag of the producer.
 - `B` counts units of work: `sample`, `face`, `patch`, `tile`, `frame`, `step`, `token`. Units
   must match on every binding; only `split` and `merge` nodes change them. A node that declares
-  no unit takes the unit of its inputs.
+  no unit takes the unit of its inputs, and the inputs of every node must have the same unit:
+  a per-face value cannot feed a per-image input. A node that reads child rows beside inputs
+  of their parent items names those in `item_inputs` (`face.ByteTrack@1` reads the faces and
+  the per-image `valid`). A `split` node declares the unit of its
+  outputs (`face.EveryFace@2` gives one row per face, unit `face`). A `merge` node gives its
+  outputs the unit of its input `parent`: `glue.Merge@1` takes per-face `values` and the
+  per-image `valid` mask (`B, N`) the split started from, and puts the rows back in the padded
+  layout (`B, N, ...`), with NaN (or 0 for integers and booleans) in the empty slots; its
+  argument `semantic` is the tag of its output.
 - Every graph output must have a semantic tag, so evaluators and output sinks know what it is.
 - Optional outputs are computed only when something consumes them.
 
@@ -74,8 +82,8 @@ Node classes declare their ports; the document only binds them.
 | Kind | Purpose | Reference executor |
 |---|---|---|
 | `module` | a step of the forward pass | runs |
-| `split` | one item to many (faces in an image, patches) | validated only |
-| `merge` | many items back to one | validated only |
+| `split` | one item to many (faces in an image, patches) | runs |
+| `merge` | many items back to one | runs |
 | `loop` | iterative computation | validated only |
 | `graph` | a published component of a stack | inlined before the graph is built (Section 9) |
 | `external` | a call to an external engine (VLM generation) | runs, in-process (since v0.0.4; see [VLMs](vlm.md)) |
@@ -127,7 +135,10 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
    default, size `max` or 8) waits when full and loses nothing. `LIFO` (size `max` or 1) keeps
    the newest items, drops the older ones and counts them (`stream.dropped()`); a `LIFO` key
    must be read by one executor only, since two readers would drop different items and a node
-   that joins their paths would wait for an item that one of them dropped. `CONSTANT`
+   that joins their paths would wait for an item that one of them dropped. When the graph runs a
+   merge, a `LIFO` key must not carry the rows of a split (a key whose producer has a unit),
+   since the merge would miss the dropped rows of its item; drop whole items before the split
+   instead. For the same reason a `CONSTANT` key cannot carry those rows or feed the merge. `CONSTANT`
    holds the last value. `BROADCAST` gives each consumer every item. `BATCH` is lossless; its
    executor takes up to `max` items (8 by default) when `max` are ready or `timeout_ms` (10 by
    default) has passed since the first one came (item 6).
@@ -216,6 +227,6 @@ A stack attaches published components into one model (`TYSIR.md`, Section 5.8). 
 
 `examples/stacks/face_age.json` is the face stack: a detector slot (`tysirai/YuNet-FaceDet@v1`), the glue node `face.KeepOne@1` that keeps the largest face of each image, `face.Align5@1`, and an age slot (`tysirai/FairFace-ViT-Groups-Age@v1`). `tysirai.build("examples/stacks/face_age.json", slots={"detector": "tysirai/RetinaFace-MobileNet0.25-FaceDet@v1"})` swaps the detector.
 
-`examples/stacks/face_age_all.json` runs the age model on every face: `face.Align5@2` crops all the faces of each image, and the glue node `face.EveryFace@1` turns the padded crops into one batch of faces, with the box, the score and the index of the image of each face (output `image`). The age slot is `tysirai/MiVOLO-v2-Age@v1`, so the stack gives an age in years per face (`age:years`).
+`examples/stacks/face_age_all.json` runs the age model on every face: `face.Align5@2` crops all the faces of each image, and the split node `face.EveryFace@2` turns the padded crops into one batch of faces, with the box, the score and the index of the image of each face (output `image`). The age slot is `tysirai/MiVOLO-v2-Age@v1`, so the stack gives an age in years per face (`age:years`).
 
-Not yet: `split` and `merge` kinds that state a batch of faces in the ports (`face.EveryFace@1` stands in for the split), and `Oracle` components that read the ground truth.
+Not yet: `Oracle` components that read the ground truth.

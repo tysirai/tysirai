@@ -109,7 +109,11 @@ def check_embed(document: Any) -> None:
     detector = None  # the node that gives the landmarks: every detector input must come from it
     for name in ("align112", "every112", "embed"):  # the face path, from the image to `embed`
         node, want = theirs.get(name), ours[name]
-        if node is None or (node.type, node.args) != (want.type, want.args):
+        # @1 and @2 of EveryFace run the same code; @2 only declares the unit of its rows
+        got = None if node is None else node.type
+        if got == "face.EveryFace@1":  # the code of @2, which only declares the unit of its rows
+            got = "face.EveryFace@2"
+        if node is None or (got, node.args) != (want.type, want.args):
             raise SystemExit(f"a gallery needs a `{name}` node of type {want.type} with "
                              f"the arguments {want.args} in the stack")  # fmt: skip
         if detector is None:

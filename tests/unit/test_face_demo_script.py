@@ -277,3 +277,11 @@ def test_a_label_at_the_edge_stays_inside_the_frame() -> None:
     green = (bgr[..., 1] == 200) & (bgr[..., 0] == 0)
     rows, cols = green.nonzero()
     assert rows.min() == 0 and cols.max() <= 159 and cols.min() < 100  # moved left, not cut
+
+
+def test_a_saved_stack_with_every_face_at_version_1_keeps_its_gallery(tmp_path: Path) -> None:
+    doc = json.loads((SCRIPT.parents[1] / "examples" / "stacks" / "face_demo.json").read_text())
+    doc["nodes"]["every112"]["type"] = "face.EveryFace@1"
+    old = tmp_path / "old.json"
+    old.write_text(json.dumps(doc), encoding="utf-8")
+    pack.check_embed(load_document(old))

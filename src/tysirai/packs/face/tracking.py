@@ -49,6 +49,7 @@ class ByteTrack(Node):
     score). `valid` (the detector output) gives the number of frames, so that frames without a
     face still age the tracks."""
 
+    item_inputs: ClassVar[frozenset[str]] = frozenset({"valid"})  # one track per face
     inputs: ClassVar[dict[str, Port]] = {
         "boxes": Tensor("B", 4, semantic="det.boxes"),
         "scores": Tensor("B", semantic="det.scores"),
@@ -111,6 +112,7 @@ class ByteTrackFrames(ByteTrack):
         **ByteTrack.inputs,
         "frames": Tensor("B", dtype="int64", semantic=FRAME_INDEX),
     }
+    item_inputs: ClassVar[frozenset[str]] = frozenset({"valid", "frames"})
 
     def reset(self) -> None:
         super().reset()
