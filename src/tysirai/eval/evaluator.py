@@ -52,7 +52,6 @@ import torch
 from tysirai.catalog.scanner import Registry, ScanError, verify_files
 from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.source import in_use as catalog_in_use
-from tysirai.core.compose import ORACLE
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
@@ -626,7 +625,7 @@ _ORACLE_RUN = threading.Lock()
 def _check_oracles(model: GraphModel) -> None:
     """Every oracle node replaces a component that a slot of this call chose: a graph, or a
     component inside it, cannot ask for the ground truth itself."""
-    chosen = {name for name, source in model.components.items() if source.startswith(ORACLE)}
+    chosen = model.oracle_nodes
     found = {n for n in model.executor.keys if isinstance(model.executor.node(n), oracle.Oracle)}
     if found - chosen:
         raise EvaluationError(

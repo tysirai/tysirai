@@ -107,6 +107,7 @@ def compose(
                     component.executor.node(inner).state_dict()
                 )
     model.components = sources
+    model.oracle_nodes = frozenset(oracles)  # never inferred from a source string
     model.component_provenance = {
         name: component.provenance
         for name, component in components.items()
@@ -134,6 +135,10 @@ def _oracle(value: str, component: GraphModel) -> NodeSpec:
         )
         if not isinstance(port, Tensor):
             raise ValueError(f"an oracle gives tensors only; {public!r} is {port.kind}")
+        node, _, _ = ref.partition(":")
+        unit = component.graph.units.get(node) if ":" in ref else component.graph.input_port(ref)[1]
+        if unit is not None:  # an oracle reads no input, so it cannot carry a unit
+            raise ValueError(f"an oracle cannot give {public!r}, whose unit is {unit!r}")
         sizes = component.graph.nodes[ref.partition(":")[0]].sizes if ":" in ref else {}
         outputs[public] = {
             "field": field,
