@@ -21,7 +21,7 @@ from __future__ import annotations
 import contextlib
 import queue
 import threading
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Generator, Iterable, Iterator, Mapping
 from typing import Any
 
 import torch
@@ -92,7 +92,9 @@ class StreamExecutor:
             self.reads[group] = keys
         self.reads[""] = sorted(set(graph.document.outputs.values()))
         runtime = graph.document.runtime
-        self.edges = {**(runtime.edges if runtime is not None else {}), **(edges or {})}
+        given = {**(runtime.edges if runtime is not None else {}), **(edges or {})}
+        self.edges = {k: spec.model_copy() for k, spec in given.items()}  # checked = what runs
+        self.threads: list[threading.Thread] = []  # those of the last run
         merged = {  # keys a merge that runs joins by item: the rows and the parent mask
             ref for name in self.eager.order if graph.nodes[name].cls.kind == "merge"
             for ref in graph.nodes[name].inputs.values()
@@ -198,7 +200,9 @@ class StreamExecutor:
         for _, outputs in self.run_indexed(inputs):
             yield outputs
 
-    def run_indexed(self, inputs: Iterable[dict[str, Any]]) -> Iterator[tuple[int, dict[str, Any]]]:
+    def run_indexed(
+        self, inputs: Iterable[dict[str, Any]]
+    ) -> Generator[tuple[int, dict[str, Any]]]:
         """As `run`, with the number of the input of each output (counted from 0); an input
         dropped by a `LIFO` link gives no output.
 
@@ -215,9 +219,10 @@ class StreamExecutor:
             threading.Thread(target=self._executor, args=(run, group), daemon=True)
             for group in self.groups
         ]
-        for thread in threads:
-            thread.start()
+        self.threads = threads  # so that a caller can wait for a failed run to stop
         try:
+            for thread in threads:  # inside the try: a failed start still closes the run
+                thread.start()
             while True:
                 try:
                     got = _gather(run.links[""])
@@ -231,7 +236,8 @@ class StreamExecutor:
         finally:
             run.close()
             for thread in threads:
-                thread.join(timeout=5)
+                if thread.ident is not None:  # started
+                    thread.join(timeout=5)
         if run.errors:
             error = run.errors[0]
             if isinstance(error, ExecutionError):

@@ -283,7 +283,9 @@ def _choose(
         identity = r.record["identity"]
         provenance = (r.record.get("model") or {}).get("provenance") or {}
         overrides = (r.record.get("model") or {}).get("overrides")
-        if identity.get("limit"):
+        if r.record.get("oracles"):
+            why.append(f"{r.id} gave {name} the ground truth {r.record['oracles']} (an oracle)")
+        elif identity.get("limit"):
             why.append(f"{r.id} is limited to {identity['limit']} samples")
         elif overrides:
             why.append(f"{r.id} changed node arguments of {name}: {sorted(overrides)}")
