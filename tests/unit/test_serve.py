@@ -1,0 +1,115 @@
+"""Serve mode (#241): each request gets the outputs of the reference executor, a `BATCH` link
+runs items of several requests at once, and the limits (queue, timeout, errors) hold."""
+
+from __future__ import annotations
+
+import threading
+import time
+from typing import Any, ClassVar
+
+import pytest
+import torch
+
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.schema.runtime import EdgeSpec
+from tysirai.core.types import Port, Tensor
+from tysirai.runtime.serve import Busy, Server
+
+
+@register_node("servetest.Affine@1")
+class Affine(Node):
+    """`y = 2 x + 1`, `delay` seconds per call; fails on a negative input."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+    rowwise: ClassVar[bool] = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.delay = 0.0
+        self.calls: list[int] = []
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        x = inputs["x"]
+        self.calls.append(len(x))
+        if (x < 0).any():
+            raise ValueError("negative input")
+        time.sleep(self.delay)
+        return {"y": 2 * x + 1}
+
+
+def model(runtime: dict[str, Any] | None = None) -> GraphModel:
+    doc: dict[str, Any] = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {"f": {"type": "servetest.Affine@1", "inputs": {"x": "x"}}},
+        "outputs": {"y": "f:y"},
+    }
+    if runtime:
+        doc["runtime"] = runtime
+    return GraphModel(doc).eval()
+
+
+def test_each_request_gets_its_outputs_and_requests_are_batched_together() -> None:
+    m = model({"edges": {"x": {"policy": "BATCH", "max": 8, "timeout_ms": 50}}})
+    affine = m.executor.node("f")
+    affine.delay = 0.01  # requests pile up while a batch runs
+    results: dict[tuple[int, int], torch.Tensor] = {}
+    with Server(m) as server:
+
+        def client(c: int) -> None:
+            for r in range(5):
+                x = torch.full((1 + (c + r) % 3, 4), float(10 * c + r))
+                results[c, r] = x, server.infer({"x": x}, timeout=30)["y"]
+
+        threads = [threading.Thread(target=client, args=(c,)) for c in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        stats = server.batched()["x"]
+    assert len(results) == 40
+    for x, y in results.values():
+        assert torch.equal(y, 2 * x + 1)  # the outputs of eager, request by request
+    assert stats["items"] == 40 and stats["largest"] > 1  # a call ran several requests
+    assert max(affine.calls) > 3  # rows of several requests in one call
+
+
+def test_a_full_queue_and_a_late_request() -> None:
+    m = model()
+    m.executor.node("f").delay = 0.3
+    with Server(m, max_pending=2) as server:
+        first = server.submit({"x": torch.ones(1, 2)})
+        queued = server.submit({"x": torch.ones(1, 2)}, timeout=0.05)  # runs after `first`
+        with pytest.raises(Busy):
+            server.submit({"x": torch.ones(1, 2)}, wait=0)
+        assert torch.equal(first.result(5)["y"], torch.full((1, 2), 3.0))
+        with pytest.raises(TimeoutError):
+            queued.result(5)
+
+
+def test_a_node_error_fails_its_request_and_the_server_goes_on() -> None:
+    with Server(model()) as server:
+        with pytest.raises(Exception, match="negative input"):
+            server.infer({"x": -torch.ones(1, 2)}, timeout=30)
+        assert torch.equal(
+            server.infer({"x": torch.zeros(1, 2)}, timeout=30)["y"], torch.ones(1, 2)
+        )
+
+
+def test_requests_that_cannot_be_answered_are_refused() -> None:
+    with pytest.raises(ValueError, match="LIFO"):
+        Server(model(), edges={"x": EdgeSpec(policy="LIFO")})
+    with Server(model()) as server, pytest.raises(ValueError, match="missing"):
+        server.submit({"z": torch.ones(1, 2)})
+    with pytest.raises(RuntimeError, match="closed"):
+        server.submit({"x": torch.ones(1, 2)})
+
+
+def test_close_answers_the_queued_requests() -> None:
+    server = Server(model())
+    futures = [server.submit({"x": torch.full((1, 2), float(i))}) for i in range(10)]
+    server.close()
+    assert [f.result(0)["y"][0, 0].item() for f in futures] == [2 * i + 1 for i in range(10)]
