@@ -441,6 +441,23 @@ def data_list(
     console.print(table)
 
 
+def _overrides(set_args: list[str] | None) -> dict[str, Any]:
+    """`--set NODE.ARG=VALUE` options as `{"node.arg": value}`; the value is read as JSON when
+    it parses (true, 3, [1, 2]), else as text."""
+    overrides: dict[str, Any] = {}
+    for item in set_args or []:
+        key, sep, text = item.partition("=")
+        node, _, arg = key.partition(".")
+        if not sep or not node or not arg:
+            errors.print(f"[bold red]error[/]: --set {escape(item)}: expected NODE.ARG=VALUE")
+            raise typer.Exit(2)
+        try:
+            overrides[key] = json.loads(text)
+        except json.JSONDecodeError:
+            overrides[key] = text
+    return overrides
+
+
 @app.command("evaluate")
 def evaluate_command(
     name: Annotated[str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1.")],
@@ -479,17 +496,7 @@ def evaluate_command(
     from tysirai.runs.store import RunError
 
     say = None if as_json else (lambda message: console.print(escape(message)))
-    overrides: dict[str, Any] = {}
-    for item in set_args or []:
-        key, sep, text = item.partition("=")
-        node, _, arg = key.partition(".")
-        if not sep or not node or not arg:
-            errors.print(f"[bold red]error[/]: --set {escape(item)}: expected NODE.ARG=VALUE")
-            raise typer.Exit(2)
-        try:
-            overrides[key] = json.loads(text)
-        except json.JSONDecodeError:
-            overrides[key] = text
+    overrides = _overrides(set_args)
     try:
         run = evaluate(
             name,
@@ -620,6 +627,64 @@ def train_command(
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None
     typer.echo(str(folder))
+
+
+@app.command("run")
+def run_command(
+    pipeline: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="Pipeline file (JSON or YAML).")
+    ],
+    stream: Annotated[
+        bool, typer.Option("--stream", help="Live: every node in its thread, late frames skipped.")
+    ] = False,
+    device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, npu:0, ...")] = None,
+    slot: Annotated[
+        list[str] | None, typer.Option("--slot", help="Replace a component: NAME=MODEL.")
+    ] = None,
+    set_args: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--set",
+            help="Change a node argument: NODE.ARG=VALUE, for example video.camera=1; the value "
+            "read as JSON when it parses, else as text. Repeatable.",
+        ),
+    ] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+) -> None:
+    """Run a pipeline file: its source, its graph and its sinks. With --stream, type `pause`,
+    `resume` or `set NODE.ARG VALUE` and Enter while it runs."""
+    import sys
+
+    from pydantic import ValidationError
+
+    from tysirai.core.model import UntrustedCodeError
+    from tysirai.core.schema import SchemaError
+    from tysirai.runtime.pipeline import run
+
+    slots = {}
+    for item in slot or []:
+        name, sep, model = item.partition("=")
+        if not sep or not name or not model:
+            errors.print(f"[bold red]error[/]: --slot {escape(item)}: expected NAME=MODEL")
+            raise typer.Exit(2)
+        slots[name] = model
+    try:
+        counts = run(
+            pipeline, stream=stream, device=device, overrides=_overrides(set_args),
+            slots=slots, trust_code=trust_code, commands=sys.stdin if stream else None,
+        )  # fmt: skip
+    except (SchemaError, ValidationError, ValueError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    except (UntrustedCodeError, OSError, RuntimeError, ImportError) as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(1) from None
+    errors.print(
+        f"read {counts['read']}, processed {counts['processed']}, skipped {counts['skipped']}, "
+        f"paused {counts['paused']}"
+    )
 
 
 runs_app = typer.Typer(help="List and merge evaluation runs.", no_args_is_help=True)
