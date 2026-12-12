@@ -70,7 +70,7 @@ The doctor checks the machine and a stack, and prints one line per check (`ok`, 
 6. **Dry run:** the frame goes through the stack, node by node, on the device; the time per frame and the slowest nodes are printed. With `--fps`, a stack slower than that rate gets a warning with the share of frames `--stream` would skip and a fix (`--every N`, another slot, or `--place`).
 7. **Output:** an MP4 video can be written with OpenCV.
 
-When the device is not available or not known to PyTorch, the doctor still checks the graph and the packages, on the CPU, then stops. A stream URL given to `--input` is shown without its user, password and query. An unknown placement key, or an input that cannot be read, stops the doctor before any weights are loaded onto a device.
+When the device is not available or not known to PyTorch, the doctor still checks the graph and the packages, on the CPU, then stops. A stream URL given to `--input` is shown without its user, password and query. An unknown placement key, or an input that cannot be read, stops the doctor before any weights are loaded onto a device. A model with a device map (for example a VLM with `device_map: auto`) is loaded through that map to measure it, so it may use any GPU the process can see; on a shared machine, limit the visible GPUs (`CUDA_VISIBLE_DEVICES`) first. Without an input to run, such a model is not loaded and the resources check warns.
 
 ## 6. Not yet
 
