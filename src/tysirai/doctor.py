@@ -14,6 +14,7 @@ Built on: tysirai.core (validation, build), tysirai.runs.provenance, tysirai.run
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import shutil
@@ -191,16 +192,19 @@ def _dry_run(
 
     executor = model.executor
     names = set(model.graph.document.inputs)
-    times = dict.fromkeys(executor.order, 0.0)
-    try:  # the frame moves to the device inside: a full device is a finding too
-        values0 = {
-            k: v.to(device) if isinstance(v, torch.Tensor) else v
-            for k, v in inputs.items()
-            if k in names
-        }
+    times = dict.fromkeys(["(input)", *executor.order], 0.0)
+    try:  # a full device is a finding too
         with torch.inference_mode():
             for run in range(repeats + 1):  # the first run warms up and is not counted
-                values = dict(values0)
+                start = time.perf_counter()  # the run moves every frame to the device
+                values = {
+                    k: v.to(device) if isinstance(v, torch.Tensor) else v
+                    for k, v in inputs.items()
+                    if k in names
+                }
+                synchronize(device)
+                if run:
+                    times["(input)"] += (time.perf_counter() - start) / repeats
                 for name in executor.order:
                     start = time.perf_counter()
                     executor.step(name, values)
@@ -222,6 +226,7 @@ def _dry_run(
         )
     ]
     if fps is not None and rate < fps:
+        node = next((n for n, _ in slowest if n != "(input)"), "NODE")
         skipped = 1 - rate / fps
         out.append(
             Check(
@@ -230,8 +235,8 @@ def _dry_run(
                 f"the stack follows {rate:.1f} of {fps:g} frames per second with its nodes "
                 f"one after another: --stream with one executor skips about "
                 f"{100 * skipped:.0f}% of the frames (executors that overlap skip fewer)",
-                f"--every {math.ceil(fps / rate)}, a faster slot for {slowest[0][0]}, or --place "
-                f"{slowest[0][0].split('__')[0]}=<another device>",
+                f"--every {math.ceil(fps / rate)}, a faster slot for {node}, or --place "
+                f"{node.split('__')[0]}=<another device>",
             )
         )
     return out
@@ -328,10 +333,12 @@ def diagnose(
         for name in model.executor.keys:
             placed = [k for k in placement if name == k or name.startswith(f"{k}__")]
             targets[name] = resolved(placement[max(placed, key=len)] if placed else device)
-        visible = [f"cuda:{i}" for i in range(torch.cuda.device_count())]  # for device maps
-        for where in {*targets.values(), *visible}:
+        for where in set(targets.values()):
             if torch.device(where).type == "cuda":
                 free[where] = torch.cuda.mem_get_info(torch.device(where))[0]
+        for i in range(torch.cuda.device_count()):  # GPUs a device map may use
+            with contextlib.suppress(RuntimeError, AssertionError):  # unusable: not a finding
+                free.setdefault(f"cuda:{i}", torch.cuda.mem_get_info(i)[0])
     except (RuntimeError, ValueError, AssertionError) as exc:  # a device that is not there
         return [*checks, replace(unplaced, detail=f"placement: {exc}")]
     sizes = dict.fromkeys(free, 0)
