@@ -245,6 +245,8 @@ def test_jsonl_leaves_the_file_as_it_is_when_the_header_cannot_be_written(
     log.write_text("kept\n")
     with pytest.raises(TypeError):
         JSONL(str(log)).start({"bad": object()})
+    with pytest.raises(UnicodeEncodeError):  # a surrogate-escaped file name
+        JSONL(str(log)).start({"pipeline": "g\udcff.json"})
     assert log.read_text() == "kept\n"
 
 
@@ -349,9 +351,10 @@ def test_the_header_hides_the_password_of_a_url() -> None:
             return "rtsp://u:p@cam/live"
 
     assert _redact(Target()) == "rtsp://***@cam/live"
-    for kept in ("rtsp://camera.example?contact=alice@example.net", "rtsp://h/x#a@b"):
-        assert _redact(kept) == kept  # no user in the authority
-    assert _redact("rtsp://u:p@h/x?a=1#f") == "rtsp://***@h/x?a=1#f"
+    # no user in the authority; the query and fragment are dropped (they can hold a token)
+    assert _redact("rtsp://camera.example?contact=alice@example.net") == "rtsp://camera.example"
+    assert _redact("rtsp://h/x#a@b") == "rtsp://h/x"
+    assert _redact("rtsp://u:p@h/x?token=1#f") == "rtsp://***@h/x"
     assert _redact("http://[") == "http://["  # not a URL: kept as text
     assert _redact("rtsp://u:p@[bad/x") == "rtsp://***@[bad/x"  # malformed: still masked
     assert _redact(" rtsp://u:p@[bad/x") == " rtsp://***@[bad/x"

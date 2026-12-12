@@ -33,7 +33,7 @@ With `realtime`, a file is read at its own frame rate in `--stream` mode, as a c
 | `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source); `label` | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
 | `io.Window@1` | `title`; `label` | as `io.VideoWriter@1`; `q` in the window ends the run |
 
-1. The header line of `io.JSONL@1` gives the pipeline file, the tysirai version, the mode, the `--set` values (with the password of a URL hidden), the frame rate and, per component, its model with the host, revision and SHA-256 of its files.
+1. The header line of `io.JSONL@1` gives the pipeline file, the tysirai version, the mode, the `--set` values (a URL without its user, password, query and fragment), the frame rate and, per component, its model with the host, revision and SHA-256 of its files.
 2. With `rows`, an input with as many rows as the `rows` input is split, one value per line, and the other inputs are repeated on every line.
 3. `label` is a Python format string over the other inputs of the sink, one value per box, for example `"#{track} {age:.0f}y"`. A missing value is NaN.
 

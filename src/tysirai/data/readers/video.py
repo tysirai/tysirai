@@ -28,7 +28,8 @@ class Frame:
 
 
 def redact(value: object) -> object:
-    """`value` without the user and password of a URL (`rtsp://user:pass@host`)."""
+    """`value` without the user and password of a URL (`rtsp://user:pass@host`), and without
+    its query and fragment, which can hold a token too."""
     if isinstance(value, os.PathLike):  # a path is written as its text, masked as one
         value = os.fsdecode(value)
     if not isinstance(value, str):
@@ -36,11 +37,12 @@ def redact(value: object) -> object:
     try:
         parts = urlsplit(value)
     except ValueError:  # not a valid URL (`http://[`): mask what would be its userinfo
-        return re.sub(r"^([\x00-\x20]*(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@", r"\1***@", value)
-    if "@" not in parts.netloc:
-        return value
-    host = parts.netloc.rpartition("@")[2]
-    return urlunsplit(parts._replace(netloc=f"***@{host}"))
+        value = re.sub(r"^([\x00-\x20]*(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@", r"\1***@", value)
+    else:
+        if "@" in parts.netloc:
+            host = parts.netloc.rpartition("@")[2]
+            value = urlunsplit(parts._replace(netloc=f"***@{host}"))
+    return re.split(r"[?#]", value, maxsplit=1)[0] if "://" in value else value
 
 
 def read_video(source: str | Path | int, every: int = 1) -> Generator[Frame, None, None]:
@@ -55,10 +57,7 @@ def read_video(source: str | Path | int, every: int = 1) -> Generator[Frame, Non
         raise ImportError("the video reader needs OpenCV: pip install 'tysirai[face]'") from exc
     capture = cv2.VideoCapture(source if isinstance(source, int) else str(source))
     if not capture.isOpened():
-        shown = redact(source)
-        if isinstance(shown, str) and "://" in shown:  # a query can hold a token too
-            shown = shown.split("?")[0].split("#")[0]
-        raise OSError(f"cannot open the video {shown!r}")
+        raise OSError(f"cannot open the video {redact(source)!r}")
     fps = capture.get(cv2.CAP_PROP_FPS) or 0.0
     try:
         index = 0
