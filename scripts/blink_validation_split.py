@@ -57,6 +57,8 @@ def choose(shots: dict[str, int], fraction: float, seed: int) -> set[str]:
     for label in sorted(set(shots.values())):
         of_class = sorted(s for s, lab in shots.items() if lab == label)
         n = round(fraction * len(of_class))
+        if not 0 < n < len(of_class):  # a benchmark part holds at least one sample
+            raise ValueError(f"--fraction {fraction} leaves class {label} with an empty part")
         chosen |= {of_class[i] for i in rng.permutation(len(of_class))[:n]}
     return chosen
 

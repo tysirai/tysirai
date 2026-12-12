@@ -26,12 +26,14 @@ def write(path: Path, span: int) -> None:
     pq.write_table(pa.Table.from_pylist(rows), path)
 
 
-def run(tmp_path: Path, out: str) -> dict:
+def run(tmp_path: Path, out: str, fraction: str = "0.15") -> dict:
     args = [
         str(tmp_path / "t13.parquet"),
         str(tmp_path / "t10.parquet"),
         "--out",
         str(tmp_path / out),
+        "--fraction",
+        fraction,
     ]
     subprocess.run([sys.executable, str(SCRIPT), *args], check=True, capture_output=True)
     return json.loads((tmp_path / out / "summary.json").read_text(encoding="utf-8"))
@@ -56,3 +58,7 @@ def test_shots_stay_together_and_classes_are_stratified(tmp_path: Path) -> None:
     with pytest.raises(subprocess.CalledProcessError):
         run(tmp_path, "c")
     assert not (tmp_path / "c").exists()
+    write(tmp_path / "t10.parquet", 10)
+    with pytest.raises(subprocess.CalledProcessError):  # no shot drawn: an empty validation part
+        run(tmp_path, "d", "0.001")
+    assert not (tmp_path / "d").exists()
