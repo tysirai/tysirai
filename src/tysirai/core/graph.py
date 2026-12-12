@@ -355,7 +355,11 @@ class _Builder:
                         f"{parent!r} must have another unit than {parent!r}"
                     )
                 continue
-            self.units[name] = node.cls.unit or self._inherited_unit(name, input_units)
+            # every kind: the inputs, but `item_inputs`, share one unit (a split too, before it
+            # declares the unit of its rows)
+            rows = {p: u for p, u in input_units.items() if p not in node.cls.item_inputs}
+            inherited = self._inherited_unit(name, rows)  # reports mixed units
+            self.units[name] = node.cls.unit or inherited
         return consumers
 
     def _inherited_unit(self, name: str, input_units: dict[str, str | None]) -> str | None:

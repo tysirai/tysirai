@@ -49,7 +49,7 @@ class Executor(nn.Module):
         self.extra_outputs = list(extra_outputs)
         for key in self.extra_outputs:
             node, _, port = key.partition(":")
-            if node not in graph.nodes or port not in graph.nodes[node].cls.outputs:
+            if node not in graph.nodes or port not in graph.nodes[node].outputs:
                 raise ValueError(f"unknown producer key {key!r}")
         wanted = graph.wanted_outputs(self.extra_outputs)
         self.order = [n for n in graph.order if wanted[n]]

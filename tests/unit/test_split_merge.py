@@ -108,6 +108,13 @@ def test_a_face_level_value_cannot_feed_an_item_level_input() -> None:
         Graph.build(document(join=join))
 
 
+def test_a_split_reads_one_unit() -> None:
+    pad2 = {"type": "splittest.Pad@1", "inputs": {"x": "double:y"}}  # per face
+    split2 = {"type": "splittest.Rows@1", "inputs": {"x": "pad2:x", "valid": "pad:valid"}}
+    with pytest.raises(GraphError, match=r"nodes\.split2: inputs have different units"):
+        Graph.build(document(pad2=pad2, split2=split2))
+
+
 def test_a_merge_needs_its_semantic_and_rows_for_its_slots() -> None:
     doc = document()
     del doc["nodes"]["merge"]["args"]
@@ -117,10 +124,14 @@ def test_a_merge_needs_its_semantic_and_rows_for_its_slots() -> None:
         Merge("features")(values=torch.ones(2, 3), valid=torch.tensor([[True, False]]))
 
 
-def test_a_lifo_link_cannot_drop_rows_of_a_split() -> None:
+def test_lifo_and_constant_links_cannot_mix_items_of_a_merge() -> None:
     doc = document()
     doc["runtime"] = {"edges": {"double:y": {"policy": "LIFO", "max": 1}}}
     with pytest.raises(ValueError, match="carries rows of a split"):
         StreamExecutor(Graph.build(doc))
+    for key in ("double:y", "pad:valid"):  # a kept value would join another item
+        doc["runtime"] = {"edges": {key: {"policy": "CONSTANT"}}}
+        with pytest.raises(ValueError, match="read by a merge"):
+            StreamExecutor(Graph.build(doc))
     doc["runtime"] = {"edges": {"x": {"policy": "LIFO", "max": 1}}}  # whole items: allowed
     StreamExecutor(Graph.build(doc))

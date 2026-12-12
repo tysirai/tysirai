@@ -93,13 +93,18 @@ class StreamExecutor:
         self.reads[""] = sorted(set(graph.document.outputs.values()))
         runtime = graph.document.runtime
         self.edges = {**(runtime.edges if runtime is not None else {}), **(edges or {})}
+        merged = {  # keys a merge joins by item: the rows and the parent mask
+            ref for node in graph.nodes.values() if node.cls.kind == "merge"
+            for ref in node.inputs.values()
+        }  # fmt: skip
         for key in {k for keys in self.reads.values() for k in keys}:
             producer = key.partition(":")[0] if ":" in key else None
-            if self._policy(key) == "LIFO" and producer and graph.units.get(producer):
-                # a dropped row of a split leaves its merge without the rows of its item
+            rows = bool(producer and graph.units.get(producer))
+            if self._policy(key) in ("LIFO", "CONSTANT") and (rows or key in merged):
+                # a dropped or repeated value gives a merge the rows or the mask of another item
                 raise ValueError(
-                    f"the LIFO key {key!r} carries rows of a split (unit "
-                    f"{graph.units[producer]!r}); drop whole items before the split instead"
+                    f"the {self._policy(key)} key {key!r} carries rows of a split or is read by "
+                    "a merge; drop whole items before the split instead"
                 )
             readers = [g or "the graph outputs" for g, keys in self.reads.items() if key in keys]
             if self._policy(key) == "LIFO" and len(readers) > 1:

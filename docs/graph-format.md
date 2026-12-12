@@ -65,8 +65,10 @@ Node classes declare their ports; the document only binds them.
   is the tag of the producer.
 - `B` counts units of work: `sample`, `face`, `patch`, `tile`, `frame`, `step`, `token`. Units
   must match on every binding; only `split` and `merge` nodes change them. A node that declares
-  no unit takes the unit of its inputs, and its inputs must all have the same unit: a
-  per-face value cannot feed a per-image input. A `split` node declares the unit of its
+  no unit takes the unit of its inputs, and the inputs of every node must have the same unit:
+  a per-face value cannot feed a per-image input. A node that reads child rows beside inputs
+  of their parent items names those in `item_inputs` (`face.ByteTrack@1` reads the faces and
+  the per-image `valid`). A `split` node declares the unit of its
   outputs (`face.EveryFace@2` gives one row per face, unit `face`). A `merge` node gives its
   outputs the unit of its input `parent`: `glue.Merge@1` takes per-face `values` and the
   per-image `valid` mask (`B, N`) the split started from, and puts the rows back in the padded
@@ -135,7 +137,8 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
    must be read by one executor only, since two readers would drop different items and a node
    that joins their paths would wait for an item that one of them dropped. A `LIFO` key must
    not carry the rows of a split (a key whose producer has a unit), since a merge would miss
-   the dropped rows of its item; drop whole items before the split instead. `CONSTANT`
+   the dropped rows of its item; drop whole items before the split instead. For the same reason
+   a `CONSTANT` key cannot carry the rows of a split or feed a merge. `CONSTANT`
    holds the last value. `BROADCAST` gives each consumer every item. `BATCH` is lossless; its
    executor takes up to `max` items (8 by default) when `max` are ready or `timeout_ms` (10 by
    default) has passed since the first one came (item 6).

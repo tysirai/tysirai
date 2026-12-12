@@ -51,6 +51,9 @@ class Node(nn.Module):
     rowwise: ClassVar[bool] = False
     parent: ClassVar[str | None] = None
     """`merge` nodes: the input at the unit the outputs go back to."""
+    item_inputs: ClassVar[frozenset[str]] = frozenset()
+    """Inputs at the unit of the parent items, left out of the unit of a node that reads child
+    rows (`face.ByteTrack@1` reads the per-image `valid` beside the faces)."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -65,6 +68,8 @@ class Node(nn.Module):
             raise ValueError(f"{cls.__name__}: a split node declares the unit of its outputs")
         if cls.kind == "merge" and cls.parent not in cls.inputs:
             raise ValueError(f"{cls.__name__}: a merge node names its input `parent`")
+        if not cls.item_inputs <= set(cls.inputs):
+            raise ValueError(f"{cls.__name__}: `item_inputs` are not all inputs")
 
     @classmethod
     def outputs_for(cls, args: Mapping[str, Any]) -> dict[str, Port]:
