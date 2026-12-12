@@ -9,7 +9,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Placement (#239, [graph format](docs/graph-format.md), Section 7.2): `runtime.placement` puts
   a node, or every inlined node of a component, on a device, and `Executor.place` moves each
   placed node's inputs to its device before it runs, in eager and stream mode. `tysirai run`
-  applies it and takes `--place NAME=DEVICE`.
+  applies it and takes `--place NAME=DEVICE`, as `scripts/face_demo.py` does.
 - Pipelines and `tysirai run` ([pipelines](docs/pipelines.md), #244): one graph file with a source
   node (`io.Video@1`, a file or a camera) and sink nodes (`io.JSONL@1`, `io.VideoWriter@1` with
   boxes and labels, `io.Window@1`), run in eager or `--stream` mode, with `--set NODE.ARG=VALUE`
