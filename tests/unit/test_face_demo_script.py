@@ -242,6 +242,9 @@ def test_the_frame_readers_that_run_share_one_executor(monkeypatch: pytest.Monke
     face_demo.stream_executor(stack)
     assert seen["executors"] == {"frame": ["pre", "prep", "det", "filt", "align"]}
     assert set(seen["edges"]) == {"images"}
+    stack.executor.order = ["quality"]  # no running node reads the frame: no group
+    face_demo.stream_executor(stack)
+    assert seen["executors"] is None
 
 
 def test_an_identity_keeps_its_name_across_galleries() -> None:

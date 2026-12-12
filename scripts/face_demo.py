@@ -275,7 +275,8 @@ def stream_executor(stack: Any) -> StreamExecutor:
             need |= {ref.split(":")[0] for ref in nodes[name].inputs.values() if ":" in ref}
     first = order.index(readers[0]) if readers else 0
     frame = [n for n in order[first:] if n in need]  # earlier nodes run before the group
-    return StreamExecutor(stack.executor, executors={"frame": frame}, edges=edges)
+    groups = {"frame": frame} if frame else None  # no running node may read the frame
+    return StreamExecutor(stack.executor, executors=groups, edges=edges)
 
 
 def streamed(
