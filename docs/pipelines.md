@@ -5,6 +5,7 @@ A pipeline is one graph file that also reads the video and writes the results: a
 ```bash
 tysirai run examples/pipelines/face_age_video.json --set video.path=clip.mp4
 tysirai run examples/pipelines/face_age_video.json --set video.path=null --set video.camera=0 --stream
+tysirai run examples/pipelines/face_demo_full.json --set video.path=clip.mp4 --do "gallery people/" --trust-code
 ```
 
 ## 1. The file
@@ -32,10 +33,13 @@ With `realtime`, a file is read at its own frame rate in `--stream` mode, as a c
 | `io.JSONL@1` | `path`; `rows` (one line per row of this input); `header` (true) | any; tensors are written as lists, NaN as null |
 | `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source); `label` | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
 | `io.Window@1` | `title`; `label` | as `io.VideoWriter@1`; `q` in the window ends the run |
+| `face.DemoLog@1` | `path`; `min_quality`; `gallery` (the gallery node, `gallery`) | `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and `identity`, `similarity`, `gallery`: one line per face, as the [face demo](face-demo.md) log |
+| `face.DemoVideo@1` | `path`; `fps`; `min_quality`; `gallery` | `images` and the inputs of `face.DemoLog@1` but `frame` and `time`: the face demo video |
 
 1. The header line of `io.JSONL@1` gives the pipeline file, the tysirai version, the mode, the `--set` values (a URL without its user, password, query and fragment), the frame rate and, per component, its model with the host, revision and SHA-256 of its files.
 2. With `rows`, an input with as many rows as the `rows` input is split, one value per line, and the other inputs are repeated on every line.
 3. `label` is a Python format string over the other inputs of the sink, one value per box, for example `"#{track} {age:.0f}y"`. A missing value is NaN.
+4. `face.DemoLog@1` and `face.DemoVideo@1` come with the face pack. Their rows are those of `scripts/face_demo.py`: `time` to 0.001 s, `box` and `age` to 0.1, `score`, `quality` and `similarity` to 0.001. `age` is null below `min_quality`. `identity`, `similarity` and `gallery` are written once a gallery is set, with the names of the `gallery` node. The header adds `gallery_people` and `min_quality`.
 
 ## 4. Running
 
@@ -44,12 +48,14 @@ With `realtime`, a file is read at its own frame rate in `--stream` mode, as a c
 3. A sink path that is the source file, the pipeline file or the path of another sink is refused before anything is opened. Other paths are written as given: a pipeline file chooses what it reads and writes, so run only pipeline files you trust, as you would a script.
 4. `--device` chooses the device (by default the first accelerator, [installation](installation.md)).
 5. Without `--stream`, every frame goes through the graph, one after the other. With `--stream`, each node runs in its own thread and the image input keeps only the newest frame, so the frames the graph cannot follow are skipped. The nodes that read the image, and the nodes between them, share one thread so that they work on the same frame. The other source values (the frame index) are queued, so a node that joins them with the image path gets the values of the same frame.
-6. In `--stream` mode, type a command and Enter while it runs: `pause`, `resume`, or `set NODE.ARG VALUE` (for example `set det__detect.score_threshold 0.8`). A wrong command is ignored with a message.
-7. At the end, the command prints the number of frames read, processed, skipped and read while paused.
+6. In `--stream` mode, type a command and Enter while it runs: `pause`, `resume`, `set NODE.ARG VALUE` (for example `set det__detect.score_threshold 0.8`), or a command of a pack. `set` refuses a value of another kind than the one it replaces (text for a number), and in `--stream` mode it is applied before the next step of the node, so it says `queued`. A wrong command is ignored with a message.
+7. `--do "COMMAND"` runs a command once, after the graph is built and before any sink opens; a refused one stops the run, so no log is truncated. It is repeatable and works in both modes.
+8. The face pack adds `gallery DIR` (a new gallery from `DIR/<name>/` photos, as `--gallery` of the [face demo](face-demo.md), with the same checks; use it only with people who agreed in writing) and `threshold X` (the score threshold of the detector, in (0, 1)). A pipeline that takes a gallery declares the outputs `identity`, `similarity` and `gallery` of its `gallery` node, as `examples/pipelines/face_demo_full.json` does.
+9. At the end, the command prints the number of frames read, processed, skipped and read while paused.
 
 ## 5. Not yet
 
 1. One source per pipeline.
 2. Sources and sinks run in the thread of the command, not in executors of their own; placing them is part of [#239](https://github.com/tysirai/tysirai/issues/239).
-3. The face demo as one file, with its gallery command, is [#244](https://github.com/tysirai/tysirai/issues/244).
+3. `scripts/face_demo.py` still runs the face demo with its own loop; it becomes a thin wrapper of `examples/pipelines/face_demo_full.json` in [#244](https://github.com/tysirai/tysirai/issues/244).
 4. Results over HTTP come with the serve mode ([#241](https://github.com/tysirai/tysirai/issues/241)).
