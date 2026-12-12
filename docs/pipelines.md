@@ -63,14 +63,14 @@ tysirai doctor examples/stacks/face_demo.json --device cuda:0 --input clip.mp4 -
 The doctor checks the machine and a stack, and prints one line per check (`ok`, `warn` or `fail`), with a fix for each one that is not `ok`. It changes nothing on the machine, and exits with 1 when a check fails (`--json` for a machine-readable list).
 
 1. **Machine:** Python, PyTorch, the device (it must hold a tensor), the free memory of each GPU, the CPU threads, the free disk in the model cache.
-2. **Graph:** the stack validates without weights; code that runs when it is built needs `--trust-code`.
+2. **Graph:** code that runs when the stack is built needs `--trust-code`, checked before any node type is resolved; then the stack validates without weights.
 3. **Packages:** the stack is built (its components are downloaded into the cache); a missing module is reported with the extra that gives it, for example `pip install "tysirai[tracking]"`.
-4. **Resources:** the size of the weights against the free memory of the device.
+4. **Resources:** the size of the weights against the free memory of the device. A node that loads its own weights (the age model, for example) downloads them here into its own cache, which the disk check does not measure. The `runtime.placement` of the stack is applied, as in a run.
 5. **Input:** `--input` (a video file or a camera number) gives a frame; without it, a black frame of 640 x 480 is used, so the nodes after the detector see no face.
 6. **Dry run:** the frame goes through the stack, node by node, on the device; the time per frame and the slowest nodes are printed. With `--fps`, a stack slower than that rate gets a warning with the share of frames `--stream` would skip and a fix (`--every N`, another slot, or `--place`).
 7. **Output:** an MP4 video can be written with OpenCV.
 
-When the device is not available, the doctor still checks the graph and the packages, on the CPU, then stops.
+When the device is not available or not known to PyTorch, the doctor still checks the graph and the packages, on the CPU, then stops. A stream URL given to `--input` is shown without its user, password and query.
 
 ## 6. Not yet
 

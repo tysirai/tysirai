@@ -120,3 +120,44 @@ class External(Brightness):
 def test_the_weights_a_node_loads_itself_are_counted() -> None:
     checks = doctor.diagnose(stack("doctortest.External@1"), device="cpu", repeats=1)
     assert next(c for c in checks if c.area == "resources").detail == "1.00 GB of weights"
+
+
+def test_untrusted_code_is_refused_before_any_type_is_resolved(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tysirai.core import graph as graph_module
+
+    def never(*args: Any, **kwargs: Any) -> None:
+        raise AssertionError("a node type was resolved")
+
+    monkeypatch.setattr(graph_module.Graph, "build", never)
+    checks = doctor._graph(stack("mypkg.mod.Thing@1"), trust_code=False)
+    assert [c.status for c in checks] == ["fail"] and "--trust-code" in (checks[0].fix or "")
+
+
+def test_a_video_frame_goes_to_the_declared_input_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.runtime import sources
+
+    class OneFrame:
+        def __init__(self, **kwargs: Any) -> None:
+            pass
+
+        def __iter__(self) -> Any:
+            yield {"images": torch.zeros(1, 3, 4, 6, dtype=torch.uint8), "frames": torch.zeros(1)}
+
+    monkeypatch.setattr(sources, "Video", OneFrame)
+    inputs, check = doctor._inputs({"photo": "image"}, "rtsp://user:secret@camera/live?token=t")
+    assert inputs is not None and set(inputs) == {"photo"} and check.status == "ok"
+    assert "secret" not in check.detail and "token" not in check.detail
+
+
+def test_an_unknown_device_type_is_a_failed_check() -> None:
+    checks = doctor.diagnose(stack(), device="nodevice:0")
+    assert checks[0].status == "fail" and checks[-1].area == "packages"
+
+
+def test_the_placement_of_the_stack_is_applied() -> None:
+    placed = stack()
+    placed["runtime"] = {"placement": {"nope": "cpu"}}
+    checks = doctor.diagnose(placed, device="cpu", repeats=1)
+    assert checks[-1].area == "resources" and "no node or component" in checks[-1].detail
