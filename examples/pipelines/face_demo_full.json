@@ -1,0 +1,143 @@
+{
+  "schema": "graph/1",
+  "slots": {
+    "detector": "tysirai/YuNet-FaceDet@v1",
+    "age": "tysirai/MiVOLO-v2-Age@v1"
+  },
+  "nodes": {
+    "video": {
+      "type": "io.Video@1",
+      "args": {
+        "path": "video.mp4"
+      }
+    },
+    "det": {
+      "type": "graph",
+      "source": "${detector}",
+      "inputs": {
+        "images": "video:images"
+      }
+    },
+    "align": {
+      "type": "face.Align5@2",
+      "args": {
+        "crop_size": 224,
+        "margin": 0.4
+      },
+      "inputs": {
+        "images": "video:images",
+        "landmarks": "det:landmarks",
+        "valid": "det:valid"
+      }
+    },
+    "every": {
+      "type": "face.EveryFace@1",
+      "inputs": {
+        "faces": "align:faces",
+        "boxes": "det:boxes",
+        "scores": "det:scores",
+        "valid": "det:valid"
+      }
+    },
+    "age": {
+      "type": "graph",
+      "source": "${age}",
+      "inputs": {
+        "images": "every:faces"
+      }
+    },
+    "track": {
+      "type": "face.ByteTrack@2",
+      "inputs": {
+        "boxes": "every:boxes",
+        "scores": "every:scores",
+        "image": "every:image",
+        "valid": "det:valid",
+        "frames": "video:frames"
+      }
+    },
+    "align112": {
+      "type": "face.Align5@2",
+      "args": {
+        "crop_size": 112
+      },
+      "inputs": {
+        "images": "video:images",
+        "landmarks": "det:landmarks",
+        "valid": "det:valid"
+      }
+    },
+    "every112": {
+      "type": "face.EveryFace@1",
+      "inputs": {
+        "faces": "align112:faces",
+        "boxes": "det:boxes",
+        "scores": "det:scores",
+        "valid": "det:valid"
+      }
+    },
+    "quality": {
+      "type": "face.EDifFIQA@1",
+      "inputs": {
+        "faces": "every112:faces"
+      }
+    },
+    "embed": {
+      "type": "face.AdaFace@1",
+      "inputs": {
+        "faces": "every112:faces"
+      }
+    },
+    "gallery": {
+      "type": "face.Gallery@2",
+      "args": {
+        "threshold": 0.3
+      },
+      "inputs": {
+        "embedding": "embed:embedding"
+      }
+    },
+    "log": {
+      "type": "face.DemoLog@1",
+      "args": {
+        "path": "faces.jsonl",
+        "min_quality": null
+      },
+      "inputs": {
+        "frame": "video:index",
+        "time": "video:time",
+        "track": "track:track",
+        "box": "every:boxes",
+        "score": "every:scores",
+        "age": "age:age:years",
+        "quality": "quality:quality",
+        "identity": "gallery:identity",
+        "similarity": "gallery:similarity",
+        "gallery": "gallery:gallery"
+      }
+    },
+    "annotated": {
+      "type": "face.DemoVideo@1",
+      "args": {
+        "path": "faces.mp4",
+        "min_quality": null
+      },
+      "inputs": {
+        "images": "video:images",
+        "track": "track:track",
+        "box": "every:boxes",
+        "score": "every:scores",
+        "age": "age:age:years",
+        "quality": "quality:quality",
+        "identity": "gallery:identity",
+        "similarity": "gallery:similarity",
+        "gallery": "gallery:gallery"
+      }
+    }
+  },
+  "outputs": {
+    "identity": "gallery:identity",
+    "similarity": "gallery:similarity",
+    "gallery": "gallery:gallery"
+  }
+}
