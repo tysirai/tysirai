@@ -29,7 +29,8 @@ back per request, so a GPU node runs batches across clients.
 8. One graph serves every client: a node that keeps state across items (a tracker) sees the
    requests of all clients as one stream. Serve such a graph to one client. After an
    `ExecutionError`, its state may or may not include the failed request: to retry a request
-   on a clean state, start a new server.
+   on a clean state, build the model again and serve the new model (a new server on the same
+   model keeps the state of its nodes).
 9. Input tensors are not copied: the graph may read them until the future of the request is
    done, even after a `TimeoutError`. Do not refill an input buffer before then. On a GPU, a
    done future means the work was queued on the stream of the server: before a write on
