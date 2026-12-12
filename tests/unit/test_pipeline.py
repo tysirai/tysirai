@@ -468,3 +468,9 @@ def test_the_video_source_stops_at_its_limit_without_reading_further(
 
     monkeypatch.setattr(sources, "read_video", frames)
     assert [i["index"] for i in sources.Video(camera=0, limit=2)] == [0, 1] and asked == [0, 1]
+
+
+def test_a_camera_rate_is_over_every() -> None:
+    from tysirai.runtime.sources import Video
+
+    assert Video(camera=0, every=2).fps == 15.0  # the rate of the frames given, not probed

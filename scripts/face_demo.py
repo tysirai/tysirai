@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -51,29 +52,60 @@ def pipeline(
     min_quality: float | None = None,
 ) -> dict[str, Any]:
     """The pipeline document of the face demo for the graph document `stack`: its graph
-    inputs `images` and `frames` read from the video, its outputs written by the face sinks."""
+    inputs `images` and `frames` read from the video, its outputs written by the face sinks.
+    The source and sinks get names the stack does not use; its `runtime` section is kept."""
+
+    def free(name: str) -> str:
+        while name in stack["nodes"]:
+            name += "_"
+        return name
+
+    source, log_node, video_node = free("video"), free("log"), free("annotated")
     args = {"camera": int(video)} if video.isdigit() else {"path": video}
-    nodes: dict[str, Any] = {"video": {"type": "io.Video@1", "args": {**args, "every": every}}}
-    inputs = {name: f"video:{name}" for name in stack.get("inputs", {})}
+    nodes: dict[str, Any] = {source: {"type": "io.Video@1", "args": {**args, "every": every}}}
+    inputs = {name: f"{source}:{name}" for name in stack.get("inputs", {})}
     for name, node in stack["nodes"].items():
         refs = node.get("inputs", {})
         nodes[name] = {**node, "inputs": {k: inputs.get(v, v) for k, v in refs.items()}}
     outputs = stack["outputs"]
     faces = {port: outputs[out] for port, out in FACES.items() if out in outputs}
-    nodes["log"] = {
+    nodes[log_node] = {
         "type": "face.DemoLog@1",
         "args": {"path": log, "min_quality": min_quality},
-        "inputs": {"frame": "video:index", "time": "video:time", **faces},
+        "inputs": {"frame": f"{source}:index", "time": f"{source}:time", **faces},
     }
     if video_out:
-        nodes["annotated"] = {
+        nodes[video_node] = {
             "type": "face.DemoVideo@1",
             "args": {"path": video_out, "min_quality": min_quality},
-            "inputs": {"images": "video:images", **faces},
+            "inputs": {"images": f"{source}:images", **faces},
         }
     gallery = {k: v for k, v in outputs.items() if k in ("identity", "similarity", "gallery")}
     out = {"schema": stack["schema"], "slots": stack.get("slots", {}), "nodes": nodes}
+    if "runtime" in stack:  # link policies and placement of the stack
+        out["runtime"] = stack["runtime"]
     return {**out, "outputs": gallery} if gallery else out  # the outputs `gallery DIR` checks
+
+
+def check_stack(stack: dict[str, Any]) -> None:
+    """Refuse a stack with source or sink nodes: the options of the script choose the outputs."""
+    from tysirai.runtime.pipeline import SINKS, SOURCES, _load_io
+
+    _load_io()
+    io = [name for name, node in stack["nodes"].items() if node.get("type") in {*SOURCES, *SINKS}]
+    if io:
+        raise SystemExit(f"error: the stack has source or sink nodes {io}; give a stack only")
+
+
+def commands(lines: Iterable[str]) -> Iterator[str]:
+    """The live commands of the demo: `threshold X`, `pause`, `resume` and `gallery DIR`; the
+    others (such as `set`) are ignored, so the demo changes no other node."""
+    for line in lines:
+        if line.split()[:1] in (["threshold"], ["pause"], ["resume"], ["gallery"]):
+            yield line
+        elif line.strip():
+            print(f"ignored {line.strip()!r}: expected threshold X, pause, resume or gallery DIR",
+                  file=sys.stderr)  # fmt: skip
 
 
 def main() -> None:
@@ -90,9 +122,11 @@ def main() -> None:
     parser.add_argument("--device", help="cuda:0, npu:0, cpu, ... (default: the first accelerator)")
     parser.add_argument("--trust-code", action="store_true")
     args = parser.parse_args()
-    document = pipeline(
-        read_raw(args.stack), args.video, args.log, args.video_out, args.every, args.min_quality
-    )
+    if args.gallery is not None and args.gallery != args.gallery.strip():
+        raise SystemExit("error: --gallery: a folder name with spaces at its ends")  # kept exactly
+    stack = read_raw(args.stack)
+    check_stack(stack)
+    document = pipeline(stack, args.video, args.log, args.video_out, args.every, args.min_quality)
     try:
         counts = run(
             document,
@@ -100,7 +134,7 @@ def main() -> None:
             device=args.device,
             slots=dict(s.split("=", 1) for s in args.slot),
             trust_code=args.trust_code,
-            commands=sys.stdin if args.stream else None,
+            commands=commands(sys.stdin) if args.stream else None,
             do=[f"gallery {args.gallery}"] if args.gallery else [],
         )
     except (ValueError, OSError) as error:

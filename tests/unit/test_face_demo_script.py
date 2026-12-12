@@ -35,6 +35,27 @@ def test_the_script_runs_the_example_pipeline_for_the_default_stack() -> None:
     camera = face_demo.pipeline(read_raw(face_demo.STACK), "0", "faces.jsonl", every=2)
     assert camera["nodes"]["video"]["args"] == {"camera": 0, "every": 2}
     assert "annotated" not in camera["nodes"]  # no --video-out
+    stack = read_raw(face_demo.STACK)
+    stack["nodes"]["log"] = stack["nodes"].pop("quality")  # a stack node named like a sink
+    stack["nodes"]["gallery"]["inputs"] = dict(stack["nodes"]["gallery"]["inputs"])
+    stack["outputs"]["quality"] = "log:quality"
+    stack["runtime"] = {"placement": {"age": "cpu"}}
+    built = face_demo.pipeline(stack, "video.mp4", "faces.jsonl")
+    assert built["nodes"]["log"]["type"] == "face.EDifFIQA@1"  # kept, not overwritten
+    assert built["nodes"]["log_"]["type"] == "face.DemoLog@1"
+    assert built["runtime"] == {"placement": {"age": "cpu"}}
+
+
+def test_the_script_refuses_a_stack_with_sinks_and_other_commands(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stack = read_raw(face_demo.STACK)
+    stack["nodes"]["extra"] = {"type": "io.JSONL@1", "args": {"path": "x"}, "inputs": {}}
+    with pytest.raises(SystemExit, match="source or sink nodes"):
+        face_demo.check_stack(stack)
+    lines = ["threshold 0.8\n", "set gallery.threshold 0.1\n", "pause\n"]
+    assert list(face_demo.commands(lines)) == ["threshold 0.8\n", "pause\n"]
+    assert "ignored 'set gallery.threshold 0.1'" in capsys.readouterr().err
 
 
 def test_a_missing_age_is_json_null() -> None:
