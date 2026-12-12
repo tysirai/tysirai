@@ -1,5 +1,5 @@
-"""scripts/face_demo.py: valid JSON for a missing age, the slots actually used, and no output
-over the input video."""
+"""scripts/face_demo.py and the face pack parts it runs: the pipeline it builds, the gallery
+checks, the rows and labels of the demo."""
 
 from __future__ import annotations
 
@@ -10,83 +10,71 @@ from pathlib import Path
 
 import pytest
 import torch
-import yaml
 
 SCRIPT = Path(__file__).parents[2] / "scripts" / "face_demo.py"
 _spec = importlib.util.spec_from_file_location("face_demo", SCRIPT)
 assert _spec is not None and _spec.loader is not None
 face_demo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(face_demo)
-from tysirai.packs.face import demo as pack  # noqa: E402  (the helpers the script uses)
+from tysirai.core.schema import read_raw  # noqa: E402
+from tysirai.core.schema.graph import load_document  # noqa: E402
+from tysirai.packs.face import demo as pack  # noqa: E402  (the parts the script runs)
+from tysirai.runtime.pipeline import provenance  # noqa: E402
+from tysirai.runtime.sinks import annotate  # noqa: E402
 
-DEMO_INPUTS = type(
-    "Document", (), {"inputs": {"images": "image", "frames": "frame_index"}, "nodes": {}}
-)()
+EXAMPLE = SCRIPT.parents[1] / "examples" / "pipelines" / "face_demo_full.json"
+
+
+def test_the_script_runs_the_example_pipeline_for_the_default_stack() -> None:
+    built = face_demo.pipeline(
+        read_raw(face_demo.STACK), "video.mp4", "faces.jsonl", "faces.mp4", 1, None
+    )
+    example = read_raw(EXAMPLE)
+    example["nodes"]["video"]["args"]["every"] = 1
+    assert built == example
+    camera = face_demo.pipeline(read_raw(face_demo.STACK), "0", "faces.jsonl", every=2)
+    assert camera["nodes"]["video"]["args"] == {"camera": 0, "every": 2}
+    assert "annotated" not in camera["nodes"]  # no --video-out
+    stack = read_raw(face_demo.STACK)
+    stack["nodes"]["log"] = stack["nodes"].pop("quality")  # a stack node named like a sink
+    stack["nodes"]["gallery"]["inputs"] = dict(stack["nodes"]["gallery"]["inputs"])
+    stack["outputs"]["quality"] = "log:quality"
+    stack["runtime"] = {"placement": {"age": "cpu"}}
+    built = face_demo.pipeline(stack, "video.mp4", "faces.jsonl")
+    assert built["nodes"]["log"]["type"] == "face.EDifFIQA@1"  # kept, not overwritten
+    assert built["nodes"]["log_"]["type"] == "face.DemoLog@1"
+    assert built["runtime"] == {"placement": {"age": "cpu"}}
+
+
+def test_the_script_refuses_a_stack_with_sinks_and_other_commands(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    stack = read_raw(face_demo.STACK)
+    stack["nodes"]["extra"] = {"type": "io.JSONL@1", "args": {"path": "x"}, "inputs": {}}
+    with pytest.raises(SystemExit, match="source or sink nodes"):
+        face_demo.check_stack(stack)
+    lines = ["threshold 0.8\n", "set gallery.threshold 0.1\n", "pause\n"]
+    assert list(face_demo.commands(lines)) == ["threshold 0.8\n", "pause\n"]
+    assert "ignored 'set gallery.threshold 0.1'" in capsys.readouterr().err
+
+
+def test_recognition_outputs_of_another_node_are_not_given_to_the_sinks() -> None:
+    stack = read_raw(face_demo.STACK)
+    stack["nodes"]["match"] = stack["nodes"].pop("gallery")
+    for port in ("identity", "similarity", "gallery"):
+        stack["outputs"][port] = f"match:{port}"
+    doc = face_demo.pipeline(stack, "clip.mp4", "faces.jsonl", "out.mp4")
+    for sink in ("log", "annotated"):
+        assert not {"identity", "similarity", "gallery"} & set(doc["nodes"][sink]["inputs"])
+    sink = pack.DemoLog.__new__(pack.DemoLog)
+    sink.node = object()  # a node named `gallery` that is not a gallery: no names
+    assert sink.names == []
 
 
 def test_a_missing_age_is_json_null() -> None:
     assert pack.finite(23.456) == 23.5
     assert pack.finite(math.nan) is None and pack.finite(math.inf) is None
     assert json.loads(json.dumps({"age": pack.finite(math.nan)})) == {"age": None}
-
-
-def test_the_log_records_the_slots_actually_used(tmp_path: Path) -> None:
-    doc = json.loads(
-        (SCRIPT.parents[1] / "examples" / "stacks" / "face_age_video.json").read_text()
-    )
-    stack = tmp_path / "stack.yaml"  # build() reads YAML stacks too
-    stack.write_text(yaml.safe_dump(doc), encoding="utf-8")
-    assert face_demo.effective_slots(str(stack), {"age": "file:///x"}) == {
-        "detector": "tysirai/YuNet-FaceDet@v1",
-        "age": "file:///x",
-    }
-
-
-def test_an_output_cannot_be_the_input_video(tmp_path: Path) -> None:
-    video = tmp_path / "clip.avi"
-    video.write_bytes(b"x")
-    face_demo.check_outputs(str(video), [str(tmp_path / "log.jsonl"), None])
-    face_demo.check_outputs("0", [str(video)])  # a camera
-    with pytest.raises(SystemExit, match="input video"):
-        face_demo.check_outputs(str(video), [str(tmp_path / "." / "clip.avi")])
-
-
-def test_threshold_commands_reach_the_detector_and_bad_ones_are_ignored() -> None:
-    class Stream:
-        def __init__(self) -> None:
-            self.calls: list[tuple] = []
-
-        def set_param(self, node: str, name: str, value: float) -> None:
-            self.calls.append((node, name, value))
-
-    stream = Stream()
-    face_demo.control(stream, "det/yunet", ["threshold 0.8\n", "threshold 2\n", "hello\n"])
-    assert stream.calls == [("det/yunet", "score_threshold", 0.8)]
-
-
-def test_pause_resume_and_gallery_commands() -> None:
-    import threading
-
-    class Stream:
-        def set_param(self, node: str, name: str, value: float) -> None:
-            raise AssertionError("no threshold command was given")
-
-    paused, given = threading.Event(), []
-
-    def gallery(folder: Path) -> int:
-        if folder.name == "empty":
-            raise SystemExit("no face found")
-        if folder.name == "broken":
-            raise RuntimeError("a damaged photo")
-        given.append(folder.name)
-        return 2
-
-    lines = ["pause\n", "gallery lab\n", "gallery empty\n", "gallery broken\n",
-             "gallery  my lab \n", "resume\n", "pause now\n"]  # fmt: skip
-    face_demo.control(Stream(), "det", lines, paused, gallery)
-    assert given == ["lab", "my lab"] and not paused.is_set()  # a failed gallery is ignored
-    face_demo.control(Stream(), "det", ["pause\n"], paused, gallery)
-    assert paused.is_set()
 
 
 @pytest.mark.parametrize(
@@ -96,13 +84,13 @@ def test_a_gallery_needs_the_recognition_nodes_of_the_gallery_stack(
     tmp_path: Path, node: str, args: dict
 ) -> None:
     demo = SCRIPT.parents[1] / "examples" / "stacks" / "face_demo.json"
-    pack.check_embed(face_demo.load_document(demo))
+    pack.check_embed(load_document(demo))
     doc = json.loads(demo.read_text())
     doc["nodes"][node]["args"] = {**doc["nodes"][node].get("args", {}), **args}
     other = tmp_path / "other.json"
     other.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match=node):
-        pack.check_embed(face_demo.load_document(other))
+        pack.check_embed(load_document(other))
 
 
 @pytest.mark.parametrize(
@@ -122,7 +110,7 @@ def test_a_gallery_needs_the_face_path_of_the_gallery_stack(
     other = tmp_path / "other.json"
     other.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match=f"`{port}` of `{node}`"):
-        pack.check_embed(face_demo.load_document(other))
+        pack.check_embed(load_document(other))
 
 
 def test_the_gallery_detector_must_be_a_node_of_the_component() -> None:
@@ -184,7 +172,7 @@ def test_a_gallery_needs_the_identity_outputs(tmp_path: Path) -> None:
     other = tmp_path / "other.json"
     other.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match="identity"):
-        pack.check_embed(face_demo.load_document(other))
+        pack.check_embed(load_document(other))
 
 
 @pytest.mark.parametrize(
@@ -203,49 +191,7 @@ def test_a_gallery_needs_one_gallery_node_for_its_outputs(tmp_path: Path, change
     other = tmp_path / "other.json"
     other.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match="`gallery`"):
-        pack.check_embed(face_demo.load_document(other))
-
-
-def test_the_frame_index_is_given_only_to_a_stack_that_reads_it() -> None:
-    from types import SimpleNamespace
-
-    from tysirai.data.readers.video import Frame
-
-    frame = Frame(index=7, time=0.25, image=torch.zeros(3, 4, 4, dtype=torch.uint8))
-    images_only = SimpleNamespace(document=SimpleNamespace(inputs={"images": "image"}))
-    both = SimpleNamespace(document=SimpleNamespace(inputs={"images": "image", "frames": "x"}))
-    assert set(face_demo.frame_inputs(images_only, frame, "cpu")) == {"images"}
-    assert face_demo.frame_inputs(both, frame, "cpu")["frames"].tolist() == [7]
-
-
-def test_the_frame_readers_that_run_share_one_executor(monkeypatch: pytest.MonkeyPatch) -> None:
-    from types import SimpleNamespace
-
-    def node(*refs: str) -> SimpleNamespace:
-        return SimpleNamespace(inputs={f"in{i}": ref for i, ref in enumerate(refs)})
-
-    nodes = {
-        "pre": node("images"),  # hypothetical stack: `pre` reads the frame, `prep` does not
-        "prep": node("pre:x"),
-        "det": node("images", "prep:x"),
-        "filt": node("det:x"),  # between two readers: in the group
-        "quality": node("det:x"),  # after the readers, read by none: its own executor
-        "align": node("images", "filt:x"),
-        "spare": node("images"),
-    }
-    order = ["pre", "prep", "det", "filt", "quality", "align"]  # `spare` feeds no output
-    stack = SimpleNamespace(
-        document=SimpleNamespace(inputs={"images": "image"}, nodes=nodes),
-        executor=SimpleNamespace(order=order),
-    )
-    seen: dict = {}
-    monkeypatch.setattr(face_demo, "StreamExecutor", lambda executor, **kw: seen.update(kw))
-    face_demo.stream_executor(stack)
-    assert seen["executors"] == {"frame": ["pre", "prep", "det", "filt", "align"]}
-    assert set(seen["edges"]) == {"images"}
-    stack.executor.order = ["quality"]  # no running node reads the frame: no group
-    face_demo.stream_executor(stack)
-    assert seen["executors"] is None
+        pack.check_embed(load_document(other))
 
 
 def test_an_identity_keeps_its_name_across_galleries() -> None:
@@ -276,11 +222,9 @@ def test_the_log_names_the_files_of_each_component() -> None:
     stack.component_provenance = {
         "det": {"name": "org/det@v1", "host": "hf", "revision": "r1", "files": files}
     }
-    assert face_demo.provenance(stack) == {
-        "models": {
-            "det": {"model": "org/det@v1", "host": "hf", "revision": "r1", "files": files},
-            "age": {"model": "file:///local/age"},  # a local folder: no published record
-        }
+    assert provenance(stack) == {
+        "det": {"model": "org/det@v1", "host": "hf", "revision": "r1", "files": files},
+        "age": {"model": "file:///local/age"},  # a local folder: no published record
     }
 
 
@@ -292,34 +236,7 @@ def test_the_detector_is_found_by_its_threshold() -> None:
         def node(self, name: str) -> object:
             return type("N", (), {"score_threshold": 0.6} if name == "det/yunet" else {})()
 
-    assert face_demo.detector_node(Executor()) == "det/yunet"
-
-
-def test_the_two_outputs_cannot_be_one_file(tmp_path: Path) -> None:
-    with pytest.raises(SystemExit, match="twice"):
-        face_demo.check_outputs("0", [str(tmp_path / "a.mp4"), str(tmp_path / "." / "a.mp4")])
-    face_demo.check_outputs("0", [str(tmp_path / "a.jsonl"), str(tmp_path / "a.mp4"), None])
-
-
-def test_the_writer_rate_is_the_rate_of_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
-    cv2 = pytest.importorskip("cv2")
-    opened: list[str] = []
-
-    class Capture:
-        def __init__(self, source: str) -> None:
-            opened.append(source)
-
-        def get(self, prop: int) -> float:
-            return {"a.mp4": 25.0}.get(opened[-1], 0.0)
-
-        def release(self) -> None:
-            opened.append("released")
-
-    monkeypatch.setattr(cv2, "VideoCapture", Capture)
-    assert face_demo.frame_rate("a.mp4") / 2 == 12.5
-    assert face_demo.frame_rate("b.mp4") == 30.0  # the file gives no rate
-    assert opened == ["a.mp4", "released", "b.mp4", "released"]
-    assert face_demo.frame_rate(0) == 30.0 and len(opened) == 4  # a camera is not opened twice
+    assert pack.detector_node(Executor()) == "det/yunet"
 
 
 def test_the_gallery_takes_the_largest_face_and_the_mean_per_person(tmp_path: Path) -> None:
@@ -349,69 +266,13 @@ def test_the_gallery_takes_the_largest_face_and_the_mean_per_person(tmp_path: Pa
         pack.load_gallery(stack, tmp_path / "empty", "cpu")
 
 
-def test_a_late_output_keeps_its_time_but_not_its_image(monkeypatch: pytest.MonkeyPatch) -> None:
-    import torch
-
-    from tysirai.data.readers.video import Frame
-
-    class Stream:  # every frame read before the first output, as in a stall
-        def __init__(self, *args: object, **kwargs: object) -> None:
-            pass
-
-        def run_indexed(self, inputs):  # type: ignore[no-untyped-def]
-            n = sum(1 for _ in inputs)
-            yield from ((seq, {}) for seq in (0, n - 1))
-
-    monkeypatch.setattr(face_demo, "StreamExecutor", Stream)
-    monkeypatch.setattr(face_demo, "detector_node", lambda executor: "det")
-    monkeypatch.setattr(face_demo, "control", lambda *args: None)
-    frames = (Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8)) for i in range(100))
-    stack = type(
-        "Stack", (), {"executor": type("E", (), {"order": []})(), "document": DEMO_INPUTS}
-    )()
-    (first, _), (last, _) = face_demo.streamed(stack, frames, "cpu")
-    assert (first.index, first.time, first.image.numel()) == (0, 0.0, 0)
-    assert last.index == 99 and last.image.numel() == 12
-
-
-def test_frames_after_a_pause_keep_their_own_index(monkeypatch: pytest.MonkeyPatch) -> None:
-    import threading
-
-    import torch
-
-    from tysirai.data.readers.video import Frame
-
-    class Stream:  # every input comes out, numbered from 0 as the stream executor does
-        def __init__(self, *args: object, **kwargs: object) -> None:
-            pass
-
-        def run_indexed(self, inputs):  # type: ignore[no-untyped-def]
-            yield from ((seq, {}) for seq, _ in enumerate(inputs))
-
-    monkeypatch.setattr(face_demo, "StreamExecutor", Stream)
-    monkeypatch.setattr(face_demo, "detector_node", lambda executor: "det")
-    monkeypatch.setattr(face_demo, "control", lambda *args: None)
-    paused = threading.Event()
-
-    def frames():  # type: ignore[no-untyped-def]
-        for i in range(8):
-            paused.set() if i in (2, 3, 4) else paused.clear()  # pause during frames 2 to 4
-            yield Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8))
-
-    stack = type(
-        "Stack", (), {"executor": type("E", (), {"order": []})(), "document": DEMO_INPUTS}
-    )()
-    out = face_demo.streamed(stack, frames(), "cpu", paused=paused)
-    assert [frame.index for frame, _ in out] == [0, 1, 5, 6, 7]
-
-
 def test_a_label_at_the_edge_stays_inside_the_frame() -> None:
     pytest.importorskip("cv2")
     import torch
 
     image = torch.zeros(3, 120, 160, dtype=torch.uint8)
     row = {"track": 12, "age": None, "quality": 0.24, "identity": "p2", "box": [150, 0, 8, 8]}
-    bgr = face_demo.draw(image, [row])
+    bgr = annotate(image, [row["box"]], [pack.label(row)])
     assert bgr.shape == (120, 160, 3)
     green = (bgr[..., 1] == 200) & (bgr[..., 0] == 0)
     rows, cols = green.nonzero()

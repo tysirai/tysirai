@@ -229,9 +229,9 @@ def _stream_executor(model: Any, inputs: Mapping[str, str]) -> Any:
 
 def command(context: RunContext, line: str) -> str:
     """Run one command line (`set NODE.ARG VALUE` or a registered command); give its message."""
-    word, _, rest = line.strip().partition(" ")
+    word, *rest = line.split(None, 1) or [""]  # any whitespace after the command word
     if word in COMMANDS:
-        return COMMANDS[word](context, rest.strip())
+        return COMMANDS[word](context, rest[0].strip() if rest else "")
     words = line.split()
     if len(words) != 3 or word != "set" or "." not in words[1]:
         known = ", ".join(["pause", "resume", "set NODE.ARG VALUE", *sorted(COMMANDS)])

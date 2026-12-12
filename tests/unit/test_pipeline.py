@@ -183,12 +183,13 @@ def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str
         'set det.score_threshold "high"\n',  # not a number: refused before it is queued
         "set nonsense\n",
         "echo a b\n",
+        "echo\tc\n",  # a tab after the command word
         "resume\n",
     ]
     pipeline._commands(lines, context, paused)
     assert calls == [("det", "score_threshold", 0.9)] and not paused.is_set()
     err = capsys.readouterr().err
-    assert "score_threshold queued: 0.9" in err and "echo a b" in err
+    assert "score_threshold queued: 0.9" in err and "echo a b" in err and "echo c" in err
     assert "ignored 'set nonsense'" in err and "is float, not str" in err
     eager = pipeline.RunContext(model, "cpu")  # no stream: set at once
     assert pipeline.command(eager, "set det.score_threshold 1") == "det.score_threshold set to 1"
@@ -468,3 +469,9 @@ def test_the_video_source_stops_at_its_limit_without_reading_further(
 
     monkeypatch.setattr(sources, "read_video", frames)
     assert [i["index"] for i in sources.Video(camera=0, limit=2)] == [0, 1] and asked == [0, 1]
+
+
+def test_a_camera_rate_is_over_every() -> None:
+    from tysirai.runtime.sources import Video
+
+    assert Video(camera=0, every=2).fps == 15.0  # the rate of the frames given, not probed
