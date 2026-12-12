@@ -23,7 +23,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from importlib.metadata import PackageNotFoundError, requires
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import torch
 
@@ -191,13 +191,13 @@ def _dry_run(
 
     executor = model.executor
     names = set(model.graph.document.inputs)
-    values0 = {
-        k: v.to(device) if isinstance(v, torch.Tensor) else v
-        for k, v in inputs.items()
-        if k in names
-    }
     times = dict.fromkeys(executor.order, 0.0)
-    try:
+    try:  # the frame moves to the device inside: a full device is a finding too
+        values0 = {
+            k: v.to(device) if isinstance(v, torch.Tensor) else v
+            for k, v in inputs.items()
+            if k in names
+        }
         with torch.inference_mode():
             for run in range(repeats + 1):  # the first run warms up and is not counted
                 values = dict(values0)
@@ -227,8 +227,9 @@ def _dry_run(
             Check(
                 "dry run",
                 "warn",
-                f"the stack follows {rate:.1f} of {fps:g} frames per second: --stream skips about "
-                f"{100 * skipped:.0f}% of the frames",
+                f"the stack follows {rate:.1f} of {fps:g} frames per second with its nodes "
+                f"one after another: --stream with one executor skips about "
+                f"{100 * skipped:.0f}% of the frames (executors that overlap skip fewer)",
                 f"--every {math.ceil(fps / rate)}, a faster slot for {slowest[0][0]}, or --place "
                 f"{slowest[0][0].split('__')[0]}=<another device>",
             )
@@ -327,7 +328,8 @@ def diagnose(
         for name in model.executor.keys:
             placed = [k for k in placement if name == k or name.startswith(f"{k}__")]
             targets[name] = resolved(placement[max(placed, key=len)] if placed else device)
-        for where in set(targets.values()):
+        visible = [f"cuda:{i}" for i in range(torch.cuda.device_count())]  # for device maps
+        for where in {*targets.values(), *visible}:
             if torch.device(where).type == "cuda":
                 free[where] = torch.cuda.mem_get_info(torch.device(where))[0]
     except (RuntimeError, ValueError, AssertionError) as exc:  # a device that is not there
@@ -341,9 +343,19 @@ def diagnose(
             external = getattr(part, "external_size", None)
             if callable(external):
                 try:
-                    size += int(external().get("weights_bytes", 0))
+                    reported = int(external().get("weights_bytes", 0))
                 except Exception as exc:  # a download or a load that fails is a finding
                     return [*checks, Check("build", "fail", f"a model cannot be loaded: {exc}")]
+                if getattr(part, "device_map", None) is None:
+                    size += reported
+                    continue
+                # a device map spreads the weights itself: charge each device what it holds
+                loaded = cast(Any, part).load()[0]  # the loader of vlm.External
+                for t in {id(t): t for t in [*loaded.parameters(), *loaded.buffers()]}.values():
+                    held = t.numel() * t.element_size()
+                    total += held
+                    if str(t.device) in sizes:
+                        sizes[str(t.device)] += held
         total += size
         if where in sizes:
             sizes[where] += size

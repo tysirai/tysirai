@@ -196,3 +196,43 @@ def test_place_and_a_cuda_alias_count_on_one_gpu(monkeypatch: pytest.MonkeyPatch
         resource.status == "fail"
         and "2.00 GB of weights, 1.50 GB free on cuda:0" in resource.detail
     )
+
+
+class _Held:  # a tensor of 1 GB held on a GPU, for a fake device map
+    def __init__(self, device: str) -> None:
+        self.device = device
+
+    def numel(self) -> int:
+        return 2**30
+
+    def element_size(self) -> int:
+        return 1
+
+
+@register_node("doctortest.Mapped@1")
+class Mapped(Brightness):
+    """A node whose loader spreads 2 GB over two GPUs (`device_map`)."""
+
+    device_map = "auto"
+
+    def external_size(self) -> dict[str, int]:
+        return {"weights_bytes": 2**31}
+
+    def load(self) -> tuple[Any, None]:
+        held = [_Held("cuda:0"), _Held("cuda:1")]
+        model = type("M", (), {"parameters": lambda s: iter(held), "buffers": lambda s: iter([])})
+        return model(), None
+
+
+def test_weights_spread_by_a_device_map_are_charged_where_they_are(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tysirai import devices
+
+    monkeypatch.setattr(devices, "as_device", lambda d: torch.device(d))
+    monkeypatch.setattr(doctor, "_machine", lambda device: [doctor.Check("machine", "ok", "")])
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (3 * 2**29, 2**34))  # 1.5 GB each
+    checks = doctor.diagnose(stack("doctortest.Mapped@1"), device="cuda:0")
+    resource = next(c for c in checks if c.area == "resources")
+    assert resource.status == "ok" and resource.detail == "2.00 GB of weights"
