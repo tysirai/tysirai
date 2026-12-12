@@ -71,7 +71,14 @@ def _machine(device: str) -> list[Check]:
         _probe(device)
     except (RuntimeError, AssertionError) as exc:
         fix = "run with --device cpu, or install the PyTorch build for this accelerator"
-        return [Check("machine", "fail", f"device {device} is not available: {exc}", fix)]
+        return [
+            Check(
+                "machine",
+                "fail",
+                f"device {device} is not available: {str(exc).splitlines()[0]}",
+                fix,
+            )
+        ]
     env = environment(device)
     where = f", {env['gpu']}" if "gpu" in env else ""
     out.append(
@@ -113,7 +120,8 @@ def _graph(stack: str | Path | Mapping[str, Any], trust_code: bool) -> list[Chec
 
     try:
         doc = load_document(stack if not isinstance(stack, Mapping) else dict(stack))
-        Graph.build(doc)
+        if not any(spec.type == "graph" for spec in doc.nodes.values()):
+            Graph.build(doc)  # a stack's components are inlined by the build, checked after
     except (SchemaError, GraphError) as exc:
         errors = "; ".join(exc.errors)
         return [Check("graph", "fail", f"the stack is not valid: {errors}", "fix the graph file")]
