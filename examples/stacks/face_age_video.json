@@ -28,7 +28,7 @@
       }
     },
     "every": {
-      "type": "face.EveryFace@1",
+      "type": "face.EveryFace@2",
       "inputs": {
         "faces": "align:faces",
         "boxes": "det:boxes",

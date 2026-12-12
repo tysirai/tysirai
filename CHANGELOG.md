@@ -6,6 +6,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Split and merge nodes (#207, [graph format](docs/graph-format.md), Sections 4 and 5): the
+  reference and stream executors run `split` and `merge` nodes, and the graph checks units on
+  every binding, so a per-face value cannot feed a per-image input. `face.EveryFace@2` is
+  `face.EveryFace@1` as a `split` node (unit `face`); the face stacks use it, and
+  `face.ByteTrack@1` and `@2` declare unit `face`. The generic `glue.Merge@1` puts per-face
+  values back in the padded per-image layout. A `LIFO` link cannot carry the rows of a split.
+  `Node.outputs_for(args)` gives output ports that depend on the arguments.
 - `BATCH` links in the stream executor (#240, [graph format](docs/graph-format.md), Section
   7.1): the executor that reads a `BATCH` key takes up to `max` items, or fewer after
   `timeout_ms`, runs its nodes once on their concatenated values and splits the outputs back

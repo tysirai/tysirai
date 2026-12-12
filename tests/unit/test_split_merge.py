@@ -1,0 +1,126 @@
+"""Split and merge nodes (#207): rows of a split carry its unit, a merge gathers them back per
+item, units that do not match are refused, and a LIFO link does not drop rows of a split."""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+import pytest
+import torch
+
+from tysirai.core.executor import Executor
+from tysirai.core.graph import Graph, GraphError
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+from tysirai.nodes.glue import Merge
+from tysirai.runtime.stream import StreamExecutor
+
+_VALID = Tensor("B", "N", dtype="bool")
+
+
+@register_node("splittest.Pad@1")
+class Pad(Node):
+    """Padded items from flat features, slots of width 2: a slot is valid when it is not all
+    zeros."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "x": Tensor("B", "N", "D", semantic="features"),
+        "valid": _VALID,
+    }
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        x = inputs["x"].view(len(inputs["x"]), -1, 2)
+        return {"x": x, "valid": x.abs().sum(-1) > 0}
+
+
+@register_node("splittest.Rows@1")
+class Rows(Node):
+    """The valid slots of all items as one batch of rows."""
+
+    kind: ClassVar[str] = "split"
+    unit: ClassVar[str | None] = "face"
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "N", "D"), "valid": _VALID}
+    outputs: ClassVar[dict[str, Port]] = {"rows": Tensor("B", "D", semantic="features")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"rows": inputs["x"][inputs["valid"]]}
+
+
+@register_node("splittest.Double@1")
+class Double(Node):
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+    rowwise: ClassVar[bool] = True
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": 2 * inputs["x"]}
+
+
+@register_node("splittest.Join@1")
+class Join(Node):
+    inputs: ClassVar[dict[str, Port]] = {"a": Tensor("B", "D"), "b": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": inputs["a"]}
+
+
+def document(**extra_nodes: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {
+            "pad": {"type": "splittest.Pad@1", "inputs": {"x": "x"}},
+            "split": {
+                "type": "splittest.Rows@1",
+                "inputs": {"x": "pad:x", "valid": "pad:valid"},
+            },
+            "double": {"type": "splittest.Double@1", "inputs": {"x": "split:rows"}},
+            "merge": {
+                "type": "glue.Merge@1",
+                "args": {"semantic": "features"},
+                "inputs": {"values": "double:y", "valid": "pad:valid"},
+            },
+            **extra_nodes,
+        },
+        "outputs": {"out": "merge:values"},
+    }
+
+
+def test_rows_of_a_split_are_merged_back_per_item() -> None:
+    graph = Graph.build(document())
+    assert graph.units == {"pad": None, "split": "face", "double": "face", "merge": None}
+    x = torch.zeros(2, 3, 2)
+    x[0, 0], x[0, 2], x[1, 1] = 1.0, 3.0, 5.0  # two rows in item 0, one in item 1
+    out = Executor(graph).run({"x": x.flatten(1)})["outputs"]["out"]
+    assert out.shape == (2, 3, 2)
+    assert torch.equal(out[0, 0], torch.tensor([2.0, 2.0]))
+    assert torch.equal(out[0, 2], torch.tensor([6.0, 6.0]))
+    assert torch.equal(out[1, 1], torch.tensor([10.0, 10.0]))
+    assert out[0, 1].isnan().all() and out[1, 0].isnan().all() and out[1, 2].isnan().all()
+
+
+def test_a_face_level_value_cannot_feed_an_item_level_input() -> None:
+    join = {"type": "splittest.Join@1", "inputs": {"a": "double:y", "b": "pad:x"}}
+    with pytest.raises(GraphError, match="unit"):
+        Graph.build(document(join=join))
+
+
+def test_a_merge_needs_its_semantic_and_rows_for_its_slots() -> None:
+    doc = document()
+    del doc["nodes"]["merge"]["args"]
+    with pytest.raises(GraphError, match=r"nodes\.merge\.args"):
+        Graph.build(doc)
+    with pytest.raises(ValueError, match="2 rows for 1 valid slots"):
+        Merge("features")(values=torch.ones(2, 3), valid=torch.tensor([[True, False]]))
+
+
+def test_a_lifo_link_cannot_drop_rows_of_a_split() -> None:
+    doc = document()
+    doc["runtime"] = {"edges": {"double:y": {"policy": "LIFO", "max": 1}}}
+    with pytest.raises(ValueError, match="carries rows of a split"):
+        StreamExecutor(Graph.build(doc))
+    doc["runtime"] = {"edges": {"x": {"policy": "LIFO", "max": 1}}}  # whole items: allowed
+    StreamExecutor(Graph.build(doc))

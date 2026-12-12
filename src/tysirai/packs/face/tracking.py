@@ -49,6 +49,7 @@ class ByteTrack(Node):
     score). `valid` (the detector output) gives the number of frames, so that frames without a
     face still age the tracks."""
 
+    unit: ClassVar[str | None] = "face"  # one track per face; it also reads per-image `valid`
     inputs: ClassVar[dict[str, Port]] = {
         "boxes": Tensor("B", 4, semantic="det.boxes"),
         "scores": Tensor("B", semantic="det.scores"),

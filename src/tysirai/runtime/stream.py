@@ -94,6 +94,13 @@ class StreamExecutor:
         runtime = graph.document.runtime
         self.edges = {**(runtime.edges if runtime is not None else {}), **(edges or {})}
         for key in {k for keys in self.reads.values() for k in keys}:
+            producer = key.partition(":")[0] if ":" in key else None
+            if self._policy(key) == "LIFO" and producer and graph.units.get(producer):
+                # a dropped row of a split leaves its merge without the rows of its item
+                raise ValueError(
+                    f"the LIFO key {key!r} carries rows of a split (unit "
+                    f"{graph.units[producer]!r}); drop whole items before the split instead"
+                )
             readers = [g or "the graph outputs" for g, keys in self.reads.items() if key in keys]
             if self._policy(key) == "LIFO" and len(readers) > 1:
                 # each reader would drop other items, and a join of their paths waits for an
