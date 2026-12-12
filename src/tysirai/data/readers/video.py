@@ -33,7 +33,7 @@ def redact(value: object) -> object:
     try:
         parts = urlsplit(value)
     except ValueError:  # not a valid URL (`http://[`): mask what would be its userinfo
-        return re.sub(r"^(\s*(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@", r"\1***@", value)
+        return re.sub(r"^([\x00-\x20]*(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@", r"\1***@", value)
     if "@" not in parts.netloc:
         return value
     host = parts.netloc.rpartition("@")[2]

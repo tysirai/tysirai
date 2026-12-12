@@ -336,6 +336,7 @@ def test_the_header_hides_the_password_of_a_url() -> None:
     assert _redact("http://[") == "http://["  # not a URL: kept as text
     assert _redact("rtsp://u:p@[bad/x") == "rtsp://***@[bad/x"  # malformed: still masked
     assert _redact(" rtsp://u:p@[bad/x") == " rtsp://***@[bad/x"
+    assert _redact("\x01rtsp://u:p@[bad/x") == "\x01rtsp://***@[bad/x"  # as urlsplit strips
 
 
 def test_a_late_item_keeps_its_values_but_not_its_image(monkeypatch: pytest.MonkeyPatch) -> None:
