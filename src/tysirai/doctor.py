@@ -108,7 +108,10 @@ def _machine(device: str) -> list[Check]:
     free_gb = shutil.disk_usage(folder).free / 2**30
     disk = Check("machine", "ok", f"{free_gb:.0f} GB free in the model cache")
     if free_gb < 10:
-        disk.status, disk.fix = "warn", "free disk space, or set HF_HOME to a larger disk"
+        disk.status, disk.fix = (
+            "warn",
+            "free disk space, or set TYSIRAI_CACHE to a folder on a larger disk",
+        )
     out.append(disk)
     return out
 
@@ -120,28 +123,31 @@ def _graph(stack: str | Path | Mapping[str, Any], trust_code: bool) -> list[Chec
 
     try:
         doc = load_document(stack if not isinstance(stack, Mapping) else dict(stack))
+    except SchemaError as exc:
+        errors = "; ".join(exc.errors)
+        return [Check("graph", "fail", f"the stack is not valid: {errors}", "fix the graph file")]
+    except OSError as exc:
+        return [Check("graph", "fail", f"the stack cannot be read: {exc}")]
+    risky = untrusted_types(doc)  # before any type is resolved: resolving one can import it
+    if risky and not trust_code:
+        fix = "read the code it names, then run with --trust-code"
+        return [Check("graph", "fail", f"the stack names code that runs when built: {risky}", fix)]
+    try:
         if not any(spec.type == "graph" for spec in doc.nodes.values()):
             Graph.build(doc)  # a stack's components are inlined by the build, checked after
     except (SchemaError, GraphError) as exc:
         errors = "; ".join(exc.errors)
         return [Check("graph", "fail", f"the stack is not valid: {errors}", "fix the graph file")]
-    except OSError as exc:
-        return [Check("graph", "fail", f"the stack cannot be read: {exc}")]
-    out = [Check("graph", "ok", f"valid: {len(doc.nodes)} nodes")]
-    risky = untrusted_types(doc)
-    if risky and not trust_code:
-        fix = "read the code it names, then run with --trust-code"
-        out.append(
-            Check("graph", "fail", f"the stack names code that runs when built: {risky}", fix)
-        )
-    return out
+    return [Check("graph", "ok", f"valid: {len(doc.nodes)} nodes")]
 
 
 def _inputs(kinds: Mapping[str, str], source: str | None) -> tuple[dict[str, Any] | None, Check]:
     """One frame of `source` (a file, or a camera number), else a synthetic one."""
     if source is not None:
+        from tysirai.data.readers.video import redact
         from tysirai.runtime.sources import Video
 
+        shown = str(redact(source))  # a stream URL can hold a user, a password or a token
         target = {"camera": int(source)} if source.isdigit() else {"path": source}
         try:
             item = next(iter(Video(**target, limit=1, realtime=False)), None)
@@ -149,13 +155,18 @@ def _inputs(kinds: Mapping[str, str], source: str | None) -> tuple[dict[str, Any
             return None, Check(
                 "input",
                 "fail",
-                f"{source} cannot be read: {exc}",
+                f"{shown} cannot be read: {exc}",
                 "check the path or the camera number, and that no other program holds the camera",
             )
         if item is None:
-            return None, Check("input", "fail", f"{source} gives no frame", "check the video")
+            return None, Check("input", "fail", f"{shown} gives no frame", "check the video")
         h, w = item["images"].shape[-2:]
-        return item, Check("input", "ok", f"{source} opens: frames of {w} x {h}")
+        by_kind = {"image": item["images"], "frame_index": item["frames"]}
+        unknown = sorted(k for k in kinds.values() if k not in by_kind)
+        if unknown:
+            return None, Check("input", "warn", f"a video gives no input of the types {unknown}")
+        frame = {name: by_kind[kind] for name, kind in kinds.items()}
+        return frame, Check("input", "ok", f"{shown} opens: frames of {w} x {h}")
     synthetic = {
         "image": torch.zeros(1, 3, 480, 640, dtype=torch.uint8),
         "frame_index": torch.zeros(1, dtype=torch.int64),
@@ -258,11 +269,17 @@ def diagnose(
     graph or build ends the list; an unavailable device ends it after the build (on the CPU)."""
     from tysirai.api import build
     from tysirai.core.model import UntrustedCodeError
+    from tysirai.core.schema import read_raw
     from tysirai.devices import as_device, default_device
 
-    device = str(as_device(device or default_device()))
-    checks = _machine(device)
-    usable = checks[-1].status != "fail"
+    try:
+        device = str(as_device(device or default_device()))
+    except (RuntimeError, ValueError) as exc:  # a device type this PyTorch does not know
+        fix = "choose another device, or install the PyTorch plugin of this accelerator"
+        checks, usable, device = [Check("machine", "fail", f"device: {exc}", fix)], False, "cpu"
+    else:
+        checks = _machine(device)
+        usable = checks[-1].status != "fail"
     graph = _graph(stack, trust_code)
     checks += graph
     if any(c.status == "fail" for c in graph):
@@ -313,7 +330,18 @@ def diagnose(
     checks.append(resource)
     if resource.status == "fail":
         return checks
-    model.to(device)
+    raw = stack if isinstance(stack, Mapping) else read_raw(stack)
+    placement = (raw.get("runtime") or {}).get("placement") or {}
+    if placement:  # as the run does: an unavailable placed device is a finding
+        try:
+            model.executor.place({k: as_device(v) for k, v in placement.items()}, default=device)
+        except (RuntimeError, ValueError) as exc:
+            return [
+                *checks,
+                Check("resources", "fail", f"placement: {exc}", "fix runtime.placement"),
+            ]
+    else:
+        model.to(device)
     inputs, found = _inputs(model.graph.document.inputs, source)
     checks.append(found)
     if inputs is not None:
