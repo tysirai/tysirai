@@ -292,7 +292,7 @@ class _Faces:
 
     @property
     def names(self) -> list[str]:
-        return list(self.node.names) if self.node is not None else []
+        return list(getattr(self.node, "names", None) or [])  # a node `gallery` may not be one
 
 
 @register_sink("face.DemoLog@1")

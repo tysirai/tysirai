@@ -47,9 +47,10 @@ class Video:
 
     @property
     def fps(self) -> float:
-        """The frame rate of a file; 30 for a camera or a file that gives none."""
+        """The rate of the frames given: that of the file, or 30 for a camera or a file that
+        gives none, over `every`."""
         if not self.file:
-            return 30.0  # shortcut: cameras are not probed (a second open can fail)
+            return 30.0 / self.every  # shortcut: cameras are not probed (a second open can fail)
         import cv2
 
         capture = cv2.VideoCapture(str(self.target))
