@@ -14,11 +14,10 @@ from __future__ import annotations
 
 import copy
 import json
-import re
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,6 +25,7 @@ from typing import Any
 import torch
 
 from tysirai.core.schema.runtime import EdgeSpec
+from tysirai.data.readers.video import redact
 
 __all__ = [
     "SINKS",
@@ -163,12 +163,16 @@ def frame_group(order: list[str], nodes: Mapping[str, Any], key: str) -> list[st
     """The nodes of `order` that read `key` and every node they depend on from the first of
     them on: one executor for them, so that they work on the same item of a `LIFO` key (two
     `LIFO` links would drop different items, and a join of their paths would wait)."""
-    readers = [n for n in order if key in nodes[n].inputs.values()]
-    need = set(readers)
+    return _closure(order, nodes, [n for n in order if key in nodes[n].inputs.values()])
+
+
+def _closure(order: list[str], nodes: Mapping[str, Any], members: Collection[str]) -> list[str]:
+    """`members` and every node they depend on from the first of them on, in `order`."""
+    need = set(members)
     for name in reversed(order):
         if name in need:
             need |= {ref.split(":")[0] for ref in nodes[name].inputs.values() if ":" in ref}
-    first = order.index(readers[0]) if readers else 0
+    first = min((order.index(n) for n in members), default=0)
     return [n for n in order[first:] if n in need]
 
 
@@ -182,12 +186,14 @@ def _stream_executor(model: Any, inputs: Mapping[str, str]) -> Any:
     order, nodes = model.executor.order, model.document.nodes
     merged: list[list[str]] = []
     for key in lifo:  # a node that reads two image inputs joins their groups
-        group = set(frame_group(order, nodes, key))
-        for other in [m for m in merged if group & set(m)]:
-            merged.remove(other)
-            group |= set(other)
+        group = frame_group(order, nodes, key)
+        while others := [m for m in merged if set(group) & set(m)]:
+            for other in others:
+                merged.remove(other)
+            # the merged group starts earlier: it also needs what lies between
+            group = _closure(order, nodes, set(group).union(*others))
         if group:
-            merged.append(sorted(group, key=order.index))
+            merged.append(group)
     groups = {f"frame_{i}": g for i, g in enumerate(merged)}
     return StreamExecutor(model.executor, executors=groups or None, edges=edges)
 
@@ -281,7 +287,9 @@ def run(
                     if deliver(item, model(**graph_inputs(item))):
                         break
             else:
-                images = {p for name, p in pipeline.inputs.items() if kinds[name] == "image"}
+                # every image port of the source, also those only sinks read
+                types = getattr(source, "types", {})
+                images = {port for port, kind in types.items() if kind == "image"}
                 _streamed(runner, source, graph_inputs, deliver, counts, commands, images)
     finally:
         for sink in sinks.values():
@@ -293,7 +301,8 @@ def run(
 def _check_paths(pipeline: Pipeline) -> None:
     """Refuse a sink path that is the source file or the path of another sink: opening it would
     truncate the video, or two sinks would write one file."""
-    named = [(pipeline.source, pipeline.source_args.get("path"))]
+    args = pipeline.source_args
+    named = [(pipeline.source, args.get("path")), (pipeline.source, args.get("camera"))]
     named += [(name, args.get("path")) for name, (_, args, _) in pipeline.sinks.items()]
     seen: list[tuple[str, Path]] = []
     for name, value in named:
@@ -307,11 +316,7 @@ def _check_paths(pipeline: Pipeline) -> None:
         seen.append((name, path))
 
 
-def _redact(value: Any) -> Any:
-    """A value for the log header without the password of a URL (`rtsp://user:pass@host`)."""
-    if isinstance(value, str):
-        return re.sub(r"//[^/@\s]*@", "//***@", value)
-    return value
+_redact = redact  # the log header shows no password of a URL
 
 
 def _version() -> str:

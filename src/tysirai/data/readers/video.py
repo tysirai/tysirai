@@ -8,10 +8,11 @@ from __future__ import annotations
 from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import torch
 
-__all__ = ["Frame", "read_video"]
+__all__ = ["Frame", "read_video", "redact"]
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,17 @@ class Frame:
     index: int
     time: float
     image: torch.Tensor
+
+
+def redact(value: object) -> object:
+    """`value` without the user and password of a URL (`rtsp://user:pass@host`)."""
+    if not isinstance(value, str):
+        return value
+    parts = urlsplit(value)
+    if "@" not in parts.netloc:
+        return value
+    host = parts.netloc.rpartition("@")[2]
+    return urlunsplit(parts._replace(netloc=f"***@{host}"))
 
 
 def read_video(source: str | Path | int, every: int = 1) -> Generator[Frame, None, None]:
@@ -36,7 +48,7 @@ def read_video(source: str | Path | int, every: int = 1) -> Generator[Frame, Non
         raise ImportError("the video reader needs OpenCV: pip install 'tysirai[face]'") from exc
     capture = cv2.VideoCapture(source if isinstance(source, int) else str(source))
     if not capture.isOpened():
-        raise OSError(f"cannot open the video {source!r}")
+        raise OSError(f"cannot open the video {redact(source)!r}")
     fps = capture.get(cv2.CAP_PROP_FPS) or 0.0
     try:
         index = 0

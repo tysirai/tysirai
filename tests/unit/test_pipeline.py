@@ -276,6 +276,10 @@ def test_a_sink_cannot_write_the_source_or_another_sink(tmp_path: Path) -> None:
     }
     with pytest.raises(ValueError, match="same file"):
         _check_paths(split(d))
+    del d["nodes"]["out"]  # a string camera is opened as a file too
+    d["nodes"]["video"]["args"] = {"camera": str(tmp_path / "log.jsonl")}
+    with pytest.raises(ValueError, match="same file"):
+        _check_paths(split(d))
 
 
 def test_the_header_hides_the_password_of_a_url() -> None:
@@ -283,6 +287,9 @@ def test_the_header_hides_the_password_of_a_url() -> None:
 
     assert _redact("rtsp://admin:secret@10.0.0.2/live") == "rtsp://***@10.0.0.2/live"
     assert _redact("clip.mp4") == "clip.mp4" and _redact(3) == 3
+    for kept in ("rtsp://camera.example?contact=alice@example.net", "rtsp://h/x#a@b"):
+        assert _redact(kept) == kept  # no user in the authority
+    assert _redact("rtsp://u:p@h/x?a=1#f") == "rtsp://***@h/x?a=1#f"
 
 
 def test_a_late_item_keeps_its_values_but_not_its_image(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -328,6 +335,17 @@ def test_two_image_inputs_read_by_one_node_share_one_executor() -> None:
     finally:
         stream_module.StreamExecutor = original  # type: ignore[misc]
     assert seen["executors"] == {"frame_0": ["a", "b", "both"]}
+
+    # merged from `a` on, the group also takes `h`, which `b` waits for
+    nodes["h"] = SimpleNamespace(inputs={"x": "frames"})
+    nodes["b"] = SimpleNamespace(inputs={"x": "right", "z": "h:y"})
+    model.executor.order = ["a", "h", "b", "both"]
+    stream_module.StreamExecutor = fake  # type: ignore[assignment,misc]
+    try:
+        pipeline._stream_executor(model, {"left": "image", "right": "image", "frames": "index"})
+    finally:
+        stream_module.StreamExecutor = original  # type: ignore[misc]
+    assert seen["executors"] == {"frame_0": ["a", "h", "b", "both"]}
 
 
 def test_the_video_source_stops_at_its_limit_without_reading_further(
