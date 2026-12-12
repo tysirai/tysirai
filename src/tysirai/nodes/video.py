@@ -70,7 +70,6 @@ class SampleOrPad(Node):
     }
     sizes: ClassVar[dict[str, str]] = {"N": "num_frames"}
     ragged: ClassVar[frozenset[str]] = frozenset({"video"})
-    rowwise: ClassVar[bool] = True
 
     def __init__(self, num_frames: int = 16) -> None:
         super().__init__()
@@ -79,7 +78,10 @@ class SampleOrPad(Node):
         self.num_frames = num_frames
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
-        clips = list(inputs["video"])
+        video = inputs["video"]
+        if isinstance(video, torch.Tensor) and len(video) == 0:  # no clip: no row
+            return {"video": video.new_zeros((0, self.num_frames, *video.shape[2:]))}
+        clips = list(video)
         for i, clip in enumerate(clips):
             if clip.dim() != 4 or len(clip) == 0:
                 raise ValueError(f"video: clip {i} has shape {tuple(clip.shape)}, not (T, 3, H, W)")

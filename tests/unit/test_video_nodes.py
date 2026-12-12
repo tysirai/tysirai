@@ -36,6 +36,8 @@ def test_the_node_takes_a_batch_or_a_list_and_refuses_an_empty_clip() -> None:
         node(video=[clip(10), clip(0)])
     with pytest.raises(ValueError, match="frame sizes"):
         node(video=[clip(10), clip(10, size=48)])
+    empty = node(video=torch.zeros(0, 13, 3, 32, 32, dtype=torch.uint8))["video"]
+    assert empty.shape == (0, 16, 3, 32, 32) and empty.dtype == torch.uint8
 
 
 def test_the_processor_equals_the_pil_backend_of_transformers() -> None:
@@ -62,6 +64,7 @@ def test_the_processor_equals_the_pil_backend_of_transformers() -> None:
 
 
 def test_a_graph_samples_then_processes_clips() -> None:
+    pytest.importorskip("transformers")
     model = GraphModel(
         {
             "schema": "graph/1",
