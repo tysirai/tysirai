@@ -111,6 +111,8 @@ def test_a_lifo_key_must_have_one_reader() -> None:
     }
     with pytest.raises(ValueError, match="one executor"):
         StreamExecutor(Graph.build(doc))
+    with pytest.raises(ValueError, match="executor of its producer, or make it FIFO"):
+        StreamExecutor(graph({"edges": {"p:y": {"policy": "LIFO"}}}))  # outputs read `p:y` too
     stream = StreamExecutor(Graph.build(doc), executors={"frame": ["p", "j"]})
     stream.eager.node("p").delay = 0.01
     got = list(stream.run_indexed(items(100)))
