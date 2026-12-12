@@ -6,6 +6,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Video preprocessing nodes (#263, [video nodes](docs/video-nodes.md)): `video.SampleOrPad@1`
+  gives every clip a fixed number of frames, and `video.VideoMAEProcessor@1` applies the
+  VideoMAE image processor of transformers to every frame. The `video` extra installs
+  transformers and torchvision as well.
 - Split and merge nodes (#207, [graph format](docs/graph-format.md), Sections 4 and 5): the
   reference and stream executors run `split` and `merge` nodes, and the graph checks units on
   every binding, so a per-face value cannot feed a per-image input. `face.EveryFace@2` is
