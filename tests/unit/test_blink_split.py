@@ -49,5 +49,10 @@ def test_shots_stay_together_and_classes_are_stratified(tmp_path: Path) -> None:
                 _, c, i, _, eye = line.split("/")
                 assert eye in ("zuo", "you")  # the row with eye "13" or "10" is left out
                 assert shots.setdefault(f"{c}/{i}", part) == part  # one side per shot
-    assert summary["sources"]["t13.parquet"]["val"]["size"] == 12  # 6 shots, both eyes
+    assert summary["sources"]["span13"]["file"] == "t13.parquet"
+    assert summary["sources"]["span13"]["val"]["size"] == 12  # 6 shots, both eyes
     assert run(tmp_path, "b") == summary  # the same draw
+    write(tmp_path / "t10.parquet", 13)  # two inputs of one span: refused, nothing written
+    with pytest.raises(subprocess.CalledProcessError):
+        run(tmp_path, "c")
+    assert not (tmp_path / "c").exists()

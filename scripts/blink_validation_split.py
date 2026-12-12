@@ -86,11 +86,17 @@ def main() -> None:
         "val_shots_by_class": dict(Counter(shots[s] for s in sorted(val_shots))),
         "sources": {},
     }
-    for path, rows in splits.items():
+    span_of: dict[Path, int] = {}
+    for path, rows in splits.items():  # checked before any file is written
         spans = {r["span"] for r in rows}
         if len(spans) != 1:
-            raise ValueError(f"{path.name}: several spans {sorted(spans)}")
-        folder = args.out / f"span{spans.pop()}"
+            raise ValueError(f"{path}: several spans {sorted(spans)}")
+        span_of[path] = spans.pop()
+    repeated = sorted({s for s in span_of.values() if list(span_of.values()).count(s) > 1})
+    if repeated:
+        raise ValueError(f"spans {repeated} come from several inputs; give one file per span")
+    for path, rows in splits.items():
+        folder = args.out / f"span{span_of[path]}"
         folder.mkdir(parents=True, exist_ok=True)
         entry: dict = {"file": path.name, "sha256": sha256(path), "clips": len(rows)}
         for part, keep in (("train-sub", False), ("val", True)):
@@ -105,7 +111,7 @@ def main() -> None:
                 "blink": labels[1],
                 "non_blink": labels[0],
             }
-        summary["sources"][path.name] = entry
+        summary["sources"][folder.name] = entry  # one input per span: a unique key
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(summary, indent=2))
 
