@@ -46,7 +46,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   embeddings from a triplets file of the protocol folder (with its SHA-256), and `tysirai train
   --seed` picks the seed. A model with `left` and `right` outputs scores its own trials with
   its head's `score` ([Protocols](docs/protocols.md), Section 10). Twenty KinshipVoice recipes
-  in `tysirai/packs/voice/recipes`.
+  in `tysirai/packs/voice/recipes`. The KinshipVoice card and its two protocols come with the catalog
+  ([Protocols](docs/protocols.md), Section 11), and `scripts/voice_models.py` builds the speaker
+  models, their fidelity sets and cards.
 - The face demo as a pipeline (#244): `examples/pipelines/face_demo_full.json` with the sinks
   `face.DemoLog@1` and `face.DemoVideo@1` (the rows and labels of the demo), the face pack
   commands `gallery DIR` and `threshold X`, and `tysirai run --do "COMMAND"` (once, before any
