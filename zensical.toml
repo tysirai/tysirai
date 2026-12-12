@@ -50,6 +50,7 @@ nav = [
     "str-nodes.md",
     "face-nodes.md",
     "age-models.md",
+    "voice-models.md",
   ] },
   { "Results" = [
     "str-results.md",

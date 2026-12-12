@@ -1,0 +1,483 @@
+"""Verification evaluation: the trial metrics, audio decoding, the protocol checks and a run end
+to end on a parquet copy with two audio media per sample."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import wave
+from pathlib import Path
+from typing import Any, ClassVar
+
+import numpy as np
+import pytest
+import torch
+import yaml
+
+from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.scanner import Registry, scan
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+from tysirai.data.audio import decode_audio
+from tysirai.eval.evaluator import EvaluationError, evaluate
+from tysirai.eval.metrics.verification import eer, eer_interval, eer_roc, score_trials, tar_at_far
+from tysirai.eval.protocol import Protocol, ProtocolError
+from tysirai.hosts.integrity import sha256_file
+from tysirai.runs.store import RunStore
+
+
+def _wav(samples: np.ndarray, rate: int = 16000, width: int = 2) -> bytes:
+    """A PCM WAV file of `samples` (frames, channels) in [-1, 1)."""
+    frames = samples if samples.ndim == 2 else samples[:, None]
+    scale = {2: 32768, 4: 2147483648}[width]
+    ints = np.round(frames * scale).astype({2: "<i2", 4: "<i4"}[width])
+    out = io.BytesIO()
+    with wave.open(out, "wb") as w:
+        w.setnchannels(frames.shape[1])
+        w.setsampwidth(width)
+        w.setframerate(rate)
+        w.writeframes(ints.tobytes())
+    return out.getvalue()
+
+
+# metrics
+
+
+def test_eer_of_separated_and_reversed_scores() -> None:
+    assert eer(np.array([0.9, 0.8]), np.array([0.1, 0.2, 0.3])) == 0.0
+    assert eer(np.array([0.1, 0.2]), np.array([0.8, 0.9])) == 1.0
+
+
+def test_eer_counts_each_positive_once_and_pools_the_negatives() -> None:
+    # one positive at 0.5 and three negatives: 0.4 below it, 0.6 and 0.7 above. FRR and FAR at
+    # the thresholds 0.4, 0.5, 0.6, 0.7: (0, 1), (0, 2/3), (1, 2/3), (1, 1/3); the closest pair
+    # is at 0.6, so the EER is (1 + 2/3) / 2
+    assert eer(np.array([0.5]), np.array([0.4, 0.6, 0.7])) == pytest.approx(5 / 6)
+
+
+def test_eer_with_ties() -> None:
+    # all scores equal: at that threshold everything is accepted, FRR 0 and FAR 1
+    assert eer(np.array([0.5, 0.5]), np.array([0.5, 0.5])) == 0.5
+
+
+def test_eer_of_an_empty_side_is_nan() -> None:
+    assert np.isnan(eer(np.array([]), np.array([0.1])))
+    assert np.isnan(eer_roc(np.array([0.1]), np.array([])))
+
+
+def test_eer_roc_drops_collinear_points_as_scikit_learn() -> None:
+    metrics = pytest.importorskip("sklearn.metrics")
+    rng = np.random.RandomState(1)
+    for _ in range(20):
+        pos = np.round(rng.normal(0.3, 0.2, 40), 2)  # rounded: many ties
+        neg = np.round(rng.normal(0.1, 0.2, 60), 2)
+        scores, labels = np.r_[pos, neg], np.r_[np.ones(40), np.zeros(60)]
+        fpr, tpr, _ = metrics.roc_curve(labels, scores)
+        fnr = 1 - tpr  # in the order of `compute_eer` of the ported code, bit for bit
+        i = np.nanargmin(np.abs(fnr - fpr))
+        assert eer_roc(pos, neg) == (fpr[i] + fnr[i]) / 2
+
+
+def test_eer_interval_is_reproducible_and_contains_the_eer() -> None:
+    rng = np.random.RandomState(0)
+    pos, neg = rng.normal(0.4, 0.1, 50), rng.normal(0.2, 0.1, 150)
+    low, high = eer_interval(pos, neg, n=200)
+    assert (low, high) == eer_interval(pos, neg, n=200)
+    assert low <= eer(pos, neg) <= high
+
+
+def test_tar_at_far_takes_the_negative_of_its_rank_from_the_top() -> None:
+    neg = np.arange(100) / 100  # 0.00 to 0.99
+    pos = np.array([0.985, 0.95, 0.5])
+    # FAR 1%: floor(0.01 * 100) = 1, the threshold is the second highest negative, 0.98
+    assert tar_at_far(pos, neg, 0.01) == pytest.approx(1 / 3)
+    assert tar_at_far(pos, neg, 0.05) == pytest.approx(2 / 3)  # threshold 0.94
+
+
+def test_score_trials_counts_the_failed_trials_apart() -> None:
+    result = score_trials([0.9, None, 0.1, 0.2], [1, 1, 0, 0], metrics=["eer", "tar@far5"])
+    assert (result.n, result.positives, result.negatives, result.failures) == (3, 1, 2, 1)
+    assert result.get("eer") == 0.0 and result.interval is not None
+    assert result.as_dict()["eer_interval"] == [0.0, 0.0]
+    with pytest.raises(ValueError, match="not a verification metric"):
+        score_trials([0.1], [1], metrics=["mae"])
+
+
+# audio
+
+
+def test_decode_audio_reads_pcm_as_soundfile_does() -> None:
+    samples = np.array([0.0, 0.5, -0.5, -1.0, 32767 / 32768], dtype=np.float32)
+    wave_ = decode_audio({"bytes": _wav(samples), "path": "a.wav"})
+    assert wave_.dtype == torch.float32 and wave_.shape == (5,)
+    assert torch.equal(wave_, torch.from_numpy(samples))
+
+
+def test_decode_audio_averages_the_channels_and_reads_32_bits(tmp_path: Path) -> None:
+    stereo = np.array([[0.5, 0.0], [0.25, -0.25]], dtype=np.float32)
+    path = tmp_path / "s.wav"
+    path.write_bytes(_wav(stereo, width=4))
+    assert torch.allclose(decode_audio(path), torch.tensor([0.25, 0.0]), atol=1e-7)
+
+
+def test_decode_audio_reads_float_wav() -> None:
+    samples = np.array([0.1, -0.2, 0.3], dtype="<f4")
+    body = samples.tobytes()
+    fmt = (3).to_bytes(2, "little") + (1).to_bytes(2, "little") + (16000).to_bytes(4, "little")
+    fmt += (64000).to_bytes(4, "little") + (4).to_bytes(2, "little") + (32).to_bytes(2, "little")
+    data = b"WAVE" + b"fmt " + len(fmt).to_bytes(4, "little") + fmt
+    data += b"data" + len(body).to_bytes(4, "little") + body
+    raw = b"RIFF" + len(data).to_bytes(4, "little") + data
+    assert torch.equal(decode_audio(raw), torch.from_numpy(samples))
+
+
+def test_decode_audio_resamples() -> None:
+    pytest.importorskip("torchaudio")
+    wave_ = decode_audio({"array": np.zeros(8000), "sampling_rate": 8000})
+    assert wave_.shape == (16000,)
+
+
+# protocol and run
+
+KEYS = ["A", "B", "C", "D"]
+LEVELS = {"A": 0.9, "B": 0.8, "C": -0.7, "D": -0.6}  # A and B sound alike, so do C and D
+
+
+@register_node("voicetest.Level@1")
+class Level(Node):
+    """The embedding of a clip is (mean, 1): two clips with means of the same sign have a
+    cosine near 1."""
+
+    inputs: ClassVar[dict[str, Port]] = {"audio": Tensor("B", "T")}
+    outputs: ClassVar[dict[str, Port]] = {"embedding": Tensor("B", "D", semantic="features")}
+    ragged: ClassVar[frozenset[str]] = frozenset({"audio"})
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        clips = inputs["audio"]
+        means = [float(c.mean()) for c in clips]
+        return {"embedding": torch.tensor([[m * 10, 1.0] for m in means])}
+
+
+MODEL = {
+    "schema": "graph/1",
+    "task": "toy/voice",
+    "inputs": {"audio": "tensor"},
+    "nodes": {"emb": {"type": "voicetest.Level@1", "inputs": {"audio": "audio"}}},
+    "outputs": {"embedding": "emb:embedding"},
+}
+TRIALS = "left,right,label,pair_type\nA/first,B/second,1,x\nC/first,D/second,1,x\n"
+TRIALS += "A/first,C/second,0,x\nC/first,A/second,0,x\nB/first,D/second,0,x\n"
+
+
+def protocol_data(sha: str) -> dict[str, Any]:
+    return {
+        "protocol": "protocol/2",
+        "name": "toy/kin",
+        "version": "v1",
+        "title": "Toy kinship",
+        "task": "toy/voice",
+        "inputs": {"audio": "clip"},
+        "target": "relation",
+        "prediction": "embedding",
+        "preprocessing": "none",
+        "verification": {"key": "key", "clips": {"first": "first", "second": "second"}},
+        "metrics": ["eer", "tar@far10"],
+        "primary": "eer",
+        "groups": {"all": {"title": "All"}},
+        "datasets": [
+            {
+                "name": "kin",
+                "dataset": "lab/Kin@v1",
+                "split": "test",
+                "group": "all",
+                "trials": {"file": "trials/kin.csv", "sha256": sha},
+            }
+        ],
+    }
+
+
+@pytest.fixture
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    pytest.importorskip("datasets")
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    copy = tmp_path / "data" / "Kin"
+    copy.mkdir(parents=True)
+
+    def clip(level: float) -> dict[str, Any]:
+        return {"bytes": _wav(np.full(160, level, dtype=np.float32)), "path": None}
+
+    table = pa.table(
+        {
+            "key": KEYS,
+            "relation": ["x"] * 4,
+            "first": [clip(LEVELS[k]) for k in KEYS],
+            "second": [clip(LEVELS[k]) for k in KEYS],
+        }
+    )
+    pq.write_table(table, copy / "test.parquet")
+    card = DatasetCard.parse(
+        {
+            "name": "lab/Kin",
+            "version": "v1",
+            "title": "Kin",
+            "tasks": ["toy/voice"],
+            "license": {
+                "name": "unknown",
+                "redistribution": "unstated",
+                "commercial": "unstated",
+                "checked": "2026-12-11",
+            },
+            "acquire": {"access": "open", "source": "https://example.org"},
+            "governance": {"access": "public", "allowed_uses": ["research"]},
+            "samples": {"id": "{split}/{row}", "media": {"first": "audio", "second": "audio"}},
+            "layers": {
+                "key": {"level": "pair", "type": "id.pair", "scheme": "code"},
+                "relation": {"level": "pair", "type": "kinship.relation", "scheme": "x"},
+            },
+            "splits": {"test": {"size": 4}},
+            "variants": {
+                "parquet": {
+                    "format": "parquet",
+                    "columns": {k: k for k in ("key", "relation", "first", "second")},
+                    "splits": {"test": ["test.parquet"]},
+                    "files": {"test.parquet": sha256_file(copy / "test.parquet")},
+                }
+            },
+        }
+    )
+    catalog = tmp_path / "catalog"
+    card.save(catalog / "Kin")
+    registry = Registry()
+    registry.update(scan([copy], [card], registry), [copy])
+    registry.save()
+    core = tmp_path / "core"
+    core.mkdir()
+    (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
+    folder = tmp_path / "protocols"
+    (folder / "trials").mkdir(parents=True)
+    (folder / "trials" / "kin.csv").write_bytes(TRIALS.encode())
+    sha = hashlib.sha256(TRIALS.encode()).hexdigest()
+    (folder / "kin-v1.yaml").write_text(yaml.safe_dump(protocol_data(sha)), encoding="utf-8")
+    return {
+        "catalogs": [catalog],
+        "store": RunStore(tmp_path / "runs"),
+        "protocol": folder / "kin-v1.yaml",
+        "sha": sha,
+    }
+
+
+def test_end_to_end(env: dict[str, Any]) -> None:
+    protocol = Protocol.load(env["protocol"])
+    assert protocol.is_verification
+    assert protocol.check_datasets(env["catalogs"]) == []
+    run = evaluate(
+        GraphModel(MODEL), protocol, device="cpu", store=env["store"], catalogs=env["catalogs"]
+    )
+    scores = run.metrics["datasets"]["kin"]
+    assert scores["eer"] == 0.0 and scores["tar@far10"] == 1.0
+    assert (scores["positives"], scores["negatives"], scores["failures"]) == (2, 3, 0)
+    assert scores["eer_interval"] == [0.0, 0.0]
+    rows = [
+        json.loads(x) for x in (run.path / "predictions" / "kin.jsonl").read_text().splitlines()
+    ]
+    assert rows[0]["left"] == "A/first" and rows[0]["samples"] == ["test/0", "test/1"]
+    assert rows[0]["prediction"] == pytest.approx(1.0, abs=0.01) and rows[2]["label"] == 0
+    again = evaluate(
+        GraphModel(MODEL), protocol, device="cpu", store=env["store"], catalogs=env["catalogs"]
+    )
+    assert again.path == run.path  # the same model, protocol and data: the run is reused
+
+
+def test_a_changed_trials_file_is_refused(env: dict[str, Any]) -> None:
+    (env["protocol"].parent / "trials" / "kin.csv").write_bytes(
+        (TRIALS + "A/first,D/second,0,x\n").encode()
+    )
+    with pytest.raises(EvaluationError, match="SHA-256"):
+        evaluate(
+            GraphModel(MODEL),
+            Protocol.load(env["protocol"]),
+            device="cpu",
+            store=env["store"],
+            catalogs=env["catalogs"],
+        )
+
+
+def test_a_trial_clip_outside_the_dataset_is_refused(env: dict[str, Any]) -> None:
+    text = TRIALS + "E/first,A/second,0,x\n"
+    (env["protocol"].parent / "trials" / "kin.csv").write_bytes(text.encode())
+    data = protocol_data(hashlib.sha256(text.encode()).hexdigest())
+    env["protocol"].write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(EvaluationError, match="E/first"):
+        evaluate(
+            GraphModel(MODEL),
+            Protocol.load(env["protocol"]),
+            device="cpu",
+            store=env["store"],
+            catalogs=env["catalogs"],
+        )
+
+
+def test_a_trial_label_other_than_0_or_1_is_refused(env: dict[str, Any]) -> None:
+    text = TRIALS + "A/first,D/second,2,x\n"
+    (env["protocol"].parent / "trials" / "kin.csv").write_bytes(text.encode())
+    data = protocol_data(hashlib.sha256(text.encode()).hexdigest())
+    env["protocol"].write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(EvaluationError, match="not 0 or 1"):
+        evaluate(
+            GraphModel(MODEL),
+            Protocol.load(env["protocol"]),
+            device="cpu",
+            store=env["store"],
+            catalogs=env["catalogs"],
+        )
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"verification": None}, "need `verification`"),
+        ({"metrics": ["eer", "mae"]}, "not mixed"),
+        ({"inputs": {"audio": "first"}}, "`clip`"),
+        ({"metrics": ["mae"], "primary": "mae"}, "only for the verification metrics"),
+    ],
+)
+def test_an_invalid_verification_protocol(change: dict[str, Any], message: str) -> None:
+    data = protocol_data("0" * 64) | change
+    if data["verification"] is None:
+        del data["verification"]
+    with pytest.raises(ProtocolError, match=message):
+        Protocol.parse(data)
+
+
+def test_a_dataset_without_trials_is_refused() -> None:
+    data = protocol_data("0" * 64)
+    del data["datasets"][0]["trials"]
+    with pytest.raises(ProtocolError, match="has `trials`"):
+        Protocol.parse(data)
+
+
+def test_the_identity_of_an_older_protocol_does_not_change() -> None:
+    data = protocol_data("0" * 64)
+    data["datasets"][0].pop("trials")
+    data.pop("verification")
+    data["metrics"], data["primary"], data["inputs"] = ["mae"], "mae", {"audio": "first"}
+    identity = Protocol.parse(data).identity()
+    assert "verification" not in identity and "trials" not in identity["datasets"][0]
+
+
+# speaker nodes
+
+
+def _speaker_graph(node: str, args: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "schema": "graph/1",
+        "task": "audio/speaker/embedding",
+        "inputs": {"audio": "audio"},
+        "nodes": {"speaker": {"type": node, "args": args, "inputs": {"audio": "audio"}}},
+        "outputs": {"embedding": "speaker:embedding"},
+    }
+
+
+TINY_WAVLM = {
+    "hidden_size": 16, "num_hidden_layers": 1, "num_attention_heads": 2,
+    "intermediate_size": 8, "conv_dim": [8, 8], "conv_stride": [5, 2], "conv_kernel": [10, 3],
+    "num_conv_pos_embeddings": 4, "num_conv_pos_embedding_groups": 2, "num_buckets": 8,
+    "tdnn_dim": [8, 8], "tdnn_kernel": [3, 1], "tdnn_dilation": [1, 1], "xvector_output_dim": 6,
+    "num_labels": 3, "classifier_proj_size": 8,
+}  # fmt: skip
+TINY_REDIMNET = {
+    "C": 4, "F": 72, "block_1d_type": "conv+att", "block_2d_type": "convnext_like",
+    "emb_bn": False, "embed_dim": 8, "global_context_att": True, "group_divisor": 4,
+    "hop_length": 240, "out_channels": None, "pooling_func": "ASTP",
+    "stages_setup": [[1, 1, 1, [[3, 3]], 4], [2, 1, 1, [[3, 3]], 4]],
+}  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("node", "args", "extra"),
+    [
+        ("voice.ECAPA@1", {"channels": [16, 16, 16, 16, 48], "attention_channels": 8,
+                           "lin_neurons": 8}, "speechbrain"),
+        ("voice.WavLMXVector@1", {"config": TINY_WAVLM}, "transformers"),
+        ("voice.ReDimNet@1", {"config": TINY_REDIMNET}, "torchaudio"),
+    ],
+)  # fmt: skip
+def test_a_speaker_node_embeds_each_clip_on_its_own(
+    node: str, args: dict[str, Any], extra: str
+) -> None:
+    pytest.importorskip(extra)
+    pytest.importorskip("torchaudio")
+    import tysirai.packs.voice  # noqa: F401  (the speaker nodes)
+    from tysirai.core.taxonomy import taxonomy_record
+
+    torch.manual_seed(0)
+    model = GraphModel(_speaker_graph(node, args)).eval()
+    assert taxonomy_record(model.graph).blueprint == "audio/speaker/embedding@1"
+    clips = [torch.randn(8000) * 0.1, torch.randn(12000) * 0.1]
+    with torch.inference_mode():
+        listed = model(audio=clips)["embedding"]
+        alone = model(audio=clips[1][None])["embedding"]
+        empty = model(audio=[])["embedding"]
+    assert listed.shape[0] == 2 and empty.shape == (0, listed.shape[1])
+    assert torch.allclose(listed[1], alone[0], atol=1e-5)  # no padding: the batch does not matter
+
+
+def test_tar_at_far_threshold_rank():
+    # 901 negatives at FAR 1%: the threshold is the 10th highest, so 10 negatives pass
+    neg = np.arange(901, dtype=np.float64)
+    pos = np.array([891.0, 890.5])
+    assert tar_at_far(pos, neg, 0.01) == 0.5
+
+
+def test_empty_clip_refused():
+    with pytest.raises(ValueError, match="no samples"):
+        decode_audio({"array": np.zeros(0, dtype=np.float32), "sampling_rate": 16000})
+
+
+def test_a_trials_file_outside_the_protocol_folder_is_refused(env: dict[str, Any]) -> None:
+    data = protocol_data("0" * 64)
+    data["datasets"][0]["trials"]["file"] = "../outside.csv"
+    env["protocol"].write_text(yaml.safe_dump(data), encoding="utf-8")
+    protocol = Protocol.load(env["protocol"])
+    with pytest.raises(ProtocolError, match="outside"):
+        protocol.trials_path(protocol.datasets[0])
+
+
+def test_a_clip_is_read_only_from_the_bytes_of_the_split() -> None:
+    from tysirai.eval.evaluator import _embedded
+
+    clip = {"bytes": b"RIFF", "path": None}
+    assert _embedded(clip, "audio") is clip
+    for value in ({"bytes": None, "path": "/data/clip.wav"}, "/data/clip.wav", "label"):
+        with pytest.raises(EvaluationError, match="no audio bytes"):
+            _embedded(value, "audio")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"num_classes": 2, "head_activation": "nn.Sigmoid()"}, {"feat_type": "tf_mel"},
+     {"return_all_outputs": True}, {"tf_optimized_arch": True}],
+)  # fmt: skip
+def test_redimnet_refuses_the_variants_it_does_not_port(change: dict[str, Any]) -> None:
+    import tysirai.packs.voice.speakers as speakers
+
+    with pytest.raises(ValueError, match="not supported"):
+        speakers.ReDimNet({**TINY_REDIMNET, **change})
+
+
+def test_redimnet_gives_no_embedding_for_a_clip_shorter_than_its_window() -> None:
+    pytest.importorskip("torchaudio")
+    import tysirai.packs.voice.speakers as speakers
+
+    node = speakers.ReDimNet(TINY_REDIMNET).eval()
+    with torch.inference_mode():
+        assert torch.isnan(node.embed(torch.randn(256))).all()
+        assert torch.isfinite(node.embed(torch.randn(300) * 0.1)).all()
+        assert torch.isfinite(node.embed(torch.randn(8000) * 0.1)).all()

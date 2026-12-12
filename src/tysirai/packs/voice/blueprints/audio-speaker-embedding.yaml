@@ -1,0 +1,7 @@
+# How a speaker embedding model is assembled: one backbone from the waveform to the embedding
+# (its own features and pooling inside).
+schema: blueprint/1
+blueprint: audio/speaker/embedding
+version: 1
+roles:
+  backbone: {required: true, families: [tdnn, ssl_transformer, redimnet]}

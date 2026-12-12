@@ -1,0 +1,13 @@
+# Taxonomy of the voice pack. A speaker model gives one embedding per clip; a verification
+# protocol (for example kinship from voice) scores pairs of clips by the cosine similarity of
+# their embeddings.
+# Methods, each with its paper: ecapa: Desplanques, Thienpondt and Demuynck, Interspeech 2020.
+# wavlm: Chen et al., IEEE JSTSP 2022. unispeech_sat: Chen et al., ICASSP 2022.
+# redimnet: Yakovlev et al., Interspeech 2024.
+schema: taxonomy/1
+version: 1
+tasks:
+  audio/speaker/embedding:
+    roles:
+      backbone: [tdnn, ssl_transformer, redimnet]
+methods: [ecapa, wavlm, unispeech_sat, redimnet]

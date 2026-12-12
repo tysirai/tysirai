@@ -22,7 +22,11 @@ regression`): `mae`, `cs@k`, `epsilon_error` (needs `target_std`), and MAE by ag
 `class_accuracy` and `one_off`, with the labels put in the classes of `classes`. Detection
 metrics (`tysirai.eval.metrics.detection`, the evaluation of WIDER FACE): `ap` over every face
 and `ap@<subset>` over the faces of a subset, a layer of the card that lists them; the model
-gives boxes, scores and a validity mask (`detection`). A protocol uses one kind of metrics.
+gives boxes, scores and a validity mask (`detection`). Verification metrics
+(`tysirai.eval.metrics.verification`): `eer` (with its bootstrap interval), `eer_roc` and
+`tar@far<x>` over trials, pairs of clips of the dataset listed in a file per dataset (`trials`),
+scored by the cosine similarity of the model's embeddings (`verification`). A protocol uses one
+kind of metrics.
 
 A run records the protocol name and version; a change of any choice is a new version. A
 `protocol/1` file (no prefix, text metrics) is read as `protocol/2`.
@@ -46,6 +50,7 @@ from tysirai.eval.metrics.detection import DetectionScores
 from tysirai.eval.metrics.regression import NumberScores
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS, SegmentationScores
 from tysirai.eval.metrics.text import TextScores
+from tysirai.eval.metrics.verification import VerificationScores
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 
 __all__ = [
@@ -57,6 +62,8 @@ __all__ = [
     "Prefix",
     "Protocol",
     "ProtocolError",
+    "Trials",
+    "Verification",
     "load_protocol",
 ]
 
@@ -73,14 +80,18 @@ Metric = Annotated[
         pattern=(
             r"^(word_accuracy|one_minus_ned|mae|epsilon_error|cs@[1-9][0-9]?"
             r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?"
-            r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95)$"
+            r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95"
+            r"|eer|eer_roc|tar@far[1-9][0-9]?)$"
         )
     ),
 ]
-ADDED_FIELDS = ("target_std", "prefix", "clip", "age_groups", "classes", "detection")
+ADDED_FIELDS = (
+    "target_std", "prefix", "clip", "age_groups", "classes", "detection", "verification",
+)  # fmt: skip
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
 _NAME = re.compile(r"[a-z0-9_]+/[a-z0-9_-]+")
+VERIFICATION_METRIC = re.compile(r"^(eer|eer_roc|tar@far[1-9][0-9]?)$")
 
 
 class ProtocolError(ValueError):
@@ -153,6 +164,28 @@ class Detection(_Strict):
     valid: NonEmpty
 
 
+class Verification(_Strict):
+    """How the trials of a verification protocol are scored. A trial names two clips, each
+    `<key>/<role>`: the sample whose layer `key` has that value, and its media `clips[role]`
+    (`P0001/parent`). Each clip is fed alone to the model input; the score of a trial is the
+    cosine similarity of the two embeddings that the model gives as `prediction`."""
+
+    key: NonEmpty
+    """Layer of the card that names a sample in the trials files, unique per sample."""
+    clips: dict[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")], NonEmpty] = Field(min_length=1)
+    """Role in a clip name to the media of the card, for example `{"parent": "parent_audio"}`."""
+    scoring: Literal["cosine"] = "cosine"
+
+
+class Trials(_Strict):
+    """The trials file of one dataset: a CSV with the header `left,right,label` (and optional
+    columns), one trial per row, `label` 1 for a positive trial and 0 for a negative one."""
+
+    file: NonEmpty
+    """Relative to the folder of the protocols, for example `trials/pairs-test.csv`."""
+    sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
 class DatasetEntry(_Strict):
     """One evaluated dataset split, in table order."""
 
@@ -171,6 +204,8 @@ class DatasetEntry(_Strict):
     label_map: dict[str, str] = Field(default_factory=dict)
     """Text labels replaced before scoring, for example `{"10": "0"}` for SVHN; not allowed with
     numeric metrics."""
+    trials: Trials | None = None
+    """Verification metrics: the trials scored on this dataset."""
 
     @model_validator(mode="after")
     def _pinned(self) -> DatasetEntry:
@@ -226,6 +261,9 @@ class Protocol(_Strict):
     classes: list[int] = Field(default_factory=list)
     """Lower edges of the classes of `class_accuracy` and `one_off`, increasing: `[0, 3, 10]`
     gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2; the prediction is the class number."""
+    verification: Verification | None = None
+    """Verification metrics: how a trial names its clips and is scored. The one model input
+    (`inputs`) then maps to `clip`, each clip of the trials in turn."""
     groups: dict[str, Group] = Field(min_length=1)
     datasets: list[DatasetEntry] = Field(min_length=1)
     notes: list[Line] = Field(default_factory=list)
@@ -284,6 +322,20 @@ class Protocol(_Strict):
             )
         elif by_class == {False} and self.classes:
             problems.append("classes: only for class_accuracy and one_off")
+        by_trial = {bool(VERIFICATION_METRIC.match(m)) for m in self.metrics}
+        if len(by_trial) > 1:
+            problems.append("metrics: verification metrics are not mixed with other metrics")
+        elif by_trial == {True}:
+            if self.verification is None or self.prefix or self.clip or self.age_groups:
+                problems.append(
+                    "verification: verification metrics need `verification`, no prefix and no clip"
+                )
+            if list(self.inputs.values()) != ["clip"]:
+                problems.append("inputs: a verification protocol feeds one model input, `clip`")
+            if any(d.trials is None for d in self.datasets):
+                problems.append("datasets: each dataset of a verification protocol has `trials`")
+        elif self.verification is not None or any(d.trials for d in self.datasets):
+            problems.append("verification: only for the verification metrics (eer, tar@far)")
         names = [d.name.casefold() for d in self.datasets]  # also file names: ignore case
         repeated = sorted({d.name for d in self.datasets if names.count(d.name.casefold()) > 1})
         if repeated:
@@ -316,6 +368,11 @@ class Protocol(_Strict):
         return self.metrics[0] in SEGMENTATION_METRICS
 
     @property
+    def is_verification(self) -> bool:
+        """Verification metrics (`eer`, `tar@far<x>`)."""
+        return bool(VERIFICATION_METRIC.match(self.metrics[0]))
+
+    @property
     def subsets(self) -> list[str]:
         """The layers of the subsets of the `ap@<subset>` metrics, in metric order."""
         return [m.split("@", 1)[1] for m in self.metrics if "@" in m and self.is_detection]
@@ -341,6 +398,8 @@ class Protocol(_Strict):
         for entry in data["datasets"]:
             if entry["benchmark"] is None:  # added to the entries in tysirai 0.1
                 del entry["benchmark"]
+            if entry["trials"] is None:  # added to the entries after tysirai 0.1.0
+                del entry["trials"]
         return data
 
     def check_datasets(self, catalogs: list[Path] | None = None) -> list[str]:
@@ -357,10 +416,16 @@ class Protocol(_Strict):
                     problems.append(f"{entry.name}: {card.name} has no split {split!r}")
             if entry.benchmark is not None:
                 problems.extend(f"{entry.name}: {p}" for p in _benchmark_problems(entry))
-            for layer in (self.target, self.target_std, *self.subsets):
+            key = None if self.verification is None else self.verification.key
+            for layer in (self.target, self.target_std, *self.subsets, key):
                 if layer is not None and layer not in card.layers:
                     problems.append(f"{entry.name}: {card.name} has no layer {layer!r}")
-            missing = sorted(set(self.inputs.values()) - set(card.samples.media))
+            media = (
+                self.inputs.values()
+                if self.verification is None
+                else self.verification.clips.values()
+            )
+            missing = sorted(set(media) - set(card.samples.media))
             if missing:
                 problems.append(f"{entry.name}: {card.name} has no media {missing}")
         return problems
@@ -400,6 +465,12 @@ class Protocol(_Strict):
 
         return score_detections(predictions, labels, subsets, metrics=self.metrics)
 
+    def score_trials(self, scores: list[float | None], labels: list[int]) -> VerificationScores:
+        """Scores of one dataset with verification metrics (see `score_trials`)."""
+        from tysirai.eval.metrics.verification import score_trials
+
+        return score_trials(scores, labels, metrics=self.metrics)
+
     def score_images(self, records: list[dict[str, Any]]) -> SegmentationScores:
         """Scores of one dataset with segmentation metrics, from the records of the images
         (see `tysirai.eval.metrics.segmentation`)."""
@@ -412,6 +483,16 @@ class Protocol(_Strict):
         """The catalog that gave the protocol (`load_protocol`), or `local file`, as runs record
         it; `None` for a protocol built in code."""
         return self._catalog
+
+    def trials_path(self, entry: DatasetEntry) -> Path:
+        """The trials file of a dataset, in the folder of the protocols of the catalog."""
+        assert entry.trials is not None
+        folder = self._folder or core_root() / "protocols" / self.name.split("/", 1)[0]
+        path = folder / entry.trials.file
+        if not path.resolve().is_relative_to(folder.resolve()):
+            raise ProtocolError([f"the trials file {entry.trials.file!r} is outside the folder "
+                                 "of the protocol"], entry.name)  # fmt: skip
+        return path
 
     def prefix_path(self) -> Path | None:
         """The file of the prefix graph, next to the protocol file in the catalog."""
@@ -441,6 +522,7 @@ class Protocol(_Strict):
             | dict[str, NumberScores]
             | dict[str, DetectionScores]
             | dict[str, SegmentationScores]
+            | dict[str, VerificationScores]
         ),
     ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
@@ -518,7 +600,8 @@ def _benchmark_problems(entry: DatasetEntry) -> list[str]:
 
 
 def _value(
-    scores: TextScores | NumberScores | DetectionScores | SegmentationScores, metric: str
+    scores: TextScores | NumberScores | DetectionScores | SegmentationScores | VerificationScores,
+    metric: str,
 ) -> float | None:
     if isinstance(scores, TextScores):
         return float(getattr(scores, metric))
