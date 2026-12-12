@@ -188,6 +188,61 @@ recognition model on another:
 6. A model built with `tysirai.build` does not apply `runtime.placement` by itself: call
    `model.executor.place(...)`, as `tysirai run` does.
 
+### 7.3 The `serve` mode
+
+`serve` runs one graph for many clients at once. Each request is one item of the stream
+executor (Section 7.1), so a `BATCH` link gathers the items of several requests before a node,
+runs it once and gives each request its own rows back:
+
+```python
+from tysirai import build
+from tysirai.core.schema.runtime import EdgeSpec
+from tysirai.runtime.serve import Server
+
+model = build("examples/stacks/face_age_all.json")
+batch = {"every:faces": EdgeSpec(policy="BATCH", max=32, timeout_ms=5)}  # faces of all clients
+with Server(model, device="cuda", edges=batch) as server:
+    outputs = server.infer({"images": image}, timeout=10)  # from any number of threads
+```
+
+1. `submit(inputs)` returns a future with the outputs of that request; `infer` waits for them.
+   On lossless links, each request gets the outputs of the reference executor on its inputs,
+   up to the numerics of a larger batch.
+2. Placement: `runtime.placement` of the graph, with `place` on top, as `tysirai run` does
+   (Section 7.2); without a placement, `device` moves the whole model.
+3. Limits: at most `max_pending` requests are in the server, queued or running (a cancelled
+   request holds its place until it leaves the queue); `submit` waits for a place up to
+   `wait` seconds, then raises `Busy`. `timeout` bounds the whole request, the wait for a
+   place included: a request whose `timeout` expires before it starts is not run, and a
+   result that comes after it is dropped; the request fails with `TimeoutError`.
+4. Every request gets its own answer: `LIFO` links (they drop items) and `CONSTANT` links
+   (they give one request's value to the next ones) are refused, and result tensors are
+   copied per request. These checks run before the placement moves the model.
+5. A node error fails the requests in the stream at that time, each with its own
+   `ExecutionError` that names no other request (the error goes to the log of
+   `tysirai.runtime.serve.server`); the server waits for the threads of that stream to stop
+   and starts a new stream for the next ones. A result that cannot be copied fails its request
+   only. `close` answers the queued requests, then stops; a `submit` that races with `close`
+   is either queued before it or refused.
+6. `server.batched()` gives the batches of the `BATCH` links, as in `stream`.
+   `scripts/serve_benchmark.py` measures a stack with N clients against one client in eager.
+7. The callbacks of a future run on the server thread, after the place of the request is
+   freed (a callback may submit again, without waiting: at capacity it gets `Busy`): keep
+   them short, and never wait in one for another request of the same server. `close` also
+   wakes the clients waiting for a place. A node that keeps state across items (a tracker)
+   sees the requests of every client as one stream: serve such a graph to one client. After an
+   `ExecutionError`, its state may or may not include the failed request: to retry a request
+   on a clean state, build the model again and serve the new model (a new server on the same
+   model keeps the state of its nodes).
+8. Input tensors are not copied: the graph may read them until the future of the request is
+   done, even after a `TimeoutError`. Do not refill an input buffer before then; `infer` does
+   not give that future, so use `submit` when a buffer is reused. On a GPU, a done future
+   means the work was queued on the stream of the server: before a read of an output or a
+   write of an input on another CUDA stream, synchronize (`tysirai.devices.synchronize`).
+   An input made on another CUDA stream must be ready (synchronized) before `submit`. A
+   request that ends in `TimeoutError` may have run: a stateful node may include it.
+9. Python only for now: no network server.
+
 ## 8. Saved models
 
 `GraphModel.save_pretrained(folder)` writes:
