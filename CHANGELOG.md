@@ -40,6 +40,14 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `frame_index`) and moves its tracks over the frames skipped since its last call; the face demo
   uses it, so `--stream` keeps the track of a face across skipped frames.
 
+### Changed
+
+- `scripts/face_demo.py` wraps its stack in a pipeline and runs it with
+  `tysirai.runtime.pipeline.run` (#244); its options and log rows are unchanged. The log header
+  now gives the mode, the frame rate and the models, no longer the stack name and slots (the
+  slot models are in `models`). In `--stream` mode the images of the newest 64 frames (was 32)
+  are held for the annotated video.
+
 ### Fixed
 
 - Stream executor: a `LIFO` key read by more than one executor is refused. Each reader dropped
