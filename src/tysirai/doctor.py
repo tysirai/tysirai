@@ -6,7 +6,8 @@ build (the packages the nodes import, with the extra that gives them), the resou
 the weights against the free memory of the device), the input (the video or camera opens), a dry
 run (one frame through the stack, with the time per node and, with `fps`, the frame rate the
 stack can follow), and the output (an MP4 video can be written). The doctor changes nothing on
-the machine.
+the machine, except that building the stack may download its components and the weights of
+its nodes into their caches.
 
 Built on: tysirai.core (validation, build), tysirai.runs.provenance, tysirai.runtime.sources.
 """
@@ -203,7 +204,7 @@ def _dry_run(
                 for name in executor.order:
                     start = time.perf_counter()
                     executor.step(name, values)
-                    synchronize(device)
+                    synchronize(executor.devices.get(name, device))  # a placed node too
                     if run:
                         times[name] += (time.perf_counter() - start) / repeats
     except Exception as exc:  # any node error is a finding, not a crash of the doctor
@@ -309,29 +310,50 @@ def diagnose(
     checks.append(Check("packages", "ok", "every node of the stack imports and builds"))
     if not usable:
         return checks
-    size = sum(t.numel() * t.element_size() for t in [*model.parameters(), *model.buffers()])
-    for part in model.modules():  # nodes that load their own weights report their size
-        external = getattr(part, "external_size", None)
-        if callable(external):
-            try:
-                size += int(external().get("weights_bytes", 0))
-            except Exception as exc:  # a download or a load that fails is a finding
-                return [*checks, Check("build", "fail", f"a model cannot be loaded: {exc}")]
-    resource = Check("resources", "ok", f"{size / 2**30:.2f} GB of weights")
-    if torch.device(device).type == "cuda":
-        free, _ = torch.cuda.mem_get_info(torch.device(device))
+    raw = stack if isinstance(stack, Mapping) else read_raw(stack)
+    placement = (raw.get("runtime") or {}).get("placement") or {}
+    sizes: dict[str, int] = {}  # weights per device, where the run puts each node
+    for name in model.executor.keys:
+        placed = [k for k in placement if name == k or name.startswith(f"{k}__")]
+        node = model.executor.node(name)
+        size = sum(t.numel() * t.element_size() for t in [*node.parameters(), *node.buffers()])
+        for part in node.modules():  # nodes that load their own weights report their size
+            external = getattr(part, "external_size", None)
+            if callable(external):
+                try:
+                    size += int(external().get("weights_bytes", 0))
+                except Exception as exc:  # a download or a load that fails is a finding
+                    return [*checks, Check("build", "fail", f"a model cannot be loaded: {exc}")]
+        try:
+            where = str(as_device(placement[max(placed, key=len)])) if placed else device
+        except (RuntimeError, ValueError) as exc:
+            return [
+                *checks,
+                Check("resources", "fail", f"placement: {exc}", "fix runtime.placement"),
+            ]
+        sizes[where] = sizes.get(where, 0) + size
+    resource = Check("resources", "ok", f"{sum(sizes.values()) / 2**30:.2f} GB of weights")
+    for where, size in sizes.items():
+        if torch.device(where).type != "cuda":
+            continue
+        try:
+            free, _ = torch.cuda.mem_get_info(torch.device(where))
+        except (RuntimeError, AssertionError) as exc:  # a placed device that is not there
+            return [
+                *checks,
+                Check("resources", "fail", f"placement: {exc}", "fix runtime.placement"),
+            ]
         if size > free:
             resource = Check(
                 "resources",
                 "fail",
-                f"{size / 2**30:.2f} GB of weights, {free / 2**30:.2f} GB free on {device}",
+                f"{size / 2**30:.2f} GB of weights, {free / 2**30:.2f} GB free on {where}",
                 "another device, or --place NODE=DEVICE for the largest nodes",
             )
+            break
     checks.append(resource)
     if resource.status == "fail":
         return checks
-    raw = stack if isinstance(stack, Mapping) else read_raw(stack)
-    placement = (raw.get("runtime") or {}).get("placement") or {}
     if placement:  # as the run does: an unavailable placed device is a finding
         try:
             model.executor.place({k: as_device(v) for k, v in placement.items()}, default=device)

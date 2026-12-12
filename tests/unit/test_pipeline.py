@@ -390,6 +390,11 @@ def test_the_header_hides_the_password_of_a_url() -> None:
     assert _redact(Target()) == "rtsp://***@cam/live"
     # no user in the authority; the query and fragment are dropped (they can hold a token)
     assert _redact("rtsp://camera.example?contact=alice@example.net") == "rtsp://camera.example"
+    # an authority nested in another URL, as FFmpeg reads it
+    assert (
+        _redact("concat:rtsp://u:p@cam/a|rtsp://v:q@cam/b")
+        == "concat:rtsp://***@cam/a|rtsp://***@cam/b"
+    )
     assert _redact("rtsp://h/x#a@b") == "rtsp://h/x"
     assert _redact("rtsp://u:p@h/x?token=1#f") == "rtsp://***@h/x"
     assert _redact("http://[") == "http://["  # not a URL: kept as text

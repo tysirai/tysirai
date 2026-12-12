@@ -730,7 +730,7 @@ def doctor_command(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Check this machine and a stack before a run, and suggest a fix for each problem; the
-    doctor changes nothing. Exit code 1 when a check fails."""
+    doctor changes nothing, except downloads into the caches. Exit code 1 when a check fails."""
     from tysirai.doctor import diagnose
 
     checks = diagnose(

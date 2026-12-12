@@ -91,7 +91,10 @@ class Executor(nn.Module):
         if unknown:
             raise ValueError(f"placement: no node or component named {unknown}")
         for wanted in {*placement.values(), *([default] if default is not None else [])}:
-            torch.empty(0, device=wanted)  # an unavailable device fails here, before any run
+            try:  # an unavailable device fails here, before any run
+                torch.empty(0, device=wanted)
+            except AssertionError as exc:  # a PyTorch built without this backend
+                raise RuntimeError(f"placement: {wanted} is not available: {exc}") from exc
         for name in self.order:
             found = keys(name)
             target = placement[max(found, key=len)] if found else default
