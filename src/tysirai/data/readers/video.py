@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -30,6 +30,10 @@ class Frame:
 def redact(value: object) -> object:
     """`value` without the user and password of a URL (`rtsp://user:pass@host`), and without
     its query and fragment, which can hold a token too."""
+    if isinstance(value, Mapping):  # a structured argument: every value in it
+        return {key: redact(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact(item) for item in value]
     if isinstance(value, os.PathLike):  # a path is written as its text, masked as one
         value = os.fsdecode(value)
     if not isinstance(value, str):

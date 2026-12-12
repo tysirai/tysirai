@@ -348,6 +348,7 @@ def test_the_header_hides_the_password_of_a_url() -> None:
 
     assert _redact("rtsp://admin:secret@10.0.0.2/live") == "rtsp://***@10.0.0.2/live"
     assert _redact("clip.mp4") == "clip.mp4" and _redact(3) == 3
+    assert _redact({"urls": ["rtsp://u:p@h/x", 1]}) == {"urls": ["rtsp://***@h/x", 1]}
     assert _redact(Path("out") / "log.jsonl") == str(Path("out") / "log.jsonl")
 
     class Target:  # any os.PathLike, not only pathlib
