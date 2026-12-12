@@ -253,3 +253,10 @@ def test_every_problem_comes_with_a_fix() -> None:
         doctor.diagnose(stack("mypkg.mod.Thing@1"), device="cpu"),
     ):
         assert all(c.fix for c in checks if c.status != "ok"), checks
+
+
+def test_a_placed_device_of_another_backend_is_probed_before_any_load() -> None:
+    if torch.backends.mps.is_available():
+        pytest.skip("this machine has the MPS backend")
+    checks = doctor.diagnose(stack(), device="cpu", place={"light": "mps"})
+    assert checks[-1].status == "fail" and checks[-1].detail.startswith("placement:")

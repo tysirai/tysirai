@@ -372,13 +372,15 @@ def diagnose(
                 free[where] = torch.cuda.mem_get_info(torch.device(where))[0]
         for value in placement.values():  # also the devices of nodes that do not run
             where = resolved(value)
-            if torch.device(where).type == "cuda" and where not in free:
-                torch.cuda.mem_get_info(torch.device(where))  # raises when it is not there
+            if torch.device(where).type != "cuda":
+                torch.empty(0, device=where)  # another backend: raises when it is not there
+            elif where not in free:
+                torch.cuda.mem_get_info(torch.device(where))
         for i in range(torch.cuda.device_count()):  # GPUs a device map may use
             with contextlib.suppress(RuntimeError, AssertionError):  # unusable: not a finding
                 free.setdefault(f"cuda:{i}", torch.cuda.mem_get_info(i)[0])
-    except (RuntimeError, ValueError, AssertionError) as exc:  # a device that is not there
-        return [*checks, replace(unplaced, detail=f"placement: {exc}")]
+    except (RuntimeError, ValueError, AssertionError, NotImplementedError) as exc:  # not there
+        return [*checks, replace(unplaced, detail=f"placement: {str(exc).splitlines()[0]}")]
     sizes = dict.fromkeys(free, 0)
     total = 0
     for name, where in targets.items():
