@@ -212,3 +212,13 @@ def test_a_binary_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Monkey
     assert set(scores["by"]) == {"left", "right"} and scores["by"]["left"]["f1"] == 2 / 3
     assert scores["f1_macro_by"] == pytest.approx(2 / 3) and len(scores["f1_interval"]) == 2
     assert run.metrics["averages"]["all"]["f1"] == pytest.approx(2 / 3)
+
+
+def test_a_float64_output_near_a_class_is_not_rounded_into_it() -> None:
+    import torch
+
+    from tysirai.eval.evaluator import _numbers
+
+    values = _numbers(torch.tensor([1.00000001, 1e-50], dtype=torch.float64), 2, "p")
+    with pytest.raises(ValueError, match="classes 0 and 1"):
+        score_binary(values, [1, 0], metrics=["f1"])
