@@ -234,3 +234,27 @@ def test_only_the_caller_chooses_an_oracle_and_no_truth_is_left_after_a_failure(
         run(env, model)
     with pytest.raises(Exception, match="ground truth of an evaluation"):
         model(images=torch.zeros(1, 3, 8, 8, dtype=torch.uint8))
+
+
+def test_the_values_go_to_the_thread_that_selected_them() -> None:
+    import threading
+
+    from tysirai.nodes import oracle as module
+
+    node = module.Oracle({"face:boxes": {"field": "box", "dims": ["B", 4]}})
+    model = torch.nn.ModuleDict({"det": node})
+    module.feed(model, {"box": [[0, 0, 1, 1]]})
+    module.select(model, [0], torch.device("cpu"))
+    errors: list[Exception] = []
+
+    def other() -> None:
+        try:
+            node()
+        except RuntimeError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=other)
+    thread.start()
+    thread.join()
+    assert len(errors) == 1  # another thread gets no truth, and leaves it for the owner
+    assert node()["face:boxes"].tolist() == [[0.0, 0.0, 1.0, 1.0]]

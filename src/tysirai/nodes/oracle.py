@@ -8,13 +8,15 @@ fields of the evaluation samples (the true boxes of the faces). The difference b
 scores with the component and with its oracle is the error that the component causes.
 
 The evaluator gives the fields of the samples of each model call (`feed`, then `select`); out
-of an evaluation, an oracle has no values and the run fails.
+of an evaluation, an oracle has no values and the run fails. The values go to the thread that
+selected them only: a call of the same model from another thread fails instead of taking them.
 
 Built on: torch.
 """
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar
 
@@ -39,6 +41,8 @@ class Oracle(Node):
         self.dtypes = {name: spec.get("dtype") or "float32" for name, spec in outputs.items()}
         self.rows: dict[str, Sequence[Any]] | None = None
         self.values: dict[str, torch.Tensor] | None = None
+        self.owner: int | None = None
+        """The thread that selected `values`."""
 
     @classmethod
     def outputs_for(cls, args: Mapping[str, Any]) -> dict[str, Port]:
@@ -51,7 +55,7 @@ class Oracle(Node):
         }
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
-        if self.values is None:
+        if self.values is None or self.owner != threading.get_ident():
             raise RuntimeError(
                 "an oracle gives the ground truth of an evaluation: run the stack with "
                 "`tysirai.evaluate`, or fill the slot with a model"
@@ -73,7 +77,7 @@ def feed(model: torch.nn.Module, rows: Mapping[str, Sequence[Any]] | None) -> No
     """Give the oracles the fields of a batch of samples (None: forget them)."""
     for node in oracles(model):
         node.rows = None if rows is None else {n: rows[f] for n, f in node.fields.items()}
-        node.values = None
+        node.values = node.owner = None
 
 
 def select(model: torch.nn.Module, indices: Sequence[int], device: torch.device) -> None:
@@ -87,3 +91,4 @@ def select(model: torch.nn.Module, indices: Sequence[int], device: torch.device)
             ).to(device)
             for name, column in node.rows.items()
         }
+        node.owner = threading.get_ident()
