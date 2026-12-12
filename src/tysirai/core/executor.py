@@ -82,20 +82,24 @@ class Executor(nn.Module):
         a stack, whose inlined nodes are named `<component>__<node>`; the longest matching key
         wins, and the other nodes go to `default` when it is given. A placed node gets its
         inputs moved to its device before it runs, in eager and stream mode alike."""
-        matched = {key: False for key in placement}
+
+        def keys(name: str) -> list[str]:
+            return [k for k in placement if name == k or name.startswith(f"{k}__")]
+
+        named = {k for name in self.graph.nodes for k in keys(name)}  # unused nodes count too
+        unknown = sorted(set(placement) - named)
+        if unknown:
+            raise ValueError(f"placement: no node or component named {unknown}")
+        for wanted in {*placement.values(), *([default] if default is not None else [])}:
+            torch.empty(0, device=wanted)  # an unavailable device fails here, before any run
         for name in self.order:
-            keys = [k for k in placement if name == k or name.startswith(f"{k}__")]
-            for key in keys:
-                matched[key] = True
-            target = placement[max(keys, key=len)] if keys else default
+            found = keys(name)
+            target = placement[max(found, key=len)] if found else default
             if target is None:
                 continue
             device = torch.device(target)
             self.node(name).to(device)
             self.devices[name] = device
-        unknown = sorted(key for key, found in matched.items() if not found)
-        if unknown:
-            raise ValueError(f"placement: no node or component named {unknown}")
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         """Run the graph; return the public outputs."""
@@ -120,7 +124,9 @@ class Executor(nn.Module):
         bound = self.graph.nodes[name]
         kwargs = {port: values[ref] for port, ref in bound.inputs.items()}
         if name in self.devices:  # a transfer at the link into a placed node
-            kwargs = {port: _moved(value, self.devices[name]) for port, value in kwargs.items()}
+            weight = next(node.parameters(), None)  # its weights win after a later `.to()`
+            device = weight.device if weight is not None else self.devices[name]
+            kwargs = {port: _moved(value, device) for port, value in kwargs.items()}
         try:
             result = node(**kwargs)
         except Exception as exc:

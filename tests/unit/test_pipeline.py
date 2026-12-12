@@ -501,3 +501,7 @@ def test_a_component_is_placed_with_all_its_inlined_nodes() -> None:
     Collect.seen.clear()
     pipeline.run(d, device="cpu", overrides={"numbers.n": 1})
     assert Collect.seen[0]["y"].device.type == "meta"
+    d["runtime"] = None  # an explicit null section: no placement
+    Collect.seen.clear()
+    pipeline.run(d, device="cpu", overrides={"numbers.n": 1})
+    assert Collect.seen[0]["y"].device.type == "cpu"

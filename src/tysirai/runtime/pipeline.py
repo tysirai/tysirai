@@ -325,7 +325,7 @@ def run(
     _check_paths(pipeline, None if isinstance(path, Mapping) else path)  # before any open
     device = str(as_device(device or default_device()))
     model = build(pipeline.graph, slots=slots, trust_code=trust_code).to(device).eval()
-    placement = {**pipeline.graph.get("runtime", {}).get("placement", {}), **(place or {})}
+    placement = {**((pipeline.graph.get("runtime") or {}).get("placement") or {}), **(place or {})}
     if placement:  # before any sink opens: an unknown node or device stops the run here
         model.executor.place({k: as_device(v) for k, v in placement.items()}, default=device)
     source = SOURCES[pipeline.source_type](**pipeline.source_args)

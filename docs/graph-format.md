@@ -141,11 +141,11 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
 
 ### 7.2 Placement
 
-`runtime.placement` puts nodes on devices, for example the detector on one GPU and the age
-model on another:
+`runtime.placement` puts nodes on devices, for example the age model on one GPU and the
+recognition model on another:
 
 ```json
-"runtime": {"placement": {"det": "cuda:0", "age": "cuda:1"}}
+"runtime": {"placement": {"age": "cuda:0", "embed": "cuda:1"}}
 ```
 
 1. A key is a node, or a component of a stack: a component names all its inlined nodes
@@ -156,7 +156,13 @@ model on another:
    those of one device, up to the numerics of each device.
 3. `tysirai run` applies the placement of the pipeline file and `--place NAME=DEVICE`, which
    overrides it; the other nodes run on `--device` ([pipelines](pipelines.md)).
-4. An unknown node or component is refused before the run starts.
+4. An unknown node or component, or a device that is not available, is refused before the
+   run starts.
+5. Placement moves the PyTorch weights of a node and its inputs. A node whose engine is not
+   PyTorch runs where its engine runs: the YuNet detector and the eDifFIQA quality net of the
+   face pack run on the CPU through OpenCV, wherever they are placed.
+6. A model built with `tysirai.build` does not apply `runtime.placement` by itself: call
+   `model.executor.place(...)`, as `tysirai run` does.
 
 ## 8. Saved models
 
