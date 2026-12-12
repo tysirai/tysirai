@@ -52,7 +52,10 @@ def read_video(source: str | Path | int, every: int = 1) -> Generator[Frame, Non
         raise ImportError("the video reader needs OpenCV: pip install 'tysirai[face]'") from exc
     capture = cv2.VideoCapture(source if isinstance(source, int) else str(source))
     if not capture.isOpened():
-        raise OSError(f"cannot open the video {redact(source)!r}")
+        shown = redact(source)
+        if isinstance(shown, str) and "://" in shown:  # a query can hold a token too
+            shown = shown.split("?")[0].split("#")[0]
+        raise OSError(f"cannot open the video {shown!r}")
     fps = capture.get(cv2.CAP_PROP_FPS) or 0.0
     try:
         index = 0

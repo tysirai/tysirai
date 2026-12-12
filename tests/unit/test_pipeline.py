@@ -152,6 +152,15 @@ def test_every_sink_is_closed_even_if_one_fails() -> None:
     assert sorted(Collect.closes) == ["bad", "collect"]
 
 
+def test_a_sink_built_is_closed_when_a_later_one_cannot_be_built() -> None:
+    d = doc()
+    d["nodes"]["wrong"] = {**d["nodes"]["sink"], "args": {"nope": 1}}
+    Collect.closes.clear()
+    with pytest.raises(TypeError, match="nope"):
+        pipeline.run(d, device="cpu")
+    assert Collect.closes == ["collect"]
+
+
 def test_a_sink_can_stop_the_run() -> None:
     Collect.seen.clear()
     counts = pipeline.run(doc(stop_after=2), device="cpu")
@@ -301,7 +310,7 @@ def test_a_sink_cannot_write_the_source_or_another_sink(tmp_path: Path) -> None:
     d["nodes"]["log"]["args"]["path"] = "log.jsonl"
     _check_paths(split(d))  # a stream URL is not a local file
     if os.name != "nt":  # one POSIX file: a sink path is always a local file
-        d["nodes"]["log"]["args"]["path"] = str(tmp_path / "a://b.jsonl")
+        d["nodes"]["log"]["args"]["path"] = f"{tmp_path}/a://b.jsonl"  # keeps the ://
         d["nodes"]["out"] = {
             **d["nodes"]["log"],
             "args": {"path": str(tmp_path / "a:" / "b.jsonl")},

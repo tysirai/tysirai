@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import json
+import os
 import sys
 import threading
 import time
@@ -257,28 +258,31 @@ def run(
     source = SOURCES[pipeline.source_type](**pipeline.source_args)
     kinds = pipeline.graph["inputs"]
     runner = _stream_executor(model, kinds) if stream else None  # checked before any sink opens
-    sinks = {name: SINKS[kind](**args) for name, (kind, args, _) in pipeline.sinks.items()}
-    info = {
-        "pipeline": Path(path).name if not isinstance(path, Mapping) else None,
-        "tysirai": _version(),
-        "stream": stream,
-        "overrides": {key: _redact(value) for key, value in overrides.items()},
-        "fps": getattr(source, "fps", None),
-        "models": provenance(model),
-    }
-    counts = {"read": 0, "processed": 0, "skipped": 0, "paused": 0}
+    sinks: dict[str, Any] = {}
+    with contextlib.ExitStack() as closing:  # every sink built is closed, even if one fails
+        for name, (kind, args, _) in pipeline.sinks.items():
+            sinks[name] = SINKS[kind](**args)
+            closing.callback(sinks[name].close)
+        info = {
+            "pipeline": Path(path).name if not isinstance(path, Mapping) else None,
+            "tysirai": _version(),
+            "stream": stream,
+            "overrides": {key: _redact(value) for key, value in overrides.items()},
+            "fps": getattr(source, "fps", None),
+            "models": provenance(model),
+        }
+        counts = {"read": 0, "processed": 0, "skipped": 0, "paused": 0}
 
-    def graph_inputs(item: Mapping[str, Any]) -> dict[str, Any]:
-        return {name: item[port].to(device) for name, port in pipeline.inputs.items()}
+        def graph_inputs(item: Mapping[str, Any]) -> dict[str, Any]:
+            return {name: item[port].to(device) for name, port in pipeline.inputs.items()}
 
-    def deliver(item: Mapping[str, Any], out: Mapping[str, Any]) -> bool:
-        counts["processed"] += 1
-        for name, (_, _, reads) in pipeline.sinks.items():
-            values = {port: _value(ref, pipeline, item, out) for port, ref in reads.items()}
-            sinks[name].write(values, item)
-        return any(getattr(sink, "stopped", False) for sink in sinks.values())
+        def deliver(item: Mapping[str, Any], out: Mapping[str, Any]) -> bool:
+            counts["processed"] += 1
+            for name, (_, _, reads) in pipeline.sinks.items():
+                values = {port: _value(ref, pipeline, item, out) for port, ref in reads.items()}
+                sinks[name].write(values, item)
+            return any(getattr(sink, "stopped", False) for sink in sinks.values())
 
-    try:
         for sink in sinks.values():
             sink.start(info)
         with torch.inference_mode():
@@ -292,10 +296,6 @@ def run(
                 types = getattr(source, "types", {})
                 images = {port for port, kind in types.items() if kind == "image"}
                 _streamed(runner, source, graph_inputs, deliver, counts, commands, images)
-    finally:
-        with contextlib.ExitStack() as closing:  # every sink is closed, even if one fails
-            for sink in sinks.values():
-                closing.callback(sink.close)
     counts["skipped"] = counts["read"] - counts["processed"] - counts["paused"]
     return counts
 
@@ -306,12 +306,12 @@ def _check_paths(pipeline: Pipeline) -> None:
     args = pipeline.source_args
     camera = args.get("camera")
     named = [(pipeline.source, args.get("path"))]
-    if isinstance(camera, str) and "://" not in camera:  # a stream URL is not a local file
-        named.append((pipeline.source, camera))
+    if isinstance(camera, os.PathLike) or (isinstance(camera, str) and "://" not in camera):
+        named.append((pipeline.source, camera))  # a stream URL is not a local file
     named += [(name, args.get("path")) for name, (_, args, _) in pipeline.sinks.items()]
     seen: list[tuple[str, Path]] = []
     for name, value in named:
-        if not isinstance(value, str):
+        if not isinstance(value, (str, os.PathLike)):
             continue
         path = Path(value)
         for other, earlier in seen:
