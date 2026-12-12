@@ -176,6 +176,7 @@ class MiVOLO(Node):
     anchor: torch.Tensor
     inputs: ClassVar[dict[str, Port]] = {"faces": Tensor("B", 3, "H", "W", dtype="uint8")}
     outputs: ClassVar[dict[str, Port]] = {"years": Tensor("B", semantic="age.real")}
+    rowwise: ClassVar[bool] = True  # eval mode: each face on its own (a BATCH link may group)
 
     def __init__(
         self,
