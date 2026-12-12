@@ -28,6 +28,7 @@ nav = [
     "adding-a-model.md",
     "converting-checkpoints.md",
     "face-demo.md",
+    "pipelines.md",
     "rebuild.md",
     "dtr.md",
     "vlm.md",

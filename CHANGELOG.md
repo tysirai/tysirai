@@ -6,6 +6,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Pipelines and `tysirai run` ([pipelines](docs/pipelines.md), #244): one graph file with a source
+  node (`io.Video@1`, a file or a camera) and sink nodes (`io.JSONL@1`, `io.VideoWriter@1` with
+  boxes and labels, `io.Window@1`), run in eager or `--stream` mode, with `--set NODE.ARG=VALUE`
+  and the live commands `pause`, `resume` and `set`. The runner takes the source and the sinks
+  out before the graph is built, so graphs and executors are unchanged. Example:
+  `examples/pipelines/face_age_video.json`.
 - `tysirai.devices`: the default device, synchronization, peak memory, device name, runtime and
   random states for any accelerator type (`cuda`, `npu`, `xpu`, `mps`). Latency, evaluation, run
   provenance, checkpoints and the face demo use it and name no vendor; checked on NVIDIA and AMD

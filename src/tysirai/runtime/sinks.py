@@ -1,0 +1,181 @@
+"""Sink nodes of pipelines (`tysirai.runtime.pipeline`).
+
+1. `io.JSONL@1` writes JSON lines: a header (the models of the graph, as loaded) and one line
+   per item, or with `rows: PORT` one line per row of that port.
+2. `io.VideoWriter@1` writes the frames, with boxes and labels when given, as MP4.
+3. `io.Window@1` shows them in a window; `q` in the window ends the run.
+
+The video sinks read `images` (`1, 3, H, W` or `3, H, W` uint8 RGB) and, to draw, `boxes`
+(`N, 4` as x, y, w, h) and any other ports as label fields, formatted by `label` (for example
+`"#{track} {age:.0f}y"`). A sink opens its file on the first item.
+
+Built on: OpenCV, NumPy, json.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+
+from tysirai.runtime.pipeline import register_sink
+
+__all__ = ["JSONL", "VideoWriter", "Window", "annotate", "plain"]
+
+DRAWN = ("images", "boxes")
+
+
+def plain(value: Any) -> Any:
+    """A value as JSON data: tensors as lists, NaN and infinities as null."""
+    if torch.is_tensor(value):
+        value = value.detach().cpu().tolist()
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, (list, tuple)):
+        return [plain(v) for v in value]
+    return value
+
+
+def annotate(image: torch.Tensor, boxes: Any = None, labels: list[str] | None = None) -> np.ndarray:
+    """The frame as a BGR array with a box and a label per row: labels scaled to the frame,
+    on a filled background, kept inside the frame."""
+    import cv2
+
+    image = image[0] if image.dim() == 4 else image
+    bgr = np.ascontiguousarray(image.permute(1, 2, 0).cpu().numpy()[..., ::-1])
+    if boxes is None:
+        return bgr
+    height, width = bgr.shape[:2]
+    scale = max(0.6, min(height, width) / 500)  # readable on a small clip and on 1080p
+    thick = max(1, round(scale * 1.5))
+    font, green, black = cv2.FONT_HERSHEY_SIMPLEX, (0, 200, 0), (0, 0, 0)
+    for i, box in enumerate(plain(boxes)):
+        x, y, w, h = (int(v) for v in box)
+        cv2.rectangle(bgr, (x, y), (x + w, y + h), green, thick + 1)
+        label = labels[i] if labels else ""
+        if not label:
+            continue
+        (tw, th), base = cv2.getTextSize(label, font, scale, thick)
+        pad = max(2, thick)
+        lx = min(max(x, 0), max(width - tw - 2 * pad, 0))  # the label stays inside the frame
+        top = y - th - base - 2 * pad  # above the box, or inside it at the top edge
+        ly = top if top >= 0 else max(y, 0)
+        cv2.rectangle(bgr, (lx, ly), (lx + tw + 2 * pad, ly + th + base + 2 * pad), green, -1)
+        cv2.putText(bgr, label, (lx + pad, ly + pad + th), font, scale, black, thick, cv2.LINE_AA)
+    return bgr
+
+
+def _labels(template: str | None, values: dict[str, Any], rows: int) -> list[str] | None:
+    if not template:
+        return None
+    fields = {k: plain(v) for k, v in values.items() if k not in DRAWN}
+    out = []
+    for i in range(rows):
+        row = {k: v[i] if isinstance(v, list) and len(v) == rows else v for k, v in fields.items()}
+        row = {k: float("nan") if v is None else v for k, v in row.items()}
+        try:
+            out.append(template.format(**row))
+        except (KeyError, IndexError, ValueError, TypeError) as error:
+            raise ValueError(f"label {template!r}: {error}") from error
+    return out
+
+
+def _frame(values: dict[str, Any], template: str | None) -> np.ndarray:
+    if "images" not in values:
+        raise ValueError("a video sink needs the input `images`")
+    boxes = values.get("boxes")
+    rows = len(boxes) if boxes is not None else 0
+    return annotate(values["images"], boxes, _labels(template, values, rows))
+
+
+@register_sink("io.JSONL@1")
+class JSONL:
+    """JSON lines at `path`: a header line (unless `header` is false), then one line per item,
+    or one per row of the port `rows` (ports with as many rows are split, others repeated)."""
+
+    def __init__(self, path: str, rows: str | None = None, header: bool = True) -> None:
+        self.path, self.rows, self.header = Path(path), rows, header
+        self.file: Any = None
+
+    def start(self, info: dict[str, Any]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.file = open(self.path, "w", encoding="utf-8")  # noqa: SIM115 (closed by close)
+        if self.header:
+            self._line(info)
+
+    def _line(self, data: dict[str, Any]) -> None:
+        self.file.write(json.dumps(data, ensure_ascii=False) + "\n")
+
+    def write(self, values: dict[str, Any], item: dict[str, Any]) -> None:
+        data = {k: plain(v) for k, v in values.items()}
+        if self.rows is None:
+            self._line(data)
+            return
+        if self.rows not in data:
+            raise ValueError(f"io.JSONL@1: rows {self.rows!r} is not an input")
+        n = len(data[self.rows])
+        for i in range(n):
+            self._line(
+                {k: v[i] if isinstance(v, list) and len(v) == n else v for k, v in data.items()}
+            )
+
+    def close(self) -> None:
+        if self.file is not None:
+            self.file.close()
+
+
+@register_sink("io.VideoWriter@1")
+class VideoWriter:
+    """An MP4 video at `path`, at `fps` (by default the frame rate of the source)."""
+
+    def __init__(self, path: str, fps: float | None = None, label: str | None = None) -> None:
+        self.path, self.fps, self.label = Path(path), fps, label
+        self.writer: Any = None
+
+    def start(self, info: dict[str, Any]) -> None:
+        self.fps = self.fps or info.get("fps") or 30.0
+
+    def write(self, values: dict[str, Any], item: dict[str, Any]) -> None:
+        import cv2
+
+        frame = _frame(values, self.label)
+        if self.writer is None:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            size = (frame.shape[1], frame.shape[0])
+            fourcc = cv2.VideoWriter.fourcc(*"mp4v")
+            self.writer = cv2.VideoWriter(str(self.path), fourcc, float(self.fps or 30.0), size)
+            if not self.writer.isOpened():
+                raise OSError(f"io.VideoWriter@1: cannot write {self.path}")
+        self.writer.write(frame)
+
+    def close(self) -> None:
+        if self.writer is not None:
+            self.writer.release()
+
+
+@register_sink("io.Window@1")
+class Window:
+    """A window named `title`; `q` in the window ends the run."""
+
+    def __init__(self, title: str = "tysirai", label: str | None = None) -> None:
+        self.title, self.label, self.stopped, self.opened = title, label, False, False
+
+    def start(self, info: dict[str, Any]) -> None:
+        pass
+
+    def write(self, values: dict[str, Any], item: dict[str, Any]) -> None:
+        import cv2
+
+        cv2.imshow(self.title, _frame(values, self.label))
+        self.opened = True
+        self.stopped = (cv2.waitKey(1) & 0xFF) == ord("q")
+
+    def close(self) -> None:
+        if self.opened:
+            import cv2
+
+            cv2.destroyWindow(self.title)

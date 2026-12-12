@@ -1,0 +1,238 @@
+"""Pipelines (#244): source and sink nodes taken out of the graph, `tysirai run` in eager and
+stream mode, the video source and the sinks."""
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+import torch
+
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+from tysirai.runtime import pipeline
+from tysirai.runtime.pipeline import apply_sets, frame_group, register_sink, register_source, split
+
+
+@register_node("pipetest.Double@1")
+class Double(Node):
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": 2 * inputs["x"]}
+
+
+@register_source("pipetest.Numbers@1")
+class Numbers:
+    """Items `x` = [[i, i]] for i < `n`, with `index` = i for the sinks."""
+
+    types: ClassVar[dict[str, str]] = {"x": "features"}
+    values: ClassVar[tuple[str, ...]] = ("index",)
+    paced = False
+
+    def __init__(self, n: int = 5) -> None:
+        self.n = n
+
+    def __iter__(self):  # type: ignore[no-untyped-def]
+        for i in range(self.n):
+            yield {"x": torch.full((1, 2), float(i)), "index": i}
+
+
+@register_sink("pipetest.Collect@1")
+class Collect:
+    """Keeps what it is given, in `Collect.seen`; stops the run after `stop_after` items."""
+
+    seen: ClassVar[list[dict[str, Any]]] = []
+    info: ClassVar[dict[str, Any]] = {}
+
+    def __init__(self, stop_after: int | None = None) -> None:
+        self.stop_after, self.stopped, self.closed = stop_after, False, False
+
+    def start(self, info: dict[str, Any]) -> None:
+        Collect.info = info
+
+    def write(self, values: dict[str, Any], item: dict[str, Any]) -> None:
+        Collect.seen.append(values)
+        self.stopped = self.stop_after is not None and len(Collect.seen) >= self.stop_after
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def doc(**sink_args: Any) -> dict[str, Any]:
+    return {
+        "schema": "graph/1",
+        "nodes": {
+            "numbers": {"type": "pipetest.Numbers@1", "args": {"n": 6}},
+            "double": {"type": "pipetest.Double@1", "inputs": {"x": "numbers:x"}},
+            "sink": {
+                "type": "pipetest.Collect@1",
+                "args": sink_args,
+                "inputs": {"y": "double:y", "i": "numbers:index"},
+            },
+        },
+    }
+
+
+def test_split_turns_the_source_into_inputs_and_the_sinks_into_outputs() -> None:
+    p = split(doc())
+    assert p.source == "numbers" and p.inputs == {"x": "x"}
+    assert p.graph["inputs"] == {"x": "features"}
+    assert p.graph["nodes"]["double"]["inputs"] == {"x": "x"}
+    assert set(p.graph["nodes"]) == {"double"}
+    assert p.outputs == {"double:y": "double__y"} and p.graph["outputs"] == {
+        "double__y": "double:y"
+    }
+    assert p.sinks["sink"][2] == {"y": "double:y", "i": "numbers:index"}
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: d["nodes"].pop("sink"), "at least one sink"),
+        (lambda d: d["nodes"].update(two={"type": "pipetest.Numbers@1"}), "exactly one source"),
+        (lambda d: d["nodes"]["double"].update(inputs={"x": "numbers:z"}), "no output 'z'"),
+        (lambda d: d["nodes"]["numbers"].update(inputs={"a": "b"}), "takes no inputs"),
+        (lambda d: d["nodes"]["sink"]["inputs"].update(z="nowhere:y"), "not a node output"),
+        (lambda d: d["nodes"]["double"].update(inputs={"x": "sink:y"}), "gives no outputs"),
+    ],
+)
+def test_split_refuses_a_wrong_pipeline(change: Any, message: str) -> None:
+    d = doc()
+    change(d)
+    with pytest.raises(ValueError, match=message):
+        split(d)
+
+
+def test_overrides_set_node_arguments_on_a_copy() -> None:
+    d = doc()
+    changed = apply_sets(d, {"numbers.n": 2})
+    assert changed["nodes"]["numbers"]["args"]["n"] == 2 and d["nodes"]["numbers"]["args"]["n"] == 6
+    with pytest.raises(ValueError, match="no node 'nope'"):
+        apply_sets(d, {"nope.n": 1})
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_eager_and_stream_runs_give_every_item_to_the_sinks(stream: bool) -> None:
+    Collect.seen.clear()
+    counts = pipeline.run(doc(), stream=stream, device="cpu", overrides={"numbers.n": 4})
+    assert counts == {"read": 4, "processed": 4, "skipped": 0, "paused": 0}
+    assert [v["i"] for v in Collect.seen] == [0, 1, 2, 3]
+    assert all(torch.equal(v["y"], torch.full((1, 2), 2.0 * v["i"])) for v in Collect.seen)
+    assert Collect.info["stream"] is stream and Collect.info["overrides"] == {"numbers.n": 4}
+
+
+def test_a_sink_can_stop_the_run() -> None:
+    Collect.seen.clear()
+    counts = pipeline.run(doc(stop_after=2), device="cpu")
+    assert counts["processed"] == 2 and len(Collect.seen) == 2
+
+
+def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[tuple[str, str, Any]] = []
+    stream = type("S", (), {"set_param": lambda self, *a: calls.append(a)})()
+    paused = threading.Event()
+    lines = ["pause\n", "set det.score_threshold 0.9\n", "set nonsense\n", "resume\n"]
+    pipeline._commands(lines, stream, paused)
+    assert calls == [("det", "score_threshold", 0.9)] and not paused.is_set()
+    assert "ignored 'set nonsense'" in capsys.readouterr().err
+
+
+def test_the_readers_of_a_lifo_key_share_one_executor() -> None:
+    from types import SimpleNamespace
+
+    def node(*refs: str) -> SimpleNamespace:
+        return SimpleNamespace(inputs={f"in{i}": ref for i, ref in enumerate(refs)})
+
+    nodes = {
+        "pre": node("images"),
+        "prep": node("pre:x"),
+        "det": node("images", "prep:x"),
+        "filt": node("det:x"),  # between two readers: in the group
+        "quality": node("det:x"),  # read by no reader: its own executor
+        "align": node("images", "filt:x"),
+    }
+    order = ["pre", "prep", "det", "filt", "quality", "align"]
+    assert frame_group(order, nodes, "images") == ["pre", "prep", "det", "filt", "align"]
+    assert frame_group(order, nodes, "nothing") == []
+
+
+def _clip(path: Path, frames: int = 6) -> None:
+    cv2 = pytest.importorskip("cv2")
+    import numpy as np
+
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter.fourcc(*"mp4v"), 25, (64, 48))
+    for i in range(frames):
+        writer.write(np.full((48, 64, 3), 20 * i, np.uint8))
+    writer.release()
+
+
+def test_the_video_source_gives_frames_with_their_index(tmp_path: Path) -> None:
+    from tysirai.runtime.sources import Video
+
+    _clip(tmp_path / "clip.mp4")
+    video = Video(path=str(tmp_path / "clip.mp4"), every=2, limit=2)
+    items = list(video)
+    assert [i["index"] for i in items] == [0, 2] and items[0]["images"].shape == (1, 3, 48, 64)
+    assert items[1]["frames"].tolist() == [2] and video.fps == pytest.approx(12.5)
+    assert video.paced and not Video(camera=0).paced and Video(camera=0).fps == 30.0
+    with pytest.raises(ValueError, match="either path or camera"):
+        Video()
+
+
+def test_jsonl_writes_a_header_and_one_line_per_row(tmp_path: Path) -> None:
+    from tysirai.runtime.sinks import JSONL
+
+    sink = JSONL(str(tmp_path / "log" / "out.jsonl"), rows="boxes")
+    sink.start({"models": {"det": {"model": "m"}}})
+    boxes = torch.tensor([[1.0, 2, 3, 4], [5, 6, 7, 8]])
+    sink.write({"frame": 7, "boxes": boxes, "age": torch.tensor([30.5, float("nan")])}, {})
+    sink.write({"frame": 8, "boxes": torch.zeros(0, 4), "age": torch.zeros(0)}, {})
+    sink.close()
+    lines = [json.loads(line) for line in (tmp_path / "log" / "out.jsonl").read_text().splitlines()]
+    assert lines[0] == {"models": {"det": {"model": "m"}}}
+    assert lines[1:] == [
+        {"frame": 7, "boxes": [1.0, 2.0, 3.0, 4.0], "age": 30.5},
+        {"frame": 7, "boxes": [5.0, 6.0, 7.0, 8.0], "age": None},
+    ]
+
+
+def test_the_video_writer_draws_the_boxes_and_labels(tmp_path: Path) -> None:
+    cv2 = pytest.importorskip("cv2")
+    from tysirai.runtime.sinks import VideoWriter, annotate
+
+    image = torch.zeros(1, 3, 120, 160, dtype=torch.uint8)
+    boxes = torch.tensor([[20.0, 40, 50, 50]])
+    plain = annotate(image)
+    drawn = annotate(image, boxes, ["#1 30y"])
+    assert plain.sum() == 0 and drawn[40, 20:70].any() and drawn[:40].any()  # box, then label
+    sink = VideoWriter(str(tmp_path / "out.mp4"), label="#{track} {age:.0f}y")
+    sink.start({"fps": 10.0})
+    for _ in range(3):
+        sink.write({"images": image, "boxes": boxes, "track": [1], "age": [30.2]}, {})
+    sink.close()
+    capture = cv2.VideoCapture(str(tmp_path / "out.mp4"))
+    assert int(capture.get(cv2.CAP_PROP_FRAME_COUNT)) == 3
+    capture.release()
+    with pytest.raises(ValueError, match="label"):
+        sink.write({"images": image, "boxes": boxes}, {})  # no `track` for the label
+
+
+def test_tysirai_run_runs_a_pipeline_file(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from tysirai.cli.main import app
+
+    Collect.seen.clear()
+    file = tmp_path / "pipeline.json"
+    file.write_text(json.dumps(doc()), encoding="utf-8")
+    result = CliRunner().invoke(app, ["run", str(file), "--device", "cpu", "--set", "numbers.n=3"])
+    assert result.exit_code == 0, result.output
+    assert "read 3, processed 3, skipped 0" in result.output and len(Collect.seen) == 3
+    bad = CliRunner().invoke(app, ["run", str(file), "--set", "nope.n=1"])
+    assert bad.exit_code == 2 and "no node 'nope'" in bad.output

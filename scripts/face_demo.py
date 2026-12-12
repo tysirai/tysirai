@@ -57,6 +57,7 @@ from tysirai.core.schema.graph import load_document
 from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.data.readers.video import Frame, read_video
 from tysirai.devices import as_device, default_device
+from tysirai.runtime.pipeline import frame_group
 from tysirai.runtime.stream import StreamExecutor
 
 STACK = Path(__file__).resolve().parents[1] / "examples" / "stacks" / "face_demo.json"
@@ -267,14 +268,7 @@ def stream_executor(stack: Any) -> StreamExecutor:
     edges = {name: edge for name, edge in edges.items() if name in stack.document.inputs}
     # every built node that reads the frame runs in one executor, on the same frame: two LIFO
     # links would drop different frames, and an alignment would wait for one the detector skipped
-    order, nodes = stack.executor.order, stack.document.nodes
-    readers = [n for n in order if "images" in nodes[n].inputs.values()]
-    need = set(readers)  # the readers and every node they depend on
-    for name in reversed(order):
-        if name in need:
-            need |= {ref.split(":")[0] for ref in nodes[name].inputs.values() if ":" in ref}
-    first = order.index(readers[0]) if readers else 0
-    frame = [n for n in order[first:] if n in need]  # earlier nodes run before the group
+    frame = frame_group(stack.executor.order, stack.document.nodes, "images")
     groups = {"frame": frame} if frame else None  # no running node may read the frame
     return StreamExecutor(stack.executor, executors=groups, edges=edges)
 

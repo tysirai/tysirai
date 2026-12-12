@@ -1,0 +1,319 @@
+"""Pipelines: a graph file with source and sink nodes, run by `tysirai run` (issue #244).
+
+A source node (`io.Video@1`) has no inputs and gives the items, one at a time; a sink node
+(`io.JSONL@1`, `io.VideoWriter@1`, `io.Window@1`) reads values and writes them. The runner
+takes them out of the document before the graph is built: the source outputs that nodes read
+become graph inputs (named after the port), the values that sinks read become graph outputs,
+and the rest is built with `tysirai.build` and run by the reference executor (eager) or the
+stream executor (`stream=True`). So the graph, its executors and its evaluation do not change.
+
+Built on: tysirai.build, the reference and stream executors, threading.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sys
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from tysirai.core.schema.runtime import EdgeSpec
+
+__all__ = [
+    "SINKS",
+    "SOURCES",
+    "Pipeline",
+    "apply_sets",
+    "frame_group",
+    "register_sink",
+    "register_source",
+    "run",
+    "split",
+]
+
+SOURCES: dict[str, Any] = {}
+"""Source node type name to its class: `__init__(**args)`, `types` (port to graph input type),
+`__iter__` giving dicts of port to value, and `paced` (a file read at its own frame rate)."""
+SINKS: dict[str, Any] = {}
+"""Sink node type name to its class: `__init__(**args)`, `start(info)` (the run header, before
+the first item), `write(values, item)` and `close()`; `stopped` set to true ends the run."""
+
+KEPT = 64  # stream mode: items held for the sinks while the graph works on them
+
+
+def register_source(name: str) -> Callable[[type], type]:
+    def add(cls: type) -> type:
+        SOURCES[name] = cls
+        return cls
+
+    return add
+
+
+def register_sink(name: str) -> Callable[[type], type]:
+    def add(cls: type) -> type:
+        SINKS[name] = cls
+        return cls
+
+    return add
+
+
+def _load_io() -> None:
+    import tysirai.runtime.sinks
+    import tysirai.runtime.sources  # noqa: F401  (they register their nodes)
+    from tysirai.core.registry import load_plugins
+
+    load_plugins()  # packs may add sources and sinks
+
+
+@dataclass
+class Pipeline:
+    """A pipeline document split into its source, its graph and its sinks."""
+
+    source: str
+    source_type: str
+    source_args: dict[str, Any]
+    graph: dict[str, Any]
+    inputs: dict[str, str]
+    """Graph input name to the source port it takes."""
+    sinks: dict[str, tuple[str, dict[str, Any], dict[str, str]]] = field(default_factory=dict)
+    """Sink name to (type, args, port to `node:port` or `<source>:<port>`)."""
+    outputs: dict[str, str] = field(default_factory=dict)
+    """`node:port` read by a sink to the graph output that gives it."""
+
+
+def apply_sets(raw: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
+    """A copy of the document with node arguments set, from `{"node.arg": value}`, as
+    `override_args` does on a graph (a pipeline document is not a graph until it is split)."""
+    doc = copy.deepcopy(dict(raw))
+    for key, value in overrides.items():
+        node, _, arg = key.partition(".")
+        if not node or not arg:
+            raise ValueError(f"override {key!r}: expected 'node.argument'")
+        if node not in doc.get("nodes", {}):
+            raise ValueError(f"override {key!r}: no node {node!r} (nodes: {sorted(doc['nodes'])})")
+        doc["nodes"][node].setdefault("args", {})[arg] = value
+    return doc
+
+
+def split(raw: Mapping[str, Any]) -> Pipeline:
+    """Take the source and sink nodes out of a pipeline document."""
+    _load_io()
+    nodes = dict(raw.get("nodes", {}))
+    sources = [n for n, spec in nodes.items() if spec.get("type") in SOURCES]
+    if len(sources) != 1:
+        # shortcut: one source per pipeline; several (two cameras) when a pipeline needs them
+        raise ValueError(f"a pipeline needs exactly one source node, found {sorted(sources)}")
+    source = sources[0]
+    spec = nodes.pop(source)
+    if spec.get("inputs"):
+        raise ValueError(f"source {source!r} takes no inputs")
+    kind = SOURCES[spec["type"]]
+    sinks = {n: nodes.pop(n) for n in [n for n, s in nodes.items() if s.get("type") in SINKS]}
+    if not sinks:
+        raise ValueError("a pipeline needs at least one sink node")
+    inputs: dict[str, str] = {}
+    for name, node in nodes.items():
+        for port, ref in node.get("inputs", {}).items():
+            producer, _, out = ref.partition(":")
+            if producer in sinks:
+                raise ValueError(f"{name}.{port}: a sink gives no outputs ({ref!r})")
+            if producer == source:
+                if out not in kind.types:
+                    raise ValueError(f"{name}.{port}: {source!r} has no output {out!r}")
+                inputs[out] = out
+                node.setdefault("inputs", {})[port] = out
+    pipeline = Pipeline(source, spec["type"], dict(spec.get("args", {})), {}, inputs)
+    outputs: dict[str, str] = {}
+    for name, sink in sinks.items():
+        reads = dict(sink.get("inputs", {}))
+        for port, ref in reads.items():
+            producer, _, out = ref.partition(":")
+            if producer == source:
+                if out not in kind.types and out not in getattr(kind, "values", ()):
+                    raise ValueError(f"{name}.{port}: {source!r} has no output {out!r}")
+            elif producer in sinks or producer not in nodes or not out:
+                raise ValueError(f"{name}.{port}: {ref!r} is not a node output")
+            else:
+                outputs.setdefault(ref, f"{producer}__{out}")
+        pipeline.sinks[name] = (sink["type"], dict(sink.get("args", {})), reads)
+    if not inputs:
+        raise ValueError(f"no node reads the source {source!r}")
+    graph = {k: v for k, v in raw.items() if k not in ("nodes", "inputs", "outputs")}
+    graph["inputs"] = {port: kind.types[port] for port in inputs}
+    graph["nodes"] = nodes
+    graph["outputs"] = {**dict(raw.get("outputs", {})), **{v: k for k, v in outputs.items()}}
+    pipeline.graph, pipeline.outputs = graph, outputs
+    return pipeline
+
+
+def frame_group(order: list[str], nodes: Mapping[str, Any], key: str) -> list[str]:
+    """The nodes of `order` that read `key` and every node they depend on from the first of
+    them on: one executor for them, so that they work on the same item of a `LIFO` key (two
+    `LIFO` links would drop different items, and a join of their paths would wait)."""
+    readers = [n for n in order if key in nodes[n].inputs.values()]
+    need = set(readers)
+    for name in reversed(order):
+        if name in need:
+            need |= {ref.split(":")[0] for ref in nodes[name].inputs.values() if ":" in ref}
+    first = order.index(readers[0]) if readers else 0
+    return [n for n in order[first:] if n in need]
+
+
+def _stream_executor(model: Any, inputs: Mapping[str, str]) -> Any:
+    from tysirai.runtime.stream import StreamExecutor
+
+    # images keep the newest only; small values (an index) are queued, so the source never
+    # waits on them and a join finds the item of the same input
+    lifo = [k for k, kind in inputs.items() if kind == "image"]
+    edges = {k: EdgeSpec(policy="LIFO", max=1) if k in lifo else EdgeSpec(max=4096) for k in inputs}
+    order, nodes = model.executor.order, model.document.nodes
+    groups = {f"frame_{k}": g for k in lifo if (g := frame_group(order, nodes, k))}
+    return StreamExecutor(model.executor, executors=groups or None, edges=edges)
+
+
+def _commands(lines: Iterable[str], stream: Any, paused: threading.Event) -> None:
+    """Live commands of a stream run: `pause`, `resume`, `set NODE.ARG VALUE`."""
+    for line in lines:
+        words = line.split()
+        if words in (["pause"], ["resume"]):
+            paused.set() if words == ["pause"] else paused.clear()
+            print("paused" if paused.is_set() else "resumed", file=sys.stderr)
+            continue
+        try:
+            if len(words) != 3 or words[0] != "set" or "." not in words[1]:
+                raise ValueError("expected: pause, resume or set NODE.ARG VALUE")
+            node, _, arg = words[1].partition(".")
+            stream.set_param(node, arg, json.loads(words[2]))
+        except Exception as error:  # a wrong command never stops the run
+            print(f"ignored {line.strip()!r}: {error}", file=sys.stderr)
+            continue
+        print(f"{words[1]} set to {words[2]}", file=sys.stderr)
+
+
+def provenance(model: Any) -> dict[str, Any]:
+    """Per component of the graph: its model and, when it is published, the host, revision and
+    SHA-256 of its files, as loaded."""
+    found = model.component_provenance
+    return {
+        name: {"model": ref, **{k: v for k, v in found.get(name, {}).items() if k != "name"}}
+        for name, ref in model.components.items()
+    }
+
+
+def _value(ref: str, pipeline: Pipeline, item: Mapping[str, Any], out: Mapping[str, Any]) -> Any:
+    producer, _, port = ref.partition(":")
+    return item.get(port) if producer == pipeline.source else out[pipeline.outputs[ref]]
+
+
+def run(
+    path: str | Path | Mapping[str, Any],
+    *,
+    stream: bool = False,
+    device: str | None = None,
+    overrides: Mapping[str, Any] | None = None,
+    slots: Mapping[str, str] | None = None,
+    trust_code: bool = False,
+    commands: Iterable[str] | None = None,
+) -> dict[str, int]:
+    """Run a pipeline file; give the numbers of items read, processed and skipped."""
+    from tysirai.api import build
+    from tysirai.core.schema import read_raw
+    from tysirai.devices import as_device, default_device
+
+    raw = read_raw(path) if not isinstance(path, Mapping) else dict(path)
+    overrides = dict(overrides or {})
+    pipeline = split(apply_sets(raw, overrides))
+    device = str(as_device(device or default_device()))
+    model = build(pipeline.graph, slots=slots, trust_code=trust_code).to(device).eval()
+    source = SOURCES[pipeline.source_type](**pipeline.source_args)
+    kinds = pipeline.graph["inputs"]
+    runner = _stream_executor(model, kinds) if stream else None  # checked before any sink opens
+    sinks = {name: SINKS[kind](**args) for name, (kind, args, _) in pipeline.sinks.items()}
+    info = {
+        "pipeline": Path(path).name if not isinstance(path, Mapping) else None,
+        "tysirai": _version(),
+        "stream": stream,
+        "overrides": overrides,
+        "fps": getattr(source, "fps", None),
+        "models": provenance(model),
+    }
+    counts = {"read": 0, "processed": 0, "skipped": 0, "paused": 0}
+
+    def graph_inputs(item: Mapping[str, Any]) -> dict[str, Any]:
+        return {name: item[port].to(device) for name, port in pipeline.inputs.items()}
+
+    def deliver(item: Mapping[str, Any], out: Mapping[str, Any]) -> bool:
+        counts["processed"] += 1
+        for name, (_, _, reads) in pipeline.sinks.items():
+            values = {port: _value(ref, pipeline, item, out) for port, ref in reads.items()}
+            sinks[name].write(values, item)
+        return any(getattr(sink, "stopped", False) for sink in sinks.values())
+
+    try:
+        for sink in sinks.values():
+            sink.start(info)
+        with torch.inference_mode():
+            if runner is None:
+                for item in source:
+                    counts["read"] += 1
+                    if deliver(item, model(**graph_inputs(item))):
+                        break
+            else:
+                _streamed(runner, source, graph_inputs, deliver, counts, commands)
+    finally:
+        for sink in sinks.values():
+            sink.close()
+    counts["skipped"] = counts["read"] - counts["processed"] - counts["paused"]
+    return counts
+
+
+def _version() -> str:
+    from tysirai import __version__
+
+    return __version__
+
+
+def _streamed(
+    runner: Any,
+    source: Any,
+    graph_inputs: Callable[[Mapping[str, Any]], dict[str, Any]],
+    deliver: Callable[[Mapping[str, Any], Mapping[str, Any]], bool],
+    counts: dict[str, int],
+    commands: Iterable[str] | None,
+) -> None:
+    paused, stop = threading.Event(), threading.Event()
+    if commands is not None:
+        threading.Thread(target=_commands, args=(commands, runner, paused), daemon=True).start()
+    kept: dict[int, Mapping[str, Any]] = {}  # by the number of the input given to the stream
+
+    def items() -> Iterator[dict[str, Any]]:
+        start, sent = time.monotonic(), 0
+        for item in source:
+            if stop.is_set():
+                return
+            counts["read"] += 1
+            if getattr(source, "paced", False):  # a file at its own rate, as a camera gives it
+                time.sleep(max(0.0, float(item.get("time", 0.0)) - (time.monotonic() - start)))
+            if paused.is_set():  # read and dropped: the video goes on, as a camera does
+                counts["paused"] += 1
+                continue
+            kept[sent] = item
+            old = kept.get(sent - KEPT)
+            if old is not None:  # still waited for after KEPT more items: free its tensors
+                kept[sent - KEPT] = {k: v for k, v in old.items() if not torch.is_tensor(v)}
+            sent += 1
+            yield graph_inputs(item)
+
+    for seq, out in runner.run_indexed(items()):
+        for old in [k for k in list(kept) if k < seq]:  # items dropped by a LIFO input
+            del kept[old]
+        if deliver(kept.pop(seq), out):
+            stop.set()
+            break
