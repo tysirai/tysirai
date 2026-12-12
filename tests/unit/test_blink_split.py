@@ -56,6 +56,11 @@ def test_shots_stay_together_and_classes_are_stratified(tmp_path: Path) -> None:
     assert run(tmp_path, "b") == summary  # the same draw
     with pytest.raises(subprocess.CalledProcessError):  # a folder with a set: never replaced
         run(tmp_path, "b")
+    (tmp_path / "e").mkdir()
+    (tmp_path / "e" / ".writing").touch()  # another run holds the folder
+    with pytest.raises(subprocess.CalledProcessError):
+        run(tmp_path, "e")
+    assert [p.name for p in (tmp_path / "e").iterdir()] == [".writing"]
     write(tmp_path / "t10.parquet", 13)  # two inputs of one span: refused, nothing written
     with pytest.raises(subprocess.CalledProcessError):
         run(tmp_path, "c")

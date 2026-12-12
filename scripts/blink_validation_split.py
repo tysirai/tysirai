@@ -20,6 +20,7 @@ The `--out` folder must be new or empty.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 from collections import Counter
@@ -75,9 +76,24 @@ def main() -> None:
     args = parser.parse_args()
     if not 0 < args.fraction < 1:
         raise SystemExit("--fraction must be between 0 and 1")
-    if args.out.exists() and any(args.out.iterdir()):  # never replace a verified set in part
-        raise SystemExit(f"{args.out} is not empty: give a new folder")
+    args.out.mkdir(parents=True, exist_ok=True)
+    lock = args.out / ".writing"  # one run per folder: the lock is created exclusively
+    try:
+        lock.open("x").close()
+    except FileExistsError:
+        raise SystemExit(f"another run writes into {args.out}") from None
+    try:
+        if any(p != lock for p in args.out.iterdir()):  # never replace a verified set in part
+            raise SystemExit(f"{args.out} is not empty: give a new folder")
+        write(args)
+    finally:
+        lock.unlink()
+        with contextlib.suppress(OSError):  # a refused run leaves no empty folder
+            args.out.rmdir()
 
+
+def write(args: argparse.Namespace) -> None:
+    """Draw the shots and write the split files and the summary into `args.out`."""
     splits = {p: read(p) for p in args.parquet}
     shots = {r["shot"]: r["label"] for rows in splits.values() for r in rows}
     val_shots = choose(shots, args.fraction, args.seed)
