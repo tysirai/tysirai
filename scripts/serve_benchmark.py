@@ -73,7 +73,7 @@ def serve(
     """The frames served to `clients` threads, each sending its share one request at a time."""
     latencies: list[float] = []
     failures: list[BaseException] = []
-    worst = [0.0]
+    served: dict[int, dict[str, Any]] = {}
     lock = threading.Lock()
     with torch.inference_mode(), Server(model, edges=edges, max_pending=4 * clients) as server:
         server.infer({"images": frames[0]})  # warm-up of the threads
@@ -85,10 +85,9 @@ def serve(
                     outputs = server.infer({"images": frames[i]}, timeout=120)
                     synchronize(device)  # the same completion point as eager
                     took = time.perf_counter() - t
-                    gap = difference(outputs, reference[i])
                     with lock:
                         latencies.append(took)
-                        worst[0] = max(worst[0], gap)
+                        served[i] = outputs  # compared after the timed part
             except BaseException as exc:  # reported after the join: a thread does not re-raise
                 with lock:
                     failures.append(exc)
@@ -106,7 +105,7 @@ def serve(
     if len(latencies) != len(frames):
         raise RuntimeError(f"{len(latencies)} of {len(frames)} requests answered")
     row: dict[str, Any] = summary(latencies, seconds)
-    row["max_difference_to_eager"] = worst[0]
+    row["max_difference_to_eager"] = max(difference(served[i], reference[i]) for i in served)
     if stats.get("batches"):
         row["batches"] = stats["batches"]
         row["requests_per_batch"] = stats["items"] / stats["batches"]

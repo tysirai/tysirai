@@ -93,10 +93,13 @@ def test_a_full_queue_and_a_late_request() -> None:
             queued.result(5)
 
 
-def test_a_node_error_fails_its_request_and_the_server_goes_on() -> None:
+def test_a_node_error_fails_its_request_and_the_server_goes_on(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     with Server(model()) as server:
-        with pytest.raises(Exception, match="negative input"):
+        with pytest.raises(Exception, match="a node failed while this request"):
             server.infer({"x": -torch.ones(1, 2)}, timeout=30)
+        assert "negative input" in caplog.text  # the error itself goes to the log only
         assert torch.equal(
             server.infer({"x": torch.zeros(1, 2)}, timeout=30)["y"], torch.ones(1, 2)
         )
@@ -134,7 +137,7 @@ def test_each_failed_request_gets_its_own_error() -> None:
     with Server(m) as server:
         futures = [server.submit({"x": -torch.ones(1, 2)}) for _ in range(3)]
         errors = [f.exception(30) for f in futures]
-    assert all(e is not None and "negative input" in str(e) for e in errors)
+    assert all(e is not None and "a node failed" in str(e) for e in errors)
     assert len({id(e) for e in errors}) == 3 and all(e.__traceback__ is None for e in errors)
 
 
@@ -149,3 +152,25 @@ def test_the_timeout_bounds_the_wait_for_a_place() -> None:
         assert time.monotonic() - began < 0.5
         with pytest.raises(Busy):
             server.submit({"x": torch.ones(1, 2)}, timeout=5, wait=0)
+
+
+def test_a_result_that_cannot_be_copied_fails_its_request_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tysirai.runtime.serve import server as module
+
+    copy = module._owned
+
+    def owned(value: Any) -> Any:
+        if isinstance(value, dict) and float(value["y"][0, 0]) == 5.0:  # the request x = 2
+            raise MemoryError("no memory for the copy")
+        return copy(value)
+
+    monkeypatch.setattr(module, "_owned", owned)
+    with Server(model()) as server:
+        futures = [server.submit({"x": torch.full((1, 2), float(i))}) for i in range(4)]
+        errors = [f.exception(30) for f in futures]
+    assert [e is None for e in errors] == [True, True, False, True]
+    assert "could not be copied" in str(errors[2])
+    nested = copy({"a": [torch.arange(4)[:2]], "b": (torch.arange(4)[2:],)})
+    assert all(t.untyped_storage().nbytes() == t.nbytes for t in (nested["a"][0], nested["b"][0]))

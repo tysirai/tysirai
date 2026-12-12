@@ -219,12 +219,17 @@ with Server(model, device="cuda", edges=batch) as server:
    (they give one request's value to the next ones) are refused, and result tensors are
    copied per request. These checks run before the placement moves the model.
 5. A node error fails the requests in the stream at that time, each with its own
-   `ExecutionError` holding the message only; the server waits for the threads of that stream
-   to stop and starts a new stream for the next ones. `close` answers the queued requests,
-   then stops; a `submit` that races with `close` is either queued before it or refused.
+   `ExecutionError` that names no other request (the error goes to the log of
+   `tysirai.runtime.serve.server`); the server waits for the threads of that stream to stop
+   and starts a new stream for the next ones. A result that cannot be copied fails its request
+   only. `close` answers the queued requests, then stops; a `submit` that races with `close`
+   is either queued before it or refused.
 6. `server.batched()` gives the batches of the `BATCH` links, as in `stream`.
    `scripts/serve_benchmark.py` measures a stack with N clients against one client in eager.
-7. Python only for now: no network server.
+7. The callbacks of a future run on the server thread: keep them short, and never wait in one
+   for another request of the same server. A node that keeps state across items (a tracker)
+   sees the requests of every client as one stream: serve such a graph to one client.
+8. Python only for now: no network server.
 
 ## 8. Saved models
 

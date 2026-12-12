@@ -16,10 +16,16 @@ back per request, so a GPU node runs batches across clients.
    which give the value of one request to the next ones, are refused. Result tensors are
    copied per request, so a result shares no memory with another request's.
 4. A node error fails the requests in the stream at that time, each with its own
-   `ExecutionError` that carries the message only; the server waits for the threads of that
-   stream to stop, then starts a new stream for the next requests.
+   `ExecutionError` that names no other request (the error itself goes to the log of this
+   module); the server waits for the threads of that stream to stop, then starts a new
+   stream for the next requests. A result that cannot be copied fails its request only. If
+   the server thread stops on another error, the server closes and fails every request left.
 5. The graph runs in inference mode: a server computes no gradients.
 6. The serving configuration is checked before the placement changes the model.
+7. The callbacks of a future run on the server thread: keep them short, and never wait in
+   one for another request of the same server.
+8. One graph serves every client: a node that keeps state across items (a tracker) sees the
+   requests of all clients as one stream. Serve such a graph to one client.
 
 Built on: the stream executor, threading, queue, concurrent.futures.
 """
@@ -27,6 +33,7 @@ Built on: the stream executor, threading, queue, concurrent.futures.
 from __future__ import annotations
 
 import itertools
+import logging
 import queue
 import threading
 import time
@@ -41,6 +48,8 @@ from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.runtime.stream import StreamExecutor
 
 __all__ = ["Busy", "Server"]
+
+log = logging.getLogger(__name__)
 
 
 class Busy(RuntimeError):
@@ -62,9 +71,16 @@ class _Request:
         return None if self.deadline is None else max(0.0, self.deadline - time.monotonic())
 
 
-def _owned(outputs: dict[str, Any]) -> dict[str, Any]:
-    """The outputs with every tensor copied: split batch outputs are views of the whole batch."""
-    return {k: v.clone() if isinstance(v, torch.Tensor) else v for k, v in outputs.items()}
+def _owned(value: Any) -> Any:
+    """`value` with every tensor copied, in dicts, lists and tuples too: the outputs split from
+    a batch are views of the whole batch."""
+    if isinstance(value, torch.Tensor):
+        return value.clone()
+    if isinstance(value, dict):
+        return {k: _owned(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return type(value)(_owned(v) for v in value)
+    return value
 
 
 _STOP = object()
@@ -109,6 +125,7 @@ class Server:
         self._closed = threading.Event()
         self._admit = threading.Lock()  # a request is queued before the stop marker, or refused
         self._carry: list[Any] = []  # requests taken from the queue by a stream that ended
+        self._started: dict[int, _Request] = {}  # the running stream's requests, by `seq`
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
 
@@ -166,30 +183,54 @@ class Server:
         self.close()
 
     def _serve(self) -> None:
-        with torch.inference_mode():  # the stream copies the modes of this thread
-            self._serve_requests()
+        try:
+            with torch.inference_mode():  # the stream copies the modes of this thread
+                self._serve_requests()
+        except BaseException as exc:  # no request may wait for a thread that has stopped
+            log.exception("the server thread stopped")
+            with self._admit:
+                self._closed.set()
+            left = [*self._started.values(), *self._carry]
+            while True:
+                try:
+                    left.append(self._queue.get_nowait())
+                except queue.Empty:
+                    break
+            for request in left:
+                if isinstance(request, _Request) and not request.future.done():
+                    error = RuntimeError(f"the server stopped ({type(exc).__name__})")
+                    request.future.set_exception(error)
+            raise
 
     def _serve_requests(self) -> None:
         stopped = [False]
         while not stopped[0]:
-            started: dict[int, _Request] = {}  # by `seq`, the number of the item in the stream
+            started = self._started = {}  # by `seq`, the number of the item in the stream
             done = threading.Event()  # the source of a failed stream takes no more requests
             try:
                 source = self._requests(started, stopped, done)
                 for seq, outputs in self.stream.run_indexed(source):
-                    request = started.pop(seq)
+                    request = started[seq]
                     if request.late():
                         request.future.set_exception(TimeoutError("the request timed out"))
                     else:
-                        request.future.set_result(_owned(outputs))
+                        try:
+                            result = _owned(outputs)
+                        except Exception as exc:  # out of memory: this request fails, not the rest
+                            error = RuntimeError(f"the result could not be copied ({exc})")
+                            request.future.set_exception(error)
+                        else:
+                            request.future.set_result(result)
+                    del started[seq]
             except ExecutionError as exc:  # fail this stream's requests; serve the next ones
                 done.set()
                 for thread in self.stream.threads:  # no old call may overlap the next stream
                     thread.join()
-                message = str(exc)  # not the error itself: its traceback holds other inputs
+                log.error("a stream failed: %s", exc)  # it may name other requests' values
                 for request in started.values():
                     if not request.future.done():
-                        request.future.set_exception(ExecutionError(message))
+                        error = ExecutionError("a node failed while this request was in the stream")
+                        request.future.set_exception(error)
                 started.clear()
             finally:
                 done.set()
