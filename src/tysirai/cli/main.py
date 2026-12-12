@@ -711,6 +711,46 @@ def run_command(
     )
 
 
+@app.command("doctor")
+def doctor_command(
+    stack: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="Graph file of the stack.")
+    ],
+    device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, npu:0, ...")] = None,
+    slot: Annotated[
+        list[str] | None, typer.Option("--slot", help="Replace a component: NAME=MODEL.")
+    ] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+    source: Annotated[
+        str | None, typer.Option("--input", help="A video file, or the number of a camera.")
+    ] = None,
+    fps: Annotated[float | None, typer.Option(help="The frame rate the stack must follow.")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Check this machine and a stack before a run, and suggest a fix for each problem; the
+    doctor changes nothing. Exit code 1 when a check fails."""
+    from tysirai.doctor import diagnose
+
+    checks = diagnose(
+        stack, device=device, slots=_pairs(slot, "--slot", "NAME=MODEL"),
+        trust_code=trust_code, source=source, fps=fps,
+    )  # fmt: skip
+    failed = any(c.status == "fail" for c in checks)
+    if as_json:
+        typer.echo(json.dumps([asdict(c) for c in checks], indent=2))
+        raise typer.Exit(1 if failed else 0)
+    color = {"ok": "green", "warn": "yellow", "fail": "red"}
+    for c in checks:
+        console.print(
+            f"[bold {color[c.status]}]{c.status:4}[/] {escape(c.area)}: {escape(c.detail)}"
+        )
+        if c.fix:
+            console.print(f"     fix: {escape(c.fix)}")
+    raise typer.Exit(1 if failed else 0)
+
+
 runs_app = typer.Typer(help="List and merge evaluation runs.", no_args_is_help=True)
 app.add_typer(runs_app, name="runs")
 

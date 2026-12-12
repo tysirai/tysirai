@@ -11,6 +11,7 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | `tysirai describe PATH` | List the public inputs, outputs and parameters of a saved model folder or a graph file. | [Quickstart](quickstart.md) |
 | `tysirai render GRAPH` | Render a graph as Graphviz DOT, Mermaid, or an image (needs Graphviz). | [Quickstart](quickstart.md) |
 | `tysirai run PIPELINE` | Run a pipeline file: its video source, its graph and its sinks (log, video, window); `--stream` for live mode; `--place NAME=DEVICE`; `--do "COMMAND"` before the start. | [Pipelines](pipelines.md) |
+| `tysirai doctor STACK` | Check the machine and a stack before a run (device, packages, weights, a dry run with the time per node, input and output); print a fix for each problem. | [Pipelines](pipelines.md) |
 | `tysirai models get NAME` | Download a model into the local cache; print its folder and resolved version. | [Using a published model](using-models.md) |
 | `tysirai models check NAME` | Run a model on its fidelity set; exit with 1 and list the outputs that differ. | [Fidelity sets](fidelity.md) |
 | `tysirai models rebuild NAME --original FILE` | Make the weights of a rebuild model from its original files. | [Rebuild repositories](rebuild.md) |

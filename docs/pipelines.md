@@ -5,7 +5,7 @@ A pipeline is one graph file that also reads the video and writes the results: a
 ```bash
 tysirai run examples/pipelines/face_age_video.json --set video.path=clip.mp4
 tysirai run examples/pipelines/face_age_video.json --set video.path=null --set video.camera=0 --stream
-tysirai run examples/pipelines/face_demo_full.json --set video.path=clip.mp4 --do "gallery people/" --trust-code
+tysirai run examples/pipelines/face_demo_full.json --set video.path=clip.mp4 --do "gallery people/"
 ```
 
 ## 1. The file
@@ -54,9 +54,26 @@ With `realtime`, a file is read at its own frame rate in `--stream` mode, as a c
 9. The face pack adds `gallery DIR` (a new gallery from `DIR/<name>/` photos, as `--gallery` of the [face demo](face-demo.md), with the same checks; use it only with people who agreed in writing) and `threshold X` (the score threshold of the detector, in (0, 1); `queued` in `--stream` mode, as `set`). A `--do` command is applied at once, before the stream starts. A pipeline that takes a gallery declares the outputs `identity`, `similarity` and `gallery` of its `gallery` node, as `examples/pipelines/face_demo_full.json` does.
 10. At the end, the command prints the number of frames read, processed, skipped and read while paused.
 
-## 5. Not yet
+## 5. Before a run: `tysirai doctor`
+
+```bash
+tysirai doctor examples/stacks/face_demo.json --device cuda:0 --input clip.mp4 --fps 30
+```
+
+The doctor checks the machine and a stack, and prints one line per check (`ok`, `warn` or `fail`), with a fix for each one that is not `ok`. It changes nothing on the machine, and exits with 1 when a check fails (`--json` for a machine-readable list).
+
+1. **Machine:** Python, PyTorch, the device (it must hold a tensor), the free memory of each GPU, the CPU threads, the free disk in the model cache.
+2. **Graph:** the stack validates without weights; code that runs when it is built needs `--trust-code`.
+3. **Packages:** the stack is built (its components are downloaded into the cache); a missing module is reported with the extra that gives it, for example `pip install "tysirai[tracking]"`.
+4. **Resources:** the size of the weights against the free memory of the device.
+5. **Input:** `--input` (a video file or a camera number) gives a frame; without it, a black frame of 640 x 480 is used, so the nodes after the detector see no face.
+6. **Dry run:** the frame goes through the stack, node by node, on the device; the time per frame and the slowest nodes are printed. With `--fps`, a stack slower than that rate gets a warning with the share of frames `--stream` would skip and a fix (`--every N`, another slot, or `--place`).
+7. **Output:** an MP4 video can be written with OpenCV.
+
+When the device is not available, the doctor still checks the graph and the packages, on the CPU, then stops.
+
+## 6. Not yet
 
 1. One source per pipeline.
-2. Sources and sinks run in the thread of the command, not in executors of their own; placing them is part of [#239](https://github.com/tysirai/tysirai/issues/239).
-3. `scripts/face_demo.py` still runs the face demo with its own loop; it becomes a thin wrapper of `examples/pipelines/face_demo_full.json` in [#244](https://github.com/tysirai/tysirai/issues/244).
-4. Results over HTTP come with the serve mode ([#241](https://github.com/tysirai/tysirai/issues/241)).
+2. Sources and sinks run in the thread of the command, not in executors of their own; placement ([graph format](graph-format.md), Section 7.2) places graph nodes only.
+3. Results over HTTP come with the serve mode ([#241](https://github.com/tysirai/tysirai/issues/241)).
