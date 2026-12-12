@@ -286,7 +286,9 @@ class _Faces:
     def active(self) -> int:
         """The people of the gallery in use at start (an earlier `--do` gallery is not)."""
         enrol = self.context.state.get("face.gallery") if self.context is not None else None
-        return enrol.active if enrol is not None else len(self.names)
+        if enrol is None or self.gallery != "gallery":  # `gallery DIR` sets the node `gallery`
+            return len(self.names)
+        return int(enrol.active)
 
     @property
     def names(self) -> list[str]:

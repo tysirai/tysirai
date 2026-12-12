@@ -62,6 +62,14 @@ def test_the_log_takes_the_names_of_the_gallery_node(tmp_path: Path) -> None:
     assert lines[0] == {"tysirai": "x", "gallery_people": 2, "min_quality": 0.3}
     assert [line["identity"] for line in lines[1:]] == ["bob", None]
 
+    context = gallery_context([])  # an enrolment of the node `gallery` counts only for it
+    context.state["face.gallery"] = SimpleNamespace(active=2)
+    own, other = demo.DemoLog("a.jsonl"), demo.DemoLog("b.jsonl", gallery="other")
+    context.model.executor.keys.append("other")
+    own.bind(context, {})
+    other.bind(context, {})
+    assert (own.active, other.active) == (2, 0)
+
 
 def test_the_video_labels_are_those_of_the_face_demo() -> None:
     rows = demo.face_rows(values(), ["ann", "bob"], None)
