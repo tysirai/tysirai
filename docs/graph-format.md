@@ -188,6 +188,39 @@ recognition model on another:
 6. A model built with `tysirai.build` does not apply `runtime.placement` by itself: call
    `model.executor.place(...)`, as `tysirai run` does.
 
+### 7.3 The `serve` mode
+
+`serve` runs one graph for many clients at once. Each request is one item of the stream
+executor (Section 7.1), so a `BATCH` link gathers the items of several requests before a node,
+runs it once and gives each request its own rows back:
+
+```python
+from tysirai import build
+from tysirai.core.schema.runtime import EdgeSpec
+from tysirai.runtime.serve import Server
+
+model = build("examples/stacks/face_age_all.json")
+batch = {"every:faces": EdgeSpec(policy="BATCH", max=32, timeout_ms=5)}  # faces of all clients
+with Server(model, device="cuda", edges=batch) as server:
+    outputs = server.infer({"images": image}, timeout=10)  # from any number of threads
+```
+
+1. `submit(inputs)` returns a future with the outputs of that request; `infer` waits for them.
+   On lossless links, each request gets the outputs of the reference executor on its inputs,
+   up to the numerics of a larger batch.
+2. Placement: `runtime.placement` of the graph, with `place` on top, as `tysirai run` does
+   (Section 7.2); without a placement, `device` moves the whole model.
+3. Limits: at most `max_pending` requests are in the server, queued or running; `submit`
+   waits for a place up to `wait` seconds, then raises `Busy`. A request whose `timeout`
+   expires before it starts is not run, and a result that comes after it is dropped: the
+   request fails with `TimeoutError`.
+4. Every request gets an answer: a `LIFO` link is refused.
+5. A node error fails the requests in the stream at that time; the server starts a new stream
+   for the next ones. `close` answers the queued requests, then stops.
+6. `server.batched()` gives the batches of the `BATCH` links, as in `stream`.
+   `scripts/serve_benchmark.py` measures a stack with N clients against one client in eager.
+7. Python only for now: no network server.
+
 ## 8. Saved models
 
 `GraphModel.save_pretrained(folder)` writes:

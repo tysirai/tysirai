@@ -14,6 +14,7 @@ back per request, so a GPU node runs batches across clients.
 3. Every request gets an answer: `LIFO` links, which drop items, are refused.
 4. A node error fails the requests in the stream at that time; the server then starts a new
    stream for the next requests.
+5. The graph runs in inference mode: a server computes no gradients.
 
 Built on: the stream executor, threading, queue, concurrent.futures.
 """
@@ -138,6 +139,10 @@ class Server:
         self.close()
 
     def _serve(self) -> None:
+        with torch.inference_mode():  # the stream copies the modes of this thread
+            self._serve_requests()
+
+    def _serve_requests(self) -> None:
         stopped = [False]
         while not stopped[0]:
             started: list[_Request] = []  # in stream order: the output `seq` is its index

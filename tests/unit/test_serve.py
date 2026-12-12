@@ -30,10 +30,12 @@ class Affine(Node):
         super().__init__()
         self.delay = 0.0
         self.calls: list[int] = []
+        self.inference: list[bool] = []
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         x = inputs["x"]
         self.calls.append(len(x))
+        self.inference.append(torch.is_inference_mode_enabled())
         if (x < 0).any():
             raise ValueError("negative input")
         time.sleep(self.delay)
@@ -113,3 +115,12 @@ def test_close_answers_the_queued_requests() -> None:
     futures = [server.submit({"x": torch.full((1, 2), float(i))}) for i in range(10)]
     server.close()
     assert [f.result(0)["y"][0, 0].item() for f in futures] == [2 * i + 1 for i in range(10)]
+
+
+def test_requests_run_without_gradients() -> None:
+    with torch.inference_mode():
+        x = torch.ones(1, 2)  # a tensor made in inference mode, as by a reader
+    m = model()
+    with Server(m) as server:
+        y = server.infer({"x": x}, timeout=30)["y"]
+    assert m.executor.node("f").inference == [True] and torch.equal(y, torch.full((1, 2), 3.0))
