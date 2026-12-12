@@ -6,6 +6,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Video media (#261, [data](docs/data.md)): a `video` media of a parquet card is read
+  undecoded, and `tysirai.data.video.decode_video` gives every frame of a clip as uint8 RGB
+  `(T, 3, H, W)` with PyAV. The `video` extra installs PyAV.
 - Serve mode (#241, [graph format](docs/graph-format.md), Section 7.3):
   `tysirai.runtime.serve.Server` runs one graph for many clients. `submit` gives a future per
   request, and a `BATCH` link runs the items of several requests at once, for example the

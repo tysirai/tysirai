@@ -154,6 +154,8 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
     for name, kind in card.samples.media.items():
         if kind == "audio":  # the bytes of the clip: `tysirai.data.audio.decode_audio` reads them
             data = data.cast_column(name, datasets.Audio(decode=False))
+        elif kind == "video":  # the bytes of the clip: `tysirai.data.video.decode_video` reads them
+            data = data.cast_column(name, datasets.Video(decode=False))
     ids = [card.samples.id.format(split=split, row=row) for row in range(len(data))]
     data = data.add_column("sample_id", ids)
     return data.select_columns(["sample_id", *variant.columns])
