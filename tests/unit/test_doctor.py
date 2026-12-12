@@ -107,3 +107,16 @@ def test_a_tensor_input_kind_without_a_synthetic_value_asks_for_an_input() -> No
     inputs, check = doctor._inputs({"x": "features"}, None)
     assert inputs is None and check.status == "warn" and "--input" in (check.fix or "")
     assert torch.equal(doctor._inputs({"f": "frame_index"}, None)[0]["f"], torch.zeros(1).long())
+
+
+@register_node("doctortest.External@1")
+class External(Brightness):
+    """A node that loads its own weights, out of its state dict."""
+
+    def external_size(self) -> dict[str, int]:
+        return {"parameters": 2**28, "weights_bytes": 2**30}
+
+
+def test_the_weights_a_node_loads_itself_are_counted() -> None:
+    checks = doctor.diagnose(stack("doctortest.External@1"), device="cpu", repeats=1)
+    assert next(c for c in checks if c.area == "resources").detail == "1.00 GB of weights"
