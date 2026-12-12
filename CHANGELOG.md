@@ -11,6 +11,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   of the weights, a dry run with the time per node and, with `--fps`, the frame rate the stack
   can follow, the input and the MP4 output), prints a fix for each problem and exits with 1
   when a check fails. It changes nothing on the machine, except downloads into the caches.
+- Oracle components (#207, [graph format](docs/graph-format.md), Section 9.1): a stack slot
+  filled with `oracle:<public output>=<field>` becomes `eval.Oracle@1`, which gives the fields
+  of the evaluation samples (for example the true boxes) with the port types of the default
+  component, so the error a component causes can be measured.
 - Split and merge nodes (#207, [graph format](docs/graph-format.md), Sections 4 and 5): the
   reference and stream executors run `split` and `merge` nodes, and the graph checks units on
   every binding, so a per-face value cannot feed a per-image input. `face.EveryFace@2` is
