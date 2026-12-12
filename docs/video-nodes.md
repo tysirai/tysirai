@@ -1,7 +1,8 @@
 # Video nodes
 
-The video nodes make clips of a dataset ready for a video backbone. A clip is read with
-`tysirai.data.video.decode_video` as uint8 RGB frames `(T, 3, H, W)` ([data](data.md)). The
+The video nodes make clips of a dataset ready for a video backbone. They take clips as uint8
+RGB frames `(T, 3, H, W)`, decoded by any reader; `tysirai.data.video.decode_video` (#261)
+gives them in that form for the clips of a dataset. The
 nodes need the `video` extra: `pip install 'tysirai[video]'` (PyAV, transformers, torchvision).
 
 ## 1. `video.SampleOrPad@1`
