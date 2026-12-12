@@ -92,7 +92,9 @@ class StreamExecutor:
             self.reads[group] = keys
         self.reads[""] = sorted(set(graph.document.outputs.values()))
         runtime = graph.document.runtime
-        self.edges = {**(runtime.edges if runtime is not None else {}), **(edges or {})}
+        given = {**(runtime.edges if runtime is not None else {}), **(edges or {})}
+        self.edges = {k: spec.model_copy() for k, spec in given.items()}  # checked = what runs
+        self.threads: list[threading.Thread] = []  # those of the last run
         merged = {  # keys a merge that runs joins by item: the rows and the parent mask
             ref for name in self.eager.order if graph.nodes[name].cls.kind == "merge"
             for ref in graph.nodes[name].inputs.values()
@@ -216,9 +218,9 @@ class StreamExecutor:
             for group in self.groups
         ]
         self.threads = threads  # so that a caller can wait for a failed run to stop
-        for thread in threads:
-            thread.start()
         try:
+            for thread in threads:  # inside the try: a failed start still closes the run
+                thread.start()
             while True:
                 try:
                     got = _gather(run.links[""])
@@ -232,7 +234,8 @@ class StreamExecutor:
         finally:
             run.close()
             for thread in threads:
-                thread.join(timeout=5)
+                if thread.ident is not None:  # started
+                    thread.join(timeout=5)
         if run.errors:
             error = run.errors[0]
             if isinstance(error, ExecutionError):

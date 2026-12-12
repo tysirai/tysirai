@@ -22,8 +22,9 @@ back per request, so a GPU node runs batches across clients.
    the server thread stops on another error, the server closes and fails every request left.
 5. The graph runs in inference mode: a server computes no gradients.
 6. The serving configuration is checked before the placement changes the model.
-7. The callbacks of a future run on the server thread: keep them short, and never wait in
-   one for another request of the same server.
+7. The callbacks of a future run on the server thread, after the place of the request is
+   freed (a callback may submit again): keep them short, and never wait in one for another
+   request of the same server. `close` also wakes the clients waiting for a place.
 8. One graph serves every client: a node that keeps state across items (a tracker) sees the
    requests of all clients as one stream. Serve such a graph to one client.
 
@@ -37,7 +38,7 @@ import logging
 import queue
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from concurrent.futures import Future
 from typing import Any
 
@@ -57,11 +58,12 @@ class Busy(RuntimeError):
 
 
 class _Request:
-    __slots__ = ("deadline", "future", "inputs")
+    __slots__ = ("deadline", "future", "held", "inputs")
 
     def __init__(self, inputs: dict[str, Any], deadline: float | None) -> None:
         self.inputs, self.deadline = inputs, deadline
         self.future: Future[dict[str, Any]] = Future()
+        self.held = True  # its place in the server, freed once when the server settles it
 
     def late(self) -> bool:
         return self.deadline is not None and time.monotonic() > self.deadline
@@ -108,6 +110,7 @@ class Server:
         if max_pending < 1:
             raise ValueError("max_pending must be at least 1")
         self.stream = StreamExecutor(model.executor, executors=executors, edges=edges)
+        # the stream copied the edge specs: the policies checked here are those every run uses
         for policy, why in (("LIFO", "drop items"), ("CONSTANT", "share one request's value")):
             keys = sorted(k for k, spec in self.stream.edges.items() if spec.policy == policy)
             if keys:
@@ -126,6 +129,7 @@ class Server:
         self._admit = threading.Lock()  # a request is queued before the stop marker, or refused
         self._carry: list[Any] = []  # requests taken from the queue by a stream that ended
         self._started: dict[int, _Request] = {}  # the running stream's requests, by `seq`
+        self._done = threading.Event()  # set: the running stream's source takes no more
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
 
@@ -147,7 +151,7 @@ class Server:
         request = _Request(dict(inputs), None if timeout is None else time.monotonic() + timeout)
         left = request.left()
         limit = left if wait is None else wait if left is None else min(wait, left)
-        if not self._places.acquire(timeout=limit):
+        if not self._acquire(limit):
             if wait is not None and (left is None or wait < left):
                 raise Busy(f"{self.max_pending} requests are in the server; try again later")
             raise TimeoutError("the request timed out waiting for a place")
@@ -157,6 +161,33 @@ class Server:
                 raise RuntimeError("the server is closed")
             self._queue.put(request)
         return request.future
+
+    def _acquire(self, limit: float | None) -> bool:
+        """A place within `limit` seconds (None: no limit); a close wakes the wait."""
+        end = None if limit is None else time.monotonic() + limit
+        while True:
+            step = 0.05 if end is None else max(0.0, min(0.05, end - time.monotonic()))
+            if self._places.acquire(timeout=step):
+                return True
+            if self._closed.is_set():
+                raise RuntimeError("the server is closed")
+            if end is not None and time.monotonic() >= end:
+                return False
+
+    def _settle(
+        self, request: _Request, result: Any = None, error: BaseException | None = None
+    ) -> None:
+        """Free the place of a request, then answer it (unless its client cancelled it). The
+        place is freed first, so the callbacks of the future can submit again."""
+        if request.held:
+            request.held = False
+            self._places.release()
+        if request.future.done():
+            return
+        if error is not None:
+            request.future.set_exception(error)
+        else:
+            request.future.set_result(result)
 
     def infer(self, inputs: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         """The outputs of one request (waits for them); `timeout` bounds the whole request."""
@@ -190,6 +221,9 @@ class Server:
             log.exception("the server thread stopped")
             with self._admit:
                 self._closed.set()
+            self._done.set()
+            if self.stream.threads and self.stream.threads[0].ident is not None:
+                self.stream.threads[0].join()  # the source: it takes nothing more after this
             left = [*self._started.values(), *self._carry]
             while True:
                 try:
@@ -197,30 +231,32 @@ class Server:
                 except queue.Empty:
                     break
             for request in left:
-                if isinstance(request, _Request) and not request.future.done():
-                    error = RuntimeError(f"the server stopped ({type(exc).__name__})")
-                    request.future.set_exception(error)
+                if isinstance(request, _Request):
+                    self._settle(request, error=RuntimeError(f"the server stopped ({exc!r})"))
             raise
 
     def _serve_requests(self) -> None:
         stopped = [False]
         while not stopped[0]:
             started = self._started = {}  # by `seq`, the number of the item in the stream
-            done = threading.Event()  # the source of a failed stream takes no more requests
+            done = self._done = threading.Event()  # set: the source takes no more requests
             try:
                 source = self._requests(started, stopped, done)
                 for seq, outputs in self.stream.run_indexed(source):
                     request = started[seq]
+                    late = TimeoutError("the request timed out")
                     if request.late():
-                        request.future.set_exception(TimeoutError("the request timed out"))
+                        self._settle(request, error=late)
                     else:
                         try:
                             result = _owned(outputs)
                         except Exception as exc:  # out of memory: this request fails, not the rest
                             error = RuntimeError(f"the result could not be copied ({exc})")
-                            request.future.set_exception(error)
-                        else:
-                            request.future.set_result(result)
+                            self._settle(request, error=error)
+                        else:  # the copy may have taken the rest of its time
+                            self._settle(
+                                request, error=late if request.late() else None, result=result
+                            )
                     del started[seq]
             except ExecutionError as exc:  # fail this stream's requests; serve the next ones
                 done.set()
@@ -228,9 +264,8 @@ class Server:
                     thread.join()
                 log.error("a stream failed: %s", exc)  # it may name other requests' values
                 for request in started.values():
-                    if not request.future.done():
-                        error = ExecutionError("a node failed while this request was in the stream")
-                        request.future.set_exception(error)
+                    error = ExecutionError("a node failed while this request was in the stream")
+                    self._settle(request, error=error)
                 started.clear()
             finally:
                 done.set()
@@ -240,7 +275,6 @@ class Server:
     ) -> Iterator[dict[str, Any]]:
         links = [link for group in self.stream.links.values() for link in group.values()]
         numbers = itertools.count()
-        release: Callable[[Any], None] = lambda _: self._places.release()  # noqa: E731
 
         def ended() -> bool:  # this stream failed (its links close) or was left
             return done.is_set() or any(link.closed for link in links)
@@ -259,12 +293,11 @@ class Server:
             if request is _STOP:
                 stopped[0] = True
                 return
-            # its place is freed once it has left the queue and has an answer (now, if cancelled)
-            request.future.add_done_callback(release)
             if not request.future.set_running_or_notify_cancel():
-                continue  # cancelled by its client
+                self._settle(request)  # cancelled by its client: its place is free
+                continue
             if request.late():
-                request.future.set_exception(TimeoutError("the request timed out in the queue"))
+                self._settle(request, error=TimeoutError("the request timed out in the queue"))
                 continue
             started[next(numbers)] = request
             yield request.inputs

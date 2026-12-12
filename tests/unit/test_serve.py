@@ -174,3 +174,51 @@ def test_a_result_that_cannot_be_copied_fails_its_request_only(
     assert "could not be copied" in str(errors[2])
     nested = copy({"a": [torch.arange(4)[:2]], "b": (torch.arange(4)[2:],)})
     assert all(t.untyped_storage().nbytes() == t.nbytes for t in (nested["a"][0], nested["b"][0]))
+
+
+def test_the_checked_edges_are_the_edges_that_run() -> None:
+    spec = EdgeSpec(policy="FIFO")
+    with Server(model(), edges={"x": spec}) as server:
+        spec.policy = "CONSTANT"  # a change after the check does not reach the server
+        assert server.stream.edges["x"].policy == "FIFO"
+        assert torch.equal(
+            server.infer({"x": torch.ones(1, 2)}, timeout=30)["y"], 3 * torch.ones(1, 2)
+        )
+
+
+def test_a_callback_can_submit_again_at_capacity() -> None:
+    again: list[Any] = []
+    called = threading.Event()
+
+    def submit_again(_: Any) -> None:
+        try:
+            again.append(server.submit({"x": torch.ones(1, 2)}, wait=0))
+        except Exception as exc:  # Busy, if the place were still held
+            again.append(exc)
+        called.set()
+
+    with Server(model(), max_pending=1) as server:
+        server.submit({"x": torch.ones(1, 2)}).add_done_callback(submit_again)
+        assert called.wait(30)
+        assert again[0].result(30)["y"].shape == (1, 2)  # the place was freed first
+
+
+def test_close_wakes_a_client_waiting_for_a_place() -> None:
+    m = model()
+    m.executor.node("f").delay = 0.5
+    server = Server(m, max_pending=1)
+    server.submit({"x": torch.ones(1, 2)})
+    seen: list[BaseException] = []
+
+    def client() -> None:
+        try:
+            server.submit({"x": torch.ones(1, 2)})
+        except RuntimeError as exc:
+            seen.append(exc)
+
+    thread = threading.Thread(target=client)
+    thread.start()
+    time.sleep(0.1)  # the client waits for the only place
+    server.close()
+    thread.join(5)
+    assert not thread.is_alive() and "closed" in str(seen[0])
