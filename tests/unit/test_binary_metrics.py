@@ -78,6 +78,8 @@ def test_by_a_layer_the_macro_f1_and_the_interval() -> None:
     with pytest.raises(ValueError, match="classes 0 and 1"):  # 0.9 is not class 0
         score_binary([0.9], [0], metrics=["f1"])
     assert score_binary([1.0, 0.0], [1, 0], metrics=["f1"]).get("f1") == 1.0
+    with pytest.raises(ValueError, match="no value of the layer"):
+        score_binary([1, 0], [1, 1], metrics=["f1"], by=["zuo", None])  # type: ignore[list-item]
     with pytest.raises(ValueError, match="shown as \\['right'\\]"):  # names keep groups apart
         score_binary([1, 0], [1, 1], metrics=["f1"], by=["zuo", "right"], names={"zuo": "right"})
 

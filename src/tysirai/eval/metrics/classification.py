@@ -116,6 +116,8 @@ def score_binary(
     every = binary_metrics(counts)
     per: dict[str, dict[str, float | int]] = {}
     if by is not None:
+        if any(by[i] is None for i in kept):  # "None" would join the missing values
+            raise ValueError("by: a scored sample has no value of the layer")
         values = np.array([str(by[i]) for i in kept], dtype=object)
         groups = sorted(set(values.tolist()))
         shown = {g: (names or {}).get(g, g) for g in groups}

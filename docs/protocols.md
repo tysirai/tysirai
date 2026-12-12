@@ -249,5 +249,5 @@ binary:
   values: {zuo: left, you: right}
 ```
 
-A sample without a prediction is counted in `failures` and not scored. Hand-computed cases and
+A sample without a prediction is counted in `failures` and not scored. `by` names a layer of the dataset card, and every scored sample needs a value of it. Leaderboards do not rank binary metrics yet: a binary protocol gives runs, not a ranked board. Hand-computed cases and
 scikit-learn as the oracle are in `tests/unit/test_binary_metrics.py`.

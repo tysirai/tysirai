@@ -663,7 +663,7 @@ def _make_run(
         cache = None
         ids = data["sample_id"][:n]
         by = None if protocol.binary is None else protocol.binary.by
-        if by is not None and by not in data.column_names:
+        if by is not None and (by not in srcs[0].card.layers or by not in data.column_names):
             raise EvaluationError(f"{entry.name}: the dataset has no layer {by!r} (binary.by)")
         _check_training_data(model, entry, srcs, list(ids))
         if protocol.is_segmentation:
