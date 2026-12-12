@@ -52,7 +52,8 @@ def test_decode_reads_a_path(tmp_path: Path) -> None:
     path = tmp_path / "a.mp4"
     path.write_bytes(clip(4, 32, 32))
     assert decode_video(str(path)).shape == (4, 3, 32, 32)
-    assert decode_video({"bytes": None, "path": str(path)}).shape == (4, 3, 32, 32)
+    with pytest.raises(ValueError, match="no embedded bytes"):  # a row cannot point at a file
+        decode_video({"bytes": None, "path": str(path)})
 
 
 def test_a_parquet_video_column_is_read_without_decoding(

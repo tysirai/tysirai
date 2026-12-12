@@ -28,14 +28,17 @@ __all__ = ["decode_video"]
 def decode_video(value: Any) -> torch.Tensor:
     """One clip as uint8 RGB frames `(T, 3, H, W)`.
 
-    `value` is a Hugging Face `Video` value without decoding (`{"bytes", "path"}`), the bytes of
-    a video file, or a path."""
+    `value` is a Hugging Face `Video` value without decoding (`{"bytes", "path"}`, whose
+    embedded bytes are read, never the file its `path` names), the bytes of a video file, or a
+    path."""
     try:
         import av
     except ImportError as exc:  # pragma: no cover - depends on the environment
         raise ImportError("clips are decoded with PyAV: pip install 'tysirai[video]'") from exc
-    if isinstance(value, dict):
-        data = value.get("bytes") or Path(str(value["path"])).read_bytes()
+    if isinstance(value, dict):  # a row names its clip: only its embedded bytes are read
+        data = value.get("bytes")
+        if not data:
+            raise ValueError("the clip has no embedded bytes; pass a path to read a file")
     elif isinstance(value, bytes | bytearray):
         data = bytes(value)
     else:
