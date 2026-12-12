@@ -669,12 +669,17 @@ def _make_run(
     scores: dict[str, Any] = {}
     sample_input: dict[str, Any] | None = None
     caches: dict[str, str] = {}
+    if oracle.oracles(model):  # refused before any entry is scored
+        if protocol.is_verification:
+            raise EvaluationError("oracles are not supported in verification protocols")
+        for entry, srcs in sources:
+            missing = sorted(oracle.fields(model) - set(_read_all(srcs, registry).column_names))
+            if missing:
+                raise EvaluationError(f"{entry.name}: the oracles read {missing}, which it has not")
     for entry, srcs in sources:
         target = work / "predictions" / f"{entry.name}.jsonl"
         data = _read_all(srcs, registry)
         if protocol.is_verification:
-            if oracle.oracles(model):
-                raise EvaluationError("oracles are not supported in verification protocols")
             records = _read_jsonl(target) if target.is_file() else []
             if records and len(records) == len(_read_trials(protocol, entry)[:limit]):
                 say(f"{entry.name}: {len(records)} trials kept from an earlier attempt")
@@ -697,9 +702,6 @@ def _make_run(
             continue
         n = len(data) if limit is None else min(limit, len(data))
         cache = None
-        missing = sorted(oracle.fields(model) - set(data.column_names))
-        if missing:
-            raise EvaluationError(f"{entry.name}: the oracles read {missing}, which it has not")
         ids = data["sample_id"][:n]
         _check_training_data(model, entry, srcs, list(ids))
         if protocol.is_segmentation:

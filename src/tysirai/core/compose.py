@@ -76,8 +76,8 @@ def compose(
                 errors.append(f"nodes.{name}.source: the slot {slot!r} is not filled")
                 continue
             given = filled[slot]
-        if given.startswith(ORACLE):
-            default = doc.slots.get(slot) if slot else None
+        if slot is not None and given.startswith(ORACLE):  # only a slot value asks for one
+            default = doc.slots.get(slot)
             if not default or default.startswith(ORACLE):
                 errors.append(
                     f"nodes.{name}.source: an oracle takes the port types of the default "

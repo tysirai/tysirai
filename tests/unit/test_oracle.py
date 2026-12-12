@@ -210,6 +210,11 @@ def test_an_oracle_needs_a_field_of_the_samples_and_an_output_of_the_default(
         compose(stack(env["detector"]), slots={"detector": "oracle:face:scores=box"})
     with pytest.raises(GraphError, match="default component of its slot"):
         compose(stack("oracle:face:boxes=box"))
+    literal = stack(env["detector"])
+    literal["nodes"]["det"]["source"] = "oracle:face:boxes=box"  # not a slot: opened as a source
+    with pytest.raises(Exception) as caught:
+        compose(literal)
+    assert "default component" not in str(caught.value)
 
 
 def test_only_the_caller_chooses_an_oracle_and_no_truth_is_left_after_a_failure(

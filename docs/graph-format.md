@@ -238,9 +238,10 @@ model = tysirai.build("stack.json", slots={"detector": "oracle:face:boxes=box"})
 run = tysirai.evaluate(model, protocol)  # the true boxes of the samples in place of the detector
 ```
 
-1. The outputs of the oracle have the port types of the same outputs of the default component of the slot, which is opened for them; the rest of the stack is checked as before. Every output of the component that the stack reads must be given a field.
-2. The values are the fields of the evaluation samples (`box` above), which the dataset card declares as layers. The evaluator gives each model call the fields of its samples; a dataset without a field the oracles read is refused before the run.
-3. Out of an evaluation an oracle has no values, and the run fails. Verification protocols do not support oracles yet.
-4. Only the caller chooses an oracle: the evaluator refuses a graph with oracle nodes that no slot of the call filled (a published graph cannot ask for the ground truth). The run records the fields it gave (`oracles`), and leaderboards never rank such a run.
-5. The complexity of an oracle stack is not measured, and its identity names the oracle, so its runs are never mixed with the runs of the stack. The values are cleared after the run, also when it fails.
-6. The values must stack into one tensor per call: a field with one value per sample of fixed size (one box per image), not a list of a varying length.
+1. Only a slot value asks for an oracle: a graph node whose own `source` starts with `oracle:` is opened as any other source.
+2. The outputs of the oracle have the port types of the same outputs of the default component of the slot, which is opened for them; the rest of the stack is checked as before. Every output of the component that the stack reads must be given a field.
+3. The values are the fields of the evaluation samples (`box` above), which the dataset card declares as layers. The evaluator gives each model call the fields of its samples; a protocol with a dataset without a field the oracles read is refused before any dataset is scored. The values are given to the model instance, so do not call that instance from another thread during the evaluation.
+4. Out of an evaluation an oracle has no values, and the run fails. Verification protocols do not support oracles yet.
+5. Only the caller chooses an oracle: the evaluator refuses a graph with oracle nodes that no slot of the call filled (a published graph cannot ask for the ground truth). The run records the fields it gave (`oracles`), and leaderboards never rank such a run.
+6. The complexity of an oracle stack is not measured, and its identity names the oracle, so its runs are never mixed with the runs of the stack. The values are cleared after the run, also when it fails.
+7. The values must stack into one tensor per call: a field with one value per sample of fixed size (one box per image), not a list of a varying length.
