@@ -194,6 +194,7 @@ def test_the_oracle_gives_the_true_boxes_and_the_error_of_the_detector(
     perfect = run(env, model)
     assert perfect.metrics["datasets"]["test"]["mae"] == pytest.approx(0.0)
     assert perfect.record["complexity"] is None  # the cost of a stack without its component
+    assert perfect.record["oracles"] == ["box"]  # kept off the leaderboards
     with pytest.raises(Exception, match="ground truth of an evaluation"):
         model(images=torch.zeros(1, 3, 8, 8, dtype=torch.uint8))  # no values out of a run
 
@@ -207,3 +208,22 @@ def test_an_oracle_needs_a_field_of_the_samples_and_an_output_of_the_default(
         compose(stack(env["detector"]), slots={"detector": "oracle:face:scores=box"})
     with pytest.raises(GraphError, match="default component of its slot"):
         compose(stack("oracle:face:boxes=box"))
+
+
+def test_only_the_caller_chooses_an_oracle_and_no_truth_is_left_after_a_failure(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = compose(stack(env["detector"]), slots={"detector": "oracle:face:boxes=box"})
+    published = GraphModel(model.document)  # a graph that brings its own oracle node
+    with pytest.raises(EvaluationError, match="no slot of this call chose"):
+        run(env, published)
+    from tysirai.eval import evaluator
+
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("scoring failed")
+
+    monkeypatch.setattr(evaluator, "_write_jsonl", broken)
+    with pytest.raises(RuntimeError, match="scoring failed"):
+        run(env, model)
+    with pytest.raises(Exception, match="ground truth of an evaluation"):
+        model(images=torch.zeros(1, 3, 8, 8, dtype=torch.uint8))

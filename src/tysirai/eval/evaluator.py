@@ -51,6 +51,7 @@ import torch
 from tysirai.catalog.scanner import Registry, ScanError, verify_files
 from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.source import in_use as catalog_in_use
+from tysirai.core.compose import ORACLE
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
@@ -600,10 +601,13 @@ def evaluate(
                 _check_training_data(model, entry, srcs, scored)
             say(f"run {rid} was made meanwhile; reused")
             return existing
-        return _make_run(
-            rid, identity, model, protocol, sources, registry, store, device, batch_size,
-            limit, model_id, say, prefix_doc,
-        )  # fmt: skip
+        try:
+            return _make_run(
+                rid, identity, model, protocol, sources, registry, store, device, batch_size,
+                limit, model_id, say, prefix_doc,
+            )  # fmt: skip
+        finally:
+            oracle.feed(model, None)  # no ground truth is left in the model, even on a failure
 
 
 def _make_run(
@@ -631,6 +635,12 @@ def _make_run(
         except (CatalogUnavailableError, OSError):  # provenance only: the run reads no core catalog
             catalog = None
     place = taxonomy_record(model.graph)  # an unknown term fails before the long part
+    chosen = any(v.startswith(ORACLE) for v in model.components.values())
+    if oracle.oracles(model) and not chosen:  # a graph cannot ask for the ground truth itself
+        raise EvaluationError(
+            "the graph has oracle nodes that no slot of this call chose: fill a slot with "
+            "oracle:<output>=<field> (tysirai.build or compose) to run an oracle"
+        )
     work = store.partial(rid)
     model = model.to(device).eval()
     torch_device = torch.device(device)
@@ -806,7 +816,6 @@ def _make_run(
         "averages": protocol.averages(scores),
     }
     write_json(work / "metrics.json", metrics)
-    oracle.feed(model, None)  # no ground truth is left in the model after the run
     # an oracle stack has the cost of the stack without the component: not measured
     measured = (
         None
@@ -828,6 +837,8 @@ def _make_run(
         **({"prefix_cache": caches} if caches else {}),  # not hashed: it gives the same outputs
         "environment": environment(device),
         "complexity": measured,
+        # the fields given as ground truth: such a run never ranks on a leaderboard
+        **({"oracles": sorted(oracle.fields(model))} if oracle.oracles(model) else {}),
         "started": started,
         "finished": datetime.now(UTC).isoformat(timespec="seconds"),
     }

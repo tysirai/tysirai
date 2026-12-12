@@ -134,9 +134,10 @@ def _oracle(value: str, component: GraphModel) -> NodeSpec:
         )
         if not isinstance(port, Tensor):
             raise ValueError(f"an oracle gives tensors only; {public!r} is {port.kind}")
+        sizes = component.graph.nodes[ref.partition(":")[0]].sizes if ":" in ref else {}
         outputs[public] = {
             "field": field,
-            "dims": list(port.dims),
+            "dims": [sizes.get(d, d) if isinstance(d, str) else d for d in port.dims],
             "dtype": port.dtype,
             "semantic": port.semantic,
         }
