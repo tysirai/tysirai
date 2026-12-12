@@ -12,6 +12,12 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   and the live commands `pause`, `resume` and `set`. The runner takes the source and the sinks
   out before the graph is built, so graphs and executors are unchanged. Example:
   `examples/pipelines/face_age_video.json`.
+- The face demo as a pipeline (#244): `examples/pipelines/face_demo_full.json` with the sinks
+  `face.DemoLog@1` and `face.DemoVideo@1` (the rows and labels of the demo), the face pack
+  commands `gallery DIR` and `threshold X`, and `tysirai run --do "COMMAND"` (once, before any
+  sink opens). Packs register commands with `register_command`; `set` refuses a value of
+  another kind and says `queued` in `--stream` mode. The gallery helpers of the demo script
+  moved to `tysirai.packs.face.demo`.
 - `tysirai.devices`: the default device, synchronization, peak memory, device name, runtime and
   random states for any accelerator type (`cuda`, `npu`, `xpu`, `mps`). Latency, evaluation, run
   provenance, checkpoints and the face demo use it and name no vendor; checked on NVIDIA and AMD
@@ -25,7 +31,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   quality; in `--stream`, the `pause`, `resume` and `gallery DIR` commands; the log header gives
   the host, revision and file SHA-256 of each published component (`GraphModel.component_provenance`,
   kept by `compose`). The gallery photos are
-  embedded by `examples/stacks/face_gallery.json`. The labels of the annotated video are larger
+  embedded by the gallery stack of the face pack (`src/tysirai/packs/face/gallery.json`). The labels of the annotated video are larger
   (scaled to the frame), on a filled background, and stay inside the frame (a label wider than the frame is cut at its right edge). `face.Gallery@2` (used by the demo stack): as
   `face.Gallery@1`, plus `gallery`, the number of the gallery that gave each match, which the log
   records, and a removed person (a row of zeros) never matches. `face.Gallery@1` is unchanged
