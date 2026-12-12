@@ -6,6 +6,14 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Serve mode (#241, [graph format](docs/graph-format.md), Section 7.3):
+  `tysirai.runtime.serve.Server` runs one graph for many clients. `submit` gives a future per
+  request, and a `BATCH` link runs the items of several requests at once, for example the
+  faces of all clients before the age model. Limits: `max_pending` requests (`Busy` when
+  full), a timeout per request, no `LIFO` or `CONSTANT` link, results copied per request; a
+  node error fails only the requests in the stream at that time. `age.MiVOLO@1` is declared
+  rowwise. `scripts/serve_benchmark.py` measures a stack with N clients against one client in
+  eager.
 - `tysirai doctor STACK` (#242, [pipelines](docs/pipelines.md), Section 5): checks the machine
   and a stack before a run (the device, the packages with the extra that gives each, the size
   of the weights, a dry run with the time per node and, with `--fps`, the frame rate the stack
