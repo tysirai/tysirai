@@ -32,11 +32,12 @@ back per request, so a GPU node runs batches across clients.
    on a clean state, build the model again and serve the new model (a new server on the same
    model keeps the state of its nodes).
 9. Input tensors are not copied: the graph may read them until the future of the request is
-   done, even after a `TimeoutError`. Do not refill an input buffer before then. On a GPU, a
-   done future means the work was queued on the stream of the server: before a write on
-   another CUDA stream, synchronize (`tysirai.devices.synchronize`). An input made on another
-   CUDA stream must be ready (synchronized) before `submit`. A request that ends in
-   `TimeoutError` may have run: a stateful node may include it.
+   done, even after a `TimeoutError`. Do not refill an input buffer before then; `infer` does
+   not give that future, so use `submit` when a buffer is reused. On a GPU, a done future
+   means the work was queued on the stream of the server: before a read of an output or a
+   write of an input on another CUDA stream, synchronize (`tysirai.devices.synchronize`).
+   An input made on another CUDA stream must be ready (synchronized) before `submit`. A
+   request that ends in `TimeoutError` may have run: a stateful node may include it.
 
 Built on: the stream executor, threading, queue, concurrent.futures.
 """
