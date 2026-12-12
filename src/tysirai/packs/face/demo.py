@@ -169,6 +169,7 @@ class Enrolment:
     def __init__(self, stack: Any, device: str) -> None:
         self.stack, self.device = stack, device
         self.people: list[str] = []  # every name of every gallery of this run, in order
+        self.active = 0  # the people of the gallery in use (the others never match)
         self.built: Any = None
 
     def __call__(self, folder: Path) -> int:
@@ -195,6 +196,7 @@ class Enrolment:
         with torch.inference_mode():  # also in the command thread
             names, means = load_gallery(self.built, folder, self.device)
         set_people(stack.executor.node("gallery"), self.people, names, means)
+        self.active = len(names)
         return len(names)
 
 
@@ -214,10 +216,10 @@ def threshold_command(context: RunContext, value: str) -> str:
     if not 0.0 < threshold < 1.0:
         raise ValueError("the threshold must be in (0, 1)")
     node = detector_node(context.model.executor)
-    if context.stream is not None:
+    if context.stream is not None:  # applied by its executor before its next step
         context.stream.set_param(node, "score_threshold", threshold)
-    else:
-        context.model.executor.node(node).score_threshold = threshold
+        return f"detection threshold queued: {threshold}"
+    context.model.executor.node(node).score_threshold = threshold
     return f"detection threshold set to {threshold}"
 
 
@@ -267,10 +269,24 @@ class _Faces:
 
     gallery: str
     node: Any = None
+    context: Any = None
 
-    def bind(self, context: RunContext) -> None:
+    def bind(self, context: RunContext, reads: dict[str, str]) -> None:
+        """Take the gallery node; refuse, before any sink opens, a sink whose identity values
+        do not come from that node (its names would not decode them)."""
         executor = context.model.executor
         self.node = executor.node(self.gallery) if self.gallery in executor.keys else None
+        self.context = context
+        for port in ("identity", "similarity", "gallery"):
+            if port in reads and reads[port] != f"{self.gallery}:{port}":
+                raise ValueError(f"the input {port!r} must read {self.gallery}:{port}, the node "
+                                 "whose names the sink writes")  # fmt: skip
+
+    @property
+    def active(self) -> int:
+        """The people of the gallery in use at start (an earlier `--do` gallery is not)."""
+        enrol = self.context.state.get("face.gallery") if self.context is not None else None
+        return enrol.active if enrol is not None else len(self.names)
 
     @property
     def names(self) -> list[str]:
@@ -288,7 +304,7 @@ class DemoLog(_Faces, JSONL):
         self.min_quality, self.gallery = min_quality, gallery
 
     def start(self, info: dict[str, Any]) -> None:
-        extra = {"gallery_people": len(self.names), "min_quality": self.min_quality}
+        extra = {"gallery_people": self.active, "min_quality": self.min_quality}
         super().start({**info, **extra})
 
     def write(self, values: dict[str, Any], item: dict[str, Any]) -> None:

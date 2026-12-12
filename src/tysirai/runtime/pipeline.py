@@ -241,6 +241,8 @@ def command(context: RunContext, line: str) -> str:
     current = getattr(context.model.executor.node(node), arg, None)
     if current is not None and not _same_kind(current, value):
         raise ValueError(f"{words[1]} is {type(current).__name__}, not {type(value).__name__}")
+    if isinstance(current, float):  # `0` for a float stays a float, so `0.4` is taken next
+        value = float(value)
     if context.stream is not None:  # applied by its executor before its next step
         context.stream.set_param(node, arg, value)
         return f"{words[1]} queued: {words[2]}"
@@ -324,16 +326,17 @@ def run(
     source = SOURCES[pipeline.source_type](**pipeline.source_args)
     kinds = pipeline.graph["inputs"]
     runner = _stream_executor(model, kinds) if stream else None  # checked before any sink opens
-    context = RunContext(model, device, runner)
+    context = RunContext(model, device)  # no stream yet: a `--do` command is applied at once
     for line in do:  # before any sink opens: a refused command truncates no log
         print(command(context, line), file=sys.stderr)
+    context.stream = runner  # live commands are queued from here on
     sinks: dict[str, Any] = {}
     with contextlib.ExitStack() as closing:  # every sink built is closed, even if one fails
         for name, (kind, args, _) in pipeline.sinks.items():
             sinks[name] = SINKS[kind](**args)
             closing.callback(sinks[name].close)
             if hasattr(sinks[name], "bind"):  # a sink that reads the graph (names of a gallery)
-                sinks[name].bind(context)
+                sinks[name].bind(context, pipeline.sinks[name][2])
         info = {
             "pipeline": Path(path).name if not isinstance(path, Mapping) else None,
             "tysirai": _version(),

@@ -52,7 +52,9 @@ def gallery_context(names: list[str]) -> Any:
 
 def test_the_log_takes_the_names_of_the_gallery_node(tmp_path: Path) -> None:
     sink = demo.DemoLog(str(tmp_path / "faces.jsonl"), min_quality=0.3)
-    sink.bind(gallery_context(["ann", "bob"]))
+    sink.bind(gallery_context(["ann", "bob"]), {"identity": "gallery:identity"})
+    with pytest.raises(ValueError, match="must read gallery:similarity"):
+        demo.DemoLog("x.jsonl").bind(gallery_context([]), {"similarity": "other:similarity"})
     sink.start({"tysirai": "x"})
     sink.write(values(), {})
     sink.close()
@@ -65,7 +67,7 @@ def test_the_video_labels_are_those_of_the_face_demo() -> None:
     rows = demo.face_rows(values(), ["ann", "bob"], None)
     assert [demo.label(row) for row in rows] == ["#3 31y q0.65 bob", "#-1 ?y q0.10"]
     sink = demo.DemoVideo("out.mp4")
-    sink.bind(gallery_context([]))
+    sink.bind(gallery_context([]), {})
     pytest.importorskip("cv2")
     read = {k: v for k, v in values(False).items() if k not in ("frame", "time")}  # as wired
     frame = sink.frame({"images": torch.zeros(1, 3, 60, 80, dtype=torch.uint8), **read})
@@ -78,6 +80,11 @@ def test_the_threshold_command_checks_its_value() -> None:
     executor = SimpleNamespace(keys=["det"], node=lambda name: det)
     context = pipeline.RunContext(SimpleNamespace(executor=executor), "cpu")
     assert pipeline.command(context, "threshold 0.8") == "detection threshold set to 0.8"
+    queued: list[Any] = []
+    stream = SimpleNamespace(set_param=lambda *a: queued.append(a))
+    live = pipeline.RunContext(context.model, "cpu", stream)
+    assert pipeline.command(live, "threshold 0.7") == "detection threshold queued: 0.7"
+    assert queued == [("det", "score_threshold", 0.7)]
     assert det.score_threshold == 0.8
     with pytest.raises(ValueError, match=r"in \(0, 1\)"):
         pipeline.command(context, "threshold 2")

@@ -192,15 +192,18 @@ def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str
     assert "ignored 'set nonsense'" in err and "is float, not str" in err
     eager = pipeline.RunContext(model, "cpu")  # no stream: set at once
     assert pipeline.command(eager, "set det.score_threshold 1") == "det.score_threshold set to 1"
-    assert det.score_threshold == 1
+    assert det.score_threshold == 1.0 and isinstance(det.score_threshold, float)
+    pipeline.command(eager, "set det.score_threshold 0.4")  # still a float: accepted
 
 
 def test_do_commands_run_before_any_sink_opens() -> None:
-    seen: list[int] = []
-    pipeline.register_command("count")(lambda context, rest: seen.append(len(Collect.seen)) or "")
+    seen: list[Any] = []
+    pipeline.register_command("count")(
+        lambda context, rest: seen.append((len(Collect.seen), context.stream)) or ""
+    )
     Collect.seen.clear()
-    pipeline.run(doc(), device="cpu", overrides={"numbers.n": 2}, do=["count"])
-    assert seen == [0] and len(Collect.seen) == 2
+    pipeline.run(doc(), stream=True, device="cpu", overrides={"numbers.n": 2}, do=["count"])
+    assert seen == [(0, None)] and len(Collect.seen) == 2  # applied at once, not queued
     with pytest.raises(ValueError, match="expected one of"):
         pipeline.run(doc(), device="cpu", do=["nonsense"])
 
