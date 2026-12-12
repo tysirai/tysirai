@@ -230,9 +230,13 @@ with Server(model, device="cuda", edges=batch) as server:
    freed (a callback may submit again, without waiting: at capacity it gets `Busy`): keep
    them short, and never wait in one for another request of the same server. `close` also
    wakes the clients waiting for a place. A node that keeps state across items (a tracker)
-   sees the requests of every client as one stream: serve such a graph to one client.
+   sees the requests of every client as one stream: serve such a graph to one client. After an
+   `ExecutionError`, its state may or may not include the failed request: to retry a request
+   on a clean state, start a new server.
 8. Input tensors are not copied: the graph may read them until the future of the request is
-   done, even after a `TimeoutError`. Do not refill an input buffer before then.
+   done, even after a `TimeoutError`. Do not refill an input buffer before then. On a GPU, a
+   done future means the work was queued on the stream of the server: before a write on
+   another CUDA stream, synchronize (`tysirai.devices.synchronize`).
 9. Python only for now: no network server.
 
 ## 8. Saved models
