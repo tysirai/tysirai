@@ -330,6 +330,7 @@ def test_the_header_hides_the_password_of_a_url() -> None:
 
     assert _redact("rtsp://admin:secret@10.0.0.2/live") == "rtsp://***@10.0.0.2/live"
     assert _redact("clip.mp4") == "clip.mp4" and _redact(3) == 3
+    assert _redact(Path("out") / "log.jsonl") == str(Path("out") / "log.jsonl")
     for kept in ("rtsp://camera.example?contact=alice@example.net", "rtsp://h/x#a@b"):
         assert _redact(kept) == kept  # no user in the authority
     assert _redact("rtsp://u:p@h/x?a=1#f") == "rtsp://***@h/x?a=1#f"
