@@ -13,8 +13,8 @@ sinks `face.DemoLog@1` and `face.DemoVideo@1`, and `gallery DIR` before the star
 `--gallery`. In `--stream` mode, type `threshold X`, `pause`, `resume` or `gallery DIR` and
 Enter while it runs. See docs/face-demo.md.
 
-Run with the extras `face`, `tracking` and `vision`; the default age model (MiVOLO v2) also
-needs `--trust-code`.
+Run with the extras `face`, `tracking` and `vision`. The default stack names registered node
+types only, so it needs no `--trust-code`; a stack that names other code does.
 
 Built on: tysirai.runtime.pipeline.
 """

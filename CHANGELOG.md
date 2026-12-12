@@ -14,6 +14,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   node error fails only the requests in the stream at that time. `age.MiVOLO@1` is declared
   rowwise. `scripts/serve_benchmark.py` measures a stack with N clients against one client in
   eager.
+- `tysirai doctor STACK` (#242, [pipelines](docs/pipelines.md), Section 5): checks the machine
+  and a stack before a run (the device, the packages with the extra that gives each, the size
+  of the weights, a dry run with the time per node and, with `--fps`, the frame rate the stack
+  can follow, the input and the MP4 output), prints a fix for each problem and exits with 1
+  when a check fails. It changes nothing on the machine, except downloads into the caches.
 - Oracle components (#207, [graph format](docs/graph-format.md), Section 9.1): a stack slot
   filled with `oracle:<public output>=<field>` becomes `eval.Oracle@1`, which gives the fields
   of the evaluation samples (for example the true boxes) with the port types of the default
