@@ -49,8 +49,10 @@ class Link:
         self.arrived: deque[float] = deque()
         """`BATCH`: the clock time each item came (as `items`)."""
         self.dropped = 0
-        self.batches: list[int] = []
-        """`BATCH`: the size of each batch given."""
+        self.batches = 0
+        """`BATCH`: the batches given, their items in all and the largest one."""
+        self.batched = 0
+        self.largest = 0
         self.waited = 0.0
         """`BATCH`: the seconds the batches waited after their first item, in all."""
         self.closed = False
@@ -117,7 +119,9 @@ class Link:
             while self.items and len(batch) < self.size and self.items[0] is not END:
                 batch.append(self.items.popleft())
                 self.arrived.popleft()
-            self.batches.append(len(batch))
+            self.batches += 1
+            self.batched += len(batch)
+            self.largest = max(self.largest, len(batch))
             self.waited += self.clock() - first
             self._cond.notify_all()
             return batch

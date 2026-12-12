@@ -29,6 +29,8 @@ class Node(nn.Module):
       for example `{"D": "in_features"}`;
     - `ragged`: input ports that also accept a list of per-item tensors of different shapes
       (a batch of images of different sizes), because the node handles each item on its own;
+    - `rowwise`: row i of every output depends on row i of the inputs only, with as many rows,
+      so a `BATCH` link may run it on the rows of several items at once (stream executor);
     - `roles_for(args)`: taxonomy roles that depend on the arguments, added to the roles given
       at registration (for example a stage that only some configurations run).
 
@@ -42,6 +44,7 @@ class Node(nn.Module):
     kind: ClassVar[str] = "module"
     sizes: ClassVar[dict[str, str]] = {}
     ragged: ClassVar[frozenset[str]] = frozenset()
+    rowwise: ClassVar[bool] = False
 
     def __init__(self) -> None:
         super().__init__()

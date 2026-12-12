@@ -119,6 +119,12 @@ class StreamExecutor:
                     f"streaming keys {[k for k in streaming if k != batched[0]]}; a batching "
                     "executor reads one streaming key"
                 )
+            per_item = [n for n in self.groups.get(group, []) if not self.eager.node(n).rowwise]
+            if batched and per_item:
+                raise ValueError(
+                    f"executor {group!r} reads the BATCH key {batched[0]!r}, but its nodes "
+                    f"{per_item} are not rowwise (Node.rowwise): their rows could mix items"
+                )
         for group, keys in self.reads.items():
             # shortcut: a step needs one streaming link to know its input; nodes without
             # inputs and CONSTANT-only readers are rejected until a demo needs them
@@ -155,13 +161,14 @@ class StreamExecutor:
         out: dict[str, dict[str, float]] = {}
         for links in self.links.values():
             for key, link in links.items():
-                if link.policy == "BATCH":
-                    out[key] = {
-                        "batches": len(link.batches),
-                        "items": sum(link.batches),
-                        "largest": max(link.batches, default=0),
-                        "waited_ms": 1000 * link.waited,
-                    }
+                if link.policy == "BATCH":  # summed over the executors that read the key
+                    stats = out.setdefault(
+                        key, {"batches": 0, "items": 0, "largest": 0, "waited_ms": 0.0}
+                    )
+                    stats["batches"] += link.batches
+                    stats["items"] += link.batched
+                    stats["largest"] = max(stats["largest"], link.largest)
+                    stats["waited_ms"] += 1000 * link.waited
         return out
 
     def run(self, inputs: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
@@ -319,7 +326,13 @@ def _gather_batch(
     seqs = [seq for seq, _ in items]
     parts = [value for _, value in items]
     if all(isinstance(v, torch.Tensor) and v.dim() > 0 for v in parts):
-        values: dict[str, Any] = {key: torch.cat(parts)}
+        try:
+            values: dict[str, Any] = {key: torch.cat(parts)}
+        except RuntimeError as exc:  # items of other shapes: the graph must not batch them
+            shapes = sorted({tuple(v.shape[1:]) for v in parts})
+            raise ExecutionError(
+                f"BATCH {key!r}: items of shapes {shapes} cannot be batched"
+            ) from exc
     elif all(isinstance(v, list | tuple) for v in parts):
         values = {key: [x for v in parts for x in v]}
     else:
