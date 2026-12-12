@@ -10,7 +10,6 @@ import re
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit, urlunsplit
 
 import torch
 
@@ -38,14 +37,9 @@ def redact(value: object) -> object:
         value = os.fsdecode(value)
     if not isinstance(value, str):
         return value
-    try:
-        parts = urlsplit(value)
-    except ValueError:  # not a valid URL (`http://[`): mask what would be its userinfo
-        value = re.sub(r"^([\x00-\x20]*(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@", r"\1***@", value)
-    else:
-        if "@" in parts.netloc:
-            host = parts.netloc.rpartition("@")[2]
-            value = urlunsplit(parts._replace(netloc=f"***@{host}"))
+    # every authority, also one nested in another URL (`concat:rtsp://user:pass@host`), and
+    # without parsing, which fails on some URLs (`http://[`)
+    value = re.sub(r"//[^/?#]*@", "//***@", value)
     return re.split(r"[?#]", value, maxsplit=1)[0] if "://" in value else value
 
 

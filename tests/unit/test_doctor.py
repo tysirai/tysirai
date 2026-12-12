@@ -161,3 +161,20 @@ def test_the_placement_of_the_stack_is_applied() -> None:
     placed["runtime"] = {"placement": {"nope": "cpu"}}
     checks = doctor.diagnose(placed, device="cpu", repeats=1)
     assert checks[-1].area == "resources" and "no node or component" in checks[-1].detail
+
+
+def test_the_weights_are_checked_on_the_device_of_each_placed_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tysirai import devices
+
+    free = {"cuda:1": 2**29}  # 0.5 GB free on the placed GPU
+    monkeypatch.setattr(devices, "as_device", lambda d: torch.device(d))
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (free[str(d)], 2**34))
+    placed = stack("doctortest.External@1")
+    placed["runtime"] = {"placement": {"light": "cuda:1"}}
+    resource = next(c for c in doctor.diagnose(placed, device="cpu") if c.area == "resources")
+    assert resource.status == "fail" and "on cuda:1" in resource.detail
+    free["cuda:1"] = 2**31  # 2 GB: fits, although nothing is on the default device
+    resource = next(c for c in doctor.diagnose(placed, device="cpu") if c.area == "resources")
+    assert resource.status == "ok" and resource.detail == "1.00 GB of weights"
