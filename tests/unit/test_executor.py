@@ -136,3 +136,23 @@ def test_node_names_that_clash_with_module_attributes() -> None:
     torch.testing.assert_close(out["y"], torch.full((1, 2), 8.0))
     assert isinstance(ex.node("training"), Scale)
     assert ex.keys["s"] == "s" and ex.keys["training"] != "training"
+
+
+def test_placement_names_unused_nodes_and_refuses_unknown_ones_and_devices() -> None:
+    nodes = {
+        "s": {"type": "test.Scale@1", "inputs": {"x": "x"}},
+        "unused": {"type": "test.Scale@1", "inputs": {"x": "x"}},
+    }
+    ex = Executor(Graph.build(doc({"y": "s:double"}, nodes)))
+    ex.place({"unused": "cpu"})  # a node of the graph, not built: accepted
+    with pytest.raises(ValueError, match="no node or component named"):
+        ex.place({"nope": "cpu"})
+    with pytest.raises(RuntimeError):
+        ex.place({"s": "nodevice:0"})
+
+
+def test_a_placed_node_follows_its_weights_after_a_move(classifier_doc: dict) -> None:
+    ex = Executor(Graph.build(classifier_doc))
+    ex.place({"proj": "cpu"})
+    ex.to("meta")  # the weights move: the inputs follow them, not the recorded device
+    assert ex(x=torch.randn(2, 16))["cls:logits"].device.type == "meta"

@@ -629,6 +629,18 @@ def train_command(
     typer.echo(str(folder))
 
 
+def _pairs(items: list[str] | None, option: str, form: str) -> dict[str, str]:
+    """`NAME=VALUE` options as a dict; exit with code 2 on a malformed one."""
+    out = {}
+    for item in items or []:
+        name, sep, value = item.partition("=")
+        if not sep or not name or not value:
+            errors.print(f"[bold red]error[/]: {option} {escape(item)}: expected {form}")
+            raise typer.Exit(2)
+        out[name] = value
+    return out
+
+
 @app.command("run")
 def run_command(
     pipeline: Annotated[
@@ -652,6 +664,14 @@ def run_command(
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
+    place: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--place",
+            help="Put a node or a component on a device: NAME=DEVICE, for example age=cuda:1. "
+            "Repeatable; the other nodes run on --device.",
+        ),
+    ] = None,
     do: Annotated[
         list[str] | None,
         typer.Option(
@@ -671,18 +691,13 @@ def run_command(
     from tysirai.core.schema import SchemaError
     from tysirai.runtime.pipeline import run
 
-    slots = {}
-    for item in slot or []:
-        name, sep, model = item.partition("=")
-        if not sep or not name or not model:
-            errors.print(f"[bold red]error[/]: --slot {escape(item)}: expected NAME=MODEL")
-            raise typer.Exit(2)
-        slots[name] = model
+    slots = _pairs(slot, "--slot", "NAME=MODEL")
+    placement = _pairs(place, "--place", "NAME=DEVICE")
     try:
         counts = run(
             pipeline, stream=stream, device=device, overrides=_overrides(set_args),
             slots=slots, trust_code=trust_code, commands=sys.stdin if stream else None,
-            do=do or [],
+            do=do or [], place=placement,
         )  # fmt: skip
     except (SchemaError, ValidationError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
