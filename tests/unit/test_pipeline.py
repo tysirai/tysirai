@@ -290,6 +290,8 @@ def test_the_header_hides_the_password_of_a_url() -> None:
     for kept in ("rtsp://camera.example?contact=alice@example.net", "rtsp://h/x#a@b"):
         assert _redact(kept) == kept  # no user in the authority
     assert _redact("rtsp://u:p@h/x?a=1#f") == "rtsp://***@h/x?a=1#f"
+    assert _redact("http://[") == "http://["  # not a URL: kept as text
+    assert _redact("rtsp://u:p@[bad/x") == "rtsp://***@[bad/x"  # malformed: still masked
 
 
 def test_a_late_item_keeps_its_values_but_not_its_image(monkeypatch: pytest.MonkeyPatch) -> None:

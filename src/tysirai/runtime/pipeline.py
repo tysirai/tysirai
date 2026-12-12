@@ -12,6 +12,7 @@ Built on: tysirai.build, the reference and stream executors, threading.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import sys
@@ -292,8 +293,9 @@ def run(
                 images = {port for port, kind in types.items() if kind == "image"}
                 _streamed(runner, source, graph_inputs, deliver, counts, commands, images)
     finally:
-        for sink in sinks.values():
-            sink.close()
+        with contextlib.ExitStack() as closing:  # every sink is closed, even if one fails
+            for sink in sinks.values():
+                closing.callback(sink.close)
     counts["skipped"] = counts["read"] - counts["processed"] - counts["paused"]
     return counts
 

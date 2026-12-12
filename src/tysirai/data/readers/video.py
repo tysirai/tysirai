@@ -5,6 +5,7 @@ Built on: OpenCV (`cv2.VideoCapture`), torch.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,7 +30,10 @@ def redact(value: object) -> object:
     """`value` without the user and password of a URL (`rtsp://user:pass@host`)."""
     if not isinstance(value, str):
         return value
-    parts = urlsplit(value)
+    try:
+        parts = urlsplit(value)
+    except ValueError:  # not a valid URL (`http://[`): mask what would be its userinfo
+        return re.sub(r"^((?:[A-Za-z][A-Za-z0-9+.-]*:)?//)[^/?#]*@", r"\1***@", value)
     if "@" not in parts.netloc:
         return value
     host = parts.netloc.rpartition("@")[2]
