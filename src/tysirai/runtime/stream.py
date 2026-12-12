@@ -100,7 +100,8 @@ class StreamExecutor:
         for key in {k for keys in self.reads.values() for k in keys}:
             producer = key.partition(":")[0] if ":" in key else None
             # rows only matter to a merge: without one, a LIFO on rows drops them as before
-            rows = bool(merged and producer and graph.units.get(producer))
+            unit = graph.units.get(producer) if producer else graph.input_port(key)[1]
+            rows = bool(merged and unit)
             if self._policy(key) in ("LIFO", "CONSTANT") and (rows or key in merged):
                 # a dropped or repeated value gives a merge the rows or the mask of another item
                 raise ValueError(

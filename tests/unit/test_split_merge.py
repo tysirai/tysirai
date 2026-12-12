@@ -142,3 +142,26 @@ def test_only_a_merge_that_runs_needs_whole_items() -> None:
     doc["outputs"] = {"rows": "double:y"}  # the merge is not computed
     doc["runtime"] = {"edges": {"double:y": {"policy": "LIFO"}, "pad:valid": {"policy": "LIFO"}}}
     StreamExecutor(Graph.build(doc))
+
+
+def test_rows_given_as_a_graph_input_keep_their_items() -> None:
+    from tysirai.core.graph import register_input_type
+
+    register_input_type("splittest_rows", Tensor("B", "D", semantic="features"), unit="face")
+    register_input_type("splittest_mask", _VALID)
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"rows": "splittest_rows", "mask": "splittest_mask"},
+        "nodes": {
+            "double": {"type": "splittest.Double@1", "inputs": {"x": "rows"}},
+            "merge": {
+                "type": "glue.Merge@1",
+                "args": {"semantic": "features"},
+                "inputs": {"values": "double:y", "valid": "mask"},
+            },
+        },
+        "outputs": {"out": "merge:values"},
+        "runtime": {"edges": {"rows": {"policy": "CONSTANT"}}},
+    }
+    with pytest.raises(ValueError, match="carries rows of a split"):
+        StreamExecutor(Graph.build(doc))
