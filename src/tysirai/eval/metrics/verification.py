@@ -10,16 +10,16 @@ speaker verification: target trials once, non-target trials many-to-one).
   their mean there.
 - EER over the ROC (`eer_roc`): the same, over the operating points of scikit-learn
   `roc_curve` (collinear points dropped, as `drop_intermediate=True`), every trial counted
-  (`compute_eer` of KinshipVoice). It can differ from `eer` in the third decimal.
+  (`compute_eer` of the ported code). It can differ from `eer` in the third decimal.
 - EER interval: percentile bootstrap, 2,000 resamples, positives and negatives resampled
   independently with replacement at their own sizes, NumPy `RandomState(0)`; 95%.
 - TAR@FAR=x%: the share of positives at or above the negative of rank `floor(x% * n)`
-  from the top (`tar_at_far.py` of KinshipVoice).
+  from the top (`tar_at_far.py` of the ported code).
 
-Ported from `evaluate.py` of KinshipVoice (`compute_eer_weighted`, `compute_eer`,
-`bootstrap_eer_ci_weighted`) and `tar_at_far.py` (MIT); `eer_roc` follows `roc_curve` of
-scikit-learn (BSD-3-Clause), so that the numbers of that code are reproduced to the last
-digit.
+Ported from a speaker verification evaluation code (MIT, see NOTICE): `evaluate.py`
+(`compute_eer_weighted`, `compute_eer`, `bootstrap_eer_ci_weighted`) and `tar_at_far.py`;
+`eer_roc` follows `roc_curve` of scikit-learn (BSD-3-Clause), so that the numbers of that code
+are reproduced to the last digit.
 
 Built on: numpy.
 """
@@ -94,7 +94,7 @@ def eer_interval(
 
 def tar_at_far(positives: np.ndarray, negatives: np.ndarray, far: float) -> float:
     """Share of positives at or above the threshold of FAR `far`: the negative of rank
-    `floor(far * n)` from the top, counted from 0, as in the KinshipVoice code. Without ties,
+    `floor(far * n)` from the top, counted from 0, as in the ported code. Without ties,
     `floor(far * n) + 1` negatives are at or above it, slightly more than a `far` share (10 of
     901 at 1%)."""
     pos = np.asarray(positives, dtype=np.float64)

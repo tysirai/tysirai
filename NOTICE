@@ -227,9 +227,8 @@ This product includes software ported from the following projects:
   Used in src/tysirai/packs/voice/redimnet/layers/attention.py: the multi-head attention of
   Wav2Vec2 (BartAttention).
 
-- KinshipVoice (Bekhouche et al.), the code of the paper
-  Copyright (c) 2026 Salah Eddine Bekhouche, Abdelhakim Chergui, Yazid Bounab,
-  Azeddine Benlamoudi, Fadi Dornaika and Abdenour Hadid
+- A speaker verification evaluation code (evaluate.py, tar_at_far.py)
+  Copyright (c) 2026 Salah Eddine Bekhouche and co-authors
   Licensed under the MIT License (the permission notice is the one given above for
   crnn.pytorch, with this copyright line).
   Used in src/tysirai/eval/metrics/verification.py: the equal error rate, its bootstrap

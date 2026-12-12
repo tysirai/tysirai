@@ -211,8 +211,8 @@ first trials (`tysirai.eval.metrics.verification`):
 |---|---|
 | `eer` | Over every score as a threshold, the point where the false acceptance rate (negatives at or above it) and the false rejection rate (positives below it) are closest; their mean there. Each positive counts once, the negatives are pooled. Reported with `eer_interval`, the 95% percentile bootstrap interval (2,000 resamples, positives and negatives resampled independently, NumPy `RandomState(0)`). |
 | `eer_roc` | The same over the operating points of scikit-learn `roc_curve` (`drop_intermediate=True`), which can differ from `eer` in the third decimal. |
-| `tar@far<x>` | The share of positives at or above the negative of rank `floor(x% * n)` from the top, counted from 0, as in the KinshipVoice code; `tar@far1` is TAR at FAR 1%. Without ties, `floor(x% * n) + 1` negatives are at or above the threshold, slightly more than `x%` (10 of 901 at 1%). |
+| `tar@far<x>` | The share of positives at or above the negative of rank `floor(x% * n)` from the top, counted from 0, as in the evaluation code it is ported from; `tar@far1` is TAR at FAR 1%. Without ties, `floor(x% * n) + 1` negatives are at or above the threshold, slightly more than `x%` (10 of 901 at 1%). |
 
-The definitions are those of the KinshipVoice code (`evaluate.py`, `tar_at_far.py`, MIT), so
-its numbers are reproduced to the last digit. Hand-computed cases are in
+The definitions are those of the evaluation code they are ported from (`evaluate.py`,
+`tar_at_far.py`, MIT, see NOTICE), so its numbers are reproduced to the last digit. Hand-computed cases are in
 `tests/unit/test_verification_evaluation.py`.

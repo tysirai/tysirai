@@ -76,7 +76,7 @@ def test_eer_roc_drops_collinear_points_as_scikit_learn() -> None:
         neg = np.round(rng.normal(0.1, 0.2, 60), 2)
         scores, labels = np.r_[pos, neg], np.r_[np.ones(40), np.zeros(60)]
         fpr, tpr, _ = metrics.roc_curve(labels, scores)
-        fnr = 1 - tpr  # in the order of `compute_eer` of KinshipVoice, bit for bit
+        fnr = 1 - tpr  # in the order of `compute_eer` of the ported code, bit for bit
         i = np.nanargmin(np.abs(fnr - fpr))
         assert eer_roc(pos, neg) == (fpr[i] + fnr[i]) / 2
 

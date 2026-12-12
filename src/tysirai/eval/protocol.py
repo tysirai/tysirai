@@ -182,7 +182,7 @@ class Trials(_Strict):
     columns), one trial per row, `label` 1 for a positive trial and 0 for a negative one."""
 
     file: NonEmpty
-    """Relative to the folder of the protocols, for example `trials/kinship-matched-test.csv`."""
+    """Relative to the folder of the protocols, for example `trials/pairs-test.csv`."""
     sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
