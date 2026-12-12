@@ -304,11 +304,14 @@ def _check_paths(pipeline: Pipeline) -> None:
     """Refuse a sink path that is the source file or the path of another sink: opening it would
     truncate the video, or two sinks would write one file."""
     args = pipeline.source_args
-    named = [(pipeline.source, args.get("path")), (pipeline.source, args.get("camera"))]
+    camera = args.get("camera")
+    named = [(pipeline.source, args.get("path"))]
+    if isinstance(camera, str) and "://" not in camera:  # a stream URL is not a local file
+        named.append((pipeline.source, camera))
     named += [(name, args.get("path")) for name, (_, args, _) in pipeline.sinks.items()]
     seen: list[tuple[str, Path]] = []
     for name, value in named:
-        if not isinstance(value, str) or "://" in value:  # a stream URL is not a local file
+        if not isinstance(value, str):
             continue
         path = Path(value)
         for other, earlier in seen:

@@ -4,6 +4,7 @@ stream mode, the video source and the sinks."""
 from __future__ import annotations
 
 import json
+import os
 import threading
 from pathlib import Path
 from typing import Any, ClassVar
@@ -295,11 +296,21 @@ def test_a_sink_cannot_write_the_source_or_another_sink(tmp_path: Path) -> None:
     }
     with pytest.raises(ValueError, match="same file"):
         _check_paths(split(d))
+    del d["nodes"]["out"]
     d["nodes"]["video"]["args"] = {"camera": "rtsp://cam/log.jsonl"}
     d["nodes"]["log"]["args"]["path"] = "log.jsonl"
     _check_paths(split(d))  # a stream URL is not a local file
+    if os.name != "nt":  # one POSIX file: a sink path is always a local file
+        d["nodes"]["log"]["args"]["path"] = str(tmp_path / "a://b.jsonl")
+        d["nodes"]["out"] = {
+            **d["nodes"]["log"],
+            "args": {"path": str(tmp_path / "a:" / "b.jsonl")},
+        }
+        with pytest.raises(ValueError, match="same file"):
+            _check_paths(split(d))
+        del d["nodes"]["out"]
     d["nodes"]["log"]["args"]["path"] = str(tmp_path / "log.jsonl")
-    del d["nodes"]["out"]  # a string camera is opened as a file too
+    # a string camera is opened as a file too
     d["nodes"]["video"]["args"] = {"camera": str(tmp_path / "log.jsonl")}
     with pytest.raises(ValueError, match="same file"):
         _check_paths(split(d))
@@ -315,6 +326,7 @@ def test_the_header_hides_the_password_of_a_url() -> None:
     assert _redact("rtsp://u:p@h/x?a=1#f") == "rtsp://***@h/x?a=1#f"
     assert _redact("http://[") == "http://["  # not a URL: kept as text
     assert _redact("rtsp://u:p@[bad/x") == "rtsp://***@[bad/x"  # malformed: still masked
+    assert _redact(" rtsp://u:p@[bad/x") == " rtsp://***@[bad/x"
 
 
 def test_a_late_item_keeps_its_values_but_not_its_image(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -167,7 +167,12 @@ class Window:
     """A window named `title`; `q` in the window ends the run."""
 
     def __init__(self, title: str = "tysirai", label: str | None = None) -> None:
-        self.title, self.label, self.stopped, self.opened = title, label, False, False
+        import cv2
+
+        self.title, self.label, self.stopped = title, label, False
+        # opened now, before any sink starts: a build without display (headless OpenCV, no
+        # screen) fails here, before a log file is truncated
+        cv2.namedWindow(title)
 
     def start(self, info: dict[str, Any]) -> None:
         pass
@@ -179,11 +184,9 @@ class Window:
         if frame is None:
             return
         cv2.imshow(self.title, frame)
-        self.opened = True
         self.stopped = (cv2.waitKey(1) & 0xFF) == ord("q")
 
     def close(self) -> None:
-        if self.opened:
-            import cv2
+        import cv2
 
-            cv2.destroyWindow(self.title)
+        cv2.destroyWindow(self.title)
