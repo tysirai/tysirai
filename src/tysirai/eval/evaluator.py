@@ -59,6 +59,7 @@ from tysirai.devices import as_device, default_device
 from tysirai.eval.complexity import complexity
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
+from tysirai.nodes import oracle
 from tysirai.runs.provenance import environment
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
@@ -113,6 +114,7 @@ def _predict(
         items = [tensors[i] for i in indices]
         ragged = not indices or len({tuple(t.shape) for t in items}) > 1
         batch = [t.to(device) for t in items] if ragged else torch.stack(items).to(device)
+        oracle.select(model, indices, device)
         result = model(**{input_name: batch})
         if protocol.prediction not in result:
             raise EvaluationError(f"the model has no output {protocol.prediction!r}")
@@ -167,6 +169,7 @@ def _predict_numbers(
     values: list[float | None] = [None] * len(tensors)
     sample = None
     for indices, batch in groups:
+        oracle.select(model, indices, device)
         result = model(**{input_name: batch})
         if protocol.prediction not in result:
             raise EvaluationError(f"the model has no output {protocol.prediction!r}")
@@ -231,6 +234,7 @@ def _predict_detections(
     out: list[list[list[float]]] = [[] for _ in tensors]
     names = (protocol.prediction, protocol.detection.scores, protocol.detection.valid)
     for indices, batch in _by_shape(model, input_name, tensors):
+        oracle.select(model, indices, device)
         result = model(**{input_name: batch})
         missing = [n for n in names if n not in result]
         if missing:
@@ -283,6 +287,7 @@ def _score_masks(
     tensors = [_to_tensor(img).to(device) for img in images]
     out: list[dict[str, Any]] = [{} for _ in tensors]
     for indices, batch in _by_shape(model, input_name, tensors):
+        oracle.select(model, indices, device)
         result = model(**{input_name: batch})
         if protocol.prediction not in result:
             raise EvaluationError(f"the model has no output {protocol.prediction!r}")
@@ -639,6 +644,8 @@ def _make_run(
         target = work / "predictions" / f"{entry.name}.jsonl"
         data = _read_all(srcs, registry)
         if protocol.is_verification:
+            if oracle.oracles(model):
+                raise EvaluationError("oracles are not supported in verification protocols")
             records = _read_jsonl(target) if target.is_file() else []
             if records and len(records) == len(_read_trials(protocol, entry)[:limit]):
                 say(f"{entry.name}: {len(records)} trials kept from an earlier attempt")
@@ -661,6 +668,9 @@ def _make_run(
             continue
         n = len(data) if limit is None else min(limit, len(data))
         cache = None
+        missing = sorted(oracle.fields(model) - set(data.column_names))
+        if missing:
+            raise EvaluationError(f"{entry.name}: the oracles read {missing}, which it has not")
         ids = data["sample_id"][:n]
         _check_training_data(model, entry, srcs, list(ids))
         if protocol.is_segmentation:
@@ -694,6 +704,7 @@ def _make_run(
             for start in range(0, n, batch_size):
                 rows = data[start : min(start + batch_size, n)]
                 media = rows[media_name]
+                oracle.feed(model, rows)  # the fields the oracles give, if any
                 if protocol.is_segmentation:
                     with torch.inference_mode():
                         found_masks = _score_masks(
@@ -795,7 +806,13 @@ def _make_run(
         "averages": protocol.averages(scores),
     }
     write_json(work / "metrics.json", metrics)
-    measured = _complexity(store, model_id, model, sample_input, protocol.ref)
+    oracle.feed(model, None)  # no ground truth is left in the model after the run
+    # an oracle stack has the cost of the stack without the component: not measured
+    measured = (
+        None
+        if oracle.oracles(model)
+        else _complexity(store, model_id, model, sample_input, protocol.ref)
+    )
     record = {
         "run": RUN_SCHEMA,
         "identity": identity,

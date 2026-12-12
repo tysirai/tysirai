@@ -229,4 +229,17 @@ A stack attaches published components into one model (`TYSIR.md`, Section 5.8). 
 
 `examples/stacks/face_age_all.json` runs the age model on every face: `face.Align5@2` crops all the faces of each image, and the split node `face.EveryFace@2` turns the padded crops into one batch of faces, with the box, the score and the index of the image of each face (output `image`). The age slot is `tysirai/MiVOLO-v2-Age@v1`, so the stack gives an age in years per face (`age:years`).
 
-Not yet: `Oracle` components that read the ground truth.
+### 9.1 Oracle components
+
+An oracle replaces a component by the ground truth, so that the error a component causes can be measured: the score of the stack with the component, minus the score with its oracle. A slot filled with `oracle:<public output>=<field>` (several pairs separated by commas) becomes an `eval.Oracle@1` node:
+
+```python
+model = tysirai.build("stack.json", slots={"detector": "oracle:face:boxes=box"})
+run = tysirai.evaluate(model, protocol)  # the true boxes of the samples in place of the detector
+```
+
+1. The outputs of the oracle have the port types of the same outputs of the default component of the slot, which is opened for them; the rest of the stack is checked as before. Every output of the component that the stack reads must be given a field.
+2. The values are the fields of the evaluation samples (`box` above), which the dataset card declares as layers. The evaluator gives each model call the fields of its samples; a dataset without a field the oracles read is refused before the run.
+3. Out of an evaluation an oracle has no values, and the run fails. Verification protocols do not support oracles yet.
+4. The complexity of an oracle stack is not measured, and its identity names the oracle, so its runs are never mixed with the runs of the stack.
+5. The values must stack into one tensor per call: a field with one value per sample of fixed size (one box per image), not a list of a varying length.

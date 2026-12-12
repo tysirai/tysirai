@@ -28,7 +28,10 @@ from tysirai.core.graph import GraphError
 from tysirai.core.model import GraphModel
 from tysirai.core.schema import GraphDocument, load_document
 from tysirai.core.schema.nodes import NodeSpec
-from tysirai.core.types import PortTypeError, check_compatible
+from tysirai.core.types import PortTypeError, Tensor, check_compatible
+
+ORACLE = "oracle:"
+"""Slot values that replace a component by the ground truth (`eval.Oracle@1`)."""
 
 SEP = "__"
 """Between the name of a component node and the names of its inlined nodes (`det__yunet`)."""
@@ -60,22 +63,39 @@ def compose(
         )
     components: dict[str, GraphModel] = {}
     sources: dict[str, str] = {}
+    oracles: dict[str, NodeSpec] = {}
     errors: list[str] = []
     for name, spec in doc.nodes.items():
         if spec.type != "graph":
             continue
         assert spec.source is not None
-        given = spec.source
+        given, slot = spec.source, None
         if given.startswith("${") and given.endswith("}"):
             slot = given[2:-1]
             if not filled.get(slot):
                 errors.append(f"nodes.{name}.source: the slot {slot!r} is not filled")
                 continue
             given = filled[slot]
+        if given.startswith(ORACLE):
+            default = doc.slots.get(slot) if slot else None
+            if not default or default.startswith(ORACLE):
+                errors.append(
+                    f"nodes.{name}.source: an oracle takes the port types of the default "
+                    "component of its slot, and this node has none"
+                )
+                continue
+            try:
+                oracles[name] = _oracle(given, open_model(default))
+            except ValueError as exc:
+                errors.append(f"nodes.{name}.source: {exc}")
+            sources[name] = given
+            continue
         sources[name] = given
         components[name] = open_model(given)
     if errors:
         raise GraphError(errors)
+    if oracles:  # the component nodes become oracle nodes, which read no input
+        doc = doc.model_copy(update={"nodes": {**doc.nodes, **oracles}})
     flat = flatten(doc, {n: m.document for n, m in components.items()})
     model = GraphModel(flat)
     _check_inputs(doc, components, model)
@@ -93,6 +113,34 @@ def compose(
         if component.provenance is not None  # a local folder has none
     }
     return model
+
+
+def _oracle(value: str, component: GraphModel) -> NodeSpec:
+    """The `eval.Oracle@1` node of a slot value `oracle:<public output>=<field>,...`, with the
+    port types of the same outputs of `component`."""
+    outputs = {}
+    for pair in value.removeprefix(ORACLE).split(","):
+        public, _, field = pair.strip().rpartition("=")
+        if not public or not field:
+            raise ValueError(f"{value!r}: write oracle:<public output>=<field>[,...]")
+        ref = component.document.outputs.get(public)
+        if ref is None:
+            raise ValueError(
+                f"the component has no output {public!r}; outputs: "
+                f"{sorted(component.document.outputs)}"
+            )
+        port = (
+            component.graph.output_port(ref) if ":" in ref else component.graph.input_port(ref)[0]
+        )
+        if not isinstance(port, Tensor):
+            raise ValueError(f"an oracle gives tensors only; {public!r} is {port.kind}")
+        outputs[public] = {
+            "field": field,
+            "dims": list(port.dims),
+            "dtype": port.dtype,
+            "semantic": port.semantic,
+        }
+    return NodeSpec(type="eval.Oracle@1", args={"outputs": outputs})
 
 
 def _check_inputs(
