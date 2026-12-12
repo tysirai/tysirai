@@ -342,6 +342,18 @@ def diagnose(
     raw = stack
     placement = {**((raw.get("runtime") or {}).get("placement") or {}), **(place or {})}
     unplaced = Check("resources", "fail", "", "fix runtime.placement or --place")
+    names = model.graph.nodes  # unused nodes count too, as in `Executor.place`
+    unknown = sorted(
+        k for k in placement if not any(n == k or n.startswith(f"{k}__") for n in names)
+    )
+    if unknown:  # before any node loads weights onto a device
+        return [
+            *checks,
+            replace(unplaced, detail=f"placement: no node or component named {unknown}"),
+        ]
+    inputs, found = _inputs(model.graph.document.inputs, source)  # before any weights load too
+    if found.status == "fail":
+        return [*checks, found]
 
     def resolved(value: str) -> str:  # `cuda` and `cuda:0` count as one GPU
         wanted = as_device(value)
@@ -418,7 +430,6 @@ def diagnose(
         except RuntimeError as exc:  # memory taken by another process since the check
             fix = "free the device, or --place NODE=DEVICE for the largest nodes"
             return [*checks, Check("resources", "fail", f"the weights do not fit: {exc}", fix)]
-    inputs, found = _inputs(model.graph.document.inputs, source)
     checks.append(found)
     if inputs is not None:
         checks += _dry_run(model, inputs, device, fps, repeats)
