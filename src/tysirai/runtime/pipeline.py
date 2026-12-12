@@ -308,7 +308,7 @@ def _check_paths(pipeline: Pipeline) -> None:
     named += [(name, args.get("path")) for name, (_, args, _) in pipeline.sinks.items()]
     seen: list[tuple[str, Path]] = []
     for name, value in named:
-        if not isinstance(value, str):
+        if not isinstance(value, str) or "://" in value:  # a stream URL is not a local file
             continue
         path = Path(value)
         for other, earlier in seen:

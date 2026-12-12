@@ -62,6 +62,16 @@ class Collect:
 
     def close(self) -> None:
         self.closed = True
+        Collect.closes.append("collect")
+
+    closes: ClassVar[list[str]] = []
+
+
+@register_sink("pipetest.BadClose@1")
+class BadClose(Collect):
+    def close(self) -> None:
+        Collect.closes.append("bad")
+        raise OSError("disk full")
 
 
 def doc(**sink_args: Any) -> dict[str, Any]:
@@ -130,6 +140,15 @@ def test_eager_and_stream_runs_give_every_item_to_the_sinks(stream: bool) -> Non
     assert [v["i"] for v in Collect.seen] == [0, 1, 2, 3]
     assert all(torch.equal(v["y"], torch.full((1, 2), 2.0 * v["i"])) for v in Collect.seen)
     assert Collect.info["stream"] is stream and Collect.info["overrides"] == {"numbers.n": 4}
+
+
+def test_every_sink_is_closed_even_if_one_fails() -> None:
+    d = doc()
+    d["nodes"] = {"bad": {**d["nodes"]["sink"], "type": "pipetest.BadClose@1"}, **d["nodes"]}
+    Collect.closes.clear()
+    with pytest.raises(OSError, match="disk full"):
+        pipeline.run(d, device="cpu", overrides={"numbers.n": 1})
+    assert sorted(Collect.closes) == ["bad", "collect"]
 
 
 def test_a_sink_can_stop_the_run() -> None:
@@ -276,6 +295,10 @@ def test_a_sink_cannot_write_the_source_or_another_sink(tmp_path: Path) -> None:
     }
     with pytest.raises(ValueError, match="same file"):
         _check_paths(split(d))
+    d["nodes"]["video"]["args"] = {"camera": "rtsp://cam/log.jsonl"}
+    d["nodes"]["log"]["args"]["path"] = "log.jsonl"
+    _check_paths(split(d))  # a stream URL is not a local file
+    d["nodes"]["log"]["args"]["path"] = str(tmp_path / "log.jsonl")
     del d["nodes"]["out"]  # a string camera is opened as a file too
     d["nodes"]["video"]["args"] = {"camera": str(tmp_path / "log.jsonl")}
     with pytest.raises(ValueError, match="same file"):
