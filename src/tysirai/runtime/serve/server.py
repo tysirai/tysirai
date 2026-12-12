@@ -34,7 +34,9 @@ back per request, so a GPU node runs batches across clients.
 9. Input tensors are not copied: the graph may read them until the future of the request is
    done, even after a `TimeoutError`. Do not refill an input buffer before then. On a GPU, a
    done future means the work was queued on the stream of the server: before a write on
-   another CUDA stream, synchronize (`tysirai.devices.synchronize`).
+   another CUDA stream, synchronize (`tysirai.devices.synchronize`). An input made on another
+   CUDA stream must be ready (synchronized) before `submit`. A request that ends in
+   `TimeoutError` may have run: a stateful node may include it.
 
 Built on: the stream executor, threading, queue, concurrent.futures.
 """
@@ -123,6 +125,8 @@ class Server:
             keys = sorted(k for k, spec in self.stream.edges.items() if spec.policy == policy)
             if keys:
                 raise ValueError(f"serve mode answers each request: the {policy} keys {keys} {why}")
+        if device is not None:  # an alias (`cuda`), or a backend that a plugin registers
+            device = as_device(device)
         runtime = model.document.runtime
         placement = {**(runtime.placement if runtime is not None else {}), **(place or {})}
         if placement:  # each node straight to its device, as `tysirai run`

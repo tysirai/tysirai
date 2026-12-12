@@ -230,3 +230,13 @@ def test_close_wakes_a_client_waiting_for_a_place() -> None:
     gate.set()
     closer.join(30)
     assert first.result(0)["y"].shape == (1, 2)
+
+
+def test_the_device_is_normalized_before_the_model_moves(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai import devices
+
+    seen: list[Any] = []
+    monkeypatch.setattr(devices, "as_device", lambda d: seen.append(d) or torch.device("cpu"))
+    with Server(model(), device="alias") as server:
+        assert server.infer({"x": torch.ones(1, 2)})["y"].shape == (1, 2)
+    assert seen == ["alias"]

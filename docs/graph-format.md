@@ -237,7 +237,9 @@ with Server(model, device="cuda", edges=batch) as server:
 8. Input tensors are not copied: the graph may read them until the future of the request is
    done, even after a `TimeoutError`. Do not refill an input buffer before then. On a GPU, a
    done future means the work was queued on the stream of the server: before a write on
-   another CUDA stream, synchronize (`tysirai.devices.synchronize`).
+   another CUDA stream, synchronize (`tysirai.devices.synchronize`). An input made on another
+   CUDA stream must be ready (synchronized) before `submit`. A request that ends in
+   `TimeoutError` may have run: a stateful node may include it.
 9. Python only for now: no network server.
 
 ## 8. Saved models
