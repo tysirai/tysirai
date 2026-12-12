@@ -28,6 +28,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `frame_index`) and moves its tracks over the frames skipped since its last call; the face demo
   uses it, so `--stream` keeps the track of a face across skipped frames.
 
+### Fixed
+
+- Stream executor: a `LIFO` key read by more than one executor is refused. Each reader dropped
+  other items, so a node that joins their paths matched few items and could wait forever. The
+  face demo runs the detector and both alignments, which read the frame, in one executor:
+  `--stream` skipped most frames and could deadlock when the detector was slower than the video.
+
 ## [0.1.0] - 2026-12-11
 
 ### Added

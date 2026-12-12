@@ -124,7 +124,9 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
 2. **Links.** Between executors, each value goes through a link with the policy of its
    producer key (`node:port`, or the name of a graph input) in `runtime.edges`. `FIFO` (the
    default, size `max` or 8) waits when full and loses nothing. `LIFO` (size `max` or 1) keeps
-   the newest items, drops the older ones and counts them (`stream.dropped()`). `CONSTANT`
+   the newest items, drops the older ones and counts them (`stream.dropped()`); a `LIFO` key
+   must be read by one executor only, since two readers would drop different items and a node
+   that joins their paths would wait for an item that one of them dropped. `CONSTANT`
    holds the last value. `BROADCAST` gives each consumer every item. `BATCH` is not in the
    `stream` mode yet.
 3. **Same outputs.** The nodes are built by the reference executor. On lossless links, `run`

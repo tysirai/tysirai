@@ -18,7 +18,9 @@ assert _spec is not None and _spec.loader is not None
 face_demo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(face_demo)
 
-DEMO_INPUTS = type("Document", (), {"inputs": {"images": "image", "frames": "frame_index"}})()
+DEMO_INPUTS = type(
+    "Document", (), {"inputs": {"images": "image", "frames": "frame_index"}, "nodes": {}}
+)()
 
 
 def test_a_missing_age_is_json_null() -> None:
@@ -215,6 +217,36 @@ def test_the_frame_index_is_given_only_to_a_stack_that_reads_it() -> None:
     assert face_demo.frame_inputs(both, frame, "cpu")["frames"].tolist() == [7]
 
 
+def test_the_frame_readers_that_run_share_one_executor(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    def node(*refs: str) -> SimpleNamespace:
+        return SimpleNamespace(inputs={f"in{i}": ref for i, ref in enumerate(refs)})
+
+    nodes = {
+        "pre": node("images"),  # hypothetical stack: `pre` reads the frame, `prep` does not
+        "prep": node("pre:x"),
+        "det": node("images", "prep:x"),
+        "filt": node("det:x"),  # between two readers: in the group
+        "quality": node("det:x"),  # after the readers, read by none: its own executor
+        "align": node("images", "filt:x"),
+        "spare": node("images"),
+    }
+    order = ["pre", "prep", "det", "filt", "quality", "align"]  # `spare` feeds no output
+    stack = SimpleNamespace(
+        document=SimpleNamespace(inputs={"images": "image"}, nodes=nodes),
+        executor=SimpleNamespace(order=order),
+    )
+    seen: dict = {}
+    monkeypatch.setattr(face_demo, "StreamExecutor", lambda executor, **kw: seen.update(kw))
+    face_demo.stream_executor(stack)
+    assert seen["executors"] == {"frame": ["pre", "prep", "det", "filt", "align"]}
+    assert set(seen["edges"]) == {"images"}
+    stack.executor.order = ["quality"]  # no running node reads the frame: no group
+    face_demo.stream_executor(stack)
+    assert seen["executors"] is None
+
+
 def test_an_identity_keeps_its_name_across_galleries() -> None:
     import torch
 
@@ -333,7 +365,9 @@ def test_a_late_output_keeps_its_time_but_not_its_image(monkeypatch: pytest.Monk
     monkeypatch.setattr(face_demo, "detector_node", lambda executor: "det")
     monkeypatch.setattr(face_demo, "control", lambda *args: None)
     frames = (Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8)) for i in range(100))
-    stack = type("Stack", (), {"executor": None, "document": DEMO_INPUTS})()
+    stack = type(
+        "Stack", (), {"executor": type("E", (), {"order": []})(), "document": DEMO_INPUTS}
+    )()
     (first, _), (last, _) = face_demo.streamed(stack, frames, "cpu")
     assert (first.index, first.time, first.image.numel()) == (0, 0.0, 0)
     assert last.index == 99 and last.image.numel() == 12
@@ -363,7 +397,9 @@ def test_frames_after_a_pause_keep_their_own_index(monkeypatch: pytest.MonkeyPat
             paused.set() if i in (2, 3, 4) else paused.clear()  # pause during frames 2 to 4
             yield Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8))
 
-    stack = type("Stack", (), {"executor": None, "document": DEMO_INPUTS})()
+    stack = type(
+        "Stack", (), {"executor": type("E", (), {"order": []})(), "document": DEMO_INPUTS}
+    )()
     out = face_demo.streamed(stack, frames(), "cpu", paused=paused)
     assert [frame.index for frame, _ in out] == [0, 1, 5, 6, 7]
 
