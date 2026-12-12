@@ -40,6 +40,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `trials` files with their SHA-256) scored by cosine similarity with `eer`, its bootstrap
   interval, `eer_roc` and `tar@far<x>` ([Voice models](docs/voice-models.md),
   [Protocols](docs/protocols.md), Section 10).
+- Trained kinship heads and the `pairs/1` recipe ([Training](docs/training.md), Section 6): the
+  voice pack heads `voice.ParentAffine@1`, `voice.KinshipTripletNet@1`,
+  `voice.KinshipDisentangle@1` and `voice.KinshipHyperbolic@1` train on frozen speaker
+  embeddings from a triplets file of the protocol folder (with its SHA-256), and `tysirai train
+  --seed` picks the seed. A model with `left` and `right` outputs scores its own trials with
+  its head's `score` ([Protocols](docs/protocols.md), Section 10). Twenty KinshipVoice recipes
+  in `tysirai/packs/voice/recipes`.
 - The face demo as a pipeline (#244): `examples/pipelines/face_demo_full.json` with the sinks
   `face.DemoLog@1` and `face.DemoVideo@1` (the rows and labels of the demo), the face pack
   commands `gallery DIR` and `threshold X`, and `tysirai run --do "COMMAND"` (once, before any

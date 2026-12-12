@@ -26,6 +26,8 @@ from tysirai.eval.evaluator import EvaluationError, evaluate
 from tysirai.eval.metrics.verification import eer, eer_interval, eer_roc, score_trials, tar_at_far
 from tysirai.eval.protocol import Protocol, ProtocolError
 from tysirai.hosts.integrity import sha256_file
+from tysirai.packs.voice import kinship as kinship
+from tysirai.packs.voice.speakers import EMBEDDING
 from tysirai.runs.store import RunStore
 
 
@@ -481,3 +483,147 @@ def test_redimnet_gives_no_embedding_for_a_clip_shorter_than_its_window() -> Non
         assert torch.isnan(node.embed(torch.randn(256))).all()
         assert torch.isfinite(node.embed(torch.randn(300) * 0.1)).all()
         assert torch.isfinite(node.embed(torch.randn(8000) * 0.1)).all()
+
+
+# kinship heads (tysirai.packs.voice.kinship) and pair training
+
+
+def _triplets(n: int = 24, dim: int = 8) -> Any:
+    from tysirai.packs.voice.kinship import Triplets
+
+    g = torch.Generator().manual_seed(1)
+    parent = torch.randn(n, dim, generator=g)
+    gender = torch.arange(n) % 2
+    parent[:, 0] += 3 * gender  # gender is readable on the first dimension
+    child = parent + 0.3 * torch.randn(n, dim, generator=g)
+    return Triplets(
+        parent, child, torch.randn(n, dim, generator=g), gender, gender,
+        torch.arange(n) % 3, torch.arange(n) % 3,
+    )  # fmt: skip
+
+
+def _heads() -> list[tuple[str, Any, dict[str, Any]]]:
+    from tysirai.packs.voice import kinship as K
+
+    short = {"disentangle_epochs": 2, "epochs": 2}
+    return [
+        ("affine", lambda: K.ParentAffine(8), {"epochs": 2}),
+        ("disentangle", lambda: K.KinshipDisentangle(8, 2, 3), {"disentangle_epochs": 2}),
+        ("hyperbolic", lambda: K.KinshipHyperbolic(8), {"epochs": 2}),
+        ("full", lambda: K.KinshipHyperbolic(8, "disentangle", 2, 3), short),
+        ("full-variance", lambda: K.KinshipHyperbolic(8, "disentangle", 2, 3),
+         {**short, "anti_collapse": "variance"}),
+        ("tripletnet", lambda: K.KinshipTripletNet(8), {"epochs": 2}),
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize("case", range(6))
+def test_a_head_trains_the_same_way_twice(case: int) -> None:
+    _, make, settings = _heads()[case]
+    t = _triplets()
+    first, second = make(), make()
+    first.fit(t, seed=3, **settings)
+    second.fit(t, seed=3, **settings)
+    a, b = first.state_dict(), second.state_dict()
+    assert a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
+    first.eval()
+    out = first(embedding=t.parent[:5])
+    assert out["left"].shape[0] == 5 and out["right"].shape == out["left"].shape
+    assert first.score(out["left"], out["right"]).shape == (5,)
+
+
+def test_the_null_space_removes_gender() -> None:
+    pytest.importorskip("sklearn")
+    from tysirai.packs.voice.kinship import KinshipHyperbolic
+
+    t = _triplets()
+    head = KinshipHyperbolic(8, "nullspace")
+    info = head.fit(t, epochs=1, iterations=3)
+    assert info["nullspace_log"][0] > 0.9  # gender is readable before the projection
+    projected = t.parent @ head.projection.T
+    gap = projected[t.parent_gender == 1, 0].mean() - projected[t.parent_gender == 0, 0].mean()
+    assert abs(float(gap)) < 0.5  # 3 before
+
+
+def test_entailment_energy() -> None:
+    from tysirai.packs.voice.kinship import entailment_energy, poincare_distance
+
+    x = torch.tensor([[0.3, 0.1], [0.2, -0.4]])
+    y = torch.tensor([[0.5, 0.2], [-0.1, 0.3]])
+    assert bool((entailment_energy(x, y) >= 0).all())
+    assert not torch.equal(entailment_energy(x, y), entailment_energy(y, x))
+    assert torch.allclose(poincare_distance(x, x), torch.zeros(2), atol=1e-3)
+
+
+@register_node("voicetest.Speaker@1")
+class ToySpeaker(Level):
+    """`Level` with the tag of speaker embeddings, the input of the kinship heads."""
+
+    outputs: ClassVar[dict[str, Port]] = {"embedding": Tensor("B", "D", semantic=EMBEDDING)}
+
+
+HEAD_MODEL = {
+    "schema": "graph/1",
+    "inputs": {"audio": "tensor"},
+    "nodes": {
+        "emb": {"type": "voicetest.Speaker@1", "inputs": {"audio": "audio"}},
+        "head": {"type": "voice.ParentAffine@1", "args": {"dim": 2},
+                 "inputs": {"embedding": "emb:embedding"}},
+    },
+    "outputs": {"embedding": "emb:embedding", "left": "head:left", "right": "head:right"},
+}  # fmt: skip
+
+
+def test_a_head_scores_the_trials(env: dict[str, Any]) -> None:
+    model = GraphModel(HEAD_MODEL)
+    run = evaluate(
+        model, Protocol.load(env["protocol"]), device="cpu", store=env["store"],
+        catalogs=env["catalogs"],
+    )  # fmt: skip
+    rows = [
+        json.loads(x) for x in (run.path / "predictions" / "kin.jsonl").read_text().splitlines()
+    ]
+    head = model.executor.node("head")
+    with torch.no_grad():
+        a = head.affine(torch.tensor([[LEVELS["A"] * 10, 1.0]]))
+        b = torch.tensor([[LEVELS["B"] * 10, 1.0]])
+        expected = float(head.score(a, b)[0])
+    assert rows[0]["left"] == "A/first" and rows[0]["prediction"] == pytest.approx(
+        expected, abs=1e-4
+    )  # PCM16 levels
+
+
+def test_train_pairs(env: dict[str, Any], tmp_path: Path) -> None:
+    from tysirai.train.pairs import train_pairs
+    from tysirai.train.trainer import train
+
+    text = "left,right,negative,left_gender,right_gender,left_language,right_language,pair_type\n"
+    text += "A/first,B/second,C/second,0,1,0,0,x\nC/first,D/second,A/second,1,0,1,1,x\n"
+    (env["protocol"].parent / "train").mkdir()
+    (env["protocol"].parent / "train" / "kin.csv").write_bytes(text.encode())
+    (tmp_path / "head.json").write_text(json.dumps(HEAD_MODEL), encoding="utf-8")
+    recipe = {
+        "recipe": "pairs/1", "model": "head.json", "protocol": env["protocol"].as_posix(),
+        "split": "test", "seed": 0, "settings": {"epochs": 3},
+        "triplets": {"file": "train/kin.csv", "sha256": hashlib.sha256(text.encode()).hexdigest()},
+    }  # fmt: skip
+    (tmp_path / "r.yaml").write_text(yaml.safe_dump(recipe), encoding="utf-8")
+    first = train_pairs(tmp_path / "r.yaml", tmp_path / "one", catalogs=env["catalogs"])
+    second = train_pairs(tmp_path / "r.yaml", tmp_path / "two", catalogs=env["catalogs"])
+    assert (first / "model.safetensors").read_bytes() == (second / "model.safetensors").read_bytes()
+    trained = GraphModel.from_pretrained(first)
+    assert not torch.equal(
+        trained.executor.node("head").affine.weight,
+        GraphModel(HEAD_MODEL).executor.node("head").affine.weight,
+    )
+    run = evaluate(
+        trained, Protocol.load(env["protocol"]), device="cpu", store=env["store"],
+        catalogs=env["catalogs"],
+    )  # fmt: skip
+    assert run.metrics["datasets"]["kin"]["n"] == 5
+    with pytest.raises(ValueError, match="not empty"):
+        train(tmp_path / "r.yaml", tmp_path / "one")
+    recipe["triplets"]["sha256"] = "0" * 64
+    (tmp_path / "bad.yaml").write_text(yaml.safe_dump(recipe), encoding="utf-8")
+    with pytest.raises(ValueError, match="SHA-256"):
+        train_pairs(tmp_path / "bad.yaml", tmp_path / "three", catalogs=env["catalogs"])

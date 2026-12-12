@@ -56,13 +56,28 @@ def train(
     stop_after: int | None = None,
     trust_code: bool = False,
     progress: Callable[[str], None] | None = None,
+    seed: int | None = None,
 ) -> Path:
     """Train the model of `recipe` into the folder `out`; return the folder of the model.
 
     `data` replaces the training data of the recipe (a `datasets.Dataset` with the media and
     target columns). `stop_after` stops after that many steps of this call, with a checkpoint
     (for jobs with a time limit); `resume=True` continues from the last checkpoint in `out`.
+    A `pairs/1` recipe (`tysirai.train.pairs`) is trained by `train_pairs`; `seed` replaces
+    its seed.
     """
+    if not isinstance(recipe, Recipe):
+        from tysirai.train.pairs import is_pairs_recipe, train_pairs
+
+        if is_pairs_recipe(recipe):
+            if resume or stop_after is not None or data is not None:
+                raise TrainingError("a pairs/1 recipe has no resume, stop_after or data")
+            return train_pairs(
+                recipe, out, device=device or "cpu", seed=seed, trust_code=trust_code,
+                progress=progress,
+            )  # fmt: skip
+    if seed is not None:
+        raise TrainingError("seed replaces the seed of a pairs/1 recipe only; edit the recipe")
     from accelerate import Accelerator
     from accelerate.state import AcceleratorState
 
@@ -146,8 +161,8 @@ def train(
         while step < end:
             epoch, index = divmod(step, batches_per_epoch)
             if epoch != order_epoch:
-                seed = torch.Generator().manual_seed(recipe.seed + epoch)
-                order_epoch, order = epoch, torch.randperm(len(rows), generator=seed)
+                generator = torch.Generator().manual_seed(recipe.seed + epoch)
+                order_epoch, order = epoch, torch.randperm(len(rows), generator=generator)
             picked = order[index * recipe.batch_size : (index + 1) * recipe.batch_size]
             batch = rows[picked.tolist()]
             images = _images(batch[recipe.data.media], recipe, inner, input_name)

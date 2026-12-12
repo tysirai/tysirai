@@ -201,7 +201,11 @@ identity holds that hash, so a changed file is a new version. A clip is written
 `<key>/<role>`: the sample whose layer `key` has that value, and its media `clips[role]`
 (`P0001/parent`). The evaluator feeds every clip of the trials to the model, alone or as a
 list of clips of different lengths when the model takes one (`ragged`), never padded, and
-scores each trial with the cosine similarity of the two embeddings (`prediction`). The run
+scores each trial with the cosine similarity of the two embeddings (`prediction`). A model
+with the outputs `left` and `right` (a trained head, `tysirai.packs.voice.kinship`) scores
+its own trials instead: each clip gives its representation as the left and as the right clip
+of a trial, and the node that gives `left` scores the trials with its method
+`score(left, right)` (for example the negative entailment energy of a hyperbolic head). The run
 records one row per trial: `left`, `right`, `label`, the score as `prediction`, the layer
 `target` of the left sample as `group`, and the two sample ids as `samples`; a trial with a
 clip whose embedding is not finite is counted in `failures` and not scored. `limit` keeps the

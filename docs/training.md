@@ -135,3 +135,46 @@ python scripts/training_cards.py tysirai/CRNN-MJST-STR --version v1 --run <out> 
    commit: a run that read an edited copy, or that did not record it, is refused. Without
    `--apply` the script prints the section and writes nothing: read it before publishing. A version whose manifest lists a
    `training.json` of its own is left unchanged.
+
+## 6. Heads on frozen embeddings (`pairs/1`)
+
+A `pairs/1` recipe trains the head of a verification model on the embeddings of a frozen
+speaker model, with training triplets: a parent, its child and the child of another family,
+with the gender and language codes of the parent and the child. The model is a graph (often a
+stack with the speaker model as a component) that gives `embedding` and the outputs `left` and
+`right` of a head of `tysirai.packs.voice.kinship` ([Voice models](voice-models.md)):
+
+```yaml
+recipe: pairs/1
+model: graphs/affine.json             # a graph file (relative to the recipe) or a model name
+slots: {speaker: tysirai/ECAPA-Speaker@v1}
+protocol: voice/kinship-matched@v1    # its dataset, key layer and clips name the clips
+split: train
+triplets:                             # in the folder of the protocol
+  file: train/kinshipvoice-matched-train-seed0.csv
+  sha256: ...
+head: head                            # the node trained by its `fit`
+seed: 0
+threads: 8                            # CPU threads of torch during `fit` (default 8)
+settings: {epochs: 15, lr: 0.001}     # passed to `fit`
+```
+
+```bash
+tysirai train recipe.yaml --out runs/affine          # CPU
+tysirai evaluate file://runs/affine/model --protocol voice/kinship-matched@v1
+```
+
+1. The triplets file has the columns `left`, `right`, `negative` (clip names `<key>/<role>`, as
+   in a trials file), `left_gender`, `right_gender`, `left_language` and `right_language`, and
+   is checked against the SHA-256 of the recipe.
+2. Every clip of the file is embedded once (output `embedding`); the head is then trained by
+   its `fit(triplets, seed=..., **settings)` alone, on CPU, from the seed of the recipe, with
+   `threads` torch threads. The thread count, the torch version and, for the null-space
+   projection, the number of BLAS threads (the head uses one) change the weights in the last
+   bits, and some heads move by up to 0.02 EER with them. With torch 2.7.1 and 8 threads, the
+   heads give the KinshipVoice numbers exactly.
+3. The output folder holds `recipe.json`, `train.json` (the model, the slots, the seed, the
+   triplets file, the framework version, the environment and what `fit` returned) and
+   `model/`. There is no resume: a head trains in seconds to minutes.
+4. `tysirai.train.pairs.train_pairs` takes `seed` and `slots` to override the recipe, and
+   `embeddings` (clip name to embedding) to train on embeddings computed elsewhere.

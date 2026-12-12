@@ -391,6 +391,18 @@ def _embedded(value: Any, media: str) -> Any:
     raise EvaluationError(f"the clip column {media!r} has no audio bytes in the split")
 
 
+def _role_head(model: GraphModel) -> Any:
+    """The node that scores the trials of a model with the outputs `left` and `right` (the
+    representation of a clip as the left and as the right clip of a trial), else `None`."""
+    outputs = model.document.outputs
+    if not {"left", "right"} <= set(outputs):
+        return None
+    head = model.executor.node(outputs["left"].partition(":")[0])
+    if not callable(getattr(head, "score", None)):
+        raise EvaluationError("the node that gives `left` has no `score(left, right)` method")
+    return head
+
+
 def _embed_clips(
     model: GraphModel,
     protocol: Protocol,
@@ -398,15 +410,18 @@ def _embed_clips(
     data: Any,
     device: torch.device,
     batch_size: int,
-) -> tuple[dict[tuple[int, str], torch.Tensor | None], torch.Tensor | None]:
+    outputs: tuple[str, ...] | None = None,
+) -> tuple[dict[tuple[int, str], Any], torch.Tensor | None]:
     """The embedding of each clip `(row, media)`, `None` when it is not finite, and the first
-    clip as a model input (for the complexity). Clips of different lengths are passed as a list
-    when the model takes one, else one at a time."""
+    clip as a model input (for the complexity). With `outputs`, the tuple of those outputs
+    for each clip instead. Clips of different lengths are passed as a list when the model
+    takes one, else one at a time."""
     from tysirai.data.audio import decode_audio
 
     (input_name,) = protocol.inputs
+    names = outputs or (protocol.prediction,)
     ragged = model.graph.accepts_ragged(input_name)
-    out: dict[tuple[int, str], torch.Tensor | None] = {}
+    out: dict[tuple[int, str], Any] = {}
     first = None
     step = batch_size if ragged else 1
     for start in range(0, len(clips), step):
@@ -416,14 +431,16 @@ def _embed_clips(
             first = waves[0][None]
         batch: Any = waves if ragged else waves[0][None]
         result = model(**{input_name: batch})
-        if protocol.prediction not in result:
-            raise EvaluationError(f"the model has no output {protocol.prediction!r}")
-        embeddings = result[protocol.prediction]
-        if len(embeddings) != len(part):
-            raise EvaluationError(f"{protocol.prediction!r} is not one embedding per clip")
-        for key, e in zip(part, embeddings, strict=True):
-            e = e.detach().float().reshape(-1).cpu()
-            out[key] = e if bool(torch.isfinite(e).all()) else None
+        values = []
+        for name in names:
+            if name not in result:
+                raise EvaluationError(f"the model has no output {name!r}")
+            if len(result[name]) != len(part):
+                raise EvaluationError(f"{name!r} is not one embedding per clip")
+            values.append([e.detach().float().reshape(-1).cpu() for e in result[name]])
+        for key, *es in zip(part, *values, strict=True):
+            finite = all(bool(torch.isfinite(e).all()) for e in es)
+            out[key] = None if not finite else (tuple(es) if outputs else es[0])
     return out, first
 
 
@@ -457,10 +474,22 @@ def _score_trials(
     wanted = {name: clip(name) for name in names}
     ids = data["sample_id"]  # the whole column, read once
     check([ids[row] for row, _ in sorted(set(wanted.values()))])
+    head = _role_head(model)
     with torch.inference_mode():
         embedded, first = _embed_clips(
-            model, protocol, sorted(set(wanted.values())), data, device, batch_size
-        )
+            model, protocol, sorted(set(wanted.values())), data, device, batch_size,
+            ("left", "right") if head is not None else None,
+        )  # fmt: skip
+        values: dict[int, float] = {}
+        scored = [
+            t for t in trials
+            if embedded[wanted[t["left"]]] is not None and embedded[wanted[t["right"]]] is not None
+        ]  # fmt: skip
+        if head is not None and scored:  # the head scores the trials row by row
+            a = torch.stack([embedded[wanted[t["left"]]][0] for t in scored]).to(device)
+            b = torch.stack([embedded[wanted[t["right"]]][1] for t in scored]).to(device)
+            found = head.score(a, b).float().cpu().tolist()
+            values = {id(t): v for t, v in zip(scored, found, strict=True)}
     groups = data[protocol.target]
     records = []
     for t in trials:
@@ -468,6 +497,8 @@ def _score_trials(
         score = (
             None
             if a is None or b is None
+            else values[id(t)]
+            if head is not None
             else float(torch.nn.functional.cosine_similarity(a, b, dim=0))
         )
         left, right = wanted[t["left"]][0], wanted[t["right"]][0]
