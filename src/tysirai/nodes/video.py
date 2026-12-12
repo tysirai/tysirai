@@ -7,9 +7,10 @@
     video.VideoMAEClassifierHead@1  tokens  ->  logits: the head of VideoMAEForVideoClassification
     video.R3D18@1                   pixels  ->  logits: torchvision R3D-18
 
-The clips come from `tysirai.data.video.decode_video`. The processor upsamples small clips
-(the 32 x 32 eye crops of the blink datasets) to 224 x 224, the input size of VideoMAE. The
-models are built from their architecture only; their weights come from a checkpoint.
+The caller supplies the decoded clips (a dataset decoder is planned in #261). The processor
+upsamples small clips (the 32 x 32 eye crops of the blink datasets) to 224 x 224, the input
+size of VideoMAE. The models are built from their architecture only; their weights come from
+a checkpoint.
 
 Built on: numpy, torch, torchvision, transformers (`VideoMAEImageProcessor`, `VideoMAEModel`).
 """
