@@ -5,7 +5,7 @@ A pipeline is one graph file that also reads the video and writes the results: a
 ```bash
 tysirai run examples/pipelines/face_age_video.json --set video.path=clip.mp4
 tysirai run examples/pipelines/face_age_video.json --set video.path=null --set video.camera=0 --stream
-tysirai run examples/pipelines/face_demo_full.json --set video.path=clip.mp4 --do "gallery people/" --trust-code
+tysirai run examples/pipelines/face_demo_full.json --set video.path=clip.mp4 --do "gallery people/"
 ```
 
 ## 1. The file
@@ -57,7 +57,7 @@ With `realtime`, a file is read at its own frame rate in `--stream` mode, as a c
 ## 5. Before a run: `tysirai doctor`
 
 ```bash
-tysirai doctor examples/stacks/face_demo.json --device cuda:0 --trust-code --input clip.mp4 --fps 30
+tysirai doctor examples/stacks/face_demo.json --device cuda:0 --input clip.mp4 --fps 30
 ```
 
 The doctor checks the machine and a stack, and prints one line per check (`ok`, `warn` or `fail`), with a fix for each one that is not `ok`. It changes nothing on the machine, and exits with 1 when a check fails (`--json` for a machine-readable list).

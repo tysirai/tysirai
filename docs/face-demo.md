@@ -25,10 +25,10 @@ The script and the stack are in the repository, not in the package: run them fro
 ```bash
 git clone https://github.com/tysirai/tysirai && cd tysirai
 pip install -e ".[face,tracking,vision]"
-python scripts/face_demo.py VIDEO --log faces.jsonl --video-out annotated.mp4 --trust-code
+python scripts/face_demo.py VIDEO --log faces.jsonl --video-out annotated.mp4
 ```
 
-The script wraps the stack in a [pipeline](pipelines.md) and runs it: the stack between the video source `io.Video@1` and the sinks `face.DemoLog@1` and `face.DemoVideo@1`, with `gallery DIR` run before the start for `--gallery`. For the default stack this is `examples/pipelines/face_demo_full.json`, so the same demo also runs as `tysirai run examples/pipelines/face_demo_full.json --set video.path=VIDEO --set log.path=faces.jsonl --set annotated.path=annotated.mp4 --trust-code`.
+The script wraps the stack in a [pipeline](pipelines.md) and runs it: the stack between the video source `io.Video@1` and the sinks `face.DemoLog@1` and `face.DemoVideo@1`, with `gallery DIR` run before the start for `--gallery`. For the default stack this is `examples/pipelines/face_demo_full.json`, so the same demo also runs as `tysirai run examples/pipelines/face_demo_full.json --set video.path=VIDEO --set log.path=faces.jsonl --set annotated.path=annotated.mp4`.
 
 1. `VIDEO` is a video file, or the number of a camera (`0`).
 2. The log has one JSON line per face and frame: `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and with a gallery `identity`, `similarity` and `gallery`, the number of the gallery that gave the match (1 for `--gallery`, then one more for each `gallery DIR` command), so a match after a live change can be traced to the gallery that made it. Its first line gives the version of TysirAI, the mode, the frame rate, the number of people in the gallery, `min_quality` and, per component (`det`, `age`), the model of its slot and, for a published one, the host, the revision and the SHA-256 of each of its files as loaded (`models`), so a recording can be traced to the exact weights. The quality and recognition models are pinned in the code of the nodes (a file SHA-256 and a commit, Section 3), so the version of TysirAI names them; they are not listed in `models`.
