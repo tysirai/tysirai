@@ -14,6 +14,7 @@ The packs have no movie identity, so the split is not subject-disjoint.
 
 writes one sample id per line (`<span>/train-sub.txt`, `<span>/val.txt`, the format of the
 benchmark files of the catalog) and `summary.json` with the counts and the SHA-256 of each file.
+The `--out` folder must be new or empty.
 """
 
 from __future__ import annotations
@@ -74,6 +75,8 @@ def main() -> None:
     args = parser.parse_args()
     if not 0 < args.fraction < 1:
         raise SystemExit("--fraction must be between 0 and 1")
+    if args.out.exists() and any(args.out.iterdir()):  # never replace a verified set in part
+        raise SystemExit(f"{args.out} is not empty: give a new folder")
 
     splits = {p: read(p) for p in args.parquet}
     shots = {r["shot"]: r["label"] for rows in splits.values() for r in rows}

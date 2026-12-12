@@ -54,6 +54,8 @@ def test_shots_stay_together_and_classes_are_stratified(tmp_path: Path) -> None:
     assert summary["sources"]["span13"]["file"] == "t13.parquet"
     assert summary["sources"]["span13"]["val"]["size"] == 12  # 6 shots, both eyes
     assert run(tmp_path, "b") == summary  # the same draw
+    with pytest.raises(subprocess.CalledProcessError):  # a folder with a set: never replaced
+        run(tmp_path, "b")
     write(tmp_path / "t10.parquet", 13)  # two inputs of one span: refused, nothing written
     with pytest.raises(subprocess.CalledProcessError):
         run(tmp_path, "c")
