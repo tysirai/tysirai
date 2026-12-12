@@ -78,6 +78,8 @@ class GraphModel(nn.Module):
         """Node arguments changed at load time (`{"processing.keep_ratio": True}`)."""
         self.components: dict[str, str] = {}
         """Sub-graph node name to the model it was built from, for a stack (`core.compose`)."""
+        self.oracle_nodes: frozenset[str] = frozenset()
+        """Nodes that a slot of `compose` replaced by an oracle (`tysirai.nodes.oracle`)."""
         self.component_provenance: dict[str, dict[str, Any]] = {}
         """Sub-graph node name to the `provenance` of its published component, for a stack."""
         self.card: Any = None
