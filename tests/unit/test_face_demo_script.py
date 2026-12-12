@@ -66,6 +66,9 @@ def test_recognition_outputs_of_another_node_are_not_given_to_the_sinks() -> Non
     doc = face_demo.pipeline(stack, "clip.mp4", "faces.jsonl", "out.mp4")
     for sink in ("log", "annotated"):
         assert not {"identity", "similarity", "gallery"} & set(doc["nodes"][sink]["inputs"])
+    sink = pack.DemoLog.__new__(pack.DemoLog)
+    sink.node = object()  # a node named `gallery` that is not a gallery: no names
+    assert sink.names == []
 
 
 def test_a_missing_age_is_json_null() -> None:
