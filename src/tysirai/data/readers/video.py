@@ -5,10 +5,11 @@ Built on: OpenCV (`cv2.VideoCapture`), torch.
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Generator
 from dataclasses import dataclass
-from pathlib import Path, PurePath
+from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 import torch
@@ -28,8 +29,8 @@ class Frame:
 
 def redact(value: object) -> object:
     """`value` without the user and password of a URL (`rtsp://user:pass@host`)."""
-    if isinstance(value, PurePath):  # a path is written as its text (the JSONL header)
-        return str(value)
+    if isinstance(value, os.PathLike):  # a path is written as its text, masked as one
+        value = os.fsdecode(value)
     if not isinstance(value, str):
         return value
     try:

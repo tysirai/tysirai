@@ -105,10 +105,11 @@ class JSONL:
         self.file: Any = None
 
     def start(self, info: dict[str, Any]) -> None:
+        line = json.dumps(info, ensure_ascii=False) if self.header else None  # fails first
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.file = open(self.path, "w", encoding="utf-8")  # noqa: SIM115 (closed by close)
-        if self.header:
-            self._line(info)
+        if line is not None:
+            self.file.write(line + "\n")
 
     def _line(self, data: dict[str, Any]) -> None:
         self.file.write(json.dumps(data, ensure_ascii=False) + "\n")

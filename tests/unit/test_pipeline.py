@@ -236,6 +236,18 @@ def test_jsonl_writes_a_header_and_one_line_per_row(tmp_path: Path) -> None:
     ]
 
 
+def test_jsonl_leaves_the_file_as_it_is_when_the_header_cannot_be_written(
+    tmp_path: Path,
+) -> None:
+    from tysirai.runtime.sinks import JSONL
+
+    log = tmp_path / "log.jsonl"
+    log.write_text("kept\n")
+    with pytest.raises(TypeError):
+        JSONL(str(log)).start({"bad": object()})
+    assert log.read_text() == "kept\n"
+
+
 def test_the_video_writer_draws_the_boxes_and_labels(tmp_path: Path) -> None:
     cv2 = pytest.importorskip("cv2")
     from tysirai.runtime.sinks import VideoWriter, annotate
@@ -331,6 +343,12 @@ def test_the_header_hides_the_password_of_a_url() -> None:
     assert _redact("rtsp://admin:secret@10.0.0.2/live") == "rtsp://***@10.0.0.2/live"
     assert _redact("clip.mp4") == "clip.mp4" and _redact(3) == 3
     assert _redact(Path("out") / "log.jsonl") == str(Path("out") / "log.jsonl")
+
+    class Target:  # any os.PathLike, not only pathlib
+        def __fspath__(self) -> str:
+            return "rtsp://u:p@cam/live"
+
+    assert _redact(Target()) == "rtsp://***@cam/live"
     for kept in ("rtsp://camera.example?contact=alice@example.net", "rtsp://h/x#a@b"):
         assert _redact(kept) == kept  # no user in the authority
     assert _redact("rtsp://u:p@h/x?a=1#f") == "rtsp://***@h/x?a=1#f"
