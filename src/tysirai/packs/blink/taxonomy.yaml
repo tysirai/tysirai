@@ -1,0 +1,12 @@
+# Taxonomy of the blink pack. A model classifies a short clip of one eye as a blink (1) or not
+# (0). Methods: videomae: Tong et al., NeurIPS 2022. r3d: Tran et al., CVPR 2018.
+schema: taxonomy/1
+version: 1
+tasks:
+  video/blink/classification:
+    roles:
+      backbone: [videomae, r3d]
+      pooling: [mean]
+      temporal: [temporal_difference, transformer_encoder]
+      head: [mlp, linear]
+methods: [videomae, r3d]

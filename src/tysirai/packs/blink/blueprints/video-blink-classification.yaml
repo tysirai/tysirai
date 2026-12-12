@@ -1,0 +1,10 @@
+# How a blink classifier is assembled: a video backbone, optionally one token per time step
+# and temporal modules over them, then a head.
+schema: blueprint/1
+blueprint: video/blink/classification
+version: 1
+roles:
+  backbone: {required: true, families: [videomae, r3d]}
+  pooling: {required: false, families: [mean]}
+  temporal: {required: false, families: [temporal_difference, transformer_encoder]}
+  head: {required: true, families: [mlp, linear]}

@@ -1,6 +1,8 @@
 # Video nodes
 
-The video nodes make clips of a dataset ready for a video backbone. A clip is read with
+The video nodes make clips of a dataset ready for a video backbone (Sections 1 and 2) and
+classify them (Sections 3 to 7); the blink pack adds two temporal nodes and its graphs
+(Section 8). A clip is read with
 `tysirai.data.video.decode_video` as uint8 RGB frames `(T, 3, H, W)` ([data](data.md)). The
 nodes need the `video` extra: `pip install 'tysirai[video]'` (PyAV, transformers, torchvision).
 
@@ -40,3 +42,78 @@ The defaults are those of the VideoMAE Kinetics checkpoints. Small clips are ups
 32 x 32 eye crops of the blink datasets become 224 x 224. The node uses the torchvision backend
 of transformers; it equals the PIL backend within 1e-6 when the resize factor is an integer
 (32 to 224), and otherwise a pixel may differ by one uint8 level before normalization.
+
+## 3. `video.VideoMAE@1`
+
+`transformers.VideoMAEModel`, built from its configuration; the weights come from a
+checkpoint. Role `backbone`, family `videomae`.
+
+| Port | Type | Content |
+|---|---|---|
+| in `pixels` | `B, T, 3, H, W` float32 | the processor output |
+| out `tokens` | `B, N, D` | the tokens of the last layer, `N = T / tubelet_size * S`, `S` patches per frame (196 at 224 x 224) |
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `num_frames` | 16 | clip length; the fixed sin-cos position table is made for it |
+| `config` | VideoMAE-Base | fields of the `config.json` of the checkpoint |
+
+With `use_mean_pooling` (the Kinetics checkpoints) the model has no final LayerNorm, so the
+tokens are not normalized.
+
+## 4. `video.TemporalTokens@1`
+
+One token per tubelet: the tokens as `(B, T', S, D)`, averaged over the `S` patches, with
+`T' = num_frames / tubelet_size`. A token count that `T'` does not divide is refused. Role
+`pooling`, family `mean`. Arguments `num_frames` (16) and `tubelet_size` (2). `glue.Mean@1`
+then averages the steps `(B, T', D)` into `(B, D)`.
+
+## 5. `video.VideoMAEClassifierHead@1`
+
+The head of `VideoMAEForVideoClassification` with mean pooling: the mean of all tokens,
+`fc_norm` (a LayerNorm whose weights come from the checkpoint) and a linear layer. Outputs
+`logits`, and the optional `probs` and `label`, as `cls.LinearHead@1`. Role `head`, family
+`linear`. Arguments `dim` (768), `num_classes` (2), `eps` (1e-5).
+
+## 6. `cls.MLPHead@1`
+
+LayerNorm, Linear to `hidden`, GELU, Dropout, Linear to `num_classes`; outputs as
+`cls.LinearHead@1`. Role `head`, family `mlp`. Arguments `in_features`, `hidden`,
+`num_classes`, `dropout` (0).
+
+## 7. `video.R3D18@1`
+
+torchvision R3D-18 with a new `fc` of `num_classes` (2) outputs; the clips `(B, T, C, H, W)`
+are given to it as `(B, C, T, H, W)`. Roles `backbone` (family `r3d`) and `head` (`linear`).
+The blink graph feeds it the VideoMAE processor output (ImageNet mean and std, 224 x 224), not
+the normalization R3D-18 was trained with.
+
+## 8. The blink pack
+
+Task `video/blink/classification`: a short clip of one eye, blink (1) or not (0). Two nodes
+work on one token per step `(B, T', D)`:
+
+1. `blink.TDM@1(dim=768)`: `d_t = h_{t+1} - h_t`, the last difference repeated, and the output
+   `h + Linear(d)`; with one step, `h` is given unchanged. Role `temporal`, family
+   `temporal_difference`.
+2. `blink.TemporalEncoder@1(dim=768, layers=2, heads=8, ffn=3072, dropout=0.1)`:
+   `nn.TransformerEncoder` of post-norm layers with ReLU. Role `temporal`, family
+   `transformer_encoder`.
+
+The graphs, in `src/tysirai/packs/blink/graphs/`, all start with `video.SampleOrPad@1` and
+`video.VideoMAEProcessor@1`:
+
+| Graph | Temporal difference | Temporal encoder | Head | Frames |
+|---|---|---|---|---|
+| `videomae-baseline` | no | no | `video.VideoMAEClassifierHead@1` | 16 |
+| `videomae-mlp` | no | no | MLP | 16 |
+| `blinkvideomae-tdm` | yes | no | MLP | 16 |
+| `blinkvideomae-enc` | no | 2 layers | MLP | 16 |
+| `blinkvideomae-tdm-enc` | yes | 2 layers | MLP | 16 |
+| `r3d18` | | | `video.R3D18@1` | 16 |
+| `blinkvideomae-tdm-10` | yes | no | MLP | 10 |
+| `blinkvideomae-tdm-enc-10` | yes | 2 layers | MLP | 10 |
+
+The MLP head has 384 hidden units and a dropout of 0.3. `tests/equivalence/test_blink_reference.py`
+compares the VideoMAE graphs with the models of the reference code (parameter counts and
+logits) when that code is given (`TYSIRAI_BLINK_REFERENCE`).

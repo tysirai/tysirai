@@ -1,26 +1,49 @@
 """Video preprocessing nodes: clips of a dataset made ready for a video backbone.
 
-    video.SampleOrPad@1        clips (B, T, 3, H, W) uint8, or a list of clips  ->  (B, N, 3, H, W)
-    video.VideoMAEProcessor@1  (B, T, 3, H, W) uint8  ->  (B, T, 3, 224, 224) float32
+    video.SampleOrPad@1             clips (B, T, 3, H, W) uint8, or a list  ->  (B, N, 3, H, W)
+    video.VideoMAEProcessor@1       (B, T, 3, H, W) uint8  ->  (B, T, 3, 224, 224) float32
+    video.VideoMAE@1                pixels  ->  tokens (B, T' * S, D), T' = T / tubelet_size
+    video.TemporalTokens@1          tokens  ->  (B, T', D), the mean over the S patches
+    video.VideoMAEClassifierHead@1  tokens  ->  logits: the head of VideoMAEForVideoClassification
+    video.R3D18@1                   pixels  ->  logits: torchvision R3D-18
 
 The clips come from `tysirai.data.video.decode_video`. The processor upsamples small clips
-(the 32 x 32 eye crops of the blink datasets) to 224 x 224, the input size of VideoMAE.
+(the 32 x 32 eye crops of the blink datasets) to 224 x 224, the input size of VideoMAE. The
+models are built from their architecture only; their weights come from a checkpoint.
 
-Built on: numpy, torch, transformers (`VideoMAEImageProcessor`).
+Built on: numpy, torch, torchvision, transformers (`VideoMAEImageProcessor`, `VideoMAEModel`).
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
 import numpy as np
 import torch
+from torch import nn
 
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
-from tysirai.core.types import Port, Tensor
+from tysirai.core.types import Port, Tensor, register_tag
 
-__all__ = ["SampleOrPad", "VideoMAEProcessor", "sample_or_pad"]
+__all__ = [
+    "R3D18",
+    "SampleOrPad",
+    "TemporalTokens",
+    "VideoMAE",
+    "VideoMAEClassifierHead",
+    "VideoMAEProcessor",
+    "sample_or_pad",
+]
+
+TOKENS = register_tag("video.tokens")
+_PIXELS = Tensor("B", "T", "C", "H", "W", dtype="float32", semantic="video")
+_LOGITS: dict[str, Port] = {
+    "logits": Tensor("B", "C", semantic="cls.logits"),
+    "probs": Tensor("B", "C", semantic="cls.probs", optional=True),
+    "label": Tensor("B", dtype="int64", semantic="cls.label", optional=True),
+}
 
 _CLIPS = Tensor("B", "T", "C", "H", "W", dtype="uint8", semantic="video")
 
@@ -113,3 +136,97 @@ class VideoMAEProcessor(Node):
             return {"pixels": video.new_zeros(empty, dtype=torch.float32)}
         out = self.processor(list(video), return_tensors="pt", device=video.device)
         return {"pixels": out["pixel_values"].to(video.device)}
+
+
+def _classes(node: Node, logits: torch.Tensor) -> dict[str, Any]:
+    """The outputs of a classifier, as `cls.LinearHead@1` gives them."""
+    out: dict[str, Any] = {"logits": logits}
+    if "probs" in node.wanted:
+        out["probs"] = torch.softmax(logits, dim=-1)
+    if "label" in node.wanted:
+        out["label"] = logits.argmax(dim=-1)
+    return out
+
+
+@register_node("video.VideoMAE@1", roles={"backbone": "videomae"}, method="videomae")
+class VideoMAE(Node):
+    """`transformers.VideoMAEModel`: the tokens of the last layer, `(B, T' * S, D)`.
+
+    `config` holds the fields of the `config.json` of a checkpoint (the defaults are those of
+    VideoMAE-Base); `num_frames` overrides its clip length, and the fixed sin-cos position
+    table is made for it. With `use_mean_pooling` (the Kinetics checkpoints) the model has no
+    final LayerNorm, so the tokens are not normalized."""
+
+    inputs: ClassVar[dict[str, Port]] = {"pixels": _PIXELS}
+    outputs: ClassVar[dict[str, Port]] = {"tokens": Tensor("B", "N", "D", semantic=TOKENS)}
+
+    def __init__(self, num_frames: int = 16, config: Mapping[str, Any] | None = None) -> None:
+        super().__init__()
+        from transformers import VideoMAEConfig, VideoMAEModel
+
+        settings = VideoMAEConfig.from_dict({**dict(config or {}), "num_frames": num_frames})
+        self.net = VideoMAEModel(settings)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"tokens": self.net(pixel_values=inputs["pixels"]).last_hidden_state}
+
+
+@register_node("video.TemporalTokens@1", roles={"pooling": "mean"})
+class TemporalTokens(Node):
+    """One token per tubelet: the tokens `(B, T' * S, D)` as `(B, T', S, D)`, averaged over the
+    `S` patches, with `T' = num_frames / tubelet_size`. A token count that `T'` does not divide
+    is refused."""
+
+    inputs: ClassVar[dict[str, Port]] = {"tokens": Tensor("B", "N", "D", semantic=TOKENS)}
+    outputs: ClassVar[dict[str, Port]] = {"tokens": Tensor("B", "T", "D", semantic=TOKENS)}
+
+    def __init__(self, num_frames: int = 16, tubelet_size: int = 2) -> None:
+        super().__init__()
+        if num_frames < tubelet_size or num_frames % tubelet_size:
+            raise ValueError(f"num_frames {num_frames} is not a multiple of {tubelet_size}")
+        self.steps = num_frames // tubelet_size
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        tokens = inputs["tokens"]
+        batch, count, dim = tokens.shape
+        if count % self.steps:
+            raise ValueError(f"tokens: {count} tokens are not {self.steps} steps of equal size")
+        return {"tokens": tokens.view(batch, self.steps, count // self.steps, dim).mean(dim=2)}
+
+
+@register_node("video.VideoMAEClassifierHead@1", roles={"head": "linear"})
+class VideoMAEClassifierHead(Node):
+    """The head of `VideoMAEForVideoClassification` with mean pooling: the mean of all tokens,
+    `fc_norm` (a LayerNorm, loaded from the checkpoint) and a linear layer."""
+
+    inputs: ClassVar[dict[str, Port]] = {"tokens": Tensor("B", "N", "D", semantic=TOKENS)}
+    outputs: ClassVar[dict[str, Port]] = _LOGITS
+    sizes: ClassVar[dict[str, str]] = {"D": "dim", "C": "num_classes"}
+
+    def __init__(self, dim: int = 768, num_classes: int = 2, eps: float = 1e-5) -> None:
+        super().__init__()
+        self.fc_norm = nn.LayerNorm(dim, eps=eps)
+        self.classifier = nn.Linear(dim, num_classes)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return _classes(self, self.classifier(self.fc_norm(inputs["tokens"].mean(dim=1))))
+
+
+@register_node("video.R3D18@1", roles={"backbone": "r3d", "head": "linear"}, method="r3d")
+class R3D18(Node):
+    """torchvision R3D-18 with a new `fc` of `num_classes` outputs. The clips `(B, T, C, H, W)`
+    are given to it as `(B, C, T, H, W)`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"pixels": _PIXELS}
+    outputs: ClassVar[dict[str, Port]] = _LOGITS
+    sizes: ClassVar[dict[str, str]] = {"C": "num_classes"}
+
+    def __init__(self, num_classes: int = 2) -> None:
+        super().__init__()
+        from torchvision.models.video import r3d_18
+
+        self.net = r3d_18(weights=None)
+        self.net.fc = nn.Linear(self.net.fc.in_features, num_classes)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return _classes(self, self.net(inputs["pixels"].permute(0, 2, 1, 3, 4)))

@@ -6,6 +6,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Blink pack (#267, [video nodes](docs/video-nodes.md), Sections 3 to 8): task
+  `video/blink/classification`, the nodes `video.VideoMAE@1`, `video.TemporalTokens@1`,
+  `video.VideoMAEClassifierHead@1`, `video.R3D18@1`, `cls.MLPHead@1`, `glue.Mean@1`,
+  `blink.TDM@1` and `blink.TemporalEncoder@1`, and eight graphs, from the VideoMAE baseline
+  to the temporal difference and temporal encoder variants and R3D-18.
 - Video preprocessing nodes (#263, [video nodes](docs/video-nodes.md)): `video.SampleOrPad@1`
   gives every clip a fixed number of frames, and `video.VideoMAEProcessor@1` applies the
   VideoMAE image processor of transformers to every frame. The `video` extra installs
