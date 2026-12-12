@@ -3,8 +3,9 @@
     video.SampleOrPad@1        clips (B, T, 3, H, W) uint8, or a list of clips  ->  (B, N, 3, H, W)
     video.VideoMAEProcessor@1  (B, T, 3, H, W) uint8  ->  (B, T, 3, 224, 224) float32
 
-The clips come from `tysirai.data.video.decode_video`. The processor upsamples small clips
-(the 32 x 32 eye crops of the blink datasets) to 224 x 224, the input size of VideoMAE.
+The caller supplies the decoded clips (a dataset decoder is planned in #261). The processor
+upsamples small clips (the 32 x 32 eye crops of the blink datasets) to 224 x 224, the input
+size of VideoMAE.
 
 Built on: numpy, torch, transformers (`VideoMAEImageProcessor`).
 """
