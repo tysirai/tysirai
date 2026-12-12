@@ -18,7 +18,9 @@ assert _spec is not None and _spec.loader is not None
 face_demo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(face_demo)
 
-DEMO_INPUTS = type("Document", (), {"inputs": {"images": "image", "frames": "frame_index"}})()
+DEMO_INPUTS = type(
+    "Document", (), {"inputs": {"images": "image", "frames": "frame_index"}, "nodes": {}}
+)()
 
 
 def test_a_missing_age_is_json_null() -> None:

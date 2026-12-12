@@ -96,6 +96,29 @@ def test_lifo_input_drops_old_items_and_paths_stay_aligned() -> None:
         assert torch.equal(out["out"], eager(x=x)["out"])
 
 
+def test_a_lifo_key_must_have_one_reader() -> None:
+    """`j` joins `x` with the slow path `p`: with two LIFO links on `x`, `j` gets a newer `x`
+    than `p` has done and waits; with both readers in one executor, every item is aligned."""
+    doc: dict[str, Any] = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {
+            "p": {"type": "streamtest.Affine@1", "inputs": {"x": "x"}},
+            "j": {"type": "streamtest.Add@1", "inputs": {"a": "x", "b": "p:y"}},
+        },
+        "outputs": {"out": "j:y"},
+        "runtime": {"edges": {"x": {"policy": "LIFO", "max": 1}}},
+    }
+    with pytest.raises(ValueError, match="one executor"):
+        StreamExecutor(Graph.build(doc))
+    stream = StreamExecutor(Graph.build(doc), executors={"frame": ["p", "j"]})
+    stream.eager.node("p").delay = 0.01
+    got = list(stream.run_indexed(items(100)))
+    assert 0 < len(got) < 100
+    for seq, out in got:  # j = x + (2x + 1) of the same input
+        assert torch.equal(out["out"], torch.full((2, 3), 3.0 * seq + 1))
+
+
 def test_reuses_an_executor_and_overrides_edges() -> None:
     from tysirai.core.schema.runtime import EdgeSpec
 

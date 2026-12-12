@@ -89,6 +89,15 @@ class StreamExecutor:
         self.reads[""] = sorted(set(graph.document.outputs.values()))
         runtime = graph.document.runtime
         self.edges = {**(runtime.edges if runtime is not None else {}), **(edges or {})}
+        for key in {k for keys in self.reads.values() for k in keys}:
+            readers = [g or "the graph outputs" for g, keys in self.reads.items() if key in keys]
+            if self._policy(key) == "LIFO" and len(readers) > 1:
+                # each reader would drop other items, and a join of their paths waits for an
+                # item that one of them dropped: the run stalls and can deadlock
+                raise ValueError(
+                    f"the LIFO key {key!r} is read by {len(readers)} executors {readers}; "
+                    "put its readers in one executor"
+                )
         for group, keys in self.reads.items():
             # shortcut: a step needs one streaming link to know its input; nodes without
             # inputs and CONSTANT-only readers are rejected until a demo needs them

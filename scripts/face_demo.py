@@ -273,7 +273,10 @@ def streamed(
     # the frame index is small: a long FIFO, so the source never waits for the tracker
     edges = {"images": EdgeSpec(policy="LIFO", max=1), "frames": EdgeSpec(max=4096)}
     edges = {name: edge for name, edge in edges.items() if name in stack.document.inputs}
-    stream = StreamExecutor(stack.executor, edges=edges)
+    # every node that reads the frame runs in one executor, on the same frame: two LIFO links
+    # would drop different frames, and the alignment would wait for a frame the detector skipped
+    frame = [n for n, spec in stack.document.nodes.items() if "images" in spec.inputs.values()]
+    stream = StreamExecutor(stack.executor, executors={"frame": frame}, edges=edges)
     detector = detector_node(stack.executor)
     paused = paused or threading.Event()
     threading.Thread(
