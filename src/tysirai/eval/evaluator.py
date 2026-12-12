@@ -15,6 +15,12 @@ sample (a tensor, or a list); NaN or `None` is an answer without a number. A det
 protocol records per image the boxes the model keeps (`x, y, w, h, score`) and scores the set
 with average precision.
 
+A verification protocol reads the trials file of each dataset (checked against its SHA-256),
+feeds every clip that a trial names to the model, one clip at a time or as a list when the
+model takes clips of different lengths, and scores each trial with the cosine similarity of the
+two embeddings. Its predictions file has one row per trial (`left`, `right`, `label`, the
+`prediction` score, and `samples`, the two sample ids); `limit` keeps the first trials.
+
 The run is identified by a hash of the model, the protocol, the data, the limit and the
 framework version (`tysirai.runs.store`): when the store already has that
 run, it is returned without evaluating again. An interrupted run resumes at the first dataset
@@ -30,6 +36,7 @@ Built on: torch, torchvision (`pil_to_tensor`), datasets, the protocol and the r
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -350,6 +357,132 @@ def _check_training_data(
             )
 
 
+def _read_trials(protocol: Protocol, entry: Any) -> list[dict[str, str]]:
+    """The trials of a dataset, after checking the SHA-256 of the file against the protocol."""
+    import csv
+    import io
+
+    path = protocol.trials_path(entry)
+    if not path.is_file():
+        raise EvaluationError(f"{entry.name}: the trials file {path} is missing")
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != entry.trials.sha256:
+        raise EvaluationError(
+            f"{entry.name}: {path.name} does not have the SHA-256 of the protocol"
+        )
+    rows = list(csv.DictReader(io.StringIO(data.decode("utf-8"))))
+    if not rows or not {"left", "right", "label"} <= set(rows[0]):
+        raise EvaluationError(f"{entry.name}: {path.name} has no rows `left,right,label`")
+    bad = next((i for i, row in enumerate(rows) if row["label"] not in ("0", "1")), None)
+    if bad is not None:
+        raise EvaluationError(
+            f"{entry.name}: {path.name}, trial {bad}: label {rows[bad]['label']!r} is not 0 or 1"
+        )
+    return rows
+
+
+def _embedded(value: Any, media: str) -> Any:
+    """A clip only as bytes in the split (checked by its SHA-256): never a path, which could
+    name a file outside the copy or change without changing the run id."""
+    if isinstance(value, dict) and (value.get("bytes") or "array" in value):
+        return value
+    if isinstance(value, bytes | bytearray):
+        return value
+    raise EvaluationError(f"the clip column {media!r} has no audio bytes in the split")
+
+
+def _embed_clips(
+    model: GraphModel,
+    protocol: Protocol,
+    clips: list[tuple[int, str]],
+    data: Any,
+    device: torch.device,
+    batch_size: int,
+) -> tuple[dict[tuple[int, str], torch.Tensor | None], torch.Tensor | None]:
+    """The embedding of each clip `(row, media)`, `None` when it is not finite, and the first
+    clip as a model input (for the complexity). Clips of different lengths are passed as a list
+    when the model takes one, else one at a time."""
+    from tysirai.data.audio import decode_audio
+
+    (input_name,) = protocol.inputs
+    ragged = model.graph.accepts_ragged(input_name)
+    out: dict[tuple[int, str], torch.Tensor | None] = {}
+    first = None
+    step = batch_size if ragged else 1
+    for start in range(0, len(clips), step):
+        part = clips[start : start + step]
+        waves = [decode_audio(_embedded(data[row][media], media)).to(device) for row, media in part]
+        if first is None:
+            first = waves[0][None]
+        batch: Any = waves if ragged else waves[0][None]
+        result = model(**{input_name: batch})
+        if protocol.prediction not in result:
+            raise EvaluationError(f"the model has no output {protocol.prediction!r}")
+        embeddings = result[protocol.prediction]
+        if len(embeddings) != len(part):
+            raise EvaluationError(f"{protocol.prediction!r} is not one embedding per clip")
+        for key, e in zip(part, embeddings, strict=True):
+            e = e.detach().float().reshape(-1).cpu()
+            out[key] = e if bool(torch.isfinite(e).all()) else None
+    return out, first
+
+
+def _score_trials(
+    model: GraphModel,
+    protocol: Protocol,
+    entry: Any,
+    data: Any,
+    limit: int | None,
+    device: torch.device,
+    batch_size: int,
+    check: Callable[[list[str]], None],
+) -> tuple[list[dict[str, Any]], torch.Tensor | None]:
+    """The records of the trials of one dataset (see the module docstring); `check` takes the
+    sample ids of the clips before any is decoded."""
+    assert protocol.verification is not None
+    spec = protocol.verification
+    trials = _read_trials(protocol, entry)[:limit]
+    keys = list(data[spec.key])
+    rows = {k: i for i, k in enumerate(keys)}
+    if len(rows) != len(keys):
+        raise EvaluationError(f"{entry.name}: the layer {spec.key!r} repeats a value")
+
+    def clip(name: str) -> tuple[int, str]:
+        key, _, role = name.rpartition("/")
+        if key not in rows or role not in spec.clips:
+            raise EvaluationError(f"{entry.name}: the trial clip {name!r} is not in the dataset")
+        return rows[key], spec.clips[role]
+
+    names = sorted({t[side] for t in trials for side in ("left", "right")})
+    wanted = {name: clip(name) for name in names}
+    ids = data["sample_id"]  # the whole column, read once
+    check([ids[row] for row, _ in sorted(set(wanted.values()))])
+    with torch.inference_mode():
+        embedded, first = _embed_clips(
+            model, protocol, sorted(set(wanted.values())), data, device, batch_size
+        )
+    groups = data[protocol.target]
+    records = []
+    for t in trials:
+        a, b = embedded[wanted[t["left"]]], embedded[wanted[t["right"]]]
+        score = (
+            None
+            if a is None or b is None
+            else float(torch.nn.functional.cosine_similarity(a, b, dim=0))
+        )
+        left, right = wanted[t["left"]][0], wanted[t["right"]][0]
+        records.append({
+            "left": t["left"], "right": t["right"], "label": int(t["label"]),
+            "prediction": score, "group": groups[left], "samples": [ids[left], ids[right]],
+        })  # fmt: skip
+    return records, first
+
+
+def _scored_ids(records: list[dict[str, Any]]) -> list[str]:
+    """The sample ids of the records of a run: each trial names two samples."""
+    return [i for r in records for i in r.get("samples", [r.get("sample_id")])]
+
+
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
@@ -450,7 +583,7 @@ def evaluate(
     existing = store.get(rid)
     if existing is not None:
         for entry, srcs in sources:  # the samples the stored run scored
-            scored = [r["sample_id"] for r in existing.predictions(entry.name)]
+            scored = _scored_ids(existing.predictions(entry.name))
             _check_training_data(model, entry, srcs, scored)
         say(f"run {rid} exists; reused")
         return existing
@@ -458,7 +591,7 @@ def evaluate(
         existing = store.get(rid)
         if existing is not None:
             for entry, srcs in sources:
-                scored = [r["sample_id"] for r in existing.predictions(entry.name)]
+                scored = _scored_ids(existing.predictions(entry.name))
                 _check_training_data(model, entry, srcs, scored)
             say(f"run {rid} was made meanwhile; reused")
             return existing
@@ -505,6 +638,27 @@ def _make_run(
     for entry, srcs in sources:
         target = work / "predictions" / f"{entry.name}.jsonl"
         data = _read_all(srcs, registry)
+        if protocol.is_verification:
+            records = _read_jsonl(target) if target.is_file() else []
+            if records and len(records) == len(_read_trials(protocol, entry)[:limit]):
+                say(f"{entry.name}: {len(records)} trials kept from an earlier attempt")
+            else:
+                records, first = _score_trials(
+                    model, protocol, entry, data, limit, torch_device, batch_size,
+                    functools.partial(_check_training_data, model, entry, srcs),
+                )  # fmt: skip
+                if sample_input is None and first is not None:
+                    sample_input = {input_name: first}
+                _write_jsonl(target, records)
+            _check_training_data(model, entry, srcs, _scored_ids(records))
+            trials = protocol.score_trials(
+                [r["prediction"] for r in records], [r["label"] for r in records]
+            )
+            scores[entry.name] = trials
+            value = trials.get(protocol.primary)
+            shown = "none" if value is None else f"{value:.4f}"
+            say(f"{entry.name}: {protocol.primary} {shown} ({trials.n} of {len(records)} trials)")
+            continue
         n = len(data) if limit is None else min(limit, len(data))
         cache = None
         ids = data["sample_id"][:n]
@@ -583,13 +737,7 @@ def _make_run(
                     if found is not None:
                         record["found"] = found[i]
                     records.append(record)
-            tmp = target.with_suffix(".tmp")
-            tmp.write_text(
-                "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records),
-                encoding="utf-8",
-                newline="\n",
-            )
-            tmp.replace(target)
+            _write_jsonl(target, records)
         if sample_input is None and n:  # predictions kept from an earlier attempt
             first = _to_tensor(data[0][media_name]).to(torch_device)
             if prefix is None or protocol.prefix is None:
@@ -667,6 +815,17 @@ def _make_run(
         "finished": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     return store.complete(rid, record)
+
+
+def _write_jsonl(target: Path, records: list[dict[str, Any]]) -> None:
+    """Write the records, then move the file in place: an interrupted write leaves no file."""
+    tmp = target.with_suffix(".tmp")
+    tmp.write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records),
+        encoding="utf-8",
+        newline="\n",
+    )
+    tmp.replace(target)
 
 
 def _read_all(srcs: list[SplitSource], registry: Registry) -> Any:

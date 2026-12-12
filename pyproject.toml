@@ -52,6 +52,7 @@ vision = ["torchvision>=0.19", "pillow>=10.1", "timm>=1.0"]
 text = ["rapidfuzz>=3.0"]
 face = ["opencv-python-headless>=5.0", "scipy>=1.15"]  # scipy: WIDER FACE labels
 seg = ["medpy>=0.5", "pillow>=10.1"]  # medpy: HD95, as the reference code of the ISIC models
+audio = ["speechbrain>=1.0", "torchaudio>=2.4", "transformers>=5.18"]  # speaker models of the voice pack
 tracking = ["supervision==0.30.0"]  # shortcut: the last release with ByteTrack and without opencv-python; move to `trackers` when it drops opencv-python
 vlm = ["transformers[kernels]>=5.18", "accelerate>=1.10", "torchvision>=0.19", "pillow>=10.1"]
 train = ["accelerate>=1.10", "datasets>=3.0", "torchvision>=0.19", "pillow>=10.1"]
@@ -81,6 +82,7 @@ str = "tysirai.packs.str.nodes"
 age = "tysirai.packs.age"
 face = "tysirai.packs.face"
 seg = "tysirai.packs.seg"
+voice = "tysirai.packs.voice"
 
 [dependency-groups]
 docs = ["zensical>=0.1.6"]  # the documentation site (zensical.toml)
@@ -101,11 +103,15 @@ explicit = true
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu" }]
 torchvision = [{ index = "pytorch-cpu" }]
+torchaudio = [{ index = "pytorch-cpu" }]
 
 [tool.ruff]
 line-length = 100
 target-version = "py311"
-extend-exclude = ["catalog"]  # a submodule: tysirai/catalog has its own checks
+extend-exclude = [
+    "catalog",  # a submodule: tysirai/catalog has its own checks
+    "src/tysirai/packs/voice/redimnet",  # the authors' code, kept as written
+]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
@@ -116,6 +122,10 @@ packages = ["tysirai"]
 mypy_path = "src"
 ignore_missing_imports = true
 warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = "tysirai.packs.voice.redimnet.*"
+ignore_errors = true  # the authors' code, kept as written
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

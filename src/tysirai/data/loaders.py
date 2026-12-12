@@ -12,7 +12,8 @@ media and layer names of the card, and `sample_id` follows the card rule (`{spli
 Two formats are read: `parquet`, and `image-folder` (one image per file). The labels of a
 folder of images come from the label reader that its variant names (`labels`), registered by
 a pack with `register_labels`: a function of the copy folder and the image files that returns
-the fields of each image.
+the fields of each image. Audio media of a parquet copy are given undecoded
+(`{"bytes", "path"}`); `tysirai.data.audio.decode_audio` reads them.
 
 Built on: datasets (Hugging Face), the dataset cards and the scanner.
 """
@@ -150,6 +151,9 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
     data = data.select_columns(list(variant.columns.values()))
     if rename:
         data = data.rename_columns(rename)
+    for name, kind in card.samples.media.items():
+        if kind == "audio":  # the bytes of the clip: `tysirai.data.audio.decode_audio` reads them
+            data = data.cast_column(name, datasets.Audio(decode=False))
     ids = [card.samples.id.format(split=split, row=row) for row in range(len(data))]
     data = data.add_column("sample_id", ids)
     return data.select_columns(["sample_id", *variant.columns])

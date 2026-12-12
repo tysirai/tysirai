@@ -22,7 +22,7 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 |---|---|
 | `name`, `version` | `<pack>/<name>` and `v1`, `v2`, ... |
 | `title`, `task` | Description and task, for example `str/recognition`. |
-| `inputs` | Model input to the media of the dataset that feeds it: `{images: image}`. |
+| `inputs` | Model input to the media of the dataset that feeds it: `{images: image}`. A verification protocol feeds one input with each clip of its trials: `{audio: clip}`. |
 | `target` | Layer of the dataset that holds the label: `text`, `age`. |
 | `target_std` | Layer with the standard deviation of the label (apparent age), needed by `epsilon_error`. |
 | `prediction` | Output of the model that is scored: `text:labels`, `age:years`. |
@@ -30,12 +30,13 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), and the output that marks the samples where the prefix found its object (`found`). |
 | `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels. |
 | `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
-| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`) or detection (`ap`, `ap@<subset>`), one kind per protocol. |
+| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`), detection (`ap`, `ap@<subset>`), segmentation or verification (`eer`, `eer_roc`, `tar@far<x>`), one kind per protocol. |
 | `detection` | Detection only: the outputs of the model with the scores and the validity mask of its boxes (`scores`, `valid`); `prediction` names the boxes. |
+| `verification` | Verification only: the layer that names a sample in the trials files (`key`), the role of a clip to its media (`clips`, for example `{parent: parent_audio}`) and the scoring (`cosine`). See Section 10. |
 | `age_groups` | Edges of the age groups of the MAE by group: `[0, 13, 20]` gives 0-12, 13-19 and 20+. |
 | `classes` | Lower edges of the classes of `class_accuracy` and `one_off`: `[0, 3, 10]` gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2. Only with these two metrics, and without `clip` or `age_groups`. |
 | `groups` | Groups of datasets, in table order; `average: false` reports a group without an average. |
-| `datasets` | In table order: `name` (column), `dataset` (card with a pinned version), `split` (one split, or a list read as one set), `group`, `benchmark` (the [benchmark](benchmarks.md) whose `test` part is this split; optional), and `label_map` (text labels replaced before scoring; refused with numeric metrics). |
+| `datasets` | In table order: `name` (column), `dataset` (card with a pinned version), `split` (one split, or a list read as one set), `group`, `benchmark` (the [benchmark](benchmarks.md) whose `test` part is this split; optional), `label_map` (text labels replaced before scoring; refused with numeric metrics), and `trials` (verification only: the trials file, relative to the protocols folder of the pack, and its SHA-256). |
 | `notes` | Facts a reader of the results should know, one line each. |
 
 ## 2. Text metrics
@@ -189,3 +190,29 @@ The smoothing term is `s = 1e-7`, as the reference code of the ISIC models, so a
 masks are both empty has a Dice of 1. Segmentation metrics take no prefix, clip or age groups,
 and are not mixed with other metrics. HD95 needs the `seg` extra. Hand-computed cases are in
 `tests/unit/test_segmentation.py`.
+
+## 10. Verification metrics
+
+A verification protocol scores trials: pairs of clips (or images) of the dataset, each with a
+label, 1 when the two belong to the relation (two relatives) and 0 when not. The trials of each
+dataset are a CSV file of the catalog with the header `left,right,label` (other columns are
+kept for the reader), checked against the SHA-256 that the protocol gives; the protocol
+identity holds that hash, so a changed file is a new version. A clip is written
+`<key>/<role>`: the sample whose layer `key` has that value, and its media `clips[role]`
+(`P0001/parent`). The evaluator feeds every clip of the trials to the model, alone or as a
+list of clips of different lengths when the model takes one (`ragged`), never padded, and
+scores each trial with the cosine similarity of the two embeddings (`prediction`). The run
+records one row per trial: `left`, `right`, `label`, the score as `prediction`, the layer
+`target` of the left sample as `group`, and the two sample ids as `samples`; a trial with a
+clip whose embedding is not finite is counted in `failures` and not scored. `limit` keeps the
+first trials (`tysirai.eval.metrics.verification`):
+
+| Metric | Definition |
+|---|---|
+| `eer` | Over every score as a threshold, the point where the false acceptance rate (negatives at or above it) and the false rejection rate (positives below it) are closest; their mean there. Each positive counts once, the negatives are pooled. Reported with `eer_interval`, the 95% percentile bootstrap interval (2,000 resamples, positives and negatives resampled independently, NumPy `RandomState(0)`). |
+| `eer_roc` | The same over the operating points of scikit-learn `roc_curve` (`drop_intermediate=True`), which can differ from `eer` in the third decimal. |
+| `tar@far<x>` | The share of positives at or above the negative of rank `floor(x% * n)` from the top, counted from 0, as in the evaluation code it is ported from; `tar@far1` is TAR at FAR 1%. Without ties, `floor(x% * n) + 1` negatives are at or above the threshold, slightly more than `x%` (10 of 901 at 1%). |
+
+The definitions are those of the evaluation code they are ported from (`evaluate.py`,
+`tar_at_far.py`, MIT, see NOTICE), so its numbers are reproduced to the last digit. Hand-computed cases are in
+`tests/unit/test_verification_evaluation.py`.
