@@ -60,7 +60,7 @@ With `realtime`, a file is read at its own frame rate in `--stream` mode, as a c
 tysirai doctor examples/stacks/face_demo.json --device cuda:0 --input clip.mp4 --fps 30
 ```
 
-The doctor checks the machine and a stack, and prints one line per check (`ok`, `warn` or `fail`), with a fix for each one that is not `ok`. It changes nothing on the machine, except that building the stack may download its components and weights into their caches, and exits with 1 when a check fails (`--json` for a machine-readable list).
+The doctor checks the machine and a stack, and prints one line per check (`ok`, `warn` or `fail`), with a fix for each one that is not `ok`. It changes nothing on the machine, except that building the stack may download its components and weights into their caches, and exits with 1 when a check fails (`--json` for a machine-readable list). `--place NAME=DEVICE` takes the placement the run will use, so the weights are checked on the device of each node.
 
 1. **Machine:** Python, PyTorch, the device (it must hold a tensor), the free memory of each GPU, the CPU threads, the free disk in the model cache.
 2. **Graph:** code that runs when the stack is built needs `--trust-code`, checked before any node type is resolved; then the stack validates without weights.

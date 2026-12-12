@@ -178,3 +178,21 @@ def test_the_weights_are_checked_on_the_device_of_each_placed_node(
     free["cuda:1"] = 2**31  # 2 GB: fits, although nothing is on the default device
     resource = next(c for c in doctor.diagnose(placed, device="cpu") if c.area == "resources")
     assert resource.status == "ok" and resource.detail == "1.00 GB of weights"
+
+
+def test_place_and_a_cuda_alias_count_on_one_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai import devices
+
+    monkeypatch.setattr(devices, "as_device", lambda d: torch.device(d))
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 0)
+    monkeypatch.setattr(doctor, "_machine", lambda device: [doctor.Check("machine", "ok", "")])
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (3 * 2**29, 2**34))  # 1.5 GB
+    two = stack("doctortest.External@1")
+    two["nodes"]["dark"] = {"type": "doctortest.External@1", "inputs": {"images": "images"}}
+    two["outputs"]["other"] = "dark:mean"
+    checks = doctor.diagnose(two, device="cuda", place={"dark": "cuda:0"})
+    resource = next(c for c in checks if c.area == "resources")
+    assert (
+        resource.status == "fail"
+        and "2.00 GB of weights, 1.50 GB free on cuda:0" in resource.detail
+    )

@@ -20,7 +20,7 @@ import shutil
 import tempfile
 import time
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.metadata import PackageNotFoundError, requires
 from pathlib import Path
 from typing import Any
@@ -265,6 +265,7 @@ def diagnose(
     source: str | None = None,
     fps: float | None = None,
     repeats: int = 5,
+    place: Mapping[str, str] | None = None,
 ) -> list[Check]:
     """The checks of `stack` on this machine and `device` (see the module docstring). A failed
     graph or build ends the list; an unavailable device ends it after the build (on the CPU)."""
@@ -311,10 +312,29 @@ def diagnose(
     if not usable:
         return checks
     raw = stack if isinstance(stack, Mapping) else read_raw(stack)
-    placement = (raw.get("runtime") or {}).get("placement") or {}
-    sizes: dict[str, int] = {}  # weights per device, where the run puts each node
-    for name in model.executor.keys:
-        placed = [k for k in placement if name == k or name.startswith(f"{k}__")]
+    placement = {**((raw.get("runtime") or {}).get("placement") or {}), **(place or {})}
+    unplaced = Check("resources", "fail", "", "fix runtime.placement or --place")
+
+    def resolved(value: str) -> str:  # `cuda` and `cuda:0` count as one GPU
+        wanted = as_device(value)
+        if wanted.type == "cuda" and wanted.index is None:
+            wanted = torch.device("cuda", torch.cuda.current_device())
+        return str(wanted)
+
+    targets: dict[str, str] = {}  # the device of each node, as the run puts it
+    free: dict[str, int] = {}  # sampled before any node loads its own weights onto a device
+    try:
+        for name in model.executor.keys:
+            placed = [k for k in placement if name == k or name.startswith(f"{k}__")]
+            targets[name] = resolved(placement[max(placed, key=len)] if placed else device)
+        for where in set(targets.values()):
+            if torch.device(where).type == "cuda":
+                free[where] = torch.cuda.mem_get_info(torch.device(where))[0]
+    except (RuntimeError, ValueError, AssertionError) as exc:  # a device that is not there
+        return [*checks, replace(unplaced, detail=f"placement: {exc}")]
+    sizes = dict.fromkeys(free, 0)
+    total = 0
+    for name, where in targets.items():
         node = model.executor.node(name)
         size = sum(t.numel() * t.element_size() for t in [*node.parameters(), *node.buffers()])
         for part in node.modules():  # nodes that load their own weights report their size
@@ -324,30 +344,17 @@ def diagnose(
                     size += int(external().get("weights_bytes", 0))
                 except Exception as exc:  # a download or a load that fails is a finding
                     return [*checks, Check("build", "fail", f"a model cannot be loaded: {exc}")]
-        try:
-            where = str(as_device(placement[max(placed, key=len)])) if placed else device
-        except (RuntimeError, ValueError) as exc:
-            return [
-                *checks,
-                Check("resources", "fail", f"placement: {exc}", "fix runtime.placement"),
-            ]
-        sizes[where] = sizes.get(where, 0) + size
-    resource = Check("resources", "ok", f"{sum(sizes.values()) / 2**30:.2f} GB of weights")
+        total += size
+        if where in sizes:
+            sizes[where] += size
+    resource = Check("resources", "ok", f"{total / 2**30:.2f} GB of weights")
     for where, size in sizes.items():
-        if torch.device(where).type != "cuda":
-            continue
-        try:
-            free, _ = torch.cuda.mem_get_info(torch.device(where))
-        except (RuntimeError, AssertionError) as exc:  # a placed device that is not there
-            return [
-                *checks,
-                Check("resources", "fail", f"placement: {exc}", "fix runtime.placement"),
-            ]
-        if size > free:
+        if size > free[where]:
+            free_gb = free[where] / 2**30
             resource = Check(
                 "resources",
                 "fail",
-                f"{size / 2**30:.2f} GB of weights, {free / 2**30:.2f} GB free on {where}",
+                f"{size / 2**30:.2f} GB of weights, {free_gb:.2f} GB free on {where}",
                 "another device, or --place NODE=DEVICE for the largest nodes",
             )
             break
@@ -358,12 +365,12 @@ def diagnose(
         try:
             model.executor.place({k: as_device(v) for k, v in placement.items()}, default=device)
         except (RuntimeError, ValueError) as exc:
-            return [
-                *checks,
-                Check("resources", "fail", f"placement: {exc}", "fix runtime.placement"),
-            ]
+            return [*checks, replace(unplaced, detail=f"placement: {exc}")]
     else:
-        model.to(device)
+        try:
+            model.to(device)
+        except RuntimeError as exc:  # memory taken by another process since the check
+            return [*checks, Check("resources", "fail", f"the weights do not fit: {exc}")]
     inputs, found = _inputs(model.graph.document.inputs, source)
     checks.append(found)
     if inputs is not None:
