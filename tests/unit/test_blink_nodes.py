@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 import torch
 
-from tysirai.core.graph import Graph, validate
+from tysirai.core.graph import Graph, register_input_type, validate
 from tysirai.core.taxonomy import taxonomy_record
+from tysirai.core.types import Tensor
 from tysirai.nodes.glue import Mean
 from tysirai.nodes.heads import MLPHead
 from tysirai.nodes.video import R3D18, TemporalTokens, VideoMAE, VideoMAEClassifierHead
@@ -97,9 +98,10 @@ def test_every_graph_is_valid_and_fits_the_blueprint(path: Path) -> None:
 
 
 def test_r3d18_takes_three_channels_and_gives_its_classes() -> None:
+    register_input_type("blinktest.rgb", Tensor("B", "T", 3, "H", "W", semantic="video"))
     doc = {
         "schema": "graph/1",
-        "inputs": {"pixels": "video"},
+        "inputs": {"pixels": "blinktest.rgb"},
         "nodes": {"m": {"type": "video.R3D18@1", "args": {"num_classes": 2},
                         "inputs": {"pixels": "pixels"}}},
         "outputs": {"cls:logits": "m:logits"},
