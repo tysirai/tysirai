@@ -28,6 +28,8 @@ back per request, so a GPU node runs batches across clients.
    the clients waiting for a place.
 8. One graph serves every client: a node that keeps state across items (a tracker) sees the
    requests of all clients as one stream. Serve such a graph to one client.
+9. Input tensors are not copied: the graph may read them until the future of the request is
+   done, even after a `TimeoutError`. Do not refill an input buffer before then.
 
 Built on: the stream executor, threading, queue, concurrent.futures.
 """
