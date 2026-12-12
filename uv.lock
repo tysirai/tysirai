@@ -4325,6 +4325,10 @@ train = [
     { name = "torchvision", version = "0.29.2", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
 ]
+video = [
+    { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "av", version = "19.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
 vision = [
     { name = "pillow" },
     { name = "timm" },
@@ -4348,6 +4352,7 @@ docs = [
 requires-dist = [
     { name = "accelerate", marker = "extra == 'train'", specifier = ">=1.10" },
     { name = "accelerate", marker = "extra == 'vlm'", specifier = ">=1.10" },
+    { name = "av", marker = "extra == 'video'", specifier = ">=14" },
     { name = "datasets", marker = "extra == 'data'", specifier = ">=3.0" },
     { name = "datasets", marker = "extra == 'train'", specifier = ">=3.0" },
     { name = "filelock", specifier = ">=3.12" },
@@ -4391,7 +4396,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.12" },
     { name = "types-pyyaml", marker = "extra == 'dev'" },
 ]
-provides-extras = ["hf", "vision", "text", "face", "seg", "audio", "tracking", "vlm", "train", "classical", "data", "report", "jax", "tensorflow", "onnx", "dev", "mcp"]
+provides-extras = ["hf", "vision", "text", "face", "seg", "audio", "video", "tracking", "vlm", "train", "classical", "data", "report", "jax", "tensorflow", "onnx", "dev", "mcp"]
 
 [package.metadata.requires-dev]
 docs = [{ name = "zensical", specifier = ">=0.1.6" }]

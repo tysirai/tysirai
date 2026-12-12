@@ -53,6 +53,7 @@ text = ["rapidfuzz>=3.0"]
 face = ["opencv-python-headless>=5.0", "scipy>=1.15"]  # scipy: WIDER FACE labels
 seg = ["medpy>=0.5", "pillow>=10.1"]  # medpy: HD95, as the reference code of the ISIC models
 audio = ["speechbrain>=1.0", "torchaudio>=2.4", "transformers>=5.18"]  # speaker models of the voice pack
+video = ["av>=14"]  # PyAV decodes the clips of video datasets (tysirai.data.video)
 tracking = ["supervision==0.30.0"]  # shortcut: the last release with ByteTrack and without opencv-python; move to `trackers` when it drops opencv-python
 vlm = ["transformers[kernels]>=5.18", "accelerate>=1.10", "torchvision>=0.19", "pillow>=10.1"]
 train = ["accelerate>=1.10", "datasets>=3.0", "torchvision>=0.19", "pillow>=10.1"]

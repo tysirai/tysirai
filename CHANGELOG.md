@@ -6,6 +6,9 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Video media (#261, [data](docs/data.md)): a `video` media of a parquet card is read
+  undecoded, and `tysirai.data.video.decode_video` gives every frame of a clip as uint8 RGB
+  `(T, 3, H, W)` with PyAV. The `video` extra installs PyAV.
 - Split and merge nodes (#207, [graph format](docs/graph-format.md), Sections 4 and 5): the
   reference and stream executors run `split` and `merge` nodes, and the graph checks units on
   every binding, so a per-face value cannot feed a per-image input. `face.EveryFace@2` is
