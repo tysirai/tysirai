@@ -236,3 +236,19 @@ def test_weights_spread_by_a_device_map_are_charged_where_they_are(
     checks = doctor.diagnose(stack("doctortest.Mapped@1"), device="cuda:0")
     resource = next(c for c in checks if c.area == "resources")
     assert resource.status == "ok" and resource.detail == "2.00 GB of weights"
+
+
+def test_a_missing_stack_and_bad_repeats(tmp_path: Path) -> None:
+    checks = doctor.diagnose(tmp_path / "none.json", device="cpu")
+    assert checks[-1].area == "graph" and checks[-1].status == "fail" and checks[-1].fix
+    with pytest.raises(ValueError, match="repeats"):
+        doctor.diagnose(stack(), device="cpu", repeats=0)
+
+
+def test_every_problem_comes_with_a_fix() -> None:
+    for checks in (
+        doctor.diagnose(stack("doctortest.Tracker@1"), device="cpu", repeats=1),
+        doctor.diagnose(stack(), device="cpu", fps=1e9, repeats=1),
+        doctor.diagnose(stack("mypkg.mod.Thing@1"), device="cpu"),
+    ):
+        assert all(c.fix for c in checks if c.status != "ok"), checks

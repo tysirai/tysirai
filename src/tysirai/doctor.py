@@ -93,12 +93,14 @@ def _machine(device: str) -> list[Check]:
     )
     if torch.device(device).type == "cuda":
         for i in range(torch.cuda.device_count()):
-            free, total = torch.cuda.mem_get_info(i)
-            out.append(
-                Check(
-                    "machine", "ok", f"cuda:{i}: {free / 2**30:.1f} of {total / 2**30:.1f} GB free"
-                )
-            )
+            try:
+                free, total = torch.cuda.mem_get_info(i)
+            except (RuntimeError, AssertionError) as exc:  # another process holds it
+                fix = "the stack can use the other GPUs; CUDA_VISIBLE_DEVICES hides this one"
+                out.append(Check("machine", "warn", f"cuda:{i} cannot be queried: {exc}", fix))
+                continue
+            gb = f"{free / 2**30:.1f} of {total / 2**30:.1f} GB free"
+            out.append(Check("machine", "ok", f"cuda:{i}: {gb}"))
     out.append(
         Check(
             "machine", "ok", f"{os.cpu_count()} CPU threads, PyTorch uses {torch.get_num_threads()}"
@@ -129,7 +131,7 @@ def _graph(stack: str | Path | Mapping[str, Any], trust_code: bool) -> list[Chec
         errors = "; ".join(exc.errors)
         return [Check("graph", "fail", f"the stack is not valid: {errors}", "fix the graph file")]
     except OSError as exc:
-        return [Check("graph", "fail", f"the stack cannot be read: {exc}")]
+        return [Check("graph", "fail", f"the stack cannot be read: {exc}", "check its path")]
     risky = untrusted_types(doc)  # before any type is resolved: resolving one can import it
     if risky and not trust_code:
         fix = "read the code it names, then run with --trust-code"
@@ -166,7 +168,10 @@ def _inputs(kinds: Mapping[str, str], source: str | None) -> tuple[dict[str, Any
         by_kind = {"image": item["images"], "frame_index": item["frames"]}
         unknown = sorted(k for k in kinds.values() if k not in by_kind)
         if unknown:
-            return None, Check("input", "warn", f"a video gives no input of the types {unknown}")
+            fix = "the dry run uses a synthetic frame; pass inputs of these types from Python"
+            return None, Check(
+                "input", "warn", f"a video gives no input of the types {unknown}", fix
+            )
         frame = {name: by_kind[kind] for name, kind in kinds.items()}
         return frame, Check("input", "ok", f"{shown} opens: frames of {w} x {h}")
     synthetic = {
@@ -212,7 +217,8 @@ def _dry_run(
                     if run:
                         times[name] += (time.perf_counter() - start) / repeats
     except Exception as exc:  # any node error is a finding, not a crash of the doctor
-        return [Check("dry run", "fail", f"one frame through the stack failed: {exc}")]
+        fix = "run the stack on this frame in Python to see the node that fails"
+        return [Check("dry run", "fail", f"one frame through the stack failed: {exc}", fix)]
     total = sum(times.values())
     slowest = sorted(times.items(), key=lambda kv: -kv[1])[:5]
     per_node = ", ".join(f"{name} {1000 * t:.1f} ms" for name, t in slowest)
@@ -277,9 +283,11 @@ def diagnose(
     graph or build ends the list; an unavailable device ends it after the build (on the CPU)."""
     from tysirai.api import build
     from tysirai.core.model import UntrustedCodeError
-    from tysirai.core.schema import read_raw
+    from tysirai.core.schema import SchemaError, read_raw
     from tysirai.devices import as_device, default_device
 
+    if repeats < 1:
+        raise ValueError("repeats must be at least 1 (one warm-up run comes on top)")
     try:
         device = str(as_device(device or default_device()))
     except (RuntimeError, ValueError) as exc:  # a device type this PyTorch does not know
@@ -288,6 +296,14 @@ def diagnose(
     else:
         checks = _machine(device)
         usable = checks[-1].status != "fail"
+    if not isinstance(stack, Mapping):  # one read: the graph, the build and the placement agree
+        try:
+            stack = read_raw(stack)
+        except (OSError, SchemaError) as exc:
+            return [
+                *checks,
+                Check("graph", "fail", f"the stack cannot be read: {exc}", "check its path"),
+            ]
     graph = _graph(stack, trust_code)
     checks += graph
     if any(c.status == "fail" for c in graph):
@@ -301,7 +317,9 @@ def diagnose(
             Check("packages", "fail", f"a node needs the module {module!r}", _extra(module)),
         ]
     except ImportError as exc:
-        return [*checks, Check("packages", "fail", f"an import failed: {exc}")]
+        module = (getattr(exc, "name", None) or "").split(".")[0]
+        fix = _extra(module) if module else "install the package the error names"
+        return [*checks, Check("packages", "fail", f"an import failed: {exc}", fix)]
     except UntrustedCodeError as exc:
         return [
             *checks,
@@ -313,11 +331,12 @@ def diagnose(
             ),
         ]
     except Exception as exc:  # a host, a slot or a node that cannot be built
-        return [*checks, Check("build", "fail", f"the stack cannot be built: {exc}")]
+        fix = "check the slots and the hosts of the components (tysirai load NAME)"
+        return [*checks, Check("build", "fail", f"the stack cannot be built: {exc}", fix)]
     checks.append(Check("packages", "ok", "every node of the stack imports and builds"))
     if not usable:
         return checks
-    raw = stack if isinstance(stack, Mapping) else read_raw(stack)
+    raw = stack
     placement = {**((raw.get("runtime") or {}).get("placement") or {}), **(place or {})}
     unplaced = Check("resources", "fail", "", "fix runtime.placement or --place")
 
@@ -352,7 +371,12 @@ def diagnose(
                 try:
                     reported = int(external().get("weights_bytes", 0))
                 except Exception as exc:  # a download or a load that fails is a finding
-                    return [*checks, Check("build", "fail", f"a model cannot be loaded: {exc}")]
+                    if isinstance(exc, ModuleNotFoundError) and exc.name:  # a lazy import
+                        fix = _extra(exc.name.split(".")[0])
+                    else:
+                        fix = "check the network and the cache of the model it names"
+                    failed = Check("build", "fail", f"a model cannot be loaded: {exc}", fix)
+                    return [*checks, failed]
                 if getattr(part, "device_map", None) is None:
                     size += reported
                     continue
@@ -389,7 +413,8 @@ def diagnose(
         try:
             model.to(device)
         except RuntimeError as exc:  # memory taken by another process since the check
-            return [*checks, Check("resources", "fail", f"the weights do not fit: {exc}")]
+            fix = "free the device, or --place NODE=DEVICE for the largest nodes"
+            return [*checks, Check("resources", "fail", f"the weights do not fit: {exc}", fix)]
     inputs, found = _inputs(model.graph.document.inputs, source)
     checks.append(found)
     if inputs is not None:
