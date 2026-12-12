@@ -19,8 +19,9 @@ from torch import nn
 from tysirai.core.graph import Graph
 from tysirai.core.node import Node
 
-RUNNABLE = frozenset({"module", "external"})
-"""Node kinds the reference executor runs; `split`, `merge`, `loop` and `graph` come later."""
+RUNNABLE = frozenset({"module", "external", "split", "merge"})
+"""Node kinds the reference executor runs (a split or a merge runs on the whole batch, as a
+module); `loop` and `graph` come later."""
 
 
 class ExecutionError(RuntimeError):

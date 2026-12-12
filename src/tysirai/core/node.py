@@ -31,6 +31,10 @@ class Node(nn.Module):
       (a batch of images of different sizes), because the node handles each item on its own;
     - `rowwise`: row i of every output depends on row i of the inputs only, with as many rows,
       so a `BATCH` link may run it on the rows of several items at once (stream executor);
+    - for a `split` node, `unit` is the unit of its outputs (for example `face`): its inputs
+      are at the unit of the items it splits; a `merge` node gives its outputs the unit of
+      its input `parent` and gathers the child rows back into that layout;
+    - `outputs_for(args)`: output ports that depend on the arguments (by default `outputs`);
     - `roles_for(args)`: taxonomy roles that depend on the arguments, added to the roles given
       at registration (for example a stage that only some configurations run).
 
@@ -45,6 +49,8 @@ class Node(nn.Module):
     sizes: ClassVar[dict[str, str]] = {}
     ragged: ClassVar[frozenset[str]] = frozenset()
     rowwise: ClassVar[bool] = False
+    parent: ClassVar[str | None] = None
+    """`merge` nodes: the input at the unit the outputs go back to."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -55,6 +61,15 @@ class Node(nn.Module):
         check_unit(cls.unit)
         if cls.kind not in KINDS:
             raise ValueError(f"{cls.__name__}: unknown node kind {cls.kind!r}")
+        if cls.kind == "split" and cls.unit is None:
+            raise ValueError(f"{cls.__name__}: a split node declares the unit of its outputs")
+        if cls.kind == "merge" and cls.parent not in cls.inputs:
+            raise ValueError(f"{cls.__name__}: a merge node names its input `parent`")
+
+    @classmethod
+    def outputs_for(cls, args: Mapping[str, Any]) -> dict[str, Port]:
+        """The output ports of a node with these arguments."""
+        return cls.outputs
 
     @classmethod
     def roles_for(cls, args: Mapping[str, Any]) -> dict[str, str]:

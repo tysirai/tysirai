@@ -79,6 +79,8 @@ class BoundNode:
     inputs: dict[str, str]
     build: str
     sizes: dict[str, int] = field(default_factory=dict)
+    outputs: dict[str, Port] = field(default_factory=dict)
+    """Its output ports, for its arguments (`Node.outputs_for`)."""
 
     @property
     def cls(self) -> type[Node]:
@@ -125,7 +127,7 @@ class Graph:
     def output_port(self, ref: str) -> Port:
         """Port type of a producer key `node:port`."""
         node, port = ref.split(":", 1)
-        return self.nodes[node].cls.outputs[port]
+        return self.nodes[node].outputs[port]
 
     def wanted_outputs(self, extra: list[str] | None = None) -> dict[str, frozenset[str]]:
         """For each node, the outputs it must compute.
@@ -147,7 +149,7 @@ class Graph:
                 needed.add(producer)
                 stack.extend(self.nodes[producer].inputs.values())
         for name in needed:
-            for port, spec in self.nodes[name].cls.outputs.items():
+            for port, spec in self.nodes[name].outputs.items():
                 if not spec.optional:
                     wanted[name].add(port)
         return {n: frozenset(p) for n, p in wanted.items()}
@@ -268,6 +270,11 @@ class _Builder:
                 continue
             bound = BoundNode(name, ntype, dict(spec.args), dict(spec.inputs), spec.build)
             bound.sizes = ntype.node_class.resolve_sizes(spec.args)
+            try:
+                bound.outputs = dict(ntype.node_class.outputs_for(spec.args))
+            except (KeyError, TypeError, ValueError) as exc:
+                self.err(f"nodes.{name}.args: {exc}")
+                continue
             self.nodes[name] = bound
 
     def _source(self, ref: str, where: str) -> tuple[Port, str | None, dict[str, int]] | None:
@@ -287,13 +294,13 @@ class _Builder:
         if node not in self.nodes:
             return None  # its type failed to resolve; already reported
         producer = self.nodes[node]
-        if port_name not in producer.cls.outputs:
+        if port_name not in producer.outputs:
             self.err(
                 f"{where}: node {node!r} has no output {port_name!r}; "
-                f"outputs: {sorted(producer.cls.outputs)}"
+                f"outputs: {sorted(producer.outputs)}"
             )
             return None
-        return producer.cls.outputs[port_name], self.units.get(node), producer.sizes
+        return producer.outputs[port_name], self.units.get(node), producer.sizes
 
     def _bind(self, order: list[str]) -> dict[str, set[str]]:
         consumers: dict[str, set[str]] = {}
@@ -303,7 +310,8 @@ class _Builder:
         for name in names:
             node = self.nodes[name]
             declared = node.cls.inputs
-            input_units: dict[str, str] = {}
+            kind = node.cls.kind
+            input_units: dict[str, str | None] = {}
             for port in node.inputs:
                 if port not in declared:
                     self.err(
@@ -322,8 +330,7 @@ class _Builder:
                     continue
                 sport, sunit, ssizes = src
                 consumers.setdefault(ref, set()).add(f"{name}.{port}")
-                if sunit is not None:
-                    input_units[port] = sunit
+                input_units[port] = sunit
                 try:
                     check_compatible(
                         sport,
@@ -331,20 +338,32 @@ class _Builder:
                         producer_name=ref,
                         consumer_name=f"{name}.{port}",
                         producer_unit=sunit,
-                        consumer_unit=node.cls.unit,
+                        # a split reads the items it splits, a merge reads both levels
+                        consumer_unit=node.cls.unit if kind not in ("split", "merge") else None,
                         producer_sizes=ssizes,
                         consumer_sizes=node.sizes,
                     )
                 except PortTypeError as exc:
                     self.err(f"{where}: {exc}")
+            if kind == "merge":
+                parent = node.cls.parent
+                assert parent is not None  # checked by Node
+                self.units[name] = input_units.get(parent)
+                if any(u == self.units[name] for p, u in input_units.items() if p != parent):
+                    self.err(
+                        f"nodes.{name}: a merge node reads child rows: its inputs other than "
+                        f"{parent!r} must have another unit than {parent!r}"
+                    )
+                continue
             self.units[name] = node.cls.unit or self._inherited_unit(name, input_units)
         return consumers
 
-    def _inherited_unit(self, name: str, input_units: dict[str, str]) -> str | None:
-        """Unit of a node that declares none: the common unit of its inputs."""
-        distinct = sorted(set(input_units.values()))
+    def _inherited_unit(self, name: str, input_units: dict[str, str | None]) -> str | None:
+        """Unit of a node that declares none: the common unit of its inputs. An input without a
+        unit is at the unit of the items of the graph, so it cannot be mixed with another."""
+        distinct = sorted(set(input_units.values()), key=str)
         if len(distinct) > 1:
-            detail = ", ".join(f"{p}={u}" for p, u in sorted(input_units.items()))
+            detail = ", ".join(f"{p}={u or 'item'}" for p, u in sorted(input_units.items()))
             self.err(
                 f"nodes.{name}: inputs have different units ({detail}); "
                 "use a split or merge node to change the unit of work"
