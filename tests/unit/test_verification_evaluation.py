@@ -439,3 +439,44 @@ def test_tar_at_far_threshold_rank():
 def test_empty_clip_refused():
     with pytest.raises(ValueError, match="no samples"):
         decode_audio({"array": np.zeros(0, dtype=np.float32), "sampling_rate": 16000})
+
+
+def test_a_trials_file_outside_the_protocol_folder_is_refused(env: dict[str, Any]) -> None:
+    data = protocol_data("0" * 64)
+    data["datasets"][0]["trials"]["file"] = "../outside.csv"
+    env["protocol"].write_text(yaml.safe_dump(data), encoding="utf-8")
+    protocol = Protocol.load(env["protocol"])
+    with pytest.raises(ProtocolError, match="outside"):
+        protocol.trials_path(protocol.datasets[0])
+
+
+def test_a_clip_is_read_only_from_the_bytes_of_the_split() -> None:
+    from tysirai.eval.evaluator import _embedded
+
+    clip = {"bytes": b"RIFF", "path": None}
+    assert _embedded(clip, "audio") is clip
+    for value in ({"bytes": None, "path": "/data/clip.wav"}, "/data/clip.wav", "label"):
+        with pytest.raises(EvaluationError, match="no audio bytes"):
+            _embedded(value, "audio")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"num_classes": 2, "head_activation": "nn.Sigmoid()"}, {"feat_type": "tf_mel"},
+     {"return_all_outputs": True}, {"tf_optimized_arch": True}],
+)  # fmt: skip
+def test_redimnet_refuses_the_variants_it_does_not_port(change: dict[str, Any]) -> None:
+    import tysirai.packs.voice.speakers as speakers
+
+    with pytest.raises(ValueError, match="not supported"):
+        speakers.ReDimNet({**TINY_REDIMNET, **change})
+
+
+def test_redimnet_gives_no_embedding_for_a_clip_shorter_than_its_window() -> None:
+    pytest.importorskip("torchaudio")
+    import tysirai.packs.voice.speakers as speakers
+
+    node = speakers.ReDimNet(TINY_REDIMNET).eval()
+    with torch.inference_mode():
+        assert torch.isnan(node.embed(torch.randn(512))).all()
+        assert torch.isfinite(node.embed(torch.randn(8000) * 0.1)).all()

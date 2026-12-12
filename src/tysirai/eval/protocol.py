@@ -488,7 +488,11 @@ class Protocol(_Strict):
         """The trials file of a dataset, in the folder of the protocols of the catalog."""
         assert entry.trials is not None
         folder = self._folder or core_root() / "protocols" / self.name.split("/", 1)[0]
-        return folder / entry.trials.file
+        path = folder / entry.trials.file
+        if not path.resolve().is_relative_to(folder.resolve()):
+            raise ProtocolError([f"the trials file {entry.trials.file!r} is outside the folder "
+                                 "of the protocol"], entry.name)  # fmt: skip
+        return path
 
     def prefix_path(self) -> Path | None:
         """The file of the prefix graph, next to the protocol file in the catalog."""

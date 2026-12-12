@@ -36,6 +36,7 @@ Built on: torch, torchvision (`pil_to_tensor`), datasets, the protocol and the r
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -380,6 +381,16 @@ def _read_trials(protocol: Protocol, entry: Any) -> list[dict[str, str]]:
     return rows
 
 
+def _embedded(value: Any, media: str) -> Any:
+    """A clip only as bytes in the split (checked by its SHA-256): never a path, which could
+    name a file outside the copy or change without changing the run id."""
+    if isinstance(value, dict) and (value.get("bytes") or "array" in value):
+        return value
+    if isinstance(value, bytes | bytearray):
+        return value
+    raise EvaluationError(f"the clip column {media!r} has no audio bytes in the split")
+
+
 def _embed_clips(
     model: GraphModel,
     protocol: Protocol,
@@ -400,7 +411,7 @@ def _embed_clips(
     step = batch_size if ragged else 1
     for start in range(0, len(clips), step):
         part = clips[start : start + step]
-        waves = [decode_audio(data[row][media]).to(device) for row, media in part]
+        waves = [decode_audio(_embedded(data[row][media], media)).to(device) for row, media in part]
         if first is None:
             first = waves[0][None]
         batch: Any = waves if ragged else waves[0][None]
@@ -424,8 +435,10 @@ def _score_trials(
     limit: int | None,
     device: torch.device,
     batch_size: int,
+    check: Callable[[list[str]], None],
 ) -> tuple[list[dict[str, Any]], torch.Tensor | None]:
-    """The records of the trials of one dataset (see the module docstring)."""
+    """The records of the trials of one dataset (see the module docstring); `check` takes the
+    sample ids of the clips before any is decoded."""
     assert protocol.verification is not None
     spec = protocol.verification
     trials = _read_trials(protocol, entry)[:limit]
@@ -442,6 +455,7 @@ def _score_trials(
 
     names = sorted({t[side] for t in trials for side in ("left", "right")})
     wanted = {name: clip(name) for name in names}
+    check([data["sample_id"][row] for row, _ in sorted(set(wanted.values()))])
     with torch.inference_mode():
         embedded, first = _embed_clips(
             model, protocol, sorted(set(wanted.values())), data, device, batch_size
@@ -629,8 +643,9 @@ def _make_run(
                 say(f"{entry.name}: {len(records)} trials kept from an earlier attempt")
             else:
                 records, first = _score_trials(
-                    model, protocol, entry, data, limit, torch_device, batch_size
-                )
+                    model, protocol, entry, data, limit, torch_device, batch_size,
+                    functools.partial(_check_training_data, model, entry, srcs),
+                )  # fmt: skip
                 if sample_input is None and first is not None:
                     sample_input = {input_name: first}
                 _write_jsonl(target, records)

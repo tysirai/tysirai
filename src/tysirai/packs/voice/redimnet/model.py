@@ -276,7 +276,7 @@ class ReDimNet(nn.Module):
 
         num_feats_to_weight_fin = offset_fm_weights+len(stages_setup)+1
         self.fin_wght1d = weigth1d(N=num_feats_to_weight_fin, C=F*C,
-                         requires_grad=num_feats_to_weight>1)
+                         requires_grad=num_feats_to_weight_fin>1)  # TysirAI: `_fin`, as upstream meant
 
         if out_channels is not None:
             self.mfa = nn.Sequential(
@@ -413,7 +413,7 @@ class ReDimNetWrap(nn.Module):
                 nn.ReLU(inplace=False),
                 nn.Dropout(p=class_dropout, inplace=False),
                 nn.Linear(embed_dim, num_classes),
-                eval(head_activation) if head_activation is not None else nn.Identity()
+                nn.Identity()  # TysirAI: no `eval` of `head_activation` (refused by voice.ReDimNet@1)
             )
         else:
             self.cls_head = None

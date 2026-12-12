@@ -156,7 +156,18 @@ class ReDimNet(_Speaker):
         from tysirai.packs.voice.redimnet.model import ReDimNetWrap
 
         settings = dict(config)
+        refused = {  # the embedding path of the port: no classifier head or other variants
+            "num_classes": None, "head_activation": None, "return_all_outputs": False,
+            "tf_optimized_arch": False,
+        }  # fmt: skip
+        for key, default in refused.items():
+            if settings.get(key, default) != default:
+                raise ValueError(f"voice.ReDimNet@1: {key}={settings[key]!r} is not supported")
+        if settings.get("feat_type", "pt") not in ("pt", "pt_mel"):
+            raise ValueError(f"voice.ReDimNet@1: feat_type={settings['feat_type']!r} is not "
+                             "supported; expected 'pt' or 'pt_mel'")  # fmt: skip
         self.dim = int(settings.get("embed_dim", 192))
+        self.shortest = 512  # the MelBanks window: a shorter clip cannot be reflected-padded
         self.net = ReDimNetWrap(**settings)
         for module in self.net.modules():  # the STFT window is a view; safetensors saves no views
             for key, buffer in module._buffers.items():
@@ -164,4 +175,6 @@ class ReDimNet(_Speaker):
                     module._buffers[key] = buffer.clone()
 
     def embed(self, wave: torch.Tensor) -> torch.Tensor:
+        if wave.shape[-1] <= self.shortest:  # not scored: the evaluator skips a non-finite one
+            return torch.full((self.dim,), float("nan"), device=wave.device)
         return self.net(wave[None]).reshape(-1)
