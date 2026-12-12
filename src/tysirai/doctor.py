@@ -293,6 +293,13 @@ def diagnose(
     if not usable:
         return checks
     size = sum(t.numel() * t.element_size() for t in [*model.parameters(), *model.buffers()])
+    for part in model.modules():  # nodes that load their own weights report their size
+        external = getattr(part, "external_size", None)
+        if callable(external):
+            try:
+                size += int(external().get("weights_bytes", 0))
+            except Exception as exc:  # a download or a load that fails is a finding
+                return [*checks, Check("build", "fail", f"a model cannot be loaded: {exc}")]
     resource = Check("resources", "ok", f"{size / 2**30:.2f} GB of weights")
     if torch.device(device).type == "cuda":
         free, _ = torch.cuda.mem_get_info(torch.device(device))
