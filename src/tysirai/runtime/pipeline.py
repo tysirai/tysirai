@@ -309,10 +309,12 @@ def run(
     trust_code: bool = False,
     commands: Iterable[str] | None = None,
     do: Iterable[str] = (),
+    place: Mapping[str, str] | None = None,
 ) -> dict[str, int]:
     """Run a pipeline file; give the numbers of items read, processed and skipped. `do` are
     commands run once before any sink opens (for example `gallery DIR`); one that fails stops
-    the run."""
+    the run. `place` (node or component to device) adds to and overrides `runtime.placement`
+    of the file; the other nodes run on `device`."""
     from tysirai.api import build
     from tysirai.core.schema import read_raw
     from tysirai.devices import as_device, default_device
@@ -322,7 +324,12 @@ def run(
     pipeline = split(apply_sets(raw, overrides))
     _check_paths(pipeline, None if isinstance(path, Mapping) else path)  # before any open
     device = str(as_device(device or default_device()))
-    model = build(pipeline.graph, slots=slots, trust_code=trust_code).to(device).eval()
+    model = build(pipeline.graph, slots=slots, trust_code=trust_code).eval()
+    placement = {**((pipeline.graph.get("runtime") or {}).get("placement") or {}), **(place or {})}
+    if placement:  # each node straight to its device; an unknown node or device stops here
+        model.executor.place({k: as_device(v) for k, v in placement.items()}, default=device)
+    else:
+        model.to(device)
     source = SOURCES[pipeline.source_type](**pipeline.source_args)
     kinds = pipeline.graph["inputs"]
     runner = _stream_executor(model, kinds) if stream else None  # checked before any sink opens

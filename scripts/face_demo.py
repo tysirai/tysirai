@@ -4,7 +4,7 @@ annotated video (face demo, steps D4 and D6; TYSIR.md decisions 40 to 43).
 
     python scripts/face_demo.py VIDEO --log faces.jsonl [--video-out out.mp4]
         [--gallery DIR] [--every 2] [--min-quality 0.3] [--stream] [--slot age=file://...]
-        [--trust-code]
+        [--place age=cuda:1] [--trust-code]
 
 The script wraps the stack (`--stack`, by default `examples/stacks/face_demo.json`) in a
 pipeline, as `examples/pipelines/face_demo_full.json` does for the default stack, and runs it
@@ -121,6 +121,7 @@ def main() -> None:
     parser.add_argument("--gallery", help="folder of consenting people, one folder per person")
     parser.add_argument("--stack", default=str(STACK))
     parser.add_argument("--slot", action="append", default=[], help="NAME=MODEL")
+    parser.add_argument("--place", action="append", default=[], help="NODE=DEVICE, e.g. age=cuda:1")
     parser.add_argument("--every", type=int, default=1, help="keep one frame in N")
     parser.add_argument("--min-quality", type=float, help="no age below this quality")
     parser.add_argument("--stream", action="store_true", help="live: skip late frames")
@@ -138,6 +139,7 @@ def main() -> None:
             stream=args.stream,
             device=args.device,
             slots=dict(s.split("=", 1) for s in args.slot),
+            place=dict(p.split("=", 1) for p in args.place),
             trust_code=args.trust_code,
             commands=commands(sys.stdin) if args.stream else None,
             do=[f"gallery {args.gallery}"] if args.gallery else [],
