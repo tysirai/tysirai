@@ -652,9 +652,17 @@ def run_command(
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
+    do: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--do",
+            help='A command run once before the run starts, for example "gallery people/". '
+            "Repeatable.",
+        ),
+    ] = None,
 ) -> None:
     """Run a pipeline file: its source, its graph and its sinks. With --stream, type `pause`,
-    `resume` or `set NODE.ARG VALUE` and Enter while it runs."""
+    `resume`, `set NODE.ARG VALUE` or a command of a pack and Enter while it runs."""
     import sys
 
     from pydantic import ValidationError
@@ -674,6 +682,7 @@ def run_command(
         counts = run(
             pipeline, stream=stream, device=device, overrides=_overrides(set_args),
             slots=slots, trust_code=trust_code, commands=sys.stdin if stream else None,
+            do=do or [],
         )  # fmt: skip
     except (SchemaError, ValidationError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")

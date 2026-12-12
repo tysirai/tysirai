@@ -168,13 +168,44 @@ def test_a_sink_can_stop_the_run() -> None:
 
 
 def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str]) -> None:
+    from types import SimpleNamespace
+
     calls: list[tuple[str, str, Any]] = []
     stream = type("S", (), {"set_param": lambda self, *a: calls.append(a)})()
+    det = SimpleNamespace(score_threshold=0.5)
+    model = SimpleNamespace(executor=SimpleNamespace(node=lambda name: det))
+    context = pipeline.RunContext(model, "cpu", stream)
+    pipeline.register_command("echo")(lambda context, rest: f"echo {rest}")
     paused = threading.Event()
-    lines = ["pause\n", "set det.score_threshold 0.9\n", "set nonsense\n", "resume\n"]
-    pipeline._commands(lines, stream, paused)
+    lines = [
+        "pause\n",
+        "set det.score_threshold 0.9\n",
+        'set det.score_threshold "high"\n',  # not a number: refused before it is queued
+        "set nonsense\n",
+        "echo a b\n",
+        "resume\n",
+    ]
+    pipeline._commands(lines, context, paused)
     assert calls == [("det", "score_threshold", 0.9)] and not paused.is_set()
-    assert "ignored 'set nonsense'" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "score_threshold queued: 0.9" in err and "echo a b" in err
+    assert "ignored 'set nonsense'" in err and "is float, not str" in err
+    eager = pipeline.RunContext(model, "cpu")  # no stream: set at once
+    assert pipeline.command(eager, "set det.score_threshold 1") == "det.score_threshold set to 1"
+    assert det.score_threshold == 1.0 and isinstance(det.score_threshold, float)
+    pipeline.command(eager, "set det.score_threshold 0.4")  # still a float: accepted
+
+
+def test_do_commands_run_before_any_sink_opens() -> None:
+    seen: list[Any] = []
+    pipeline.register_command("count")(
+        lambda context, rest: seen.append((len(Collect.seen), context.stream)) or ""
+    )
+    Collect.seen.clear()
+    pipeline.run(doc(), stream=True, device="cpu", overrides={"numbers.n": 2}, do=["count"])
+    assert seen == [(0, None)] and len(Collect.seen) == 2  # applied at once, not queued
+    with pytest.raises(ValueError, match="expected one of"):
+        pipeline.run(doc(), device="cpu", do=["nonsense"])
 
 
 def test_the_readers_of_a_lifo_key_share_one_executor() -> None:

@@ -20,7 +20,7 @@ face gives a poor age (TYSIR.md decision 41).
 person only. Use it only with people who agreed in writing (decision 42); the gallery and the
 log stay on the machine that runs the demo. The largest face of each photo is embedded, and a
 person is the mean of their embeddings. The photos are embedded by a small stack of their
-own (`examples/stacks/face_gallery.json`: the detector of the demo, the 112 x 112 alignment
+own (`src/tysirai/packs/face/gallery.json`: the detector of the demo, the 112 x 112 alignment
 and AdaFace), so they never pass through the tracker.
 
 `--stream` runs the stack with the stream executor (TYSIR.md Section 7, decision 40): each
@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import sys
 import threading
 import time
@@ -52,60 +51,23 @@ import numpy as np
 import torch
 
 import tysirai
-from tysirai.core.compose import SEP
 from tysirai.core.schema.graph import load_document
 from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.data.readers.video import Frame, read_video
 from tysirai.devices import as_device, default_device
+from tysirai.packs.face.demo import (
+    Enrolment,
+    detector_node,
+    label,
+    shown_age,
+)
 from tysirai.runtime.pipeline import frame_group
+from tysirai.runtime.sinks import annotate
 from tysirai.runtime.stream import StreamExecutor
 
 STACK = Path(__file__).resolve().parents[1] / "examples" / "stacks" / "face_demo.json"
-GALLERY_STACK = STACK.with_name("face_gallery.json")
-PHOTOS = (".jpg", ".jpeg", ".png", ".bmp")
 IMAGES = 32  # --stream keeps the images of the newest frames only, so a stall cannot fill memory
 NO_IMAGE = torch.empty(0, dtype=torch.uint8)
-
-
-def load_gallery(stack: Any, folder: Path, device: str) -> tuple[list[str], torch.Tensor]:
-    """The people of `folder/<name>/` and the mean embedding of each, embedded with `stack`
-    (the gallery stack: outputs `boxes` and `embedding`)."""
-    import cv2
-
-    names, means = [], []
-    for person in sorted(p for p in folder.iterdir() if p.is_dir()):
-        embeddings = []
-        for photo in sorted(person.iterdir()):
-            if photo.suffix.lower() not in PHOTOS:
-                continue
-            bgr = cv2.imread(str(photo))
-            if bgr is None:  # refused, so the gallery in use stays as it is
-                raise SystemExit(f"{photo}: cannot read this photo")
-            image = torch.from_numpy(bgr[..., ::-1].copy()).permute(2, 0, 1)[None]
-            out = stack(images=image.to(device))
-            if len(out["boxes"]):
-                largest = int((out["boxes"][:, 2] * out["boxes"][:, 3]).argmax())
-                embeddings.append(out["embedding"][largest].float().cpu())
-        if embeddings:
-            names.append(person.name)
-            means.append(torch.stack(embeddings).mean(0))
-    if not names:
-        raise SystemExit(f"{folder}: no face found in the photos of the gallery")
-    return names, torch.stack(means)
-
-
-def set_people(node: Any, people: list[str], names: list[str], means: torch.Tensor) -> None:
-    """Set the gallery `names` on the gallery node. `people` (every name given in this run)
-    only grows, and the node gets all of it, with a zero embedding (similarity 0, never a
-    match) for the people not in this gallery: an identity read from a frame that ran with
-    an earlier gallery still names the right person."""
-    for name in names:
-        if name not in people:
-            people.append(name)
-    rows = torch.zeros(len(people), means.shape[1])
-    for name, mean in zip(names, means, strict=True):
-        rows[people.index(name)] = mean
-    node.set_gallery(list(people), rows)
 
 
 def provenance(stack: Any) -> dict[str, Any]:
@@ -121,84 +83,9 @@ def provenance(stack: Any) -> dict[str, Any]:
     return {"models": models}
 
 
-def finite(value: float) -> float | None:
-    """A value rounded to 0.1, or None (JSON null) when the model gave no number (NaN)."""
-    return round(value, 1) if math.isfinite(value) else None
-
-
-def shown_age(age: float, quality: float, min_quality: float | None) -> float | None:
-    """The age to log: None for a face below `min_quality`, or when the model gave no number."""
-    return None if min_quality is not None and quality < min_quality else finite(age)
-
-
 def effective_slots(stack: str, overrides: dict[str, str]) -> dict[str, str]:
     """The slots of the stack file with the `--slot` overrides: the models actually used."""
     return {**load_document(Path(stack)).slots, **overrides}  # JSON or YAML, as build() reads it
-
-
-def check_embed(document: Any) -> None:
-    """Refuse a gallery when the graph (`GraphModel.document` of the running stack) aligns or
-    embeds faces otherwise than the gallery stack, so that the two embeddings would not be
-    comparable, or does not output what the log reads."""
-    missing = {"identity", "similarity", "gallery"} - set(document.outputs)
-    if missing:  # the log reads both once a gallery is set
-        raise SystemExit(f"a gallery needs the outputs {sorted(missing)} of the stack")
-    node = document.nodes.get("gallery")  # the node that `set_people` updates
-    wired = all(
-        document.outputs[out] == f"gallery:{out}" for out in ("identity", "similarity", "gallery")
-    )
-    if node is None or node.type != "face.Gallery@2" or not wired:
-        raise SystemExit("a gallery needs `identity`, `similarity` and `gallery` to be the outputs "
-                         "of one `gallery` node of type face.Gallery@2")  # fmt: skip
-    if node.inputs.get("embedding") != "embed:embedding":
-        raise SystemExit("a gallery needs the `gallery` node to read `embed:embedding`")
-    ours, theirs = load_document(GALLERY_STACK).nodes, document.nodes
-    detector = None  # the node that gives the landmarks: every detector input must come from it
-    for name in ("align112", "every112", "embed"):  # the face path, from the image to `embed`
-        node, want = theirs.get(name), ours[name]
-        if node is None or (node.type, node.args) != (want.type, want.args):
-            raise SystemExit(f"a gallery needs a `{name}` node of type {want.type} with "
-                             f"the arguments {want.args} in the stack")  # fmt: skip
-        if detector is None:
-            detector = node.inputs.get("landmarks", "").split(":")[0]
-        for port, source in want.inputs.items():  # the detector node name differs once inlined
-            got = node.inputs.get(port, "")
-            same = got.split(":")[0] == detector if source.startswith("det:") else got == source
-            if not same:
-                raise SystemExit(f"a gallery needs the input `{port}` of `{name}` wired as in "
-                                 f"{GALLERY_STACK.name}")  # fmt: skip
-        if set(node.inputs) != set(want.inputs):
-            raise SystemExit(f"a gallery needs `{name}` to have the inputs {sorted(want.inputs)}")
-
-
-def face_detector(document: Any, components: dict[str, str]) -> tuple[str, str]:
-    """The name and model of the component that gives `align112` its landmarks in the running
-    graph (`GraphModel.document` and `.components`): the gallery photos must use the same
-    detector. An inlined node is named `<component>__<node>`, and a name may itself hold `__`,
-    so two components can claim a node; that is refused unless both are the same model."""
-    node = document.nodes["align112"].inputs.get("landmarks", "").split(":")[0]
-    owners = {name: model for name, model in components.items() if node.startswith(f"{name}{SEP}")}
-    if len(set(owners.values())) != 1:
-        raise SystemExit("a gallery needs the landmarks of `align112` to come from one published "
-                         "detector component of the stack")  # fmt: skip
-    return next(iter(owners.items()))
-
-
-def check_detector(stack: Any, built: Any, name: str) -> None:
-    """Refuse a gallery when the node that gives `align112` its landmarks in the running graph
-    is not the same as its twin in the gallery stack `built` (detector component `det`): same
-    type, arguments and weights. A top-level node named `<name>__x` is not part of the
-    component, and this check refuses it."""
-    node = stack.document.nodes["align112"].inputs["landmarks"].split(":")[0]
-    twin = f"det{SEP}{node[len(name) + len(SEP) :]}"
-    ours, theirs = stack.document.nodes[node], built.document.nodes.get(twin)
-    same = theirs is not None and (ours.type, ours.args) == (theirs.type, theirs.args)
-    if same:
-        a = stack.executor.node(node).state_dict()
-        b = built.executor.node(twin).state_dict()
-        same = a.keys() == b.keys() and all(torch.equal(a[k].cpu(), b[k].cpu()) for k in a)
-    if not same:
-        raise SystemExit(f"`{node}` is not the detector of the component `{name}`")
 
 
 def check_outputs(video: str, outputs: list[str | None]) -> None:
@@ -214,14 +101,6 @@ def check_outputs(video: str, outputs: list[str | None]) -> None:
     for out in outputs:
         if out and Path(out).exists() and Path(out).samefile(video):
             raise SystemExit(f"{out} is the input video; choose another output path")
-
-
-def detector_node(executor: Any) -> str:
-    """The name of the face detector in the built stack (the node with a score threshold)."""
-    for name in executor.keys:
-        if hasattr(executor.node(name), "score_threshold"):
-            return name
-    raise SystemExit("the stack has no detector with a score threshold")
 
 
 def control(
@@ -342,28 +221,7 @@ def frame_rate(source: str | int) -> float:
 
 def draw(image: torch.Tensor, rows: list[dict[str, Any]]) -> np.ndarray:
     """The frame as a BGR array with a box and a label per face."""
-    import cv2
-
-    bgr = np.ascontiguousarray(image.permute(1, 2, 0).cpu().numpy()[..., ::-1])
-    height, width = bgr.shape[:2]
-    scale = max(0.6, min(height, width) / 500)  # readable on a small clip and on 1080p
-    thick = max(1, round(scale * 1.5))
-    font, green, black = cv2.FONT_HERSHEY_SIMPLEX, (0, 200, 0), (0, 0, 0)
-    for row in rows:
-        x, y, w, h = (int(v) for v in row["box"])
-        age = "?" if row["age"] is None else f"{row['age']:.0f}"
-        label = f"#{row['track']} {age}y q{row['quality']:.2f}"
-        if row.get("identity"):
-            label += f" {row['identity']}"
-        cv2.rectangle(bgr, (x, y), (x + w, y + h), green, thick + 1)
-        (tw, th), base = cv2.getTextSize(label, font, scale, thick)
-        pad = max(2, thick)
-        lx = min(max(x, 0), max(width - tw - 2 * pad, 0))  # the label stays inside the frame
-        top = y - th - base - 2 * pad  # above the box, or inside it at the top edge
-        ly = top if top >= 0 else max(y, 0)
-        cv2.rectangle(bgr, (lx, ly), (lx + tw + 2 * pad, ly + th + base + 2 * pad), green, -1)
-        cv2.putText(bgr, label, (lx + pad, ly + pad + th), font, scale, black, thick, cv2.LINE_AA)
-    return bgr
+    return annotate(image, [row["box"] for row in rows], [label(row) for row in rows])
 
 
 def main() -> None:
@@ -388,30 +246,7 @@ def main() -> None:
     stack = stack.to(args.device).eval()
     source = int(args.video) if args.video.isdigit() else args.video
     faces, writer = 0, None
-    people: list[str] = []  # every name of every gallery of this run, in order
-    enrol: list[Any] = []  # the gallery stack, built on first use
-
-    def gallery(folder: Path) -> int:
-        if not enrol:
-            check_embed(stack.document)  # the running graph, not the file as it is now
-            name, model = face_detector(stack.document, stack.components)
-            # never with trust_code: this second resolution of the detector must run no code of
-            # its own before its provenance is compared with the running one
-            try:
-                built = tysirai.build(GALLERY_STACK, slots={"detector": model})
-            except Exception as error:
-                raise SystemExit(f"the gallery stack cannot load {model} without "
-                                 f"--trust-code: {error}") from error  # fmt: skip
-            # shortcut: a local detector folder has no provenance, so a change of it in place
-            # is not seen; record its files with provenance if local detectors are used for this
-            if built.component_provenance.get("det") != stack.component_provenance.get(name):
-                raise SystemExit(f"the detector {model} resolved to other files than at start")
-            check_detector(stack, built, name)
-            enrol.append(built.to(args.device).eval())
-        with torch.inference_mode():  # also in the control thread
-            names, means = load_gallery(enrol[0], folder, args.device)
-        set_people(stack.executor.node("gallery"), people, names, means)
-        return len(names)
+    gallery = Enrolment(stack, args.device)  # builds the gallery stack on first use
 
     given = gallery(Path(args.gallery)) if args.gallery else 0  # before the log is truncated
     runner = stream_executor(stack) if args.stream else None  # also checks the stack first
@@ -440,9 +275,9 @@ def main() -> None:
                     "age": shown_age(float(out["age:years"][i]), quality, args.min_quality),
                     "quality": round(quality, 3),
                 }
-                if people:
+                if gallery.people:
                     who = int(out["identity"][i])
-                    row["identity"] = people[who] if who >= 0 else None
+                    row["identity"] = gallery.people[who] if who >= 0 else None
                     row["similarity"] = round(float(out["similarity"][i]), 3)
                     row["gallery"] = int(out["gallery"][i])  # the gallery that gave the match
                 rows.append(row)

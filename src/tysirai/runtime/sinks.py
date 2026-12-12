@@ -144,10 +144,14 @@ class VideoWriter:
     def start(self, info: dict[str, Any]) -> None:
         self.fps = self.fps or info.get("fps") or 30.0
 
+    def frame(self, values: dict[str, Any]) -> np.ndarray | None:
+        """The frame to write, drawn; None when it has no image left."""
+        return _frame(values, self.label)
+
     def write(self, values: dict[str, Any], item: dict[str, Any]) -> None:
         import cv2
 
-        frame = _frame(values, self.label)
+        frame = self.frame(values)
         if frame is None:
             return
         if self.writer is None:

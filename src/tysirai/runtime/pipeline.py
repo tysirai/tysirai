@@ -30,11 +30,15 @@ from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.data.readers.video import redact
 
 __all__ = [
+    "COMMANDS",
     "SINKS",
     "SOURCES",
     "Pipeline",
+    "RunContext",
     "apply_sets",
+    "command",
     "frame_group",
+    "register_command",
     "register_sink",
     "register_source",
     "run",
@@ -47,6 +51,10 @@ SOURCES: dict[str, Any] = {}
 SINKS: dict[str, Any] = {}
 """Sink node type name to its class: `__init__(**args)`, `start(info)` (the run header, before
 the first item), `write(values, item)` and `close()`; `stopped` set to true ends the run."""
+
+COMMANDS: dict[str, Callable[[RunContext, str], str]] = {}
+"""Command word to its function `(context, rest of the line) -> message`: a live command of a
+stream run, or a command given with `--do` before the run starts. Packs add theirs."""
 
 KEPT = 64  # stream mode: items whose images are held for the sinks while the graph works
 
@@ -65,6 +73,25 @@ def register_sink(name: str) -> Callable[[type], type]:
         return cls
 
     return add
+
+
+def register_command(name: str) -> Callable[[Callable[..., str]], Callable[..., str]]:
+    def add(fn: Callable[..., str]) -> Callable[..., str]:
+        COMMANDS[name] = fn
+        return fn
+
+    return add
+
+
+@dataclass
+class RunContext:
+    """What a command may use: the built graph, its device, the stream executor (None in
+    eager mode) and a dict where a command keeps its state for the run."""
+
+    model: Any
+    device: str
+    stream: Any = None
+    state: dict[str, Any] = field(default_factory=dict)
 
 
 def _load_io() -> None:
@@ -200,23 +227,61 @@ def _stream_executor(model: Any, inputs: Mapping[str, str]) -> Any:
     return StreamExecutor(model.executor, executors=groups or None, edges=edges)
 
 
-def _commands(lines: Iterable[str], stream: Any, paused: threading.Event) -> None:
-    """Live commands of a stream run: `pause`, `resume`, `set NODE.ARG VALUE`."""
+def command(context: RunContext, line: str) -> str:
+    """Run one command line (`set NODE.ARG VALUE` or a registered command); give its message."""
+    word, _, rest = line.strip().partition(" ")
+    if word in COMMANDS:
+        return COMMANDS[word](context, rest.strip())
+    words = line.split()
+    if len(words) != 3 or word != "set" or "." not in words[1]:
+        known = ", ".join(["pause", "resume", "set NODE.ARG VALUE", *sorted(COMMANDS)])
+        raise ValueError(f"expected one of: {known}")
+    node, _, arg = words[1].partition(".")
+    value = json.loads(words[2])
+    current = getattr(context.model.executor.node(node), arg, None)
+    if current is not None and not _same_kind(current, value):
+        raise ValueError(f"{words[1]} is {type(current).__name__}, not {type(value).__name__}")
+    if isinstance(current, float):  # `0` for a float stays a float, so `0.4` is taken next
+        value = float(value)
+    if context.stream is not None:  # applied by its executor before its next step
+        context.stream.set_param(node, arg, value)
+        return f"{words[1]} queued: {words[2]}"
+    set_param(context.model.executor.node(node), arg, value)
+    return f"{words[1]} set to {words[2]}"
+
+
+def set_param(node: Any, name: str, value: Any) -> None:
+    if not hasattr(node, name):
+        raise ValueError(f"the node has no parameter {name!r}")
+    setattr(node, name, value)
+
+
+def _same_kind(current: Any, value: Any) -> bool:
+    """A live value of the kind of the one it replaces (an int may replace a float)."""
+    if isinstance(current, bool) or isinstance(value, bool):
+        return isinstance(current, bool) and isinstance(value, bool)
+    if isinstance(current, float):
+        return isinstance(value, (int, float))
+    return isinstance(value, type(current))
+
+
+def _commands(lines: Iterable[str], context: RunContext, paused: threading.Event) -> None:
+    """Live commands of a stream run: `pause`, `resume`, `set NODE.ARG VALUE` and the commands
+    of the packs."""
     for line in lines:
         words = line.split()
+        if not words:
+            continue
         if words in (["pause"], ["resume"]):
             paused.set() if words == ["pause"] else paused.clear()
             print("paused" if paused.is_set() else "resumed", file=sys.stderr)
             continue
         try:
-            if len(words) != 3 or words[0] != "set" or "." not in words[1]:
-                raise ValueError("expected: pause, resume or set NODE.ARG VALUE")
-            node, _, arg = words[1].partition(".")
-            stream.set_param(node, arg, json.loads(words[2]))
-        except Exception as error:  # a wrong command never stops the run
+            message = command(context, line)
+        except (SystemExit, Exception) as error:  # a wrong command never stops the run
             print(f"ignored {line.strip()!r}: {error}", file=sys.stderr)
             continue
-        print(f"{words[1]} set to {words[2]}", file=sys.stderr)
+        print(message, file=sys.stderr)
 
 
 def provenance(model: Any) -> dict[str, Any]:
@@ -243,8 +308,11 @@ def run(
     slots: Mapping[str, str] | None = None,
     trust_code: bool = False,
     commands: Iterable[str] | None = None,
+    do: Iterable[str] = (),
 ) -> dict[str, int]:
-    """Run a pipeline file; give the numbers of items read, processed and skipped."""
+    """Run a pipeline file; give the numbers of items read, processed and skipped. `do` are
+    commands run once before any sink opens (for example `gallery DIR`); one that fails stops
+    the run."""
     from tysirai.api import build
     from tysirai.core.schema import read_raw
     from tysirai.devices import as_device, default_device
@@ -258,11 +326,17 @@ def run(
     source = SOURCES[pipeline.source_type](**pipeline.source_args)
     kinds = pipeline.graph["inputs"]
     runner = _stream_executor(model, kinds) if stream else None  # checked before any sink opens
+    context = RunContext(model, device)  # no stream yet: a `--do` command is applied at once
+    for line in do:  # before any sink opens: a refused command truncates no log
+        print(command(context, line), file=sys.stderr)
+    context.stream = runner  # live commands are queued from here on
     sinks: dict[str, Any] = {}
     with contextlib.ExitStack() as closing:  # every sink built is closed, even if one fails
         for name, (kind, args, _) in pipeline.sinks.items():
             sinks[name] = SINKS[kind](**args)
             closing.callback(sinks[name].close)
+            if hasattr(sinks[name], "bind"):  # a sink that reads the graph (names of a gallery)
+                sinks[name].bind(context, pipeline.sinks[name][2])
         info = {
             "pipeline": Path(path).name if not isinstance(path, Mapping) else None,
             "tysirai": _version(),
@@ -295,7 +369,7 @@ def run(
                 # every image port of the source, also those only sinks read
                 types = getattr(source, "types", {})
                 images = {port for port, kind in types.items() if kind == "image"}
-                _streamed(runner, source, graph_inputs, deliver, counts, commands, images)
+                _streamed(runner, source, graph_inputs, deliver, counts, commands, images, context)
     counts["skipped"] = counts["read"] - counts["processed"] - counts["paused"]
     return counts
 
@@ -339,10 +413,11 @@ def _streamed(
     counts: dict[str, int],
     commands: Iterable[str] | None,
     images: set[str],
+    context: RunContext | None = None,
 ) -> None:
     paused, stop = threading.Event(), threading.Event()
-    if commands is not None:
-        threading.Thread(target=_commands, args=(commands, runner, paused), daemon=True).start()
+    if commands is not None and context is not None:
+        threading.Thread(target=_commands, args=(commands, context, paused), daemon=True).start()
     kept: dict[int, Mapping[str, Any]] = {}  # by the number of the input given to the stream
 
     def items() -> Iterator[dict[str, Any]]:

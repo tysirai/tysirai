@@ -17,6 +17,7 @@ _spec = importlib.util.spec_from_file_location("face_demo", SCRIPT)
 assert _spec is not None and _spec.loader is not None
 face_demo = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(face_demo)
+from tysirai.packs.face import demo as pack  # noqa: E402  (the helpers the script uses)
 
 DEMO_INPUTS = type(
     "Document", (), {"inputs": {"images": "image", "frames": "frame_index"}, "nodes": {}}
@@ -24,9 +25,9 @@ DEMO_INPUTS = type(
 
 
 def test_a_missing_age_is_json_null() -> None:
-    assert face_demo.finite(23.456) == 23.5
-    assert face_demo.finite(math.nan) is None and face_demo.finite(math.inf) is None
-    assert json.loads(json.dumps({"age": face_demo.finite(math.nan)})) == {"age": None}
+    assert pack.finite(23.456) == 23.5
+    assert pack.finite(math.nan) is None and pack.finite(math.inf) is None
+    assert json.loads(json.dumps({"age": pack.finite(math.nan)})) == {"age": None}
 
 
 def test_the_log_records_the_slots_actually_used(tmp_path: Path) -> None:
@@ -95,13 +96,13 @@ def test_a_gallery_needs_the_recognition_nodes_of_the_gallery_stack(
     tmp_path: Path, node: str, args: dict
 ) -> None:
     demo = SCRIPT.parents[1] / "examples" / "stacks" / "face_demo.json"
-    face_demo.check_embed(face_demo.load_document(demo))
+    pack.check_embed(face_demo.load_document(demo))
     doc = json.loads(demo.read_text())
     doc["nodes"][node]["args"] = {**doc["nodes"][node].get("args", {}), **args}
     other = tmp_path / "other.json"
     other.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match=node):
-        face_demo.check_embed(face_demo.load_document(other))
+        pack.check_embed(face_demo.load_document(other))
 
 
 @pytest.mark.parametrize(
@@ -121,7 +122,7 @@ def test_a_gallery_needs_the_face_path_of_the_gallery_stack(
     other = tmp_path / "other.json"
     other.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match=f"`{port}` of `{node}`"):
-        face_demo.check_embed(face_demo.load_document(other))
+        pack.check_embed(face_demo.load_document(other))
 
 
 def test_the_gallery_detector_must_be_a_node_of_the_component() -> None:
@@ -140,14 +141,14 @@ def test_the_gallery_detector_must_be_a_node_of_the_component() -> None:
 
     built = model({"det__detect": ({"score": 0.6}, 1.0)})
     same = model({"faces__detect": ({"score": 0.6}, 1.0)}, "faces__detect:landmarks")
-    face_demo.check_detector(same, built, "faces")
+    pack.check_detector(same, built, "faces")
     for running in (
         model({"faces__fake": ({"score": 0.6}, 1.0)}, "faces__fake:landmarks"),  # top level
         model({"faces__detect": ({"score": 0.9}, 1.0)}, "faces__detect:landmarks"),
         model({"faces__detect": ({"score": 0.6}, 2.0)}, "faces__detect:landmarks"),  # weights
     ):
         with pytest.raises(SystemExit, match="not the detector"):
-            face_demo.check_detector(running, built, "faces")
+            pack.check_detector(running, built, "faces")
 
 
 def test_an_unreadable_photo_refuses_the_gallery(tmp_path: Path) -> None:
@@ -155,7 +156,7 @@ def test_an_unreadable_photo_refuses_the_gallery(tmp_path: Path) -> None:
     (tmp_path / "ann").mkdir()
     (tmp_path / "ann" / "1.jpg").write_bytes(b"not an image")
     with pytest.raises(SystemExit, match="cannot read"):
-        face_demo.load_gallery(lambda **_: {}, tmp_path, "cpu")
+        pack.load_gallery(lambda **_: {}, tmp_path, "cpu")
 
 
 def test_the_gallery_detector_is_the_one_that_feeds_the_alignment() -> None:
@@ -165,16 +166,16 @@ def test_the_gallery_detector_is_the_one_that_feeds_the_alignment() -> None:
         return SimpleNamespace(nodes={"align112": SimpleNamespace(inputs={"landmarks": landmarks})})
 
     components = {"age": "tysirai/MiVOLO-v2-Age@v1", "faces": "file:///det"}
-    found = face_demo.face_detector(graph("faces__detect:landmarks"), components)
+    found = pack.face_detector(graph("faces__detect:landmarks"), components)
     assert found == ("faces", "file:///det")
     with pytest.raises(SystemExit, match="detector"):
-        face_demo.face_detector(graph("my_landmarks:landmarks"), components)
+        pack.face_detector(graph("my_landmarks:landmarks"), components)
     # `a` (inner node b__x) and `a__b` (inner node x) both claim a__b__x
     nested = {"a": "file:///one", "a__b": "file:///two"}
     with pytest.raises(SystemExit, match="one published"):
-        face_demo.face_detector(graph("a__b__x:landmarks"), nested)
+        pack.face_detector(graph("a__b__x:landmarks"), nested)
     same = {"a": "file:///one", "a__b": "file:///one"}
-    assert face_demo.face_detector(graph("a__b__x:landmarks"), same)[1] == "file:///one"
+    assert pack.face_detector(graph("a__b__x:landmarks"), same)[1] == "file:///one"
 
 
 def test_a_gallery_needs_the_identity_outputs(tmp_path: Path) -> None:
@@ -183,7 +184,7 @@ def test_a_gallery_needs_the_identity_outputs(tmp_path: Path) -> None:
     other = tmp_path / "other.json"
     other.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match="identity"):
-        face_demo.check_embed(face_demo.load_document(other))
+        pack.check_embed(face_demo.load_document(other))
 
 
 @pytest.mark.parametrize(
@@ -202,7 +203,7 @@ def test_a_gallery_needs_one_gallery_node_for_its_outputs(tmp_path: Path, change
     other = tmp_path / "other.json"
     other.write_text(json.dumps(doc), encoding="utf-8")
     with pytest.raises(SystemExit, match="`gallery`"):
-        face_demo.check_embed(face_demo.load_document(other))
+        pack.check_embed(face_demo.load_document(other))
 
 
 def test_the_frame_index_is_given_only_to_a_stack_that_reads_it() -> None:
@@ -255,17 +256,17 @@ def test_an_identity_keeps_its_name_across_galleries() -> None:
             self.names, self.embeddings = names, embeddings
 
     node, people = Node(), []
-    face_demo.set_people(node, people, ["ann", "bob"], torch.tensor([[1.0, 0], [0, 1.0]]))
-    face_demo.set_people(node, people, ["cid", "ann"], torch.tensor([[1.0, 1], [2.0, 0]]))
+    pack.set_people(node, people, ["ann", "bob"], torch.tensor([[1.0, 0], [0, 1.0]]))
+    pack.set_people(node, people, ["cid", "ann"], torch.tensor([[1.0, 1], [2.0, 0]]))
     assert people == node.names == ["ann", "bob", "cid"]  # index 1 is still bob
     assert torch.equal(node.embeddings, torch.tensor([[2.0, 0], [0, 0], [1.0, 1]]))
 
 
 def test_min_quality_hides_the_age_of_poor_faces() -> None:
-    assert face_demo.shown_age(31.24, 0.5, None) == 31.2
-    assert face_demo.shown_age(31.24, 0.5, 0.3) == 31.2
-    assert face_demo.shown_age(31.24, 0.2, 0.3) is None
-    assert face_demo.shown_age(float("nan"), 0.9, 0.3) is None
+    assert pack.shown_age(31.24, 0.5, None) == 31.2
+    assert pack.shown_age(31.24, 0.5, 0.3) == 31.2
+    assert pack.shown_age(31.24, 0.2, 0.3) is None
+    assert pack.shown_age(float("nan"), 0.9, 0.3) is None
 
 
 def test_the_log_names_the_files_of_each_component() -> None:
@@ -340,12 +341,12 @@ def test_the_gallery_takes_the_largest_face_and_the_mean_per_person(tmp_path: Pa
         boxes = torch.tensor([[0, 0, 1, 1], [0, 0, 3, 3.0]])  # the second face is larger
         return {"boxes": boxes, "embedding": torch.tensor([[9.0, 9.0], [v, 1.0]])}
 
-    names, means = face_demo.load_gallery(stack, tmp_path, "cpu")
+    names, means = pack.load_gallery(stack, tmp_path, "cpu")
     assert names == ["ann", "bob"]
     assert torch.equal(means, torch.tensor([[0.5, 1.0], [0.0, 1.0]]))
 
     with pytest.raises(SystemExit, match="no face"):
-        face_demo.load_gallery(stack, tmp_path / "empty", "cpu")
+        pack.load_gallery(stack, tmp_path / "empty", "cpu")
 
 
 def test_a_late_output_keeps_its_time_but_not_its_image(monkeypatch: pytest.MonkeyPatch) -> None:
