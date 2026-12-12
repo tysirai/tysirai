@@ -218,7 +218,7 @@ def _dry_run(
                 f"the stack follows {rate:.1f} of {fps:g} frames per second: --stream skips about "
                 f"{100 * skipped:.0f}% of the frames",
                 f"--every {math.ceil(fps / rate)}, a faster slot for {slowest[0][0]}, or --place "
-                f"{slowest[0][0]}=<another device>",
+                f"{slowest[0][0].split('__')[0]}=<another device>",
             )
         )
     return out
