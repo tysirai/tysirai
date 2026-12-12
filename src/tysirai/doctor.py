@@ -390,6 +390,9 @@ def diagnose(
         for part in node.modules():  # nodes that load their own weights report their size
             external = getattr(part, "external_size", None)
             if callable(external):
+                if inputs is None and getattr(part, "device_map", None) is not None:
+                    unsized.append(name)  # sizing it loads it: not with no frame to run
+                    continue
                 try:
                     reported = int(external().get("weights_bytes", 0))
                 except Exception as exc:  # a download or a load that fails is a finding
@@ -401,9 +404,6 @@ def diagnose(
                     return [*checks, failed]
                 if getattr(part, "device_map", None) is None:
                     size += reported
-                    continue
-                if inputs is None:  # no frame to run: do not load a sharded model only to size it
-                    unsized.append(name)
                     continue
                 # a device map spreads the weights itself: charge each device what it holds
                 loaded = cast(Any, part).load()[0]  # the loader of vlm.External

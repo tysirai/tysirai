@@ -217,6 +217,7 @@ class Mapped(Brightness):
     device_map = "auto"
 
     def external_size(self) -> dict[str, int]:
+        self.load()  # as vlm.External does
         return {"weights_bytes": 2**31}
 
     def load(self) -> tuple[Any, None]:
