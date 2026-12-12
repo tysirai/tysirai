@@ -13,6 +13,7 @@ Built on: numpy.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -91,31 +92,40 @@ class BinaryScores:
 
 
 def score_binary(
-    predictions: list[int | None],
-    labels: list[int],
+    predictions: list[float | None],
+    labels: list[float],
     *,
     metrics: list[str],
     by: list[str] | None = None,
+    names: Mapping[str, str] | None = None,
 ) -> BinaryScores:
     """Score one dataset: `predictions[i]` 0 or 1 (`None` when the model gave none), `labels[i]`
-    0 or 1, and `by[i]` the value of the `by` layer of sample `i`, needed by `f1_macro_by`."""
+    0 or 1, and `by[i]` the value of the `by` layer of sample `i`, needed by `f1_macro_by`. The
+    samples are grouped by that value; `names` gives the name shown for a value, and two values
+    may not be shown under one name."""
     if "f1_macro_by" in metrics and by is None:
         raise ValueError("f1_macro_by needs the values of the `by` layer")
     kept = [i for i, p in enumerate(predictions) if p is not None]
+    given = [*labels, *(p for p in predictions if p is not None)]
+    bad = sorted({repr(v) for v in given if v not in (0, 1)})
+    if bad:  # checked before any conversion: 0.9 is not class 0
+        raise ValueError(f"binary metrics take the classes 0 and 1, got {bad[:5]}")
     pred = np.array([predictions[i] for i in kept], dtype=np.int64)
     true = np.array([labels[i] for i in kept], dtype=np.int64)
-    bad = sorted(set(np.concatenate([pred, true]).tolist()) - {0, 1})
-    if bad:
-        raise ValueError(f"binary metrics take the classes 0 and 1, got {bad}")
     counts = binary_counts(pred, true)
     every = binary_metrics(counts)
     per: dict[str, dict[str, float | int]] = {}
     if by is not None:
-        values = np.array([by[i] for i in kept], dtype=object)
-        for value in sorted(set(values.tolist())):
+        values = np.array([str(by[i]) for i in kept], dtype=object)
+        groups = sorted(set(values.tolist()))
+        shown = {g: (names or {}).get(g, g) for g in groups}
+        clash = sorted(n for n in set(shown.values()) if list(shown.values()).count(n) > 1)
+        if clash:
+            raise ValueError(f"by: several values are shown as {clash}; rename them")
+        for value in groups:
             mask = values == value
             part = binary_counts(pred[mask], true[mask])
-            per[str(value)] = {**part, **binary_metrics(part)}
+            per[shown[value]] = {**part, **binary_metrics(part)}
     if per:
         every["f1_macro_by"] = float(np.mean([float(v["f1"]) for v in per.values()]))
     scored: dict[str, float | None] = {m: (every.get(m) if kept else None) for m in metrics}

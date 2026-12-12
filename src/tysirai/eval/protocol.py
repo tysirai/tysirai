@@ -502,15 +502,15 @@ class Protocol(_Strict):
         return score_detections(predictions, labels, subsets, metrics=self.metrics)
 
     def score_binary(
-        self, predictions: list[int | None], labels: list[int], by: list[str] | None = None
+        self, predictions: list[float | None], labels: list[float], by: list[str] | None = None
     ) -> BinaryScores:
         """Scores of one dataset with binary metrics; `by` are the values of the `by` layer."""
         from tysirai.eval.metrics.classification import score_binary
 
         assert self.binary is not None
-        names = self.binary.values
-        shown = None if by is None else [names.get(str(v), str(v)) for v in by]
-        return score_binary(predictions, labels, metrics=self.metrics, by=shown)
+        return score_binary(
+            predictions, labels, metrics=self.metrics, by=by, names=self.binary.values
+        )
 
     def score_trials(self, scores: list[float | None], labels: list[int]) -> VerificationScores:
         """Scores of one dataset with verification metrics (see `score_trials`)."""

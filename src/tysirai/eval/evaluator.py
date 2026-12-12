@@ -779,8 +779,8 @@ def _make_run(
             continue
         if protocol.binary is not None:
             binary = protocol.score_binary(
-                [None if r["prediction"] is None else int(r["prediction"]) for r in records],
-                [int(r["label"]) for r in records],
+                [r["prediction"] for r in records],
+                [r["label"] for r in records],
                 [r["by"] for r in records] if protocol.binary.by is not None else None,
             )
             scores[entry.name] = binary

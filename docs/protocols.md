@@ -236,7 +236,8 @@ and `fn`, which the run also records; a zero denominator gives 0, as scikit-lear
 | `f1_macro_by` | The mean F1 over the values of the `by` layer (needs `by`). |
 
 With `by: eye`, the run also records every metric and count per value of the layer, under
-`by`, with the names of `values`:
+`by`, with the names of `values` (two values may not share a name). A prediction or a label
+other than 0 or 1 (0.9, for example) is refused, never rounded:
 
 ```yaml
 target: label
