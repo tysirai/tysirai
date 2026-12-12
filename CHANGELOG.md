@@ -6,6 +6,13 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- `BATCH` links in the stream executor (#240, [graph format](docs/graph-format.md), Section
+  7.1): the executor that reads a `BATCH` key takes up to `max` items, or fewer after
+  `timeout_ms`, runs its nodes once on their concatenated values and splits the outputs back
+  per item, with their own numbers. Its nodes must declare `Node.rowwise` (row i of each output
+  from row i of the inputs only). `StreamExecutor.batched()` gives the batch sizes and the
+  waiting time.
+
 - Placement (#239, [graph format](docs/graph-format.md), Section 7.2): `runtime.placement` puts
   a node, or every inlined node of a component, on a device, and `Executor.place` moves each
   placed node's inputs to its device before it runs, in eager and stream mode. `tysirai run`
