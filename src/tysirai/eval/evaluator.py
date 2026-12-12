@@ -40,6 +40,7 @@ import functools
 import hashlib
 import json
 import math
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -527,6 +528,7 @@ def evaluate(
         model = load(model, trust_code=trust_code, overrides=overrides)
     elif overrides:
         raise ValueError("overrides apply to a model given by name; build the changed graph")
+    _check_oracles(model)  # before a stored run is reused
     if len(protocol.inputs) != 1:
         raise EvaluationError("the evaluation feeds exactly one model input")
     if batch_size < 1 or (limit is not None and limit < 1):
@@ -601,6 +603,13 @@ def evaluate(
                 _check_training_data(model, entry, srcs, scored)
             say(f"run {rid} was made meanwhile; reused")
             return existing
+        if not oracle.oracles(model):
+            return _make_run(
+                rid, identity, model, protocol, sources, registry, store, device, batch_size,
+                limit, model_id, say, prefix_doc,
+            )  # fmt: skip
+        if not _ORACLE_RUN.acquire(blocking=False):  # the oracles of a model hold one batch
+            raise EvaluationError("another oracle evaluation runs in this process; wait for it")
         try:
             return _make_run(
                 rid, identity, model, protocol, sources, registry, store, device, batch_size,
@@ -608,6 +617,22 @@ def evaluate(
             )  # fmt: skip
         finally:
             oracle.feed(model, None)  # no ground truth is left in the model, even on a failure
+            _ORACLE_RUN.release()
+
+
+_ORACLE_RUN = threading.Lock()
+
+
+def _check_oracles(model: GraphModel) -> None:
+    """Every oracle node replaces a component that a slot of this call chose: a graph, or a
+    component inside it, cannot ask for the ground truth itself."""
+    chosen = {name for name, source in model.components.items() if source.startswith(ORACLE)}
+    found = {n for n in model.executor.keys if isinstance(model.executor.node(n), oracle.Oracle)}
+    if found - chosen:
+        raise EvaluationError(
+            f"the oracle nodes {sorted(found - chosen)} were not chosen by a slot of this call: "
+            "fill a slot with oracle:<output>=<field> (tysirai.build or compose) to run one"
+        )
 
 
 def _make_run(
@@ -635,12 +660,6 @@ def _make_run(
         except (CatalogUnavailableError, OSError):  # provenance only: the run reads no core catalog
             catalog = None
     place = taxonomy_record(model.graph)  # an unknown term fails before the long part
-    chosen = any(v.startswith(ORACLE) for v in model.components.values())
-    if oracle.oracles(model) and not chosen:  # a graph cannot ask for the ground truth itself
-        raise EvaluationError(
-            "the graph has oracle nodes that no slot of this call chose: fill a slot with "
-            "oracle:<output>=<field> (tysirai.build or compose) to run an oracle"
-        )
     work = store.partial(rid)
     model = model.to(device).eval()
     torch_device = torch.device(device)

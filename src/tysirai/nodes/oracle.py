@@ -56,7 +56,8 @@ class Oracle(Node):
                 "an oracle gives the ground truth of an evaluation: run the stack with "
                 "`tysirai.evaluate`, or fill the slot with a model"
             )
-        return dict(self.values)
+        values, self.values = self.values, None  # one call: no truth left for a later one
+        return dict(values)
 
 
 def oracles(model: torch.nn.Module) -> list[Oracle]:

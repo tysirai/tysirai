@@ -195,6 +195,8 @@ def test_the_oracle_gives_the_true_boxes_and_the_error_of_the_detector(
     assert perfect.metrics["datasets"]["test"]["mae"] == pytest.approx(0.0)
     assert perfect.record["complexity"] is None  # the cost of a stack without its component
     assert perfect.record["oracles"] == ["box"]  # kept off the leaderboards
+    with pytest.raises(EvaluationError, match="not chosen by a slot"):  # not even the stored run
+        run(env, GraphModel(model.document))
     with pytest.raises(Exception, match="ground truth of an evaluation"):
         model(images=torch.zeros(1, 3, 8, 8, dtype=torch.uint8))  # no values out of a run
 
@@ -215,7 +217,7 @@ def test_only_the_caller_chooses_an_oracle_and_no_truth_is_left_after_a_failure(
 ) -> None:
     model = compose(stack(env["detector"]), slots={"detector": "oracle:face:boxes=box"})
     published = GraphModel(model.document)  # a graph that brings its own oracle node
-    with pytest.raises(EvaluationError, match="no slot of this call chose"):
+    with pytest.raises(EvaluationError, match="not chosen by a slot"):
         run(env, published)
     from tysirai.eval import evaluator
 
