@@ -128,8 +128,9 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
    the newest items, drops the older ones and counts them (`stream.dropped()`); a `LIFO` key
    must be read by one executor only, since two readers would drop different items and a node
    that joins their paths would wait for an item that one of them dropped. `CONSTANT`
-   holds the last value. `BROADCAST` gives each consumer every item. `BATCH` is not in the
-   `stream` mode yet.
+   holds the last value. `BROADCAST` gives each consumer every item. `BATCH` is lossless; its
+   executor takes up to `max` items (8 by default) when `max` are ready or `timeout_ms` (10 by
+   default) has passed since the first one came (item 6).
 3. **Same outputs.** The nodes are built by the reference executor. On lossless links, `run`
    yields the outputs of the reference executor, input by input and in order. Every item
    carries the number of its input, so a node that reads two paths gets values of the same
@@ -138,6 +139,18 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
    applies it between two steps. It has an effect only on attributes that the node reads at
    each step.
 5. **Errors.** A failing node stops every executor, and `run` raises `ExecutionError`.
+6. **Batches.** An executor that reads a `BATCH` key concatenates the values of the items of a
+   batch along their first dimension (tensors, or lists), runs its nodes once, and splits each
+   output back per item by the sizes of the inputs; each item goes on with its own number.
+   This is right only for nodes whose row i depends on row i of the inputs alone, with as
+   many rows (`Node.rowwise`), so every node of a batching executor must be rowwise: a node
+   that pads to the largest item (such as a detector that pads its boxes) or that turns images
+   into faces is refused. With rowwise nodes on lossless links, the outputs are those of the
+   reference executor, up to the numerics of a larger batch. A batching executor reads one
+   streaming key and no `CONSTANT` key; the graph outputs cannot read a `BATCH` key; items of
+   other shapes, dtypes or devices, or an output whose first dimension is not the batch's, stop
+   the run. With gradients on, the items of a batch share one forward graph. `stream.batched()` gives, per key, the number of
+   batches, their items, the largest batch and the time they waited.
 
 ### 7.2 Placement
 

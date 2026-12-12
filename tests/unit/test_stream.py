@@ -26,6 +26,7 @@ class Affine(Node):
 
     inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
     outputs: ClassVar[dict[str, Port]] = {"y": _X}
+    rowwise: ClassVar[bool] = True
 
     def __init__(self) -> None:
         super().__init__()
@@ -220,3 +221,93 @@ def test_workers_use_the_inference_mode_of_the_caller() -> None:
     assert out[0]["y"].is_inference() and seen[-1] == (True, False)
     out = list(stream.run(source()))
     assert out[0]["y"].requires_grad and seen[-1] == (False, True)  # grad stays on
+
+
+@register_node("streamtest.Total@1")
+class Total(Node):
+    """One row for the whole input; declared rowwise wrongly, so the split check is reached."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": _X}
+    rowwise: ClassVar[bool] = True
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": inputs["x"].sum(0, keepdim=True)}
+
+
+def chain(policy: dict[str, Any], second: str = "streamtest.Affine@1") -> Graph:
+    """x -> p -> q, with the link policy `policy` on `p:y` (read by `q` only)."""
+    return Graph.build({
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {
+            "p": {"type": "streamtest.Affine@1", "inputs": {"x": "x"}},
+            "q": {"type": second, "inputs": {"x": "p:y"}},
+        },
+        "outputs": {"out": "q:y"},
+        "runtime": {"edges": {"p:y": policy}},
+    })  # fmt: skip
+
+
+def test_a_batch_link_gives_the_outputs_of_eager_item_by_item() -> None:
+    g = chain({"policy": "BATCH", "max": 4, "timeout_ms": 50})
+    stream = StreamExecutor(g)
+    stream.eager.node("q").delay = 0.005  # items pile up while q works: batches of several
+    inputs = [{"x": torch.full((i % 3, 3), float(i))} for i in range(40)]  # 0, 1 or 2 rows
+    got = list(stream.run_indexed(inputs))
+    eager = Executor(chain({"policy": "FIFO"}))
+    assert [seq for seq, _ in got] == list(range(40))
+    for (_, out), item in zip(got, inputs, strict=True):
+        assert torch.equal(out["out"], eager(**item)["out"])
+    stats = stream.batched()["p:y"]
+    assert stats["items"] == 40 and 1 < stats["largest"] <= 4 and stats["batches"] < 40
+
+
+def test_a_batch_link_needs_one_reader_and_splittable_outputs() -> None:
+    with pytest.raises(ValueError, match="graph outputs cannot read the BATCH key"):
+        StreamExecutor(graph({"edges": {"p:y": {"policy": "BATCH"}}}))
+    doc: dict[str, Any] = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {
+            "p": {"type": "streamtest.Affine@1", "inputs": {"x": "x"}},
+            "j": {"type": "streamtest.Add@1", "inputs": {"a": "x", "b": "p:y"}},
+        },
+        "outputs": {"out": "j:y"},
+        "runtime": {"edges": {"p:y": {"policy": "BATCH"}}},
+    }
+    with pytest.raises(ValueError, match="reads one streaming key"):
+        StreamExecutor(Graph.build(doc))
+    doc["runtime"]["edges"]["x"] = {"policy": "CONSTANT"}
+    with pytest.raises(ValueError, match="reads no CONSTANT key"):
+        StreamExecutor(Graph.build(doc), executors={"front": ["p"]})
+    with pytest.raises(ValueError, match=r"nodes \['q'\] are not rowwise"):
+        StreamExecutor(chain({"policy": "BATCH"}, "streamtest.Linear@1"))  # not declared
+    mixed = [{"x": torch.zeros(1, 3)}, {"x": torch.zeros(1, 3, dtype=torch.float64)}]
+    stream = StreamExecutor(chain({"policy": "BATCH", "max": 2, "timeout_ms": 1000}))
+    with pytest.raises(ExecutionError, match="cannot be batched"):
+        list(stream.run(mixed))  # float64 would be promoted: refused, not converted
+    stream = StreamExecutor(chain({"policy": "BATCH", "max": 2, "timeout_ms": 1000}))
+    with pytest.raises(ExecutionError, match="cannot be batched"):
+        list(stream.run([{"x": torch.zeros(0)}, {"x": torch.zeros(1, 3)}]))  # (0,) is not (0, 3)
+    stream = StreamExecutor(chain({"policy": "BATCH", "max": 4}, "streamtest.Total@1"))
+    with pytest.raises(ExecutionError, match="cannot be split back per item"):
+        list(stream.run(items(8)))
+
+
+def test_a_batch_is_given_at_max_items_or_at_the_timeout() -> None:
+    from tysirai.runtime.links import END, Link
+
+    now = [0.0]
+    link = Link("BATCH", 3, timeout_ms=100, clock=lambda: now[0])
+    for i in range(4):
+        link.put((i, i))
+    assert [seq for seq, _ in link.get_batch()] == [0, 1, 2]  # max ready: at once
+    now[0] = 0.2  # the first item left came at 0.0: its timeout has passed
+    assert [seq for seq, _ in link.get_batch()] == [3]
+    link.put((4, 4))
+    link.put(END)
+    assert [seq for seq, _ in link.get_batch()] == [4]  # the items before the end come first
+    assert link.get_batch() == [END]
+    assert (link.batches, link.batched, link.largest) == (3, 5, 3)
+    assert link.waited == pytest.approx(0.2)

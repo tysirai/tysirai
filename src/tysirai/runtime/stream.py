@@ -9,6 +9,10 @@ reads two paths, one of which dropped items, gets values of the same input.
 The nodes are built by the reference executor, so on lossless links `run` yields the outputs of
 `Executor.forward`, input by input and in order.
 
+An executor that reads a `BATCH` key gathers several items, concatenates their values along the
+first dimension (tensors, or lists), runs its nodes once, and splits each output back per item
+by the sizes of the inputs, so the items go on with their own sequence numbers.
+
 Built on: torch (through the reference executor), threading, queue.
 """
 
@@ -103,6 +107,33 @@ class StreamExecutor:
                     f"the LIFO key {key!r} is read by {len(readers)} executors {readers}; {fix}"
                 )
         for group, keys in self.reads.items():
+            batched = [k for k in keys if self._policy(k) == "BATCH"]
+            streaming = [k for k in keys if self._policy(k) != "CONSTANT"]
+            if batched and not group:
+                raise ValueError(f"the graph outputs cannot read the BATCH key {batched[0]!r}")
+            if batched and len(streaming) < len(keys):
+                # shortcut: a CONSTANT value is one value per batch, not one per row; refuse it
+                # until a graph needs constants repeated per item
+                raise ValueError(
+                    f"executor {group!r} reads the BATCH key {batched[0]!r} and CONSTANT keys "
+                    f"{[k for k in keys if k not in streaming]}; a batching executor reads no "
+                    "CONSTANT key"
+                )
+            if batched and len(streaming) > 1:
+                # shortcut: one streaming key per batching executor; a join of a BATCH key with
+                # another path waits for items in two shapes, add it when a graph needs it
+                raise ValueError(
+                    f"executor {group!r} reads the BATCH key {batched[0]!r} with other "
+                    f"streaming keys {[k for k in streaming if k != batched[0]]}; a batching "
+                    "executor reads one streaming key"
+                )
+            per_item = [n for n in self.groups.get(group, []) if not self.eager.node(n).rowwise]
+            if batched and per_item:
+                raise ValueError(
+                    f"executor {group!r} reads the BATCH key {batched[0]!r}, but its nodes "
+                    f"{per_item} are not rowwise (Node.rowwise): their rows could mix items"
+                )
+        for group, keys in self.reads.items():
             # shortcut: a step needs one streaming link to know its input; nodes without
             # inputs and CONSTANT-only readers are rejected until a demo needs them
             if all(self._policy(k) == "CONSTANT" for k in keys):
@@ -130,6 +161,22 @@ class StreamExecutor:
             for key, link in links.items():
                 if link.policy == "LIFO":
                     out[key] = out.get(key, 0) + link.dropped
+        return out
+
+    def batched(self) -> dict[str, dict[str, float]]:
+        """The `BATCH` links of the current run, per producer key: the number of batches, the
+        items in them, the largest batch and the milliseconds the batches waited in all."""
+        out: dict[str, dict[str, float]] = {}
+        for links in self.links.values():
+            for key, link in links.items():
+                if link.policy == "BATCH":  # summed over the executors that read the key
+                    stats = out.setdefault(
+                        key, {"batches": 0, "items": 0, "largest": 0, "waited_ms": 0.0}
+                    )
+                    stats["batches"] += link.batches
+                    stats["items"] += link.batched
+                    stats["largest"] = max(stats["largest"], link.largest)
+                    stats["waited_ms"] += 1000 * link.waited
         return out
 
     def run(self, inputs: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
@@ -179,7 +226,7 @@ class StreamExecutor:
 
     def _link(self, key: str) -> Link:
         spec = self.edges.get(key)
-        return Link(spec.policy, spec.max) if spec is not None else Link()
+        return Link(spec.policy, spec.max, spec.timeout_ms) if spec is not None else Link()
 
     def _source(self, run: _Run, inputs: Iterable[dict[str, Any]]) -> None:
         names = set(self.graph.document.inputs)
@@ -202,19 +249,33 @@ class StreamExecutor:
             key for keys in self.reads.values() for key in keys
         }
         control = self._control.setdefault(group, queue.SimpleQueue())
+        links = run.links[group]
+        batch = next((k for k, link in links.items() if link.policy == "BATCH"), None)
         try:
             with run.modes():
                 while True:
-                    got = _gather(run.links[group])
-                    if got is None:
-                        break
-                    seq, values = got
+                    sizes: list[int] | None = None
+                    if batch is None:
+                        one = _gather(links)
+                        if one is None:
+                            break
+                        seqs, values = [one[0]], one[1]
+                    else:
+                        many = _gather_batch(links, batch)
+                        if many is None:
+                            break
+                        seqs, sizes, values = many
                     while not control.empty():
                         message = control.get()
                         setattr(self.eager.node(message.node), message.name, message.value)
                     for name in names:
                         self.eager.step(name, values)
-                    run.send(outputs, seq, values)
+                    if sizes is None:
+                        run.send(outputs, seqs[0], values)
+                        continue
+                    parts = {key: _split(key, values[key], sizes) for key in outputs}
+                    for i, seq in enumerate(seqs):
+                        run.send(outputs, seq, {key: part[i] for key, part in parts.items()})
                 run.finish(outputs)
         except Closed:
             pass
@@ -259,6 +320,44 @@ class _Run:
         for key in keys:
             for link in self.consumers(key):
                 link.put(END)
+
+
+def _gather_batch(
+    links: dict[str, Link], key: str
+) -> tuple[list[int], list[int], dict[str, Any]] | None:
+    """The items of one batch of the `BATCH` link `key`: their sequence numbers, their sizes
+    along the first dimension and the merged values; `None` at the end of the stream."""
+    items = links[key].get_batch()
+    if items[0] is END:
+        return None
+    seqs = [seq for seq, _ in items]
+    parts = [value for _, value in items]
+    if all(isinstance(v, torch.Tensor) and v.dim() > 0 for v in parts):
+        kinds = sorted({f"{v.dtype} {tuple(v.shape[1:])} on {v.device}" for v in parts})
+        if len(kinds) > 1:  # `cat` would promote a dtype, or pad an empty item to a shape
+            raise ExecutionError(f"BATCH {key!r}: items of {kinds} cannot be batched")
+        values: dict[str, Any] = {key: torch.cat(parts)}
+    elif all(isinstance(v, list) for v in parts):
+        values = {key: [x for v in parts for x in v]}
+    else:
+        kinds = sorted({type(v).__name__ for v in parts})
+        names = sorted({type(v).__name__ for v in parts})
+        raise ExecutionError(f"BATCH {key!r}: only tensors and lists are batched, got {names}")
+    return seqs, [len(v) for v in parts], values
+
+
+def _split(key: str, value: Any, sizes: list[int]) -> list[Any]:
+    """An output of a batch, back per item: its first dimension must be the batch's."""
+    total = sum(sizes)
+    if isinstance(value, torch.Tensor) and value.dim() > 0 and len(value) == total:
+        return list(torch.split(value, sizes))
+    if isinstance(value, list) and len(value) == total:
+        ends = [sum(sizes[: i + 1]) for i in range(len(sizes))]
+        return [list(value[end - n : end]) for end, n in zip(ends, sizes, strict=True)]
+    raise ExecutionError(
+        f"BATCH: the output {key!r} cannot be split back per item: its first dimension is not "
+        f"the {total} rows of the batch"
+    )
 
 
 def _gather(links: dict[str, Link]) -> tuple[int, dict[str, Any]] | None:
