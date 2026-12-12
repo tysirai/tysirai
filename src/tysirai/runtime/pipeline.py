@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import sys
 import threading
 import time
@@ -105,6 +106,7 @@ def apply_sets(raw: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str
 def split(raw: Mapping[str, Any]) -> Pipeline:
     """Take the source and sink nodes out of a pipeline document."""
     _load_io()
+    raw = copy.deepcopy(dict(raw))  # the caller's document stays as it is
     nodes = dict(raw.get("nodes", {}))
     sources = [n for n, spec in nodes.items() if spec.get("type") in SOURCES]
     if len(sources) != 1:
@@ -141,7 +143,11 @@ def split(raw: Mapping[str, Any]) -> Pipeline:
             elif producer in sinks or producer not in nodes or not out:
                 raise ValueError(f"{name}.{port}: {ref!r} is not a node output")
             else:
-                outputs.setdefault(ref, f"{producer}__{out}")
+                if ref not in outputs:  # one name per reference: `a__b:c` is not `a:b__c`
+                    alias = f"pipeline_{len(outputs)}"
+                    while alias in raw.get("outputs", {}):
+                        alias += "_"
+                    outputs[ref] = alias
         pipeline.sinks[name] = (sink["type"], dict(sink.get("args", {})), reads)
     if not inputs:
         raise ValueError(f"no node reads the source {source!r}")
@@ -174,7 +180,15 @@ def _stream_executor(model: Any, inputs: Mapping[str, str]) -> Any:
     lifo = [k for k, kind in inputs.items() if kind == "image"]
     edges = {k: EdgeSpec(policy="LIFO", max=1) if k in lifo else EdgeSpec(max=4096) for k in inputs}
     order, nodes = model.executor.order, model.document.nodes
-    groups = {f"frame_{k}": g for k in lifo if (g := frame_group(order, nodes, k))}
+    merged: list[list[str]] = []
+    for key in lifo:  # a node that reads two image inputs joins their groups
+        group = set(frame_group(order, nodes, key))
+        for other in [m for m in merged if group & set(m)]:
+            merged.remove(other)
+            group |= set(other)
+        if group:
+            merged.append(sorted(group, key=order.index))
+    groups = {f"frame_{i}": g for i, g in enumerate(merged)}
     return StreamExecutor(model.executor, executors=groups or None, edges=edges)
 
 
@@ -230,6 +244,7 @@ def run(
     raw = read_raw(path) if not isinstance(path, Mapping) else dict(path)
     overrides = dict(overrides or {})
     pipeline = split(apply_sets(raw, overrides))
+    _check_paths(pipeline)  # before anything is built or opened
     device = str(as_device(device or default_device()))
     model = build(pipeline.graph, slots=slots, trust_code=trust_code).to(device).eval()
     source = SOURCES[pipeline.source_type](**pipeline.source_args)
@@ -240,7 +255,7 @@ def run(
         "pipeline": Path(path).name if not isinstance(path, Mapping) else None,
         "tysirai": _version(),
         "stream": stream,
-        "overrides": overrides,
+        "overrides": {key: _redact(value) for key, value in overrides.items()},
         "fps": getattr(source, "fps", None),
         "models": provenance(model),
     }
@@ -266,12 +281,37 @@ def run(
                     if deliver(item, model(**graph_inputs(item))):
                         break
             else:
-                _streamed(runner, source, graph_inputs, deliver, counts, commands)
+                images = {p for name, p in pipeline.inputs.items() if kinds[name] == "image"}
+                _streamed(runner, source, graph_inputs, deliver, counts, commands, images)
     finally:
         for sink in sinks.values():
             sink.close()
     counts["skipped"] = counts["read"] - counts["processed"] - counts["paused"]
     return counts
+
+
+def _check_paths(pipeline: Pipeline) -> None:
+    """Refuse a sink path that is the source file or the path of another sink: opening it would
+    truncate the video, or two sinks would write one file."""
+    named = [(pipeline.source, pipeline.source_args.get("path"))]
+    named += [(name, args.get("path")) for name, (_, args, _) in pipeline.sinks.items()]
+    seen: list[tuple[str, Path]] = []
+    for name, value in named:
+        if not isinstance(value, str):
+            continue
+        path = Path(value)
+        for other, earlier in seen:
+            same = path.resolve() == earlier.resolve()
+            if same or (path.exists() and earlier.exists() and path.samefile(earlier)):
+                raise ValueError(f"{name} and {other} use the same file {value!r}")
+        seen.append((name, path))
+
+
+def _redact(value: Any) -> Any:
+    """A value for the log header without the password of a URL (`rtsp://user:pass@host`)."""
+    if isinstance(value, str):
+        return re.sub(r"//[^/@\s]*@", "//***@", value)
+    return value
 
 
 def _version() -> str:
@@ -287,6 +327,7 @@ def _streamed(
     deliver: Callable[[Mapping[str, Any], Mapping[str, Any]], bool],
     counts: dict[str, int],
     commands: Iterable[str] | None,
+    images: set[str],
 ) -> None:
     paused, stop = threading.Event(), threading.Event()
     if commands is not None:
@@ -306,8 +347,8 @@ def _streamed(
                 continue
             kept[sent] = item
             old = kept.get(sent - KEPT)
-            if old is not None:  # still waited for after KEPT more items: free its tensors
-                kept[sent - KEPT] = {k: v for k, v in old.items() if not torch.is_tensor(v)}
+            if old is not None:  # still waited for after KEPT more items: free its images
+                kept[sent - KEPT] = {k: (None if k in images else v) for k, v in old.items()}
             sent += 1
             yield graph_inputs(item)
 

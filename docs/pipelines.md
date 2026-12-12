@@ -4,7 +4,7 @@ A pipeline is one graph file that also reads the video and writes the results: a
 
 ```bash
 tysirai run examples/pipelines/face_age_video.json --set video.path=clip.mp4
-tysirai run examples/pipelines/face_age_video.json --set video.camera=0 --stream
+tysirai run examples/pipelines/face_age_video.json --set video.path=null --set video.camera=0 --stream
 ```
 
 ## 1. The file
@@ -33,7 +33,7 @@ With `realtime`, a file is read at its own frame rate in `--stream` mode, as a c
 | `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source); `label` | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
 | `io.Window@1` | `title`; `label` | as `io.VideoWriter@1`; `q` in the window ends the run |
 
-1. The header line of `io.JSONL@1` gives the pipeline file, the tysirai version, the mode, the `--set` values, the frame rate and, per component, its model with the host, revision and SHA-256 of its files.
+1. The header line of `io.JSONL@1` gives the pipeline file, the tysirai version, the mode, the `--set` values (with the password of a URL hidden), the frame rate and, per component, its model with the host, revision and SHA-256 of its files.
 2. With `rows`, an input with as many rows as the `rows` input is split, one value per line, and the other inputs are repeated on every line.
 3. `label` is a Python format string over the other inputs of the sink, one value per box, for example `"#{track} {age:.0f}y"`. A missing value is NaN.
 
@@ -41,10 +41,11 @@ With `realtime`, a file is read at its own frame rate in `--stream` mode, as a c
 
 1. `--set NODE.ARG=VALUE` changes a node argument; the value is read as JSON when it parses (`video.camera=1`, `video.limit=100`), as text otherwise (`video.path=clip.mp4`). It is repeatable.
 2. `--slot NAME=MODEL` replaces a component, as in `tysirai.build`.
-3. `--device` chooses the device (by default the first accelerator, [installation](installation.md)).
-4. Without `--stream`, every frame goes through the graph, one after the other. With `--stream`, each node runs in its own thread and the image input keeps only the newest frame, so the frames the graph cannot follow are skipped. The nodes that read the image, and the nodes between them, share one thread so that they work on the same frame. The other source values (the frame index) are queued, so a node that joins them with the image path gets the values of the same frame.
-5. In `--stream` mode, type a command and Enter while it runs: `pause`, `resume`, or `set NODE.ARG VALUE` (for example `set det__detect.score_threshold 0.8`). A wrong command is ignored with a message.
-6. At the end, the command prints the number of frames read, processed, skipped and read while paused.
+3. A sink path that is the source file or the path of another sink is refused before anything is opened.
+4. `--device` chooses the device (by default the first accelerator, [installation](installation.md)).
+5. Without `--stream`, every frame goes through the graph, one after the other. With `--stream`, each node runs in its own thread and the image input keeps only the newest frame, so the frames the graph cannot follow are skipped. The nodes that read the image, and the nodes between them, share one thread so that they work on the same frame. The other source values (the frame index) are queued, so a node that joins them with the image path gets the values of the same frame.
+6. In `--stream` mode, type a command and Enter while it runs: `pause`, `resume`, or `set NODE.ARG VALUE` (for example `set det__detect.score_threshold 0.8`). A wrong command is ignored with a message.
+7. At the end, the command prints the number of frames read, processed, skipped and read while paused.
 
 ## 5. Not yet
 

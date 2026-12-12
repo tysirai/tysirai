@@ -58,12 +58,19 @@ class Video:
         return float(fps) / self.every
 
     def __iter__(self) -> Iterator[dict[str, Any]]:
-        for n, frame in enumerate(read_video(self.target, every=self.every)):
-            if self.limit is not None and n >= self.limit:
-                return
-            yield {
-                "images": frame.image[None],
-                "frames": torch.tensor([frame.index], dtype=torch.int64),
-                "time": frame.time,
-                "index": frame.index,
-            }
+        frames = read_video(self.target, every=self.every)
+        try:
+            n = 0
+            while self.limit is None or n < self.limit:  # never asks for a frame past the limit
+                frame = next(frames, None)
+                if frame is None:
+                    return
+                n += 1
+                yield {
+                    "images": frame.image[None],
+                    "frames": torch.tensor([frame.index], dtype=torch.int64),
+                    "time": frame.time,
+                    "index": frame.index,
+                }
+        finally:
+            frames.close()  # releases the camera

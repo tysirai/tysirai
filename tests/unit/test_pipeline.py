@@ -85,9 +85,8 @@ def test_split_turns_the_source_into_inputs_and_the_sinks_into_outputs() -> None
     assert p.graph["inputs"] == {"x": "features"}
     assert p.graph["nodes"]["double"]["inputs"] == {"x": "x"}
     assert set(p.graph["nodes"]) == {"double"}
-    assert p.outputs == {"double:y": "double__y"} and p.graph["outputs"] == {
-        "double__y": "double:y"
-    }
+    assert p.outputs == {"double:y": "pipeline_0"}
+    assert p.graph["outputs"] == {"pipeline_0": "double:y"}
     assert p.sinks["sink"][2] == {"y": "double:y", "i": "numbers:index"}
 
 
@@ -107,6 +106,12 @@ def test_split_refuses_a_wrong_pipeline(change: Any, message: str) -> None:
     change(d)
     with pytest.raises(ValueError, match=message):
         split(d)
+
+
+def test_split_leaves_the_document_as_it_is() -> None:
+    d = doc()
+    split(d)
+    assert d == doc()
 
 
 def test_overrides_set_node_arguments_on_a_copy() -> None:
@@ -237,3 +242,106 @@ def test_tysirai_run_runs_a_pipeline_file(tmp_path: Path) -> None:
     assert "read 3, processed 3, skipped 0" in result.output and len(Collect.seen) == 3
     bad = CliRunner().invoke(app, ["run", str(file), "--set", "nope.n=1"])
     assert bad.exit_code == 2 and "no node 'nope'" in bad.output
+
+
+def test_each_sink_reference_has_its_own_output() -> None:
+    d = doc()
+    d["nodes"]["a__b"] = {"type": "pipetest.Double@1", "inputs": {"x": "numbers:x"}}
+    d["nodes"]["sink"]["inputs"].update(first="a__b:y", second="double:y")
+    p = split(d)
+    assert len(set(p.outputs.values())) == len(p.outputs) == 2  # `double:y` read twice: shared
+
+
+def test_a_sink_cannot_write_the_source_or_another_sink(tmp_path: Path) -> None:
+    from tysirai.runtime.pipeline import _check_paths
+
+    clip = tmp_path / "clip.mp4"
+    clip.write_bytes(b"video")
+    d = {
+        "schema": "graph/1",
+        "nodes": {
+            "video": {"type": "io.Video@1", "args": {"path": str(clip)}},
+            "double": {"type": "pipetest.Double@1", "inputs": {"x": "video:images"}},
+            "log": {"type": "io.JSONL@1", "args": {"path": str(clip)}, "inputs": {"y": "double:y"}},
+        },
+    }
+    with pytest.raises(ValueError, match="same file"):
+        _check_paths(split(d))
+    assert clip.read_bytes() == b"video"
+    d["nodes"]["log"]["args"]["path"] = str(tmp_path / "log.jsonl")
+    d["nodes"]["out"] = {
+        "type": "io.JSONL@1",
+        "args": {"path": str(tmp_path / "." / "log.jsonl")},
+        "inputs": {"y": "double:y"},
+    }
+    with pytest.raises(ValueError, match="same file"):
+        _check_paths(split(d))
+
+
+def test_the_header_hides_the_password_of_a_url() -> None:
+    from tysirai.runtime.pipeline import _redact
+
+    assert _redact("rtsp://admin:secret@10.0.0.2/live") == "rtsp://***@10.0.0.2/live"
+    assert _redact("clip.mp4") == "clip.mp4" and _redact(3) == 3
+
+
+def test_a_late_item_keeps_its_values_but_not_its_image(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pipeline, "KEPT", 2)
+
+    class Late:  # gives one output, for the first input, after every input was sent
+        def run_indexed(self, inputs):  # type: ignore[no-untyped-def]
+            list(inputs)
+            yield 0, {}
+
+    source = [{"images": torch.zeros(1), "frames": torch.tensor([i]), "index": i} for i in range(5)]
+    got: list[Any] = []
+    counts = {"read": 0, "processed": 0, "skipped": 0, "paused": 0}
+    pipeline._streamed(
+        Late(), source, lambda item: {}, lambda item, out: got.append(item) or False,
+        counts, None, {"images"},
+    )  # fmt: skip
+    assert got[0]["images"] is None and got[0]["frames"].tolist() == [0]
+
+
+def test_two_image_inputs_read_by_one_node_share_one_executor() -> None:
+    from types import SimpleNamespace
+
+    nodes = {
+        "a": SimpleNamespace(inputs={"x": "left"}),
+        "b": SimpleNamespace(inputs={"x": "right"}),
+        "both": SimpleNamespace(inputs={"l": "left", "r": "right", "x": "a:y"}),
+    }
+    model = SimpleNamespace(
+        executor=SimpleNamespace(order=["a", "b", "both"]), document=SimpleNamespace(nodes=nodes)
+    )
+    seen: dict = {}
+
+    def fake(executor: Any, **kw: Any) -> None:
+        seen.update(kw)
+
+    import tysirai.runtime.stream as stream_module
+
+    original = stream_module.StreamExecutor
+    stream_module.StreamExecutor = fake  # type: ignore[assignment,misc]
+    try:
+        pipeline._stream_executor(model, {"left": "image", "right": "image"})
+    finally:
+        stream_module.StreamExecutor = original  # type: ignore[misc]
+    assert seen["executors"] == {"frame_0": ["a", "b", "both"]}
+
+
+def test_the_video_source_stops_at_its_limit_without_reading_further(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tysirai.data.readers.video import Frame
+    from tysirai.runtime import sources
+
+    asked: list[int] = []
+
+    def frames(target: Any, every: int = 1):  # type: ignore[no-untyped-def]
+        for i in range(10):
+            asked.append(i)
+            yield Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8))
+
+    monkeypatch.setattr(sources, "read_video", frames)
+    assert [i["index"] for i in sources.Video(camera=0, limit=2)] == [0, 1] and asked == [0, 1]

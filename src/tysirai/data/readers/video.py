@@ -5,7 +5,7 @@ Built on: OpenCV (`cv2.VideoCapture`), torch.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -24,7 +24,7 @@ class Frame:
     image: torch.Tensor
 
 
-def read_video(source: str | Path | int, every: int = 1) -> Iterator[Frame]:
+def read_video(source: str | Path | int, every: int = 1) -> Generator[Frame, None, None]:
     """The frames of `source` (a file, or the number of a camera), keeping one frame in
     `every`. The time is the index over the frame rate, or the capture clock when the source
     gives no frame rate (some cameras)."""
