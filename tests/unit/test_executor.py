@@ -36,9 +36,9 @@ class Scale(Node):
         return out
 
 
-@register_node("test.Split@1")
-class FakeSplit(Node):
-    kind: ClassVar[str] = "split"
+@register_node("test.Loop@1")
+class FakeLoop(Node):
+    kind: ClassVar[str] = "loop"
     inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
     outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
 
@@ -102,8 +102,8 @@ def test_unused_nodes_are_not_built() -> None:
 
 
 def test_unsupported_kind() -> None:
-    nodes = {"sp": {"type": "test.Split@1", "inputs": {"x": "x"}}}
-    with pytest.raises(NotImplementedError, match="split"):
+    nodes = {"sp": {"type": "test.Loop@1", "inputs": {"x": "x"}}}
+    with pytest.raises(NotImplementedError, match="loop"):
         Executor(Graph.build(doc({"y": "sp:y"}, nodes)))
 
 

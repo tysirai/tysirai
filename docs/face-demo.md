@@ -9,14 +9,14 @@ The face demo runs one graph on a video file or a camera: every face of every fr
 | Node | Type | Output |
 |---|---|---|
 | `det` | slot `detector` (YuNet by default) | every face of the frame, with 5 landmarks |
-| `align`, `every` | `face.Align5@2` (224 x 224, margin 0.4), `face.EveryFace@1` | one batch of face crops, as in the age protocols |
+| `align`, `every` | `face.Align5@2` (224 x 224, margin 0.4), `face.EveryFace@2` | one batch of face crops, as in the age protocols |
 | `age` | slot `age` (MiVOLO v2 by default) | `age:years` per face |
-| `align112`, `every112` | `face.Align5@2` (112 x 112), `face.EveryFace@1` | crops on the template of the quality and recognition models |
+| `align112`, `every112` | `face.Align5@2` (112 x 112), `face.EveryFace@2` | crops on the template of the quality and recognition models |
 | `quality` | `face.EDifFIQA@1` | `quality` per face; higher is better |
 | `embed`, `gallery` | `face.AdaFace@1`, `face.Gallery@2` | `embedding`, and `identity`, `similarity` and `gallery` when a gallery is set |
 | `track` | `face.ByteTrack@2` | `track` per face, kept from frame to frame; it also reads `frames`, the index of each frame in the video |
 
-`face.EveryFace@1` turns the padded all-faces output of a detector into one batch of faces, with the box, the score and the index of the image of each face (output `image`). The smaller stacks `face_age_all.json` (age of every face of an image) and `face_age_video.json` (with the tracker) are steps of the same graph.
+`face.EveryFace@2` (a `split` node, unit `face`) turns the padded all-faces output of a detector into one batch of faces, with the box, the score and the index of the image of each face (output `image`). The graph checks that these per-face values only feed per-face inputs; `glue.Merge@1` puts them back per image. The smaller stacks `face_age_all.json` (age of every face of an image) and `face_age_video.json` (with the tracker) are steps of the same graph.
 
 ## 2. Running it
 
@@ -65,7 +65,3 @@ On the lab GPU server, a generated 90-frame clip with two moving faces from UTKF
 3. quality between 0.63 and 0.69 for one face and between 0.24 and 0.31 for the other;
 4. a cosine similarity of at least 0.80 between embeddings of the same face, and at most 0.10 between the two faces;
 5. in `--stream` on one GPU, one track per face on the 18 of 90 frames it processed, and on a 45-second clip of the same scene looped 15 times, 559 of 1,350 frames processed and 30 tracks, one per face and loop.
-
-## 6. Not yet
-
-1. `split` and `merge` kinds that state a batch of faces in the ports; `face.EveryFace@1` stands in for the split.

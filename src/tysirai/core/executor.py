@@ -19,8 +19,9 @@ from torch import nn
 from tysirai.core.graph import Graph
 from tysirai.core.node import Node
 
-RUNNABLE = frozenset({"module", "external"})
-"""Node kinds the reference executor runs; `split`, `merge`, `loop` and `graph` come later."""
+RUNNABLE = frozenset({"module", "external", "split", "merge"})
+"""Node kinds the reference executor runs (a split or a merge runs on the whole batch, as a
+module); `loop` and `graph` come later."""
 
 
 class ExecutionError(RuntimeError):
@@ -48,7 +49,7 @@ class Executor(nn.Module):
         self.extra_outputs = list(extra_outputs)
         for key in self.extra_outputs:
             node, _, port = key.partition(":")
-            if node not in graph.nodes or port not in graph.nodes[node].cls.outputs:
+            if node not in graph.nodes or port not in graph.nodes[node].outputs:
                 raise ValueError(f"unknown producer key {key!r}")
         wanted = graph.wanted_outputs(self.extra_outputs)
         self.order = [n for n in graph.order if wanted[n]]
