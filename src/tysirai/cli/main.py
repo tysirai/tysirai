@@ -727,6 +727,10 @@ def doctor_command(
         str | None, typer.Option("--input", help="A video file, or the number of a camera.")
     ] = None,
     fps: Annotated[float | None, typer.Option(help="The frame rate the stack must follow.")] = None,
+    place: Annotated[
+        list[str] | None,
+        typer.Option("--place", help="As for run: NAME=DEVICE, checked as the run would place it."),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Check this machine and a stack before a run, and suggest a fix for each problem; the
@@ -736,6 +740,7 @@ def doctor_command(
     checks = diagnose(
         stack, device=device, slots=_pairs(slot, "--slot", "NAME=MODEL"),
         trust_code=trust_code, source=source, fps=fps,
+        place=_pairs(place, "--place", "NAME=DEVICE"),
     )  # fmt: skip
     failed = any(c.status == "fail" for c in checks)
     if as_json:
