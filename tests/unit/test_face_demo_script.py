@@ -223,15 +223,25 @@ def test_the_frame_readers_that_run_share_one_executor(monkeypatch: pytest.Monke
     def node(*refs: str) -> SimpleNamespace:
         return SimpleNamespace(inputs={f"in{i}": ref for i, ref in enumerate(refs)})
 
-    nodes = {"det": node("images"), "align": node("images", "det:x"), "spare": node("images")}
+    nodes = {
+        "pre": node("images"),  # hypothetical stack: `pre` reads the frame, `prep` does not
+        "prep": node("pre:x"),
+        "det": node("images", "prep:x"),
+        "filt": node("det:x"),  # between two readers: in the group
+        "quality": node("det:x"),  # after the readers, read by none: its own executor
+        "align": node("images", "filt:x"),
+        "spare": node("images"),
+    }
+    order = ["pre", "prep", "det", "filt", "quality", "align"]  # `spare` feeds no output
     stack = SimpleNamespace(
         document=SimpleNamespace(inputs={"images": "image"}, nodes=nodes),
-        executor=SimpleNamespace(order=["det", "align"]),  # `spare` feeds no output
+        executor=SimpleNamespace(order=order),
     )
     seen: dict = {}
     monkeypatch.setattr(face_demo, "StreamExecutor", lambda executor, **kw: seen.update(kw))
     face_demo.stream_executor(stack)
-    assert seen["executors"] == {"frame": ["det", "align"]} and set(seen["edges"]) == {"images"}
+    assert seen["executors"] == {"frame": ["pre", "prep", "det", "filt", "align"]}
+    assert set(seen["edges"]) == {"images"}
 
 
 def test_an_identity_keeps_its_name_across_galleries() -> None:

@@ -267,8 +267,14 @@ def stream_executor(stack: Any) -> StreamExecutor:
     edges = {name: edge for name, edge in edges.items() if name in stack.document.inputs}
     # every built node that reads the frame runs in one executor, on the same frame: two LIFO
     # links would drop different frames, and an alignment would wait for one the detector skipped
-    nodes = stack.document.nodes
-    frame = [n for n in stack.executor.order if "images" in nodes[n].inputs.values()]
+    order, nodes = stack.executor.order, stack.document.nodes
+    readers = [n for n in order if "images" in nodes[n].inputs.values()]
+    need = set(readers)  # the readers and every node they depend on
+    for name in reversed(order):
+        if name in need:
+            need |= {ref.split(":")[0] for ref in nodes[name].inputs.values() if ":" in ref}
+    first = order.index(readers[0]) if readers else 0
+    frame = [n for n in order[first:] if n in need]  # earlier nodes run before the group
     return StreamExecutor(stack.executor, executors={"frame": frame}, edges=edges)
 
 
