@@ -94,8 +94,8 @@ def serve(
     row["max_difference_to_eager"] = worst[0]
     if stats.get("batches"):
         row["batches"] = stats["batches"]
-        row["faces_per_batch"] = stats["items"] / stats["batches"]
-        row["largest_batch_items"] = stats["largest"]
+        row["requests_per_batch"] = stats["items"] / stats["batches"]
+        row["largest_batch_requests"] = stats["largest"]
     return row
 
 
