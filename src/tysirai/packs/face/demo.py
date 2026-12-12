@@ -235,13 +235,18 @@ def face_rows(
     values: dict[str, Any], names: list[str], min_quality: float | None
 ) -> list[dict[str, Any]]:
     """One dict per face of a frame, as the demo logs it; `names` is the list of the gallery
-    node (empty before the first gallery)."""
+    node (empty before the first gallery). `frame` and `time` are left out when not given (the
+    video sink does not read them)."""
+    head: dict[str, Any] = {}
+    if "frame" in values:
+        head["frame"] = int(values["frame"])
+    if "time" in values:
+        head["time"] = round(float(values["time"]), 3)
     rows = []
     for i in range(len(values["box"])):
         quality = float(values["quality"][i])
         row: dict[str, Any] = {
-            "frame": int(values["frame"]),
-            "time": round(float(values["time"]), 3),
+            **head,
             "track": int(values["track"][i]),
             "box": [round(v, 1) for v in values["box"][i].tolist()],
             "score": round(float(values["score"][i]), 3),

@@ -67,9 +67,10 @@ def test_the_video_labels_are_those_of_the_face_demo() -> None:
     sink = demo.DemoVideo("out.mp4")
     sink.bind(gallery_context([]))
     pytest.importorskip("cv2")
-    frame = sink.frame({"images": torch.zeros(1, 3, 60, 80, dtype=torch.uint8), **values(False)})
+    read = {k: v for k, v in values(False).items() if k not in ("frame", "time")}  # as wired
+    frame = sink.frame({"images": torch.zeros(1, 3, 60, 80, dtype=torch.uint8), **read})
     assert frame is not None and frame.shape == (60, 80, 3) and frame.any()
-    assert sink.frame({"images": None, **values(False)}) is None  # too late in stream mode
+    assert sink.frame({"images": None, **read}) is None  # too late in stream mode
 
 
 def test_the_threshold_command_checks_its_value() -> None:
