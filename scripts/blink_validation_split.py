@@ -57,8 +57,6 @@ def choose(shots: dict[str, int], fraction: float, seed: int) -> set[str]:
     for label in sorted(set(shots.values())):
         of_class = sorted(s for s, lab in shots.items() if lab == label)
         n = round(fraction * len(of_class))
-        if not 0 < n < len(of_class):  # a benchmark part holds at least one sample
-            raise ValueError(f"--fraction {fraction} leaves class {label} with an empty part")
         chosen |= {of_class[i] for i in rng.permutation(len(of_class))[:n]}
     return chosen
 
@@ -97,6 +95,10 @@ def main() -> None:
     repeated = sorted({s for s in span_of.values() if list(span_of.values()).count(s) > 1})
     if repeated:
         raise ValueError(f"spans {repeated} come from several inputs; give one file per span")
+    for path, rows in splits.items():  # a benchmark part holds at least one sample
+        drawn = sum(r["shot"] in val_shots for r in rows)
+        if not 0 < drawn < len(rows):
+            raise ValueError(f"{path}: --fraction {args.fraction} leaves a part of it empty")
     for path, rows in splits.items():
         folder = args.out / f"span{span_of[path]}"
         folder.mkdir(parents=True, exist_ok=True)
