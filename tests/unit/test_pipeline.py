@@ -311,8 +311,10 @@ def test_a_sink_cannot_write_the_source_or_another_sink(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="same file"):
         _check_paths(split(d))
     assert clip.read_bytes() == b"video"
-    with pytest.raises(ValueError, match="the pipeline file"):
-        _check_paths(split(d), clip)
+    document = tmp_path / "pipeline.json"  # a sink on the pipeline file, the source elsewhere
+    d["nodes"]["log"]["args"]["path"] = str(document)
+    with pytest.raises(ValueError, match="log and the pipeline file"):
+        _check_paths(split(d), document)
     d["nodes"]["log"]["args"]["path"] = str(tmp_path / "log.jsonl")
     d["nodes"]["out"] = {
         "type": "io.JSONL@1",

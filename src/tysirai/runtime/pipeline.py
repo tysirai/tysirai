@@ -363,9 +363,11 @@ def _streamed(
             sent += 1
             yield graph_inputs(item)
 
-    for seq, out in runner.run_indexed(items()):
-        for old in [k for k in list(kept) if k < seq]:  # items dropped by a LIFO input
-            del kept[old]
-        if deliver(kept.pop(seq), out):
-            stop.set()
-            break
+    try:
+        for seq, out in runner.run_indexed(items()):
+            for old in [k for k in list(kept) if k < seq]:  # items dropped by a LIFO input
+                del kept[old]
+            if deliver(kept.pop(seq), out):
+                break
+    finally:  # also when a sink fails: the reader stops, even while paused
+        stop.set()
