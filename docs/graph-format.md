@@ -227,7 +227,7 @@ with Server(model, device="cuda", edges=batch) as server:
 6. `server.batched()` gives the batches of the `BATCH` links, as in `stream`.
    `scripts/serve_benchmark.py` measures a stack with N clients against one client in eager.
 7. The callbacks of a future run on the server thread, after the place of the request is
-   freed (a callback may submit again): keep them short, and never wait in one for another
+   freed (a callback may submit again, without waiting: at capacity it gets `Busy`): keep them short, and never wait in one for another
    request of the same server. `close` also wakes the clients waiting for a place. A node that keeps state across items (a tracker)
    sees the requests of every client as one stream: serve such a graph to one client.
 8. Python only for now: no network server.

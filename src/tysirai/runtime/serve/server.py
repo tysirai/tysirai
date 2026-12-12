@@ -23,8 +23,9 @@ back per request, so a GPU node runs batches across clients.
 5. The graph runs in inference mode: a server computes no gradients.
 6. The serving configuration is checked before the placement changes the model.
 7. The callbacks of a future run on the server thread, after the place of the request is
-   freed (a callback may submit again): keep them short, and never wait in one for another
-   request of the same server. `close` also wakes the clients waiting for a place.
+   freed (a callback may submit again, without waiting: at capacity it gets `Busy`): keep
+   them short, and never wait in one for another request of the same server. `close` also wakes
+   the clients waiting for a place.
 8. One graph serves every client: a node that keeps state across items (a tracker) sees the
    requests of all clients as one stream. Serve such a graph to one client.
 
@@ -39,7 +40,7 @@ import queue
 import threading
 import time
 from collections.abc import Iterator, Mapping
-from concurrent.futures import Future
+from concurrent.futures import Future, InvalidStateError
 from typing import Any
 
 import torch
@@ -149,6 +150,8 @@ class Server:
             missing, unknown = sorted(self.names - set(inputs)), sorted(set(inputs) - self.names)
             raise ValueError(f"inputs: missing {missing}, unknown {unknown}")
         request = _Request(dict(inputs), None if timeout is None else time.monotonic() + timeout)
+        if threading.current_thread() in (self._thread, *self.stream.threads):
+            wait = 0  # a callback: waiting would block the thread that frees the places
         left = request.left()
         limit = left if wait is None else wait if left is None else min(wait, left)
         if not self._acquire(limit):
@@ -182,12 +185,13 @@ class Server:
         if request.held:
             request.held = False
             self._places.release()
-        if request.future.done():
-            return
-        if error is not None:
-            request.future.set_exception(error)
-        else:
-            request.future.set_result(result)
+        try:  # its client may cancel a queued request at any time
+            if error is not None:
+                request.future.set_exception(error)
+            else:
+                request.future.set_result(result)
+        except InvalidStateError:
+            pass  # cancelled or answered already
 
     def infer(self, inputs: dict[str, Any], *, timeout: float | None = None) -> dict[str, Any]:
         """The outputs of one request (waits for them); `timeout` bounds the whole request."""

@@ -29,6 +29,7 @@ class Affine(Node):
     def __init__(self) -> None:
         super().__init__()
         self.delay = 0.0
+        self.gate: threading.Event | None = None  # set: the call may finish
         self.calls: list[int] = []
         self.inference: list[bool] = []
 
@@ -39,6 +40,8 @@ class Affine(Node):
         if (x < 0).any():
             raise ValueError("negative input")
         time.sleep(self.delay)
+        if self.gate is not None:
+            self.gate.wait(30)
         return {"y": 2 * x + 1}
 
 
@@ -205,9 +208,9 @@ def test_a_callback_can_submit_again_at_capacity() -> None:
 
 def test_close_wakes_a_client_waiting_for_a_place() -> None:
     m = model()
-    m.executor.node("f").delay = 0.5
+    gate = m.executor.node("f").gate = threading.Event()  # the first request holds the place
     server = Server(m, max_pending=1)
-    server.submit({"x": torch.ones(1, 2)})
+    first = server.submit({"x": torch.ones(1, 2)})
     seen: list[BaseException] = []
 
     def client() -> None:
@@ -218,7 +221,12 @@ def test_close_wakes_a_client_waiting_for_a_place() -> None:
 
     thread = threading.Thread(target=client)
     thread.start()
-    time.sleep(0.1)  # the client waits for the only place
-    server.close()
+    thread.join(0.2)
+    assert thread.is_alive() and not first.done()  # waiting: the only place is held
+    closer = threading.Thread(target=server.close)  # close waits for the first request
+    closer.start()
     thread.join(5)
     assert not thread.is_alive() and "closed" in str(seen[0])
+    gate.set()
+    closer.join(30)
+    assert first.result(0)["y"].shape == (1, 2)
