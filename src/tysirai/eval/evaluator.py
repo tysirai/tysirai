@@ -662,6 +662,9 @@ def _make_run(
         n = len(data) if limit is None else min(limit, len(data))
         cache = None
         ids = data["sample_id"][:n]
+        by = None if protocol.binary is None else protocol.binary.by
+        if by is not None and by not in data.column_names:
+            raise EvaluationError(f"{entry.name}: the dataset has no layer {by!r} (binary.by)")
         _check_training_data(model, entry, srcs, list(ids))
         if protocol.is_segmentation:
             _check_masks(entry, srcs, list(data[protocol.target][:n]), registry)
@@ -734,6 +737,8 @@ def _make_run(
                     record["label"] = rows[protocol.target][i]
                     if protocol.target_std is not None:
                         record["label_std"] = rows[protocol.target_std][i]
+                    if protocol.binary is not None and protocol.binary.by is not None:
+                        record["by"] = rows[protocol.binary.by][i]
                     if found is not None:
                         record["found"] = found[i]
                     records.append(record)
@@ -771,6 +776,17 @@ def _make_run(
             )
             scores[entry.name] = result
             say(f"{entry.name}: word accuracy {100 * result.word_accuracy:.2f} ({result.n})")
+            continue
+        if protocol.binary is not None:
+            binary = protocol.score_binary(
+                [None if r["prediction"] is None else int(r["prediction"]) for r in records],
+                [int(r["label"]) for r in records],
+                [r["by"] for r in records] if protocol.binary.by is not None else None,
+            )
+            scores[entry.name] = binary
+            value = binary.get(protocol.primary)
+            shown = "none" if value is None else f"{value:.4f}"
+            say(f"{entry.name}: {protocol.primary} {shown} ({binary.n} of {binary.total} scored)")
             continue
         numbers = protocol.score_numbers(
             [r["prediction"] for r in records],

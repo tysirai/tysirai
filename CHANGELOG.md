@@ -6,6 +6,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
+- Binary classification metrics (#265, [protocols](docs/protocols.md), Section 11): a
+  protocol with a `binary` section scores classes 0 and 1 with `accuracy`, `precision`,
+  `recall`, `f1` (with a bootstrap interval) and `specificity`, and with `binary.by` also per
+  value of a layer, with `f1_macro_by` the mean F1 over the values.
 - Split and merge nodes (#207, [graph format](docs/graph-format.md), Sections 4 and 5): the
   reference and stream executors run `split` and `merge` nodes, and the graph checks units on
   every binding, so a per-face value cannot feed a per-image input. `face.EveryFace@2` is
