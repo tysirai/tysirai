@@ -215,6 +215,7 @@ def test_the_video_writer_draws_the_boxes_and_labels(tmp_path: Path) -> None:
     sink.start({"fps": 10.0})
     for _ in range(3):
         sink.write({"images": image, "boxes": boxes, "track": [1], "age": [30.2]}, {})
+    sink.write({"images": None, "boxes": boxes, "track": [1], "age": [30.2]}, {})  # too late
     sink.close()
     capture = cv2.VideoCapture(str(tmp_path / "out.mp4"))
     assert int(capture.get(cv2.CAP_PROP_FRAME_COUNT)) == 3

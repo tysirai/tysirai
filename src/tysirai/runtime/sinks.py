@@ -7,7 +7,8 @@
 
 The video sinks read `images` (`1, 3, H, W` or `3, H, W` uint8 RGB) and, to draw, `boxes`
 (`N, 4` as x, y, w, h) and any other ports as label fields, formatted by `label` (for example
-`"#{track} {age:.0f}y"`). A sink opens its file on the first item.
+`"#{track} {age:.0f}y"`). A sink opens its file on the first item. In stream mode, a frame
+that comes out more than 64 frames late has no image left: it is logged but not drawn.
 
 Built on: OpenCV, NumPy, json.
 """
@@ -84,9 +85,11 @@ def _labels(template: str | None, values: dict[str, Any], rows: int) -> list[str
     return out
 
 
-def _frame(values: dict[str, Any], template: str | None) -> np.ndarray:
+def _frame(values: dict[str, Any], template: str | None) -> np.ndarray | None:
     if "images" not in values:
         raise ValueError("a video sink needs the input `images`")
+    if values["images"] is None:  # stream mode: a frame that came out too late keeps no image
+        return None
     boxes = values.get("boxes")
     rows = len(boxes) if boxes is not None else 0
     return annotate(values["images"], boxes, _labels(template, values, rows))
@@ -143,6 +146,8 @@ class VideoWriter:
         import cv2
 
         frame = _frame(values, self.label)
+        if frame is None:
+            return
         if self.writer is None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             size = (frame.shape[1], frame.shape[0])
@@ -170,7 +175,10 @@ class Window:
     def write(self, values: dict[str, Any], item: dict[str, Any]) -> None:
         import cv2
 
-        cv2.imshow(self.title, _frame(values, self.label))
+        frame = _frame(values, self.label)
+        if frame is None:
+            return
+        cv2.imshow(self.title, frame)
         self.opened = True
         self.stopped = (cv2.waitKey(1) & 0xFF) == ord("q")
 

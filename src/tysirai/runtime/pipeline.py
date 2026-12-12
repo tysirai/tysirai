@@ -45,7 +45,7 @@ SINKS: dict[str, Any] = {}
 """Sink node type name to its class: `__init__(**args)`, `start(info)` (the run header, before
 the first item), `write(values, item)` and `close()`; `stopped` set to true ends the run."""
 
-KEPT = 64  # stream mode: items held for the sinks while the graph works on them
+KEPT = 64  # stream mode: items whose images are held for the sinks while the graph works
 
 
 def register_source(name: str) -> Callable[[type], type]:
