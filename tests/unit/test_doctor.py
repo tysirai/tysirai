@@ -75,6 +75,15 @@ def test_a_missing_device_and_package_are_both_reported_with_their_fix(
     assert checks[-1].area == "packages"  # nothing runs on a device that is not there
 
 
+def test_a_stack_with_components_is_checked_by_its_build() -> None:
+    from tysirai.doctor import _graph
+
+    doc = stack()
+    doc["nodes"]["det"] = {"type": "graph", "source": "tysirai/Nothing@v1"}  # not loaded here
+    checks = _graph(doc, trust_code=False)
+    assert [c.status for c in checks] == ["ok"]
+
+
 def test_an_invalid_stack_fails_before_the_build() -> None:
     bad = stack()
     bad["nodes"]["light"]["inputs"] = {"images": "nope:out"}
