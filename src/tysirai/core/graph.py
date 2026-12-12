@@ -339,7 +339,11 @@ class _Builder:
                         consumer_name=f"{name}.{port}",
                         producer_unit=sunit,
                         # a split reads the items it splits, a merge reads both levels
-                        consumer_unit=node.cls.unit if kind not in ("split", "merge") else None,
+                        consumer_unit=(
+                            None
+                            if kind in ("split", "merge") or port in node.cls.item_inputs
+                            else node.cls.unit
+                        ),
                         producer_sizes=ssizes,
                         consumer_sizes=node.sizes,
                     )

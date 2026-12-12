@@ -135,3 +135,10 @@ def test_lifo_and_constant_links_cannot_mix_items_of_a_merge() -> None:
             StreamExecutor(Graph.build(doc))
     doc["runtime"] = {"edges": {"x": {"policy": "LIFO", "max": 1}}}  # whole items: allowed
     StreamExecutor(Graph.build(doc))
+
+
+def test_only_a_merge_that_runs_needs_whole_items() -> None:
+    doc = document()
+    doc["outputs"] = {"rows": "double:y"}  # the merge is not computed
+    doc["runtime"] = {"edges": {"double:y": {"policy": "LIFO"}, "pad:valid": {"policy": "LIFO"}}}
+    StreamExecutor(Graph.build(doc))

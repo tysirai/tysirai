@@ -135,10 +135,10 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
    default, size `max` or 8) waits when full and loses nothing. `LIFO` (size `max` or 1) keeps
    the newest items, drops the older ones and counts them (`stream.dropped()`); a `LIFO` key
    must be read by one executor only, since two readers would drop different items and a node
-   that joins their paths would wait for an item that one of them dropped. A `LIFO` key must
-   not carry the rows of a split (a key whose producer has a unit), since a merge would miss
-   the dropped rows of its item; drop whole items before the split instead. For the same reason
-   a `CONSTANT` key cannot carry the rows of a split or feed a merge. `CONSTANT`
+   that joins their paths would wait for an item that one of them dropped. When the graph runs a
+   merge, a `LIFO` key must not carry the rows of a split (a key whose producer has a unit),
+   since the merge would miss the dropped rows of its item; drop whole items before the split
+   instead. For the same reason a `CONSTANT` key cannot carry those rows or feed the merge. `CONSTANT`
    holds the last value. `BROADCAST` gives each consumer every item. `BATCH` is lossless; its
    executor takes up to `max` items (8 by default) when `max` are ready or `timeout_ms` (10 by
    default) has passed since the first one came (item 6).

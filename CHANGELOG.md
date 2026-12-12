@@ -10,8 +10,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   reference and stream executors run `split` and `merge` nodes, and the graph checks units on
   every binding, so a per-face value cannot feed a per-image input. `face.EveryFace@2` is
   `face.EveryFace@1` as a `split` node (unit `face`); the face stacks use it. A node that
-  reads child rows beside per-item inputs names those in `Node.item_inputs` (`valid` and
-  `frames` of `face.ByteTrack@1` and `@2`). The generic `glue.Merge@1` puts per-face values
+  reads child rows beside per-item inputs names those in `Node.item_inputs` (`valid` for
+  `face.ByteTrack@1` and `@2`, and `frames` for `@2`). The generic `glue.Merge@1` puts per-face values
   back in the padded per-image layout. A `LIFO` or `CONSTANT` link cannot carry the rows of a
   split or an input of a merge. `Node.outputs_for(args)` gives output ports that depend on
   the arguments.

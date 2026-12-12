@@ -93,13 +93,14 @@ class StreamExecutor:
         self.reads[""] = sorted(set(graph.document.outputs.values()))
         runtime = graph.document.runtime
         self.edges = {**(runtime.edges if runtime is not None else {}), **(edges or {})}
-        merged = {  # keys a merge joins by item: the rows and the parent mask
-            ref for node in graph.nodes.values() if node.cls.kind == "merge"
-            for ref in node.inputs.values()
+        merged = {  # keys a merge that runs joins by item: the rows and the parent mask
+            ref for name in self.eager.order if graph.nodes[name].cls.kind == "merge"
+            for ref in graph.nodes[name].inputs.values()
         }  # fmt: skip
         for key in {k for keys in self.reads.values() for k in keys}:
             producer = key.partition(":")[0] if ":" in key else None
-            rows = bool(producer and graph.units.get(producer))
+            # rows only matter to a merge: without one, a LIFO on rows drops them as before
+            rows = bool(merged and producer and graph.units.get(producer))
             if self._policy(key) in ("LIFO", "CONSTANT") and (rows or key in merged):
                 # a dropped or repeated value gives a merge the rows or the mask of another item
                 raise ValueError(
