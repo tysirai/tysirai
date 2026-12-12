@@ -287,6 +287,9 @@ def test_a_batch_link_needs_one_reader_and_splittable_outputs() -> None:
     stream = StreamExecutor(chain({"policy": "BATCH", "max": 2, "timeout_ms": 1000}))
     with pytest.raises(ExecutionError, match="cannot be batched"):
         list(stream.run(mixed))  # float64 would be promoted: refused, not converted
+    stream = StreamExecutor(chain({"policy": "BATCH", "max": 2, "timeout_ms": 1000}))
+    with pytest.raises(ExecutionError, match="cannot be batched"):
+        list(stream.run([{"x": torch.zeros(0)}, {"x": torch.zeros(1, 3)}]))  # (0,) is not (0, 3)
     stream = StreamExecutor(chain({"policy": "BATCH", "max": 4}, "streamtest.Total@1"))
     with pytest.raises(ExecutionError, match="cannot be split back per item"):
         list(stream.run(items(8)))

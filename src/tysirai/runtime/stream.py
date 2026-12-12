@@ -333,21 +333,16 @@ def _gather_batch(
     seqs = [seq for seq, _ in items]
     parts = [value for _, value in items]
     if all(isinstance(v, torch.Tensor) and v.dim() > 0 for v in parts):
-        kinds = sorted({f"{v.dtype} on {v.device}" for v in parts})
-        if len(kinds) > 1:  # `cat` would promote one item to the dtype of another
+        kinds = sorted({f"{v.dtype} {tuple(v.shape[1:])} on {v.device}" for v in parts})
+        if len(kinds) > 1:  # `cat` would promote a dtype, or pad an empty item to a shape
             raise ExecutionError(f"BATCH {key!r}: items of {kinds} cannot be batched")
-        try:
-            values: dict[str, Any] = {key: torch.cat(parts)}
-        except RuntimeError as exc:  # items of other shapes: the graph must not batch them
-            shapes = sorted({tuple(v.shape[1:]) for v in parts})
-            raise ExecutionError(
-                f"BATCH {key!r}: items of shapes {shapes} cannot be batched"
-            ) from exc
-    elif all(isinstance(v, list | tuple) for v in parts):
+        values: dict[str, Any] = {key: torch.cat(parts)}
+    elif all(isinstance(v, list) for v in parts):
         values = {key: [x for v in parts for x in v]}
     else:
         kinds = sorted({type(v).__name__ for v in parts})
-        raise ExecutionError(f"BATCH {key!r}: only tensors and lists are batched, got {kinds}")
+        names = sorted({type(v).__name__ for v in parts})
+        raise ExecutionError(f"BATCH {key!r}: only tensors and lists are batched, got {names}")
     return seqs, [len(v) for v in parts], values
 
 
@@ -356,7 +351,7 @@ def _split(key: str, value: Any, sizes: list[int]) -> list[Any]:
     total = sum(sizes)
     if isinstance(value, torch.Tensor) and value.dim() > 0 and len(value) == total:
         return list(torch.split(value, sizes))
-    if isinstance(value, list | tuple) and len(value) == total:
+    if isinstance(value, list) and len(value) == total:
         ends = [sum(sizes[: i + 1]) for i in range(len(sizes))]
         return [list(value[end - n : end]) for end, n in zip(ends, sizes, strict=True)]
     raise ExecutionError(
