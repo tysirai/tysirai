@@ -383,6 +383,7 @@ def diagnose(
         return [*checks, replace(unplaced, detail=f"placement: {str(exc).splitlines()[0]}")]
     sizes = dict.fromkeys(free, 0)
     total = 0
+    unsized: list[str] = []
     for name, where in targets.items():
         node = model.executor.node(name)
         size = sum(t.numel() * t.element_size() for t in [*node.parameters(), *node.buffers()])
@@ -401,6 +402,9 @@ def diagnose(
                 if getattr(part, "device_map", None) is None:
                     size += reported
                     continue
+                if inputs is None:  # no frame to run: do not load a sharded model only to size it
+                    unsized.append(name)
+                    continue
                 # a device map spreads the weights itself: charge each device what it holds
                 loaded = cast(Any, part).load()[0]  # the loader of vlm.External
                 for t in {id(t): t for t in [*loaded.parameters(), *loaded.buffers()]}.values():
@@ -412,6 +416,9 @@ def diagnose(
         if where in sizes:
             sizes[where] += size
     resource = Check("resources", "ok", f"{total / 2**30:.2f} GB of weights")
+    if unsized:  # their device map places them at load time
+        detail = f"{resource.detail}; not sized (device map, no input): {sorted(set(unsized))}"
+        resource = Check("resources", "warn", detail, "give --input to load and size them")
     for where, size in sizes.items():
         if size > free[where]:
             free_gb = free[where] / 2**30

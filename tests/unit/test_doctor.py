@@ -239,6 +239,24 @@ def test_weights_spread_by_a_device_map_are_charged_where_they_are(
     assert resource.status == "ok" and resource.detail == "2.00 GB of weights"
 
 
+def test_a_device_map_is_not_loaded_without_an_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai import devices
+
+    def refused(self: Mapped) -> None:
+        raise AssertionError("loaded with no frame to run")
+
+    warned = doctor.Check("input", "warn", "no synthetic value", "give --input")
+    monkeypatch.setattr(devices, "as_device", lambda d: torch.device(d))
+    monkeypatch.setattr(doctor, "_machine", lambda device: [doctor.Check("machine", "ok", "")])
+    monkeypatch.setattr(doctor, "_inputs", lambda kinds, source: (None, warned))
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 2)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda d: (3 * 2**29, 2**34))
+    monkeypatch.setattr(Mapped, "load", refused)
+    checks = doctor.diagnose(stack("doctortest.Mapped@1"), device="cuda:0")
+    resource = next(c for c in checks if c.area == "resources")
+    assert resource.status == "warn" and "not sized" in resource.detail
+
+
 def test_a_missing_stack_and_bad_repeats(tmp_path: Path) -> None:
     checks = doctor.diagnose(tmp_path / "none.json", device="cpu")
     assert checks[-1].area == "graph" and checks[-1].status == "fail" and checks[-1].fix
