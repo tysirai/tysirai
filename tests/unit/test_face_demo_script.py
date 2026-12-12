@@ -58,6 +58,16 @@ def test_the_script_refuses_a_stack_with_sinks_and_other_commands(
     assert "ignored 'set gallery.threshold 0.1'" in capsys.readouterr().err
 
 
+def test_recognition_outputs_of_another_node_are_not_given_to_the_sinks() -> None:
+    stack = read_raw(face_demo.STACK)
+    stack["nodes"]["match"] = stack["nodes"].pop("gallery")
+    for port in ("identity", "similarity", "gallery"):
+        stack["outputs"][port] = f"match:{port}"
+    doc = face_demo.pipeline(stack, "clip.mp4", "faces.jsonl", "out.mp4")
+    for sink in ("log", "annotated"):
+        assert not {"identity", "similarity", "gallery"} & set(doc["nodes"][sink]["inputs"])
+
+
 def test_a_missing_age_is_json_null() -> None:
     assert pack.finite(23.456) == 23.5
     assert pack.finite(math.nan) is None and pack.finite(math.inf) is None

@@ -183,12 +183,13 @@ def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str
         'set det.score_threshold "high"\n',  # not a number: refused before it is queued
         "set nonsense\n",
         "echo a b\n",
+        "echo\tc\n",  # a tab after the command word
         "resume\n",
     ]
     pipeline._commands(lines, context, paused)
     assert calls == [("det", "score_threshold", 0.9)] and not paused.is_set()
     err = capsys.readouterr().err
-    assert "score_threshold queued: 0.9" in err and "echo a b" in err
+    assert "score_threshold queued: 0.9" in err and "echo a b" in err and "echo c" in err
     assert "ignored 'set nonsense'" in err and "is float, not str" in err
     eager = pipeline.RunContext(model, "cpu")  # no stream: set at once
     assert pipeline.command(eager, "set det.score_threshold 1") == "det.score_threshold set to 1"

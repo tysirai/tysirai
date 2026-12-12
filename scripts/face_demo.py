@@ -68,7 +68,12 @@ def pipeline(
         refs = node.get("inputs", {})
         nodes[name] = {**node, "inputs": {k: inputs.get(v, v) for k, v in refs.items()}}
     outputs = stack["outputs"]
-    faces = {port: outputs[out] for port, out in FACES.items() if out in outputs}
+    recognition = ("identity", "similarity", "gallery")  # read by the sinks from `gallery` only
+    faces = {
+        port: outputs[out]
+        for port, out in FACES.items()
+        if out in outputs and (port not in recognition or outputs[out] == f"gallery:{port}")
+    }
     nodes[log_node] = {
         "type": "face.DemoLog@1",
         "args": {"path": log, "min_quality": min_quality},
@@ -80,7 +85,7 @@ def pipeline(
             "args": {"path": video_out, "min_quality": min_quality},
             "inputs": {"images": f"{source}:images", **faces},
         }
-    gallery = {k: v for k, v in outputs.items() if k in ("identity", "similarity", "gallery")}
+    gallery = {k: v for k, v in outputs.items() if k in recognition}
     out = {"schema": stack["schema"], "slots": stack.get("slots", {}), "nodes": nodes}
     if "runtime" in stack:  # link policies and placement of the stack
         out["runtime"] = stack["runtime"]
