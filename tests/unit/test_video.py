@@ -33,9 +33,14 @@ def clip(frames: int, width: int, height: int, codec: str = "mpeg4") -> bytes:
     return out.getvalue()
 
 
+@pytest.mark.parametrize("codec", ["mpeg4", "h264"])
 @pytest.mark.parametrize(("frames", "width", "height"), [(13, 32, 32), (10, 64, 48)])
-def test_decode_gives_every_frame_as_uint8_rgb(frames: int, width: int, height: int) -> None:
-    data = clip(frames, width, height)
+def test_decode_gives_every_frame_as_uint8_rgb(
+    frames: int, width: int, height: int, codec: str
+) -> None:
+    if codec not in av.codecs_available:
+        pytest.skip(f"this PyAV build has no {codec} encoder")
+    data = clip(frames, width, height, codec)
     video = decode_video(data)
     assert video.shape == (frames, 3, height, width) and str(video.dtype) == "torch.uint8"
     levels = video.float().mean(dim=(1, 2, 3)).numpy()
