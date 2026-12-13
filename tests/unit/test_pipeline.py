@@ -244,6 +244,32 @@ def test_resume_and_cancel_are_read_while_a_swap_waits() -> None:
     assert calls == ["gal:emb"] and not worker.is_alive()
 
 
+def test_waiting_swaps_are_capped_and_the_names_of_the_runtime_are_kept(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    release, calls = threading.Event(), []
+
+    def swap(self: Any, key: str, value: Any) -> None:
+        assert release.wait(5)
+        calls.append(key)
+
+    context = pipeline.RunContext(None, "cpu", type("S", (), {"swap_constant": swap})())
+    stop = threading.Event()
+    lines = [f"swap k{i} [1]\n" for i in range(pipeline.MAX_SWAPS + 3)] + ["cancel\n"]
+    worker = threading.Thread(
+        target=pipeline._commands, args=(lines, context, threading.Event(), stop)
+    )
+    worker.start()
+    assert stop.wait(5)  # cancel is read behind the waiting swaps
+    release.set()
+    worker.join(5)
+    assert calls == [f"k{i}" for i in range(len(calls))]  # in order
+    assert pipeline.MAX_SWAPS <= len(calls) < pipeline.MAX_SWAPS + 3
+    assert "too many swaps wait" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="a command of the runtime"):
+        pipeline.register_command("cancel")
+
+
 def test_do_commands_run_before_any_sink_opens() -> None:
     seen: list[Any] = []
     pipeline.register_command("count")(
