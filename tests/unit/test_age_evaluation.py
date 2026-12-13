@@ -324,6 +324,29 @@ def test_cached_outputs_of_different_shapes_run_the_prefix_again() -> None:
     assert crops.shape == (2, 3, 5) and float(crops.sum()) == 30 and found is None
 
 
+def test_cached_outputs_with_different_face_counts_are_padded_with_zeros() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.eval.evaluator import _run_prefix
+
+    class Held:  # one face for a, three for b, as an all-faces prefix pads to its batch
+        def get(self, ids: list[str]) -> dict[str, Any]:
+            return {
+                "a": (torch.ones(1, 3, 2, 2), True),
+                "b": (torch.full((3, 3, 2, 2), 2.0), False),
+            }
+
+    def prefix(**inputs: Any) -> dict[str, Any]:
+        raise AssertionError("read from the cache, not run again")
+
+    protocol = SimpleNamespace(inputs={"images": "image"},
+                               prefix=SimpleNamespace(output="faces", found="found"))  # fmt: skip
+    crops, found = _run_prefix(prefix, protocol, [torch.zeros(1)] * 2, ["a", "b"], Held())  # type: ignore[arg-type]
+    assert crops.shape == (2, 3, 3, 2, 2) and found == [True, False]
+    assert float(crops[0, 0].sum()) == 12 and float(crops[0, 1:].abs().sum()) == 0  # black
+    assert torch.equal(crops[1], torch.full((3, 3, 2, 2), 2.0))
+
+
 def test_a_list_output_of_the_prefix_skips_the_cache() -> None:
     from types import SimpleNamespace
 

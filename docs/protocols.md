@@ -107,7 +107,9 @@ them from there. The key is the hash of the prefix graph, the outputs the protoc
 it and the media column it is fed, the dataset (card, variant, files of the splits with their
 SHA-256), and the device type, so a change of any of them starts a new cache; the run record
 lists the key of each dataset (`prefix_cache`). The results are the same with and without the
-cache, and the folder can be deleted at any time.
+cache, and the folder can be deleted at any time. A prefix that gives all the faces of an image
+(`face.Align5@2`) pads them to the most faces of its batch with black crops; the cached crops of
+a batch are padded the same way, with zeros, so they are read from the cache too.
 
 | Protocol | Test sets | Target |
 |---|---|---|

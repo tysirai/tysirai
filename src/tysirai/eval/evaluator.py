@@ -218,9 +218,12 @@ def _run_prefix(
         held.update(new)
     outs = [held[sid][0].cpu() for sid in sample_ids]  # the cache gives CPU tensors
     if any(o.shape != outs[0].shape for o in outs):
-        # shortcut: a prefix that pads to the faces of its batch (all-faces mode) is run again
-        # on the whole batch, not read from the cache. Upgrade when a protocol needs it.
-        return compute(tensors)
+        if any(o.dim() == 0 or o.shape[1:] != outs[0].shape[1:] for o in outs):
+            return compute(tensors)  # not a padded first axis: run the prefix on the batch
+        # a prefix that pads to the faces of its batch (face.Align5@2 gives black crops for
+        # the empty slots): pad each sample with zeros to the most faces of this batch
+        most = max(len(o) for o in outs)
+        outs = [torch.cat([o, o.new_zeros(most - len(o), *o.shape[1:])]) for o in outs]
     crops = torch.stack(outs)
     return crops, None if flag is None else [held[sid][1] for sid in sample_ids]
 
