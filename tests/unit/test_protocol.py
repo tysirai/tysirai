@@ -222,3 +222,13 @@ def test_the_identity_of_a_protocol_ignores_unused_later_fields() -> None:
     )
     age = load_protocol("age/agedb@v1").identity()
     assert age["clip"] == [0.0, 120.0] and "classes" not in age and "target_std" not in age
+
+
+def test_the_identity_of_a_prefix_ignores_an_unset_valid() -> None:
+    from tysirai.eval.protocol import Prefix
+
+    prefix = Prefix(graph="p.json", output="faces", found="found")
+    p = load_protocol("age/agedb@v1").model_copy(update={"prefix": prefix})
+    assert p.identity()["prefix"] == {"graph": "p.json", "output": "faces", "found": "found"}
+    valid = p.model_copy(update={"prefix": prefix.model_copy(update={"valid": "valid"})})
+    assert valid.identity()["prefix"]["valid"] == "valid"
