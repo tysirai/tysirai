@@ -7,6 +7,9 @@ the variant of the card (`labels`). The readers of this pack read:
   `paplhjak/Facial-Age-Estimation-Benchmark-Databases`, MIT) at a pinned commit, for AgeDB,
   CACD, APPA-REAL, FG-NET and UTKFace: per image its age (for APPA-REAL the mean apparent age
   and its standard deviation), its identity when the dataset has one, and its folder;
+- for APPA-REAL, the real age (`gt_avg_<split>.csv` of the release) and the extended
+  annotations (`allcategories_<split>.csv`: gender, race, makeup, time, happiness), from the
+  copy itself;
 - the CSV files of IMDB-Clean (repository `yiminglin-ai/imdb-clean`, MIT) at a pinned commit.
 
 Every file is downloaded once and checked against its SHA-256. An image is matched by the end
@@ -106,8 +109,7 @@ DATASETS: dict[str, dict[str, Any]] = {
             "a2db38eb3841b4ef8fac57f05f54c15332d858cdb2cb1cffa6aa3f460f467034",
         ),
         "split": _folders(["train", "valid", "test"]),
-        # shortcut: the real age is not in the split file; read it from the release files
-        # (gt_avg_*.csv) once their columns are checked on an official copy
+        # the real age is not in the split file: `read_labels` takes it from the copy
         "fields": lambda r: {
             "age": None, "apparent": float(r["age"]), "apparent_std": float(r["std_age"])
         },
@@ -182,12 +184,51 @@ def assignments(dataset: str) -> dict[str, str]:
     return {key: split for key, (split, _) in table.items()}
 
 
+APPA_REAL_FILES = {
+    "gt_avg_*.csv": ("file_name", {"real_age": "age"}),
+    "allcategories_*.csv": (
+        "file",
+        {k: k for k in ("gender", "race", "makeup", "time", "happiness")},
+    ),
+}
+"""The files of the APPA-REAL release (`gt_avg_<split>.csv`) and of its extended annotations
+(`allcategories_<split>.csv`): the column of the file name, and the columns read, renamed."""
+
+
+def _appa_real(root: Path) -> dict[str, dict[str, Any]]:
+    """The real age and the extended annotations of APPA-REAL, from the files found in the
+    copy; a file that is not there adds nothing.
+
+    The apparent age stays that of the split file, which rounds the mean of the votes to a
+    year and gives their population standard deviation; `gt_avg_*.csv` has the exact mean and
+    the sample standard deviation, so it would change the results of `age/appa-real@v1`."""
+    fields: dict[str, dict[str, Any]] = {}
+    for pattern, (name, columns) in APPA_REAL_FILES.items():
+        for path in sorted(root.rglob(pattern)):
+            if path.name.startswith("._"):  # a macOS resource fork of the archive
+                continue
+            rows = csv.DictReader(path.read_text("utf-8").splitlines())
+            missing = {name, *columns} - set(rows.fieldnames or [])
+            if missing:
+                raise ValueError(f"{path.name}: no column {sorted(missing)}")
+            for row in rows:
+                one = fields.setdefault(row[name], {})
+                one |= {new: row[old] for old, new in columns.items()}
+    for one in fields.values():
+        if "age" in one:
+            one["age"] = float(one["age"])
+    return fields
+
+
 def read_labels(dataset: str, root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
     """The fields of each file of a copy; files that the table does not know are left out.
 
     A name is matched exactly, else without case when only one entry of the table matches
-    (the official FG-NET release has `001A02.JPG` where the split file has `001a02.JPG`)."""
+    (the official FG-NET release has `001A02.JPG` where the split file has `001a02.JPG`).
+    For APPA-REAL, the release files in the copy add the real age and the extended
+    annotations (`_appa_real`)."""
     depth, table = _table(dataset)
+    extra = _appa_real(root) if dataset == "APPA-REAL" else {}
     folded: dict[str, Any] = {}
     for key, value in table.items():
         folded[key.casefold()] = None if key.casefold() in folded else value
@@ -196,7 +237,7 @@ def read_labels(dataset: str, root: Path, files: list[str]) -> dict[str, dict[st
         key = _key(rel, depth)
         found = table.get(key) or folded.get(key.casefold())
         if found is not None:
-            out[rel] = found[1]
+            out[rel] = found[1] | extra.get(_key(rel, 1), {})
     return out
 
 

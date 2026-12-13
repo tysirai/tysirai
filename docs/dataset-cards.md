@@ -155,8 +155,16 @@ from the official split files; a count from another source is said in the note o
 The age pack reads the labels and the splits from pinned public files (`tysirai.packs.age.labels`):
 the split files of Paplham and Franc (CVPR 2024) for AgeDB, CACD, APPA-REAL, FG-NET and UTKFace,
 and the CSV files of IMDB-Clean. AgeDB and UTKFace have their 10 folders as splits (`folder0` to
-`folder9`), CACD their `train`, `valid` and `test` folders. The split of each image of a copy is
-written by the pack, then given to the manifest script:
+`folder9`), CACD their `train`, `valid` and `test` folders.
+
+The split file of APPA-REAL has the apparent age only, rounded to a year, with the population
+standard deviation of the votes. The real age comes from the copy: the files `gt_avg_<split>.csv`
+of the release, and the extended annotations (gender, race, makeup, time, happiness) from the
+files `allcategories_<split>.csv` of their separate archive, anywhere under the root of the copy.
+Without these files the real age is empty. The apparent age stays that of the split file, so the
+results of `age/appa-real@v1` do not change.
+
+The split of each image of a copy is written by the pack, then given to the manifest script:
 
 ```bash
 python -m tysirai.packs.age.labels AgeDB > agedb-splits.tsv

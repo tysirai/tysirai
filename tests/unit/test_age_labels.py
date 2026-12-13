@@ -88,3 +88,48 @@ def test_readers_are_registered() -> None:
 
     for name in ["agedb", "cacd", "appa-real", "fg-net", "utkface", "imdb-clean"]:
         assert f"age.{name}" in _label_readers
+
+
+def test_appa_real_reads_the_real_age_and_annotations_of_the_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = [{"img_path": "APPA/000001.jpg", "age": 20, "std_age": 4.0, "folder": 0}]
+    split = tmp_path / "CLAP2016.json"
+    split.write_text(json.dumps(rows), encoding="utf-8")
+    monkeypatch.setattr(labels, "fetch_pinned", lambda *args: split)
+    labels._table.cache_clear()
+    copy = tmp_path / "copy"
+    (copy / "release" / "train").mkdir(parents=True)
+    files = ["release/train/000001.jpg"]
+    try:
+        assert labels.read_labels("APPA-REAL", copy, files) == {
+            files[0]: {"age": None, "apparent": 20.0, "apparent_std": 4.0}
+        }  # no release files in the copy: no real age
+        (copy / "release" / "gt_avg_train.csv").write_text(
+            "file_name,num_ratings,apparent_age_avg,apparent_age_std,real_age\n"
+            "000001.jpg,63,20.0793650793651,4.09681854260339,18\n",
+            encoding="utf-8",
+        )
+        (copy / "allcategories_train.csv").write_text(
+            "file,gender,race,makeup,time,happiness\n"
+            "000001.jpg,female,caucasian,verysubtle,modernphoto,neutral\n",
+            encoding="utf-8",
+        )
+        (copy / "._allcategories_valid.csv").write_bytes(b"\x00\x05\x16\x07")  # macOS fork
+        assert labels.read_labels("APPA-REAL", copy, files) == {
+            files[0]: {
+                "age": 18.0,
+                "apparent": 20.0,  # the split file, not the exact mean of the release
+                "apparent_std": 4.0,
+                "gender": "female",
+                "race": "caucasian",
+                "makeup": "verysubtle",
+                "time": "modernphoto",
+                "happiness": "neutral",
+            }
+        }
+        (copy / "allcategories_train.csv").write_text("file,gender\n", encoding="utf-8")
+        with pytest.raises(ValueError, match=r"allcategories_train.csv: no column \['happiness'"):
+            labels.read_labels("APPA-REAL", copy, files)
+    finally:
+        labels._table.cache_clear()
