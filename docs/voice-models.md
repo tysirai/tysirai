@@ -92,5 +92,6 @@ projection, which fits its classifiers on one BLAS thread. The TripletNet differ
 0.006 EER: the paper code standardizes test negatives with the statistics of the training
 negatives, which depends on the label, and the head uses the child statistics for every right
 clip. Another torch version or thread count moves the bottleneck results by up to about 0.02
-EER, and so do the embeddings the speaker models of the catalog compute, which match those of
-the paper to a cosine similarity above 0.9999997.
+EER; the embeddings the speaker models of the catalog compute, which match those of the paper
+to a cosine similarity above 0.9999997, move the trained heads by up to 0.023 EER (the
+null-space projection on ReDimNet).
