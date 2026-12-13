@@ -352,7 +352,7 @@ def cmd_parity(options: argparse.Namespace) -> None:
     from tysirai.models.safety import load_checkpoint
 
     model = GraphModel.from_pretrained(Path(options.staging) / options.name).eval()
-    cached = load_checkpoint(options.embeddings)  # the version gate and pickle scan
+    cached = load_checkpoint(options.embeddings, max_bytes=256 * 2**20)  # a few MB per front end
     with open(options.pairs, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     paths = sorted({r[k] for r in rows for k in ("parent_audio_path", "child_audio_path")})
