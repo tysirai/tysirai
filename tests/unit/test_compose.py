@@ -265,7 +265,9 @@ def test_a_stack_param_must_not_hide_a_component_param() -> None:
         flatten(stack, {"det": part})
 
 
-def test_the_runtime_section_of_a_stack_names_the_inlined_nodes(parts: dict[str, str]) -> None:
+def test_the_runtime_section_of_a_stack_names_the_inlined_nodes(
+    parts: dict[str, str], tmp_path: Path
+) -> None:
     doc = json.loads(json.dumps(STACK))
     doc["runtime"] = {
         "placement": {"det": "cpu", "head": "cpu"},
@@ -290,6 +292,19 @@ def test_the_runtime_section_of_a_stack_names_the_inlined_nodes(parts: dict[str,
         compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
     assert "runtime.edges.det:nope" in str(error.value)
     assert "runtime.nodes.head: a component has no arguments" in str(error.value)
+    twice = GraphModel.from_pretrained(parts["det2"].removeprefix("file://")).document.to_dict()
+    twice["outputs"]["raw"] = twice["outputs"]["feat:features"]  # two names of one port
+    two = "file://" + GraphModel(twice).save_pretrained(tmp_path / "twice").as_posix()
+    alias = {"policy": "FIFO", "max": 2}
+    doc["runtime"] = {"edges": {"det:feat:features": {"policy": "LIFO"}, "det:raw": alias}}
+    with pytest.raises(GraphError, match="already has another edge spec"):
+        compose(doc, slots={"detector": two, "head": parts["head"]})
+    doc["runtime"] = {"edges": {"det:feat:features": alias, "det:raw": alias}}
+    compose(doc, slots={"detector": two, "head": parts["head"]})  # the same spec: fine
+    doc["nodes"]["det__x"] = doc["nodes"].pop("drop")  # placement of det would move it
+    doc["runtime"] = None
+    with pytest.raises(GraphError, match="the prefix det__ names the nodes of component 'det'"):
+        compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
 
 
 def test_a_document_without_components_is_kept_whole() -> None:

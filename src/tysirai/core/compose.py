@@ -280,6 +280,11 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
     for name, spec in doc.nodes.items():
         bindings = {p: outer(r, f"nodes.{name}.inputs.{p}") for p, r in spec.inputs.items()}
         if name not in parts:
+            owner = next((c for c in parts if name.startswith(f"{c}{SEP}")), None)
+            if owner is not None:  # placement of the component would move it too
+                errors.append(
+                    f"nodes.{name}: the prefix {owner}{SEP} names the nodes of component {owner!r}"
+                )
             add(name, spec.model_copy(update={"inputs": bindings}))
             continue
         part = parts[name]
@@ -310,9 +315,15 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
         given = doc.runtime
         for name in sorted(set(given.nodes) & set(parts)):
             errors.append(f"runtime.nodes.{name}: a component has no arguments to override")
+        edges: dict[str, Any] = {}
+        for k, v in given.edges.items():
+            key = outer(k, f"runtime.edges.{k}")
+            if key in edges and edges[key] != v:  # two aliases of one producer
+                errors.append(f"runtime.edges.{k}: {key!r} already has another edge spec")
+            edges[key] = v
         runtime = given.model_copy(
             update={
-                "edges": {outer(k, f"runtime.edges.{k}"): v for k, v in given.edges.items()},
+                "edges": edges,
                 "taps": [outer(t, f"runtime.taps.{i}") for i, t in enumerate(given.taps)],
             }
         )

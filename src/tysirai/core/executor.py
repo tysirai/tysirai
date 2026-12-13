@@ -9,6 +9,7 @@ Built on: torch.
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Iterable, Mapping
 from contextlib import nullcontext
 from typing import Any, cast
@@ -96,14 +97,28 @@ class Executor(nn.Module):
                 torch.empty(0, device=wanted)
             except AssertionError as exc:  # a PyTorch built without this backend
                 raise RuntimeError(f"placement: {wanted} is not available: {exc}") from exc
-        for name in self.order:
-            found = keys(name)
-            target = placement[max(found, key=len)] if found else default
-            if target is None:
-                continue
-            device = torch.device(target)
-            self.node(name).to(device)
-            self.devices[name] = device
+        moved: list[tuple[str, torch.device | None, torch.device | None]] = []
+        try:
+            for name in self.order:
+                found = keys(name)
+                target = placement[max(found, key=len)] if found else default
+                if target is None:
+                    continue
+                node = self.node(name)
+                held = next(itertools.chain(node.parameters(), node.buffers()), None)
+                device = torch.device(target)
+                node.to(device)  # recorded only once moved: a failed move changed nothing
+                moved.append((name, self.devices.get(name), None if held is None else held.device))
+                self.devices[name] = device
+        except BaseException:  # a move failed (out of memory): the model stays as it was
+            for name, entry, before in reversed(moved):
+                if before is not None:
+                    self.node(name).to(before)
+                if entry is None:
+                    self.devices.pop(name, None)
+                else:
+                    self.devices[name] = entry
+            raise
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         """Run the graph; return the public outputs."""
