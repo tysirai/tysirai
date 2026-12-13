@@ -13,8 +13,8 @@ Gives every clip `num_frames` frames. A longer clip keeps the frames at
 
 | Port | Type | Content |
 |---|---|---|
-| in `video` | `B, T, 3, H, W` uint8, or a list of `T, 3, H, W` | clips; the clips of a list may differ in length, not in frame size |
-| out `video` | `B, N, 3, H, W` uint8 | `N = num_frames` |
+| in `video` | `B, T, 3, H, W` uint8, or a list of `T, 3, H, W` | clips; the clips of a list may differ in length and in frame size |
+| out `video` | `B, N, 3, H, W` uint8, or a list of `N, 3, H, W` | `N = num_frames`; a list when the frame sizes differ |
 
 | Argument | Default | Meaning |
 |---|---|---|
@@ -30,7 +30,7 @@ tensor; an empty list is refused, since it has no frame size.
 
 | Port | Type | Content |
 |---|---|---|
-| in `video` | `B, T, 3, H, W` uint8 | clips of one length |
+| in `video` | `B, T, 3, H, W` uint8, or a list of `T, 3, H, W` | clips of one length; the clips of a list may differ in frame size, each is resized |
 | out `pixels` | `B, T, 3, S, S` float32 | `S = crop` |
 
 | Argument | Default | Meaning |
