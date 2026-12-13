@@ -181,19 +181,23 @@ class StreamExecutor:
         links = [links[key] for links in self.links.values() if key in links]
         if not links or not self.active.is_set():  # links of an ended run are never read
             raise ValueError(f"no running stream reads {key!r}")
-        current = next((link.items[-1][1] for link in links if link.items), None)
-        # the rows may change (a gallery of other size); what each row is may not
-        if (
-            isinstance(current, torch.Tensor)
-            and isinstance(value, torch.Tensor)
-            and (value.shape[1:] != current.shape[1:] or value.dtype != current.dtype)
-        ):
-            raise ValueError(
-                f"{key!r}: a value of shape (N, {', '.join(map(str, current.shape[1:]))}) "
-                f"and {current.dtype} is expected, got {tuple(value.shape)} {value.dtype}"
-            )
+
+        def check(current: Any) -> None:
+            # the rows may change (a gallery of other size); what each row is may not
+            if (
+                isinstance(current, torch.Tensor)
+                and isinstance(value, torch.Tensor)
+                and (value.shape[1:] != current.shape[1:] or value.dtype != current.dtype)
+            ):
+                raise ValueError(
+                    f"{key!r}: a value of shape (N, {', '.join(map(str, current.shape[1:]))}) "
+                    f"and {current.dtype} is expected, got {tuple(value.shape)} {value.dtype}"
+                )
+
+        # checked against the value each link holds, under its lock; an early swap waits
+        # for the first value of the producer
         for link in links:
-            link.pin(value)
+            link.pin(value, check)
 
     def dropped(self) -> dict[str, int]:
         """Items dropped by the `LIFO` links of the current run, per producer key."""
