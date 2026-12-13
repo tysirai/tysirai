@@ -177,7 +177,13 @@ class VideoMAE(Node):
         self.net = VideoMAEModel(settings)
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
-        return {"tokens": self.net(pixel_values=inputs["pixels"]).last_hidden_state}
+        pixels = inputs["pixels"]
+        if len(pixels) == 0:  # the attention of transformers cannot reshape zero rows
+            c = self.net.config
+            count = pixels.shape[1] // c.tubelet_size * (pixels.shape[3] // c.patch_size)
+            count *= pixels.shape[4] // c.patch_size
+            return {"tokens": pixels.new_zeros((0, count, c.hidden_size))}
+        return {"tokens": self.net(pixel_values=pixels).last_hidden_state}
 
 
 @register_node("video.TemporalTokens@1", roles={"pooling": "mean"})

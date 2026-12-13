@@ -54,6 +54,8 @@ def test_videomae_tokens_follow_the_clip_length(frames: int) -> None:
     assert tokens.shape == (2, frames // 2 * 4, 32)  # 4 patches of 16 x 16 per tubelet
     steps = TemporalTokens(num_frames=frames)(tokens=tokens)["tokens"]
     assert steps.shape == (2, frames // 2, 32)
+    empty = node(pixels=torch.randn(0, frames, 3, 32, 32))["tokens"]  # no clip: no row
+    assert empty.shape == (0, frames // 2 * 4, 32)
 
 
 def test_the_baseline_head_equals_videomae_for_video_classification() -> None:
