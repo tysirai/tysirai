@@ -189,7 +189,6 @@ class Tools:
         from tysirai.core.compose import ORACLE, compose
         from tysirai.core.graph import GraphError
         from tysirai.core.model import IntegrityError, UntrustedCodeError, untrusted_types
-        from tysirai.core.registry import REGISTRY
         from tysirai.core.schema import SchemaError, load_document, read_raw
         from tysirai.core.types import PortTypeError
 
@@ -202,6 +201,11 @@ class Tools:
             # trust_code stays false; a name is pinned, or a folder under the roots (7.7, 6.1)
             _, pinned = self._model_folder(name)
             loaded = load(pinned, trust_code=False)
+            if loaded.card is None and _fetching(loaded.document):
+                raise ToolError(
+                    f"{name}: it has nodes that fetch files by themselves "
+                    f"{_fetching(loaded.document)}, so it needs a card with their licenses"
+                )
             licenses[name] = (  # from the card of this load; keyed as `components` gives it
                 loaded.card.licenses.model_dump(mode="json")
                 if loaded.card is not None
@@ -239,11 +243,7 @@ class Tools:
             risky = untrusted_types(doc)  # checked before any component is fetched
             if risky:
                 raise ToolError(f"the stack names code outside the registered node types: {risky}")
-            fetching = sorted(
-                f"{n}: {s.type}"
-                for n, s in doc.nodes.items()
-                if s.type != "graph" and REGISTRY.resolve(s.type).node_class.fetches
-            )
+            fetching = _fetching(doc)
             if fetching:  # its repository would bypass the pinned components and their licenses
                 raise ToolError(
                     f"nodes that fetch their own weights go in a pinned model: {fetching}"
@@ -262,6 +262,8 @@ class Tools:
             IntegrityError,
         ) as exc:
             return {"valid": False, "errors": [str(exc)]}
+        except FileNotFoundError:  # its text holds a path: the agent gets the fact only
+            return {"valid": False, "errors": ["a component folder misses one of its files"]}
         components = {
             node: {
                 "model": ref,
@@ -731,3 +733,14 @@ def model_tool(tools: Tools, name: str) -> tuple[Callable[..., Any], str, str]:
     outs = ", ".join(f"{s.name}: {s.type}" for s in slots if s.kind == "Out")
     description = f"{pinned} ({task}): {ins} -> {outs}. Licenses: {licenses}."
     return run, tool, description
+
+
+def _fetching(doc: Any) -> list[str]:
+    """The nodes of a graph document that fetch files by themselves (`Node.fetches`)."""
+    from tysirai.core.registry import REGISTRY
+
+    return sorted(
+        f"{n}: {s.type}"
+        for n, s in doc.nodes.items()
+        if s.type != "graph" and REGISTRY.resolve(s.type).node_class.fetches
+    )

@@ -53,6 +53,7 @@ class CLIP4STRModel(Node):
     the cross-modal decoder `(B, steps, num_classes)`. The defaults are CLIP4STR-B (CLIP
     ViT-B/16) of the release."""
 
+    fetches: ClassVar[bool] = True  # loads files of a repository by itself
     kind: ClassVar[str] = "external"
     inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", "C", "H", "W")}
     outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "T", "K")}

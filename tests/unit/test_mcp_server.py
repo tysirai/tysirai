@@ -439,3 +439,31 @@ def test_compose_reports_a_component_with_foreign_code(root: Path) -> None:
     meta.write_text(json.dumps(record), encoding="utf-8")
     report = Tools([root]).compose(document=STACK, slots={"scorer": model_name(root)})
     assert not report["valid"] and "mcptest_evil.Run" in report["errors"][0]
+
+
+def test_compose_refuses_more_self_fetching_nodes_and_a_broken_component(root: Path) -> None:
+    import tysirai.packs.face  # noqa: F401  (face.YuNetDetector@1)
+
+    tools = Tools([root])
+    yunet = {"type": "face.YuNetDetector@1", "inputs": {"images": "images"}}
+    fetching = {**STACK, "nodes": {**STACK["nodes"], "d": yunet}}
+    report = tools.compose(document=fetching, slots={"scorer": model_name(root)})
+    assert not report["valid"] and "face.YuNetDetector@1" in report["errors"][0]
+    (root / "model" / "tysirai.json").unlink()
+    report = tools.compose(document=STACK, slots={"scorer": model_name(root)})
+    assert report == {"valid": False, "errors": ["a component folder misses one of its files"]}
+
+
+def test_a_component_with_a_self_fetching_node_needs_a_card(root: Path) -> None:
+    import tysirai.packs.face  # noqa: F401
+
+    graph = {
+        "schema": "graph/1",
+        "inputs": {"images": "image"},
+        "nodes": {"m": {"type": "face.YuNetDetector@1", "inputs": {"images": "images"}}},
+        "outputs": {"score": "m:scores"},
+    }
+    GraphModel(graph).save_pretrained(root / "fetching")
+    slot = "file://" + (root / "fetching").as_posix()
+    report = Tools([root]).compose(document=STACK, slots={"scorer": slot})
+    assert not report["valid"] and "needs a card" in report["errors"][0]
