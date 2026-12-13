@@ -52,11 +52,18 @@ def test_the_processor_equals_the_pil_backend_of_transformers() -> None:
         image_std=[0.229, 0.224, 0.225],
     )
     generator = torch.Generator().manual_seed(0)
-    for shape in [(2, 16, 3, 32, 32), (1, 10, 3, 112, 112), (1, 4, 3, 32, 48), (1, 4, 3, 48, 64)]:
+    for shape in [
+        (2, 16, 3, 32, 32),
+        (1, 10, 3, 112, 112),
+        (1, 4, 3, 32, 48),
+        (1, 4, 3, 48, 64),
+        (1, 4, 3, 3, 8),
+    ]:
         video = torch.randint(0, 256, shape, dtype=torch.uint8, generator=generator)
         got = VideoMAEProcessor()(video=video)["pixels"]
         frames = [v.permute(0, 2, 3, 1).numpy() for v in video]
-        want = reference(frames, return_tensors="pt")["pixel_values"]
+        want = reference(frames, return_tensors="pt", input_data_format="channels_last")
+        want = want["pixel_values"]
         assert got.shape == (shape[0], shape[1], 3, 224, 224) and got.dtype == torch.float32
         assert (got - want).abs().max().item() < 1e-6
 

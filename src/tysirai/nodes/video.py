@@ -117,6 +117,7 @@ class VideoMAEProcessor(Node):
         if len(video) == 0:
             empty = (0, video.shape[1], 3, self.crop, self.crop)
             return {"pixels": video.new_zeros(empty, dtype=torch.float32)}
-        frames = [clip.permute(0, 2, 3, 1).cpu().numpy() for clip in video]  # (T, H, W, 3)
-        out = self.processor(frames, return_tensors="pt")
+        frames = [clip.cpu().numpy() for clip in video]  # (T, 3, H, W)
+        # stated, not inferred: a frame of 3 rows would pass for channels
+        out = self.processor(frames, return_tensors="pt", input_data_format="channels_first")
         return {"pixels": out["pixel_values"].to(video.device)}
