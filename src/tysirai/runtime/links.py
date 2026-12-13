@@ -12,6 +12,7 @@ Built on: threading, collections, time.
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from collections import deque
@@ -84,25 +85,6 @@ class Link:
             if self.changed is not None:
                 self.changed.set()
 
-    def pin(self, value: Any, check: Callable[[Any], None] | None = None) -> None:
-        """`CONSTANT`: hold `value` from now on, whatever the producer sends next. `check`
-        is given the current value first, under the lock of the link, and may refuse `value`
-        by raising; before the first value of the producer, the call waits for it."""
-        if self.policy != "CONSTANT":
-            raise ValueError(f"only a CONSTANT link is swapped, not a {self.policy} link")
-        with self._cond:
-            self._cond.wait_for(lambda: self.closed or bool(self.items))
-            if self.closed or self.items[-1] is END:
-                raise ValueError("the stream has ended")
-            if check is not None:
-                check(self.items[-1][1])
-            self.items.clear()
-            self.items.append((0, value))  # readers take the value, not the number
-            self.pinned = True
-            self._cond.notify_all()
-            if self.changed is not None:  # an executor of constants runs again with it
-                self.changed.set()
-
     def get(self) -> Any:
         with self._cond:
             self._cond.wait_for(lambda: self.closed or bool(self.items))
@@ -157,3 +139,31 @@ class Link:
             self._cond.notify_all()
             if self.changed is not None:
                 self.changed.set()
+
+
+def pin(links: list[Link], value: Any, check: Callable[[Any], None] | None = None) -> None:
+    """`CONSTANT` links: hold `value` from now on in all of them, whatever their producer sends
+    next. Each waits for its first value; then, holding the locks of all the links, `check` is
+    given the current value of each and may refuse `value` by raising, before any is pinned:
+    all the links are pinned, or none."""
+    for link in links:
+        if link.policy != "CONSTANT":
+            raise ValueError(f"only a CONSTANT link is swapped, not a {link.policy} link")
+    for link in links:
+        with link._cond:
+            link._cond.wait_for(lambda link=link: link.closed or bool(link.items))  # type: ignore[misc]
+    with contextlib.ExitStack() as held:  # the producer cannot change a value between checks
+        for link in links:
+            held.enter_context(link._cond)
+        for link in links:
+            if link.closed or link.items[-1] is END:
+                raise ValueError("the stream has ended")
+            if check is not None:
+                check(link.items[-1][1])
+        for link in links:
+            link.items.clear()
+            link.items.append((0, value))  # readers take the value, not the number
+            link.pinned = True
+            link._cond.notify_all()
+            if link.changed is not None:  # an executor of constants runs again with it
+                link.changed.set()

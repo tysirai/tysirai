@@ -373,6 +373,22 @@ def test_an_early_swap_waits_for_the_first_value_and_is_checked_against_it() -> 
     assert [float(o["out"]) for o in results] == [14.0]  # the producer value stays
 
 
+def test_a_swap_pins_all_the_readers_or_none() -> None:
+    from tysirai.runtime.links import Link, pin
+
+    good, other = Link("CONSTANT"), Link("CONSTANT")
+    good.put((0, torch.zeros(1, 2)))
+    other.put((0, torch.zeros(1, 3)))  # another value: the swap does not fit it
+
+    def check(current: Any) -> None:
+        if current.shape[1:] != (2,):
+            raise ValueError("does not fit")
+
+    with pytest.raises(ValueError, match="does not fit"):
+        pin([good, other], torch.ones(4, 2), check)
+    assert not good.pinned and torch.equal(good.get()[1], torch.zeros(1, 2))  # left unchanged
+
+
 @register_node("streamtest.Shift@1")
 class Shift(Node):
     """`y = x + shift`, with `shift` one row (1, D) for all the rows of `x`."""

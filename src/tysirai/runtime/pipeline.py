@@ -299,9 +299,16 @@ def _commands(
     swaps: queue.Queue[str | None] = queue.Queue(MAX_SWAPS)
     worker: threading.Thread | None = None
 
-    def swap_all() -> None:
-        while (line := swaps.get()) is not None:
-            run_line(line)
+    def swap_all() -> None:  # ends with the run, or at the end of the commands
+        while stop is None or not stop.is_set():
+            try:
+                line = swaps.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if line is None:
+                return
+            if stop is None or not stop.is_set():  # a swap queued before a cancel is dropped
+                run_line(line)
 
     def run_line(line: str) -> None:
         if line.split()[0] == "swap" and started is not None:  # the links exist once it starts
@@ -330,7 +337,7 @@ def _commands(
         if words[0] == "swap":
             try:
                 if worker is None:
-                    worker = threading.Thread(target=swap_all, daemon=True)
+                    worker = threading.Thread(target=swap_all, name="swaps", daemon=True)
                     worker.start()
                 swaps.put_nowait(line)
             except (RuntimeError, queue.Full) as error:  # the reader goes on with the next lines
@@ -341,8 +348,13 @@ def _commands(
                 )
             continue
         run_line(line)
-    if worker is not None:  # a waiting swap ends with the run, which closes its links
-        swaps.put(None)
+    while worker is not None and worker.is_alive():  # a waiting swap ends with the run
+        try:
+            swaps.put(None, timeout=0.1)
+            break
+        except queue.Full:
+            continue
+    if worker is not None:
         worker.join()
 
 

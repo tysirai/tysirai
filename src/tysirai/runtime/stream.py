@@ -33,7 +33,7 @@ from tysirai.core.executor import ExecutionError, Executor
 from tysirai.core.graph import Graph
 from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.runtime.control import SetParam
-from tysirai.runtime.links import END, Closed, Link
+from tysirai.runtime.links import END, Closed, Link, pin
 
 __all__ = ["StreamExecutor"]
 
@@ -161,6 +161,7 @@ class StreamExecutor:
         self.links: dict[str, dict[str, Link]] = {}
         self.active = threading.Event()
         """Set while a run is open; `links` stays after it, for the statistics."""
+        self._swapping = threading.Lock()  # one swap at a time: all readers get the same value
         self._control: dict[str, queue.SimpleQueue[SetParam]] = {}
 
     def _outputs(self, group: str) -> set[str]:
@@ -201,10 +202,10 @@ class StreamExecutor:
                     f"and {current.dtype} is expected, got {tuple(value.shape)} {value.dtype}"
                 )
 
-        # checked against the value each link holds, under its lock; an early swap waits
-        # for the first value of the producer
-        for link in links:
-            link.pin(value, check)
+        # checked against the value each link holds, all of them under their locks; an early
+        # swap waits for the first value of the producer
+        with self._swapping:
+            pin(links, value, check)
 
     def dropped(self) -> dict[str, int]:
         """Items dropped by the `LIFO` links of the current run, per producer key."""
