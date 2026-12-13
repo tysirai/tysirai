@@ -13,12 +13,25 @@ A recipe is a YAML or JSON file, schema `recipe/1`:
     loss: {type: ctc, logits: pred:out} # the graph output (node:port) the loss reads
     optimizer: {name: adamw, lr: 0.001, weight_decay: 0.0}
     schedule: {name: cosine, warmup_steps: 1000}
-    steps: 300000
+    steps: 300000                       # or epochs: 5 (one of the two)
     batch_size: 192
     seed: 0
     precision: "no"                     # no, fp16 or bf16
     grad_clip: 5.0
     checkpoint_every: 10000
+
+Video clips, augmentation and a validation split with checkpoint selection (all optional):
+
+    data:
+      train: [{dataset: lab/Blinks@v1, split: train, ids: splits/13/train-sub.txt}]
+      val: [{dataset: lab/Blinks@v1, split: train, ids: splits/13/val.txt}]
+      id: path                          # the column matched against the ids files
+      media: video                      # a clip column, decoded with tysirai.data.video
+      target: label
+      augment: {hflip: 0.5, brightness: [0.8, 1.2], contrast: [0.8, 1.2], redraw: per_run}
+    epochs: 5
+    select: {metric: f1, mode: max}     # the epoch whose model is kept
+    seeds: [42, 43, 44]                 # one run per seed, in OUT/seed-<seed>/
 
 Built on: pydantic, PyYAML.
 """
@@ -39,6 +52,40 @@ class _Strict(BaseModel):
 class TrainSplit(_Strict):
     dataset: str
     split: str
+    ids: str | None = None
+    """A file with one sample id per line: only these rows of the split are used. The ids are
+    matched against the column `data.id`."""
+
+
+class Augment(_Strict):
+    """Random changes of the training rows, one draw per row (a clip gets the same change on
+    all its frames): a horizontal flip, then brightness, then contrast. The draw depends only
+    on the seed, the row and, with `redraw: per_epoch`, the epoch."""
+
+    hflip: float = Field(default=0.0, ge=0, le=1)
+    """Probability of a horizontal flip."""
+    brightness: tuple[float, float] | None = None
+    """Range of the brightness factor, drawn uniformly (1 keeps the row)."""
+    contrast: tuple[float, float] | None = None
+    """Range of the contrast factor, drawn uniformly (1 keeps the row)."""
+    redraw: Literal["per_run", "per_epoch"] = "per_run"
+    """`per_run`: one draw per row for the whole run; `per_epoch`: a new draw every epoch."""
+
+    @model_validator(mode="after")
+    def _check_ranges(self) -> Augment:
+        for name in ("brightness", "contrast"):
+            span = getattr(self, name)
+            if span is not None and not 0 <= span[0] <= span[1]:
+                raise ValueError(f"augment.{name}: expected 0 <= low <= high, got {span}")
+        return self
+
+
+class Select(_Strict):
+    """The validation metric that chooses the epoch whose model is kept; a tie keeps the
+    earlier epoch."""
+
+    metric: Literal["accuracy", "precision", "recall", "f1", "specificity"]
+    mode: Literal["max", "min"] = "max"
 
 
 class Data(_Strict):
@@ -46,6 +93,12 @@ class Data(_Strict):
     media: str = "image"
     target: str = "text"
     resize: tuple[int, int] | None = None
+    val: list[TrainSplit] = Field(default_factory=list)
+    """Validation splits, scored after every epoch (binary classes 0 and 1, from the argmax of
+    the loss logits)."""
+    id: str | None = None
+    """The column whose values are the sample ids of the `ids` files."""
+    augment: Augment | None = None
     filter_targets: bool = False
     """Keep only the samples whose target the CTC decoder can read: every character in its
     alphabet (case folded as the loss does) and at most its `max_length` characters, as the
@@ -83,9 +136,14 @@ class Recipe(_Strict):
     loss: Loss
     optimizer: Optimizer
     schedule: Schedule = Schedule()
-    steps: int = Field(gt=0)
+    steps: int | None = Field(default=None, gt=0)
+    epochs: int | None = Field(default=None, gt=0)
+    """Passes over the training rows, instead of `steps`."""
     batch_size: int = Field(gt=0)
     seed: int = 0
+    seeds: list[int] | None = Field(default=None, min_length=1)
+    """One run per seed, each in its own folder `seed-<seed>`; `seed` is then not used."""
+    select: Select | None = None
     precision: Literal["no", "fp16", "bf16"] = "no"
     grad_clip: float | None = Field(default=None, gt=0)
     checkpoint_every: int = Field(default=1000, gt=0)
@@ -94,6 +152,16 @@ class Recipe(_Strict):
     def _check_logits(self) -> Recipe:
         if ":" not in self.loss.logits:
             raise ValueError(f"loss.logits: expected 'node:port', got {self.loss.logits!r}")
+        if (self.steps is None) == (self.epochs is None):
+            raise ValueError("give steps or epochs, not both")
+        if self.select is not None and not self.data.val:
+            raise ValueError("select needs validation splits (data.val)")
+        if self.data.val and self.loss.type != "cross_entropy":
+            raise ValueError("validation scores classes: it needs a cross_entropy loss")
+        if self.data.id is None and any(s.ids for s in [*self.data.train, *self.data.val]):
+            raise ValueError("ids files need data.id, the column of the sample ids")
+        if self.seeds is not None and len(set(self.seeds)) != len(self.seeds):
+            raise ValueError(f"seeds: each seed once, got {self.seeds}")
         return self
 
     @classmethod
