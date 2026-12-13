@@ -495,7 +495,19 @@ def _augment(tensor: torch.Tensor, recipe: Recipe, row: int, epoch: int) -> torc
     if a.transforms:  # torchvision draws from torch: seed it from the same draw, then restore
         with torch.random.fork_rng(devices=[]):
             torch.default_generator.manual_seed(int(draw.integers(2**63)))  # CPU only
-            tensor = _compose(json.dumps([t.model_dump() for t in a.transforms]))(tensor)
+            try:
+                out = _compose(json.dumps([t.model_dump() for t in a.transforms]))(tensor)
+            except (TypeError, ValueError) as exc:
+                raise TrainingError(f"augment.transforms cannot be applied: {exc}") from None
+        if (
+            not isinstance(out, torch.Tensor)
+            or out.dtype != tensor.dtype
+            or out.ndim != tensor.ndim
+        ):
+            raise TrainingError(  # ToPILImage or ToDtype, for example: the graph reads uint8
+                "augment.transforms must give a tensor of the dtype and dimensions of the image"
+            )
+        tensor = out
     return tensor
 
 

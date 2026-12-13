@@ -310,6 +310,16 @@ def test_filter_targets_keeps_the_frames_when_a_transform_crops(tmp_path: Path) 
     train(recipe, tmp_path / "run", data=rows, device="cpu")  # the loss would refuse 4 frames
 
 
+def test_recipe_transforms_must_give_a_uint8_image(tmp_path: Path) -> None:
+    from tysirai.train.trainer import _augment
+
+    to_image = {"transforms": [{"name": "ToPILImage", "args": {}}]}
+    train_data = [{"dataset": "toy/Text@v1", "split": "train"}]
+    recipe = _recipe(tmp_path, data={"train": train_data, "augment": to_image})
+    with pytest.raises(TrainingError, match="must give a tensor"):
+        _augment(torch.zeros(3, 4, 8, dtype=torch.uint8), recipe, row=0, epoch=0)
+
+
 def test_recipe_transforms_leave_the_accelerator_random_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
