@@ -445,3 +445,36 @@ def test_an_executor_without_a_streaming_input_gives_constants_only() -> None:
         StreamExecutor(
             graph({"edges": {"s:y": {"policy": "CONSTANT"}, "p:y": {"policy": "CONSTANT"}}})
         )
+
+
+def test_an_executor_still_running_at_the_end_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tysirai.runtime.stream as stream_module
+
+    monkeypatch.setattr(stream_module, "JOIN_SECONDS", 0.01)
+    nodes = {"m": {"type": "streamtest.Affine@1", "inputs": {"x": "scale"}}}
+    edges = {"scale": {"policy": "CONSTANT"}, "m:y": {"policy": "CONSTANT"}}
+    stream = StreamExecutor(shifted("m:y", nodes, edges), executors={"refresh": ["m"]})
+    m, ran, refreshing = stream.eager.node("m"), threading.Event(), threading.Event()
+    step = m.forward
+
+    def forward(**i: Any) -> dict[str, Any]:
+        if ran.is_set():
+            refreshing.set()
+        out = step(**i)
+        ran.set()
+        return out
+
+    monkeypatch.setattr(m, "forward", forward)
+    x = torch.zeros(1, 3)
+
+    def source() -> Any:
+        yield {"x": x, "scale": torch.ones(1, 3)}
+        assert ran.wait(5)
+        m.delay = 0.3  # the refresh on the new scale outlives the last item
+        yield {"x": x, "scale": torch.full((1, 3), 2.0)}
+        assert refreshing.wait(5)  # the run ends during the refresh
+
+    with pytest.warns(RuntimeWarning, match=r"executors \['refresh'\] still ran"):
+        assert len(list(stream.run(source()))) == 2
+    for thread in stream.threads:
+        thread.join(5)

@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import queue
 import threading
+import warnings
 from collections.abc import Generator, Iterable, Iterator, Mapping
 from typing import Any
 
@@ -34,6 +35,9 @@ from tysirai.runtime.control import SetParam
 from tysirai.runtime.links import END, Closed, Link
 
 __all__ = ["StreamExecutor"]
+
+JOIN_SECONDS = 5.0
+"""How long the end of a run waits for each of its threads."""
 
 
 class StreamExecutor:
@@ -222,7 +226,7 @@ class StreamExecutor:
         self.links = run.links  # for `dropped`; the threads of this run use `run` only
         threads = [threading.Thread(target=self._source, args=(run, inputs), daemon=True)]
         threads += [
-            threading.Thread(target=self._executor, args=(run, group), daemon=True)
+            threading.Thread(target=self._executor, args=(run, group), name=group, daemon=True)
             for group in self.groups
         ]
         self.threads = threads  # so that a caller can wait for a failed run to stop
@@ -243,7 +247,15 @@ class StreamExecutor:
             run.close()
             for thread in threads:
                 if thread.ident is not None:  # started
-                    thread.join(timeout=5)
+                    thread.join(timeout=JOIN_SECONDS)
+        running = [t.name for t in threads[1:] if t.is_alive()]
+        if running and not run.errors:  # a refresh of constants nobody reads any more
+            warnings.warn(
+                f"stream: the executors {running} still ran {JOIN_SECONDS:g} s after the end "
+                "of the run; an error they raise now is not reported",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         if run.errors:
             error = run.errors[0]
             if isinstance(error, ExecutionError):
