@@ -237,7 +237,7 @@ def command(context: RunContext, line: str) -> str:
         if context.stream is None:
             raise ValueError("swap needs a --stream run")
         value = json.loads(words[2])
-        context.stream.swap_constant(words[1], torch.as_tensor(value))
+        context.stream.swap_constant(words[1], torch.as_tensor(value, device=context.device))
         return f"{words[1]} swapped"
     words = line.split()
     if len(words) != 3 or word != "set" or "." not in words[1]:
@@ -279,6 +279,7 @@ def _commands(
     context: RunContext,
     paused: threading.Event,
     stop: threading.Event | None = None,
+    started: threading.Event | None = None,
 ) -> None:
     """Live commands of a stream run: `pause`, `resume`, `cancel`, `set NODE.ARG VALUE`,
     `swap KEY VALUE` and the commands of the packs."""
@@ -294,6 +295,10 @@ def _commands(
             stop.set()
             print("cancelled", file=sys.stderr)
             return
+        if words[0] == "swap" and started is not None:  # the links exist once the run starts
+            while not started.wait(0.05):
+                if stop is not None and stop.is_set():
+                    return
         try:
             message = command(context, line)
         except (SystemExit, Exception) as error:  # a wrong command never stops the run
@@ -440,17 +445,20 @@ def _streamed(
     images: set[str],
     context: RunContext | None = None,
 ) -> None:
-    paused, stop = threading.Event(), threading.Event()
+    paused, stop, started = threading.Event(), threading.Event(), threading.Event()
     if commands is not None and context is not None:
         threading.Thread(
-            target=_commands, args=(commands, context, paused, stop), daemon=True
+            target=_commands, args=(commands, context, paused, stop, started), daemon=True
         ).start()
     kept: dict[int, Mapping[str, Any]] = {}  # by the number of the input given to the stream
 
     def items() -> Iterator[dict[str, Any]]:
         start, sent = time.monotonic(), 0
-        for item in source:
-            if stop.is_set():
+        started.set()  # read in the source thread of the stream: its links exist
+        frames = iter(source)
+        while not stop.is_set():  # checked before each read: no frame is read after cancel
+            item = next(frames, None)
+            if item is None or stop.is_set():
                 return
             counts["read"] += 1
             if getattr(source, "paced", False):  # a file at its own rate, as a camera gives it

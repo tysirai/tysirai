@@ -156,6 +156,8 @@ class StreamExecutor:
                 who = f"executor {group!r}" if group else "the graph outputs"
                 raise ValueError(f"{who} must read at least one non-CONSTANT link")
         self.links: dict[str, dict[str, Link]] = {}
+        self.active = threading.Event()
+        """Set while a run is open; `links` stays after it, for the statistics."""
         self._control: dict[str, queue.SimpleQueue[SetParam]] = {}
 
     def _policy(self, key: str) -> str:
@@ -177,8 +179,19 @@ class StreamExecutor:
         if self._policy(key) != "CONSTANT":
             raise ValueError(f"{key!r} is not a CONSTANT link")
         links = [links[key] for links in self.links.values() if key in links]
-        if not links:
+        if not links or not self.active.is_set():  # links of an ended run are never read
             raise ValueError(f"no running stream reads {key!r}")
+        current = next((link.items[-1][1] for link in links if link.items), None)
+        # the rows may change (a gallery of other size); what each row is may not
+        if (
+            isinstance(current, torch.Tensor)
+            and isinstance(value, torch.Tensor)
+            and (value.shape[1:] != current.shape[1:] or value.dtype != current.dtype)
+        ):
+            raise ValueError(
+                f"{key!r}: a value of shape (N, {', '.join(map(str, current.shape[1:]))}) "
+                f"and {current.dtype} is expected, got {tuple(value.shape)} {value.dtype}"
+            )
         for link in links:
             link.pin(value)
 
@@ -226,6 +239,7 @@ class StreamExecutor:
             {group: {key: self._link(key) for key in keys} for group, keys in self.reads.items()}
         )
         self.links = run.links  # for `dropped`; the threads of this run use `run` only
+        self.active.set()
         threads = [threading.Thread(target=self._source, args=(run, inputs), daemon=True)]
         threads += [
             threading.Thread(target=self._executor, args=(run, group), daemon=True)
@@ -246,6 +260,7 @@ class StreamExecutor:
                 outputs = self.graph.document.outputs.items()
                 yield seq, {public: values[ref] for public, ref in outputs}
         finally:
+            self.active.clear()
             run.close()
             for thread in threads:
                 if thread.ident is not None:  # started

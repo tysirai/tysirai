@@ -174,6 +174,8 @@ def test_swap_constant_holds_the_new_value_for_the_rest_of_the_run() -> None:
 
     run = stream.run(source())
     first = next(run)  # p = 3, q = r = 7, s = 14
+    with pytest.raises(ValueError, match="expected"):  # refused: the current value stays
+        stream.swap_constant("r:y", torch.zeros(1, 2))
     stream.swap_constant("r:y", torch.zeros(1, 1))
     gate.set()
     rest = list(run)
@@ -181,6 +183,8 @@ def test_swap_constant_holds_the_new_value_for_the_rest_of_the_run() -> None:
     assert [float(o["out"]) for o in rest] == [7.0, 7.0]  # r:y stays swapped
     with pytest.raises(ValueError, match="not a CONSTANT link"):
         stream.swap_constant("q:y", torch.zeros(1, 1))
+    with pytest.raises(ValueError, match="no running stream"):  # the run has ended
+        stream.swap_constant("r:y", torch.zeros(1, 1))
 
 
 def test_node_error_stops_the_stream() -> None:

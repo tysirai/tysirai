@@ -210,6 +210,21 @@ def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str
     pipeline.command(eager, "set det.score_threshold 0.4")  # still a float: accepted
 
 
+def test_a_swap_waits_for_the_stream_to_start() -> None:
+    calls: list[str] = []
+    stream = type("S", (), {"swap_constant": lambda self, key, value: calls.append(key)})()
+    context = pipeline.RunContext(None, "cpu", stream)
+    started = threading.Event()
+    args = (["swap gal:emb [1]\n"], context, threading.Event(), threading.Event(), started)
+    worker = threading.Thread(target=pipeline._commands, args=args)
+    worker.start()
+    worker.join(0.2)
+    assert worker.is_alive() and calls == []  # held, not lost
+    started.set()
+    worker.join(5)
+    assert calls == ["gal:emb"]
+
+
 def test_do_commands_run_before_any_sink_opens() -> None:
     seen: list[Any] = []
     pipeline.register_command("count")(
