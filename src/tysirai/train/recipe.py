@@ -86,6 +86,14 @@ class Select(_Strict):
 
     metric: Literal["accuracy", "precision", "recall", "f1", "specificity", "f1_macro", "mae"]
     mode: Literal["max", "min"] = "max"
+    """`min` by default for `mae`, an error."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _error_is_minimized(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("metric") == "mae" and "mode" not in data:
+            return {**data, "mode": "min"}
+        return data
 
 
 class Data(_Strict):

@@ -292,7 +292,7 @@ def test_validation_of_more_classes_and_of_values(
     graph["nodes"]["cls"] = {"type": "videotraintest.Level@1", "args": {"classes": classes},
                              "inputs": {"video": "sample:video"}}  # fmt: skip
     (tmp_path / "level.json").write_text(json.dumps(graph), encoding="utf-8")
-    select = {"metric": metric, "mode": "min" if metric == "mae" else "max"}
+    select = {"metric": metric}  # mae is minimized by default
     recipe = _recipe(tmp_path, model=str(tmp_path / "level.json"), epochs=2, select=select,
                      loss={"type": loss, "logits": "cls:logits"})  # fmt: skip
     out = tmp_path / "run"
@@ -312,5 +312,10 @@ def test_multiclass_metrics_and_recipes_that_mix_losses_and_metrics(tmp_path: Pa
         _recipe(tmp_path, select={"metric": "mae", "mode": "min"})
     with pytest.raises(ValueError, match="does not fit a l1 loss"):
         _recipe(tmp_path, loss={"type": "l1", "logits": "cls:logits"})  # select is f1
+    assert _recipe(tmp_path, loss={"type": "l1", "logits": "cls:logits"},
+                   select={"metric": "mae"}).select.mode == "min"  # fmt: skip
+    two = _recipe(tmp_path, select={"metric": "f1_macro"})  # the test head has two classes
+    with pytest.raises(TrainingError, match="'f1_macro' is not a score of this model"):
+        train(two, tmp_path / "run", data=_clips(8), val_data=_clips(4, 100), device="cpu")
     with pytest.raises(ValueError, match="not with a ctc loss"):
         _recipe(tmp_path, loss={"type": "ctc", "logits": "cls:logits"}, select=None)

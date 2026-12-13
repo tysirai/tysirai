@@ -216,6 +216,11 @@ def train(
             scored = recipe.data.val and (step % batches_per_epoch == 0 or step == total)
             if scored:  # logged before the checkpoint of the step: a resume cuts it
                 scores = _validate(inner, checked, recipe, input_name, accelerator)
+                if recipe.select is not None and recipe.select.metric not in scores:
+                    raise TrainingError(
+                        f"select.metric {recipe.select.metric!r} is not a score of this model; "
+                        f"its validation gives {sorted(k for k in scores if k != 'n')}"
+                    )
                 record = {"epoch": math.ceil(step / batches_per_epoch), "step": step, **scores}
                 with val_log.open("a", encoding="utf-8", newline="\n") as v:
                     v.write(json.dumps(record) + "\n")
