@@ -473,8 +473,32 @@ def test_the_video_source_stops_at_its_limit_without_reading_further(
             asked.append(i)
             yield Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8))
 
+    monkeypatch.setattr(sources.Video, "_open", lambda self: None)  # no real camera
     monkeypatch.setattr(sources, "read_video", frames)
     assert [i["index"] for i in sources.Video(camera=0, limit=2)] == [0, 1] and asked == [0, 1]
+
+
+def test_a_camera_is_released_even_when_its_reader_never_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tysirai.runtime import sources
+
+    released: list[int] = []
+    camera = type("Capture", (), {"release": lambda self: released.append(1)})()
+
+    def opened(self: Any) -> None:
+        self.capture, self.rate = camera, 25.0
+
+    def broken(target: Any, every: int = 1) -> Any:
+        raise RuntimeError("no reader")  # fails before its generator holds the camera
+
+    monkeypatch.setattr(sources.Video, "_open", opened)
+    monkeypatch.setattr(sources, "read_video", broken)
+    video = sources.Video(camera=0)
+    assert video.fps == 25.0
+    with pytest.raises(RuntimeError, match="no reader"):
+        list(video)
+    assert released == [1] and video.capture is None
 
 
 class FakeCamera:

@@ -61,6 +61,7 @@ class Video:
         stored before its rate is read so that `close` releases it even after an interrupt."""
         import cv2
 
+        self.close()  # a retry after an interrupted probe does not strand the first handle
         capture = cv2.VideoCapture(
             self.target if isinstance(self.target, int) else str(self.target)
         )
@@ -80,11 +81,12 @@ class Video:
             self.capture = None
 
     def __iter__(self) -> Iterator[dict[str, Any]]:
-        if not self.file and self.capture is None:  # one capture gives the rate and the frames
-            self._open()
-        frames = read_video(self.capture or self.target, every=self.every)
-        self.capture = None  # released by the reader
+        if not self.file and self.rate is None:  # one capture gives the rate and the frames
+            self._open()  # (not again after a failed open: the reader tries once more)
+        capture, self.capture = self.capture, None  # this iteration owns it now
+        frames = None
         try:
+            frames = read_video(capture or self.target, every=self.every)
             n = 0
             while self.limit is None or n < self.limit:  # never asks for a frame past the limit
                 frame = next(frames, None)
@@ -98,4 +100,7 @@ class Video:
                     "index": frame.index,
                 }
         finally:
-            frames.close()  # releases the camera
+            if frames is not None:
+                frames.close()  # releases the camera
+            if capture is not None:  # also when the reader never started
+                capture.release()
