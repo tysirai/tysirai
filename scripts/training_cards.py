@@ -92,8 +92,9 @@ def record(run: Path, model: str, version: str, recipe_file: str, commit: str) -
         for line in f:
             if line.strip():
                 losses.append(json.loads(line))
-    if not losses or losses[-1]["step"] != recipe["steps"] or train["steps"] != recipe["steps"]:
-        sys.exit(f"{run}: the log does not reach the {recipe['steps']} steps of the recipe")
+    total = train["steps"]  # the steps run: recipe.steps, or epochs times the batches
+    if recipe.get("steps") not in (None, total) or not losses or losses[-1]["step"] != total:
+        sys.exit(f"{run}: the log does not reach the {total} steps of the recipe")
     env = train["environment"]
     last = [x["loss"] for x in losses[-1000:]]
     return {

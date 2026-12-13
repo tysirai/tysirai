@@ -1,4 +1,5 @@
-"""Glue nodes: `glue.Merge@1` gathers the rows of a split back per item.
+"""Glue nodes: `glue.Merge@1` gathers the rows of a split back per item; `glue.Mean@1`
+averages a sequence `(B, T, D)` over its steps.
 
 Built on: torch.
 """
@@ -54,3 +55,15 @@ class Merge(Node):
         )
         out[valid.to(values.device)] = values
         return {"values": out}
+
+
+@register_node("glue.Mean@1")
+class Mean(Node):
+    """The mean of a sequence `(B, T, D)` over its `T` steps: `(B, D)`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"values": Tensor("B", "T", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"values": Tensor("B", "D", semantic="features")}
+    rowwise: ClassVar[bool] = True
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"values": inputs["values"].mean(dim=1)}

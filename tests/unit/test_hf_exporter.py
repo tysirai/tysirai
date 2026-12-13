@@ -524,6 +524,26 @@ def test_a_recipe_with_a_local_source_is_refused(card: ModelCard, source: str) -
         training_section(record, card)
 
 
+def test_an_epoch_recipe_and_its_sample_lists(card: ModelCard) -> None:
+    from tysirai.hosts.exporters.huggingface import training_section
+
+    record = _training_record(card)
+    data = {
+        **record["recipe"]["data"],
+        "id": "path",
+        "val": [{"dataset": "org/Clips@v1", "split": "train", "ids": "splits/val.txt"}],
+    }
+    loss = {**record["recipe"]["loss"], "type": "cross_entropy"}  # validation scores classes
+    recipe = {**record["recipe"], "steps": None, "epochs": 5, "data": data, "loss": loss}
+    text = training_section({**record, "recipe": recipe}, card)
+    assert "5 epochs, batch 192" in text
+    for bad in ({"ids": "/home/x/val.txt"}, {"ids": "../val.txt"}, {"dataset": "C:/data"}):
+        val = [{"dataset": "org/Clips@v1", "split": "train", "ids": "splits/val.txt", **bad}]
+        changed = {**recipe, "data": {**data, "val": val}}
+        with pytest.raises(ValueError, match="local sources"):
+            training_section({**record, "recipe": changed}, card)
+
+
 @pytest.mark.parametrize(
     "change",
     [

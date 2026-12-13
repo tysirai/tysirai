@@ -46,6 +46,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError,
 
 from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
+from tysirai.eval.metrics.classification import BINARY_METRICS, BinaryScores
 from tysirai.eval.metrics.detection import DetectionScores
 from tysirai.eval.metrics.regression import NumberScores
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS, SegmentationScores
@@ -55,6 +56,7 @@ from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 
 __all__ = [
     "PROTOCOL_SCHEMA",
+    "Binary",
     "DatasetEntry",
     "Detection",
     "Group",
@@ -81,12 +83,14 @@ Metric = Annotated[
             r"^(word_accuracy|one_minus_ned|mae|epsilon_error|cs@[1-9][0-9]?"
             r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?"
             r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95"
+            r"|f1|f1_macro_by"
             r"|eer|eer_roc|tar@far[1-9][0-9]?)$"
         )
     ),
 ]
 ADDED_FIELDS = (
     "target_std", "prefix", "clip", "age_groups", "classes", "detection", "verification",
+    "binary",
 )  # fmt: skip
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
@@ -177,6 +181,17 @@ class Verification(_Strict):
     scoring: Literal["cosine"] = "cosine"
 
 
+class Binary(_Strict):
+    """Binary classification metrics (`tysirai.eval.metrics.classification`): the prediction
+    and the target are the classes 0 and 1, 1 the positive class. With `by`, the metrics are
+    also given per value of that layer, under the names of `values` when given."""
+
+    by: NonEmpty | None = None
+    """Layer of the card, for example `eye`."""
+    values: dict[str, NonEmpty] = Field(default_factory=dict)
+    """Value of the layer to the name shown, for example `{"zuo": "left", "you": "right"}`."""
+
+
 class Trials(_Strict):
     """The trials file of one dataset: a CSV with the header `left,right,label` (and optional
     columns), one trial per row, `label` 1 for a positive trial and 0 for a negative one."""
@@ -264,6 +279,9 @@ class Protocol(_Strict):
     verification: Verification | None = None
     """Verification metrics: how a trial names its clips and is scored. The one model input
     (`inputs`) then maps to `clip`, each clip of the trials in turn."""
+    binary: Binary | None = None
+    """Binary classification metrics: `accuracy`, `precision`, `recall`, `f1`, `specificity`,
+    `f1_macro_by` (the names of the first four are also segmentation metrics)."""
     groups: dict[str, Group] = Field(min_length=1)
     datasets: list[DatasetEntry] = Field(min_length=1)
     notes: list[Line] = Field(default_factory=list)
@@ -308,7 +326,20 @@ class Protocol(_Strict):
             problems.append("age_groups: the edges must increase")
         if self.classes != sorted(set(self.classes)):
             problems.append("classes: the edges must increase")
-        by_mask = {m in SEGMENTATION_METRICS for m in self.metrics}
+        if self.binary is not None:
+            other = sorted(set(self.metrics) - set(BINARY_METRICS))
+            if other:
+                problems.append(f"binary: {other} are not binary metrics")
+            if self.prefix or self.clip or self.age_groups or self.target_std or self.classes:
+                problems.append("binary: binary metrics take no prefix, clip or class edges")
+            if "f1_macro_by" in self.metrics and self.binary.by is None:
+                problems.append("binary: f1_macro_by needs `by`")
+            if self.binary.values and self.binary.by is None:
+                problems.append("binary: values name the values of `by`")
+        elif set(self.metrics) & {"f1", "f1_macro_by"}:
+            problems.append("binary: f1 and f1_macro_by need the `binary` section")
+        # the binary section takes the names it shares with the segmentation metrics
+        by_mask = set() if self.binary else {m in SEGMENTATION_METRICS for m in self.metrics}
         if len(by_mask) > 1:
             problems.append("metrics: segmentation metrics are not mixed with other metrics")
         elif by_mask == {True} and (self.prefix or self.clip or self.age_groups or self.target_std):
@@ -365,7 +396,12 @@ class Protocol(_Strict):
     @property
     def is_segmentation(self) -> bool:
         """Segmentation metrics (`dice`, `iou`, `hd95`, ...)."""
-        return self.metrics[0] in SEGMENTATION_METRICS
+        return self.binary is None and self.metrics[0] in SEGMENTATION_METRICS
+
+    @property
+    def is_binary(self) -> bool:
+        """Binary classification metrics (the `binary` section)."""
+        return self.binary is not None
 
     @property
     def is_verification(self) -> bool:
@@ -465,6 +501,17 @@ class Protocol(_Strict):
 
         return score_detections(predictions, labels, subsets, metrics=self.metrics)
 
+    def score_binary(
+        self, predictions: list[float | None], labels: list[float], by: list[str] | None = None
+    ) -> BinaryScores:
+        """Scores of one dataset with binary metrics; `by` are the values of the `by` layer."""
+        from tysirai.eval.metrics.classification import score_binary
+
+        assert self.binary is not None
+        return score_binary(
+            predictions, labels, metrics=self.metrics, by=by, names=self.binary.values
+        )
+
     def score_trials(self, scores: list[float | None], labels: list[int]) -> VerificationScores:
         """Scores of one dataset with verification metrics (see `score_trials`)."""
         from tysirai.eval.metrics.verification import score_trials
@@ -523,6 +570,7 @@ class Protocol(_Strict):
             | dict[str, DetectionScores]
             | dict[str, SegmentationScores]
             | dict[str, VerificationScores]
+            | dict[str, BinaryScores]
         ),
     ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
@@ -600,7 +648,14 @@ def _benchmark_problems(entry: DatasetEntry) -> list[str]:
 
 
 def _value(
-    scores: TextScores | NumberScores | DetectionScores | SegmentationScores | VerificationScores,
+    scores: (
+        TextScores
+        | NumberScores
+        | DetectionScores
+        | SegmentationScores
+        | VerificationScores
+        | BinaryScores
+    ),
     metric: str,
 ) -> float | None:
     if isinstance(scores, TextScores):
