@@ -332,15 +332,14 @@ def test_search_models_by_the_license_of_their_weights(
         make_card(folder, name=f"tysirai/{name}", version="v1", licenses=licenses).save(folder)
         host.publish(folder, f"tysirai/{name}", "v1")
     host.publish(root / "model", "tysirai/nocard", "v1")
-    models = [{"kind": "model", "name": f"tysirai/{n}@v1"} for n in ("open", "closed", "nocard")]
+    names = ("open", "closed", "nocard", "missing")  # missing: on no host
+    models = [{"kind": "model", "name": f"tysirai/{n}@v1"} for n in names]
     monkeypatch.setattr(server, "_items", lambda: models)
     monkeypatch.setattr(tysirai.hosts.resolver, "open_hosts", lambda: [host])
-    server._model_licenses.cache_clear()
-    try:
-        found = Tools([root]).search(kind="model", license="mit")
-        assert [m["name"] for m in found] == ["tysirai/open@v1"]
-        assert found[0]["licenses"]["weights"] == "MIT"
-        assert not (tmp_path / "cache" / "tysirai").exists()  # cards read alone, no weights
-        assert Tools([root]).search(license="unknown") == []  # a model without a card: no match
-    finally:
-        server._model_licenses.cache_clear()
+    found = Tools([root]).search(kind="model", license="mit")
+    assert [m["name"] for m in found] == ["tysirai/open@v1", "tysirai/missing@v1"]
+    assert found[0]["licenses"]["weights"] == "MIT"
+    assert found[1]["licenses"] is None and "not found" in found[1]["licenses_unknown"]
+    assert not (tmp_path / "cache" / "tysirai").exists()  # cards read alone, no weights
+    assert Tools([root]).search("open", license="unknown") == []  # no card: matches no license
+    assert Tools([root]).search("nocard", license="") == []

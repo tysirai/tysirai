@@ -26,7 +26,6 @@ Built on: mcp (MCPServer), tysirai.api (fetch, load), the catalogs, pillow.
 
 from __future__ import annotations
 
-import functools
 import json
 import re
 import threading
@@ -80,15 +79,18 @@ class Tools:
         for item in _items():
             if kind is not None and item["kind"] != kind:
                 continue
-            if license is not None and item["kind"] == "model":
-                item = {**item, "licenses": _model_licenses(item["name"])}
-                if str((item["licenses"] or {}).get("weights", "")).lower() != license.lower():
-                    continue
-            elif license is not None and str(item.get("license", "")).lower() != license.lower():
+            if not all(w in json.dumps(item).lower() for w in words):
                 continue
-            text = json.dumps(item).lower()
-            if all(w in text for w in words):
-                found.append(item)
+            if license is not None and item["kind"] == "model":
+                licenses, unknown = _model_licenses(item["name"])
+                if unknown is not None:  # not checked: listed with the reason, not dropped
+                    found.append({**item, "licenses": None, "licenses_unknown": unknown})
+                elif licenses is not None and licenses["weights"].lower() == license.lower():
+                    found.append({**item, "licenses": licenses})
+                continue
+            if license is not None and str(item.get("license", "")).lower() != license.lower():
+                continue
+            found.append(item)
         return found
 
     def describe(self, name: str) -> dict[str, Any]:
@@ -374,23 +376,30 @@ def _trusted_graph(doc: Any) -> Any:
     return Graph.build(doc)
 
 
-@functools.cache
-def _model_licenses(name: str) -> dict[str, str] | None:
-    """The licenses of the card of a published model, read alone through the hosts (not the
-    weights); `None` when the model has no card or its host reads whole versions only."""
+def _model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
+    """The licenses of the card of a published model, read alone through the current hosts
+    (not the weights), and `None`; or `None` and why they could not be read. A model without
+    a card has no licenses: it matches no license."""
     import yaml
 
-    from tysirai.hosts.base import FileReader
-    from tysirai.hosts.names import parse_ref
+    from tysirai.core.model import IntegrityError
+    from tysirai.hosts.base import FileReader, HostError
+    from tysirai.hosts.names import RefError, parse_ref
     from tysirai.hosts.resolver import open_hosts, resolve
-    from tysirai.models.cards import CARD_NAME, ModelCard
+    from tysirai.models.cards import CARD_NAME, CardError, ModelCard
 
-    ref = parse_ref(name)
-    store, resolved = resolve(ref.repo, ref.version, open_hosts())
-    if not isinstance(store, FileReader) or CARD_NAME not in resolved.files:
-        return None
-    card = ModelCard.parse(yaml.safe_load(store.read_file(resolved, CARD_NAME)), name)
-    return card.licenses.model_dump(mode="json")
+    try:
+        ref = parse_ref(name)
+        store, resolved = resolve(ref.repo, ref.version, open_hosts())
+        if CARD_NAME not in resolved.files:
+            return None, None
+        if not isinstance(store, FileReader):
+            return None, f"host {store.name!r} reads whole versions only"
+        data = store.read_file(resolved, CARD_NAME)
+        card = ModelCard.parse(yaml.safe_load(data), name)
+    except (RefError, HostError, IntegrityError, CardError) as exc:
+        return None, str(exc)
+    return card.licenses.model_dump(mode="json"), None
 
 
 def _items() -> list[dict[str, Any]]:

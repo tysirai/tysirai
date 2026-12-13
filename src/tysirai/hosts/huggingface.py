@@ -196,7 +196,11 @@ class HuggingFaceHost:
         check_relative(rel)
         cached = self.cache / resolved.repo / resolved.version / rel
         if cached.is_file():
-            return check_bytes(rel, cached.read_bytes(), resolved.files)
+            try:
+                return check_bytes(rel, cached.read_bytes(), resolved.files)
+            except IntegrityError:
+                if self._offline():
+                    raise  # online, a damaged cache entry gives way to the file of the host
         if self._offline():
             raise HostError(f"{resolved.repo}@{resolved.version} is not cached and HF is offline")
         if rel not in resolved.files:  # before a download of a file that is not ours

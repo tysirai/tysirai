@@ -283,3 +283,12 @@ def test_read_one_file_without_the_others(
     damaged = Resolved(v1.repo, v1.version, v1.host, v1.revision, {**v1.files, "config.json": "0"})
     with pytest.raises(IntegrityError, match="SHA-256"):
         host.read_file(damaged, "config.json")
+
+
+def test_a_damaged_cached_file_is_read_from_the_host(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path
+) -> None:
+    v1 = host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    folder = host.fetch(v1)
+    (folder / "config.json").write_text("damaged", encoding="utf-8")
+    assert host.read_file(v1, "config.json") == b'{"a": 1}'

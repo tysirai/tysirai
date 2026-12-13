@@ -46,7 +46,7 @@ The model is loaded when the server starts, so a wrong or unpinned name stops th
 
 ## 4. Limits of this version
 
-1. `search` lists the models of the boards. With `license`, it keeps the models whose weights have that license and adds their licenses (code, weights, training data) to each record. It reads only the card of each model from its host, not the weights; a model without a card, or on a host that reads whole versions only, matches no license.
+1. `search` lists the models of the boards. With `license`, it keeps the models whose weights have that license and adds their licenses (code, weights, training data) to each record. It reads only the card of each model that matches the query, from the current hosts, not the weights. A model without a card matches no license. A model whose card cannot be read (not found on the hosts, a host that reads whole versions only, a damaged file) is listed with `licenses: null` and the reason in `licenses_unknown`, so an unchecked model is not taken for a model of another license.
 2. `describe` and `run` download a model on first use, then read it from the cache. A loaded model is kept for the next calls of the session; calls on one model run one at a time.
 3. The design (`TYSIR.md`, Section 7.7) lists the later tools: stream sessions and composition.
 
