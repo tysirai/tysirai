@@ -71,7 +71,7 @@ Every issue has one `type:` label and at least one `area:` label when it touches
 
 ## Releasing
 
-1. In one pull request: set `version` in `pyproject.toml`, write the section of the version in `CHANGELOG.md` from the pull requests merged since the last tag (`git log v<last>..main` gives one subject line per pull request), and update the status line of `README.md`.
+1. In one pull request: set `version` in `pyproject.toml`, write the section of the version in `CHANGELOG.md` from the pull requests merged since the last tag (`git log v<last>..main` gives one subject line per pull request) and move into it the entries left under `[Unreleased]`, which stays empty, and update the status line of `README.md`.
 2. At a new minor version during 0.x (0.1 to 0.2) or a new major version after 1.0, move the sections of the previous series from `CHANGELOG.md`, unchanged, into `docs/changelog/<series>.md` (for example `0.0.md`), add the page to the `Changelog` section of `zensical.toml`, and list it under "Older versions" in `CHANGELOG.md`. The section of the version being released stays in `CHANGELOG.md`: the release workflow reads it.
 3. After the merge, push the tag `v<version>`: `.github/workflows/release.yml` builds the package, publishes it to PyPI and makes the GitHub release with the section of the version as its notes. Run the workflow by hand first to publish to TestPyPI only.
 4. Update the website (`tysirai.github.io`) in a pull request of its own.

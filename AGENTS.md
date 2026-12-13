@@ -12,10 +12,14 @@ agents too. This file adds what is easy to miss.
 3. `src/tysirai/packs/<pack>/`: one folder per domain pack.
 4. `catalog/`: a submodule ([tysirai/catalog](https://github.com/tysirai/catalog)). Cards,
    protocols and boards change there, not here.
-5. `tests/unit/`: fast tests without network or datasets. Tests marked `network` need
-   `TYSIRAI_HF_TEST=1` and a Hugging Face token.
+5. `tests/unit/`: fast tests without datasets. A few download a small pinned model from the Hub
+   and skip when there is no network. Tests marked `network` need `TYSIRAI_HF_TEST=1` and a
+   Hugging Face token.
 
 ## Before a pull request
+
+With the GPU setup of CONTRIBUTING.md, use `uv run --no-sync` (or set `UV_NO_SYNC=1`), or
+`uv run` puts the CPU wheels of torch back.
 
 ```bash
 uv run ruff check .
