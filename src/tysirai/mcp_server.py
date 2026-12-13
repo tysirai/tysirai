@@ -6,9 +6,13 @@ Tools of the first version:
 
 1. `search`: models, datasets, protocols and boards of the catalogs, by words, kind or license.
 2. `describe`: the card of a model, dataset, protocol or board; for a model, its ports too.
-3. `run`: a pinned model on image files in `eager` mode; JSON outputs with the provenance.
+3. `run`: a pinned model, or a stack of `compose`, on image files in `eager` mode; JSON outputs
+   with the provenance.
 4. `validate`: checks a graph document (a file under a root, or the document itself).
-5. `evaluate` and `run_status`, only with `--allow-evaluate`: start an evaluation of a pinned
+5. `compose`: builds a stack from its components and slots (a file under a root, or the
+   document), with pinned models or model folders under the roots; a valid stack is kept as
+   `stack:N` for `run`, with the licenses of each component.
+6. `evaluate` and `run_status`, only with `--allow-evaluate`: start an evaluation of a pinned
    model on a protocol in the background, then read its progress and its metrics.
 
 Rules (7.7, items 5 and 6): `trust_code` is always false; a model name must be pinned
@@ -43,6 +47,9 @@ MAX_VALUES = 4096
 MAX_PENDING = 8
 """Evaluations queued or running at once; `evaluate` refuses more."""
 
+MAX_STACKS = 8
+"""Stacks built by `compose` and kept for `run`; the oldest is dropped past this number."""
+
 
 class ToolError(ValueError):
     """A refused or failed request; the message is returned to the agent."""
@@ -63,6 +70,8 @@ class Tools:
         self.allow_evaluate = allow_evaluate
         self._jobs: dict[str, dict[str, Any]] = {}
         self._evaluating = threading.Lock()  # one evaluation at a time: they share the GPU
+        self._stacks: dict[str, dict[str, Any]] = {}  # name (stack:N) to its provenance
+        self._composed = 0
         self._admitting = threading.Lock()  # the count of pending jobs and the insert together
 
     # --- search and describe ---------------------------------------------------------------
@@ -134,7 +143,8 @@ class Tools:
             with lock, torch.no_grad():
                 outputs = graph_model(**{inputs[0].name: image})
             results.append({"file": given, "outputs": {k: to_json(v) for k, v in outputs.items()}})
-        return {"model": pinned, "provenance": _provenance(graph_model, card), "results": results}
+        provenance = self._stacks.get(pinned) or _provenance(graph_model, card)
+        return {"model": pinned, "provenance": provenance, "results": results}
 
     # --- validate --------------------------------------------------------------------------
 
@@ -159,6 +169,77 @@ class Tools:
         except ToolError as exc:
             return {"valid": False, "errors": [str(exc)]}
         return {"valid": True, "errors": []}
+
+    # --- compose ---------------------------------------------------------------------------
+
+    def compose(
+        self,
+        path: str | None = None,
+        document: dict[str, Any] | None = None,
+        slots: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Build a stack from its components (TYSIR.md 5.8): a stack file under a root, or the
+        document, with `slots` filled by pinned models or model folders under the roots. A
+        valid stack is kept as `stack:N` for `run`; its ports and its components (with their
+        licenses) are returned. An invalid one gives its errors."""
+        from tysirai.api import load
+        from tysirai.core.compose import ORACLE, compose
+        from tysirai.core.graph import GraphError
+        from tysirai.core.model import untrusted_types
+        from tysirai.core.schema import SchemaError, load_document, read_raw
+        from tysirai.core.types import PortTypeError
+        from tysirai.models.cards import CARD_NAME, ModelCard
+
+        if (path is None) == (document is None):
+            raise ToolError("give either path or document")
+        file = self._file(path) if path is not None else None
+        licenses: dict[str, Any] = {}
+
+        def open_model(name: str) -> GraphModel:
+            # trust_code stays false; a name is pinned, or a folder under the roots (7.7, 6.1)
+            folder, pinned = self._model_folder(name)
+            licenses[pinned] = (
+                ModelCard.load(folder).licenses.model_dump(mode="json")
+                if (folder / CARD_NAME).is_file()
+                else "not stated: the model has no card"
+            )
+            return load(pinned, trust_code=False)
+
+        for name in (slots or {}).values():  # refused before any component is fetched
+            if name.startswith("file://"):
+                self._model_folder(name)
+            elif not name.startswith(ORACLE):
+                _pinned(name)
+        try:
+            raw = read_raw(file) if file is not None else dict(document or {})
+            doc = load_document(raw)
+            risky = untrusted_types(doc)  # checked before any component is fetched
+            if risky:
+                raise ToolError(f"the stack names code outside the registered node types: {risky}")
+            model = compose(doc, open_model, slots=slots).eval()
+        except (SchemaError, GraphError) as exc:
+            return {"valid": False, "errors": list(exc.errors)}
+        except (ToolError, PortTypeError, ValueError, LookupError) as exc:
+            return {"valid": False, "errors": [str(exc)]}
+        self._composed += 1
+        name = f"stack:{self._composed}"
+        components = {
+            node: {
+                "model": ref,
+                **{k: v for k, v in model.component_provenance.get(node, {}).items()
+                   if k not in ("name", "files")},
+                "licenses": licenses.get(ref, "not stated: the model has no card"),
+            }
+            for node, ref in model.components.items()
+        }  # fmt: skip
+        with self._loading:
+            self._models[name] = (model, None, name, threading.Lock())
+            self._stacks[name] = {"name": name, "components": components}
+            while len(self._stacks) > MAX_STACKS:
+                old = next(iter(self._stacks))
+                del self._stacks[old], self._models[old]
+        ports = [asdict(s) for s in graph_slots(model.graph)]
+        return {"valid": True, "model": name, "ports": ports, "components": components}
 
     # --- evaluate and run_status ------------------------------------------------------------
 
@@ -446,7 +527,7 @@ def _details(item: dict[str, Any]) -> dict[str, Any]:
 def build_server(
     roots: list[Path], expose: list[str] | tuple[str, ...] = (), *, allow_evaluate: bool = False
 ) -> Any:
-    """The `MCPServer` with the four tools, for the files under `roots`, one tool for each
+    """The `MCPServer` with the five tools, for the files under `roots`, one tool for each
     pinned model of `expose` (loaded now, so a wrong name stops the start), and `evaluate` and
     `run_status` when `allow_evaluate` is set."""
     from mcp.server.mcpserver import MCPServer
@@ -470,7 +551,8 @@ def build_server(
         instructions=(
             "TysirAI models and catalogs. Use search to find models, datasets, protocols and "
             "boards, describe to read a card and the ports of a model, run to apply a pinned "
-            "model to image files under the server's roots, and validate to check a graph. "
+            "model to image files under the server's roots, validate to check a graph, and "
+            "compose to build a stack of components that run then takes. "
             "Every run result carries the licenses of the model: some are non-commercial."
         ),
     )
@@ -489,8 +571,9 @@ def build_server(
 
     @server.tool()
     def run(model: str, files: list[str]) -> dict:
-        """Run a pinned model (org/name@v1) on image files under the server's roots. Returns
-        the outputs of each file and the provenance (version, licenses, training data)."""
+        """Run a pinned model (org/name@v1), or a stack built by compose (stack:N), on image
+        files under the server's roots. Returns the outputs of each file and the provenance
+        (version, licenses, training data; for a stack, those of each component)."""
         return answer(lambda: tools.run(model, files))
 
     @server.tool()
@@ -498,7 +581,17 @@ def build_server(
         """Check a graph without running it: a graph file under the roots, or the document."""
         return answer(lambda: tools.validate(path, document))
 
-    taken = {"search", "describe", "run", "validate"}
+    @server.tool()
+    def compose(
+        path: str | None = None, document: dict | None = None, slots: dict[str, str] | None = None
+    ) -> dict:
+        """Build a stack of components: a stack file under the roots, or the document; `slots`
+        maps each slot to a pinned model (org/name@v1) or a model folder under the roots. If
+        valid, gives the name (stack:N) to pass to run, its ports and the licenses of each
+        component; else the errors."""
+        return answer(lambda: tools.compose(path, document, slots))
+
+    taken = {"search", "describe", "run", "validate", "compose"}
     if allow_evaluate:
         taken |= {"evaluate", "run_status"}
 

@@ -16,8 +16,9 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 |---|---|---|
 | `search` | `query` (words that must all appear), `kind` (`model`, `dataset`, `protocol`, `board`), `license` | records of the catalogs: datasets with their tasks and license, protocols with their task, boards with their models, and the models of the boards |
 | `describe` | `name`: a model (`org/name@v1`), a dataset (`org/name@v1`), a protocol (`pack/name@v1`) or a board | for a model: its card without the file checksums, and its ports (inputs, outputs and parameters, with their types and semantic tags); for the others: their record and the full card or protocol |
-| `run` | `model` (`org/name@v1`), `files` (image files under the roots) | per file, the outputs of the model as JSON; the provenance: pinned name, host, revision, the licenses of the code, weights and training data, and the training datasets |
+| `run` | `model` (`org/name@v1`, or `stack:N` of `compose`), `files` (image files under the roots) | per file, the outputs of the model as JSON; the provenance: pinned name, host, revision, the licenses of the code, weights and training data, and the training datasets; for a stack, the model, host, revision and licenses of each component |
 | `validate` | `path` (a graph file under the roots) or `document` (the graph itself) | `valid` and the list of errors; no weight is loaded |
+| `compose` | `path` (a stack file under the roots) or `document` (the stack itself), `slots` (slot to a pinned model `org/name@v1`, or a model folder `file://` under the roots) | when valid: `model` (`stack:N`, for `run`), the ports of the stack and its components with their licenses; else `valid: false` and the errors |
 | `evaluate` | `model` (`org/name@v1`), `protocol` (`pack/name@v1`), `limit`, `datasets`; only with `--allow-evaluate` | a `job` id at once; the model is fetched and evaluated in the background |
 | `run_status` | `job`; only with `--allow-evaluate` | `state` (`queued`, `running`, `done`, `failed`) and the progress messages; when done, the run id, its folder, the metrics and the licenses of the model; when failed, the error (a failed download included) |
 
@@ -48,7 +49,8 @@ The model is loaded when the server starts, so a wrong or unpinned name stops th
 
 1. `search` lists the models of the boards. Their licenses are in the card, so `describe` gives them (it downloads the model); `search` by license covers datasets only; asked for models, it says so.
 2. `describe` and `run` download a model on first use, then read it from the cache. A loaded model is kept for the next calls of the session; calls on one model run one at a time.
-3. The design (`TYSIR.md`, Section 7.7) lists the later tools: stream sessions and composition.
+3. `compose` fetches and loads the components (`trust_code` stays false), since the ports of a slot are known only from its graph. The last 8 stacks are kept for `run`; an older `stack:N` is dropped.
+4. The design (`TYSIR.md`, Section 7.7) lists the later tools: stream sessions.
 
 ## 5. Example with the SDK client
 

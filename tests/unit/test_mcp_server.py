@@ -1,4 +1,4 @@
-"""MCP server (TYSIR.md 7.7): the four tools, their refusals, and a call through the SDK client.
+"""MCP server (TYSIR.md 7.7): the tools, their refusals, and a call through the SDK client.
 
 The output of `run` must equal the `eager` output of the same `GraphModel` (7.7, item 8).
 """
@@ -134,7 +134,7 @@ def test_the_server_through_the_sdk_client(root: Path) -> None:
             return {t.name for t in listed.tools}, (result, refused)
 
     names, (result, refused) = asyncio.run(call())
-    assert names == {"search", "describe", "run", "validate"}
+    assert names == {"search", "describe", "run", "validate", "compose"}
     assert not result.is_error
     answer = json.loads(result.content[0].text)
     assert answer["results"][0]["outputs"]["score"] == pytest.approx([10.0])
@@ -317,3 +317,65 @@ def test_evaluate_refuses_a_full_queue(root: Path, fake_evaluate: list[dict[str,
     with pytest.raises(ToolError, match="queued or running"):
         tools.evaluate(model_name(root), "str/benchmark@v1")
     assert not fake_evaluate
+
+
+STACK = {
+    "schema": "graph/1",
+    "inputs": {"images": "image"},
+    "slots": {"scorer": ""},
+    "nodes": {"s": {"type": "graph", "source": "${scorer}", "inputs": {"images": "images"}}},
+    "outputs": {"score": "s:score"},
+}
+
+
+def test_compose_a_stack_then_run_it(root: Path) -> None:
+    tools = Tools([root])
+    built = tools.compose(document=STACK, slots={"scorer": model_name(root)})
+    assert built["valid"] and built["model"] == "stack:1"
+    assert {p["name"] for p in built["ports"]} == {"images", "score"}
+    assert built["components"]["s"]["model"].startswith("file://")
+    assert built["components"]["s"]["licenses"].startswith("not stated")
+    result = tools.run("stack:1", ["a.png"])
+    alone = tools.run(model_name(root), ["a.png"])
+    assert result["results"] == alone["results"]  # the stack of one model gives its outputs
+    assert result["provenance"]["components"] == built["components"]
+    (root / "stack.json").write_text(json.dumps(STACK), encoding="utf-8")
+    again = tools.compose(path="stack.json", slots={"scorer": model_name(root)})
+    assert again["model"] == "stack:2"
+
+
+def test_compose_refusals_and_errors(root: Path, tmp_path: Path) -> None:
+    tools = Tools([root])
+    with pytest.raises(ToolError, match="pinned version"):
+        tools.compose(document=STACK, slots={"scorer": "tysirai/x"})
+    GraphModel(GRAPH).save_pretrained(tmp_path / "outside")
+    with pytest.raises(ToolError, match="outside the --root folders"):
+        tools.compose(
+            document=STACK, slots={"scorer": "file://" + (tmp_path / "outside").as_posix()}
+        )
+    with pytest.raises(ToolError, match="either path or document"):
+        tools.compose()
+    wrong = {**STACK, "outputs": {"score": "s:nothing"}}
+    report = tools.compose(document=wrong, slots={"scorer": model_name(root)})
+    assert not report["valid"] and report["errors"]
+    assert tools.compose(document=STACK)["valid"] is False  # the slot is not filled
+    foreign = {
+        **STACK,
+        "nodes": {**STACK["nodes"], "x": {"type": "mcptest_evil.Run", "inputs": {}}},
+    }
+    report = tools.compose(document=foreign, slots={"scorer": model_name(root)})
+    assert not report["valid"] and "outside the registered node types" in report["errors"][0]
+    with pytest.raises(ToolError):
+        tools.run("stack:9", ["a.png"])  # never built
+
+
+def test_only_the_last_stacks_are_kept(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import tysirai.mcp_server as server
+
+    monkeypatch.setattr(server, "MAX_STACKS", 2)
+    tools = Tools([root])
+    for _ in range(3):
+        tools.compose(document=STACK, slots={"scorer": model_name(root)})
+    assert sorted(tools._stacks) == ["stack:2", "stack:3"]
+    with pytest.raises(ToolError):
+        tools.run("stack:1", ["a.png"])
