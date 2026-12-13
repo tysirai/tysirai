@@ -30,9 +30,10 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), and the output that marks the samples where the prefix found its object (`found`). |
 | `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels. |
 | `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
-| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`), detection (`ap`, `ap@<subset>`), segmentation or verification (`eer`, `eer_roc`, `tar@far<x>`), one kind per protocol. |
+| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`), detection (`ap`, `ap@<subset>`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`) or binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`), one kind per protocol. |
 | `detection` | Detection only: the outputs of the model with the scores and the validity mask of its boxes (`scores`, `valid`); `prediction` names the boxes. |
 | `verification` | Verification only: the layer that names a sample in the trials files (`key`), the role of a clip to its media (`clips`, for example `{parent: parent_audio}`) and the scoring (`cosine`). See Section 10. |
+| `binary` | Binary classification only: `by`, a layer whose values get their own metrics, and `values`, the names shown for them (`{zuo: left, you: right}`). See Section 11. |
 | `age_groups` | Edges of the age groups of the MAE by group: `[0, 13, 20]` gives 0-12, 13-19 and 20+. |
 | `classes` | Lower edges of the classes of `class_accuracy` and `one_off`: `[0, 3, 10]` gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2. Only with these two metrics, and without `clip` or `age_groups`. |
 | `groups` | Groups of datasets, in table order; `average: false` reports a group without an average. |
@@ -216,3 +217,37 @@ first trials (`tysirai.eval.metrics.verification`):
 The definitions are those of the evaluation code they are ported from (`evaluate.py`,
 `tar_at_far.py`, MIT, see NOTICE), so its numbers are reproduced to the last digit. Hand-computed cases are in
 `tests/unit/test_verification_evaluation.py`.
+
+## 11. Binary classification metrics
+
+A protocol with a `binary` section scores a prediction of class 0 or 1 (for example
+`cls:label`) against a target layer of class 0 or 1, 1 being the positive class (a blink).
+`accuracy`, `precision`, `recall` and `specificity` are then binary metrics, not the
+segmentation metrics of the same names. Every metric comes from the counts `tp`, `fp`, `tn`
+and `fn`, which the run also records; a zero denominator gives 0, as scikit-learn with
+`zero_division=0` (`tysirai.eval.metrics.classification`):
+
+| Metric | Definition |
+|---|---|
+| `accuracy` | (TP + TN) / n |
+| `precision`, `recall` | TP / (TP + FP), TP / (TP + FN) |
+| `f1` | 2 TP / (2 TP + FP + FN). Reported with `f1_interval`, the 95% percentile bootstrap interval (2,000 resamples of the samples with replacement, drawn as a multinomial over the four counts, NumPy `default_rng(0)`). |
+| `specificity` | TN / (TN + FP) |
+| `f1_macro_by` | The mean F1 over the values of the `by` layer (needs `by`). |
+
+With `by: eye`, the run also records every metric and count per value of the layer, under
+`by`, with the names of `values` (two values may not share a name). A prediction or a label
+other than 0 or 1 (0.9, for example) is refused, never rounded:
+
+```yaml
+target: label
+prediction: cls:label
+metrics: [f1, accuracy, precision, recall, specificity, f1_macro_by]
+primary: f1
+binary:
+  by: eye
+  values: {zuo: left, you: right}
+```
+
+A sample without a prediction is counted in `failures` and not scored. `by` names a layer of the dataset card, and every scored sample needs a value of it. Leaderboards do not rank binary metrics yet: a binary protocol gives runs, not a ranked board. Hand-computed cases and
+scikit-learn as the oracle are in `tests/unit/test_binary_metrics.py`.

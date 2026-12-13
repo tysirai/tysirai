@@ -335,6 +335,10 @@ def test_a_face_output_of_a_component_cannot_feed_a_sample_component(tmp_path: P
     }  # fmt: skip
     with pytest.raises(GraphError, match=r"nodes\.b\.inputs\.x: .*unit 'face' cannot feed"):
         compose(stack)
+    stack["slots"] = {"faces": stack["nodes"]["a"]["source"]}
+    stack["nodes"]["a"]["source"] = "${faces}"
+    with pytest.raises(GraphError, match="whose unit is 'face'"):  # an oracle has no unit
+        compose(stack, slots={"faces": "oracle:age:score=age"})
 
 
 def test_a_unit_is_carried_through_a_component_without_one(tmp_path: Path) -> None:

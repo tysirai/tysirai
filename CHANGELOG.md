@@ -4,17 +4,30 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-13
+
 ### Added
 
-- Blink pack (#267, [video nodes](docs/video-nodes.md), Sections 3 to 8): task
-  `video/blink/classification`, the nodes `video.VideoMAE@1`, `video.TemporalTokens@1`,
-  `video.VideoMAEClassifierHead@1`, `video.R3D18@1`, `cls.MLPHead@1`, `glue.Mean@1`,
-  `blink.TDM@1` and `blink.TemporalEncoder@1`, and eight graphs, from the VideoMAE baseline
-  to the temporal difference and temporal encoder variants and R3D-18.
-- Video preprocessing nodes (#263, [video nodes](docs/video-nodes.md)): `video.SampleOrPad@1`
-  gives every clip a fixed number of frames, and `video.VideoMAEProcessor@1` applies the
-  VideoMAE image processor of transformers to every frame. The `video` extra installs
-  transformers and torchvision as well.
+- Video media (#261, [data](docs/data.md)): a `video` media of a parquet card is read
+  undecoded, and `tysirai.data.video.decode_video` gives every frame of a clip as uint8 RGB
+  `(T, 3, H, W)` with PyAV. The `video` extra installs PyAV.
+- Serve mode (#241, [graph format](docs/graph-format.md), Section 7.3):
+  `tysirai.runtime.serve.Server` runs one graph for many clients. `submit` gives a future per
+  request, and a `BATCH` link runs the items of several requests at once, for example the
+  faces of all clients before the age model. Limits: `max_pending` requests (`Busy` when
+  full), a timeout per request, no `LIFO` or `CONSTANT` link, results copied per request; a
+  node error fails only the requests in the stream at that time. `age.MiVOLO@1` is declared
+  rowwise. `scripts/serve_benchmark.py` measures a stack with N clients against one client in
+  eager.
+- `tysirai doctor STACK` (#242, [pipelines](docs/pipelines.md), Section 5): checks the machine
+  and a stack before a run (the device, the packages with the extra that gives each, the size
+  of the weights, a dry run with the time per node and, with `--fps`, the frame rate the stack
+  can follow, the input and the MP4 output), prints a fix for each problem and exits with 1
+  when a check fails. It changes nothing on the machine, except downloads into the caches.
+- Oracle components (#207, [graph format](docs/graph-format.md), Section 9.1): a stack slot
+  filled with `oracle:<public output>=<field>` becomes `eval.Oracle@1`, which gives the fields
+  of the evaluation samples (for example the true boxes) with the port types of the default
+  component, so the error a component causes can be measured.
 - Split and merge nodes (#207, [graph format](docs/graph-format.md), Sections 4 and 5): the
   reference and stream executors run `split` and `merge` nodes, and the graph checks units on
   every binding, so a per-face value cannot feed a per-image input. `face.EveryFace@2` is
@@ -30,7 +43,6 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   per item, with their own numbers. Its nodes must declare `Node.rowwise` (row i of each output
   from row i of the inputs only). `StreamExecutor.batched()` gives the batch sizes and the
   waiting time.
-
 - Placement (#239, [graph format](docs/graph-format.md), Section 7.2): `runtime.placement` puts
   a node, or every inlined node of a component, on a device, and `Executor.place` moves each
   placed node's inputs to its device before it runs, in eager and stream mode. `tysirai run`
@@ -64,6 +76,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `train.json`), and `scripts/training_cards.py` refuses a run whose graph is not the file at
   the cited commit ([Training](docs/training.md), Section 5). A resume after the graph file
   changed is refused.
+- `scripts/blink_validation_split.py` (#259): a validation split of the HUST-LBEW training
+  clips, grouped by shot (both eyes and both spans of a shot on the same side) and stratified
+  by class, with a fixed seed. It writes one sample id per line and a `summary.json` with the
+  counts and the SHA-256 of each file. The split is not subject-disjoint: the packs have no
+  movie identity.
 - Face demo ([face demo](docs/face-demo.md)): `--min-quality` gives no age to a face of low
   quality; in `--stream`, the `pause`, `resume` and `gallery DIR` commands; the log header gives
   the host, revision and file SHA-256 of each published component (`GraphModel.component_provenance`,
