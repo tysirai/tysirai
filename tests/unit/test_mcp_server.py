@@ -379,3 +379,26 @@ def test_only_the_last_stacks_are_kept(root: Path, monkeypatch: pytest.MonkeyPat
     assert sorted(tools._stacks) == ["stack:2", "stack:3"]
     with pytest.raises(ToolError):
         tools.run("stack:1", ["a.png"])
+
+
+def test_compose_reports_bad_arguments_and_keeps_the_licenses(root: Path) -> None:
+    from tysirai.models.cards import make_card
+
+    tools = Tools([root])
+    bad = {
+        **STACK,
+        "nodes": {
+            **STACK["nodes"],
+            "x": {"type": "mcptest.Mean@1", "args": {"nope": 1}, "inputs": {"images": "images"}},
+        },
+        "outputs": {**STACK["outputs"], "extra": "x:score"},
+    }
+    report = tools.compose(document=bad, slots={"scorer": model_name(root)})
+    assert not report["valid"] and "nope" in report["errors"][0]  # a TypeError, as an error
+    licenses = {"code": "Apache-2.0", "weights": "MIT", "training_data": "unknown"}
+    carded = GraphModel({**GRAPH, "task": "toy/score"}).save_pretrained(root / "carded")
+    make_card(carded, name="tysirai/carded", version="v1", licenses=licenses).save(carded)
+    slot = "file://" + carded.as_posix() + "/"
+    built = tools.compose(document=STACK, slots={"scorer": slot})
+    assert built["components"]["s"]["licenses"]["weights"] == "MIT"  # found with the slash
+    assert tools.run(built["model"], ["a.png"])["provenance"]["name"] == built["model"]

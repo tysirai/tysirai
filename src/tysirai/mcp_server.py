@@ -143,7 +143,9 @@ class Tools:
             with lock, torch.no_grad():
                 outputs = graph_model(**{inputs[0].name: image})
             results.append({"file": given, "outputs": {k: to_json(v) for k, v in outputs.items()}})
-        provenance = self._stacks.get(pinned) or _provenance(graph_model, card)
+        # a stack keeps its provenance in place of a card: read with the model, so an
+        # eviction during the run cannot lose it
+        provenance = card if isinstance(card, dict) else _provenance(graph_model, card)
         return {"model": pinned, "provenance": provenance, "results": results}
 
     # --- validate --------------------------------------------------------------------------
@@ -198,7 +200,7 @@ class Tools:
         def open_model(name: str) -> GraphModel:
             # trust_code stays false; a name is pinned, or a folder under the roots (7.7, 6.1)
             folder, pinned = self._model_folder(name)
-            licenses[pinned] = (
+            licenses[name] = (  # the name as compose gives it back in `components`
                 ModelCard.load(folder).licenses.model_dump(mode="json")
                 if (folder / CARD_NAME).is_file()
                 else "not stated: the model has no card"
@@ -219,10 +221,8 @@ class Tools:
             model = compose(doc, open_model, slots=slots).eval()
         except (SchemaError, GraphError) as exc:
             return {"valid": False, "errors": list(exc.errors)}
-        except (ToolError, PortTypeError, ValueError, LookupError) as exc:
+        except (ToolError, PortTypeError, ValueError, LookupError, TypeError) as exc:
             return {"valid": False, "errors": [str(exc)]}
-        self._composed += 1
-        name = f"stack:{self._composed}"
         components = {
             node: {
                 "model": ref,
@@ -232,9 +232,16 @@ class Tools:
             }
             for node, ref in model.components.items()
         }  # fmt: skip
-        with self._loading:
-            self._models[name] = (model, None, name, threading.Lock())
-            self._stacks[name] = {"name": name, "components": components}
+        with self._loading:  # two calls at once get two names
+            self._composed += 1
+            name = f"stack:{self._composed}"
+            self._models[name] = (
+                model,
+                {"name": name, "components": components},
+                name,
+                threading.Lock(),
+            )
+            self._stacks[name] = self._models[name][1]
             while len(self._stacks) > MAX_STACKS:
                 old = next(iter(self._stacks))
                 del self._stacks[old], self._models[old]
@@ -376,8 +383,9 @@ class Tools:
         from tysirai.api import load
         from tysirai.models.cards import CARD_NAME, ModelCard
 
-        if name in self._models:  # a loaded model does not wait for another one to load
-            return self._models[name]
+        found = self._models.get(name)  # one read: a stack may be evicted meanwhile
+        if found is not None:  # a loaded model does not wait for another one to load
+            return found
         with self._loading:
             if name not in self._models:  # a pinned name does not change: resolved once
                 folder, pinned = self._model_folder(name)
