@@ -262,6 +262,7 @@ def test_seeds_run_into_one_folder_each(tmp_path: Path) -> None:
 def test_a_resume_refuses_changed_ids_files(tmp_path: Path, monkeypatch: Any) -> None:
     monkeypatch.chdir(tmp_path)
     clips = {"train": _clips(8), "val": _clips(4, 100)}
+
     def data(splits: Any, recipe: Any, lists: dict[str, bytes]) -> Any:
         return clips[splits[0].ids[:-4]]
 

@@ -330,11 +330,7 @@ def _read_ids(recipe: Recipe, data: Any, val_data: Any) -> dict[str, bytes]:
     splits = (recipe.data.train if data is None else []) + (
         recipe.data.val if val_data is None else []
     )
-    return {
-        s.ids: Path(s.ids).read_bytes()
-        for s in splits
-        if s.ids is not None
-    }
+    return {s.ids: Path(s.ids).read_bytes() for s in splits if s.ids is not None}
 
 
 def _check_ids(mark: Path, ids: dict[str, str], restoring: bool) -> None:
