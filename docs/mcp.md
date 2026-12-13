@@ -8,7 +8,7 @@ tysirai mcp --root /path/to/images                  # stdio
 tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127.0.0.1
 ```
 
-`--root` can be given several times. `--expose tysirai/PARSeq-STR@v1` (repeatable) also offers that model as its own tool (Section 2). `--allow-evaluate` also offers `evaluate` and `run_status` (Section 1). Add the extras of the models you run (`vision` for the STR models, `vlm` for the VLMs, `face` for the face nodes).
+`--root` can be given several times. `--expose tysirai/PARSeq-STR@v1` (repeatable) also offers that model as its own tool (Section 2). `--allow-evaluate` also offers `evaluate` and `run_status` (Section 1), and `--allow-stream` the stream sessions (Section 1.1). Add the extras of the models you run (`vision` for the STR models, `vlm` for the VLMs, `face` for the face nodes).
 
 ## 1. Tools
 
@@ -22,6 +22,22 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 | `run_status` | `job`; only with `--allow-evaluate` | `state` (`queued`, `running`, `done`, `failed`) and the progress messages; when done, the run id, its folder, the metrics and the licenses of the model; when failed, the error (a failed download included) |
 
 `evaluate` calls `tysirai.evaluate` with the same arguments, on the datasets of the local registry (`tysirai data scan`), so its metrics equal those of `tysirai evaluate`; the run folder goes to the run store, and a run made before is reused. Evaluations run one at a time, since they share the GPU; the jobs are kept while the server runs.
+
+### 1.1 Stream sessions
+
+With `--allow-stream`, an agent runs a pipeline file (see [Pipelines](pipelines.md)) in `stream` mode and follows it:
+
+| Tool | Arguments | Returns |
+|---|---|---|
+| `stream_start` | `path` (a pipeline file under the roots), `device`, `slots` | a `session` id at once and its sink files; the pipeline runs in the background |
+| `stream_read` | `session`, `sink` (a JSONL sink; optional when there is one), `offset`, `limit` (up to 1,000) | `state` (`running`, `done` with the counts, `failed` with the error) and the complete lines of the sink from line `offset`; `next` is the offset of the following call |
+| `stream_command` | `session`, `line`: `pause`, `resume`, `set NODE.ARG VALUE`, or `swap KEY VALUE` (a JSON value for a `CONSTANT` link) | the line sent; the pipeline applies it between frames |
+| `stream_stop` | `session`, `wait` (seconds, 30 by default) | the state after the stop: no new frame is read, those in flight finish and the sinks close |
+
+1. The source reads a file under the roots (a path relative to the pipeline file) or a local camera given by its number. A stream URL is refused.
+2. The sinks are `io.JSONL@1` and `io.VideoWriter@1`. Each writes into `streams/<session>/` under the first root, under the file name it gives, so a session never replaces a file. The JSONL sink flushes each item, so `stream_read` follows it while the run goes on.
+3. Every model of the pipeline (slots, their defaults, sources of components) must be pinned or a `file://` folder under the roots; this is checked before any download.
+4. One session runs at a time, since sessions share the device. The registered commands of the command line (`gallery DIR`) are not offered: they can read paths outside the roots.
 
 `run` takes models with one image input, such as the STR models and the VLMs. Each file is read as an RGB image and run alone, in `eager` mode, so its output equals the output of the same `GraphModel` in Python. A tensor output with more than 4,096 values is returned as its shape and type only.
 
@@ -40,7 +56,7 @@ The model is loaded when the server starts, so a wrong or unpinned name stops th
 1. A model name must be pinned: `tysirai/CRNN-STR@v1` or `hf://org/name@v1`. A name without a version, or `@latest`, is refused, since a tool must not change behind the agent. A local model folder is allowed as `file://` under a root.
 2. `trust_code` is always false: a graph that names code outside the registered node types and plain `torch.nn` classes is refused, by `run` and also by `describe` and `validate`, before any of that code is imported.
 3. Files are read only under the `--root` folders. Paths that leave them (`..`, other drives, links) and URLs are refused, and so is a local model folder with a link that leads out of it.
-4. The server is read-only by default: it does not train, publish or change a catalog, and it evaluates only with `--allow-evaluate`, which writes run folders to the run store. An evaluation reads the registered local copies of the datasets of the protocol, which are outside the `--root` folders. Evaluations run one at a time; at most 8 can be queued or running.
+4. The server is read-only by default: it does not train, publish or change a catalog, and it evaluates only with `--allow-evaluate`, which writes run folders to the run store. With `--allow-stream`, it runs pipelines, opens local cameras named by a pipeline file, and writes the sink files of each session under `streams/` of the first root. An evaluation reads the registered local copies of the datasets of the protocol, which are outside the `--root` folders. Evaluations run one at a time; at most 8 can be queued or running.
 5. Every `run` result carries the licenses of the model (`not stated` for a local model folder without a card). Some weights are non-commercial (for example MiVOLO v2, CC BY-NC 4.0): the agent and the user see it in each answer.
 6. There is no authentication, so the HTTP transport binds to 127.0.0.1 only.
 
@@ -48,7 +64,7 @@ The model is loaded when the server starts, so a wrong or unpinned name stops th
 
 1. `search` lists the models of the boards. Their licenses are in the card, so `describe` gives them (it downloads the model); `search` by license covers datasets only; asked for models, it says so.
 2. `describe` and `run` download a model on first use, then read it from the cache. A loaded model is kept for the next calls of the session; calls on one model run one at a time.
-3. The design (`TYSIR.md`, Section 7.7) lists the later tools: stream sessions and composition.
+3. The design (`TYSIR.md`, Section 7.7) lists composition as a later tool.
 
 ## 5. Example with the SDK client
 

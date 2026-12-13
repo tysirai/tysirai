@@ -1,0 +1,163 @@
+"""MCP stream sessions (#295): start a pipeline in stream mode, read its JSONL sink, send live
+commands and stop it; the paths stay under the roots and the sinks write a session folder."""
+
+from __future__ import annotations
+
+import json
+import threading
+import time
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+import torch
+
+pytest.importorskip("mcp")
+
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+from tysirai.mcp_server import ToolError, Tools
+from tysirai.runtime.pipeline import register_sink, register_source
+
+
+@register_node("mcpstream.Scale@1")
+class Scale(Node):
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.scale = 1.0
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": self.scale * inputs["x"]}
+
+
+@register_source("mcpstream.Ticks@1")
+class Ticks:
+    """Items `x` = [[i, i]]; after `hold` items it waits for `Ticks.gate`."""
+
+    types: ClassVar[dict[str, str]] = {"x": "features"}
+    values: ClassVar[tuple[str, ...]] = ("index",)
+    paced = False
+    gate = threading.Event()
+
+    def __init__(self, n: int = 100, hold: int = 2) -> None:
+        self.n, self.hold = n, hold
+
+    def __iter__(self):  # type: ignore[no-untyped-def]
+        for i in range(self.n):
+            if i >= self.hold:
+                assert Ticks.gate.wait(10)
+            yield {"x": torch.full((1, 2), float(i)), "index": i}
+
+
+@register_sink("mcpstream.Other@1")
+class Other:
+    def __init__(self, path: str = "") -> None:
+        pass
+
+
+def pipeline_doc(**changes: Any) -> dict[str, Any]:
+    nodes = {
+        "ticks": {"type": "mcpstream.Ticks@1", "args": {"n": 100, "hold": 2}},
+        "s": {"type": "mcpstream.Scale@1", "inputs": {"x": "ticks:x"}},
+        "log": {
+            "type": "io.JSONL@1",
+            "args": {"path": "logs/out.jsonl"},
+            "inputs": {"i": "ticks:index", "y": "s:y"},
+        },
+    }
+    nodes.update(changes)
+    return {"schema": "graph/1", "nodes": nodes}
+
+
+def started(tmp_path: Path, doc: dict[str, Any]) -> tuple[Tools, Path]:
+    root = tmp_path / "root"
+    root.mkdir(exist_ok=True)
+    (root / "pipe.json").write_text(json.dumps(doc), encoding="utf-8")
+    return Tools([root], allow_stream=True), root
+
+
+def lines_of(tools: Tools, session: str, count: int) -> list[Any]:
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        read = tools.stream_read(session)
+        if len(read["lines"]) >= count or read["state"] != "running":
+            return list(read["lines"])
+        time.sleep(0.02)
+    raise AssertionError("no lines")
+
+
+def test_stream_sessions_are_off_by_default(tmp_path: Path) -> None:
+    _, root = started(tmp_path, pipeline_doc())
+    with pytest.raises(ToolError, match="--allow-stream"):
+        Tools([root]).stream_start("pipe.json")
+    with pytest.raises(ToolError, match="--allow-stream"):
+        Tools([root]).stream_read("x")
+
+
+def test_a_stream_session_runs_reads_and_stops(tmp_path: Path) -> None:
+    Ticks.gate.clear()
+    tools, root = started(tmp_path, pipeline_doc())
+    begun = tools.stream_start("pipe.json", device="cpu")
+    session = begun["session"]
+    assert begun["sinks"] == {"log": f"streams/{session}/out.jsonl"}
+    try:
+        lines = lines_of(tools, session, 3)  # the header, then items 0 and 1
+        assert [line["i"] for line in lines[1:]] == [0, 1] and lines[2]["y"] == [[1.0, 1.0]]
+        assert tools.stream_command(session, "set s.scale 3")["sent"] == "set s.scale 3"
+        assert tools.stream_command(session, "pause")["sent"] == "pause"
+        with pytest.raises(ToolError, match="expected one of"):
+            tools.stream_command(session, "gallery /elsewhere")  # may read any path
+        with pytest.raises(ToolError, match="a stream session is running"):
+            tools.stream_start("pipe.json")
+        later = tools.stream_read(session, "log", offset=1, limit=1)
+        assert [line["i"] for line in later["lines"]] == [0] and later["next"] == 2
+    finally:
+        threading.Timer(0.2, Ticks.gate.set).start()  # the source reads again, then sees cancel
+        stopped = tools.stream_stop(session, wait=10)
+    assert stopped["state"] == "done" and stopped["counts"]["read"] < 100
+    assert (root / "streams" / session / "out.jsonl").is_file()
+    assert not (root / "logs").exists()  # the sink wrote the session folder only
+    with pytest.raises(ToolError, match="is done"):
+        tools.stream_command(session, "resume")
+
+
+def test_stream_paths_and_models_stay_under_the_roots(tmp_path: Path) -> None:
+    video = {"type": "io.Video@1", "args": {"path": "../outside.mp4"}}
+    tools, _ = started(tmp_path, pipeline_doc(ticks=video, s={**pipeline_doc()["nodes"]["s"]}))
+    (tmp_path / "outside.mp4").write_bytes(b"")
+    with pytest.raises(ToolError, match="outside the --root folders"):
+        tools.stream_start("pipe.json")
+    url = {"type": "io.Video@1", "args": {"camera": "rtsp://host/stream"}}
+    tools, _ = started(tmp_path, pipeline_doc(ticks=url))
+    with pytest.raises(ToolError, match="not URLs"):
+        tools.stream_start("pipe.json")
+    other = {"type": "mcpstream.Other@1", "args": {"path": "x"}, "inputs": {}}
+    tools, _ = started(tmp_path, pipeline_doc(other=other))
+    with pytest.raises(ToolError, match="writes"):
+        tools.stream_start("pipe.json")
+    tools, _ = started(tmp_path, {**pipeline_doc(), "slots": {"m": "tysirai/x"}})
+    with pytest.raises(ToolError, match="pinned version"):
+        tools.stream_start("pipe.json")
+    assert tools._sessions == {}  # nothing started
+
+
+def test_the_stream_tools_are_listed_only_when_allowed(tmp_path: Path) -> None:
+    import asyncio
+
+    from mcp import Client
+
+    from tysirai.mcp_server import build_server
+
+    _, root = started(tmp_path, pipeline_doc())
+    names = {"stream_start", "stream_read", "stream_command", "stream_stop"}
+
+    async def listed(allow: bool) -> set[str]:
+        async with Client(build_server([root], allow_stream=allow)) as client:
+            return {t.name for t in (await client.list_tools()).tools}
+
+    assert not names & asyncio.run(listed(False))
+    assert names <= asyncio.run(listed(True))
