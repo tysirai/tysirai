@@ -91,13 +91,17 @@ the normalization R3D-18 was trained with.
 
 ## 8. The blink pack
 
-Task `video/blink/classification`: a short clip of one eye, blink (1) or not (0). Two nodes
+Task `video/blink/classification`: a short clip of one eye, blink (1) or not (0). Three nodes
 work on one token per step `(B, T', D)`:
 
 1. `blink.TDM@1(dim=768)`: `d_t = h_{t+1} - h_t`, the last difference repeated, and the output
    `h + Linear(d)`; with one step, `h` is given unchanged. Role `temporal`, family
    `temporal_difference`.
-2. `blink.TemporalEncoder@1(dim=768, layers=2, heads=8, ffn=3072, dropout=0.1)`:
+2. `blink.TDM@2(dim=768)`: the same differences, and the output `h + W2 GELU(W1 d + b1) + b2`
+   with `W1`, `W2` of `D x D`. After the mean over the steps, the term `TDM@1` adds depends only
+   on the first and the last two steps; with the GELU, every difference counts. Role `temporal`,
+   family `temporal_difference`.
+3. `blink.TemporalEncoder@1(dim=768, layers=2, heads=8, ffn=3072, dropout=0.1)`:
    `nn.TransformerEncoder` of post-norm layers with ReLU. Role `temporal`, family
    `transformer_encoder`.
 
@@ -109,6 +113,7 @@ The graphs, in `src/tysirai/packs/blink/graphs/`, all start with `video.SampleOr
 | `videomae-baseline` | no | no | `video.VideoMAEClassifierHead@1` | 16 |
 | `videomae-mlp` | no | no | MLP | 16 |
 | `blinkvideomae-tdm` | yes | no | MLP | 16 |
+| `blinkvideomae-tdm2` | yes, `blink.TDM@2` | no | MLP | 16 |
 | `blinkvideomae-enc` | no | 2 layers | MLP | 16 |
 | `blinkvideomae-tdm-enc` | yes | 2 layers | MLP | 16 |
 | `r3d18` | | | `video.R3D18@1` | 16 |
@@ -116,5 +121,5 @@ The graphs, in `src/tysirai/packs/blink/graphs/`, all start with `video.SampleOr
 | `blinkvideomae-tdm-enc-10` | yes | 2 layers | MLP | 10 |
 
 The MLP head has 384 hidden units and a dropout of 0.3. `tests/equivalence/test_blink_reference.py`
-compares the VideoMAE graphs with the models of the reference code (parameter counts and
+compares the VideoMAE graphs (all but `blinkvideomae-tdm2`, which it has no model for) with the models of the reference code (parameter counts and
 logits) when that code is given (`TYSIRAI_BLINK_REFERENCE`).
