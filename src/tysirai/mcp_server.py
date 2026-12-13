@@ -397,8 +397,12 @@ def _model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
             return None, f"host {store.name!r} reads whole versions only"
         data = store.read_file(resolved, CARD_NAME)
         card = ModelCard.parse(yaml.safe_load(data), name)
-    except (RefError, HostError, IntegrityError, CardError, yaml.YAMLError, OSError) as exc:
-        return None, f"{type(exc).__name__}: {exc}"
+    except yaml.YAMLError:
+        return None, "the card is not valid YAML"
+    except OSError:  # its text can hold a path of the host: never given to the agent
+        return None, "the card cannot be read"
+    except (RefError, HostError, IntegrityError, CardError) as exc:
+        return None, str(exc)
     return card.licenses.model_dump(mode="json"), None
 
 

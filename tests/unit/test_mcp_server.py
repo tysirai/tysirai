@@ -347,8 +347,8 @@ def test_search_models_by_the_license_of_their_weights(
     found = Tools([root]).search(kind="model", license="mit")
     names = [m["name"] for m in found]
     assert names == [f"tysirai/{n}@v1" for n in ("open", "missing", "broken", "lost")]
-    assert found[2]["licenses"] is None and "Error" in found[2]["licenses_unknown"]
-    assert found[3]["licenses"] is None and found[3]["licenses_unknown"]
+    assert found[2]["licenses_unknown"] == "the card is not valid YAML"
+    assert found[3]["licenses_unknown"] == "the card cannot be read"  # no path of the host
     assert found[0]["licenses"]["weights"] == "MIT"
     assert found[1]["licenses"] is None and "not found" in found[1]["licenses_unknown"]
     assert not (tmp_path / "cache" / "tysirai").exists()  # cards read alone, no weights
