@@ -32,6 +32,7 @@ Built on: accelerate, torch, datasets.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -99,6 +100,8 @@ def train(
     if stop_after is not None and stop_after < 1:
         raise TrainingError(f"stop_after must be positive, got {stop_after}")
     out = Path(out)
+    if recipe.data.augment is not None and recipe.data.augment.transforms:  # refused before data
+        _compose(json.dumps([t.model_dump() for t in recipe.data.augment.transforms]))
     if recipe.seeds is not None:
         for each in recipe.seeds:
             say(f"seed {each}")
@@ -464,7 +467,36 @@ def _augment(tensor: torch.Tensor, recipe: Recipe, row: int, epoch: int) -> torc
     if a.contrast is not None:
         low, high = a.contrast
         tensor = adjust_contrast(tensor, low + (high - low) * contrast)
+    if a.transforms:  # torchvision draws from torch: seed it from the same draw, then restore
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(int(draw.integers(2**63)))
+            tensor = _compose(json.dumps([t.model_dump() for t in a.transforms]))(tensor)
     return tensor
+
+
+@functools.cache
+def _compose(spec: str) -> Any:
+    """`v2.Compose` of the recipe transforms (JSON, so the result can be cached). Only classes
+    of `torchvision.transforms.v2` and `HorizontalFlipSwap` are allowed."""
+    from torchvision.transforms import v2
+
+    from tysirai.data import transforms
+
+    steps = []
+    for t in json.loads(spec):
+        name = t["name"]
+        cls = (
+            transforms.HorizontalFlipSwap
+            if name == "HorizontalFlipSwap"
+            else getattr(v2, name, None)
+        )
+        if not (isinstance(cls, type) and issubclass(cls, v2.Transform)) or cls is v2.Lambda:
+            raise TrainingError(f"augment.transforms: {name!r} is not a torchvision v2 transform")
+        try:
+            steps.append(cls(**t["args"]))
+        except (TypeError, ValueError, ImportError) as exc:
+            raise TrainingError(f"augment.transforms: {name}: {exc}") from None
+    return v2.Compose(steps)
 
 
 def _images(
