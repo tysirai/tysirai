@@ -92,8 +92,7 @@ class Video:
         finally:
             if capture is not None:  # also when the reader never started
                 capture.release()
-            if not self.file:  # a next iteration opens a new capture, with its own rate
-                self.rate = None
+            self.rate = None  # a next iteration reads the rate of the source again
 
     def _items(self, source: Any) -> Generator[dict[str, Any]]:
         frames = read_video(source, every=self.every)
@@ -125,7 +124,12 @@ class Video1(Video):
     def fps(self) -> float:
         if not self.file:
             return 30.0 / self.every  # not probed: a second open of a camera can fail
-        return super().fps
+        import cv2
+
+        capture = cv2.VideoCapture(str(self.target))  # probed on each read, as released
+        fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
+        capture.release()
+        return float(fps) / self.every
 
     def __iter__(self) -> Generator[dict[str, Any]]:
         yield from self._items(self.target)

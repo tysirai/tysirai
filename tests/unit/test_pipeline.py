@@ -607,6 +607,25 @@ def test_io_video_1_keeps_the_released_camera_rate(monkeypatch: pytest.MonkeyPat
         pipeline.SOURCES["io.Video@1"]()
 
 
+def test_io_video_1_probes_a_file_on_each_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    cv2 = pytest.importorskip("cv2")
+    rates = iter([25.0, 50.0, 0.0])
+
+    class Capture:
+        def __init__(self, target: str) -> None:
+            self.rate = next(rates)
+
+        def get(self, prop: int) -> float:
+            return self.rate
+
+        def release(self) -> None:
+            pass
+
+    monkeypatch.setattr(cv2, "VideoCapture", Capture)
+    video = pipeline.SOURCES["io.Video@1"](path="clip.mp4")
+    assert [video.fps, video.fps, video.fps] == [25.0, 50.0, 30.0]  # a replaced file, then none
+
+
 def test_io_video_2_reads_the_rate_of_each_new_capture(monkeypatch: pytest.MonkeyPatch) -> None:
     from tysirai.runtime import sources
 
