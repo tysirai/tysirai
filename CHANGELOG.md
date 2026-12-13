@@ -4,6 +4,48 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-13
+
+### Added
+
+- Trained kinship heads and the `pairs/1` recipe (#271, [training](docs/training.md), Section 6):
+  the voice pack heads `voice.ParentAffine@1`, `voice.KinshipTripletNet@1`,
+  `voice.KinshipDisentangle@1` and `voice.KinshipHyperbolic@1` train on frozen speaker
+  embeddings from a triplets file of the protocol folder (with its SHA-256), with `threads`
+  CPU threads (default 8), and `tysirai train --seed` picks the seed. A model with `left` and
+  `right` outputs scores its own trials with its head's `score` ([protocols](docs/protocols.md),
+  Section 10). Twenty KinshipVoice recipes in `tysirai/packs/voice/recipes`. The KinshipVoice
+  card and its two protocols come with the catalog ([protocols](docs/protocols.md), Section
+  12), and `scripts/voice_models.py` builds the speaker models, their fidelity sets and cards.
+- Video preprocessing nodes (#264, [video nodes](docs/video-nodes.md)): `video.SampleOrPad@1`
+  (a fixed number of frames per clip, sampled or padded with the last frame) and
+  `video.VideoMAEProcessor@1` (the `transformers` VideoMAE processor with the settings of the
+  Kinetics checkpoint).
+- Binary classification metrics (#266, [protocols](docs/protocols.md), Section 11): a protocol
+  with a `binary` section scores predictions of class 0 or 1 with `accuracy`, `precision`,
+  `recall`, `f1` (with a bootstrap interval), `specificity` and the counts, per value of a
+  layer with `binary.by`, and `f1_macro_by`.
+- Blink pack (#269, [video nodes](docs/video-nodes.md), Sections 3 to 8): `video.VideoMAE@1`,
+  `video.TemporalTokens@1`, `video.VideoMAEClassifierHead@1`, `video.R3D18@1`,
+  `cls.MLPHead@1` and `glue.Mean@1`; the pack `tysirai.packs.blink` with its taxonomy,
+  blueprint, `blink.TDM@1`, `blink.TemporalEncoder@1` and eight graphs.
+- `blink.TDM@2` (#281, [video nodes](docs/video-nodes.md), Section 8): the nonlinear temporal
+  difference module, and the graph `blinkvideomae-tdm2`.
+- Trainer (#278, [training](docs/training.md)): video clips, sample id files for the `train`
+  and `val` splits, augmentation of the training rows, `epochs` instead of `steps`, a
+  validation after each epoch scored with the binary metrics, selection of the best epoch
+  (`select`) and one run per seed (`seeds`). A recipe without these fields trains as before.
+- `AGENTS.md` and `CLAUDE.md` (#274): a guide for coding agents.
+
+### Changed
+
+- Feature pull requests no longer edit `CHANGELOG.md`; the release pull request writes the
+  section of the version (#274, CONTRIBUTING.md).
+- The `audio` extra installs scikit-learn (the null-space projection of the kinship heads),
+  and the `video` extra installs what the VideoMAE processor needs.
+- Docs: the commit ids cited in the training and age results pages after the history rewrite
+  (#280).
+
 ## [0.1.1] - 2026-12-13
 
 ### Added
