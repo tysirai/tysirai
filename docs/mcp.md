@@ -31,7 +31,7 @@ With `--allow-stream`, an agent runs a pipeline file (see [Pipelines](pipelines.
 |---|---|---|
 | `stream_start` | `path` (a pipeline file under the roots), `device`, `slots` | a `session` id at once and its sink files; the pipeline runs in the background |
 | `stream_read` | `session`, `sink` (a JSONL sink; optional when there is one), `offset`, `limit` (up to 1,000) | `state` (`running`, `done` with the counts, `failed` with the error) and the complete lines of the sink from line `offset`; `next` is the offset of the following call |
-| `stream_command` | `session`, `line`: `pause`, `resume`, `set NODE.ARG VALUE`, or `swap KEY VALUE` (a JSON value for a `CONSTANT` link) | the line sent; the pipeline applies it between frames |
+| `stream_command` | `session`, `line`: `pause`, `resume`, `set NODE.ARG VALUE` (a number), or `swap KEY VALUE` (a JSON value for a `CONSTANT` link) | the line sent; the pipeline applies it between frames |
 | `stream_stop` | `session`, `wait` (seconds, 30 by default) | the state after the stop: no new frame is read, those in flight finish and the sinks close |
 
 1. The source reads a file under the roots (a path relative to the pipeline file) or a local camera given by its number. A stream URL is refused.

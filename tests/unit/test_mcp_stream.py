@@ -203,3 +203,47 @@ def test_the_stream_tools_are_listed_only_when_allowed(tmp_path: Path) -> None:
 
     assert not names & asyncio.run(listed(False))
     assert names <= asyncio.run(listed(True))
+
+
+def test_a_session_that_cannot_start_frees_its_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tools, _ = started(tmp_path, pipeline_doc())
+
+    def no_thread(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", no_thread)
+    with pytest.raises(ToolError, match="cannot start the session"):
+        tools.stream_start("pipe.json")
+    assert tools._sessions == {}  # a later start is admitted
+
+
+def test_a_session_without_jsonl_sinks_gives_its_state(tmp_path: Path) -> None:
+    tools, _ = started(tmp_path, pipeline_doc())
+    sinks = {"video": "streams/s/out.mp4"}
+    tools._sessions["s"] = {"session": "s", "state": "running", "sinks": sinks, "_jsonl": [],
+                            "_commands": __import__("queue").SimpleQueue()}  # fmt: skip
+    read = tools.stream_read("s")
+    assert read["state"] == "running" and read["lines"] == [] and read["sink"] is None
+    for line in ('set s.model_id "other"', "set s.scale", "set s.scale true"):
+        with pytest.raises(ToolError, match="a number"):
+            tools.stream_command("s", line)
+    assert tools.stream_command("s", "set s.scale 2.5")["sent"] == "set s.scale 2.5"
+
+
+def test_a_failed_session_gives_no_path_of_the_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.runtime.pipeline
+
+    tools, root = started(tmp_path, pipeline_doc())
+
+    def failing(*args: Any, **kwargs: Any) -> Any:
+        raise OSError(f"cannot open {root / 'clip.mp4'} or {root.as_posix()}/clip.mp4")
+
+    monkeypatch.setattr(tysirai.runtime.pipeline, "run", failing)
+    session = tools.stream_start("pipe.json", device="cpu")["session"]
+    state = tools.stream_stop(session, wait=10)
+    assert state["state"] == "failed" and state["error"].count("<root>") == 2, state
+    assert str(root) not in state["error"] and root.as_posix() not in state["error"]

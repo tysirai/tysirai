@@ -161,6 +161,7 @@ class StreamExecutor:
         self.links: dict[str, dict[str, Link]] = {}
         self.active = threading.Event()
         """Set while a run is open; `links` stays after it, for the statistics."""
+        self._swapping = threading.Lock()  # one swap at a time: all readers get the same value
         self._control: dict[str, queue.SimpleQueue[SetParam]] = {}
 
     def _outputs(self, group: str) -> set[str]:
@@ -203,8 +204,9 @@ class StreamExecutor:
 
         # checked against the value each link holds, under its lock; an early swap waits
         # for the first value of the producer
-        for link in links:
-            link.pin(value, check)
+        with self._swapping:
+            for link in links:
+                link.pin(value, check)
 
     def dropped(self) -> dict[str, int]:
         """Items dropped by the `LIFO` links of the current run, per producer key."""

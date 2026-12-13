@@ -242,7 +242,12 @@ class Tools:
             target=self._stream, args=(state, raw, device, slots, commands), daemon=True
         )
         state["_commands"], state["_thread"] = commands, thread
-        thread.start()
+        try:
+            thread.start()
+        except RuntimeError:  # no thread for the worker: free the slot for a later start
+            with self._admitting:
+                del self._sessions[session]
+            raise ToolError("the server cannot start the session now; try again later") from None
         return {"session": session, "state": "running", "sinks": sinks}
 
     def stream_read(
@@ -252,6 +257,9 @@ class Tools:
         the complete lines of a JSONL sink from line `offset`, at most `limit` of them."""
         state = self._session(session)
         jsonl = state["_jsonl"]
+        public = {k: v for k, v in state.items() if not k.startswith("_")}
+        if sink is None and not jsonl:  # video sinks only: the state alone
+            return {**public, "sink": None, "lines": [], "next": offset}
         if sink is None:
             if len(jsonl) != 1:
                 raise ToolError(f"name the sink to read, one of {sorted(jsonl)}")
@@ -270,7 +278,6 @@ class Tools:
                     if not line.endswith(b"\n") or len(lines) == limit:
                         break  # a line being written is read next time
                     lines.append(json.loads(line))
-        public = {k: v for k, v in state.items() if not k.startswith("_")}
         return {**public, "sink": sink, "lines": lines, "next": offset + len(lines)}
 
     def stream_command(self, session: str, line: str) -> dict[str, Any]:
@@ -281,6 +288,14 @@ class Tools:
             raise ToolError(f"expected one of {sorted(STREAM_COMMANDS)}; stop with stream_stop")
         if state["state"] != "running":
             raise ToolError(f"{session} is {state['state']}")
+        if word == "set":  # tuning values only: no name, file or checksum of a model
+            parts = line.split()
+            try:
+                value = json.loads(parts[2]) if len(parts) == 3 else None
+            except json.JSONDecodeError:
+                value = None
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise ToolError("set takes NODE.ARG and a number")
         state["_commands"].put(line)
         return {"session": session, "sent": line}
 
@@ -343,7 +358,10 @@ class Tools:
             counts = run(raw, stream=True, device=device, slots=slots, commands=lines())
             state.update(state="done", counts=counts)
         except Exception as exc:  # the agent reads the failure through stream_read
-            state.update(state="failed", error=f"{type(exc).__name__}: {exc}")
+            message = str(exc)
+            for root in self.roots:  # the worker reads absolute paths: give them as <root>
+                message = message.replace(str(root), "<root>").replace(root.as_posix(), "<root>")
+            state.update(state="failed", error=f"{type(exc).__name__}: {message}")
         finally:
             commands.put(None)  # ends the command thread of the pipeline
 
