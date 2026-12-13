@@ -53,17 +53,25 @@ class Video:
         when it gives none. A camera is opened once: the capture that gave the rate also gives
         the frames, since a second open can fail. `close` releases it if no frame is read."""
         if self.rate is None:
-            import cv2
+            self._open()
+        return (self.rate or 30.0) / self.every
 
-            capture = cv2.VideoCapture(
-                self.target if isinstance(self.target, int) else str(self.target)
-            )
+    def _open(self) -> None:
+        """Open the source and read its rate; the capture of a camera is kept for the frames,
+        stored before its rate is read so that `close` releases it even after an interrupt."""
+        import cv2
+
+        capture = cv2.VideoCapture(
+            self.target if isinstance(self.target, int) else str(self.target)
+        )
+        if not self.file:
+            self.capture = capture
+        try:
             self.rate = float(capture.get(cv2.CAP_PROP_FPS) or 0.0) if capture.isOpened() else 0.0
+        finally:
             if self.file or not capture.isOpened():
                 capture.release()
-            else:
-                self.capture = capture
-        return (self.rate or 30.0) / self.every
+                self.capture = None
 
     def close(self) -> None:
         """Release a camera opened for its rate whose frames were never read."""
@@ -72,6 +80,8 @@ class Video:
             self.capture = None
 
     def __iter__(self) -> Iterator[dict[str, Any]]:
+        if not self.file and self.capture is None:  # one capture gives the rate and the frames
+            self._open()
         frames = read_video(self.capture or self.target, every=self.every)
         self.capture = None  # released by the reader
         try:

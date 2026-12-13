@@ -524,6 +524,11 @@ def test_a_camera_rate_is_read_from_the_capture_that_gives_the_frames(
         held = unread.capture
         unread.close()  # never iterated: close releases the camera
         assert held.released and unread.capture is None
+        FakeCamera.opened.clear()
+        first = Video(camera=0)
+        frames = iter(first)
+        assert next(frames)["index"] == 0  # iterated before the rate is asked for
+        assert first.fps == (rate or 30.0) and FakeCamera.opened == [0]  # not opened again
     else:
         assert video.capture is None
 
