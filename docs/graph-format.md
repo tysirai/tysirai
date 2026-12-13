@@ -157,8 +157,12 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
    many rows (`Node.rowwise`), so every node of a batching executor must be rowwise: a node
    that pads to the largest item (such as a detector that pads its boxes) or that turns images
    into faces is refused. With rowwise nodes on lossless links, the outputs are those of the
-   reference executor, up to the numerics of a larger batch. A batching executor reads one
-   streaming key and no `CONSTANT` key; the graph outputs cannot read a `BATCH` key; items of
+   reference executor, up to the numerics of a larger batch. A batching executor batches one
+   key. Its other streaming keys are joined to the items of the batch by their number and
+   merged in the same way; each must have the rows of the batch key, item by item, and an item
+   that one of them dropped (a `LIFO` path) is left out of the batch. A `CONSTANT` key it reads
+   gives one value per batch, as is, which its rowwise nodes apply to every row. The graph
+   outputs cannot read a `BATCH` key; items of
    other shapes, dtypes or devices, or an output whose first dimension is not the batch's, stop
    the run. With gradients on, the items of a batch share one forward graph. `stream.batched()` gives, per key, the number of
    batches, their items, the largest batch and the time they waited.
@@ -278,7 +282,7 @@ A stack attaches published components into one model (`TYSIR.md`, Section 5.8). 
 3. Each component keeps its weights, copied into its inlined nodes; `model.components` lists the model of each component. A node that fetches its own weights on first use (`age.MiVOLO@1`) does not hold them in the state dict, so a saved stack with it still needs that repository or the cache.
 4. `save_pretrained` writes the flat graph and all the weights, so a saved stack loads, runs and hashes like any model.
 5. The public params of a component are exposed as `<node>.<param>`; a stack param with the same name is refused.
-6. The `runtime` section of a stack is dropped when it is flattened, because it names components, not inlined nodes. A document without components keeps it.
+6. The `runtime` section of a stack is kept when it is flattened. A producer key in `edges` or `taps` that reads a component output (`det:face:boxes`) becomes the inlined node that produces it (`det__yunet:boxes`); a `placement` key that names a component places all its inlined nodes (Section 7.2); `runtime.nodes` cannot name a component, which has no arguments. The `runtime` sections of the components are not read.
 
 `examples/stacks/face_age.json` is the face stack: a detector slot (`tysirai/YuNet-FaceDet@v1`), the glue node `face.KeepOne@1` that keeps the largest face of each image, `face.Align5@1`, and an age slot (`tysirai/FairFace-ViT-Groups-Age@v1`). `tysirai.build("examples/stacks/face_age.json", slots={"detector": "tysirai/RetinaFace-MobileNet0.25-FaceDet@v1"})` swaps the detector.
 

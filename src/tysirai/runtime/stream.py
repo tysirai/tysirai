@@ -11,7 +11,9 @@ The nodes are built by the reference executor, so on lossless links `run` yields
 
 An executor that reads a `BATCH` key gathers several items, concatenates their values along the
 first dimension (tensors, or lists), runs its nodes once, and splits each output back per item
-by the sizes of the inputs, so the items go on with their own sequence numbers.
+by the sizes of the inputs, so the items go on with their own sequence numbers. Its other
+streaming keys are joined to the items of the batch by their numbers; a CONSTANT key gives
+one value per batch, not one per row.
 
 Built on: torch (through the reference executor), threading, queue.
 """
@@ -124,24 +126,12 @@ class StreamExecutor:
                 )
         for group, keys in self.reads.items():
             batched = [k for k in keys if self._policy(k) == "BATCH"]
-            streaming = [k for k in keys if self._policy(k) != "CONSTANT"]
             if batched and not group:
                 raise ValueError(f"the graph outputs cannot read the BATCH key {batched[0]!r}")
-            if batched and len(streaming) < len(keys):
-                # shortcut: a CONSTANT value is one value per batch, not one per row; refuse it
-                # until a graph needs constants repeated per item
+            if len(batched) > 1:
                 raise ValueError(
-                    f"executor {group!r} reads the BATCH key {batched[0]!r} and CONSTANT keys "
-                    f"{[k for k in keys if k not in streaming]}; a batching executor reads no "
-                    "CONSTANT key"
-                )
-            if batched and len(streaming) > 1:
-                # shortcut: one streaming key per batching executor; a join of a BATCH key with
-                # another path waits for items in two shapes, add it when a graph needs it
-                raise ValueError(
-                    f"executor {group!r} reads the BATCH key {batched[0]!r} with other "
-                    f"streaming keys {[k for k in streaming if k != batched[0]]}; a batching "
-                    "executor reads one streaming key"
+                    f"executor {group!r} reads the BATCH keys {batched}; an executor batches "
+                    "one key, the others are joined to its items"
                 )
             per_item = [n for n in self.groups.get(group, []) if not self.eager.node(n).rowwise]
             if batched and per_item:
@@ -271,6 +261,7 @@ class StreamExecutor:
         control = self._control.setdefault(group, queue.SimpleQueue())
         links = run.links[group]
         batch = next((k for k, link in links.items() if link.policy == "BATCH"), None)
+        ahead: dict[str, Any] = {}  # the items of the joined links read past a batch
         try:
             with run.modes():
                 while True:
@@ -281,8 +272,8 @@ class StreamExecutor:
                             break
                         seqs, values = [one[0]], one[1]
                     else:
-                        many = _gather_batch(links, batch)
-                        if many is None:
+                        many = _gather_batch(links, batch, ahead)
+                        if many is None or not _constants(links, many[2]):
                             break
                         seqs, sizes, values = many
                     while not control.empty():
@@ -343,27 +334,65 @@ class _Run:
 
 
 def _gather_batch(
-    links: dict[str, Link], key: str
+    links: dict[str, Link], key: str, ahead: dict[str, Any]
 ) -> tuple[list[int], list[int], dict[str, Any]] | None:
     """The items of one batch of the `BATCH` link `key`: their sequence numbers, their sizes
-    along the first dimension and the merged values; `None` at the end of the stream."""
-    items = links[key].get_batch()
-    if items[0] is END:
-        return None
-    seqs = [seq for seq, _ in items]
-    parts = [value for _, value in items]
+    along the first dimension and the merged values; `None` at the end of the stream.
+
+    The other streaming links are joined item by item: each gives its item of the same
+    number, read past older ones; an item that another path dropped is left out of the batch
+    (`ahead` keeps the newer item read meanwhile). Their values are merged in the same way
+    and must have the rows of the batch key, item by item."""
+    joined = [k for k, link in links.items() if k != key and link.policy != "CONSTANT"]
+    while True:
+        items = links[key].get_batch()
+        if items[0] is END:
+            return None
+        rows: list[tuple[int, dict[str, Any]]] = []
+        for seq, value in items:
+            row: dict[str, Any] | None = {key: value}
+            for k in joined:
+                item = ahead.pop(k, None) or links[k].get()
+                while item is not END and item[0] < seq:
+                    item = links[k].get()
+                if item is END:
+                    return None
+                if item[0] > seq:  # this path dropped the item
+                    ahead[k] = item
+                    row = None
+                elif row is not None:  # still read the other links, or a full one blocks
+                    row[k] = item[1]
+            if row is not None:
+                rows.append((seq, row))
+        if rows:
+            break
+    seqs = [seq for seq, _ in rows]
+    values: dict[str, Any] = {}
+    sizes: list[int] = []
+    for k in [key, *joined]:
+        values[k] = _merge(k, [row[k] for _, row in rows])
+        rowed = [len(row[k]) for _, row in rows]
+        if k == key:
+            sizes = rowed
+        elif rowed != sizes:
+            raise ExecutionError(
+                f"BATCH {key!r}: the joined key {k!r} has {rowed} rows per item, not {sizes}; "
+                "rowwise nodes would mix items"
+            )
+    return seqs, sizes, values
+
+
+def _merge(key: str, parts: list[Any]) -> Any:
+    """The values of the items of a batch, merged along the first dimension."""
     if all(isinstance(v, torch.Tensor) and v.dim() > 0 for v in parts):
         kinds = sorted({f"{v.dtype} {tuple(v.shape[1:])} on {v.device}" for v in parts})
         if len(kinds) > 1:  # `cat` would promote a dtype, or pad an empty item to a shape
             raise ExecutionError(f"BATCH {key!r}: items of {kinds} cannot be batched")
-        values: dict[str, Any] = {key: torch.cat(parts)}
-    elif all(isinstance(v, list) for v in parts):
-        values = {key: [x for v in parts for x in v]}
-    else:
-        kinds = sorted({type(v).__name__ for v in parts})
-        names = sorted({type(v).__name__ for v in parts})
-        raise ExecutionError(f"BATCH {key!r}: only tensors and lists are batched, got {names}")
-    return seqs, [len(v) for v in parts], values
+        return torch.cat(parts)
+    if all(isinstance(v, list) for v in parts):
+        return [x for v in parts for x in v]
+    names = sorted({type(v).__name__ for v in parts})
+    raise ExecutionError(f"BATCH {key!r}: only tensors and lists are batched, got {names}")
 
 
 def _split(key: str, value: Any, sizes: list[int]) -> list[Any]:
@@ -397,10 +426,16 @@ def _gather(links: dict[str, Link]) -> tuple[int, dict[str, Any]] | None:
         for k in behind:
             items[k] = streams[k].get()
     values = {k: item[1] for k, item in items.items()}
+    return (top, values) if _constants(links, values) else None
+
+
+def _constants(links: dict[str, Link], values: dict[str, Any]) -> bool:
+    """Adds the current value of each CONSTANT link to `values`; `False` at the end of the
+    stream. A batch gets one value, as is: its rowwise nodes read it for every row."""
     for k, link in links.items():
         if link.policy == "CONSTANT":
             item = link.get()
             if item is END:
-                return None
+                return False
             values[k] = item[1]
-    return top, values
+    return True
