@@ -331,8 +331,11 @@ def test_all_faces_give_the_same_crops_with_and_without_the_cache() -> None:
 
     faces = {"a": 1, "b": 3, "c": 0}  # faces per image; the slots of a batch are padded
 
+    calls: list[list[int]] = []
+
     def prefix(**inputs: Any) -> dict[str, Any]:  # an all-faces prefix: N slots per batch
         ids = [int(t.item()) for t in inputs["images"]]
+        calls.append(ids)
         counts = [list(faces.values())[i] for i in ids]
         n = max(4, max(counts))  # more slots than faces, and a face not in the first slot
         crops = torch.zeros(len(ids), n, 3, 2, 2)
@@ -358,8 +361,9 @@ def test_all_faces_give_the_same_crops_with_and_without_the_cache() -> None:
     store = Store()
     for batch in (["a", "b"], ["c"]):  # fill the cache from other batches (b has 3 faces)
         _run_prefix(prefix, protocol, [images[k] for k in batch], batch, store)  # type: ignore[arg-type]
-    ids = ["a", "c"]
+    ids, runs = ["a", "c"], len(calls)
     cached, found = _run_prefix(prefix, protocol, [images[k] for k in ids], ids, store)  # type: ignore[arg-type]
+    assert len(calls) == runs  # a complete cache hit runs no prefix
     plain, _ = _run_prefix(prefix, protocol, [images[k] for k in ids], ids, None)  # type: ignore[arg-type]
     assert torch.equal(cached, plain) and cached.shape == (2, 1, 3, 2, 2)  # one face at most
     assert float(cached[0, 0, 0, 0, 0]) == 1.0 and float(cached[1].abs().sum()) == 0
