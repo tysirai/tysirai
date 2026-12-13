@@ -12,7 +12,14 @@ from tysirai.core.model import IntegrityError
 
 CHUNK = 1 << 20
 
-__all__ = ["IntegrityError", "check_files", "check_relative", "manifest", "sha256_file"]
+__all__ = [
+    "IntegrityError",
+    "check_bytes",
+    "check_files",
+    "check_relative",
+    "manifest",
+    "sha256_file",
+]
 
 
 HOST_MANIFEST = "manifest.json"
@@ -42,6 +49,16 @@ def manifest(folder: str | Path) -> dict[str, str]:
             raise IntegrityError(f"{p.relative_to(root).as_posix()} points outside the folder")
         out[p.relative_to(root).as_posix()] = sha256_file(p)
     return out
+
+
+def check_bytes(rel: str, data: bytes, expected: dict[str, str]) -> bytes:
+    """`data`, the content of the file `rel`, if `expected` has `rel` with its checksum; raise
+    `IntegrityError` otherwise."""
+    if rel not in expected:
+        raise IntegrityError(f"{rel} is not a file of the version")
+    if hashlib.sha256(data).hexdigest() != expected[rel]:
+        raise IntegrityError(f"{rel} does not match its recorded SHA-256")
+    return data
 
 
 def check_files(folder: str | Path, expected: dict[str, str]) -> None:

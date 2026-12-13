@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tysirai.hosts import (
+    FileReader,
     HostConfig,
     HostError,
     IntegrityError,
@@ -188,3 +189,12 @@ def test_lock_blocks_a_second_publisher(tmp_path: Path) -> None:
     lock.unlink()
     host.publish(make_folder(tmp_path / "src"), "tysirai/toy", "v1")
     assert not lock.exists() and host.versions("tysirai/toy") == ["v1"]
+
+
+def test_read_one_file(host: FilesystemHost, tmp_path: Path) -> None:
+    assert isinstance(host, FileReader)
+    v1 = host.publish(make_folder(tmp_path / "src"), "tysirai/toy", "v1")
+    assert host.read_file(v1, "sub/model.bin") == b"weights"
+    assert not (tmp_path / "cache" / "tysirai").exists()  # nothing else fetched
+    with pytest.raises(IntegrityError, match="not a file of the version"):
+        host.read_file(v1, "other.bin")

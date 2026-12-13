@@ -27,7 +27,7 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `target_std` | Layer with the standard deviation of the label (apparent age), needed by `epsilon_error`. |
 | `prediction` | Output of the model that is scored: `text:labels`, `age:years`. |
 | `preprocessing` | What happens to the data before the model, in one line. |
-| `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), and the output that marks the samples where the prefix found its object (`found`). |
+| `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), the output that marks the samples where the prefix found its object (`found`), and, for a prefix that gives all the faces of an image, its `(B, N)` mask of face slots (`valid`, optional). |
 | `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels. |
 | `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
 | `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`), detection (`ap`, `ap@<subset>`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`) or binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`), one kind per protocol. |
@@ -107,7 +107,11 @@ them from there. The key is the hash of the prefix graph, the outputs the protoc
 it and the media column it is fed, the dataset (card, variant, files of the splits with their
 SHA-256), and the device type, so a change of any of them starts a new cache; the run record
 lists the key of each dataset (`prefix_cache`). The results are the same with and without the
-cache, and the folder can be deleted at any time.
+cache, and the folder can be deleted at any time. A prefix that gives all the faces of an image
+(`face.Align5@2`) names its mask of face slots in `prefix.valid`: the cache keeps the valid
+crops of each sample, and the model gets them first, padded with black to the most faces of
+the batch, with and without the cache. Without `valid`, outputs padded to another batch are
+not read from the cache: the prefix runs again on the batch.
 
 | Protocol | Test sets | Target |
 |---|---|---|

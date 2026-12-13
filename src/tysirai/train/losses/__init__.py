@@ -1,5 +1,5 @@
 """Losses on a graph output: `ctc` for STR models with a CTC decoder, `cross_entropy` for
-classes.
+classes, `l1` and `mse` for one number per sample (an age, for example).
 
 A loss reads the scores of one graph output (`node:port`, from the recipe) and the target
 column of the batch. The CTC loss takes its alphabet from the node that decodes those scores
@@ -32,7 +32,21 @@ def make_loss(kind: str, model: GraphModel, logits: str) -> Any:
         )
     if kind == "ctc":
         return _ctc(_alphabet(model, logits))
+    if kind in ("l1", "mse"):
+        f = F.l1_loss if kind == "l1" else F.mse_loss
+        return lambda scores, targets: f(
+            values(scores), torch.as_tensor(targets, dtype=torch.float32, device=scores.device)
+        )
     raise LossError(f"unknown loss {kind!r}")
+
+
+def values(scores: torch.Tensor) -> torch.Tensor:
+    """One number per sample, `(B,)`, from scores `(B,)` or `(B, 1)`."""
+    if scores.ndim == 2 and scores.shape[1] == 1:
+        scores = scores[:, 0]
+    if scores.ndim != 1:
+        raise LossError(f"l1 and mse read one number per sample, got scores {tuple(scores.shape)}")
+    return scores.float()
 
 
 def _decoder(model: GraphModel, logits: str) -> Any:

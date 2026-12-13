@@ -13,12 +13,13 @@ Gives every clip `num_frames` frames. A longer clip keeps the frames at
 
 | Port | Type | Content |
 |---|---|---|
-| in `video` | `B, T, 3, H, W` uint8, or a list of `T, 3, H, W` | clips; the clips of a list may differ in length, not in frame size |
+| in `video` | `B, T, 3, H, W` uint8, or a list of `T, 3, H, W` | clips; the clips of a list may differ in length, and in frame size with `size` |
 | out `video` | `B, N, 3, H, W` uint8 | `N = num_frames` |
 
 | Argument | Default | Meaning |
 |---|---|---|
 | `num_frames` | 16 | frames per clip |
+| `size` | none | `[height, width]`: every frame resized to it (bilinear, antialiased), so clips of several frame sizes make one batch; without it, a batch of several frame sizes is refused |
 
 An empty clip is refused with an error that names it. An empty batch is a `(0, T, 3, H, W)`
 tensor; an empty list is refused, since it has no frame size.

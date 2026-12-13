@@ -158,6 +158,10 @@ class Prefix(_Strict):
     found: NonEmpty | None = None
     """Boolean output marking the samples where the prefix found its object (a face); the
     others are counted and not scored."""
+    valid: NonEmpty | None = None
+    """Boolean output `(B, N)` of a prefix that gives all the faces of an image (`N` slots):
+    the slots that hold a face. The model then gets, per sample, its valid crops first,
+    padded with black to the most faces of the batch, with and without the prefix cache."""
 
 
 class Detection(_Strict):
@@ -431,6 +435,8 @@ class Protocol(_Strict):
         for name in ADDED_FIELDS:
             if data[name] == type(self).model_fields[name].get_default(call_default_factory=True):
                 del data[name]
+        if data.get("prefix") and data["prefix"]["valid"] is None:  # added after tysirai 0.1.1
+            del data["prefix"]["valid"]
         for entry in data["datasets"]:
             if entry["benchmark"] is None:  # added to the entries in tysirai 0.1
                 del entry["benchmark"]

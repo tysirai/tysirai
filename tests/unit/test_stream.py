@@ -15,7 +15,8 @@ from tysirai.core.graph import Graph
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
-from tysirai.runtime.stream import StreamExecutor
+from tysirai.runtime.links import Link
+from tysirai.runtime.stream import StreamExecutor, _gather_batch
 
 _X = Tensor("B", "D", semantic="features")
 
@@ -303,11 +304,8 @@ def test_a_batch_link_needs_one_reader_and_splittable_outputs() -> None:
         "outputs": {"out": "j:y"},
         "runtime": {"edges": {"p:y": {"policy": "BATCH"}}},
     }
-    with pytest.raises(ValueError, match="reads one streaming key"):
+    with pytest.raises(ValueError, match=r"nodes \['j'\] are not rowwise"):
         StreamExecutor(Graph.build(doc))
-    doc["runtime"]["edges"]["x"] = {"policy": "CONSTANT"}
-    with pytest.raises(ValueError, match="reads no CONSTANT key"):
-        StreamExecutor(Graph.build(doc), executors={"front": ["p"]})
     with pytest.raises(ValueError, match=r"nodes \['q'\] are not rowwise"):
         StreamExecutor(chain({"policy": "BATCH"}, "streamtest.Linear@1"))  # not declared
     mixed = [{"x": torch.zeros(1, 3)}, {"x": torch.zeros(1, 3, dtype=torch.float64)}]
@@ -338,3 +336,136 @@ def test_a_batch_is_given_at_max_items_or_at_the_timeout() -> None:
     assert link.get_batch() == [END]
     assert (link.batches, link.batched, link.largest) == (3, 5, 3)
     assert link.waited == pytest.approx(0.2)
+
+
+@register_node("streamtest.Shift@1")
+class Shift(Node):
+    """`y = x + shift`, with `shift` one row (1, D) for all the rows of `x`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D"), "shift": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": _X}
+    rowwise: ClassVar[bool] = True
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": inputs["x"] + inputs["shift"]}
+
+
+def test_a_batching_executor_reads_a_constant_once_per_batch() -> None:
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"x": "features", "shift": "features"},
+        "nodes": {
+            "p": {"type": "streamtest.Affine@1", "inputs": {"x": "x"}},
+            "q": {"type": "streamtest.Shift@1", "inputs": {"x": "p:y", "shift": "shift"}},
+        },
+        "outputs": {"out": "q:y"},
+        "runtime": {
+            "edges": {
+                "p:y": {"policy": "BATCH", "max": 4, "timeout_ms": 50},
+                "shift": {"policy": "CONSTANT"},
+            },
+        },
+    }
+    stream = StreamExecutor(Graph.build(doc))
+    stream.eager.node("p").delay = 0.002
+    shift = torch.tensor([[1.0, 2.0, 3.0]])
+    inputs = [{"x": torch.full((i % 3, 3), float(i)), "shift": shift} for i in range(30)]
+    got = list(stream.run_indexed(inputs))
+    eager = Executor(Graph.build(doc))
+    assert [seq for seq, _ in got] == list(range(30))
+    for (_, out), item in zip(got, inputs, strict=True):
+        assert torch.equal(out["out"], eager(**item)["out"])
+    assert stream.batched()["p:y"]["largest"] > 1  # the constant met batches of several items
+
+
+@register_node("streamtest.RowAdd@1")
+class RowAdd(Node):
+    """`y = a + b`, row by row; `delay` seconds per step."""
+
+    inputs: ClassVar[dict[str, Port]] = {"a": Tensor("B", "D"), "b": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": _X}
+    rowwise: ClassVar[bool] = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.delay = 0.0
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        time.sleep(self.delay)
+        return {"y": inputs["a"] + inputs["b"]}
+
+
+def joined(other: str, policy: dict[str, Any] | None = None) -> Graph:
+    """x -> p (BATCH) and x -> `other` r, joined by `j = p:y + r:y`."""
+    return Graph.build({
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {
+            "p": {"type": "streamtest.Affine@1", "inputs": {"x": "x"}},
+            "r": {"type": other, "inputs": {"x": "x"}},
+            "j": {"type": "streamtest.RowAdd@1", "inputs": {"a": "p:y", "b": "r:y"}},
+        },
+        "outputs": {"out": "j:y"},
+        "runtime": {"edges": {
+            "p:y": {"policy": "BATCH", "max": 4, "timeout_ms": 50}, "r:y": policy or {}
+        }},
+    })  # fmt: skip
+
+
+def test_a_batch_key_is_joined_with_another_path() -> None:
+    stream = StreamExecutor(joined("streamtest.Affine@1"))
+    stream.eager.node("j").delay = 0.002  # items pile up: batches of several
+    inputs = [{"x": torch.full((i % 3, 3), float(i))} for i in range(30)]
+    got = list(stream.run_indexed(inputs))
+    eager = Executor(joined("streamtest.Affine@1"))
+    assert [seq for seq, _ in got] == list(range(30))
+    for (_, out), item in zip(got, inputs, strict=True):
+        assert torch.equal(out["out"], eager(**item)["out"])
+    assert stream.batched()["p:y"]["largest"] > 1
+
+
+def test_an_item_dropped_on_the_joined_path_is_left_out_of_the_batch() -> None:
+    g = joined("streamtest.Affine@1", {"policy": "LIFO"})
+    stream = StreamExecutor(g)
+    stream.eager.node("j").delay = 0.003  # r:y drops while j works; p:y keeps every item
+    inputs = [{"x": torch.full((2, 3), float(i))} for i in range(40)]
+    got = list(stream.run_indexed(inputs))
+    eager = Executor(joined("streamtest.Affine@1"))
+    seqs = [seq for seq, _ in got]
+    assert seqs == sorted(set(seqs)) and seqs[-1] == 39 and len(seqs) < 40
+    for seq, out in got:
+        assert torch.equal(out["out"], eager(**inputs[seq])["out"])
+
+
+def test_a_joined_key_must_have_the_rows_of_the_batch() -> None:
+    stream = StreamExecutor(joined("streamtest.Total@1"))  # one row per item, not two
+    with pytest.raises(ExecutionError, match="has \\[1\\] rows per item, not \\[2\\]"):
+        list(stream.run([{"x": torch.ones(2, 3)}]))
+
+
+def test_an_executor_batches_one_key() -> None:
+    with pytest.raises(ValueError, match="an executor batches one key"):
+        StreamExecutor(joined("streamtest.Affine@1", {"policy": "BATCH"}))
+
+
+def test_a_dropped_item_still_reads_the_other_joined_links() -> None:
+    one = torch.ones(1, 3)
+    x, a, b = Link("BATCH", 1), Link("LIFO", 1), Link("FIFO", 1)
+    x.put((0, one * 0))
+    a.put((1, one))  # `a` dropped item 0
+    b.put((0, one))  # full: the source waits on it before it sends item 1 of `x`
+
+    def source() -> None:
+        b.put((1, one))
+        x.put((1, one))
+
+    threading.Thread(target=source, daemon=True).start()
+    got: list[Any] = []
+    links = {"x": x, "a": a, "b": b}
+    worker = threading.Thread(target=lambda: got.append(_gather_batch(links, "x", {})))
+    worker.start()
+    worker.join(5)
+    for link in (x, a, b):
+        link.close()  # frees a stuck worker
+    assert got and got[0] is not None, "item 0 of `b` was never read: the source is stuck"
+    assert got[0][0] == [1]

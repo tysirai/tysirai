@@ -99,6 +99,7 @@ def compose(
     flat = flatten(doc, {n: m.document for n, m in components.items()})
     model = GraphModel(flat)
     _check_inputs(doc, components, model)
+    _check_runtime(model)
     for name, component in components.items():
         for inner in component.executor.keys:
             outer = f"{name}{SEP}{inner}"
@@ -147,6 +148,26 @@ def _oracle(value: str, component: GraphModel) -> NodeSpec:
             "semantic": port.semantic,
         }
     return NodeSpec(type="eval.Oracle@1", args={"outputs": outputs})
+
+
+def _check_runtime(model: GraphModel) -> None:
+    """Each producer key of `runtime.edges` and `runtime.taps` must be a graph input or an
+    output of a node of the flat graph."""
+    runtime = model.document.runtime
+    if runtime is None:
+        return
+    errors = []
+    keys = [(f"runtime.edges.{k}", k) for k in runtime.edges]
+    keys += [(f"runtime.taps.{i}", t) for i, t in enumerate(runtime.taps)]
+    for where, key in keys:
+        node, sep, port = key.partition(":")
+        if key in model.document.inputs or (
+            sep and node in model.graph.nodes and port in model.graph.nodes[node].outputs
+        ):
+            continue
+        errors.append(f"{where}: {key!r} is not a graph input or an output of a node")
+    if errors:
+        raise GraphError(errors)
 
 
 def _check_inputs(
@@ -256,8 +277,15 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
         nodes[name] = spec
 
     nodes: dict[str, NodeSpec] = {}
+    placed = doc.runtime is not None and bool(doc.runtime.placement)
     for name, spec in doc.nodes.items():
         bindings = {p: outer(r, f"nodes.{name}.inputs.{p}") for p, r in spec.inputs.items()}
+        owner = next((c for c in parts if c != name and name.startswith(f"{c}{SEP}")), None)
+        if owner is not None and placed:  # placement of the component would move it too
+            errors.append(
+                f"nodes.{name}: the prefix {owner}{SEP} names the nodes of component {owner!r}, "
+                "which runtime.placement places"
+            )
         if name not in parts:
             add(name, spec.model_copy(update={"inputs": bindings}))
             continue
@@ -284,17 +312,33 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
             if key in params:
                 errors.append(f"params.{key}: the stack and the component {name!r} both name it")
             params[key] = f"{name}{SEP}{ref}"
+    runtime = None
+    if doc.runtime is not None:  # placement keys stay: a component names its inlined nodes
+        given = doc.runtime
+        for name in sorted(set(given.nodes) & set(parts)):
+            errors.append(f"runtime.nodes.{name}: a component has no arguments to override")
+        edges: dict[str, Any] = {}
+        for k, v in given.edges.items():
+            key = outer(k, f"runtime.edges.{k}")
+            if key in edges and edges[key] != v:  # two aliases of one producer
+                errors.append(f"runtime.edges.{k}: {key!r} already has another edge spec")
+            edges[key] = v
+        runtime = given.model_copy(
+            update={
+                "edges": edges,
+                "taps": [outer(t, f"runtime.taps.{i}") for i, t in enumerate(given.taps)],
+            }
+        )
     if errors:
         raise GraphError(errors)
-    # shortcut: the runtime section of the stack names components, not inlined nodes, and is
-    # dropped; carry it over when the stream executor reads placements (step 1.2b).
-    return GraphDocument.model_validate(
-        {
-            "schema": "graph/1",
-            "task": doc.task,
-            "inputs": dict(doc.inputs),
-            "nodes": {n: s.model_dump(exclude_none=True) for n, s in nodes.items()},
-            "outputs": outputs,
-            "params": params,
-        }
-    )
+    flat = {
+        "schema": "graph/1",
+        "task": doc.task,
+        "inputs": dict(doc.inputs),
+        "nodes": {n: s.model_dump(exclude_none=True) for n, s in nodes.items()},
+        "outputs": outputs,
+        "params": params,
+    }
+    if runtime is not None:
+        flat["runtime"] = runtime.model_dump(exclude_defaults=True)
+    return GraphDocument.model_validate(flat)
