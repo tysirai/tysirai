@@ -15,7 +15,8 @@ from tysirai.core.graph import Graph
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
-from tysirai.runtime.stream import StreamExecutor
+from tysirai.runtime.links import Link
+from tysirai.runtime.stream import StreamExecutor, _gather_batch
 
 _X = Tensor("B", "D", semantic="features")
 
@@ -418,3 +419,26 @@ def test_a_joined_key_must_have_the_rows_of_the_batch() -> None:
 def test_an_executor_batches_one_key() -> None:
     with pytest.raises(ValueError, match="an executor batches one key"):
         StreamExecutor(joined("streamtest.Affine@1", {"policy": "BATCH"}))
+
+
+def test_a_dropped_item_still_reads_the_other_joined_links() -> None:
+    one = torch.ones(1, 3)
+    x, a, b = Link("BATCH", 1), Link("LIFO", 1), Link("FIFO", 1)
+    x.put((0, one * 0))
+    a.put((1, one))  # `a` dropped item 0
+    b.put((0, one))  # full: the source waits on it before it sends item 1 of `x`
+
+    def source() -> None:
+        b.put((1, one))
+        x.put((1, one))
+
+    threading.Thread(target=source, daemon=True).start()
+    got: list[Any] = []
+    links = {"x": x, "a": a, "b": b}
+    worker = threading.Thread(target=lambda: got.append(_gather_batch(links, "x", {})))
+    worker.start()
+    worker.join(5)
+    for link in (x, a, b):
+        link.close()  # frees a stuck worker
+    assert got and got[0] is not None, "item 0 of `b` was never read: the source is stuck"
+    assert got[0][0] == [1]

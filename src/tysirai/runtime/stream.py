@@ -360,9 +360,8 @@ def _gather_batch(
                 if item[0] > seq:  # this path dropped the item
                     ahead[k] = item
                     row = None
-                    break
-                assert row is not None
-                row[k] = item[1]
+                elif row is not None:  # still read the other links, or a full one blocks
+                    row[k] = item[1]
             if row is not None:
                 rows.append((seq, row))
         if rows:
