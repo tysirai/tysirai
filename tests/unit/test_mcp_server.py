@@ -332,12 +332,23 @@ def test_search_models_by_the_license_of_their_weights(
         make_card(folder, name=f"tysirai/{name}", version="v1", licenses=licenses).save(folder)
         host.publish(folder, f"tysirai/{name}", "v1")
     host.publish(root / "model", "tysirai/nocard", "v1")
-    names = ("open", "closed", "nocard", "missing")  # missing: on no host
+    for name, damage in [("broken", "yaml"), ("lost", "file")]:  # a bad card or a lost file
+        make_card(folder, name=f"tysirai/{name}", version="v1", licenses=licenses).save(folder)
+        card = folder / "tysirai_card.yaml"
+        if damage == "yaml":
+            card.write_text("licenses: [", encoding="utf-8")
+        host.publish(folder, f"tysirai/{name}", "v1")
+        if damage == "file":
+            next((tmp_path / "store").rglob("lost/v1/tysirai_card.yaml")).unlink()
+    names = ("open", "closed", "nocard", "missing", "broken", "lost")  # missing: on no host
     models = [{"kind": "model", "name": f"tysirai/{n}@v1"} for n in names]
     monkeypatch.setattr(server, "_items", lambda: models)
     monkeypatch.setattr(tysirai.hosts.resolver, "open_hosts", lambda: [host])
     found = Tools([root]).search(kind="model", license="mit")
-    assert [m["name"] for m in found] == ["tysirai/open@v1", "tysirai/missing@v1"]
+    names = [m["name"] for m in found]
+    assert names == [f"tysirai/{n}@v1" for n in ("open", "missing", "broken", "lost")]
+    assert found[2]["licenses"] is None and "Error" in found[2]["licenses_unknown"]
+    assert found[3]["licenses"] is None and found[3]["licenses_unknown"]
     assert found[0]["licenses"]["weights"] == "MIT"
     assert found[1]["licenses"] is None and "not found" in found[1]["licenses_unknown"]
     assert not (tmp_path / "cache" / "tysirai").exists()  # cards read alone, no weights
