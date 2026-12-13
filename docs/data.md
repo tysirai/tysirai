@@ -45,7 +45,10 @@ test[0]  # {"sample_id": "test/0", "image": <PIL image>, "text": "PRIVATE"}
 
 The result is a `datasets.Dataset` with `sample_id` and the media and layers of the card. Audio
 media (type `audio`) are given undecoded, `{"bytes", "path"}`; `tysirai.data.audio.decode_audio`
-reads one as a mono float32 waveform at 16 kHz (WAV, resampled with torchaudio when needed). The
+reads one as a mono float32 waveform at 16 kHz (WAV, resampled with torchaudio when needed).
+Video media (type `video`) are also given undecoded; `tysirai.data.video.decode_video` reads one
+as uint8 RGB frames `(T, 3, H, W)`, every frame of the first video stream, with PyAV (the
+`video` extra). The
 files of the split are checked again before they are read: a file whose size or time changed is
 hashed, and a mismatch raises `ScanError`; `rehash=True` hashes every file of the split. These
 checks detect changes of your own copy; they do not protect files that another party can modify

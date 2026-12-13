@@ -40,6 +40,7 @@ import functools
 import hashlib
 import json
 import math
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -59,6 +60,7 @@ from tysirai.devices import as_device, default_device
 from tysirai.eval.complexity import complexity
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
+from tysirai.nodes import oracle
 from tysirai.runs.provenance import environment
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
@@ -113,6 +115,7 @@ def _predict(
         items = [tensors[i] for i in indices]
         ragged = not indices or len({tuple(t.shape) for t in items}) > 1
         batch = [t.to(device) for t in items] if ragged else torch.stack(items).to(device)
+        oracle.select(model, indices, device)
         result = model(**{input_name: batch})
         if protocol.prediction not in result:
             raise EvaluationError(f"the model has no output {protocol.prediction!r}")
@@ -167,6 +170,7 @@ def _predict_numbers(
     values: list[float | None] = [None] * len(tensors)
     sample = None
     for indices, batch in groups:
+        oracle.select(model, indices, device)
         result = model(**{input_name: batch})
         if protocol.prediction not in result:
             raise EvaluationError(f"the model has no output {protocol.prediction!r}")
@@ -231,6 +235,7 @@ def _predict_detections(
     out: list[list[list[float]]] = [[] for _ in tensors]
     names = (protocol.prediction, protocol.detection.scores, protocol.detection.valid)
     for indices, batch in _by_shape(model, input_name, tensors):
+        oracle.select(model, indices, device)
         result = model(**{input_name: batch})
         missing = [n for n in names if n not in result]
         if missing:
@@ -283,6 +288,7 @@ def _score_masks(
     tensors = [_to_tensor(img).to(device) for img in images]
     out: list[dict[str, Any]] = [{} for _ in tensors]
     for indices, batch in _by_shape(model, input_name, tensors):
+        oracle.select(model, indices, device)
         result = model(**{input_name: batch})
         if protocol.prediction not in result:
             raise EvaluationError(f"the model has no output {protocol.prediction!r}")
@@ -552,6 +558,7 @@ def evaluate(
         model = load(model, trust_code=trust_code, overrides=overrides)
     elif overrides:
         raise ValueError("overrides apply to a model given by name; build the changed graph")
+    _check_oracles(model)  # before a stored run is reused
     if len(protocol.inputs) != 1:
         raise EvaluationError("the evaluation feeds exactly one model input")
     if batch_size < 1 or (limit is not None and limit < 1):
@@ -626,10 +633,36 @@ def evaluate(
                 _check_training_data(model, entry, srcs, scored)
             say(f"run {rid} was made meanwhile; reused")
             return existing
-        return _make_run(
-            rid, identity, model, protocol, sources, registry, store, device, batch_size,
-            limit, model_id, say, prefix_doc,
-        )  # fmt: skip
+        if not oracle.oracles(model):
+            return _make_run(
+                rid, identity, model, protocol, sources, registry, store, device, batch_size,
+                limit, model_id, say, prefix_doc,
+            )  # fmt: skip
+        if not _ORACLE_RUN.acquire(blocking=False):  # the oracles of a model hold one batch
+            raise EvaluationError("another oracle evaluation runs in this process; wait for it")
+        try:
+            return _make_run(
+                rid, identity, model, protocol, sources, registry, store, device, batch_size,
+                limit, model_id, say, prefix_doc,
+            )  # fmt: skip
+        finally:
+            oracle.feed(model, None)  # no ground truth is left in the model, even on a failure
+            _ORACLE_RUN.release()
+
+
+_ORACLE_RUN = threading.Lock()
+
+
+def _check_oracles(model: GraphModel) -> None:
+    """Every oracle node replaces a component that a slot of this call chose: a graph, or a
+    component inside it, cannot ask for the ground truth itself."""
+    chosen = model.oracle_nodes
+    found = {n for n in model.executor.keys if isinstance(model.executor.node(n), oracle.Oracle)}
+    if found - chosen:
+        raise EvaluationError(
+            f"the oracle nodes {sorted(found - chosen)} were not chosen by a slot of this call: "
+            "fill a slot with oracle:<output>=<field> (tysirai.build or compose) to run one"
+        )
 
 
 def _make_run(
@@ -666,6 +699,13 @@ def _make_run(
     scores: dict[str, Any] = {}
     sample_input: dict[str, Any] | None = None
     caches: dict[str, str] = {}
+    if oracle.oracles(model):  # refused before any entry is scored
+        if protocol.is_verification:
+            raise EvaluationError("oracles are not supported in verification protocols")
+        for entry, srcs in sources:
+            missing = sorted(oracle.fields(model) - set(_read_all(srcs, registry).column_names))
+            if missing:
+                raise EvaluationError(f"{entry.name}: the oracles read {missing}, which it has not")
     for entry, srcs in sources:
         target = work / "predictions" / f"{entry.name}.jsonl"
         data = _read_all(srcs, registry)
@@ -725,6 +765,7 @@ def _make_run(
             for start in range(0, n, batch_size):
                 rows = data[start : min(start + batch_size, n)]
                 media = rows[media_name]
+                oracle.feed(model, rows)  # the fields the oracles give, if any
                 if protocol.is_segmentation:
                     with torch.inference_mode():
                         found_masks = _score_masks(
@@ -826,7 +867,12 @@ def _make_run(
         "averages": protocol.averages(scores),
     }
     write_json(work / "metrics.json", metrics)
-    measured = _complexity(store, model_id, model, sample_input, protocol.ref)
+    # an oracle stack has the cost of the stack without the component: not measured
+    measured = (
+        None
+        if oracle.oracles(model)
+        else _complexity(store, model_id, model, sample_input, protocol.ref)
+    )
     record = {
         "run": RUN_SCHEMA,
         "identity": identity,
@@ -842,6 +888,8 @@ def _make_run(
         **({"prefix_cache": caches} if caches else {}),  # not hashed: it gives the same outputs
         "environment": environment(device),
         "complexity": measured,
+        # the fields given as ground truth: such a run never ranks on a leaderboard
+        **({"oracles": sorted(oracle.fields(model))} if oracle.oracles(model) else {}),
         "started": started,
         "finished": datetime.now(UTC).isoformat(timespec="seconds"),
     }

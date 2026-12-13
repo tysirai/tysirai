@@ -1,0 +1,71 @@
+"""`scripts/blink_validation_split.py` on synthetic parquet files: shots stay together across eyes
+and spans, the classes are stratified, the run is deterministic."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pa = pytest.importorskip("pyarrow")
+pq = pytest.importorskip("pyarrow.parquet")
+SCRIPT = Path(__file__).parents[2] / "scripts" / "blink_validation_split.py"
+
+
+def write(path: Path, span: int) -> None:
+    rows = [
+        {"path": f"training/{c}/{i}/{span}/{eye}", "label": int(c == "blink"), "eye": eye}
+        for c in ("blink", "unblink")
+        for i in range(20)
+        for eye in ("zuo", "you")
+    ]
+    rows.append({"path": f"training/unblink/3/{span}/{span}", "label": 0, "eye": str(span)})
+    pq.write_table(pa.Table.from_pylist(rows), path)
+
+
+def run(tmp_path: Path, out: str, fraction: str = "0.15") -> dict:
+    args = [
+        str(tmp_path / "t13.parquet"),
+        str(tmp_path / "t10.parquet"),
+        "--out",
+        str(tmp_path / out),
+        "--fraction",
+        fraction,
+    ]
+    subprocess.run([sys.executable, str(SCRIPT), *args], check=True, capture_output=True)
+    return json.loads((tmp_path / out / "summary.json").read_text(encoding="utf-8"))
+
+
+def test_shots_stay_together_and_classes_are_stratified(tmp_path: Path) -> None:
+    write(tmp_path / "t13.parquet", 13)
+    write(tmp_path / "t10.parquet", 10)
+    summary = run(tmp_path, "a")
+    assert summary["shots"] == 40 and summary["val_shots_by_class"] == {"1": 3, "0": 3}
+    shots = {}
+    for span in ("span13", "span10"):
+        for part in ("train-sub", "val"):
+            for line in (tmp_path / "a" / span / f"{part}.txt").read_text().split():
+                _, c, i, _, eye = line.split("/")
+                assert eye in ("zuo", "you")  # the row with eye "13" or "10" is left out
+                assert shots.setdefault(f"{c}/{i}", part) == part  # one side per shot
+    assert summary["sources"]["span13"]["file"] == "t13.parquet"
+    assert summary["sources"]["span13"]["val"]["size"] == 12  # 6 shots, both eyes
+    assert run(tmp_path, "b") == summary  # the same draw
+    with pytest.raises(subprocess.CalledProcessError):  # a folder with a set: never replaced
+        run(tmp_path, "b")
+    (tmp_path / "e").mkdir()
+    (tmp_path / "e" / ".writing").touch()  # another run holds the folder
+    with pytest.raises(subprocess.CalledProcessError):
+        run(tmp_path, "e")
+    assert [p.name for p in (tmp_path / "e").iterdir()] == [".writing"]
+    write(tmp_path / "t10.parquet", 13)  # two inputs of one span: refused, nothing written
+    with pytest.raises(subprocess.CalledProcessError):
+        run(tmp_path, "c")
+    assert not (tmp_path / "c").exists()
+    write(tmp_path / "t10.parquet", 10)
+    with pytest.raises(subprocess.CalledProcessError):  # no shot drawn: an empty validation part
+        run(tmp_path, "d", "0.001")
+    assert not (tmp_path / "d").exists()

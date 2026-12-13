@@ -188,6 +188,61 @@ recognition model on another:
 6. A model built with `tysirai.build` does not apply `runtime.placement` by itself: call
    `model.executor.place(...)`, as `tysirai run` does.
 
+### 7.3 The `serve` mode
+
+`serve` runs one graph for many clients at once. Each request is one item of the stream
+executor (Section 7.1), so a `BATCH` link gathers the items of several requests before a node,
+runs it once and gives each request its own rows back:
+
+```python
+from tysirai import build
+from tysirai.core.schema.runtime import EdgeSpec
+from tysirai.runtime.serve import Server
+
+model = build("examples/stacks/face_age_all.json")
+batch = {"every:faces": EdgeSpec(policy="BATCH", max=32, timeout_ms=5)}  # faces of all clients
+with Server(model, device="cuda", edges=batch) as server:
+    outputs = server.infer({"images": image}, timeout=10)  # from any number of threads
+```
+
+1. `submit(inputs)` returns a future with the outputs of that request; `infer` waits for them.
+   On lossless links, each request gets the outputs of the reference executor on its inputs,
+   up to the numerics of a larger batch.
+2. Placement: `runtime.placement` of the graph, with `place` on top, as `tysirai run` does
+   (Section 7.2); without a placement, `device` moves the whole model.
+3. Limits: at most `max_pending` requests are in the server, queued or running (a cancelled
+   request holds its place until it leaves the queue); `submit` waits for a place up to
+   `wait` seconds, then raises `Busy`. `timeout` bounds the whole request, the wait for a
+   place included: a request whose `timeout` expires before it starts is not run, and a
+   result that comes after it is dropped; the request fails with `TimeoutError`.
+4. Every request gets its own answer: `LIFO` links (they drop items) and `CONSTANT` links
+   (they give one request's value to the next ones) are refused, and result tensors are
+   copied per request. These checks run before the placement moves the model.
+5. A node error fails the requests in the stream at that time, each with its own
+   `ExecutionError` that names no other request (the error goes to the log of
+   `tysirai.runtime.serve.server`); the server waits for the threads of that stream to stop
+   and starts a new stream for the next ones. A result that cannot be copied fails its request
+   only. `close` answers the queued requests, then stops; a `submit` that races with `close`
+   is either queued before it or refused.
+6. `server.batched()` gives the batches of the `BATCH` links, as in `stream`.
+   `scripts/serve_benchmark.py` measures a stack with N clients against one client in eager.
+7. The callbacks of a future run on the server thread, after the place of the request is
+   freed (a callback may submit again, without waiting: at capacity it gets `Busy`): keep
+   them short, and never wait in one for another request of the same server. `close` also
+   wakes the clients waiting for a place. A node that keeps state across items (a tracker)
+   sees the requests of every client as one stream: serve such a graph to one client. After an
+   `ExecutionError`, its state may or may not include the failed request: to retry a request
+   on a clean state, build the model again and serve the new model (a new server on the same
+   model keeps the state of its nodes).
+8. Input tensors are not copied: the graph may read them until the future of the request is
+   done, even after a `TimeoutError`. Do not refill an input buffer before then; `infer` does
+   not give that future, so use `submit` when a buffer is reused. On a GPU, a done future
+   means the work was queued on the stream of the server: before a read of an output or a
+   write of an input on another CUDA stream, synchronize (`tysirai.devices.synchronize`).
+   An input made on another CUDA stream must be ready (synchronized) before `submit`. A
+   request that ends in `TimeoutError` may have run: a stateful node may include it.
+9. Python only for now: no network server.
+
 ## 8. Saved models
 
 `GraphModel.save_pretrained(folder)` writes:
@@ -229,4 +284,19 @@ A stack attaches published components into one model (`TYSIR.md`, Section 5.8). 
 
 `examples/stacks/face_age_all.json` runs the age model on every face: `face.Align5@2` crops all the faces of each image, and the split node `face.EveryFace@2` turns the padded crops into one batch of faces, with the box, the score and the index of the image of each face (output `image`). The age slot is `tysirai/MiVOLO-v2-Age@v1`, so the stack gives an age in years per face (`age:years`).
 
-Not yet: `Oracle` components that read the ground truth.
+### 9.1 Oracle components
+
+An oracle replaces a component by the ground truth, so that the error a component causes can be measured: the score of the stack with the component, minus the score with its oracle. A slot filled with `oracle:<public output>=<field>` (several pairs separated by commas) becomes an `eval.Oracle@1` node:
+
+```python
+model = tysirai.build("stack.json", slots={"detector": "oracle:face:boxes=box"})
+run = tysirai.evaluate(model, protocol)  # the true boxes of the samples in place of the detector
+```
+
+1. Only a slot value asks for an oracle: a graph node whose own `source` starts with `oracle:` is opened as any other source.
+2. The outputs of the oracle have the port types of the same outputs of the default component of the slot, which is opened for them; the rest of the stack is checked as before. Every output of the component that the stack reads must be given a field.
+3. The values are the fields of the evaluation samples (`box` above), which the dataset card declares as layers. The evaluator gives each model call the fields of its samples; a protocol with a dataset without a field the oracles read is refused before any dataset is scored. The values go to the thread that selected them: a call of the same model instance from another thread during the evaluation fails instead of taking them.
+4. Out of an evaluation an oracle has no values, and the run fails. Verification protocols do not support oracles yet.
+5. Only the caller chooses an oracle: `compose` records the nodes its slots replaced (`GraphModel.oracle_nodes`), and the evaluator refuses a graph with any other oracle node (a published graph cannot ask for the ground truth). An oracle reads no input, so it cannot replace an output that has a unit (per face, for example). The run records the fields it gave (`oracles`), and leaderboards never rank such a run.
+6. The complexity of an oracle stack is not measured, and its identity names the oracle, so its runs are never mixed with the runs of the stack. The values are cleared after the run, also when it fails.
+7. The values must stack into one tensor per call: a field with one value per sample of fixed size (one box per image), not a list of a varying length.
