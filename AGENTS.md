@@ -19,14 +19,15 @@ agents too. This file adds what is easy to miss.
 ## Before a pull request
 
 With the GPU setup of CONTRIBUTING.md, use `uv run --no-sync` (or set `UV_NO_SYNC=1`), or
-`uv run` puts the CPU wheels of torch back.
+`uv run` puts the CPU wheels of torch back. The docs build runs in its own environment
+(`--isolated`), so it needs neither and leaves `.venv` as it is.
 
 ```bash
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy
 uv run pytest tests/unit
-uv run --only-group docs zensical build --strict   # when docs/ changes
+uv run --isolated --only-group docs zensical build --strict   # when docs/ changes
 ```
 
 ## Rules that are easy to miss
