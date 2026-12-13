@@ -23,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import queue
 import threading
+import warnings
 from collections.abc import Generator, Iterable, Iterator, Mapping
 from typing import Any
 
@@ -35,6 +36,9 @@ from tysirai.runtime.control import SetParam
 from tysirai.runtime.links import END, Closed, Link
 
 __all__ = ["StreamExecutor"]
+
+JOIN_SECONDS = 5.0
+"""How long the end of a run waits for each of its threads."""
 
 
 class StreamExecutor:
@@ -139,14 +143,27 @@ class StreamExecutor:
                     f"executor {group!r} reads the BATCH key {batched[0]!r}, but its nodes "
                     f"{per_item} are not rowwise (Node.rowwise): their rows could mix items"
                 )
+        if all(self._policy(k) == "CONSTANT" for k in self.reads[""]):
+            raise ValueError("the graph outputs must read at least one non-CONSTANT link")
+        read = {key for keys in self.reads.values() for key in keys}
         for group, keys in self.reads.items():
-            # shortcut: a step needs one streaming link to know its input; nodes without
-            # inputs and CONSTANT-only readers are rejected until a demo needs them
-            if all(self._policy(k) == "CONSTANT" for k in keys):
-                who = f"executor {group!r}" if group else "the graph outputs"
-                raise ValueError(f"{who} must read at least one non-CONSTANT link")
+            if not group or any(self._policy(k) != "CONSTANT" for k in keys):
+                continue
+            # no streaming input: the executor runs once per value of its constants (once if
+            # it reads none), so its outputs have no item numbers to join on
+            produced = self._outputs(group) & read
+            streamed = sorted(k for k in produced if self._policy(k) != "CONSTANT")
+            if streamed:
+                raise ValueError(
+                    f"executor {group!r} reads no streaming key, so it runs once per value of "
+                    f"its constants; the keys {streamed} that others read from it must be CONSTANT"
+                )
         self.links: dict[str, dict[str, Link]] = {}
         self._control: dict[str, queue.SimpleQueue[SetParam]] = {}
+
+    def _outputs(self, group: str) -> set[str]:
+        """The keys that the nodes of `group` give (read by others or not)."""
+        return {f"{n}:{port}" for n in self.groups[group] for port in self.eager.node(n).wanted}
 
     def _policy(self, key: str) -> str:
         spec = self.edges.get(key)
@@ -206,10 +223,11 @@ class StreamExecutor:
         self.links = run.links  # for `dropped`; the threads of this run use `run` only
         threads = [threading.Thread(target=self._source, args=(run, inputs), daemon=True)]
         threads += [
-            threading.Thread(target=self._executor, args=(run, group), daemon=True)
+            threading.Thread(target=self._executor, args=(run, group), name=group, daemon=True)
             for group in self.groups
         ]
         self.threads = threads  # so that a caller can wait for a failed run to stop
+        ended: int | None = None
         try:
             for thread in threads:  # inside the try: a failed start still closes the run
                 thread.start()
@@ -219,17 +237,38 @@ class StreamExecutor:
                 except Closed:
                     break
                 if got is None:
+                    ended = len(run.errors)  # later errors come after the last output
                     break
                 seq, values = got
                 outputs = self.graph.document.outputs.items()
                 yield seq, {public: values[ref] for public, ref in outputs}
         finally:
+            # errors after the outputs ended, or after the caller closed the run early, are
+            # warnings: they come once nothing is given any more
+            cut = len(run.errors) if ended is None else ended
             run.close()
             for thread in threads:
                 if thread.ident is not None:  # started
-                    thread.join(timeout=5)
-        if run.errors:
-            error = run.errors[0]
+                    thread.join(timeout=JOIN_SECONDS)
+            # a refresh of constants can outlive the last output: what it does then is
+            # reported, but does not turn a finished run into a failure
+            running = [t.name for t in threads[1:] if t.is_alive()]
+            if running:
+                warnings.warn(
+                    f"stream: the executors {running} still ran {JOIN_SECONDS:g} s after the "
+                    "end of the run; an error they raise now is not reported",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+            for late in run.errors[cut:]:
+                warnings.warn(
+                    f"stream: an executor failed after the end of the run: {late}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+        errors = run.errors[:cut]
+        if errors:
+            error = errors[0]
             if isinstance(error, ExecutionError):
                 raise error
             raise ExecutionError(f"stream failed: {error}") from error
@@ -255,12 +294,13 @@ class StreamExecutor:
 
     def _executor(self, run: _Run, group: str) -> None:
         names = self.groups[group]
-        outputs = {f"{name}:{port}" for name in names for port in self.eager.node(name).wanted} & {
-            key for keys in self.reads.values() for key in keys
-        }
+        outputs = self._outputs(group) & {key for keys in self.reads.values() for key in keys}
         control = self._control.setdefault(group, queue.SimpleQueue())
         links = run.links[group]
         batch = next((k for k, link in links.items() if link.policy == "BATCH"), None)
+        if all(link.policy == "CONSTANT" for link in links.values()):
+            self._constant_executor(run, group, outputs)
+            return
         ahead: dict[str, Any] = {}  # the items of the joined links read past a batch
         try:
             with run.modes():
@@ -288,6 +328,39 @@ class StreamExecutor:
                     for i, seq in enumerate(seqs):
                         run.send(outputs, seq, {key: part[i] for key, part in parts.items()})
                 run.finish(outputs)
+        except Closed:
+            pass
+        except BaseException as exc:
+            run.fail(exc)
+
+    def _constant_executor(self, run: _Run, group: str, outputs: set[str]) -> None:
+        """An executor without a streaming input: its nodes run on the first values of its
+        constants, then each time one of them is put again; without inputs, once."""
+        links = run.links[group]
+        control = self._control.setdefault(group, queue.SimpleQueue())
+        changed = threading.Event()
+        for link in links.values():
+            link.changed = changed  # set before the first read: no new value is missed
+        try:
+            with run.modes():
+                seq, last = 0, None
+                while True:
+                    changed.clear()  # before the read: a put during it shows on the next wait
+                    values: dict[str, Any] = {}
+                    if not _constants(links, values):
+                        break
+                    if last is None or any(values[k] is not last[k] for k in values):
+                        while not control.empty():
+                            message = control.get()
+                            setattr(self.eager.node(message.node), message.name, message.value)
+                        for name in self.groups[group]:
+                            self.eager.step(name, values)
+                        run.send(outputs, seq, values)
+                        seq, last = seq + 1, values
+                    if not links:
+                        break
+                    changed.wait()
+            run.finish(outputs)
         except Closed:
             pass
         except BaseException as exc:
