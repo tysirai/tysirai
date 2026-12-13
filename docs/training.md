@@ -39,7 +39,7 @@ checkpoint_every: 10000
 
 1. `loss.logits` names the graph output that the loss reads, as `node:port`: an inner output, not a public one. For a CTC model it is the input of its `str.CTCTokenizer` node; list the nodes with `tysirai.load(name).graph.nodes` and their bindings.
 2. `ctc` encodes the labels with the alphabet of the CTC decoder that reads `loss.logits` (class 0 is the blank). As in DTR, a model without upper-case characters reads lower-case labels, and characters outside the alphabet are dropped.
-3. `cross_entropy` reads class scores `(B, K)` and integer targets.
+3. `cross_entropy` reads class scores `(B, K)` and integer targets; `l1` and `mse` read one number per sample, scores `(B,)` or `(B, 1)`, and numeric targets (an age, for example).
 4. `schedule`: `constant`, `cosine` or `linear` decay to zero at the last step, after `warmup_steps` of linear warmup.
 5. `resize` is applied when the batch is made. Without it, the images of a batch must have the same size, unless the graph input accepts images of different sizes.
 6. `data.filter_targets: true` keeps only the samples whose label the CTC decoder can read: every character in its alphabet (case folded as the loss does), at most its `max_length` characters, and no more frames than the model gives (one per character, plus a blank between two equal characters). With `resize` the frames are measured on the first sample; without it, on each image size, which decodes every image. The clova STR training code filters on the first two. Without the filter, a label that cannot be aligned to the frames of the model stops the training.
@@ -107,7 +107,7 @@ seeds: [42, 43, 44, 45, 46]
 2. **Sample ids.** `ids` names a file with one sample id per line, as written by `scripts/blink_validation_split.py`; only these rows of the split are used, in the order of the split. `data.id` is the column the ids are matched against. An id that no row has is refused.
 3. **Augmentation**, training rows only, in this order: a horizontal flip with probability `hflip`, then a brightness factor and a contrast factor drawn uniformly in their ranges (`torchvision.transforms.v2.functional`). A row gets one draw, applied to all frames of a clip. The draw depends only on the seed, the row number in the training rows and, with `redraw: per_epoch`, the epoch; with `per_run` (the default) a row keeps its draw for the whole run. A resumed run therefore gets the same rows as a run that was never stopped.
 4. **Epochs.** `epochs` replaces `steps` (one of the two): `epochs` times the number of full batches of the training rows. The schedule decays to zero at the last step.
-5. **Validation.** After every epoch, the validation rows are run without augmentation, and the argmax of `loss.logits` is scored against `target` with the binary metrics of the protocols ([protocols](protocols.md), Section 11): `accuracy`, `precision`, `recall`, `f1`, `specificity`. It needs a `cross_entropy` loss and classes 0 and 1.
+5. **Validation.** After every epoch, the validation rows are run without augmentation, and the argmax of `loss.logits` is scored against `target` with the binary metrics of the protocols ([protocols](protocols.md), Section 11): `accuracy`, `precision`, `recall`, `f1`, `specificity`. With more than two classes, `accuracy` and `f1_macro` (the mean F1 over the classes that are a label or a prediction). With an `l1` or `mse` loss, the values are scored with `mae`. A `ctc` loss has no validation. `select.metric` must fit the loss: `mae` for `l1` and `mse`, a class metric for `cross_entropy`.
 6. **Selection.** With `select`, the model saved in `model/` is the one of the epoch with the best value of `metric` (`mode: max` or `min`); a tie keeps the earlier epoch, and an epoch whose metric is undefined is never chosen. `train.json` names the selected epoch and step.
 7. **Seeds.** With `seeds`, each seed runs as a recipe with that `seed` into its own folder `<out>/seed-<seed>/`. The seed fixes the order of the samples, the augmentation draws and the new weights.
 
@@ -121,7 +121,7 @@ seeds: [42, 43, 44, 45, 46]
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
 | `train.json` | model source, steps, framework version, environment; for a graph file, its git blob id (`graph_blob`) |
 | `graph.blob` | the git blob id of the graph file when the run started; a resume after the file changed is refused |
-| `val.jsonl` | with validation splits, one line per epoch: `epoch`, `step`, `n` and the five binary metrics; a checkpoint is written after each of these epochs |
+| `val.jsonl` | with validation splits, one line per epoch: `epoch`, `step`, `n` and the metrics of Section 1.3, item 5; a checkpoint is written after each of these epochs |
 
 ## 3. Exact resume
 
@@ -131,7 +131,7 @@ The order of the samples depends only on the seed and the epoch, and a checkpoin
 
 1. One device; multi-GPU training (DDP, FSDP) comes with step 1.1b.
 2. Augmentation in the recipe is limited to a flip, brightness and contrast (Section 1.3); the joint transforms of `tysirai.data.transforms` are for use in code.
-3. Validation during training scores binary classes only; evaluate other tasks with `tysirai evaluate file://<out>/model --protocol ...`.
+3. Validation during training scores classes and single values only; evaluate other tasks (text, detection) with `tysirai evaluate file://<out>/model --protocol ...`.
 4. The `ids` files are not part of the recipe identity: a resume does not check that they are unchanged.
 
 ## 5. Training record on the Hub

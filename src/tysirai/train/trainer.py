@@ -355,11 +355,16 @@ def select_ids(rows: Any, column: str, path: Path) -> Any:
 def _validate(
     model: GraphModel, rows: Any, recipe: Recipe, input_name: str, accelerator: Any
 ) -> dict[str, Any]:
-    """The binary scores of the argmax of the loss logits on the validation rows."""
-    from tysirai.eval.metrics.classification import score_binary
+    """The scores of the validation rows: for `cross_entropy`, the argmax of the loss logits
+    with the binary metrics (two classes) or `accuracy` and `f1_macro`; for `l1` and `mse`,
+    the MAE of the values."""
+    from tysirai.eval.metrics.classification import multiclass_metrics, score_binary
+    from tysirai.eval.metrics.regression import mae
+    from tysirai.train.losses import values
 
-    names = ["accuracy", "precision", "recall", "f1", "specificity"]
-    predicted: list[float | None] = []
+    regression = recipe.loss.type in ("l1", "mse")
+    predicted: list[float] = []
+    classes = 0
     model.eval()
     try:
         with torch.no_grad():
@@ -369,12 +374,23 @@ def _validate(
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
                     logits = model.executor.run({input_name: inputs})["values"]
-                predicted += logits[recipe.loss.logits].argmax(-1).tolist()
+                scores = logits[recipe.loss.logits]
+                if regression:
+                    predicted += values(scores).tolist()
+                else:
+                    classes = scores.shape[-1]
+                    predicted += scores.argmax(-1).tolist()
     finally:
         model.train()
     labels = [float(y) for y in rows[recipe.data.target]]
-    scores = score_binary(predicted, labels, metrics=names)
-    return {"n": scores.n, **scores.values}
+    n = len(labels)
+    if regression:
+        return {"n": n, "mae": mae(np.array(predicted), np.array(labels))}
+    if classes > 2:
+        return {"n": n, **multiclass_metrics(np.array(predicted), np.array(labels))}
+    names = ["accuracy", "precision", "recall", "f1", "specificity"]
+    binary = score_binary([*predicted], labels, metrics=names)
+    return {"n": binary.n, **binary.values}
 
 
 def _best(val_log: Path, recipe: Recipe) -> dict[str, Any]:

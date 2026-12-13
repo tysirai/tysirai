@@ -237,7 +237,7 @@ def test_recipes_that_do_not_fit_are_refused(tmp_path: Path) -> None:
     data = _recipe(tmp_path).data.model_dump()
     with pytest.raises(ValueError, match="select needs"):
         _recipe(tmp_path, data={**data, "val": []})
-    with pytest.raises(ValueError, match="cross_entropy"):
+    with pytest.raises(ValueError, match="ctc loss"):
         _recipe(tmp_path, loss={"type": "ctc", "logits": "cls:logits"})
     with pytest.raises(ValueError, match=r"data\.id"):
         split = {"dataset": "toy/Clips@v1", "split": "train", "ids": "val.txt"}
@@ -256,3 +256,61 @@ def test_seeds_run_into_one_folder_each(tmp_path: Path) -> None:
     assert saved["seed"] == 2 and saved["seeds"] is None
     a, b = _weights(out / "seed-1" / "model"), _weights(out / "seed-2" / "model")
     assert any(not torch.equal(a[k], b[k]) for k in a)
+
+
+@register_node("videotraintest.Level@1")
+class Level(Node):
+    """`classes` scores from the mean level of a clip: a value with one class, classes with
+    more."""
+
+    inputs: ClassVar[dict[str, Port]] = {"video": Tensor("B", "N", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "logits": Tensor("B", "K"),
+        "label": Tensor("B", dtype="int64", semantic="cls.label"),
+    }
+    sizes: ClassVar[dict[str, str]] = {"K": "classes"}
+
+    def __init__(self, classes: int) -> None:
+        super().__init__()
+        self.linear = torch.nn.Linear(1, classes)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        level = inputs["video"].float().mean(dim=(1, 2, 3, 4)) / 255
+        logits = self.linear(level[:, None])
+        return {"logits": logits, "label": logits.argmax(-1)}
+
+
+@pytest.mark.parametrize(
+    ("classes", "loss", "metric", "keys"),
+    [(3, "cross_entropy", "f1_macro", {"accuracy", "f1_macro"}), (1, "l1", "mae", {"mae"}),
+     (1, "mse", "mae", {"mae"})],
+)  # fmt: skip
+def test_validation_of_more_classes_and_of_values(
+    tmp_path: Path, classes: int, loss: str, metric: str, keys: set[str]
+) -> None:
+    graph = json.loads(json.dumps(GRAPH))
+    graph["nodes"]["cls"] = {"type": "videotraintest.Level@1", "args": {"classes": classes},
+                             "inputs": {"video": "sample:video"}}  # fmt: skip
+    (tmp_path / "level.json").write_text(json.dumps(graph), encoding="utf-8")
+    select = {"metric": metric, "mode": "min" if metric == "mae" else "max"}
+    recipe = _recipe(tmp_path, model=str(tmp_path / "level.json"), epochs=2, select=select,
+                     loss={"type": loss, "logits": "cls:logits"})  # fmt: skip
+    out = tmp_path / "run"
+    train(recipe, out, data=_clips(8), val_data=_clips(4, 100), device="cpu")
+    scores = _lines(out / "val.jsonl")
+    assert [set(r) - {"epoch", "step", "n"} for r in scores] == [keys, keys]
+    record = json.loads((out / "train.json").read_text(encoding="utf-8"))
+    assert record["selected"]["epoch"] in (1, 2)
+
+
+def test_multiclass_metrics_and_recipes_that_mix_losses_and_metrics(tmp_path: Path) -> None:
+    from tysirai.eval.metrics.classification import multiclass_metrics
+
+    scores = multiclass_metrics(np.array([0, 1, 2, 2]), np.array([0, 2, 2, 1]))
+    assert scores == {"accuracy": 0.5, "f1_macro": pytest.approx((1 + 0 + 0.5) / 3)}
+    with pytest.raises(ValueError, match="does not fit a cross_entropy loss"):
+        _recipe(tmp_path, select={"metric": "mae", "mode": "min"})
+    with pytest.raises(ValueError, match="does not fit a l1 loss"):
+        _recipe(tmp_path, loss={"type": "l1", "logits": "cls:logits"})  # select is f1
+    with pytest.raises(ValueError, match="not with a ctc loss"):
+        _recipe(tmp_path, loss={"type": "ctc", "logits": "cls:logits"}, select=None)
