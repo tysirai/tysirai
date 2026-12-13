@@ -282,7 +282,25 @@ def _commands(
     started: threading.Event | None = None,
 ) -> None:
     """Live commands of a stream run: `pause`, `resume`, `cancel`, `set NODE.ARG VALUE`,
-    `swap KEY VALUE` and the commands of the packs."""
+    `swap KEY VALUE` and the commands of the packs. A swap waits for the first value of its
+    link, so it runs in its own thread, after the swaps before it: `resume` and `cancel` are
+    still read meanwhile."""
+    swapping: threading.Thread | None = None
+
+    def run_line(line: str, before: threading.Thread | None = None) -> None:
+        if before is not None:
+            before.join()
+        if line.split()[0] == "swap" and started is not None:  # the links exist once it starts
+            while not started.wait(0.05):
+                if stop is not None and stop.is_set():
+                    return
+        try:
+            message = command(context, line)
+        except (SystemExit, Exception) as error:  # a wrong command never stops the run
+            print(f"ignored {line.strip()!r}: {error}", file=sys.stderr)
+            return
+        print(message, file=sys.stderr)
+
     for line in lines:
         words = line.split()
         if not words:
@@ -294,17 +312,14 @@ def _commands(
         if words == ["cancel"] and stop is not None:  # no new frame; those in flight finish
             stop.set()
             print("cancelled", file=sys.stderr)
-            return
-        if words[0] == "swap" and started is not None:  # the links exist once the run starts
-            while not started.wait(0.05):
-                if stop is not None and stop.is_set():
-                    return
-        try:
-            message = command(context, line)
-        except (SystemExit, Exception) as error:  # a wrong command never stops the run
-            print(f"ignored {line.strip()!r}: {error}", file=sys.stderr)
+            break
+        if words[0] == "swap":
+            swapping = threading.Thread(target=run_line, args=(line, swapping), daemon=True)
+            swapping.start()
             continue
-        print(message, file=sys.stderr)
+        run_line(line)
+    if swapping is not None:  # a waiting swap ends with the run, which closes its links
+        swapping.join()
 
 
 def provenance(model: Any) -> dict[str, Any]:

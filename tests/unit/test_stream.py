@@ -340,11 +340,12 @@ def test_a_batch_is_given_at_max_items_or_at_the_timeout() -> None:
 
 def test_an_early_swap_waits_for_the_first_value_and_is_checked_against_it() -> None:
     stream = StreamExecutor(graph({"edges": {"r:y": {"policy": "CONSTANT"}}}))
-    gate = threading.Event()
+    gate, checked = threading.Event(), threading.Event()
 
     def source():
         assert gate.wait(5)  # no item yet: r:y has no value
         yield {"x": torch.ones(1, 1)}
+        assert checked.wait(5)  # the run stays open until the swap is checked
 
     results: list[dict[str, Any]] = []
     runner = threading.Thread(target=lambda: results.extend(stream.run(source())))
@@ -363,7 +364,10 @@ def test_an_early_swap_waits_for_the_first_value_and_is_checked_against_it() -> 
     swapper.join(0.2)
     assert swapper.is_alive() and not errors  # waits for the first value of r:y
     gate.set()
-    swapper.join(5)
+    try:
+        swapper.join(5)
+    finally:
+        checked.set()
     runner.join(5)
     assert errors and "is expected" in str(errors[0])
     assert [float(o["out"]) for o in results] == [14.0]  # the producer value stays
