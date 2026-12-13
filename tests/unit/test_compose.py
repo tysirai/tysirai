@@ -302,7 +302,9 @@ def test_the_runtime_section_of_a_stack_names_the_inlined_nodes(
     doc["runtime"] = {"edges": {"det:feat:features": alias, "det:raw": alias}}
     compose(doc, slots={"detector": two, "head": parts["head"]})  # the same spec: fine
     doc["nodes"]["det__x"] = doc["nodes"].pop("drop")  # placement of det would move it
-    doc["runtime"] = None
+    doc["runtime"] = None  # no placement: the name is fine, as before
+    compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
+    doc["runtime"] = {"placement": {"head": "cpu"}}
     with pytest.raises(GraphError, match="the prefix det__ names the nodes of component 'det'"):
         compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
 

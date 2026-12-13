@@ -277,14 +277,16 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
         nodes[name] = spec
 
     nodes: dict[str, NodeSpec] = {}
+    placed = doc.runtime is not None and bool(doc.runtime.placement)
     for name, spec in doc.nodes.items():
         bindings = {p: outer(r, f"nodes.{name}.inputs.{p}") for p, r in spec.inputs.items()}
+        owner = next((c for c in parts if c != name and name.startswith(f"{c}{SEP}")), None)
+        if owner is not None and placed:  # placement of the component would move it too
+            errors.append(
+                f"nodes.{name}: the prefix {owner}{SEP} names the nodes of component {owner!r}, "
+                "which runtime.placement places"
+            )
         if name not in parts:
-            owner = next((c for c in parts if name.startswith(f"{c}{SEP}")), None)
-            if owner is not None:  # placement of the component would move it too
-                errors.append(
-                    f"nodes.{name}: the prefix {owner}{SEP} names the nodes of component {owner!r}"
-                )
             add(name, spec.model_copy(update={"inputs": bindings}))
             continue
         part = parts[name]

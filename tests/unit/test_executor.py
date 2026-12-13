@@ -161,14 +161,15 @@ def test_a_failed_placement_leaves_the_model_as_it_was(
     for n in names:  # record the moves; the last one fails (out of memory)
 
         def to(device: Any, n: str = n) -> None:
-            if n == names[-1]:
-                raise RuntimeError("no memory")
             calls[n].append(str(device))
+            if n == names[-1] and len(calls[n]) == 1:  # fails half moved, then moves back
+                raise RuntimeError("no memory")
 
         monkeypatch.setattr(ex.node(n), "to", to)
     with pytest.raises(RuntimeError, match="no memory"):
         ex.place({}, default="meta")
-    assert len(names) > 1 and calls[names[0]] == ["meta", "cpu"]  # moved, then moved back
+    assert len(names) > 1  # each moved, then moved back: the failing one too
+    assert all(calls[n] == ["meta", "cpu"] for n in names)
     assert dict(ex.devices) == {"proj": torch.device("cpu")}
 
 

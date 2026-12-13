@@ -9,6 +9,7 @@ Built on: torch.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 from collections.abc import Iterable, Mapping
 from contextlib import nullcontext
@@ -106,14 +107,16 @@ class Executor(nn.Module):
                     continue
                 node = self.node(name)
                 held = next(itertools.chain(node.parameters(), node.buffers()), None)
-                device = torch.device(target)
-                node.to(device)  # recorded only once moved: a failed move changed nothing
+                # recorded before the move: a failed move can leave part of the node moved
                 moved.append((name, self.devices.get(name), None if held is None else held.device))
+                device = torch.device(target)
+                node.to(device)
                 self.devices[name] = device
         except BaseException:  # a move failed (out of memory): the model stays as it was
             for name, entry, before in reversed(moved):
                 if before is not None:
-                    self.node(name).to(before)
+                    with contextlib.suppress(Exception):  # restore the others all the same
+                        self.node(name).to(before)
                 if entry is None:
                     self.devices.pop(name, None)
                 else:
