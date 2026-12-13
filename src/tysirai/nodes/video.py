@@ -85,13 +85,16 @@ class SampleOrPad(Node):
     def forward(self, **inputs: Any) -> dict[str, Any]:
         video = inputs["video"]
         if isinstance(video, torch.Tensor) and len(video) == 0:  # no clip: no row
-            return {"video": video.new_zeros((0, self.num_frames, *video.shape[2:]))}
+            shape = (*video.shape[2:3], *(self.size or video.shape[3:]))
+            return {"video": video.new_zeros((0, self.num_frames, *shape))}
         clips = list(video)
         if not clips:  # a list has no frame size to give an empty batch
             raise ValueError("video: an empty list of clips; give a (0, T, 3, H, W) tensor")
         for i, clip in enumerate(clips):
             if clip.dim() != 4 or len(clip) == 0:
                 raise ValueError(f"video: clip {i} has shape {tuple(clip.shape)}, not (T, 3, H, W)")
+        # frames are picked before they are resized: the same output, N resizes per clip
+        clips = [sample_or_pad(c, self.num_frames) for c in clips]
         if self.size is not None:
             from torchvision.transforms.v2.functional import resize
 
@@ -101,7 +104,7 @@ class SampleOrPad(Node):
             raise ValueError(
                 f"video: the clips of a batch have different frame sizes {sizes}; set size"
             )
-        return {"video": torch.stack([sample_or_pad(c, self.num_frames) for c in clips])}
+        return {"video": torch.stack(clips)}
 
 
 @register_node("video.VideoMAEProcessor@1")
