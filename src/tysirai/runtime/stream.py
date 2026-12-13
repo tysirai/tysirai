@@ -11,7 +11,8 @@ The nodes are built by the reference executor, so on lossless links `run` yields
 
 An executor that reads a `BATCH` key gathers several items, concatenates their values along the
 first dimension (tensors, or lists), runs its nodes once, and splits each output back per item
-by the sizes of the inputs, so the items go on with their own sequence numbers.
+by the sizes of the inputs, so the items go on with their own sequence numbers. A CONSTANT key
+read by such an executor gives one value per batch, not one per row.
 
 Built on: torch (through the reference executor), threading, queue.
 """
@@ -127,14 +128,6 @@ class StreamExecutor:
             streaming = [k for k in keys if self._policy(k) != "CONSTANT"]
             if batched and not group:
                 raise ValueError(f"the graph outputs cannot read the BATCH key {batched[0]!r}")
-            if batched and len(streaming) < len(keys):
-                # shortcut: a CONSTANT value is one value per batch, not one per row; refuse it
-                # until a graph needs constants repeated per item
-                raise ValueError(
-                    f"executor {group!r} reads the BATCH key {batched[0]!r} and CONSTANT keys "
-                    f"{[k for k in keys if k not in streaming]}; a batching executor reads no "
-                    "CONSTANT key"
-                )
             if batched and len(streaming) > 1:
                 # shortcut: one streaming key per batching executor; a join of a BATCH key with
                 # another path waits for items in two shapes, add it when a graph needs it
@@ -282,7 +275,7 @@ class StreamExecutor:
                         seqs, values = [one[0]], one[1]
                     else:
                         many = _gather_batch(links, batch)
-                        if many is None:
+                        if many is None or not _constants(links, many[2]):
                             break
                         seqs, sizes, values = many
                     while not control.empty():
@@ -397,10 +390,16 @@ def _gather(links: dict[str, Link]) -> tuple[int, dict[str, Any]] | None:
         for k in behind:
             items[k] = streams[k].get()
     values = {k: item[1] for k, item in items.items()}
+    return (top, values) if _constants(links, values) else None
+
+
+def _constants(links: dict[str, Link], values: dict[str, Any]) -> bool:
+    """Adds the current value of each CONSTANT link to `values`; `False` at the end of the
+    stream. A batch gets one value, as is: its rowwise nodes read it for every row."""
     for k, link in links.items():
         if link.policy == "CONSTANT":
             item = link.get()
             if item is END:
-                return None
+                return False
             values[k] = item[1]
-    return top, values
+    return True

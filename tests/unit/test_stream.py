@@ -278,9 +278,6 @@ def test_a_batch_link_needs_one_reader_and_splittable_outputs() -> None:
     }
     with pytest.raises(ValueError, match="reads one streaming key"):
         StreamExecutor(Graph.build(doc))
-    doc["runtime"]["edges"]["x"] = {"policy": "CONSTANT"}
-    with pytest.raises(ValueError, match="reads no CONSTANT key"):
-        StreamExecutor(Graph.build(doc), executors={"front": ["p"]})
     with pytest.raises(ValueError, match=r"nodes \['q'\] are not rowwise"):
         StreamExecutor(chain({"policy": "BATCH"}, "streamtest.Linear@1"))  # not declared
     mixed = [{"x": torch.zeros(1, 3)}, {"x": torch.zeros(1, 3, dtype=torch.float64)}]
@@ -311,3 +308,43 @@ def test_a_batch_is_given_at_max_items_or_at_the_timeout() -> None:
     assert link.get_batch() == [END]
     assert (link.batches, link.batched, link.largest) == (3, 5, 3)
     assert link.waited == pytest.approx(0.2)
+
+
+@register_node("streamtest.Shift@1")
+class Shift(Node):
+    """`y = x + shift`, with `shift` one row (1, D) for all the rows of `x`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D"), "shift": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": _X}
+    rowwise: ClassVar[bool] = True
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": inputs["x"] + inputs["shift"]}
+
+
+def test_a_batching_executor_reads_a_constant_once_per_batch() -> None:
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"x": "features", "shift": "features"},
+        "nodes": {
+            "p": {"type": "streamtest.Affine@1", "inputs": {"x": "x"}},
+            "q": {"type": "streamtest.Shift@1", "inputs": {"x": "p:y", "shift": "shift"}},
+        },
+        "outputs": {"out": "q:y"},
+        "runtime": {
+            "edges": {
+                "p:y": {"policy": "BATCH", "max": 4, "timeout_ms": 50},
+                "shift": {"policy": "CONSTANT"},
+            },
+        },
+    }
+    stream = StreamExecutor(Graph.build(doc))
+    stream.eager.node("p").delay = 0.002
+    shift = torch.tensor([[1.0, 2.0, 3.0]])
+    inputs = [{"x": torch.full((i % 3, 3), float(i)), "shift": shift} for i in range(30)]
+    got = list(stream.run_indexed(inputs))
+    eager = Executor(Graph.build(doc))
+    assert [seq for seq, _ in got] == list(range(30))
+    for (_, out), item in zip(got, inputs, strict=True):
+        assert torch.equal(out["out"], eager(**item)["out"])
+    assert stream.batched()["p:y"]["largest"] > 1  # the constant met batches of several items
