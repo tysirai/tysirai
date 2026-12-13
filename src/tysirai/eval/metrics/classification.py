@@ -7,6 +7,8 @@
 - `f1_interval`: 95% percentile bootstrap of F1, 2,000 resamples, NumPy `default_rng(0)`.
   Resampling the samples with replacement draws the four counts from a multinomial over the
   cells of the confusion table, so the interval is drawn from the counts directly.
+- `multiclass_metrics`, for more than two classes: `accuracy` and `f1_macro`, the mean F1 over
+  the classes that are a label or a prediction (as scikit-learn `f1_score(average="macro")`).
 
 Built on: numpy.
 """
@@ -19,7 +21,14 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-__all__ = ["BINARY_METRICS", "BinaryScores", "binary_counts", "binary_metrics", "score_binary"]
+__all__ = [
+    "BINARY_METRICS",
+    "BinaryScores",
+    "binary_counts",
+    "binary_metrics",
+    "multiclass_metrics",
+    "score_binary",
+]
 
 BINARY_METRICS = ("accuracy", "precision", "recall", "f1", "specificity", "f1_macro_by")
 BOOTSTRAP = 2000
@@ -31,6 +40,16 @@ def binary_counts(predictions: np.ndarray, labels: np.ndarray) -> dict[str, int]
     tp, fp = int(np.sum(p & y)), int(np.sum(p & ~y))
     fn, tn = int(np.sum(~p & y)), int(np.sum(~p & ~y))
     return {"tp": tp, "fp": fp, "tn": tn, "fn": fn, "n": tp + fp + tn + fn}
+
+
+def multiclass_metrics(predictions: np.ndarray, labels: np.ndarray) -> dict[str, float]:
+    """`accuracy` and `f1_macro` of class predictions against class labels."""
+    p, y = np.asarray(predictions), np.asarray(labels)
+    f1 = []
+    for c in np.union1d(p, y):
+        tp = int(((p == c) & (y == c)).sum())
+        f1.append(_ratio(2 * tp, int((p == c).sum()) + int((y == c).sum())))
+    return {"accuracy": float((p == y).mean()), "f1_macro": float(np.mean(f1))}
 
 
 def _ratio(a: float, b: float) -> float:

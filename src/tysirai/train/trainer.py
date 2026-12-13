@@ -221,9 +221,18 @@ def train(
             scored = recipe.data.val and (step % batches_per_epoch == 0 or step == total)
             if scored:  # logged before the checkpoint of the step: a resume cuts it
                 scores = _validate(inner, checked, recipe, input_name, accelerator)
+                if recipe.select is not None and recipe.select.metric not in scores:
+                    raise TrainingError(
+                        f"select.metric {recipe.select.metric!r} is not a score of this model; "
+                        f"its validation gives {sorted(k for k in scores if k != 'n')}"
+                    )
+                scores = {  # an undefined score (NaN, inf) is null: the file stays strict JSON
+                    k: None if isinstance(x, float) and not math.isfinite(x) else x
+                    for k, x in scores.items()
+                }
                 record = {"epoch": math.ceil(step / batches_per_epoch), "step": step, **scores}
                 with val_log.open("a", encoding="utf-8", newline="\n") as v:
-                    v.write(json.dumps(record) + "\n")
+                    v.write(json.dumps(record, allow_nan=False) + "\n")
                 say(f"epoch {record['epoch']}: " + ", ".join(
                     f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
                 ))  # fmt: skip
@@ -384,11 +393,16 @@ def _select(rows: Any, column: str, text: str, name: str) -> Any:
 def _validate(
     model: GraphModel, rows: Any, recipe: Recipe, input_name: str, accelerator: Any
 ) -> dict[str, Any]:
-    """The binary scores of the argmax of the loss logits on the validation rows."""
-    from tysirai.eval.metrics.classification import score_binary
+    """The scores of the validation rows: for `cross_entropy`, the argmax of the loss logits
+    with the binary metrics (two classes) or `accuracy` and `f1_macro`; for `l1` and `mse`,
+    the MAE of the values."""
+    from tysirai.eval.metrics.classification import multiclass_metrics, score_binary
+    from tysirai.eval.metrics.regression import mae
+    from tysirai.train.losses import values
 
-    names = ["accuracy", "precision", "recall", "f1", "specificity"]
-    predicted: list[float | None] = []
+    regression = recipe.loss.type in ("l1", "mse")
+    predicted: list[float] = []
+    classes = 0
     model.eval()
     try:
         with torch.no_grad():
@@ -398,22 +412,33 @@ def _validate(
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
                     logits = model.executor.run({input_name: inputs})["values"]
-                predicted += logits[recipe.loss.logits].argmax(-1).tolist()
+                scores = logits[recipe.loss.logits]
+                if regression:
+                    predicted += values(scores).tolist()
+                else:
+                    classes = scores.shape[-1]
+                    predicted += scores.argmax(-1).tolist()
     finally:
         model.train()
     labels = [float(y) for y in rows[recipe.data.target]]
-    scores = score_binary(predicted, labels, metrics=names)
-    return {"n": scores.n, **scores.values}
+    n = len(labels)
+    if regression:
+        return {"n": n, "mae": mae(np.array(predicted), np.array(labels))}
+    if classes > 2:
+        return {"n": n, **multiclass_metrics(np.array(predicted), np.array(labels))}
+    names = ["accuracy", "precision", "recall", "f1", "specificity"]
+    binary = score_binary([*predicted], labels, metrics=names)
+    return {"n": binary.n, **binary.values}
 
 
 def _best(val_log: Path, recipe: Recipe) -> dict[str, Any]:
     """The record of the epoch chosen by `select`: the best value, the earlier epoch on a
-    tie; an epoch whose metric is undefined is never chosen."""
+    tie; an epoch whose metric is undefined (missing or NaN) is never chosen."""
     assert recipe.select is not None
     lines = val_log.read_text(encoding="utf-8").splitlines() if val_log.is_file() else []
     records = [json.loads(line) for line in lines]
     metric, sign = recipe.select.metric, 1 if recipe.select.mode == "max" else -1
-    scored = [r for r in records if r.get(metric) is not None]
+    scored = [r for r in records if r.get(metric) is not None and math.isfinite(r[metric])]
     if not scored:
         raise TrainingError(f"select: no epoch has a value of {metric} in {val_log.name}")
     return max(scored, key=lambda r: (sign * r[metric], -r["step"]))

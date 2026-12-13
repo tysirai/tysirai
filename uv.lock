@@ -4434,6 +4434,7 @@ dependencies = [
 audio = [
     { name = "scikit-learn", version = "1.9.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scikit-learn", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "soundfile" },
     { name = "speechbrain" },
     { name = "torchaudio", version = "2.11.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torchaudio", version = "2.11.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
@@ -4448,6 +4449,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "soundfile" },
     { name = "types-pyyaml" },
 ]
 face = [
@@ -4547,6 +4549,8 @@ requires-dist = [
     { name = "scikit-learn", marker = "extra == 'audio'", specifier = ">=1.5" },
     { name = "scipy", marker = "extra == 'face'", specifier = ">=1.15" },
     { name = "scipy", marker = "extra == 'report'", specifier = ">=1.15" },
+    { name = "soundfile", marker = "extra == 'audio'", specifier = ">=0.12" },
+    { name = "soundfile", marker = "extra == 'dev'", specifier = ">=0.12" },
     { name = "speechbrain", marker = "extra == 'audio'", specifier = ">=1.0" },
     { name = "supervision", marker = "extra == 'tracking'", specifier = "==0.30.0" },
     { name = "timm", marker = "extra == 'vision'", specifier = ">=1.0" },
