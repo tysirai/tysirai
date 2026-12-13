@@ -247,3 +247,13 @@ def test_a_failed_session_gives_no_path_of_the_host(
     state = tools.stream_stop(session, wait=10)
     assert state["state"] == "failed" and state["error"].count("<root>") == 2, state
     assert str(root) not in state["error"] and root.as_posix() not in state["error"]
+
+
+def test_the_roots_are_hidden_in_every_form(tmp_path: Path) -> None:
+    tools, root = started(tmp_path, pipeline_doc())
+    text = f"{root} | {root.as_posix()} | {repr(str(root))[1:-1]}"
+    assert tools._redact(text) == "<root> | <root> | <root>"
+    (root / "bad.json").write_text("{ not json", encoding="utf-8")
+    with pytest.raises(ToolError) as error:
+        tools.stream_start("bad.json")
+    assert str(root) not in str(error.value) and root.as_posix() not in str(error.value)

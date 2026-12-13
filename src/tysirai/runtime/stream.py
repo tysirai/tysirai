@@ -33,7 +33,7 @@ from tysirai.core.executor import ExecutionError, Executor
 from tysirai.core.graph import Graph
 from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.runtime.control import SetParam
-from tysirai.runtime.links import END, Closed, Link
+from tysirai.runtime.links import END, Closed, Link, pin
 
 __all__ = ["StreamExecutor"]
 
@@ -202,11 +202,10 @@ class StreamExecutor:
                     f"and {current.dtype} is expected, got {tuple(value.shape)} {value.dtype}"
                 )
 
-        # checked against the value each link holds, under its lock; an early swap waits
-        # for the first value of the producer
+        # checked against the value each link holds, all of them under their locks; an early
+        # swap waits for the first value of the producer
         with self._swapping:
-            for link in links:
-                link.pin(value, check)
+            pin(links, value, check)
 
     def dropped(self) -> dict[str, int]:
         """Items dropped by the `LIFO` links of the current run, per producer key."""

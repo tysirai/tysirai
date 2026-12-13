@@ -187,13 +187,16 @@ class Tools:
         7.7, item 9.2). Its source reads a file under the roots or a local camera; its sinks
         (JSONL and video) write into `streams/<session>/` under the first root, under the file
         names they give. One session runs at a time: they share the device."""
-        from tysirai.core.schema import read_raw
+        from tysirai.core.schema import SchemaError, read_raw
         from tysirai.runtime.pipeline import SINKS, SOURCES, _load_io
 
         if not self.allow_stream:
             raise ToolError("stream sessions are off: start the server with --allow-stream")
         file = self._file(path)
-        raw = read_raw(file)
+        try:
+            raw = read_raw(file)
+        except (SchemaError, OSError, ValueError) as exc:  # its text holds the absolute path
+            raise ToolError(self._redact(str(exc))) from None
         _load_io()
         session = uuid.uuid4().hex[:12]
         folder = self.roots[0] / "streams" / session
@@ -242,6 +245,7 @@ class Tools:
             target=self._stream, args=(state, raw, device, slots, commands), daemon=True
         )
         state["_commands"], state["_thread"] = commands, thread
+        state["_stopping"] = threading.Event()
         try:
             thread.start()
         except RuntimeError:  # no thread for the worker: free the slot for a later start
@@ -304,9 +308,18 @@ class Tools:
         Waits up to `wait` seconds for the end, then gives the state."""
         state = self._session(session)
         if state["state"] == "running":
+            state["_stopping"].set()
             state["_commands"].put("cancel")
             state["_thread"].join(timeout=max(0.0, min(wait, 300.0)))
         return {k: v for k, v in state.items() if not k.startswith("_")}
+
+    def _redact(self, text: str) -> str:
+        """`text` with each root given as `<root>`: as written, in POSIX form and escaped as
+        in a repr (the paths of a Windows error)."""
+        for root in self.roots:
+            for form in (repr(str(root))[1:-1], str(root), root.as_posix()):
+                text = text.replace(form, "<root>")
+        return text
 
     def _beside(self, file: Path, value: str) -> Path:
         """A file named by a pipeline file, read from its folder when relative; under the roots.
@@ -352,16 +365,16 @@ class Tools:
 
         def lines() -> Any:
             while (line := commands.get()) is not None:
+                if state["_stopping"].is_set():  # a stop goes before the commands still queued
+                    yield "cancel"
+                    return
                 yield line
 
         try:
             counts = run(raw, stream=True, device=device, slots=slots, commands=lines())
             state.update(state="done", counts=counts)
         except Exception as exc:  # the agent reads the failure through stream_read
-            message = str(exc)
-            for root in self.roots:  # the worker reads absolute paths: give them as <root>
-                message = message.replace(str(root), "<root>").replace(root.as_posix(), "<root>")
-            state.update(state="failed", error=f"{type(exc).__name__}: {message}")
+            state.update(state="failed", error=f"{type(exc).__name__}: {self._redact(str(exc))}")
         finally:
             commands.put(None)  # ends the command thread of the pipeline
 

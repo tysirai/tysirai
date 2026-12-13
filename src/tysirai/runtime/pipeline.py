@@ -500,8 +500,10 @@ def _streamed(
             if item is None or stop.is_set():
                 return
             counts["read"] += 1
-            if getattr(source, "paced", False):  # a file at its own rate, as a camera gives it
-                time.sleep(max(0.0, float(item.get("time", 0.0)) - (time.monotonic() - start)))
+            # a file at its own rate, as a camera gives it; a cancel ends the wait, with no frame
+            delay = float(item.get("time", 0.0)) - (time.monotonic() - start)
+            if getattr(source, "paced", False) and stop.wait(max(0.0, delay)):
+                return
             if paused.is_set():  # read and dropped: the video goes on, as a camera does
                 counts["paused"] += 1
                 continue
