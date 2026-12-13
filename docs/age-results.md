@@ -13,7 +13,7 @@ Results of the age models on the age protocols ([protocols](protocols.md), secti
    - Five VLMs of the STR board, zero-shot, with the prompt `age_integer_v1` and the parser `age.IntegerParser@1` ([VLMs](vlm.md), section 4). Florence-2-large is left out: it knows only its task tokens and gives no number for the age.
    - The FairFace age-group model (`FairFace-ViT-Groups-Age`, Apache-2.0) on the protocols `age/<dataset>-groups@v1`, scored as the 9 FairFace age classes ([age models](age-models.md), section 2).
 4. **Columns.** MAE in years; CS@5, accuracy and one-off accuracy in percent. A protocol with several test sets gives the unweighted mean over them. "No number" counts the answers in which the parser found no number: 2 answers of InternVL3 on UTKFace (`release`), none otherwise.
-5. **Hardware.** `bfloat16` weights for the VLMs and `float32` for MiVOLO and the FairFace model. `crops-2021`: one AMD GPU with ROCm. `release`: one NVIDIA L4 per run (PyTorch 2.15.0, CUDA 13.2), with the code of `main` at commit `29c7ebc` or `01b6457`; the two differ only by the case-insensitive match of label file names (#214), and every FG-NET run scores the same 998 of 1,002 images.
+5. **Hardware.** `bfloat16` weights for the VLMs and `float32` for MiVOLO and the FairFace model. `crops-2021`: one AMD GPU with ROCm. `release`: one NVIDIA L4 per run (PyTorch 2.15.0, CUDA 13.2), with the code of `main` at commit `4c69720` or `ad97095`; the two differ only by the case-insensitive match of label file names (#214), and every FG-NET run scores the same 998 of 1,002 images.
 
 ## 2. Tables
 
