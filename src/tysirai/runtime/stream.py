@@ -230,6 +230,7 @@ class StreamExecutor:
             for group in self.groups
         ]
         self.threads = threads  # so that a caller can wait for a failed run to stop
+        ended: int | None = None
         try:
             for thread in threads:  # inside the try: a failed start still closes the run
                 thread.start()
@@ -239,6 +240,7 @@ class StreamExecutor:
                 except Closed:
                     break
                 if got is None:
+                    ended = len(run.errors)  # later errors come after the last output
                     break
                 seq, values = got
                 outputs = self.graph.document.outputs.items()
@@ -248,16 +250,25 @@ class StreamExecutor:
             for thread in threads:
                 if thread.ident is not None:  # started
                     thread.join(timeout=JOIN_SECONDS)
-        running = [t.name for t in threads[1:] if t.is_alive()]
-        if running and not run.errors:  # a refresh of constants nobody reads any more
-            warnings.warn(
-                f"stream: the executors {running} still ran {JOIN_SECONDS:g} s after the end "
-                "of the run; an error they raise now is not reported",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-        if run.errors:
-            error = run.errors[0]
+            # a refresh of constants can outlive the last output: what it does then is
+            # reported, but does not turn a finished run into a failure
+            running = [t.name for t in threads[1:] if t.is_alive()]
+            if running:
+                warnings.warn(
+                    f"stream: the executors {running} still ran {JOIN_SECONDS:g} s after the "
+                    "end of the run; an error they raise now is not reported",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+            for late in run.errors[ended:] if ended is not None else []:
+                warnings.warn(
+                    f"stream: an executor failed after the end of the run: {late}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+        errors = run.errors[:ended] if ended is not None else run.errors
+        if errors:
+            error = errors[0]
             if isinstance(error, ExecutionError):
                 raise error
             raise ExecutionError(f"stream failed: {error}") from error

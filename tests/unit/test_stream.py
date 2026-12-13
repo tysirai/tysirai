@@ -447,10 +447,11 @@ def test_an_executor_without_a_streaming_input_gives_constants_only() -> None:
         )
 
 
-def test_an_executor_still_running_at_the_end_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
-    import tysirai.runtime.stream as stream_module
-
-    monkeypatch.setattr(stream_module, "JOIN_SECONDS", 0.01)
+def refreshing_run(
+    monkeypatch: pytest.MonkeyPatch, release: threading.Event, fail: bool
+) -> StreamExecutor:
+    """A run whose constant executor `refresh` starts a refresh after the first item and holds
+    it until `release`; the run ends during that refresh. `fail`: the refresh then raises."""
     nodes = {"m": {"type": "streamtest.Affine@1", "inputs": {"x": "scale"}}}
     edges = {"scale": {"policy": "CONSTANT"}, "m:y": {"policy": "CONSTANT"}}
     stream = StreamExecutor(shifted("m:y", nodes, edges), executors={"refresh": ["m"]})
@@ -460,6 +461,9 @@ def test_an_executor_still_running_at_the_end_is_reported(monkeypatch: pytest.Mo
     def forward(**i: Any) -> dict[str, Any]:
         if ran.is_set():
             refreshing.set()
+            assert release.wait(5)
+            if fail:
+                raise ValueError("refresh failed")
         out = step(**i)
         ran.set()
         return out
@@ -470,11 +474,31 @@ def test_an_executor_still_running_at_the_end_is_reported(monkeypatch: pytest.Mo
     def source() -> Any:
         yield {"x": x, "scale": torch.ones(1, 3)}
         assert ran.wait(5)
-        m.delay = 0.3  # the refresh on the new scale outlives the last item
         yield {"x": x, "scale": torch.full((1, 3), 2.0)}
         assert refreshing.wait(5)  # the run ends during the refresh
 
-    with pytest.warns(RuntimeWarning, match=r"executors \['refresh'\] still ran"):
-        assert len(list(stream.run(source()))) == 2
-    for thread in stream.threads:
-        thread.join(5)
+    stream.source = source  # type: ignore[attr-defined]
+    return stream
+
+
+def test_an_executor_still_running_at_the_end_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tysirai.runtime.stream as stream_module
+
+    monkeypatch.setattr(stream_module, "JOIN_SECONDS", 0.01)
+    release = threading.Event()
+    stream = refreshing_run(monkeypatch, release, fail=False)
+    try:
+        with pytest.warns(RuntimeWarning, match=r"executors \['refresh'\] still ran"):
+            assert len(list(stream.run(stream.source()))) == 2  # type: ignore[attr-defined]
+    finally:
+        release.set()
+        for thread in stream.threads:
+            thread.join(5)
+
+
+def test_a_refresh_failing_after_the_end_is_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    stream = refreshing_run(monkeypatch, release, fail=True)
+    threading.Timer(0.2, release.set).start()  # fails within the join of the end
+    with pytest.warns(RuntimeWarning, match="failed after the end of the run: .*refresh failed"):
+        assert len(list(stream.run(stream.source()))) == 2  # type: ignore[attr-defined]
