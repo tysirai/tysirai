@@ -30,6 +30,7 @@ Built on: mcp (MCPServer), tysirai.api (fetch, load), the catalogs, pillow.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import queue
 import re
@@ -53,6 +54,8 @@ the folder of the session."""
 STREAM_COMMANDS = frozenset({"pause", "resume", "set", "swap"})
 """Live commands an agent may send; registered commands (`gallery DIR`) may read paths."""
 MAX_LINES = 1000
+MAX_COMMANDS = 64
+"""Live commands that may wait for the pipeline of a session; a later one is refused."""
 """Evaluations queued or running at once; `evaluate` refuses more."""
 
 
@@ -230,7 +233,7 @@ class Tools:
         # the defaults too, even when overridden: composing loads them before the overrides
         for value in [*(raw.get("slots") or {}).values(), *(slots or {}).values()]:
             self._reference(value)  # checked before any fetch
-        commands: queue.SimpleQueue[str | None] = queue.SimpleQueue()
+        commands: queue.Queue[str | None] = queue.Queue(MAX_COMMANDS)
         state: dict[str, Any] = {
             "session": session,
             "state": "running",
@@ -281,7 +284,8 @@ class Tools:
                         continue
                     if not line.endswith(b"\n") or len(lines) == limit:
                         break  # a line being written is read next time
-                    lines.append(json.loads(line))
+                    # a component given as a folder names where it is: shown as <root>
+                    lines.append(json.loads(self._redact(line.decode("utf-8"))))
         return {**public, "sink": sink, "lines": lines, "next": offset + len(lines)}
 
     def stream_command(self, session: str, line: str) -> dict[str, Any]:
@@ -300,7 +304,10 @@ class Tools:
                 value = None
             if isinstance(value, bool) or not isinstance(value, int | float):
                 raise ToolError("set takes NODE.ARG and a number")
-        state["_commands"].put(line)
+        try:
+            state["_commands"].put_nowait(line)
+        except queue.Full:
+            raise ToolError(f"{MAX_COMMANDS} commands wait already; send it again later") from None
         return {"session": session, "sent": line}
 
     def stream_stop(self, session: str, wait: float = 30.0) -> dict[str, Any]:
@@ -309,15 +316,19 @@ class Tools:
         state = self._session(session)
         if state["state"] == "running":
             state["_stopping"].set()
-            state["_commands"].put("cancel")
+            with contextlib.suppress(queue.Full):  # a full queue: the flag stops it alone
+                state["_commands"].put_nowait("cancel")
             state["_thread"].join(timeout=max(0.0, min(wait, 300.0)))
         return {k: v for k, v in state.items() if not k.startswith("_")}
 
     def _redact(self, text: str) -> str:
-        """`text` with each root given as `<root>`: as written, in POSIX form and escaped as
-        in a repr (the paths of a Windows error)."""
+        """`text` with each root given as `<root>`: as written, in POSIX form, and escaped as in a
+        repr (the paths of an OSError) or in JSON (the lines of a sink)."""
         for root in self.roots:
-            for form in (repr(str(root))[1:-1], str(root), root.as_posix()):
+            plain, posix = str(root), root.as_posix()
+            slashed = plain.replace("\\", "\\\\")
+            forms = {plain, posix, slashed, slashed.replace("'", "\\'"), json.dumps(plain)[1:-1]}
+            for form in sorted(forms, key=len, reverse=True):  # the escaped forms first
                 text = text.replace(form, "<root>")
         return text
 
@@ -359,7 +370,7 @@ class Tools:
         raw: dict[str, Any],
         device: str | None,
         slots: dict[str, str] | None,
-        commands: queue.SimpleQueue[str | None],
+        commands: queue.Queue[str | None],
     ) -> None:
         from tysirai.runtime.pipeline import run
 
@@ -376,6 +387,11 @@ class Tools:
         except Exception as exc:  # the agent reads the failure through stream_read
             state.update(state="failed", error=f"{type(exc).__name__}: {self._redact(str(exc))}")
         finally:
+            while True:  # the commands never read are dropped, then the thread ends
+                try:
+                    commands.get_nowait()
+                except queue.Empty:
+                    break
             commands.put(None)  # ends the command thread of the pipeline
 
     # --- evaluate and run_status ------------------------------------------------------------

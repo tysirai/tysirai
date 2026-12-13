@@ -257,3 +257,24 @@ def test_the_roots_are_hidden_in_every_form(tmp_path: Path) -> None:
     with pytest.raises(ToolError) as error:
         tools.stream_start("bad.json")
     assert str(root) not in str(error.value) and root.as_posix() not in str(error.value)
+
+
+def test_quoted_roots_sink_lines_and_full_queues(tmp_path: Path) -> None:
+    import queue
+
+    root = tmp_path / "it's"
+    root.mkdir()
+    tools = Tools([root], allow_stream=True)
+    escaped = str(root).replace("\\", "\\\\").replace("'", "\\'")  # repr with both quotes
+    assert tools._redact(f"[Errno 2] '{escaped}/x\"y'") == "[Errno 2] '<root>/x\"y'"
+    (root / "streams" / "s").mkdir(parents=True)
+    header = {"provenance": {"m": {"model": f"file://{root.as_posix()}/model"}}}
+    (root / "streams" / "s" / "out.jsonl").write_text(json.dumps(header) + "\n", encoding="utf-8")
+    commands: queue.Queue[str | None] = queue.Queue(1)
+    tools._sessions["s"] = {"session": "s", "state": "running", "_commands": commands,
+                            "sinks": {"log": "streams/s/out.jsonl"}, "_jsonl": ["log"]}  # fmt: skip
+    line = tools.stream_read("s")["lines"][0]
+    assert line["provenance"]["m"]["model"] == "file://<root>/model"
+    tools.stream_command("s", "pause")
+    with pytest.raises(ToolError, match="commands wait already"):
+        tools.stream_command("s", "resume")
