@@ -31,6 +31,8 @@ import os
 import re
 import shutil
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -70,6 +72,16 @@ logger = logging.getLogger(__name__)
 KEEP = frozenset({".gitattributes", "README.md"})
 """Files of the repository head that publishing never removes (README.md is exported)."""
 _TAG = re.compile(r"v[1-9][0-9]*")
+# the base error of the HTTP library of huggingface_hub (httpx, or httpx2 in 2.x): its
+# transport errors (connection, timeout) are not an OSError, unlike the HTTP errors of the Hub
+_HTTP_ERROR: type[Exception] = next(
+    (
+        c
+        for c in HfHubHTTPError.__mro__
+        if c.__name__ == "HTTPError" and c.__module__ != "requests.exceptions"
+    ),
+    OSError,
+)
 
 
 class HuggingFaceHost:
@@ -103,6 +115,18 @@ class HuggingFaceHost:
     def _offline() -> bool:
         return bool(hf_constants.HF_HUB_OFFLINE)
 
+    @staticmethod
+    @contextmanager
+    def _reached(repo: str) -> Iterator[None]:
+        """A failure to reach the Hub (connection, timeout) as a `HostError`; the HTTP errors
+        of the Hub (`HfHubHTTPError`, an `OSError`) pass unchanged."""
+        try:
+            yield
+        except _HTTP_ERROR as exc:
+            if isinstance(exc, OSError):
+                raise
+            raise HostError(f"{repo}: the Hugging Face Hub cannot be reached") from exc
+
     def versions(self, repo: str) -> list[str]:
         """Version tags of the repository, oldest first (cached versions when offline)."""
         self._check_repo(repo)
@@ -111,14 +135,16 @@ class HuggingFaceHost:
             found = [p.name for p in base.glob("v*") if (p / MANIFEST).is_file()]
             return sorted((v for v in found if _TAG.fullmatch(v)), key=version_number)
         try:
-            refs = self.api.list_repo_refs(repo)
+            with self._reached(repo):
+                refs = self.api.list_repo_refs(repo)
         except RepositoryNotFoundError:
             return []
         tags = [t.name for t in refs.tags if _TAG.fullmatch(t.name)]
         return sorted(tags, key=version_number)
 
     def _tag_commit(self, repo: str, version: str) -> str | None:
-        refs = self.api.list_repo_refs(repo)
+        with self._reached(repo):
+            refs = self.api.list_repo_refs(repo)
         for tag in refs.tags:
             if tag.name == version:
                 return str(tag.target_commit)
@@ -142,7 +168,8 @@ class HuggingFaceHost:
         if commit is None:
             raise NotFoundError(f"{repo}@{version} not found on {self.name!r}")
         try:
-            path = self.api.hf_hub_download(repo, MANIFEST, revision=commit)
+            with self._reached(repo):
+                path = self.api.hf_hub_download(repo, MANIFEST, revision=commit)
         except (EntryNotFoundError, RevisionNotFoundError) as exc:
             raise IntegrityError(f"{repo}@{version} has no {MANIFEST}") from exc
         record = _read_manifest(Path(path), version)
@@ -205,7 +232,8 @@ class HuggingFaceHost:
             raise HostError(f"{resolved.repo}@{resolved.version} is not cached and HF is offline")
         if rel not in resolved.files:  # before a download of a file that is not ours
             raise IntegrityError(f"{rel} is not a file of the version")
-        path = self.api.hf_hub_download(resolved.repo, rel, revision=resolved.revision)
+        with self._reached(resolved.repo):
+            path = self.api.hf_hub_download(resolved.repo, rel, revision=resolved.revision)
         return check_bytes(rel, Path(path).read_bytes(), resolved.files)
 
     def publish(self, folder: Path, repo: str, version: str) -> Resolved:

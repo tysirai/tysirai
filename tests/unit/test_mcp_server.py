@@ -376,3 +376,24 @@ def test_a_license_lookup_never_gives_a_path_of_the_host(monkeypatch: pytest.Mon
         licenses, unknown = _model_licenses("tysirai/x@v1")
         assert licenses is None and unknown is not None
         assert reason in unknown and "secret" not in unknown
+
+
+def test_a_hub_that_cannot_be_reached_gives_a_host_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.hosts.resolver
+    from tysirai.hosts import huggingface
+    from tysirai.hosts.base import HostError
+    from tysirai.mcp_server import _model_licenses
+
+    class Unreachable:
+        def list_repo_refs(self, repo: str) -> Any:
+            raise huggingface._HTTP_ERROR("the connection timed out")  # not an OSError
+
+    monkeypatch.setattr(huggingface.HuggingFaceHost, "_offline", staticmethod(lambda: False))
+    host = huggingface.HuggingFaceHost("hf", "tysirai", cache=tmp_path, api=Unreachable())
+    with pytest.raises(HostError, match="cannot be reached"):
+        host.versions("tysirai/x")
+    monkeypatch.setattr(tysirai.hosts.resolver, "open_hosts", lambda: [host])
+    licenses, unknown = _model_licenses("tysirai/x@v1")  # one model fails, the search goes on
+    assert licenses is None and unknown == "the host cannot be read"
