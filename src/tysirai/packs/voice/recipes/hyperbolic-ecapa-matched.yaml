@@ -1,0 +1,12 @@
+# Ported from the KinshipVoice code: train.py --config hyperbolic_only --match-demographics --neg-ratio 3, front end ecapa.
+recipe: pairs/1
+model: graphs/hyperbolic.json
+slots: {speaker: tysirai/ECAPA-Speaker@v1}
+protocol: voice/kinship-matched@v1
+split: train
+triplets:
+  file: train/kinshipvoice-matched-train-seed{seed}.csv
+  sha256: {0: 2190add13604b8460d367fe1c316ebe3f22f7c46e7f6dee0de6c762a871c5314}
+head: head
+seed: 0
+settings: {}

@@ -14,4 +14,5 @@ from tysirai.core.taxonomy import register_blueprint, register_taxonomy
 register_taxonomy(files("tysirai.packs.voice") / "taxonomy.yaml")
 register_blueprint(files("tysirai.packs.voice") / "blueprints" / "audio-speaker-embedding.yaml")
 
+from tysirai.packs.voice import kinship as kinship  # noqa: E402
 from tysirai.packs.voice import speakers as speakers  # noqa: E402  (registers the nodes)

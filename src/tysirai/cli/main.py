@@ -600,6 +600,9 @@ def train_command(
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
+    seed: Annotated[
+        int | None, typer.Option(help="The seed of a pairs/1 recipe (its triplets file too).")
+    ] = None,
 ) -> None:
     """Train the model of a recipe (needs the train extra); the model is written to OUT/model."""
     from pydantic import ValidationError
@@ -612,7 +615,7 @@ def train_command(
     try:
         folder = train(
             recipe, out, resume=resume, device=device, stop_after=stop_after,
-            trust_code=trust_code, progress=lambda m: errors.print(escape(m)),
+            trust_code=trust_code, progress=lambda m: errors.print(escape(m)), seed=seed,
         )  # fmt: skip
     except ImportError as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai[train]'")

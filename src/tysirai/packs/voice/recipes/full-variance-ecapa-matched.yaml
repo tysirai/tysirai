@@ -1,0 +1,17 @@
+# Ported from the KinshipVoice code: train.py --config full --match-demographics --neg-ratio 3, front end ecapa.
+recipe: pairs/1
+model: graphs/full.json
+slots: {speaker: tysirai/ECAPA-Speaker@v1}
+protocol: voice/kinship-matched@v1
+split: train
+triplets:
+  file: train/kinshipvoice-matched-train-seed{seed}.csv
+  sha256:
+    0: 2190add13604b8460d367fe1c316ebe3f22f7c46e7f6dee0de6c762a871c5314
+    1: 61652f6efc78c75591485c11039283282e3f6366f57280fe348aae5db0e4f838
+    2: 52c2f07260db9556bd62c1e5e499c10a0215710f8ed70321e0dc1fec50fe7fd6
+    3: 4ae658ff47ad85e8292ced6889bdcc5940d7b631105c5bb1dc074030fd992f1e
+    4: 4578f5724f8d7130556a000d86e78a63bcb88c004d42acda9598f97d2563cd83
+head: head
+seed: 0
+settings: {anti_collapse: variance, grl_lambda: 1.0, recon_weight: 1.0}

@@ -202,7 +202,11 @@ identity holds that hash, so a changed file is a new version. A clip is written
 `<key>/<role>`: the sample whose layer `key` has that value, and its media `clips[role]`
 (`P0001/parent`). The evaluator feeds every clip of the trials to the model, alone or as a
 list of clips of different lengths when the model takes one (`ragged`), never padded, and
-scores each trial with the cosine similarity of the two embeddings (`prediction`). The run
+scores each trial with the cosine similarity of the two embeddings (`prediction`). A model
+with the outputs `left` and `right` (a trained head, `tysirai.packs.voice.kinship`) scores
+its own trials instead: each clip gives its representation as the left and as the right clip
+of a trial, and the node that gives `left` scores the trials with its method
+`score(left, right)` (for example the negative entailment energy of a hyperbolic head). The run
 records one row per trial: `left`, `right`, `label`, the score as `prediction`, the layer
 `target` of the left sample as `group`, and the two sample ids as `samples`; a trial with a
 clip whose embedding is not finite is counted in `failures` and not scored. `limit` keeps the
@@ -251,3 +255,22 @@ binary:
 
 A sample without a prediction is counted in `failures` and not scored. `by` names a layer of the dataset card, and every scored sample needs a value of it. Leaderboards do not rank binary metrics yet: a binary protocol gives runs, not a ranked board. Hand-computed cases and
 scikit-learn as the oracle are in `tests/unit/test_binary_metrics.py`.
+
+## 12. `voice/kinship-matched@v1` and `voice/kinship-legacy@v1`
+
+Parent-child trials of the test split of KinshipVoice (`tysirai/KinshipVoice-Kinship@v1`,
+Bekhouche et al.), clips named `<pair_id>/parent` and `<pair_id>/child`.
+
+1. `voice/kinship-matched@v1` (the primary protocol of the paper): 315 positives, each genuine
+   pair once, and 901 negatives, up to 3 per positive, from other families of the split with
+   the same relation type and child gender whose child shares the parent's ISO country and at
+   least one ISO language. Positives whose own parent and child do not match, or that have no
+   eligible negative, are left out. Primary metric `eer`.
+2. `voice/kinship-legacy@v1`: one negative per positive, matched on relation type and child
+   gender only (417 and 417), as earlier work on kinship from voice; a metadata-only baseline
+   reaches an EER of 0.122 on these trials in the paper, so a comparison of models uses the
+   matched protocol. Primary metric `eer_roc`.
+
+The trials are those of seed 0 of the paper's code (`protocol/negatives.csv.gz`), exported from
+its `PairSet.parent_child_pairs` and checked against its EERs. The speaker models of the voice
+pack give the paper's zero-shot numbers ([Voice models](voice-models.md), Section 3).

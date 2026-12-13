@@ -1,0 +1,12 @@
+# Ported from the KinshipVoice code: train.py --config euclidean_affine, front end redimnet.
+recipe: pairs/1
+model: graphs/affine.json
+slots: {speaker: tysirai/ReDimNet-B2-Speaker@v1}
+protocol: voice/kinship-legacy@v1
+split: train
+triplets:
+  file: train/kinshipvoice-legacy-train-seed{seed}.csv
+  sha256: {0: acc94c0ec5d2482d89c5357b003036b78099ffe7a7a7a74ac6ee1c6aafb712b3}
+head: head
+seed: 0
+settings: {}

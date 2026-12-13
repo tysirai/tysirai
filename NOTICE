@@ -228,12 +228,16 @@ This product includes software ported from the following projects:
   Used in src/tysirai/packs/voice/redimnet/layers/attention.py: the multi-head attention of
   Wav2Vec2 (BartAttention) and the activations of activations.py.
 
-- A speaker verification evaluation code (evaluate.py, tar_at_far.py)
+- A speaker verification evaluation code (evaluate.py, tar_at_far.py, model.py,
+  losses.py, hyperbolic.py, nullspace.py, train.py)
   Copyright (c) 2026 Salah Eddine Bekhouche and co-authors
   Licensed under the MIT License (the permission notice is the one given above for
   crnn.pytorch, with this copyright line).
   Used in src/tysirai/eval/metrics/verification.py: the equal error rate, its bootstrap
   interval and the TAR at a FAR, as evaluate.py and tar_at_far.py compute them.
+  Used in src/tysirai/packs/voice/kinship.py: the kinship heads (affine map, TripletNet,
+  disentangling bottleneck, null-space projection, hyperbolic cones) and their training
+  loops, ported from model.py, losses.py, hyperbolic.py, nullspace.py and train.py.
 
 - scikit-learn (https://github.com/scikit-learn/scikit-learn)
   Copyright (c) 2007-2026 The scikit-learn developers

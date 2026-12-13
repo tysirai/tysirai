@@ -1,0 +1,35 @@
+{
+ "schema": "graph/1",
+ "inputs": {
+  "audio": "audio"
+ },
+ "slots": {
+  "speaker": "tysirai/ECAPA-Speaker@v1"
+ },
+ "nodes": {
+  "speaker": {
+   "type": "graph",
+   "source": "${speaker}",
+   "inputs": {
+    "audio": "audio"
+   }
+  },
+  "head": {
+   "type": "voice.KinshipHyperbolic@1",
+   "args": {
+    "dim": 192,
+    "stage1": "disentangle",
+    "genders": 2,
+    "languages": 108
+   },
+   "inputs": {
+    "embedding": "speaker:embedding"
+   }
+  }
+ },
+ "outputs": {
+  "embedding": "speaker:embedding",
+  "left": "head:left",
+  "right": "head:right"
+ }
+}
