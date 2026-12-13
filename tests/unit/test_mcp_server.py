@@ -354,3 +354,25 @@ def test_search_models_by_the_license_of_their_weights(
     assert not (tmp_path / "cache" / "tysirai").exists()  # cards read alone, no weights
     assert Tools([root]).search("open", license="unknown") == []  # no card: matches no license
     assert Tools([root]).search("nocard", license="") == []
+
+
+def test_a_license_lookup_never_gives_a_path_of_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tysirai.hosts.resolver
+    from tysirai.core.model import IntegrityError
+    from tysirai.hosts.base import HostError
+    from tysirai.mcp_server import _model_licenses
+
+    for error, reason in [
+        (IntegrityError("manifest of v1 cannot be read: /cache/secret"), "do not match"),
+        (HostError("cannot list /store/secret"), "host cannot be read"),
+        (OSError("/store/secret: permission denied"), "card cannot be read"),
+    ]:
+
+        def failing(*args: Any, error: Exception = error) -> Any:
+            raise error
+
+        monkeypatch.setattr(tysirai.hosts.resolver, "resolve", failing)
+        monkeypatch.setattr(tysirai.hosts.resolver, "open_hosts", lambda: [])
+        licenses, unknown = _model_licenses("tysirai/x@v1")
+        assert licenses is None and unknown is not None
+        assert reason in unknown and "secret" not in unknown

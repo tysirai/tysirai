@@ -383,7 +383,7 @@ def _model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
     import yaml
 
     from tysirai.core.model import IntegrityError
-    from tysirai.hosts.base import FileReader, HostError
+    from tysirai.hosts.base import FileReader, HostError, NotFoundError
     from tysirai.hosts.names import RefError, parse_ref
     from tysirai.hosts.resolver import open_hosts, resolve
     from tysirai.models.cards import CARD_NAME, CardError, ModelCard
@@ -399,10 +399,16 @@ def _model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
         card = ModelCard.parse(yaml.safe_load(data), name)
     except yaml.YAMLError:
         return None, "the card is not valid YAML"
-    except OSError:  # its text can hold a path of the host: never given to the agent
-        return None, "the card cannot be read"
-    except (RefError, HostError, IntegrityError, CardError) as exc:
+    # only the errors that name the model keep their text; the others can hold a path of the
+    # host or of its cache, never given to the agent
+    except (RefError, NotFoundError, CardError) as exc:
         return None, str(exc)
+    except OSError:
+        return None, "the card cannot be read"
+    except IntegrityError:
+        return None, "the files of the model do not match their record"
+    except HostError:
+        return None, "the host cannot be read"
     return card.licenses.model_dump(mode="json"), None
 
 
