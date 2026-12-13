@@ -139,13 +139,14 @@ def train(
             part = mark.with_name(mark.name + ".tmp")
             part.write_text(blob + "\n", encoding="utf-8")
             os.replace(part, mark)
-    ids = _ids_hashes(recipe, data, val_data)
+    lists = _read_ids(recipe, data, val_data)  # read once: the bytes hashed are those used
+    ids = {k: hashlib.sha256(v).hexdigest() for k, v in lists.items()}
     _check_ids(out / "ids.json", ids, resume and checkpoint.latest(ckpt_dir) is not None)
     (input_name,) = _single_input(model)
-    rows = data if data is not None else _data(recipe.data.train, recipe)
+    rows = data if data is not None else _data(recipe.data.train, recipe, lists)
     checked = val_data
     if checked is None and recipe.data.val:
-        checked = _data(recipe.data.val, recipe)
+        checked = _data(recipe.data.val, recipe, lists)
     if recipe.data.val and len(checked) == 0:
         raise TrainingError("the validation splits have no row")
     if recipe.data.filter_targets:
@@ -309,7 +310,7 @@ def _single_input(model: GraphModel) -> list[str]:
     return names
 
 
-def _data(splits: list[TrainSplit], recipe: Recipe) -> Any:
+def _data(splits: list[TrainSplit], recipe: Recipe, lists: dict[str, bytes]) -> Any:
     from datasets import concatenate_datasets
 
     from tysirai.data.loaders import load_dataset
@@ -318,18 +319,19 @@ def _data(splits: list[TrainSplit], recipe: Recipe) -> Any:
     for s in splits:
         rows = load_dataset(s.dataset, s.split)
         if s.ids is not None:
-            rows = select_ids(rows, str(recipe.data.id), Path(s.ids))
+            text = lists[s.ids].decode("utf-8")
+            rows = _select(rows, str(recipe.data.id), text, Path(s.ids).name)
         parts.append(rows)
     return parts[0] if len(parts) == 1 else concatenate_datasets(parts)
 
 
-def _ids_hashes(recipe: Recipe, data: Any, val_data: Any) -> dict[str, str]:
-    """The sha256 of each `ids` file the run reads, by its path in the recipe."""
+def _read_ids(recipe: Recipe, data: Any, val_data: Any) -> dict[str, bytes]:
+    """The bytes of each `ids` file the run reads, by its path in the recipe."""
     splits = (recipe.data.train if data is None else []) + (
         recipe.data.val if val_data is None else []
     )
     return {
-        s.ids: hashlib.sha256(Path(s.ids).read_bytes()).hexdigest()
+        s.ids: Path(s.ids).read_bytes()
         for s in splits
         if s.ids is not None
     }
@@ -351,16 +353,20 @@ def _check_ids(mark: Path, ids: dict[str, str], restoring: bool) -> None:
 def select_ids(rows: Any, column: str, path: Path) -> Any:
     """The rows whose `column` value is one of the ids of `path` (one per line), in the order
     of the rows. An id of the file that no row has is refused."""
+    return _select(rows, column, path.read_text(encoding="utf-8"), path.name)
+
+
+def _select(rows: Any, column: str, text: str, name: str) -> Any:
     if column not in rows.column_names:
         raise TrainingError(f"data.id: no column {column!r}; the data has {rows.column_names}")
-    wanted = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()]
+    wanted = [line.strip() for line in text.splitlines()]
     wanted = [w for w in wanted if w]
     if len(set(wanted)) != len(wanted):
-        raise TrainingError(f"{path.name}: an id is listed more than once")
+        raise TrainingError(f"{name}: an id is listed more than once")
     values = [str(v) for v in rows[column]]
     missing = sorted(set(wanted) - set(values))
     if missing:
-        raise TrainingError(f"{path.name}: {len(missing)} ids are not in the data: {missing[:3]}")
+        raise TrainingError(f"{name}: {len(missing)} ids are not in the data: {missing[:3]}")
     keep = set(wanted)
     return rows.select([i for i, v in enumerate(values) if v in keep])
 
