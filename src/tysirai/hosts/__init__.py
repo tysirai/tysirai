@@ -1,12 +1,14 @@
 """Hosts and external services, reached through interfaces.
 
 - `names`: logical names (`tysirai/CRNN-STR@v1`) and explicit addresses.
-- `base`: the `Store`, `Publisher`, `Archive`, `Tracker` and `Launcher` interfaces.
+- `base`: the `Store` (with the optional `FileReader`), `Publisher`, `Archive`, `Tracker` and
+  `Launcher` interfaces.
 - `config`: hosts of the user configuration, in resolution order.
 - `integrity`: SHA-256 of files.
 """
 
 from tysirai.hosts.base import (
+    FileReader,
     HostError,
     NotFoundError,
     Publisher,
@@ -20,6 +22,7 @@ from tysirai.hosts.names import LATEST, Ref, parse_ref
 
 __all__ = [
     "LATEST",
+    "FileReader",
     "HostConfig",
     "HostError",
     "IntegrityError",
