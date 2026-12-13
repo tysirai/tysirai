@@ -184,8 +184,9 @@ def train_pairs(
             _embedded(data[row][media], media)  # bytes in the split only
         say(f"embedding {len(wanted)} clips")
         with torch.inference_mode():
+            raw = protocol.model_copy(update={"prediction": "embedding"})  # not a role output
             found, _ = _embed_clips(
-                model, protocol, sorted(set(wanted.values())), data, torch.device(device), 32
+                model, raw, sorted(set(wanted.values())), data, torch.device(device), 32
             )
         missing = [n for n in names if found[wanted[n]] is None]
         if missing:
@@ -193,7 +194,7 @@ def train_pairs(
         embeddings = {n: found[wanted[n]] for n in names}
 
     def stack(column: str) -> torch.Tensor:
-        return torch.stack([embeddings[r[column]].float().cpu() for r in rows])
+        return torch.stack([embeddings[r[column]].detach().float().cpu() for r in rows])
 
     def codes(column: str) -> torch.Tensor:
         return torch.tensor([int(r[column]) for r in rows])

@@ -532,6 +532,13 @@ def test_a_head_trains_the_same_way_twice(case: int) -> None:
     assert first.score(out["left"], out["right"]).shape == (5,)
 
 
+def test_the_tripletnet_trains_when_one_triplet_is_left_over() -> None:
+    from tysirai.packs.voice.kinship import KinshipTripletNet
+
+    head = KinshipTripletNet(8)
+    head.fit(_triplets(33), seed=0, epochs=1)  # batches of 32, then one row: skipped
+
+
 def test_the_null_space_removes_gender() -> None:
     pytest.importorskip("sklearn")
     from tysirai.packs.voice.kinship import KinshipHyperbolic

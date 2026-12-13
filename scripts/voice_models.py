@@ -349,9 +349,10 @@ def cmd_parity(options: argparse.Namespace) -> None:
     import tysirai.packs.voice  # noqa: F401  (the speaker nodes)
     from tysirai.core.model import GraphModel
     from tysirai.data.audio import decode_audio
+    from tysirai.models.safety import load_checkpoint
 
     model = GraphModel.from_pretrained(Path(options.staging) / options.name).eval()
-    cached = torch.load(options.embeddings, map_location="cpu", weights_only=True)
+    cached = load_checkpoint(options.embeddings)  # the version gate and pickle scan
     with open(options.pairs, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     paths = sorted({r[k] for r in rows for k in ("parent_audio_path", "child_audio_path")})

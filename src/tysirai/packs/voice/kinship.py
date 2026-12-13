@@ -490,6 +490,8 @@ class KinshipTripletNet(_Head):
             idx = torch.randperm(n)
             for s in range(0, n, 32):
                 b = idx[s : s + 32]
+                if len(b) < 2:  # BatchNorm cannot train on one row (the paper code fails here)
+                    continue
                 opt.zero_grad()
                 a, p, q = self.net(anchor[b]), self.net(positive[b]), self.net(negative[b])
                 pos_dist = F.pairwise_distance(a, p)
