@@ -479,6 +479,7 @@ def refreshing_run(
         assert refreshing.wait(5)  # the run ends during the refresh
 
     stream.source = source  # type: ignore[attr-defined]
+    stream.refreshing = refreshing  # type: ignore[attr-defined]
     return stream
 
 
@@ -524,7 +525,8 @@ def test_a_refresh_failing_after_an_early_close_is_a_warning(
     released_at_cleanup(monkeypatch, release)
     run = stream.run(stream.source())  # type: ignore[attr-defined]
     next(run)
-    next(run)  # both outputs; the refresh holds
+    next(run)  # both outputs
+    assert stream.refreshing.wait(5)  # type: ignore[attr-defined]  # the refresh started and holds
     with pytest.warns(RuntimeWarning, match="failed after the end of the run: .*refresh failed"):
         run.close()  # the caller stops early: the cleanup still reports the failure
 
