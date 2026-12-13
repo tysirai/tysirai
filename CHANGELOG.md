@@ -8,10 +8,6 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
-- Binary classification metrics (#265, [protocols](docs/protocols.md), Section 11): a
-  protocol with a `binary` section scores classes 0 and 1 with `accuracy`, `precision`,
-  `recall`, `f1` (with a bootstrap interval) and `specificity`, and with `binary.by` also per
-  value of a layer, with `f1_macro_by` the mean F1 over the values.
 - Video media (#261, [data](docs/data.md)): a `video` media of a parquet card is read
   undecoded, and `tysirai.data.video.decode_video` gives every frame of a clip as uint8 RGB
   `(T, 3, H, W)` with PyAV. The `video` extra installs PyAV.
