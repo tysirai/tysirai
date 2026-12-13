@@ -16,7 +16,7 @@ from tysirai.core.types import Tensor
 from tysirai.nodes.glue import Mean
 from tysirai.nodes.heads import MLPHead
 from tysirai.nodes.video import R3D18, TemporalTokens, VideoMAE, VideoMAEClassifierHead
-from tysirai.packs.blink.nodes import TDM, TemporalEncoder
+from tysirai.packs.blink.nodes import TDM, TDMNonlinear, TemporalEncoder
 
 transformers = pytest.importorskip("transformers")
 GRAPHS = Path(__file__).parents[2] / "src" / "tysirai" / "packs" / "blink" / "graphs"
@@ -34,6 +34,23 @@ def test_tdm_adds_the_projected_differences_and_repeats_the_last() -> None:
     assert torch.equal(node(tokens=h)["tokens"], h + d)
     one = torch.ones(2, 1, 2)
     assert torch.equal(node(tokens=one)["tokens"], one)  # no difference with one step
+
+
+def test_tdm2_adds_gelu_of_the_differences_through_two_layers() -> None:
+    node = TDMNonlinear(dim=2)
+    first, _, second = node.diff_mlp
+    with torch.no_grad():
+        for layer in (first, second):
+            layer.weight.copy_(torch.eye(2))
+            layer.bias.zero_()
+        second.bias.fill_(0.5)
+    h = torch.tensor([[[0.0, 1.0], [1.0, -1.0], [4.0, 4.0]]])
+    d = torch.tensor([[[1.0, -2.0], [3.0, 5.0], [3.0, 5.0]]])
+    out = node(tokens=h)["tokens"]
+    assert torch.allclose(out, h + torch.nn.functional.gelu(d) + 0.5)
+    assert out[0, 0, 1] != h[0, 0, 1] - 2.0 + 0.5  # not linear: GELU(-2) is not -2
+    one = torch.ones(2, 1, 2)
+    assert torch.equal(node(tokens=one)["tokens"], one)
 
 
 def test_temporal_tokens_average_the_patches_of_each_step() -> None:
