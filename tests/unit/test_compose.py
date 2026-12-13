@@ -265,6 +265,28 @@ def test_a_stack_param_must_not_hide_a_component_param() -> None:
         flatten(stack, {"det": part})
 
 
+def test_the_runtime_section_of_a_stack_names_the_inlined_nodes(parts: dict[str, str]) -> None:
+    doc = json.loads(json.dumps(STACK))
+    doc["runtime"] = {
+        "placement": {"det": "cpu", "head": "cpu"},
+        "edges": {"det:feat:features": {"policy": "BATCH", "max": 4}, "images": {"policy": "FIFO"}},
+        "taps": ["det:feat:features"],
+        "deterministic": True,
+    }
+    stack = compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
+    runtime = stack.document.runtime
+    assert runtime is not None and runtime.deterministic
+    assert runtime.placement == {"det": "cpu", "head": "cpu"}  # a component names its nodes
+    assert runtime.edges["det__n:features"].policy == "BATCH" and "images" in runtime.edges
+    assert runtime.taps == ["det__n:features"]
+    stack.executor.place(runtime.placement, default="cpu")  # the keys are known to place
+    doc["runtime"] = {"edges": {"det:nope": {}}, "nodes": {"head": {"p": 1}}}
+    with pytest.raises(GraphError) as error:
+        compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
+    assert "runtime.edges.det:nope" in str(error.value)
+    assert "runtime.nodes.head: a component has no arguments" in str(error.value)
+
+
 def test_a_document_without_components_is_kept_whole() -> None:
     from tysirai.core.compose import flatten
 

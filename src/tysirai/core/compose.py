@@ -284,17 +284,27 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
             if key in params:
                 errors.append(f"params.{key}: the stack and the component {name!r} both name it")
             params[key] = f"{name}{SEP}{ref}"
+    runtime = None
+    if doc.runtime is not None:  # placement keys stay: a component names its inlined nodes
+        given = doc.runtime
+        for name in sorted(set(given.nodes) & set(parts)):
+            errors.append(f"runtime.nodes.{name}: a component has no arguments to override")
+        runtime = given.model_copy(
+            update={
+                "edges": {outer(k, f"runtime.edges.{k}"): v for k, v in given.edges.items()},
+                "taps": [outer(t, f"runtime.taps.{i}") for i, t in enumerate(given.taps)],
+            }
+        )
     if errors:
         raise GraphError(errors)
-    # shortcut: the runtime section of the stack names components, not inlined nodes, and is
-    # dropped; carry it over when the stream executor reads placements (step 1.2b).
-    return GraphDocument.model_validate(
-        {
-            "schema": "graph/1",
-            "task": doc.task,
-            "inputs": dict(doc.inputs),
-            "nodes": {n: s.model_dump(exclude_none=True) for n, s in nodes.items()},
-            "outputs": outputs,
-            "params": params,
-        }
-    )
+    flat = {
+        "schema": "graph/1",
+        "task": doc.task,
+        "inputs": dict(doc.inputs),
+        "nodes": {n: s.model_dump(exclude_none=True) for n, s in nodes.items()},
+        "outputs": outputs,
+        "params": params,
+    }
+    if runtime is not None:
+        flat["runtime"] = runtime.model_dump(exclude_defaults=True)
+    return GraphDocument.model_validate(flat)
