@@ -80,11 +80,18 @@ class Link:
                 self.arrived.append(self.clock())
             self._cond.notify_all()
 
-    def pin(self, value: Any) -> None:
-        """`CONSTANT`: hold `value` from now on, whatever the producer sends next."""
+    def pin(self, value: Any, check: Callable[[Any], None] | None = None) -> None:
+        """`CONSTANT`: hold `value` from now on, whatever the producer sends next. `check`
+        is given the current value first, under the lock of the link, and may refuse `value`
+        by raising; before the first value of the producer, the call waits for it."""
         if self.policy != "CONSTANT":
             raise ValueError(f"only a CONSTANT link is swapped, not a {self.policy} link")
         with self._cond:
+            self._cond.wait_for(lambda: self.closed or bool(self.items))
+            if self.closed or self.items[-1] is END:
+                raise ValueError("the stream has ended")
+            if check is not None:
+                check(self.items[-1][1])
             self.items.clear()
             self.items.append((0, value))  # readers take the value, not the number
             self.pinned = True

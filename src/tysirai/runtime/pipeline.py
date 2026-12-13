@@ -16,6 +16,7 @@ import contextlib
 import copy
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -75,7 +76,17 @@ def register_sink(name: str) -> Callable[[type], type]:
     return add
 
 
+BUILTIN_COMMANDS = frozenset({"pause", "resume", "cancel", "set", "swap"})
+MAX_SWAPS = 16
+"""Swaps that may wait at once in a stream run; a later one is ignored until one ends."""
+
+
 def register_command(name: str) -> Callable[[Callable[..., str]], Callable[..., str]]:
+    if name in BUILTIN_COMMANDS:
+        raise ValueError(
+            f"{name!r} is a command of the runtime; give the pack command another name"
+        )
+
     def add(fn: Callable[..., str]) -> Callable[..., str]:
         COMMANDS[name] = fn
         return fn
@@ -282,7 +293,28 @@ def _commands(
     started: threading.Event | None = None,
 ) -> None:
     """Live commands of a stream run: `pause`, `resume`, `cancel`, `set NODE.ARG VALUE`,
-    `swap KEY VALUE` and the commands of the packs."""
+    `swap KEY VALUE` and the commands of the packs. A swap waits for the first value of its
+    link, so the swaps run in order on one worker thread, at most `MAX_SWAPS` waiting:
+    `resume` and `cancel` are still read meanwhile."""
+    swaps: queue.Queue[str | None] = queue.Queue(MAX_SWAPS)
+    worker: threading.Thread | None = None
+
+    def swap_all() -> None:
+        while (line := swaps.get()) is not None:
+            run_line(line)
+
+    def run_line(line: str) -> None:
+        if line.split()[0] == "swap" and started is not None:  # the links exist once it starts
+            while not started.wait(0.05):
+                if stop is not None and stop.is_set():
+                    return
+        try:
+            message = command(context, line)
+        except (SystemExit, Exception) as error:  # a wrong command never stops the run
+            print(f"ignored {line.strip()!r}: {error}", file=sys.stderr)
+            return
+        print(message, file=sys.stderr)
+
     for line in lines:
         words = line.split()
         if not words:
@@ -294,17 +326,24 @@ def _commands(
         if words == ["cancel"] and stop is not None:  # no new frame; those in flight finish
             stop.set()
             print("cancelled", file=sys.stderr)
-            return
-        if words[0] == "swap" and started is not None:  # the links exist once the run starts
-            while not started.wait(0.05):
-                if stop is not None and stop.is_set():
-                    return
-        try:
-            message = command(context, line)
-        except (SystemExit, Exception) as error:  # a wrong command never stops the run
-            print(f"ignored {line.strip()!r}: {error}", file=sys.stderr)
+            break
+        if words[0] == "swap":
+            try:
+                if worker is None:
+                    worker = threading.Thread(target=swap_all, daemon=True)
+                    worker.start()
+                swaps.put_nowait(line)
+            except (RuntimeError, queue.Full) as error:  # the reader goes on with the next lines
+                worker = worker if worker is not None and worker.is_alive() else None
+                print(
+                    f"ignored {line.strip()!r}: {str(error) or 'too many swaps wait'}",
+                    file=sys.stderr,
+                )
             continue
-        print(message, file=sys.stderr)
+        run_line(line)
+    if worker is not None:  # a waiting swap ends with the run, which closes its links
+        swaps.put(None)
+        worker.join()
 
 
 def provenance(model: Any) -> dict[str, Any]:
