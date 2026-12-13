@@ -31,7 +31,7 @@ With `realtime`, a file is read at its own frame rate in `--stream` mode, as a c
 | Type | Arguments | Inputs |
 |---|---|---|
 | `io.JSONL@1` | `path`; `rows` (one line per row of this input); `header` (true) | any; tensors are written as lists, NaN as null |
-| `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source); `label` | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
+| `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source; 30 when a camera gives none or its first open fails, so give it for a camera that may start late); `label` | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
 | `io.Window@1` | `title`; `label` | as `io.VideoWriter@1`; `q` in the window ends the run |
 | `face.DemoLog@1` | `path`; `min_quality`; `gallery` (the gallery node, `gallery`) | `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and `identity`, `similarity`, `gallery`: one line per face, as the [face demo](face-demo.md) log |
 | `face.DemoVideo@1` | `path`; `fps`; `min_quality`; `gallery` | `images` and the inputs of `face.DemoLog@1` but `frame` and `time`: the face demo video |
