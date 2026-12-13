@@ -145,11 +145,8 @@ def train(
     if recipe.data.val and len(checked) == 0:
         raise TrainingError("the validation splits have no row")
     if recipe.data.filter_targets:
-        fits = target_filter(
-            recipe.loss.type, model, recipe.loss.logits, _frames(model, rows, recipe, input_name)
-        )
         before = len(rows)
-        rows = rows.filter(fits, input_columns=recipe.data.target)
+        rows = _filter_targets(rows, model, recipe, input_name)
         say(f"filter_targets: kept {len(rows)} of {before} samples")
     batches_per_epoch = len(rows) // recipe.batch_size
     if batches_per_epoch == 0:
@@ -286,16 +283,33 @@ def _model(recipe: Recipe, trust_code: bool) -> tuple[GraphModel, str | None]:
     return model, blob
 
 
-def _frames(model: GraphModel, rows: Any, recipe: Recipe, input_name: str) -> int:
-    """Frames of the scores of the loss, measured on the first sample.
+def _filter_targets(rows: Any, model: GraphModel, recipe: Recipe, input_name: str) -> Any:
+    """The rows whose target fits the frames of the loss scores of their own image. With
+    `data.resize` every image gives the same count, measured on the first one; without it the
+    count is measured once per input size, so each image is decoded."""
+    checks: dict[int, Callable[[str], bool]] = {}
 
-    shortcut: one count for all samples, exact with `data.resize`; without it, wider images
-    can have more frames. Measure per sample if a recipe needs it.
-    """
-    images = _images(rows[[0]][recipe.data.media], recipe, model, input_name)
-    with torch.no_grad():
-        scores = model.executor.run({input_name: images})["values"][recipe.loss.logits]
-    return int(scores.shape[1])
+    def fits(target: str, frames: int) -> bool:
+        if frames not in checks:
+            checks[frames] = target_filter(recipe.loss.type, model, recipe.loss.logits, frames)
+        return checks[frames](target)
+
+    seen: dict[tuple[int, ...], int] = {}
+
+    def count(value: Any) -> int:
+        images = _images([value], recipe, model, input_name)
+        shape = tuple(images[0].shape)
+        if shape not in seen:
+            with torch.no_grad():
+                out = model.executor.run({input_name: images})["values"][recipe.loss.logits]
+            seen[shape] = int(out.shape[1])
+        return seen[shape]
+
+    media, target = recipe.data.media, recipe.data.target
+    if recipe.data.resize is not None:
+        frames = count(rows[0][media])
+        return rows.filter(lambda t: fits(t, frames), input_columns=target)
+    return rows.filter(lambda t, v: fits(t, count(v)), input_columns=[target, media])
 
 
 def _single_input(model: GraphModel) -> list[str]:
