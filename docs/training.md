@@ -87,6 +87,30 @@ Speed on one L4, batches of 192 crops of 32 x 100, random inputs, without data l
 
 Only the two P4B2 graphs were trained.
 
+### 1.3 Video clips, augmentation, validation and seeds
+
+```yaml
+data:
+  train: [{dataset: lab/Clips@v1, split: train, ids: splits/13/train-sub.txt}]
+  val: [{dataset: lab/Clips@v1, split: train, ids: splits/13/val.txt}]
+  id: path                          # the column matched against the ids files
+  media: video                      # a clip column
+  target: label
+  augment: {hflip: 0.5, brightness: [0.8, 1.2], contrast: [0.8, 1.2], redraw: per_run}
+loss: {type: cross_entropy, logits: head:logits}
+epochs: 5                           # instead of steps
+select: {metric: f1, mode: max}
+seeds: [42, 43, 44, 45, 46]
+```
+
+1. **Clips.** A clip read without decoding (a `video` column of a parquet card, or bytes) is decoded with `tysirai.data.video.decode_video` into uint8 frames `(T, 3, H, W)`. Clips of different lengths go to the graph as a list, so the graph starts with `video.SampleOrPad@1` ([video nodes](video-nodes.md)).
+2. **Sample ids.** `ids` names a file with one sample id per line, as written by `scripts/blink_validation_split.py`; only these rows of the split are used, in the order of the split. `data.id` is the column the ids are matched against. An id that no row has is refused.
+3. **Augmentation**, training rows only, in this order: a horizontal flip with probability `hflip`, then a brightness factor and a contrast factor drawn uniformly in their ranges (`torchvision.transforms.v2.functional`). A row gets one draw, applied to all frames of a clip. The draw depends only on the seed, the row number in the training rows and, with `redraw: per_epoch`, the epoch; with `per_run` (the default) a row keeps its draw for the whole run. A resumed run therefore gets the same rows as a run that was never stopped.
+4. **Epochs.** `epochs` replaces `steps` (one of the two): `epochs` times the number of full batches of the training rows. The schedule decays to zero at the last step.
+5. **Validation.** After every epoch, the validation rows are run without augmentation, and the argmax of `loss.logits` is scored against `target` with the binary metrics of the protocols ([protocols](protocols.md), Section 11): `accuracy`, `precision`, `recall`, `f1`, `specificity`. It needs a `cross_entropy` loss and classes 0 and 1.
+6. **Selection.** With `select`, the model saved in `model/` is the one of the epoch with the best value of `metric` (`mode: max` or `min`); a tie keeps the earlier epoch, and an epoch whose metric is undefined is never chosen. `train.json` names the selected epoch and step.
+7. **Seeds.** With `seeds`, each seed runs as a recipe with that `seed` into its own folder `<out>/seed-<seed>/`. The seed fixes the order of the samples, the augmentation draws and the new weights.
+
 ## 2. Output folder
 
 | File | Content |
@@ -97,16 +121,18 @@ Only the two P4B2 graphs were trained.
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
 | `train.json` | model source, steps, framework version, environment; for a graph file, its git blob id (`graph_blob`) |
 | `graph.blob` | the git blob id of the graph file when the run started; a resume after the file changed is refused |
+| `val.jsonl` | with validation splits, one line per epoch: `epoch`, `step`, `n` and the five binary metrics; a checkpoint is written after each of these epochs |
 
 ## 3. Exact resume
 
-The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the random states, so a run stopped and resumed gives the same steps as a run that was never stopped. `--stop-after N` stops after N steps with a checkpoint, for jobs with a time limit; `--resume` continues from the last checkpoint and drops the log lines written after it.
+The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the random states, so a run stopped and resumed gives the same steps as a run that was never stopped. `--stop-after N` stops after N steps with a checkpoint, for jobs with a time limit; `--resume` continues from the last checkpoint and drops the log and validation lines written after it.
 
 ## 4. Limits of this version
 
 1. One device; multi-GPU training (DDP, FSDP) comes with step 1.1b.
-2. No augmentation in the recipe yet; the joint transforms of `tysirai.data.transforms` are for use in code.
-3. No validation during training: evaluate the trained model with `tysirai evaluate file://<out>/model --protocol ...`.
+2. Augmentation in the recipe is limited to a flip, brightness and contrast (Section 1.3); the joint transforms of `tysirai.data.transforms` are for use in code.
+3. Validation during training scores binary classes only; evaluate other tasks with `tysirai evaluate file://<out>/model --protocol ...`.
+4. The `ids` files are not part of the recipe identity: a resume does not check that they are unchanged.
 
 ## 5. Training record on the Hub
 

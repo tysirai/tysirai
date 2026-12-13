@@ -163,7 +163,7 @@ def test_the_command_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     recipe = _recipe(tmp_path, steps=2)
     path = tmp_path / "recipe.json"
     path.write_text(recipe.model_dump_json(), encoding="utf-8")
-    monkeypatch.setattr("tysirai.train.trainer._data", lambda r: _data())
+    monkeypatch.setattr("tysirai.train.trainer._data", lambda splits, recipe: _data())
     result = CliRunner().invoke(
         app, ["train", str(path), "--out", str(tmp_path / "run"), "--device", "cpu"]
     )

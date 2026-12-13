@@ -1,0 +1,239 @@
+"""Training on video clips: epochs, augmentation, a validation split and the selected epoch,
+seeds, and exact resume. The clips are made here with PyAV; no real clip is used."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import numpy as np
+import pytest
+import torch
+
+pytest.importorskip("accelerate")
+datasets = pytest.importorskip("datasets")
+av = pytest.importorskip("av")
+
+import tysirai.nodes.video  # noqa: E402, F401  (video.SampleOrPad@1)
+from tysirai.core.model import GraphModel  # noqa: E402
+from tysirai.core.node import Node  # noqa: E402
+from tysirai.core.registry import register_node  # noqa: E402
+from tysirai.core.types import Port, Tensor  # noqa: E402
+from tysirai.train.recipe import Recipe  # noqa: E402
+from tysirai.train.trainer import TrainingError, _augment, _best, select_ids, train  # noqa: E402
+
+
+@register_node("videotraintest.Brightness@1")
+class Brightness(Node):
+    """Two classes from the mean level of a clip, with dropout (the random states matter)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"video": Tensor("B", "N", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "logits": Tensor("B", 2),
+        "label": Tensor("B", dtype="int64", semantic="cls.label"),
+    }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.linear = torch.nn.Linear(1, 2)
+        self.dropout = torch.nn.Dropout(0.2)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        level = inputs["video"].float().mean(dim=(1, 2, 3, 4)) / 255
+        logits = self.linear(self.dropout(level[:, None] * 4 - 2))
+        return {"logits": logits, "label": logits.argmax(-1)}
+
+
+GRAPH = {
+    "schema": "graph/1",
+    "inputs": {"video": "video"},
+    "nodes": {
+        "sample": {"type": "video.SampleOrPad@1", "args": {"num_frames": 4},
+                   "inputs": {"video": "video"}},
+        "cls": {"type": "videotraintest.Brightness@1", "inputs": {"video": "sample:video"}},
+    },
+    "outputs": {"cls:label": "cls:label"},
+}  # fmt: skip
+
+
+def _clip(frames: int, level: int) -> bytes:
+    out = io.BytesIO()
+    with av.open(out, mode="w", format="mp4") as container:
+        stream = container.add_stream("mpeg4", rate=25)
+        stream.width, stream.height, stream.pix_fmt = 16, 16, "yuv420p"
+        for _ in range(frames):
+            image = np.full((16, 16, 3), level, dtype=np.uint8)
+            container.mux(stream.encode(av.VideoFrame.from_ndarray(image, format="rgb24")))
+        container.mux(stream.encode())
+    return out.getvalue()
+
+
+def _clips(n: int, start: int = 0) -> Any:
+    """Bright clips are class 1, dark clips class 0; 3 to 6 frames each."""
+    rng = np.random.default_rng(start)
+    labels = [i % 2 for i in range(n)]
+    videos = [
+        {"bytes": _clip(3 + i % 4, int(rng.integers(150, 230) if y else rng.integers(20, 100))),
+         "path": None}
+        for i, y in enumerate(labels)
+    ]  # fmt: skip
+    ids = [f"clip/{start + i}" for i in range(n)]
+    return datasets.Dataset.from_dict({"video": videos, "label": labels, "path": ids})
+
+
+def _recipe(tmp_path: Path, **changes: Any) -> Recipe:
+    (tmp_path / "graph.json").write_text(json.dumps(GRAPH), encoding="utf-8")
+    split = {"dataset": "toy/Clips@v1", "split": "train"}
+    data = {
+        "recipe": "recipe/1",
+        "model": str(tmp_path / "graph.json"),
+        "data": {
+            "train": [split],
+            "val": [split],
+            "media": "video",
+            "target": "label",
+            "augment": {"hflip": 0.5, "brightness": [0.8, 1.2], "contrast": [0.8, 1.2]},
+        },
+        "loss": {"type": "cross_entropy", "logits": "cls:logits"},
+        "optimizer": {"name": "adamw", "lr": 0.05},
+        "schedule": {"name": "linear"},
+        "epochs": 3,
+        "batch_size": 4,
+        "select": {"metric": "f1", "mode": "max"},
+        "seed": 42,
+    }
+    return Recipe.model_validate({**data, **changes})
+
+
+def _lines(path: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _weights(folder: Path) -> dict[str, torch.Tensor]:
+    return GraphModel.from_pretrained(folder).state_dict()
+
+
+def test_epochs_validation_and_the_selected_epoch(tmp_path: Path) -> None:
+    out = tmp_path / "run"
+    folder = train(_recipe(tmp_path), out, data=_clips(12), val_data=_clips(8, 100), device="cpu")
+    assert len(_lines(out / "log.jsonl")) == 9  # 3 epochs of 12 // 4 steps
+    scores = _lines(out / "val.jsonl")
+    assert [r["epoch"] for r in scores] == [1, 2, 3] and [r["step"] for r in scores] == [3, 6, 9]
+    assert all(r["n"] == 8 and set(r) >= {"accuracy", "f1", "specificity"} for r in scores)
+    best = max(scores, key=lambda r: (r["f1"], -r["step"]))
+    record = json.loads((out / "train.json").read_text(encoding="utf-8"))
+    assert record["selected"] == {"epoch": best["epoch"], "step": best["step"]}
+    assert record["epochs"] == 3 and record["steps"] == 9
+    kept = sorted(p.name for p in (out / "checkpoints").iterdir())
+    assert kept == ["step-000000003", "step-000000006", "step-000000009"]  # one per epoch
+    from safetensors.torch import load_file
+
+    chosen = load_file(str(out / "checkpoints" / f"step-{best['step']:09d}" / "model.safetensors"))
+    model = _weights(folder)
+    assert all(torch.equal(model[k], chosen[k]) for k in model)
+
+
+def test_the_selection_rule(tmp_path: Path) -> None:
+    def pick(lines: list[dict[str, Any]], mode: str = "max") -> int:
+        path = tmp_path / "val.jsonl"
+        path.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+        recipe = _recipe(tmp_path, select={"metric": "f1", "mode": mode})
+        return int(_best(path, recipe)["epoch"])
+
+    lines = [{"epoch": 1, "step": 3, "f1": 0.5}, {"epoch": 2, "step": 6, "f1": 0.8},
+             {"epoch": 3, "step": 9, "f1": 0.8}, {"epoch": 4, "step": 12, "f1": None}]  # fmt: skip
+    assert pick(lines) == 2  # a tie keeps the earlier epoch; None is never chosen
+    assert pick(lines, "min") == 1
+    with pytest.raises(TrainingError, match="no epoch"):
+        pick([{"epoch": 1, "step": 3, "f1": None}])
+
+
+def test_the_same_seed_gives_the_same_weights_and_scores(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, epochs=2)
+    a = train(recipe, tmp_path / "a", data=_clips(12), val_data=_clips(8, 100), device="cpu")
+    b = train(recipe, tmp_path / "b", data=_clips(12), val_data=_clips(8, 100), device="cpu")
+    assert _lines(tmp_path / "a" / "val.jsonl") == _lines(tmp_path / "b" / "val.jsonl")
+    assert _lines(tmp_path / "a" / "log.jsonl") == _lines(tmp_path / "b" / "log.jsonl")
+    wa, wb = _weights(a), _weights(b)
+    assert all(torch.equal(wa[k], wb[k]) for k in wa)
+
+
+@pytest.mark.parametrize("redraw", ["per_run", "per_epoch"])
+def test_a_resumed_run_equals_an_uninterrupted_one(tmp_path: Path, redraw: str) -> None:
+    augment = {"hflip": 0.5, "brightness": [0.8, 1.2], "contrast": [0.8, 1.2], "redraw": redraw}
+    recipe = _recipe(tmp_path, data={**_recipe(tmp_path).data.model_dump(), "augment": augment},
+                     checkpoint_every=100)  # fmt: skip
+    rows, val = _clips(12), _clips(8, 100)
+    whole = train(recipe, tmp_path / "whole", data=rows, val_data=val, device="cpu")
+    parts = tmp_path / "parts"
+    train(recipe, parts, data=rows, val_data=val, device="cpu", stop_after=4)  # into epoch 2
+    (parts / "val.jsonl").open("a").write('{"epoch": 9, "step": 99, "f1": 1.0}\n')  # torn write
+    done = train(recipe, parts, data=rows, val_data=val, device="cpu", resume=True)
+    assert _lines(parts / "log.jsonl") == _lines(tmp_path / "whole" / "log.jsonl")
+    assert _lines(parts / "val.jsonl") == _lines(tmp_path / "whole" / "val.jsonl")
+    wa, wb = _weights(whole), _weights(done)
+    assert all(torch.equal(wa[k], wb[k]) for k in wa)
+
+
+def test_the_augmentation_draw(tmp_path: Path) -> None:
+    clip = torch.arange(2 * 3 * 4 * 4, dtype=torch.uint8).reshape(2, 3, 4, 4) * 2
+    run = _recipe(tmp_path, data={**_recipe(tmp_path).data.model_dump(),
+                                  "augment": {"hflip": 1.0}})  # fmt: skip
+    assert torch.equal(_augment(clip, run, row=0, epoch=0), clip.flip(-1))  # every frame
+    jitter = {"brightness": [0.5, 1.5], "contrast": [0.5, 1.5]}
+    per_run = _recipe(tmp_path, data={**run.data.model_dump(), "augment": jitter})
+    a, b = _augment(clip, per_run, 3, 0), _augment(clip, per_run, 3, 2)
+    assert torch.equal(a, b)  # per_run: the epoch does not change the draw
+    assert not torch.equal(a, _augment(clip, per_run, 4, 0))  # another row, another draw
+    per_epoch = _recipe(
+        tmp_path, data={**run.data.model_dump(), "augment": {**jitter, "redraw": "per_epoch"}}
+    )
+    assert not torch.equal(_augment(clip, per_epoch, 3, 0), _augment(clip, per_epoch, 3, 1))
+    same = torch.stack([clip[0], clip[0]])  # one draw per clip: equal frames stay equal
+    out = _augment(same, per_run, 3, 0)
+    assert out.shape == same.shape and out.dtype == torch.uint8 and torch.equal(out[0], out[1])
+
+
+def test_ids_files_select_rows(tmp_path: Path) -> None:
+    rows = _clips(6)
+    ids = tmp_path / "val.txt"
+    ids.write_text("clip/4\n\nclip/1\n", encoding="utf-8")
+    picked = select_ids(rows, "path", ids)
+    assert picked["path"] == ["clip/1", "clip/4"]  # the order of the rows
+    ids.write_text("clip/1\nclip/99\n", encoding="utf-8")
+    with pytest.raises(TrainingError, match="not in the data"):
+        select_ids(rows, "path", ids)
+    ids.write_text("clip/1\nclip/1\n", encoding="utf-8")
+    with pytest.raises(TrainingError, match="more than once"):
+        select_ids(rows, "path", ids)
+    with pytest.raises(TrainingError, match="no column"):
+        select_ids(rows, "name", ids)
+
+
+def test_recipes_that_do_not_fit_are_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="steps or epochs"):
+        _recipe(tmp_path, steps=10)
+    data = _recipe(tmp_path).data.model_dump()
+    with pytest.raises(ValueError, match="select needs"):
+        _recipe(tmp_path, data={**data, "val": []})
+    with pytest.raises(ValueError, match="cross_entropy"):
+        _recipe(tmp_path, loss={"type": "ctc", "logits": "cls:logits"})
+    with pytest.raises(ValueError, match=r"data\.id"):
+        split = {"dataset": "toy/Clips@v1", "split": "train", "ids": "val.txt"}
+        _recipe(tmp_path, data={**data, "val": [split]})
+    with pytest.raises(ValueError, match="low <= high"):
+        _recipe(tmp_path, data={**data, "augment": {"brightness": [1.2, 0.8]}})
+    with pytest.raises(ValueError, match="each seed once"):
+        _recipe(tmp_path, seeds=[1, 1])
+
+
+def test_seeds_run_into_one_folder_each(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, epochs=1, seeds=[1, 2])
+    out = train(recipe, tmp_path / "sweep", data=_clips(8), val_data=_clips(4, 100), device="cpu")
+    assert sorted(p.name for p in out.iterdir()) == ["seed-1", "seed-2"]
+    saved = json.loads((out / "seed-2" / "recipe.json").read_text(encoding="utf-8"))
+    assert saved["seed"] == 2 and saved["seeds"] is None
+    a, b = _weights(out / "seed-1" / "model"), _weights(out / "seed-2" / "model")
+    assert any(not torch.equal(a[k], b[k]) for k in a)
