@@ -36,8 +36,14 @@ def test_the_node_takes_a_batch_or_a_list_and_refuses_an_empty_clip() -> None:
         node(video=[clip(10), clip(0)])
     with pytest.raises(ValueError, match="empty list"):
         node(video=[])
-    mixed = node(video=[clip(10), clip(13, size=48)])["video"]  # two frame sizes: a list
-    assert [tuple(c.shape) for c in mixed] == [(16, 3, 32, 32), (16, 3, 48, 48)]
+    with pytest.raises(ValueError, match=r"frame sizes.*set size"):
+        node(video=[clip(10), clip(10, size=48)])
+    sized = SampleOrPad(num_frames=16, size=[32, 32])
+    out = sized(video=[clip(10), clip(13, size=48)])["video"]  # one tensor, resized frames
+    assert out.shape == (2, 16, 3, 32, 32) and out.dtype == torch.uint8
+    assert torch.equal(out[0], node(video=[clip(10)])["video"][0])  # 32 x 32 kept as it is
+    with pytest.raises(ValueError, match=r"\[height, width\]"):
+        SampleOrPad(size=[32])
     empty = node(video=torch.zeros(0, 13, 3, 32, 32, dtype=torch.uint8))["video"]
     assert empty.shape == (0, 16, 3, 32, 32) and empty.dtype == torch.uint8
 
@@ -89,9 +95,3 @@ def test_a_graph_samples_then_processes_clips() -> None:
         }
     )
     assert model(clips=[clip(13), clip(10)])["pixels"].shape == (2, 16, 3, 224, 224)
-    small, large = clip(13), clip(10, size=48)
-    mixed = model(clips=[small, large])["pixels"]  # resized per clip by the processor
-    assert mixed.shape == (2, 16, 3, 224, 224)
-    assert torch.equal(mixed[1], model(clips=[large])["pixels"][0])
-    with pytest.raises(ValueError, match="clip 1"):
-        VideoMAEProcessor()(video=[clip(4), clip(5)])  # two lengths

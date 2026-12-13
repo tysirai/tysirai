@@ -64,8 +64,8 @@ def sample_or_pad(clip: torch.Tensor, num_frames: int) -> torch.Tensor:
 @register_node("video.SampleOrPad@1")
 class SampleOrPad(Node):
     """Every clip to `num_frames` frames (`sample_or_pad`). The clips of a list may differ in
-    length and in frame size: clips of one frame size are stacked, clips of several sizes are
-    given as a list (`video.VideoMAEProcessor@1` resizes them). An empty clip is refused."""
+    length; with `size` (height, width) every frame is resized to it (bilinear, antialiased),
+    so they may differ in frame size too. An empty clip is refused."""
 
     inputs: ClassVar[dict[str, Port]] = {"video": _CLIPS}
     outputs: ClassVar[dict[str, Port]] = {
@@ -74,11 +74,13 @@ class SampleOrPad(Node):
     sizes: ClassVar[dict[str, str]] = {"N": "num_frames"}
     ragged: ClassVar[frozenset[str]] = frozenset({"video"})
 
-    def __init__(self, num_frames: int = 16) -> None:
+    def __init__(self, num_frames: int = 16, size: list[int] | None = None) -> None:
         super().__init__()
         if num_frames < 1:
             raise ValueError("num_frames must be at least 1")
-        self.num_frames = num_frames
+        if size is not None and (len(size) != 2 or min(size) < 1):
+            raise ValueError(f"size: expected [height, width], got {size}")
+        self.num_frames, self.size = num_frames, size
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         video = inputs["video"]
@@ -90,10 +92,16 @@ class SampleOrPad(Node):
         for i, clip in enumerate(clips):
             if clip.dim() != 4 or len(clip) == 0:
                 raise ValueError(f"video: clip {i} has shape {tuple(clip.shape)}, not (T, 3, H, W)")
-        out = [sample_or_pad(c, self.num_frames) for c in clips]
-        if len({tuple(c.shape[1:]) for c in clips}) > 1:  # several frame sizes: no stack
-            return {"video": out}
-        return {"video": torch.stack(out)}
+        if self.size is not None:
+            from torchvision.transforms.v2.functional import resize
+
+            clips = [resize(c, list(self.size), antialias=True) for c in clips]
+        sizes = {tuple(c.shape[1:]) for c in clips}
+        if len(sizes) > 1:  # the output is one tensor: the frames must have one size
+            raise ValueError(
+                f"video: the clips of a batch have different frame sizes {sizes}; set size"
+            )
+        return {"video": torch.stack([sample_or_pad(c, self.num_frames) for c in clips])}
 
 
 @register_node("video.VideoMAEProcessor@1")
@@ -113,7 +121,6 @@ class VideoMAEProcessor(Node):
     }
     sizes: ClassVar[dict[str, str]] = {"S": "crop"}
     rowwise: ClassVar[bool] = True
-    ragged: ClassVar[frozenset[str]] = frozenset({"video"})
 
     def __init__(
         self,
@@ -138,24 +145,15 @@ class VideoMAEProcessor(Node):
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         video = inputs["video"]
-        if isinstance(video, torch.Tensor):
-            if video.dim() != 5 or video.shape[2] != 3:
-                raise ValueError(f"video: expected (B, T, 3, H, W), got {tuple(video.shape)}")
-            if len(video) == 0:
-                empty = (0, video.shape[1], 3, self.crop, self.crop)
-                return {"pixels": video.new_zeros(empty, dtype=torch.float32)}
-        clips = list(video)  # a list: clips of one length, frame sizes may differ
-        if not clips:
-            raise ValueError("video: an empty list of clips; give a (0, T, 3, H, W) tensor")
-        for i, clip in enumerate(clips):
-            if clip.dim() != 4 or clip.shape[1] != 3 or len(clip) != len(clips[0]):
-                raise ValueError(
-                    f"video: clip {i} has shape {tuple(clip.shape)}, not ({len(clips[0])}, 3, H, W)"
-                )
-        frames = [clip.cpu().numpy() for clip in clips]  # (T, 3, H, W)
+        if video.dim() != 5 or video.shape[2] != 3:
+            raise ValueError(f"video: expected (B, T, 3, H, W), got {tuple(video.shape)}")
+        if len(video) == 0:
+            empty = (0, video.shape[1], 3, self.crop, self.crop)
+            return {"pixels": video.new_zeros(empty, dtype=torch.float32)}
+        frames = [clip.cpu().numpy() for clip in video]  # (T, 3, H, W)
         # stated, not inferred: a frame of 3 rows would pass for channels
         out = self.processor(frames, return_tensors="pt", input_data_format="channels_first")
-        return {"pixels": out["pixel_values"].to(clips[0].device)}
+        return {"pixels": out["pixel_values"].to(video.device)}
 
 
 def _classes(node: Node, logits: torch.Tensor) -> dict[str, Any]:
