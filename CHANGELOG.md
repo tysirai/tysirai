@@ -4,6 +4,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-13
+
 ### Added
 
 - Video media (#261, [data](docs/data.md)): a `video` media of a parquet card is read
@@ -41,7 +43,6 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   per item, with their own numbers. Its nodes must declare `Node.rowwise` (row i of each output
   from row i of the inputs only). `StreamExecutor.batched()` gives the batch sizes and the
   waiting time.
-
 - Placement (#239, [graph format](docs/graph-format.md), Section 7.2): `runtime.placement` puts
   a node, or every inlined node of a component, on a device, and `Executor.place` moves each
   placed node's inputs to its device before it runs, in eager and stream mode. `tysirai run`
@@ -75,6 +76,11 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `train.json`), and `scripts/training_cards.py` refuses a run whose graph is not the file at
   the cited commit ([Training](docs/training.md), Section 5). A resume after the graph file
   changed is refused.
+- `scripts/blink_validation_split.py` (#259): a validation split of the HUST-LBEW training
+  clips, grouped by shot (both eyes and both spans of a shot on the same side) and stratified
+  by class, with a fixed seed. It writes one sample id per line and a `summary.json` with the
+  counts and the SHA-256 of each file. The split is not subject-disjoint: the packs have no
+  movie identity.
 - Face demo ([face demo](docs/face-demo.md)): `--min-quality` gives no age to a face of low
   quality; in `--stream`, the `pause`, `resume` and `gallery DIR` commands; the log header gives
   the host, revision and file SHA-256 of each published component (`GraphModel.component_provenance`,
