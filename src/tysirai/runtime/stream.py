@@ -20,6 +20,7 @@ Built on: torch (through the reference executor), threading, queue.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import queue
 import threading
 from collections.abc import Generator, Iterable, Iterator, Mapping
@@ -142,14 +143,27 @@ class StreamExecutor:
                     f"executor {group!r} reads the BATCH key {batched[0]!r}, but its nodes "
                     f"{per_item} are not rowwise (Node.rowwise): their rows could mix items"
                 )
+        if all(self._policy(k) == "CONSTANT" for k in self.reads[""]):
+            raise ValueError("the graph outputs must read at least one non-CONSTANT link")
+        read = {key for keys in self.reads.values() for key in keys}
         for group, keys in self.reads.items():
-            # shortcut: a step needs one streaming link to know its input; nodes without
-            # inputs and CONSTANT-only readers are rejected until a demo needs them
-            if all(self._policy(k) == "CONSTANT" for k in keys):
-                who = f"executor {group!r}" if group else "the graph outputs"
-                raise ValueError(f"{who} must read at least one non-CONSTANT link")
+            if not group or any(self._policy(k) != "CONSTANT" for k in keys):
+                continue
+            # no streaming input: the executor runs once per value of its constants (once if
+            # it reads none), so its outputs have no item numbers to join on
+            produced = self._outputs(group) & read
+            streamed = sorted(k for k in produced if self._policy(k) != "CONSTANT")
+            if streamed:
+                raise ValueError(
+                    f"executor {group!r} reads no streaming key, so it runs once per value of "
+                    f"its constants; the keys {streamed} that others read from it must be CONSTANT"
+                )
         self.links: dict[str, dict[str, Link]] = {}
         self._control: dict[str, queue.SimpleQueue[SetParam]] = {}
+
+    def _outputs(self, group: str) -> set[str]:
+        """The keys that the nodes of `group` give (read by others or not)."""
+        return {f"{n}:{port}" for n in self.groups[group] for port in self.eager.node(n).wanted}
 
     def _policy(self, key: str) -> str:
         spec = self.edges.get(key)
@@ -258,12 +272,13 @@ class StreamExecutor:
 
     def _executor(self, run: _Run, group: str) -> None:
         names = self.groups[group]
-        outputs = {f"{name}:{port}" for name in names for port in self.eager.node(name).wanted} & {
-            key for keys in self.reads.values() for key in keys
-        }
+        outputs = self._outputs(group) & {key for keys in self.reads.values() for key in keys}
         control = self._control.setdefault(group, queue.SimpleQueue())
         links = run.links[group]
         batch = next((k for k, link in links.items() if link.policy == "BATCH"), None)
+        if all(link.policy == "CONSTANT" for link in links.values()):
+            self._constant_executor(run, group, outputs)
+            return
         try:
             with run.modes():
                 while True:
@@ -290,6 +305,36 @@ class StreamExecutor:
                     for i, seq in enumerate(seqs):
                         run.send(outputs, seq, {key: part[i] for key, part in parts.items()})
                 run.finish(outputs)
+        except Closed:
+            pass
+        except BaseException as exc:
+            run.fail(exc)
+
+    def _constant_executor(self, run: _Run, group: str, outputs: set[str]) -> None:
+        """An executor without a streaming input: its nodes run on the first values of its
+        constants, then each time one of them is put again; without inputs, once."""
+        links = run.links[group]
+        control = self._control.setdefault(group, queue.SimpleQueue())
+        changed = threading.Event()
+        for link in links.values():
+            link.changed = changed  # set before the first read: no new value is missed
+        try:
+            with run.modes():
+                for seq in itertools.count():
+                    values: dict[str, Any] = {}
+                    if not _constants(links, values):
+                        break
+                    while not control.empty():
+                        message = control.get()
+                        setattr(self.eager.node(message.node), message.name, message.value)
+                    for name in self.groups[group]:
+                        self.eager.step(name, values)
+                    run.send(outputs, seq, values)
+                    if not links:
+                        break
+                    changed.wait()
+                    changed.clear()
+            run.finish(outputs)
         except Closed:
             pass
         except BaseException as exc:

@@ -56,6 +56,8 @@ class Link:
         self.waited = 0.0
         """`BATCH`: the seconds the batches waited after their first item, in all."""
         self.closed = False
+        self.changed: threading.Event | None = None
+        """Set when a value is put or the link closes (read by an executor of constants)."""
         self._cond = threading.Condition()
 
     def put(self, item: Any) -> None:
@@ -77,6 +79,8 @@ class Link:
             if self.policy == "BATCH":
                 self.arrived.append(self.clock())
             self._cond.notify_all()
+            if self.changed is not None:
+                self.changed.set()
 
     def get(self) -> Any:
         with self._cond:
@@ -130,3 +134,5 @@ class Link:
         with self._cond:
             self.closed = True
             self._cond.notify_all()
+            if self.changed is not None:
+                self.changed.set()

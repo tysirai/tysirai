@@ -348,3 +348,68 @@ def test_a_batching_executor_reads_a_constant_once_per_batch() -> None:
     for (_, out), item in zip(got, inputs, strict=True):
         assert torch.equal(out["out"], eager(**item)["out"])
     assert stream.batched()["p:y"]["largest"] > 1  # the constant met batches of several items
+
+
+@register_node("streamtest.Bias@1")
+class Bias(Node):
+    """No input: a learned row (1, 3); counts its steps."""
+
+    inputs: ClassVar[dict[str, Port]] = {}
+    outputs: ClassVar[dict[str, Port]] = {"y": _X}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.row = torch.nn.Parameter(torch.tensor([[1.0, 2.0, 3.0]]))
+        self.steps = 0
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        self.steps += 1
+        return {"y": self.row}
+
+
+def shifted(shift: str, nodes: dict[str, Any], edges: dict[str, Any]) -> Graph:
+    """`out = x + shift`, the shift given by `nodes` (which may read the input `scale`)."""
+    q = {"type": "streamtest.Shift@1", "inputs": {"x": "x", "shift": shift}}
+    return Graph.build({
+        "schema": "graph/1",
+        "inputs": {"x": "features", "scale": "features"},
+        "nodes": {**nodes, "q": q},
+        "outputs": {"out": "q:y"},
+        "runtime": {"edges": edges},
+    })  # fmt: skip
+
+
+def test_a_node_without_inputs_runs_once_and_gives_a_constant() -> None:
+    nodes = {"b": {"type": "streamtest.Bias@1", "inputs": {}}}
+    g = shifted("b:y", nodes, {"b:y": {"policy": "CONSTANT"}})
+    stream = StreamExecutor(g)
+    inputs = [{**item, "scale": torch.ones(1, 3)} for item in items(10)]  # scale: unread
+    got = list(stream.run(inputs))
+    eager = Executor(shifted("b:y", nodes, {}))
+    for out, item in zip(got, inputs, strict=True):
+        assert torch.equal(out["out"], eager(**item)["out"])
+    assert stream.eager.node("b").steps == 1
+
+
+def test_a_reader_of_constants_runs_on_each_new_value() -> None:
+    nodes = {"m": {"type": "streamtest.Affine@1", "inputs": {"x": "scale"}}}
+    edges = {"scale": {"policy": "CONSTANT"}, "m:y": {"policy": "CONSTANT"}}
+    stream = StreamExecutor(shifted("m:y", nodes, edges))
+    scale = torch.tensor([[1.0, 0.0, 3.0]])
+    inputs = [{"x": torch.full((2, 3), float(i)), "scale": scale} for i in range(10)]
+    before = threading.active_count()
+    got = list(stream.run(inputs))
+    eager = Executor(shifted("m:y", nodes, {}))
+    for out, item in zip(got, inputs, strict=True):
+        assert torch.equal(out["out"], eager(**item)["out"])
+    assert threading.active_count() == before  # the waiting executor ends with the run
+
+
+def test_an_executor_without_a_streaming_input_gives_constants_only() -> None:
+    nodes = {"b": {"type": "streamtest.Bias@1", "inputs": {}}}
+    with pytest.raises(ValueError, match=r"the keys \['b:y'\] that others read from it must be"):
+        StreamExecutor(shifted("b:y", nodes, {}))  # b:y is FIFO
+    with pytest.raises(ValueError, match="graph outputs must read at least one non-CONSTANT"):
+        StreamExecutor(
+            graph({"edges": {"s:y": {"policy": "CONSTANT"}, "p:y": {"policy": "CONSTANT"}}})
+        )
