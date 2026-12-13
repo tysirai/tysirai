@@ -286,6 +286,20 @@ def test_filter_targets_keeps_what_the_decoder_reads(tmp_path: Path) -> None:
         target_filter("cross_entropy", model, "cols:logits")
 
 
+def test_filter_targets_counts_the_frames_of_each_image(tmp_path: Path) -> None:
+    wide = _data(1)["image"][0]  # 8 columns
+    narrow = PIL.fromarray(np.full((4, 4, 3), 128, dtype=np.uint8))  # 4 columns
+    rows = datasets.Dataset.from_dict(
+        {"image": [wide, narrow, narrow], "text": ["ab", "ab", "aaa"]}  # aaa needs 5 frames
+    )
+    messages: list[str] = []
+    recipe = _recipe(tmp_path, steps=1, batch_size=1,
+                     data={"train": [{"dataset": "toy/Text@v1", "split": "train"}],
+                           "filter_targets": True})  # fmt: skip
+    train(recipe, tmp_path / "run", data=rows, device="cpu", progress=messages.append)
+    assert "filter_targets: kept 2 of 3 samples" in messages  # 8 frames would keep aaa
+
+
 def test_a_checkpoint_saves_weights_that_share_storage(tmp_path: Path) -> None:
     from tysirai.train import checkpoint
 
