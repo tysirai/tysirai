@@ -82,6 +82,21 @@ def test_by_a_layer_the_macro_f1_and_the_interval() -> None:
         score_binary([1, 0], [1, 1], metrics=["f1"], by=["zuo", None])  # type: ignore[list-item]
     with pytest.raises(ValueError, match="shown as \\['right'\\]"):  # names keep groups apart
         score_binary([1, 0], [1, 1], metrics=["f1"], by=["zuo", "right"], names={"zuo": "right"})
+    with pytest.raises(ValueError, match="different lengths"):  # not a silent drop
+        score_binary([1], [1, 0], metrics=["accuracy"])
+    with pytest.raises(ValueError, match="different lengths"):
+        score_binary([1, 0], [1, 0], metrics=["f1"], by=["left"])
+
+
+def test_many_groups_match_a_mask_per_group() -> None:
+    rng = np.random.default_rng(0)
+    pred, true = rng.integers(0, 2, 500).tolist(), rng.integers(0, 2, 500).tolist()
+    ids = [f"s{v}" for v in rng.integers(0, 60, 500)]
+    got = score_binary(pred, true, metrics=["f1"], by=ids).by
+    for g in set(ids):
+        rows = [i for i, v in enumerate(ids) if v == g]
+        want = binary_counts(np.array(pred)[rows], np.array(true)[rows])
+        assert {k: got[g][k] for k in want} == want
 
 
 def protocol(binary: dict[str, Any] | None, metrics: list[str]) -> dict[str, Any]:

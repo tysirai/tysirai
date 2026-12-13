@@ -13,6 +13,7 @@ Built on: numpy.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -105,6 +106,9 @@ def score_binary(
     may not be shown under one name."""
     if "f1_macro_by" in metrics and by is None:
         raise ValueError("f1_macro_by needs the values of the `by` layer")
+    sizes = {len(predictions), len(labels), *([len(by)] if by is not None else [])}
+    if len(sizes) > 1:
+        raise ValueError(f"predictions, labels and by have different lengths: {sorted(sizes)}")
     kept = [i for i, p in enumerate(predictions) if p is not None]
     given = [*labels, *(p for p in predictions if p is not None)]
     bad = sorted({repr(v) for v in given if v not in (0, 1)})
@@ -119,14 +123,15 @@ def score_binary(
         if any(by[i] is None for i in kept):  # "None" would join the missing values
             raise ValueError("by: a scored sample has no value of the layer")
         values = np.array([str(by[i]) for i in kept], dtype=object)
-        groups = sorted(set(values.tolist()))
-        shown = {g: (names or {}).get(g, g) for g in groups}
-        clash = sorted(n for n in set(shown.values()) if list(shown.values()).count(n) > 1)
+        groups, inverse = np.unique(values, return_inverse=True)
+        shown = {g: (names or {}).get(g, g) for g in groups.tolist()}
+        clash = sorted(n for n, k in Counter(shown.values()).items() if k > 1)
         if clash:
             raise ValueError(f"by: several values are shown as {clash}; rename them")
-        for value in groups:
-            mask = values == value
-            part = binary_counts(pred[mask], true[mask])
+        order = np.argsort(inverse, kind="stable")  # one sort, then one slice per group
+        ends = np.cumsum(np.bincount(inverse, minlength=len(groups)))[:-1]
+        for value, rows in zip(groups.tolist(), np.split(order, ends), strict=True):
+            part = binary_counts(pred[rows], true[rows])
             per[shown[value]] = {**part, **binary_metrics(part)}
     if per:
         every["f1_macro_by"] = float(np.mean([float(v["f1"]) for v in per.values()]))
