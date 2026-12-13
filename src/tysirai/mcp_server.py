@@ -11,7 +11,7 @@ Tools of the first version:
 4. `validate`: checks a graph document (a file under a root, or the document itself).
 5. `compose`: builds a stack from its components and slots (a file under a root, or the
    document), with pinned models or model folders under the roots; a valid stack is kept as
-   `stack:N` for `run`, with the licenses of each component.
+   `stack:<server>-N` for `run`, with the licenses of each component.
 6. `evaluate` and `run_status`, only with `--allow-evaluate`: start an evaluation of a pinned
    model on a protocol in the background, then read its progress and its metrics.
 
@@ -70,8 +70,9 @@ class Tools:
         self.allow_evaluate = allow_evaluate
         self._jobs: dict[str, dict[str, Any]] = {}
         self._evaluating = threading.Lock()  # one evaluation at a time: they share the GPU
-        self._stacks: dict[str, dict[str, Any]] = {}  # name (stack:N) to its provenance
+        self._stacks: dict[str, dict[str, Any]] = {}  # name (stack:<server>-N) to its provenance
         self._composed = 0
+        self._server = uuid.uuid4().hex[:8]  # a stack name of an earlier server is unknown here
         self._admitting = threading.Lock()  # the count of pending jobs and the insert together
 
     # --- search and describe ---------------------------------------------------------------
@@ -182,15 +183,15 @@ class Tools:
     ) -> dict[str, Any]:
         """Build a stack from its components (TYSIR.md 5.8): a stack file under a root, or the
         document, with `slots` filled by pinned models or model folders under the roots. A
-        valid stack is kept as `stack:N` for `run`; its ports and its components (with their
-        licenses) are returned. An invalid one gives its errors."""
+        valid stack is kept as `stack:<server>-N` for `run`; its ports and its components (with
+        their licenses) are returned. An invalid one gives its errors."""
         from tysirai.api import load
         from tysirai.core.compose import ORACLE, compose
         from tysirai.core.graph import GraphError
-        from tysirai.core.model import untrusted_types
+        from tysirai.core.model import IntegrityError, UntrustedCodeError, untrusted_types
+        from tysirai.core.registry import REGISTRY
         from tysirai.core.schema import SchemaError, load_document, read_raw
         from tysirai.core.types import PortTypeError
-        from tysirai.models.cards import CARD_NAME, ModelCard
 
         if (path is None) == (document is None):
             raise ToolError("give either path or document")
@@ -199,29 +200,67 @@ class Tools:
 
         def open_model(name: str) -> GraphModel:
             # trust_code stays false; a name is pinned, or a folder under the roots (7.7, 6.1)
-            folder, pinned = self._model_folder(name)
-            licenses[name] = (  # the name as compose gives it back in `components`
-                ModelCard.load(folder).licenses.model_dump(mode="json")
-                if (folder / CARD_NAME).is_file()
+            _, pinned = self._model_folder(name)
+            loaded = load(pinned, trust_code=False)
+            licenses[name] = (  # from the card of this load; keyed as `components` gives it
+                loaded.card.licenses.model_dump(mode="json")
+                if loaded.card is not None
                 else "not stated: the model has no card"
             )
-            return load(pinned, trust_code=False)
+            return loaded
 
-        for name in (slots or {}).values():  # refused before any component is fetched
-            if name.startswith("file://"):
-                self._model_folder(name)
-            elif not name.startswith(ORACLE):
-                _pinned(name)
+        def check(ref: str) -> None:
+            if ref.startswith("file://"):
+                self._model_folder(ref)
+            elif not ref.startswith(ORACLE):
+                _pinned(ref)
+
         try:
             raw = read_raw(file) if file is not None else dict(document or {})
             doc = load_document(raw)
+        except SchemaError as exc:
+            return {"valid": False, "errors": list(exc.errors)}
+        filled = {**doc.slots, **(slots or {})}
+        for name in (slots or {}).values():
+            check(name)
+        for spec in doc.nodes.values():  # every component compose opens, before any fetch
+            if spec.type != "graph" or spec.source is None:
+                continue
+            if not (spec.source.startswith("${") and spec.source.endswith("}")):
+                check(spec.source)
+                continue
+            slot = spec.source[2:-1]
+            value = filled.get(slot)
+            if value:
+                check(value)
+                if value.startswith(ORACLE) and doc.slots.get(slot):
+                    check(doc.slots[slot])  # an oracle opens the default of its slot
+        try:
             risky = untrusted_types(doc)  # checked before any component is fetched
             if risky:
                 raise ToolError(f"the stack names code outside the registered node types: {risky}")
-            model = compose(doc, open_model, slots=slots).eval()
+            fetching = sorted(
+                f"{n}: {s.type}"
+                for n, s in doc.nodes.items()
+                if s.type != "graph" and REGISTRY.resolve(s.type).node_class.fetches
+            )
+            if fetching:  # its repository would bypass the pinned components and their licenses
+                raise ToolError(
+                    f"nodes that fetch their own weights go in a pinned model: {fetching}"
+                )
+            with self._loading:  # one cache fill at a time, as for run
+                model = compose(doc, open_model, slots=slots).eval()
         except (SchemaError, GraphError) as exc:
             return {"valid": False, "errors": list(exc.errors)}
-        except (ToolError, PortTypeError, ValueError, LookupError, TypeError) as exc:
+        except (
+            ToolError,
+            PortTypeError,
+            ValueError,
+            LookupError,
+            TypeError,
+            UntrustedCodeError,
+            IntegrityError,
+        ) as exc:
             return {"valid": False, "errors": [str(exc)]}
         components = {
             node: {
@@ -234,7 +273,7 @@ class Tools:
         }  # fmt: skip
         with self._loading:  # two calls at once get two names
             self._composed += 1
-            name = f"stack:{self._composed}"
+            name = f"stack:{self._server}-{self._composed}"
             self._models[name] = (
                 model,
                 {"name": name, "components": components},
@@ -579,8 +618,8 @@ def build_server(
 
     @server.tool()
     def run(model: str, files: list[str]) -> dict:
-        """Run a pinned model (org/name@v1), or a stack built by compose (stack:N), on image
-        files under the server's roots. Returns the outputs of each file and the provenance
+        """Run a pinned model (org/name@v1), or a stack built by compose (stack:<server>-N), on
+        image files under the server's roots. Returns the outputs of each file and the provenance
         (version, licenses, training data; for a stack, those of each component)."""
         return answer(lambda: tools.run(model, files))
 
@@ -595,7 +634,7 @@ def build_server(
     ) -> dict:
         """Build a stack of components: a stack file under the roots, or the document; `slots`
         maps each slot to a pinned model (org/name@v1) or a model folder under the roots. If
-        valid, gives the name (stack:N) to pass to run, its ports and the licenses of each
+        valid, gives the name (stack:<server>-N) to pass to run, its ports and the licenses of each
         component; else the errors."""
         return answer(lambda: tools.compose(path, document, slots))
 

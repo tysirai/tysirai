@@ -6,6 +6,7 @@ The output of `run` must equal the `eager` output of the same `GraphModel` (7.7,
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from pathlib import Path
 from typing import Any, ClassVar
@@ -331,17 +332,23 @@ STACK = {
 def test_compose_a_stack_then_run_it(root: Path) -> None:
     tools = Tools([root])
     built = tools.compose(document=STACK, slots={"scorer": model_name(root)})
-    assert built["valid"] and built["model"] == "stack:1"
+    assert built["valid"] and built["model"].startswith("stack:")
     assert {p["name"] for p in built["ports"]} == {"images", "score"}
     assert built["components"]["s"]["model"].startswith("file://")
     assert built["components"]["s"]["licenses"].startswith("not stated")
-    result = tools.run("stack:1", ["a.png"])
+    result = tools.run(built["model"], ["a.png"])
     alone = tools.run(model_name(root), ["a.png"])
     assert result["results"] == alone["results"]  # the stack of one model gives its outputs
     assert result["provenance"]["components"] == built["components"]
     (root / "stack.json").write_text(json.dumps(STACK), encoding="utf-8")
     again = tools.compose(path="stack.json", slots={"scorer": model_name(root)})
-    assert again["model"] == "stack:2"
+    assert again["model"] != built["model"]
+    assert Tools([root]).compose(document=STACK, slots={"scorer": model_name(root)})[
+        "model"
+    ] not in (
+        built["model"],
+        again["model"],
+    )  # a new server never reuses a name: a name kept from an earlier one is unknown
 
 
 def test_compose_refusals_and_errors(root: Path, tmp_path: Path) -> None:
@@ -374,11 +381,12 @@ def test_only_the_last_stacks_are_kept(root: Path, monkeypatch: pytest.MonkeyPat
 
     monkeypatch.setattr(server, "MAX_STACKS", 2)
     tools = Tools([root])
-    for _ in range(3):
-        tools.compose(document=STACK, slots={"scorer": model_name(root)})
-    assert sorted(tools._stacks) == ["stack:2", "stack:3"]
+    names = [
+        tools.compose(document=STACK, slots={"scorer": model_name(root)})["model"] for _ in range(3)
+    ]
+    assert list(tools._stacks) == names[1:]
     with pytest.raises(ToolError):
-        tools.run("stack:1", ["a.png"])
+        tools.run(names[0], ["a.png"])
 
 
 def test_compose_reports_bad_arguments_and_keeps_the_licenses(root: Path) -> None:
@@ -402,3 +410,32 @@ def test_compose_reports_bad_arguments_and_keeps_the_licenses(root: Path) -> Non
     built = tools.compose(document=STACK, slots={"scorer": slot})
     assert built["components"]["s"]["licenses"]["weights"] == "MIT"  # found with the slash
     assert tools.run(built["model"], ["a.png"])["provenance"]["name"] == built["model"]
+
+
+def test_compose_checks_every_component_before_fetching(root: Path) -> None:
+    import tysirai.vlm  # noqa: F401  (vlm.External)
+
+    tools = Tools([root])
+    unpinned = {**STACK, "slots": {"scorer": "tysirai/x"}}  # a default, not given in slots
+    with pytest.raises(ToolError, match="pinned version"):
+        tools.compose(document=unpinned)
+    literal = {**STACK, "nodes": {"s": {**STACK["nodes"]["s"], "source": "tysirai/x"}}}
+    with pytest.raises(ToolError, match="pinned version"):
+        tools.compose(document=literal)
+    external = {"type": "vlm.External@1", "args": {"model": "org/any", "revision": "0" * 40}}
+    fetching = {**STACK, "nodes": {**STACK["nodes"], "v": {**external, "inputs": {}}}}
+    report = tools.compose(document=fetching, slots={"scorer": model_name(root)})
+    assert not report["valid"] and "fetch their own weights" in report["errors"][0]
+
+
+def test_compose_reports_a_component_with_foreign_code(root: Path) -> None:
+    config = root / "model" / "config.json"
+    graph = json.loads(config.read_text(encoding="utf-8"))
+    graph["nodes"]["m"]["type"] = "mcptest_evil.Run"
+    config.write_text(json.dumps(graph), encoding="utf-8")
+    meta = root / "model" / "tysirai.json"  # recorded again: the folder is whole, not damaged
+    record = json.loads(meta.read_text(encoding="utf-8"))
+    record["files"]["config.json"] = hashlib.sha256(config.read_bytes()).hexdigest()
+    meta.write_text(json.dumps(record), encoding="utf-8")
+    report = Tools([root]).compose(document=STACK, slots={"scorer": model_name(root)})
+    assert not report["valid"] and "mcptest_evil.Run" in report["errors"][0]
