@@ -85,10 +85,12 @@ with a `pairs/1` recipe ([Training](training.md), Section 6).
 | `voice.KinshipHyperbolic@1` | Poincare-ball cones, after no first stage, the bottleneck or a null-space projection | minus the entailment energy |
 
 The recipes in `tysirai/packs/voice/recipes` give every trained system of the paper for ECAPA
-and ReDimNet. With torch 2.7.1 and 8 threads (the default of a `pairs/1` recipe), the heads
-give the EER of the paper for the affine map, the bottleneck, the cones and the null-space
+and ReDimNet. Trained on the embeddings of the paper (`train_pairs(..., embeddings=...)`), with
+torch 2.7.1 and 8 threads (the default of a `pairs/1` recipe), the heads give the EER of the
+paper for the affine map, the bottleneck, the cones and the null-space
 projection, which fits its classifiers on one BLAS thread. The TripletNet differs by up to
 0.006 EER: the paper code standardizes test negatives with the statistics of the training
 negatives, which depends on the label, and the head uses the child statistics for every right
 clip. Another torch version or thread count moves the bottleneck results by up to about 0.02
-EER.
+EER, and so do the embeddings the speaker models of the catalog compute, which match those of
+the paper to a cosine similarity above 0.9999997.

@@ -171,7 +171,8 @@ tysirai evaluate file://runs/affine/model --protocol voice/kinship-matched@v1
    its `fit(triplets, seed=..., **settings)` alone, on CPU, from the seed of the recipe, with
    `threads` torch threads. The thread count, the torch version and, for the null-space
    projection, the number of BLAS threads (the head uses one) change the weights in the last
-   bits, and some heads move by up to 0.02 EER with them. With torch 2.7.1 and 8 threads, the
+   bits, and some heads move by up to 0.02 EER with them, as they do with embeddings that
+   differ in the last bits. With torch 2.7.1, 8 threads and the embeddings of the paper, the
    heads give the KinshipVoice numbers exactly.
 3. The output folder holds `recipe.json`, `train.json` (the model, the slots, the seed, the
    triplets file, the framework version, the environment and what `fit` returned) and
