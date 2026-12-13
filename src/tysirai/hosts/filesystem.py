@@ -46,6 +46,7 @@ from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import (
     HOST_MANIFEST,
     IntegrityError,
+    check_bytes,
     check_files,
     check_relative,
     manifest,
@@ -145,6 +146,14 @@ class FilesystemHost:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
         return target
+
+    def read_file(self, resolved: Resolved, rel: str) -> bytes:
+        """One file of a version, read from the host and checked against its checksum."""
+        check_relative(rel)
+        if rel not in resolved.files:
+            raise IntegrityError(f"{rel} is not a file of the version")
+        src = f"{self._repo_dir(resolved.repo)}/{resolved.version}/{rel}"
+        return check_bytes(rel, self.fs.cat_file(src), resolved.files)
 
     def publish(self, folder: Path, repo: str, version: str) -> Resolved:
         """Publish the files of `folder` as `repo@version`; fails if the version exists."""

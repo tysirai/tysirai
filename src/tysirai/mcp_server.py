@@ -4,7 +4,8 @@
 
 Tools of the first version:
 
-1. `search`: models, datasets, protocols and boards of the catalogs, by words, kind or license.
+1. `search`: models, datasets, protocols and boards of the catalogs, by words, kind or license
+   (for a model, the license of its weights, read from its card without the weights).
 2. `describe`: the card of a model, dataset, protocol or board; for a model, its ports too.
 3. `run`: a pinned model on image files in `eager` mode; JSON outputs with the provenance.
 4. `validate`: checks a graph document (a file under a root, or the document itself).
@@ -25,6 +26,7 @@ Built on: mcp (MCPServer), tysirai.api (fetch, load), the catalogs, pillow.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import threading
@@ -73,17 +75,16 @@ class Tools:
         """Items whose record contains every word of `query`, of one `kind`, under `license`."""
         if kind is not None and kind not in KINDS:
             raise ToolError(f"kind: expected one of {', '.join(KINDS)}, got {kind!r}")
-        if license is not None and kind == "model":
-            raise ToolError(
-                "the licenses of models are in their cards: search models without license, "
-                "then describe each one"
-            )
         words = query.lower().split()
         found = []
         for item in _items():
             if kind is not None and item["kind"] != kind:
                 continue
-            if license is not None and str(item.get("license", "")).lower() != license.lower():
+            if license is not None and item["kind"] == "model":
+                item = {**item, "licenses": _model_licenses(item["name"])}
+                if str((item["licenses"] or {}).get("weights", "")).lower() != license.lower():
+                    continue
+            elif license is not None and str(item.get("license", "")).lower() != license.lower():
                 continue
             text = json.dumps(item).lower()
             if all(w in text for w in words):
@@ -373,6 +374,25 @@ def _trusted_graph(doc: Any) -> Any:
     return Graph.build(doc)
 
 
+@functools.cache
+def _model_licenses(name: str) -> dict[str, str] | None:
+    """The licenses of the card of a published model, read alone through the hosts (not the
+    weights); `None` when the model has no card or its host reads whole versions only."""
+    import yaml
+
+    from tysirai.hosts.base import FileReader
+    from tysirai.hosts.names import parse_ref
+    from tysirai.hosts.resolver import open_hosts, resolve
+    from tysirai.models.cards import CARD_NAME, ModelCard
+
+    ref = parse_ref(name)
+    store, resolved = resolve(ref.repo, ref.version, open_hosts())
+    if not isinstance(store, FileReader) or CARD_NAME not in resolved.files:
+        return None
+    card = ModelCard.parse(yaml.safe_load(store.read_file(resolved, CARD_NAME)), name)
+    return card.licenses.model_dump(mode="json")
+
+
 def _items() -> list[dict[str, Any]]:
     """The searchable records of the catalogs: datasets, protocols, boards and board models."""
     from tysirai.catalog.source import core_root
@@ -421,9 +441,7 @@ def _items() -> list[dict[str, Any]]:
                 "models": list(board.models),
             }
         )
-        # shortcut: models are those of the boards; their licenses come with describe (it
-        # fetches the card), so search by license covers datasets only. Upgrade with a model index.
-        for model in board.models:
+        for model in board.models:  # the models of the boards; `search` adds their licenses
             items.append({"kind": "model", "name": model, "board": board.name, "task": task})
     return items
 
@@ -478,7 +496,8 @@ def build_server(
     @server.tool()
     def search(query: str = "", kind: str | None = None, license: str | None = None) -> list[dict]:
         """Find models, datasets, protocols and boards. `query`: words that must all appear;
-        `kind`: model, dataset, protocol or board; `license`: an exact license name."""
+        `kind`: model, dataset, protocol or board; `license`: an exact license name (for a
+        model, that of its weights)."""
         return answer(lambda: tools.search(query, kind, license))
 
     @server.tool()

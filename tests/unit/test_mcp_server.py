@@ -179,8 +179,6 @@ def test_describe_a_model_without_a_card(root: Path, monkeypatch: pytest.MonkeyP
     record = Tools([root]).describe(model_name(root))
     assert record["card"] is None
     assert {s["name"] for s in record["ports"]} == {"images", "score"}
-    with pytest.raises(ToolError, match="licenses of models are in their cards"):
-        Tools([root]).search(kind="model", license="MIT")
 
 
 def test_a_model_as_its_own_tool(root: Path) -> None:
@@ -317,3 +315,32 @@ def test_evaluate_refuses_a_full_queue(root: Path, fake_evaluate: list[dict[str,
     with pytest.raises(ToolError, match="queued or running"):
         tools.evaluate(model_name(root), "str/benchmark@v1")
     assert not fake_evaluate
+
+
+def test_search_models_by_the_license_of_their_weights(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, classifier_doc: dict
+) -> None:
+    import tysirai.hosts.resolver
+    import tysirai.mcp_server as server
+    from tysirai.hosts.filesystem import FilesystemHost
+    from tysirai.models.cards import make_card
+
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "cache")
+    folder = GraphModel(classifier_doc).save_pretrained(tmp_path / "classifier")
+    for name, weights in [("open", "MIT"), ("closed", "CC-BY-NC-4.0")]:
+        licenses = {"code": "Apache-2.0", "weights": weights, "training_data": "unknown"}
+        make_card(folder, name=f"tysirai/{name}", version="v1", licenses=licenses).save(folder)
+        host.publish(folder, f"tysirai/{name}", "v1")
+    host.publish(root / "model", "tysirai/nocard", "v1")
+    models = [{"kind": "model", "name": f"tysirai/{n}@v1"} for n in ("open", "closed", "nocard")]
+    monkeypatch.setattr(server, "_items", lambda: models)
+    monkeypatch.setattr(tysirai.hosts.resolver, "open_hosts", lambda: [host])
+    server._model_licenses.cache_clear()
+    try:
+        found = Tools([root]).search(kind="model", license="mit")
+        assert [m["name"] for m in found] == ["tysirai/open@v1"]
+        assert found[0]["licenses"]["weights"] == "MIT"
+        assert not (tmp_path / "cache" / "tysirai").exists()  # cards read alone, no weights
+        assert Tools([root]).search(license="unknown") == []  # a model without a card: no match
+    finally:
+        server._model_licenses.cache_clear()

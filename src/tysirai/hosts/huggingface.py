@@ -51,6 +51,7 @@ from tysirai.hosts.exporters.huggingface import README_NAME, export_readme
 from tysirai.hosts.integrity import (
     HOST_MANIFEST,
     IntegrityError,
+    check_bytes,
     check_files,
     check_relative,
     manifest,
@@ -187,6 +188,21 @@ class HuggingFaceHost:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
         return target
+
+    def read_file(self, resolved: Resolved, rel: str) -> bytes:
+        """One file of a version: from the cached version if there is one, else downloaded
+        alone at the tagged commit; checked against its checksum."""
+        self._check_repo(resolved.repo)
+        check_relative(rel)
+        cached = self.cache / resolved.repo / resolved.version / rel
+        if cached.is_file():
+            return check_bytes(rel, cached.read_bytes(), resolved.files)
+        if self._offline():
+            raise HostError(f"{resolved.repo}@{resolved.version} is not cached and HF is offline")
+        if rel not in resolved.files:  # before a download of a file that is not ours
+            raise IntegrityError(f"{rel} is not a file of the version")
+        path = self.api.hf_hub_download(resolved.repo, rel, revision=resolved.revision)
+        return check_bytes(rel, Path(path).read_bytes(), resolved.files)
 
     def publish(self, folder: Path, repo: str, version: str) -> Resolved:
         """Publish the files of `folder` as `repo@version` (one commit, then the tag)."""
