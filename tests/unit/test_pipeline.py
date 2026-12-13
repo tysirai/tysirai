@@ -105,7 +105,7 @@ def test_split_turns_the_source_into_inputs_and_the_sinks_into_outputs() -> None
     ("change", "message"),
     [
         (lambda d: d["nodes"].pop("sink"), "at least one sink"),
-        (lambda d: d["nodes"].update(two={"type": "pipetest.Numbers@1"}), "exactly one source"),
+        (lambda d: d["nodes"].pop("numbers"), "at least one source"),
         (lambda d: d["nodes"]["double"].update(inputs={"x": "numbers:z"}), "no output 'z'"),
         (lambda d: d["nodes"]["numbers"].update(inputs={"a": "b"}), "takes no inputs"),
         (lambda d: d["nodes"]["sink"]["inputs"].update(z="nowhere:y"), "not a node output"),
@@ -117,6 +117,38 @@ def test_split_refuses_a_wrong_pipeline(change: Any, message: str) -> None:
     change(d)
     with pytest.raises(ValueError, match=message):
         split(d)
+
+
+@register_node("pipetest.Add@1")
+class Add(Node):
+    inputs: ClassVar[dict[str, Port]] = {"a": Tensor("B", "D"), "b": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": inputs["a"] + inputs["b"]}
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_two_sources_are_read_in_lockstep(stream: bool) -> None:
+    d = {
+        "schema": "graph/1",
+        "nodes": {
+            "left": {"type": "pipetest.Numbers@1", "args": {"n": 6}},
+            "right": {"type": "pipetest.Numbers@1", "args": {"n": 4}},
+            "add": {"type": "pipetest.Add@1", "inputs": {"a": "left:x", "b": "right:x"}},
+            "sink": {"type": "pipetest.Collect@1",
+                     "inputs": {"y": "add:y", "i": "left:index", "j": "right:index"}},
+        },
+    }  # fmt: skip
+    p = split(d)
+    assert p.inputs == {"left_x": "left_x", "right_x": "right_x"}
+    assert p.graph["inputs"] == {"left_x": "features", "right_x": "features"}
+    assert p.graph["nodes"]["add"]["inputs"] == {"a": "left_x", "b": "right_x"}
+    Collect.seen.clear()
+    counts = pipeline.run(d, device="cpu", stream=stream)
+    assert counts["processed"] == 4  # the shortest source ends the run
+    assert [(v["i"], v["j"]) for v in Collect.seen] == [(i, i) for i in range(4)]
+    assert [float(v["y"][0, 0]) for v in Collect.seen] == [2.0 * i for i in range(4)]
 
 
 def test_split_leaves_the_document_as_it_is() -> None:
