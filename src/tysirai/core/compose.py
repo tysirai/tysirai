@@ -99,6 +99,7 @@ def compose(
     flat = flatten(doc, {n: m.document for n, m in components.items()})
     model = GraphModel(flat)
     _check_inputs(doc, components, model)
+    _check_runtime(model)
     for name, component in components.items():
         for inner in component.executor.keys:
             outer = f"{name}{SEP}{inner}"
@@ -147,6 +148,26 @@ def _oracle(value: str, component: GraphModel) -> NodeSpec:
             "semantic": port.semantic,
         }
     return NodeSpec(type="eval.Oracle@1", args={"outputs": outputs})
+
+
+def _check_runtime(model: GraphModel) -> None:
+    """Each producer key of `runtime.edges` and `runtime.taps` must be a graph input or an
+    output of a node of the flat graph."""
+    runtime = model.document.runtime
+    if runtime is None:
+        return
+    errors = []
+    keys = [(f"runtime.edges.{k}", k) for k in runtime.edges]
+    keys += [(f"runtime.taps.{i}", t) for i, t in enumerate(runtime.taps)]
+    for where, key in keys:
+        node, sep, port = key.partition(":")
+        if key in model.document.inputs or (
+            sep and node in model.graph.nodes and port in model.graph.nodes[node].outputs
+        ):
+            continue
+        errors.append(f"{where}: {key!r} is not a graph input or an output of a node")
+    if errors:
+        raise GraphError(errors)
 
 
 def _check_inputs(

@@ -280,6 +280,11 @@ def test_the_runtime_section_of_a_stack_names_the_inlined_nodes(parts: dict[str,
     assert runtime.edges["det__n:features"].policy == "BATCH" and "images" in runtime.edges
     assert runtime.taps == ["det__n:features"]
     stack.executor.place(runtime.placement, default="cpu")  # the keys are known to place
+    doc["nodes"]["drop"] = {"type": "torch.nn.Dropout", "args": {"p": 0.0},
+                            "inputs": {"x": "head:age:score"}}  # fmt: skip
+    doc["runtime"] = {"edges": {"drop:missing": {}}}  # an ordinary node, an unknown port
+    with pytest.raises(GraphError, match=r"runtime\.edges\.drop:missing.*not a graph input"):
+        compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
     doc["runtime"] = {"edges": {"det:nope": {}}, "nodes": {"head": {"p": 1}}}
     with pytest.raises(GraphError) as error:
         compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
