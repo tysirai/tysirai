@@ -86,6 +86,13 @@ def test_by_a_layer_the_macro_f1_and_the_interval() -> None:
         score_binary([1], [1, 0], metrics=["accuracy"])
     with pytest.raises(ValueError, match="different lengths"):
         score_binary([1, 0], [1, 0], metrics=["f1"], by=["left"])
+    for none in ([None], []):  # nothing scored: the metrics are unavailable, not an error
+        scores = score_binary(
+            none, [1] * len(none), metrics=["f1", "f1_macro_by"], by=["left"] * len(none)
+        )
+        assert (
+            scores.n == 0 and scores.values == {"f1": None, "f1_macro_by": None} and not scores.by
+        )
 
 
 def test_many_groups_match_a_mask_per_group() -> None:
