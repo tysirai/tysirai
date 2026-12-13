@@ -226,9 +226,13 @@ def train(
                         f"select.metric {recipe.select.metric!r} is not a score of this model; "
                         f"its validation gives {sorted(k for k in scores if k != 'n')}"
                     )
+                scores = {  # an undefined score (NaN, inf) is null: the file stays strict JSON
+                    k: None if isinstance(x, float) and not math.isfinite(x) else x
+                    for k, x in scores.items()
+                }
                 record = {"epoch": math.ceil(step / batches_per_epoch), "step": step, **scores}
                 with val_log.open("a", encoding="utf-8", newline="\n") as v:
-                    v.write(json.dumps(record) + "\n")
+                    v.write(json.dumps(record, allow_nan=False) + "\n")
                 say(f"epoch {record['epoch']}: " + ", ".join(
                     f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
                 ))  # fmt: skip

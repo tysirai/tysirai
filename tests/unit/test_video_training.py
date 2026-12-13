@@ -348,3 +348,27 @@ def test_a_resume_refuses_changed_ids_files(tmp_path: Path, monkeypatch: Any) ->
     Path("val.txt").write_text("clip/1\n", encoding="utf-8")
     train(recipe, out, device="cpu", resume=True)
     assert json.loads((out / "train.json").read_text(encoding="utf-8"))["ids"] == hashes
+
+
+def test_an_undefined_score_is_written_as_null(tmp_path: Path, monkeypatch: Any) -> None:
+    values = iter([float("nan"), 0.5])
+    monkeypatch.setattr(trainer_module, "_validate", lambda *args: {"n": 4, "mae": next(values)})
+    graph = json.loads(json.dumps(GRAPH))
+    graph["nodes"]["cls"] = {"type": "videotraintest.Level@1", "args": {"classes": 1},
+                             "inputs": {"video": "sample:video"}}  # fmt: skip
+    (tmp_path / "level.json").write_text(json.dumps(graph), encoding="utf-8")
+    loss = {"type": "l1", "logits": "cls:logits"}
+    recipe = _recipe(
+        tmp_path, model=str(tmp_path / "level.json"), epochs=2, select={"metric": "mae"}, loss=loss
+    )
+    out = tmp_path / "run"
+    train(recipe, out, data=_clips(8), val_data=_clips(4, 100), device="cpu")
+
+    def strict(token: str) -> None:
+        raise AssertionError(f"{token} is not JSON")
+
+    lines = (out / "val.jsonl").read_text(encoding="utf-8").splitlines()
+    rows = [json.loads(line, parse_constant=strict) for line in lines]
+    assert [r["mae"] for r in rows] == [None, 0.5]
+    record = json.loads((out / "train.json").read_text(encoding="utf-8"))
+    assert record["selected"]["epoch"] == 2
