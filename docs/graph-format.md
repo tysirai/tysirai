@@ -148,7 +148,9 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
    input even when one path dropped items.
 4. **Control.** `set_param(node, name, value)` sets an attribute of a built node; its executor
    applies it between two steps. It has an effect only on attributes that the node reads at
-   each step.
+   each step. `swap_constant(key, value)` replaces the value of the `CONSTANT` link
+   `key` in the running stream: each executor that reads it gets `value` from its next step,
+   and later values of the producer are ignored until the run ends.
 5. **Errors.** A failing node stops every executor, and `run` raises `ExecutionError`.
 6. **Batches.** An executor that reads a `BATCH` key concatenates the values of the items of a
    batch along their first dimension (tensors, or lists), runs its nodes once, and splits each

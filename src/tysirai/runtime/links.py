@@ -56,6 +56,8 @@ class Link:
         self.waited = 0.0
         """`BATCH`: the seconds the batches waited after their first item, in all."""
         self.closed = False
+        self.pinned = False
+        """`CONSTANT`: a swapped value, kept against later values of the producer."""
         self._cond = threading.Condition()
 
     def put(self, item: Any) -> None:
@@ -65,8 +67,8 @@ class Link:
             elif self.policy == "FIFO":
                 self._cond.wait_for(lambda: self.closed or len(self.items) < self.size)
             elif self.policy == "CONSTANT":
-                if item is END and self.items:
-                    return  # the last value stays readable after the end
+                if (item is END or self.pinned) and self.items:
+                    return  # the last (or swapped) value stays readable
                 self.items.clear()
             elif len(self.items) >= self.size and item is not END:
                 self.items.popleft()
@@ -76,6 +78,16 @@ class Link:
             self.items.append(item)
             if self.policy == "BATCH":
                 self.arrived.append(self.clock())
+            self._cond.notify_all()
+
+    def pin(self, value: Any) -> None:
+        """`CONSTANT`: hold `value` from now on, whatever the producer sends next."""
+        if self.policy != "CONSTANT":
+            raise ValueError(f"only a CONSTANT link is swapped, not a {self.policy} link")
+        with self._cond:
+            self.items.clear()
+            self.items.append((0, value))  # readers take the value, not the number
+            self.pinned = True
             self._cond.notify_all()
 
     def get(self) -> Any:

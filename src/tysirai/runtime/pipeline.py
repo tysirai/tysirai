@@ -232,9 +232,18 @@ def command(context: RunContext, line: str) -> str:
     word, *rest = line.split(None, 1) or [""]  # any whitespace after the command word
     if word in COMMANDS:
         return COMMANDS[word](context, rest[0].strip() if rest else "")
+    words = line.split(None, 2)
+    if word == "swap" and len(words) == 3:  # a CONSTANT link of the stream, to a JSON value
+        if context.stream is None:
+            raise ValueError("swap needs a --stream run")
+        value = json.loads(words[2])
+        context.stream.swap_constant(words[1], torch.as_tensor(value))
+        return f"{words[1]} swapped"
     words = line.split()
     if len(words) != 3 or word != "set" or "." not in words[1]:
-        known = ", ".join(["pause", "resume", "set NODE.ARG VALUE", *sorted(COMMANDS)])
+        known = ", ".join(
+            ["pause", "resume", "cancel", "set NODE.ARG VALUE", "swap KEY VALUE", *sorted(COMMANDS)]
+        )
         raise ValueError(f"expected one of: {known}")
     node, _, arg = words[1].partition(".")
     value = json.loads(words[2])
@@ -265,9 +274,14 @@ def _same_kind(current: Any, value: Any) -> bool:
     return isinstance(value, type(current))
 
 
-def _commands(lines: Iterable[str], context: RunContext, paused: threading.Event) -> None:
-    """Live commands of a stream run: `pause`, `resume`, `set NODE.ARG VALUE` and the commands
-    of the packs."""
+def _commands(
+    lines: Iterable[str],
+    context: RunContext,
+    paused: threading.Event,
+    stop: threading.Event | None = None,
+) -> None:
+    """Live commands of a stream run: `pause`, `resume`, `cancel`, `set NODE.ARG VALUE`,
+    `swap KEY VALUE` and the commands of the packs."""
     for line in lines:
         words = line.split()
         if not words:
@@ -276,6 +290,10 @@ def _commands(lines: Iterable[str], context: RunContext, paused: threading.Event
             paused.set() if words == ["pause"] else paused.clear()
             print("paused" if paused.is_set() else "resumed", file=sys.stderr)
             continue
+        if words == ["cancel"] and stop is not None:  # no new frame; those in flight finish
+            stop.set()
+            print("cancelled", file=sys.stderr)
+            return
         try:
             message = command(context, line)
         except (SystemExit, Exception) as error:  # a wrong command never stops the run
@@ -424,7 +442,9 @@ def _streamed(
 ) -> None:
     paused, stop = threading.Event(), threading.Event()
     if commands is not None and context is not None:
-        threading.Thread(target=_commands, args=(commands, context, paused), daemon=True).start()
+        threading.Thread(
+            target=_commands, args=(commands, context, paused, stop), daemon=True
+        ).start()
     kept: dict[int, Mapping[str, Any]] = {}  # by the number of the input given to the stream
 
     def items() -> Iterator[dict[str, Any]]:

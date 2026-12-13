@@ -170,6 +170,18 @@ class StreamExecutor:
             SetParam(node, name, value)
         )
 
+    def swap_constant(self, key: str, value: Any) -> None:
+        """Replace the value of the `CONSTANT` link `key` in the current run: every executor
+        that reads it gets `value` from its next step, and later values of the producer are
+        ignored until the run ends (a gallery swapped while the stream runs, for example)."""
+        if self._policy(key) != "CONSTANT":
+            raise ValueError(f"{key!r} is not a CONSTANT link")
+        links = [links[key] for links in self.links.values() if key in links]
+        if not links:
+            raise ValueError(f"no running stream reads {key!r}")
+        for link in links:
+            link.pin(value)
+
     def dropped(self) -> dict[str, int]:
         """Items dropped by the `LIFO` links of the current run, per producer key."""
         out: dict[str, int] = {}

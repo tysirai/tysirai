@@ -171,7 +171,14 @@ def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str
     from types import SimpleNamespace
 
     calls: list[tuple[str, str, Any]] = []
-    stream = type("S", (), {"set_param": lambda self, *a: calls.append(a)})()
+    stream = type(
+        "S",
+        (),
+        {
+            "set_param": lambda self, *a: calls.append(a),
+            "swap_constant": lambda self, key, value: calls.append((key, "swap", value.tolist())),
+        },
+    )()
     det = SimpleNamespace(score_threshold=0.5)
     model = SimpleNamespace(executor=SimpleNamespace(node=lambda name: det))
     context = pipeline.RunContext(model, "cpu", stream)
@@ -185,12 +192,18 @@ def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str
         "echo a b\n",
         "echo\tc\n",  # a tab after the command word
         "resume\n",
+        "swap gal:emb [[1, 2]]\n",
+        "cancel\n",
+        "pause\n",  # after cancel: not read
     ]
-    pipeline._commands(lines, context, paused)
-    assert calls == [("det", "score_threshold", 0.9)] and not paused.is_set()
+    stop = threading.Event()
+    pipeline._commands(lines, context, paused, stop)
+    assert calls == [("det", "score_threshold", 0.9), ("gal:emb", "swap", [[1, 2]])]
+    assert not paused.is_set() and stop.is_set()
     err = capsys.readouterr().err
     assert "score_threshold queued: 0.9" in err and "echo a b" in err and "echo c" in err
     assert "ignored 'set nonsense'" in err and "is float, not str" in err
+    assert "gal:emb swapped" in err and "cancelled" in err
     eager = pipeline.RunContext(model, "cpu")  # no stream: set at once
     assert pipeline.command(eager, "set det.score_threshold 1") == "det.score_threshold set to 1"
     assert det.score_threshold == 1.0 and isinstance(det.score_threshold, float)

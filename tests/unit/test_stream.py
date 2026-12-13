@@ -160,6 +160,29 @@ def test_set_param_applies_between_steps() -> None:
     assert list(run) == []
 
 
+def test_swap_constant_holds_the_new_value_for_the_rest_of_the_run() -> None:
+    stream = StreamExecutor(graph({"edges": {"r:y": {"policy": "CONSTANT"}}}))
+    with pytest.raises(ValueError, match="no running stream"):
+        stream.swap_constant("r:y", torch.zeros(1, 1))
+    gate = threading.Event()
+
+    def source():
+        yield {"x": torch.ones(1, 1)}
+        gate.wait(5)
+        yield {"x": torch.ones(1, 1)}
+        yield {"x": torch.ones(1, 1)}
+
+    run = stream.run(source())
+    first = next(run)  # p = 3, q = r = 7, s = 14
+    stream.swap_constant("r:y", torch.zeros(1, 1))
+    gate.set()
+    rest = list(run)
+    assert float(first["out"]) == 14.0
+    assert [float(o["out"]) for o in rest] == [7.0, 7.0]  # r:y stays swapped
+    with pytest.raises(ValueError, match="not a CONSTANT link"):
+        stream.swap_constant("q:y", torch.zeros(1, 1))
+
+
 def test_node_error_stops_the_stream() -> None:
     before = threading.active_count()
     stream = StreamExecutor(graph())
