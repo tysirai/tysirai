@@ -4449,6 +4449,7 @@ dev = [
     { name = "pytest" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "soundfile" },
     { name = "types-pyyaml" },
 ]
 face = [
@@ -4549,6 +4550,7 @@ requires-dist = [
     { name = "scipy", marker = "extra == 'face'", specifier = ">=1.15" },
     { name = "scipy", marker = "extra == 'report'", specifier = ">=1.15" },
     { name = "soundfile", marker = "extra == 'audio'", specifier = ">=0.12" },
+    { name = "soundfile", marker = "extra == 'dev'", specifier = ">=0.12" },
     { name = "speechbrain", marker = "extra == 'audio'", specifier = ">=1.0" },
     { name = "supervision", marker = "extra == 'tracking'", specifier = "==0.30.0" },
     { name = "timm", marker = "extra == 'vision'", specifier = ">=1.0" },
