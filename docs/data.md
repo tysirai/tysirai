@@ -45,7 +45,8 @@ test[0]  # {"sample_id": "test/0", "image": <PIL image>, "text": "PRIVATE"}
 
 The result is a `datasets.Dataset` with `sample_id` and the media and layers of the card. Audio
 media (type `audio`) are given undecoded, `{"bytes", "path"}`; `tysirai.data.audio.decode_audio`
-reads one as a mono float32 waveform at 16 kHz (WAV, resampled with torchaudio when needed).
+reads one as a mono float32 waveform at 16 kHz (decoded with soundfile: WAV of any PCM width
+or float, FLAC and the other formats of libsndfile; resampled with torchaudio when needed).
 Video media (type `video`) are also given undecoded; `tysirai.data.video.decode_video` reads one
 as uint8 RGB frames `(T, 3, H, W)`, every frame of the first video stream, with PyAV (the
 `video` extra). The
