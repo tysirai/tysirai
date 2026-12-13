@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import csv
 import functools
+import hashlib
 import json
 import sys
 from collections.abc import Callable
@@ -184,30 +185,47 @@ def assignments(dataset: str) -> dict[str, str]:
     return {key: split for key, (split, _) in table.items()}
 
 
+_REAL_AGE = ("file_name", {"real_age": "age"})
+_ANNOTATIONS = ("file", {k: k for k in ("gender", "race", "makeup", "time", "happiness")})
 APPA_REAL_FILES = {
-    "gt_avg_*.csv": ("file_name", {"real_age": "age"}),
-    "allcategories_*.csv": (
-        "file",
-        {k: k for k in ("gender", "race", "makeup", "time", "happiness")},
+    "gt_avg_train.csv": (
+        "5d803f1651ee77999139a08ef8bffc3d026f0342f4dbde6ac9532f7a406e7652", *_REAL_AGE
     ),
-}
+    "gt_avg_valid.csv": (
+        "f510b51ae2c963c9b10a78d6344519585dfec95f6f560feaddd73e61749ced21", *_REAL_AGE
+    ),
+    "gt_avg_test.csv": (
+        "fe600666b9f9c3408e61be63528d30d6c923af842471bd9c47c3a6ba6bcf3ff1", *_REAL_AGE
+    ),
+    "allcategories_train.csv": (
+        "272487194870800413b73c78ec6a42a512fa89366d53a4f0d9e14f9a1fbccab6", *_ANNOTATIONS
+    ),
+    "allcategories_valid.csv": (
+        "845f3d427b553c7a20cd7c58464a1dcdd9b8b9745f77d8011503ada942f73a39", *_ANNOTATIONS
+    ),
+    "allcategories_test.csv": (
+        "a14aeb7881a089359fa3e26843740e14c8f353b1f626fb93e26cfe48ceca6126", *_ANNOTATIONS
+    ),
+}  # fmt: skip
 """The files of the APPA-REAL release (`gt_avg_<split>.csv`) and of its extended annotations
-(`allcategories_<split>.csv`): the column of the file name, and the columns read, renamed."""
+(`allcategories_<split>.csv`): their SHA-256 (checked on an official copy, 2026-12-13), the
+column of the file name, and the columns read, renamed."""
 
 
 def _appa_real(root: Path) -> dict[str, dict[str, Any]]:
     """The real age and the extended annotations of APPA-REAL, from the files found in the
-    copy; a file that is not there adds nothing.
+    copy; a file that is not there adds nothing, a file of other content is refused.
 
     The apparent age stays that of the split file, which rounds the mean of the votes to a
     year and gives their population standard deviation; `gt_avg_*.csv` has the exact mean and
     the sample standard deviation, so it would change the results of `age/appa-real@v1`."""
     fields: dict[str, dict[str, Any]] = {}
-    for pattern, (name, columns) in APPA_REAL_FILES.items():
-        for path in sorted(root.rglob(pattern)):
-            if path.name.startswith("._"):  # a macOS resource fork of the archive
-                continue
-            rows = csv.DictReader(path.read_text("utf-8").splitlines())
+    for file, (sha256, name, columns) in APPA_REAL_FILES.items():
+        for path in sorted(root.rglob(file)):
+            data = path.read_bytes()
+            if hashlib.sha256(data).hexdigest() != sha256:
+                raise ValueError(f"{path.name}: not the file of the official release (SHA-256)")
+            rows = csv.DictReader(data.decode("utf-8").splitlines())
             missing = {name, *columns} - set(rows.fieldnames or [])
             if missing:
                 raise ValueError(f"{path.name}: no column {sorted(missing)}")
@@ -229,15 +247,15 @@ def read_labels(dataset: str, root: Path, files: list[str]) -> dict[str, dict[st
     annotations (`_appa_real`)."""
     depth, table = _table(dataset)
     extra = _appa_real(root) if dataset == "APPA-REAL" else {}
-    folded: dict[str, Any] = {}
-    for key, value in table.items():
-        folded[key.casefold()] = None if key.casefold() in folded else value
+    folded: dict[str, str | None] = {}  # folded name to the name of the table, if only one
+    for key in table:
+        folded[key.casefold()] = None if key.casefold() in folded else key
     out = {}
     for rel in files:
         key = _key(rel, depth)
-        found = table.get(key) or folded.get(key.casefold())
-        if found is not None:
-            out[rel] = found[1] | extra.get(_key(rel, 1), {})
+        name = key if key in table else folded.get(key.casefold())
+        if name is not None:
+            out[rel] = table[name][1] | extra.get(name, {})
     return out
 
 

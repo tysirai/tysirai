@@ -161,7 +161,8 @@ The split file of APPA-REAL has the apparent age only, rounded to a year, with t
 standard deviation of the votes. The real age comes from the copy: the files `gt_avg_<split>.csv`
 of the release, and the extended annotations (gender, race, makeup, time, happiness) from the
 files `allcategories_<split>.csv` of their separate archive, anywhere under the root of the copy.
-Without these files the real age is empty. The apparent age stays that of the split file, so the
+Each file is checked against the SHA-256 of the official one. Without these files the real age is
+empty. The apparent age stays that of the split file, so the
 results of `age/appa-real@v1` do not change.
 
 The split of each image of a copy is written by the pack, then given to the manifest script:
