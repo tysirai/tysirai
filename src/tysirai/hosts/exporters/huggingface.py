@@ -304,6 +304,18 @@ def _local(ref: str) -> bool:
 _GRAPHS = (".json", ".yaml", ".yml")  # graph files, as the trainer reads them
 
 
+def _relative(path: str) -> bool:
+    """Whether a sample-id file of a recipe is a relative path inside the run's folder tree,
+    which names no directory of the machine."""
+    from tysirai.hosts.integrity import IntegrityError, check_relative
+
+    try:
+        check_relative(path)
+    except IntegrityError:
+        return False
+    return True
+
+
 def _repo_graph(ref: str) -> bool:
     """Whether a recipe model is a graph file of the TysirAI repository (`src/tysirai/...`),
     which the record's code commit publishes, rather than a file of the machine."""
@@ -345,7 +357,9 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
     ):
         raise ValueError(f"{TRAINING_NAME}: loss needs the numbers final and mean_last_1000")
     recipe = Recipe.model_validate(record["recipe"])
-    local = [r for r in [recipe.model, *(d.dataset for d in recipe.data.train)] if _local(r)]
+    splits = [*recipe.data.train, *recipe.data.val]
+    local = [r for r in [recipe.model, *(d.dataset for d in splits)] if _local(r)]
+    local += [d.ids for d in splits if d.ids is not None and not _relative(d.ids)]
     if recipe.model in local and _repo_graph(recipe.model):  # public at the code commit
         local.remove(recipe.model)
     if local:  # the record is published: a local path would leak the machine's layout
@@ -358,6 +372,7 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
     o = recipe.optimizer
     used = ", ".join(f"{k.replace('_', ' ')} {getattr(o, k)}" for k in _USED[o.name])
     data = ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in recipe.data.train)
+    length = f"{recipe.steps:,}" if recipe.steps else f"{recipe.epochs} epochs"
     size = recipe.data.resize
     rows = [
         ("Training data", data),
@@ -367,7 +382,7 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
         ("Loss", _code(recipe.loss.type)),
         ("Optimizer", f"{_code(o.name)}: {used}"),
         ("Schedule", f"{_code(recipe.schedule.name)}, {recipe.schedule.warmup_steps} warmup steps"),
-        ("Steps", f"{recipe.steps:,}, batch {recipe.batch_size}"),
+        ("Steps", f"{length}, batch {recipe.batch_size}"),
         ("Gradient clipping", str(recipe.grad_clip) if recipe.grad_clip else "none"),
         ("Precision", "float32" if recipe.precision == "no" else _code(recipe.precision)),
         ("Seed", str(recipe.seed)),

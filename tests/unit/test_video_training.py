@@ -177,6 +177,25 @@ def test_a_resumed_run_equals_an_uninterrupted_one(tmp_path: Path, redraw: str) 
     assert all(torch.equal(wa[k], wb[k]) for k in wa)
 
 
+def test_resume_reads_an_older_recipe_and_a_torn_validation_line(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, checkpoint_every=100)
+    rows, val, out = _clips(12), _clips(8, 100), tmp_path / "run"
+    train(recipe, out, data=rows, val_data=val, device="cpu", stop_after=4)
+    saved = json.loads((out / "recipe.json").read_text(encoding="utf-8"))
+    del saved["seeds"], saved["data"]["augment"]["redraw"]  # as written before these fields
+    (out / "recipe.json").write_text(json.dumps(saved), encoding="utf-8")
+    with (out / "val.jsonl").open("a", encoding="utf-8") as f:
+        f.write('{"epoch": 2, "st')  # the process died while writing
+    train(recipe, out, data=rows, val_data=val, device="cpu", resume=True)
+    assert [r["epoch"] for r in _lines(out / "val.jsonl")] == [1, 2, 3]
+    lines = (out / "val.jsonl").read_text(encoding="utf-8").splitlines()
+    (out / "val.jsonl").write_text("broken\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    from tysirai.train.trainer import _cut_val
+
+    with pytest.raises(TrainingError, match="line 1"):  # damage before the end is refused
+        _cut_val(out / "val.jsonl", 9)
+
+
 def test_the_augmentation_draw(tmp_path: Path) -> None:
     clip = torch.arange(2 * 3 * 4 * 4, dtype=torch.uint8).reshape(2, 3, 4, 4) * 2
     run = _recipe(tmp_path, data={**_recipe(tmp_path).data.model_dump(),

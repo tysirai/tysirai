@@ -96,12 +96,12 @@ def train(
         raise TrainingError(f"{out} is not empty; give another folder or resume=True")
     saved = out / "recipe.json"
     if resume and saved.is_file():
-        try:
-            before = json.loads(saved.read_text(encoding="utf-8"))
+        try:  # read with the current schema: fields added since the run take their defaults
+            run = Recipe.model_validate_json(saved.read_text(encoding="utf-8"))
         except ValueError as exc:
             raise TrainingError(f"{saved}: not readable ({exc}); restore it to resume") from None
-        now = recipe.model_dump(mode="json")
-        changed = sorted(k for k in before.keys() | now.keys() if before.get(k) != now.get(k))
+        was, now = run.model_dump(mode="json"), recipe.model_dump(mode="json")
+        changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
     out.mkdir(parents=True, exist_ok=True)
@@ -366,11 +366,18 @@ def _cut_val(val_log: Path, step: int) -> None:
     """Keep the validation records of the steps up to `step`, the resumed checkpoint."""
     if not val_log.is_file():
         return
-    kept = [
-        line
-        for line in val_log.read_text(encoding="utf-8").splitlines()
-        if line.strip() and json.loads(line)["step"] <= step
-    ]
+    lines = [line for line in val_log.read_text(encoding="utf-8").splitlines() if line.strip()]
+    kept = []
+    for i, line in enumerate(lines):
+        try:
+            record = json.loads(line)
+            done = int(record["step"])
+        except (ValueError, KeyError, TypeError):
+            if i == len(lines) - 1:  # an interrupted last write: after every checkpoint
+                break
+            raise TrainingError(f"{val_log}: line {i + 1} is not a validation record") from None
+        if done <= step:
+            kept.append(line)
     tmp = val_log.with_name(val_log.name + ".tmp")
     tmp.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n")
     os.replace(tmp, val_log)
