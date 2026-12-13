@@ -142,7 +142,46 @@ def test_stream_paths_and_models_stay_under_the_roots(tmp_path: Path) -> None:
     tools, _ = started(tmp_path, {**pipeline_doc(), "slots": {"m": "tysirai/x"}})
     with pytest.raises(ToolError, match="pinned version"):
         tools.stream_start("pipe.json")
+    slotted = {**pipeline_doc(), "slots": {"m": "tysirai/x"}}  # an unpinned default
+    tools, _ = started(tmp_path, slotted)
+    with pytest.raises(ToolError, match="pinned version"):  # composing would load it first
+        tools.stream_start("pipe.json", slots={"m": "oracle:x"})
     assert tools._sessions == {}  # nothing started
+
+
+def link(path: Path, target: Path) -> None:
+    try:
+        path.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError:
+        pytest.skip("this system cannot make links")
+
+
+def test_stream_links_out_of_the_roots_are_refused(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "weights.bin").write_bytes(b"")
+    model = tmp_path / "root" / "model"
+    model.mkdir(parents=True)
+    link(model / "weights.bin", outside / "weights.bin")
+    tools, root = started(tmp_path, {**pipeline_doc(), "slots": {"m": f"file://{model}"}})
+    with pytest.raises(ToolError, match="points outside the model folder"):
+        tools.stream_start("pipe.json")
+    tools, root = started(tmp_path, pipeline_doc())
+    link(root / "streams", outside)
+    with pytest.raises(ToolError, match="points outside it"):
+        tools.stream_start("pipe.json")
+    assert tools._sessions == {}
+
+
+def test_stream_read_finds_the_jsonl_sinks_by_type(tmp_path: Path) -> None:
+    tools, root = started(tmp_path, pipeline_doc())
+    sinks = {"log": "streams/s/out.log", "video": "streams/s/out.mp4"}
+    tools._sessions["s"] = {"session": "s", "state": "done", "sinks": sinks, "_jsonl": ["log"]}
+    (root / "streams" / "s").mkdir(parents=True)
+    (root / "streams" / "s" / "out.log").write_text('{"i": 0}\n', encoding="utf-8")
+    assert tools.stream_read("s")["lines"] == [{"i": 0}]  # any file name of io.JSONL@1
+    with pytest.raises(ToolError, match="no such JSONL sink"):
+        tools.stream_read("s", "video")
 
 
 def test_the_stream_tools_are_listed_only_when_allowed(tmp_path: Path) -> None:

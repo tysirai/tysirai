@@ -194,8 +194,11 @@ class Tools:
         _load_io()
         session = uuid.uuid4().hex[:12]
         folder = self.roots[0] / "streams" / session
+        if not folder.resolve().is_relative_to(self.roots[0]):  # a linked streams/ leads out
+            raise ToolError("streams/ of the first --root points outside it")
         nodes = raw.get("nodes", {}) if isinstance(raw, dict) else {}
         sinks: dict[str, str] = {}
+        jsonl: list[str] = []  # by type: io.JSONL@1 writes any file name
         for name, spec in nodes.items():
             kind, args = spec.get("type"), spec.setdefault("args", {})
             if kind in SOURCES:
@@ -210,16 +213,24 @@ class Tools:
                     raise ToolError(f"{name}: a sink needs its path")
                 args["path"] = str(folder / Path(args["path"]).name)
                 sinks[name] = (Path("streams") / session / Path(args["path"]).name).as_posix()
+                if kind == "io.JSONL@1":
+                    jsonl.append(name)
             elif (
                 spec.get("type") == "graph"
                 and isinstance(spec.get("source"), str)
                 and not spec["source"].startswith("${")
             ):
                 self._reference(spec["source"])
-        for value in {**(raw.get("slots") or {}), **(slots or {})}.values():
+        # the defaults too, even when overridden: composing loads them before the overrides
+        for value in [*(raw.get("slots") or {}).values(), *(slots or {}).values()]:
             self._reference(value)  # checked before any fetch
         commands: queue.SimpleQueue[str | None] = queue.SimpleQueue()
-        state: dict[str, Any] = {"session": session, "state": "running", "sinks": sinks}
+        state: dict[str, Any] = {
+            "session": session,
+            "state": "running",
+            "sinks": sinks,
+            "_jsonl": jsonl,
+        }
         with self._admitting:
             if any(s["state"] == "running" for s in self._sessions.values()):
                 raise ToolError("a stream session is running; stop it first")
@@ -237,13 +248,13 @@ class Tools:
         """The state of a session (running, done with its counts, failed with the error) and
         the complete lines of a JSONL sink from line `offset`, at most `limit` of them."""
         state = self._session(session)
-        jsonl = [n for n, p in state["sinks"].items() if p.endswith(".jsonl")]
+        jsonl = state["_jsonl"]
         if sink is None:
             if len(jsonl) != 1:
-                raise ToolError(f"name the sink to read, one of {sorted(state['sinks'])}")
+                raise ToolError(f"name the sink to read, one of {sorted(jsonl)}")
             sink = jsonl[0]
-        if sink not in state["sinks"]:
-            raise ToolError(f"{sink}: no such sink, expected one of {sorted(state['sinks'])}")
+        if sink not in jsonl:
+            raise ToolError(f"{sink}: no such JSONL sink, expected one of {sorted(jsonl)}")
         if offset < 0 or not 1 <= limit <= MAX_LINES:
             raise ToolError(f"offset must be 0 or more and limit from 1 to {MAX_LINES}")
         lines: list[Any] = []
@@ -307,6 +318,7 @@ class Tools:
             folder = Path(name.removeprefix("file://")).expanduser().resolve()
             if not any(folder.is_relative_to(root) for root in self.roots):
                 raise ToolError(f"{name}: outside the --root folders")
+            _no_links_out(folder, name)
         elif not name.startswith(ORACLE):
             _pinned(name)
 
@@ -452,9 +464,7 @@ class Tools:
             folder = Path(ref.path).expanduser().resolve()
             if not any(folder.is_relative_to(root) for root in self.roots):
                 raise ToolError(f"{name}: outside the --root folders")
-            for child in folder.rglob("*"):  # a link must not lead the readers out of the folder
-                if not child.resolve().is_relative_to(folder):
-                    raise ToolError(f"{name}: {child.name} points outside the model folder")
+            _no_links_out(folder, name)
             return folder, f"file://{folder.as_posix()}"
         if ref.version is None or ref.version == LATEST:
             raise ToolError(f"{name}: give a pinned version, for example {ref.repo}@v1")
@@ -543,6 +553,13 @@ def _trusted_graph(doc: Any) -> Any:
     if risky:
         raise ToolError(f"the graph names code outside the registered node types: {risky}")
     return Graph.build(doc)
+
+
+def _no_links_out(folder: Path, name: str) -> None:
+    """Refuse a model folder with a link that leads the readers out of it."""
+    for child in folder.rglob("*"):
+        if not child.resolve().is_relative_to(folder):
+            raise ToolError(f"{name}: {child.name} points outside the model folder")
 
 
 def _items() -> list[dict[str, Any]]:
