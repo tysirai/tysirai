@@ -34,6 +34,8 @@ def test_the_node_takes_a_batch_or_a_list_and_refuses_an_empty_clip() -> None:
     assert torch.equal(node(video=torch.stack([clip(13), clip(13)]))["video"][1], out[1])
     with pytest.raises(ValueError, match="clip 1"):
         node(video=[clip(10), clip(0)])
+    with pytest.raises(ValueError, match="empty list"):
+        node(video=[])
     with pytest.raises(ValueError, match="frame sizes"):
         node(video=[clip(10), clip(10, size=48)])
     empty = node(video=torch.zeros(0, 13, 3, 32, 32, dtype=torch.uint8))["video"]
@@ -50,17 +52,13 @@ def test_the_processor_equals_the_pil_backend_of_transformers() -> None:
         image_std=[0.229, 0.224, 0.225],
     )
     generator = torch.Generator().manual_seed(0)
-    for shape in [(2, 16, 3, 32, 32), (1, 10, 3, 112, 112), (1, 4, 3, 32, 48)]:
+    for shape in [(2, 16, 3, 32, 32), (1, 10, 3, 112, 112), (1, 4, 3, 32, 48), (1, 4, 3, 48, 64)]:
         video = torch.randint(0, 256, shape, dtype=torch.uint8, generator=generator)
         got = VideoMAEProcessor()(video=video)["pixels"]
         frames = [v.permute(0, 2, 3, 1).numpy() for v in video]
         want = reference(frames, return_tensors="pt")["pixel_values"]
         assert got.shape == (shape[0], shape[1], 3, 224, 224) and got.dtype == torch.float32
         assert (got - want).abs().max().item() < 1e-6
-    video = torch.randint(0, 256, (1, 4, 3, 48, 64), dtype=torch.uint8, generator=generator)
-    got = VideoMAEProcessor()(video=video)["pixels"]
-    want = reference([v.permute(0, 2, 3, 1).numpy() for v in video], return_tensors="pt")
-    assert (got - want["pixel_values"]).abs().max().item() < 0.04  # one level of uint8 rounding
 
 
 def test_a_graph_samples_then_processes_clips() -> None:
