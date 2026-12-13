@@ -626,6 +626,30 @@ def test_io_video_1_probes_a_file_on_each_read(monkeypatch: pytest.MonkeyPatch) 
     assert [video.fps, video.fps, video.fps] == [25.0, 50.0, 30.0]  # a replaced file, then none
 
 
+def test_a_camera_whose_rate_cannot_be_read_is_released(monkeypatch: pytest.MonkeyPatch) -> None:
+    cv2 = pytest.importorskip("cv2")
+    released: list[int] = []
+
+    class Capture:
+        def __init__(self, target: int) -> None:
+            pass
+
+        def isOpened(self) -> bool:
+            return not released
+
+        def get(self, prop: int) -> float:
+            raise RuntimeError("the driver failed")
+
+        def release(self) -> None:
+            released.append(1)
+
+    monkeypatch.setattr(cv2, "VideoCapture", Capture)
+    video = pipeline.SOURCES["io.Video@2"](camera=0)
+    with pytest.raises(RuntimeError, match="driver failed"):
+        next(iter(video))
+    assert released and video.capture is None  # nothing left for close
+
+
 def test_io_video_2_reads_the_rate_of_each_new_capture(monkeypatch: pytest.MonkeyPatch) -> None:
     from tysirai.runtime import sources
 

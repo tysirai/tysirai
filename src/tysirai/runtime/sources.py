@@ -72,6 +72,10 @@ class Video:
             self.capture = capture
         try:
             self.rate = float(capture.get(cv2.CAP_PROP_FPS) or 0.0) if capture.isOpened() else 0.0
+        except BaseException:  # no rate: the capture is not kept for the frames either
+            capture.release()
+            self.capture = None
+            raise
         finally:
             if self.file or not capture.isOpened():
                 capture.release()
