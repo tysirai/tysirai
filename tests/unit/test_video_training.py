@@ -234,6 +234,7 @@ def test_recipe_transforms_are_drawn_from_the_seed_row_and_epoch(tmp_path: Path)
     assert len(rows) > 1  # another row, another crop
     for bad, match in [({"name": "Lambda", "args": {}}, "not a torchvision v2"),
                        ({"name": "os", "args": {}}, "not a torchvision v2"),
+                       ({"name": "FiveCrop", "args": {"size": 4}}, "several images"),
                        ({"name": "RandomCrop", "args": {"sise": 4}}, "RandomCrop")]:  # fmt: skip
         recipe = _recipe(tmp_path, data={**data, "augment": {"transforms": [bad]}})
         with pytest.raises(TrainingError, match=match):

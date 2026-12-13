@@ -517,6 +517,8 @@ def _compose(spec: str) -> Any:
         )
         if not (isinstance(cls, type) and issubclass(cls, v2.Transform)) or cls is v2.Lambda:
             raise TrainingError(f"augment.transforms: {name!r} is not a torchvision v2 transform")
+        if cls in (v2.FiveCrop, v2.TenCrop):  # several images per image: not one row
+            raise TrainingError(f"augment.transforms: {name} gives several images")
         try:
             steps.append(cls(**t["args"]))
         except (TypeError, ValueError, ImportError) as exc:
