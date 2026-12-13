@@ -32,6 +32,7 @@ Built on: accelerate, torch, datasets.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -99,6 +100,8 @@ def train(
     if stop_after is not None and stop_after < 1:
         raise TrainingError(f"stop_after must be positive, got {stop_after}")
     out = Path(out)
+    if recipe.data.augment is not None and recipe.data.augment.transforms:  # refused before data
+        _compose(json.dumps([t.model_dump() for t in recipe.data.augment.transforms]))
     if recipe.seeds is not None:
         for each in recipe.seeds:
             say(f"seed {each}")
@@ -489,7 +492,51 @@ def _augment(tensor: torch.Tensor, recipe: Recipe, row: int, epoch: int) -> torc
     if a.contrast is not None:
         low, high = a.contrast
         tensor = adjust_contrast(tensor, low + (high - low) * contrast)
+    if a.transforms:  # torchvision draws from torch: seed it from the same draw, then restore
+        with torch.random.fork_rng(devices=[]):
+            torch.default_generator.manual_seed(int(draw.integers(2**63)))  # CPU only
+            try:
+                out = _compose(json.dumps([t.model_dump() for t in a.transforms]))(tensor)
+            except (TypeError, ValueError, RuntimeError) as exc:
+                raise TrainingError(f"augment.transforms cannot be applied: {exc}") from None
+        if (
+            not isinstance(out, torch.Tensor)
+            or out.dtype != tensor.dtype
+            or out.shape[:-2] != tensor.shape[:-2]  # the height and width alone may change
+        ):
+            raise TrainingError(  # ToPILImage or ToDtype, for example: the graph reads uint8
+                "augment.transforms must give a tensor of the dtype, frames and channels "
+                "of the image"
+            )
+        tensor = out
     return tensor
+
+
+@functools.cache
+def _compose(spec: str) -> Any:
+    """`v2.Compose` of the recipe transforms (JSON, so the result can be cached). Only classes
+    of `torchvision.transforms.v2` and `HorizontalFlipSwap` are allowed."""
+    from torchvision.transforms import v2
+
+    from tysirai.data import transforms
+
+    steps = []
+    for t in json.loads(spec):
+        name = t["name"]
+        cls = (
+            transforms.HorizontalFlipSwap
+            if name == "HorizontalFlipSwap"
+            else getattr(v2, name, None)
+        )
+        if not (isinstance(cls, type) and issubclass(cls, v2.Transform)) or cls is v2.Lambda:
+            raise TrainingError(f"augment.transforms: {name!r} is not a torchvision v2 transform")
+        if cls in (v2.FiveCrop, v2.TenCrop):  # several images per image: not one row
+            raise TrainingError(f"augment.transforms: {name} gives several images")
+        try:
+            steps.append(cls(**t["args"]))
+        except (TypeError, ValueError, ImportError) as exc:
+            raise TrainingError(f"augment.transforms: {name}: {exc}") from None
+    return v2.Compose(steps)
 
 
 def _images(
@@ -519,7 +566,13 @@ def _images(
     if recipe.data.resize is not None:
         tensors = [resize(t, list(recipe.data.resize), antialias=True) for t in tensors]
     if rows is not None and recipe.data.augment is not None:
-        tensors = [_augment(t, recipe, row, epoch) for t, row in zip(tensors, rows, strict=True)]
+        augmented = [_augment(t, recipe, row, epoch) for t, row in zip(tensors, rows, strict=True)]
+        if recipe.data.filter_targets:  # targets were filtered for the size before augmenting
+            augmented = [
+                a if a.shape[-2:] == t.shape[-2:] else resize(a, list(t.shape[-2:]), antialias=True)
+                for a, t in zip(augmented, tensors, strict=True)
+            ]
+        tensors = augmented
     if len({tuple(t.shape) for t in tensors}) == 1:
         return torch.stack(tensors)
     if model.graph.accepts_ragged(input_name):

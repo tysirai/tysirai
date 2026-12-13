@@ -218,6 +218,30 @@ def test_the_augmentation_draw(tmp_path: Path) -> None:
     assert out.shape == same.shape and out.dtype == torch.uint8 and torch.equal(out[0], out[1])
 
 
+def test_recipe_transforms_are_drawn_from_the_seed_row_and_epoch(tmp_path: Path) -> None:
+    clip = torch.arange(2 * 3 * 8 * 8, dtype=torch.uint8).reshape(2, 3, 8, 8)
+    data = _recipe(tmp_path).data.model_dump()
+    crop = [{"name": "RandomCrop", "args": {"size": 4}}]
+    run = _recipe(tmp_path, data={**data, "augment": {"transforms": crop}})
+    torch.manual_seed(0)
+    a = _augment(clip, run, row=3, epoch=0)
+    torch.manual_seed(1)  # the global state does not change the draw, and is restored
+    state = torch.get_rng_state()
+    assert torch.equal(a, _augment(clip, run, row=3, epoch=0))
+    assert torch.equal(torch.get_rng_state(), state)
+    assert a.shape == (2, 3, 4, 4) and torch.equal(a[0] + 192, a[1])  # one crop for the clip
+    rows = {_augment(clip, run, row=r, epoch=0)[0, 0, 0, 0].item() for r in range(20)}
+    assert len(rows) > 1  # another row, another crop
+    for bad, match in [({"name": "Lambda", "args": {}}, "not a torchvision v2"),
+                       ({"name": "os", "args": {}}, "not a torchvision v2"),
+                       ({"name": "FiveCrop", "args": {"size": 4}}, "several images"),
+                       ({"name": "ToPILImage", "args": {}}, "cannot be applied"),
+                       ({"name": "RandomCrop", "args": {"sise": 4}}, "RandomCrop")]:  # fmt: skip
+        recipe = _recipe(tmp_path, data={**data, "augment": {"transforms": [bad]}})
+        with pytest.raises(TrainingError, match=match):
+            train(recipe, tmp_path / "run", data=_clips(8), val_data=_clips(4), device="cpu")
+
+
 def test_ids_files_select_rows(tmp_path: Path) -> None:
     rows = _clips(6)
     ids = tmp_path / "val.txt"
