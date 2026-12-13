@@ -158,6 +158,10 @@ class Prefix(_Strict):
     found: NonEmpty | None = None
     """Boolean output marking the samples where the prefix found its object (a face); the
     others are counted and not scored."""
+    valid: NonEmpty | None = None
+    """Boolean output `(B, N)` of a prefix that gives all the faces of an image (`N` slots):
+    the slots that hold a face. The model then gets, per sample, its valid crops first,
+    padded with black to the most faces of the batch, with and without the prefix cache."""
 
 
 class Detection(_Strict):

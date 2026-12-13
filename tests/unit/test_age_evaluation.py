@@ -324,27 +324,46 @@ def test_cached_outputs_of_different_shapes_run_the_prefix_again() -> None:
     assert crops.shape == (2, 3, 5) and float(crops.sum()) == 30 and found is None
 
 
-def test_cached_outputs_with_different_face_counts_are_padded_with_zeros() -> None:
+def test_all_faces_give_the_same_crops_with_and_without_the_cache() -> None:
     from types import SimpleNamespace
 
     from tysirai.eval.evaluator import _run_prefix
 
-    class Held:  # one face for a, three for b, as an all-faces prefix pads to its batch
+    faces = {"a": 1, "b": 3, "c": 0}  # faces per image; the slots of a batch are padded
+
+    def prefix(**inputs: Any) -> dict[str, Any]:  # an all-faces prefix: N slots per batch
+        ids = [int(t.item()) for t in inputs["images"]]
+        counts = [list(faces.values())[i] for i in ids]
+        n = max(4, max(counts))  # more slots than faces, and a face not in the first slot
+        crops = torch.zeros(len(ids), n, 3, 2, 2)
+        valid = torch.zeros(len(ids), n, dtype=torch.bool)
+        for b, (i, k) in enumerate(zip(ids, counts, strict=True)):
+            valid[b, 1 : 1 + k] = True
+            crops[b, 1 : 1 + k] = float(i + 1)
+        return {"faces": crops, "valid": valid, "found": torch.tensor([k > 0 for k in counts])}
+
+    class Store:
+        def __init__(self) -> None:
+            self.held: dict[str, Any] = {}
+
         def get(self, ids: list[str]) -> dict[str, Any]:
-            return {
-                "a": (torch.ones(1, 3, 2, 2), True),
-                "b": (torch.full((3, 3, 2, 2), 2.0), False),
-            }
+            return {i: self.held[i] for i in ids if i in self.held}
 
-    def prefix(**inputs: Any) -> dict[str, Any]:
-        raise AssertionError("read from the cache, not run again")
+        def put(self, new: dict[str, Any]) -> None:
+            self.held.update(new)
 
-    protocol = SimpleNamespace(inputs={"images": "image"},
-                               prefix=SimpleNamespace(output="faces", found="found"))  # fmt: skip
-    crops, found = _run_prefix(prefix, protocol, [torch.zeros(1)] * 2, ["a", "b"], Held())  # type: ignore[arg-type]
-    assert crops.shape == (2, 3, 3, 2, 2) and found == [True, False]
-    assert float(crops[0, 0].sum()) == 12 and float(crops[0, 1:].abs().sum()) == 0  # black
-    assert torch.equal(crops[1], torch.full((3, 3, 2, 2), 2.0))
+    spec = SimpleNamespace(output="faces", found="found", valid="valid")
+    protocol = SimpleNamespace(inputs={"images": "image"}, prefix=spec)
+    images = {k: torch.tensor(float(i)) for i, k in enumerate(faces)}
+    store = Store()
+    for batch in (["a", "b"], ["c"]):  # fill the cache from other batches (b has 3 faces)
+        _run_prefix(prefix, protocol, [images[k] for k in batch], batch, store)  # type: ignore[arg-type]
+    ids = ["a", "c"]
+    cached, found = _run_prefix(prefix, protocol, [images[k] for k in ids], ids, store)  # type: ignore[arg-type]
+    plain, _ = _run_prefix(prefix, protocol, [images[k] for k in ids], ids, None)  # type: ignore[arg-type]
+    assert torch.equal(cached, plain) and cached.shape == (2, 1, 3, 2, 2)  # one face at most
+    assert float(cached[0, 0, 0, 0, 0]) == 1.0 and float(cached[1].abs().sum()) == 0
+    assert found == [True, False]
 
 
 def test_a_list_output_of_the_prefix_skips_the_cache() -> None:

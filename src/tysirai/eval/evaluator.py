@@ -197,18 +197,29 @@ def _run_prefix(
     assert protocol.prefix is not None
     (input_name,) = protocol.inputs
     output, flag = protocol.prefix.output, protocol.prefix.found
+    valid = getattr(protocol.prefix, "valid", None)
 
     def compute(batch: list[torch.Tensor]) -> tuple[Any, list[bool] | None]:
         out = prefix(**{input_name: batch})  # nodes such as Align5 make their crops on the CPU
-        return out[output], None if flag is None else [bool(f) for f in out[flag]]
+        crops, flags = out[output], None if flag is None else [bool(f) for f in out[flag]]
+        if valid is not None:  # per sample, its valid crops only: the padding of this batch goes
+            crops = [c[m.bool().to(c.device)] for c, m in zip(crops, out[valid], strict=True)]
+        return crops, flags
+
+    def packed(outs: list[torch.Tensor]) -> torch.Tensor:
+        """The valid crops of each sample, padded with black to the most faces of the batch
+        (one slot at least), the same with and without the cache."""
+        most = max(1, *(len(o) for o in outs))
+        return torch.stack([torch.cat([o, o.new_zeros(most - len(o), *o.shape[1:])]) for o in outs])
 
     if cache is None or sample_ids is None:
-        return compute(tensors)
+        crops, flags = compute(tensors)
+        return (packed(crops) if valid is not None else crops), flags
     held = cache.get(sample_ids)
     missing = [i for i, sid in enumerate(sample_ids) if sid not in held]
     if missing:
         crops, flags = compute([tensors[i] for i in missing])
-        if not isinstance(crops, torch.Tensor):  # the cache keeps tensors only: run without it
+        if valid is None and not isinstance(crops, torch.Tensor):  # the cache keeps tensors
             return (crops, flags) if len(missing) == len(tensors) else compute(tensors)
         new = {
             sample_ids[i]: (crops[j], True if flags is None else flags[j])
@@ -217,15 +228,14 @@ def _run_prefix(
         cache.put(new)
         held.update(new)
     outs = [held[sid][0].cpu() for sid in sample_ids]  # the cache gives CPU tensors
+    found = None if flag is None else [held[sid][1] for sid in sample_ids]
+    if valid is not None:
+        return packed(outs), found
     if any(o.shape != outs[0].shape for o in outs):
-        if any(o.dim() == 0 or o.shape[1:] != outs[0].shape[1:] for o in outs):
-            return compute(tensors)  # not a padded first axis: run the prefix on the batch
-        # a prefix that pads to the faces of its batch (face.Align5@2 gives black crops for
-        # the empty slots): pad each sample with zeros to the most faces of this batch
-        most = max(len(o) for o in outs)
-        outs = [torch.cat([o, o.new_zeros(most - len(o), *o.shape[1:])]) for o in outs]
-    crops = torch.stack(outs)
-    return crops, None if flag is None else [held[sid][1] for sid in sample_ids]
+        # padded to an earlier batch, and which slots are faces is not known (no `valid`):
+        # run the prefix on this batch
+        return compute(tensors)
+    return torch.stack(outs), found
 
 
 def _predict_detections(
@@ -749,6 +759,7 @@ def _make_run(
                 "output": protocol.prefix.output,
                 "found": protocol.prefix.found,
                 "media": media_name,
+                **({"valid": protocol.prefix.valid} if protocol.prefix.valid else {}),
             }
             data_id = {
                 "card": canonical_hash(srcs[0].card.model_dump(mode="json")),
