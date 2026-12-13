@@ -43,3 +43,34 @@ class LinearHead(Node):
         if "label" in self.wanted:
             out["label"] = logits.argmax(dim=-1)
         return out
+
+
+@register_node("cls.MLPHead@1", roles={"head": "mlp"})
+class MLPHead(Node):
+    """Classification head: LayerNorm, Linear to `hidden`, GELU, Dropout, Linear to
+    `num_classes`. Outputs as `cls.LinearHead@1`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = LinearHead.outputs
+    sizes: ClassVar[dict[str, str]] = {"D": "in_features", "C": "num_classes"}
+
+    def __init__(
+        self, in_features: int, hidden: int, num_classes: int, dropout: float = 0.0
+    ) -> None:
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.LayerNorm(in_features),
+            nn.Linear(in_features, hidden),
+            nn.GELU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden, num_classes),
+        )
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        logits = self.net(inputs["features"])
+        out: dict[str, Any] = {"logits": logits}
+        if "probs" in self.wanted:
+            out["probs"] = torch.softmax(logits, dim=-1)
+        if "label" in self.wanted:
+            out["label"] = logits.argmax(dim=-1)
+        return out

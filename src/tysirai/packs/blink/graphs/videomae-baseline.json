@@ -1,0 +1,47 @@
+{
+  "schema": "graph/1",
+  "task": "video/blink/classification",
+  "inputs": {
+    "clips": "video"
+  },
+  "nodes": {
+    "sample": {
+      "type": "video.SampleOrPad@1",
+      "args": {
+        "num_frames": 16
+      },
+      "inputs": {
+        "video": "clips"
+      }
+    },
+    "process": {
+      "type": "video.VideoMAEProcessor@1",
+      "inputs": {
+        "video": "sample:video"
+      }
+    },
+    "backbone": {
+      "type": "video.VideoMAE@1",
+      "args": {
+        "num_frames": 16
+      },
+      "inputs": {
+        "pixels": "process:pixels"
+      }
+    },
+    "head": {
+      "type": "video.VideoMAEClassifierHead@1",
+      "args": {
+        "dim": 768,
+        "num_classes": 2
+      },
+      "inputs": {
+        "tokens": "backbone:tokens"
+      }
+    }
+  },
+  "outputs": {
+    "cls:logits": "head:logits",
+    "cls:label": "head:label"
+  }
+}

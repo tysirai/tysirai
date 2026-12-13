@@ -84,6 +84,7 @@ age = "tysirai.packs.age"
 face = "tysirai.packs.face"
 seg = "tysirai.packs.seg"
 voice = "tysirai.packs.voice"
+blink = "tysirai.packs.blink"
 
 [dependency-groups]
 docs = ["zensical>=0.1.6"]  # the documentation site (zensical.toml)

@@ -1,0 +1,65 @@
+{
+  "schema": "graph/1",
+  "task": "video/blink/classification",
+  "inputs": {
+    "clips": "video"
+  },
+  "nodes": {
+    "sample": {
+      "type": "video.SampleOrPad@1",
+      "args": {
+        "num_frames": 16
+      },
+      "inputs": {
+        "video": "clips"
+      }
+    },
+    "process": {
+      "type": "video.VideoMAEProcessor@1",
+      "inputs": {
+        "video": "sample:video"
+      }
+    },
+    "backbone": {
+      "type": "video.VideoMAE@1",
+      "args": {
+        "num_frames": 16
+      },
+      "inputs": {
+        "pixels": "process:pixels"
+      }
+    },
+    "steps": {
+      "type": "video.TemporalTokens@1",
+      "args": {
+        "num_frames": 16,
+        "tubelet_size": 2
+      },
+      "inputs": {
+        "tokens": "backbone:tokens"
+      }
+    },
+    "mean": {
+      "type": "glue.Mean@1",
+      "inputs": {
+        "values": "steps:tokens"
+      }
+    },
+    "head": {
+      "type": "cls.MLPHead@1",
+      "args": {
+        "in_features": 768,
+        "hidden": 384,
+        "num_classes": 2,
+        "dropout": 0.3
+      },
+      "inputs": {
+        "features": "mean:values"
+      }
+    }
+  },
+  "outputs": {
+    "cls:logits": "head:logits",
+    "cls:label": "head:label"
+  }
+}
