@@ -60,10 +60,10 @@ def read_video(source: str | Path | int | Any, every: int = 1) -> Generator[Fram
         capture = cv2.VideoCapture(source if isinstance(source, int) else str(source))
     else:
         capture = source
-    if not capture.isOpened():
-        raise OSError(f"cannot open the video {redact(source)!r}")
-    fps = capture.get(cv2.CAP_PROP_FPS) or 0.0
-    try:
+    try:  # from here the capture is released, also a given one whose setup fails
+        if not capture.isOpened():
+            raise OSError(f"cannot open the video {redact(source)!r}")
+        fps = capture.get(cv2.CAP_PROP_FPS) or 0.0
         index = 0
         while True:
             ok, bgr = capture.read()

@@ -22,7 +22,10 @@ A pipeline file is a graph file (`schema: graph/1`, [graph format](graph-format.
 
 | Type | Arguments | Outputs |
 |---|---|---|
-| `io.Video@1` | `path` (a file) or `camera` (a number or a stream URL); `every` (keep one frame in N, 1); `limit` (at most N frames); `realtime` (true) | `images` (`1, 3, H, W` uint8 RGB, input type `image`), `frames` (the frame index, input type `frame_index`); for sinks only: `time` (seconds) and `index` |
+| `io.Video@2` | `path` (a file) or `camera` (a number or a stream URL); `every` (keep one frame in N, 1); `limit` (at most N frames); `realtime` (true) | `images` (`1, 3, H, W` uint8 RGB, input type `image`), `frames` (the frame index, input type `frame_index`); for sinks only: `time` (seconds) and `index` |
+| `io.Video@1` | as `io.Video@2` | as `io.Video@2`; a camera is not opened for its rate, which is given as 30 |
+
+`io.Video@2` reads the frame rate of a camera from the capture that then gives the frames, so a sink that takes the rate of the source (`io.VideoWriter@1` without `fps`) records at the rate of the camera. `io.Video@1`, as released in 0.1.1, gives 30 for every camera; it still works unchanged. To move a pipeline file to the camera rate, change its source type to `io.Video@2`; for a file source the two give the same items and rate.
 
 With `realtime`, a file is read at its own frame rate in `--stream` mode, as a camera would give it.
 
@@ -31,7 +34,7 @@ With `realtime`, a file is read at its own frame rate in `--stream` mode, as a c
 | Type | Arguments | Inputs |
 |---|---|---|
 | `io.JSONL@1` | `path`; `rows` (one line per row of this input); `header` (true) | any; tensors are written as lists, NaN as null |
-| `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source; 30 when a camera gives none or its first open fails, so give it for a camera that may start late); `label` | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
+| `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source; 30 for a camera of `io.Video@1`, and for one of `io.Video@2` that gives none or whose first open fails, so give it for a camera that may start late); `label` | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
 | `io.Window@1` | `title`; `label` | as `io.VideoWriter@1`; `q` in the window ends the run |
 | `face.DemoLog@1` | `path`; `min_quality`; `gallery` (the gallery node, `gallery`) | `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and `identity`, `similarity`, `gallery`: one line per face, as the [face demo](face-demo.md) log |
 | `face.DemoVideo@1` | `path`; `fps`; `min_quality`; `gallery` | `images` and the inputs of `face.DemoLog@1` but `frame` and `time`: the face demo video |

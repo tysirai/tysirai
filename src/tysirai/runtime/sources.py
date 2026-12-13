@@ -1,15 +1,17 @@
 """Source nodes of pipelines (`tysirai.runtime.pipeline`).
 
-`io.Video@1` reads a video file or a camera. Its items are `images` (`1, 3, H, W` uint8 RGB, a
-graph input of type `image`), `frames` (the index of the frame in the video, type
-`frame_index`), and, for sinks only, `time` (seconds) and `index` (the same index as a number).
+`io.Video@2` reads a video file or a camera; `io.Video@1`, as released in 0.1.1, differs only
+for a camera, whose rate it gives as 30 without reading it. Their items are `images` (`1, 3,
+H, W` uint8 RGB, a graph input of type `image`), `frames` (the index of the frame in the
+video, type `frame_index`), and, for sinks only, `time` (seconds) and `index` (the same index
+as a number).
 
 Built on: OpenCV through `tysirai.data.readers.video`, torch.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Generator
 from typing import Any, ClassVar
 
 import torch
@@ -17,15 +19,16 @@ import torch
 from tysirai.data.readers.video import read_video
 from tysirai.runtime.pipeline import register_source
 
-__all__ = ["Video"]
+__all__ = ["Video", "Video1"]
 
 
-@register_source("io.Video@1")
+@register_source("io.Video@2")
 class Video:
     """The frames of `path` (a file) or `camera` (a number or a stream URL), keeping one frame
     in `every`, at most `limit` frames. A file is paced at its own frame rate in stream mode
     (`realtime`, true by default), as a camera would give it."""
 
+    name: ClassVar[str] = "io.Video@2"
     types: ClassVar[dict[str, str]] = {"images": "image", "frames": "frame_index"}
     values: ClassVar[tuple[str, ...]] = ("time", "index")
 
@@ -38,9 +41,9 @@ class Video:
         realtime: bool = True,
     ) -> None:
         if (path is None) == (camera is None):
-            raise ValueError("io.Video@1: give either path or camera")
+            raise ValueError(f"{self.name}: give either path or camera")
         if every < 1 or (limit is not None and limit < 1):
-            raise ValueError("io.Video@1: every and limit must be at least 1")
+            raise ValueError(f"{self.name}: every and limit must be at least 1")
         self.target: str | int = path if path is not None else camera  # type: ignore[assignment]
         self.every, self.limit, self.file = every, limit, path is not None
         self.paced = realtime and self.file
@@ -80,13 +83,21 @@ class Video:
             self.capture.release()
             self.capture = None
 
-    def __iter__(self) -> Iterator[dict[str, Any]]:
+    def __iter__(self) -> Generator[dict[str, Any]]:
         if not self.file and self.rate is None:  # one capture gives the rate and the frames
             self._open()  # (not again after a failed open: the reader tries once more)
         capture, self.capture = self.capture, None  # this iteration owns it now
-        frames = None
         try:
-            frames = read_video(capture or self.target, every=self.every)
+            yield from self._items(capture or self.target)
+        finally:
+            if capture is not None:  # also when the reader never started
+                capture.release()
+            if not self.file:  # a next iteration opens a new capture, with its own rate
+                self.rate = None
+
+    def _items(self, source: Any) -> Generator[dict[str, Any]]:
+        frames = read_video(source, every=self.every)
+        try:
             n = 0
             while self.limit is None or n < self.limit:  # never asks for a frame past the limit
                 frame = next(frames, None)
@@ -100,7 +111,21 @@ class Video:
                     "index": frame.index,
                 }
         finally:
-            if frames is not None:
-                frames.close()  # releases the camera
-            if capture is not None:  # also when the reader never started
-                capture.release()
+            frames.close()  # releases the camera
+
+
+@register_source("io.Video@1")
+class Video1(Video):
+    """`io.Video@1`, as released in 0.1.1: the same as `io.Video@2` for a file; a camera is not
+    opened for its rate, which is given as 30 over `every`."""
+
+    name: ClassVar[str] = "io.Video@1"
+
+    @property
+    def fps(self) -> float:
+        if not self.file:
+            return 30.0 / self.every  # not probed: a second open of a camera can fail
+        return super().fps
+
+    def __iter__(self) -> Generator[dict[str, Any]]:
+        yield from self._items(self.target)

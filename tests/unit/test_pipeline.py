@@ -585,3 +585,51 @@ def test_a_component_is_placed_with_all_its_inlined_nodes() -> None:
     Collect.seen.clear()
     pipeline.run(d, device="cpu", overrides={"numbers.n": 1})
     assert Collect.seen[0]["y"].device.type == "cpu"
+
+
+def test_io_video_1_keeps_the_released_camera_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.runtime import sources
+
+    def never(self: Any) -> None:
+        raise AssertionError("@1 does not open a camera for its rate")
+
+    asked: list[Any] = []
+
+    def frames(target: Any, every: int = 1):  # type: ignore[no-untyped-def]
+        asked.append(target)
+        yield from ()
+
+    monkeypatch.setattr(sources.Video, "_open", never)
+    monkeypatch.setattr(sources, "read_video", frames)
+    video = pipeline.SOURCES["io.Video@1"](camera=0, every=2)
+    assert video.fps == 15.0 and list(video) == [] and asked == [0]  # the camera, not a capture
+    with pytest.raises(ValueError, match=r"io\.Video@1: give either"):
+        pipeline.SOURCES["io.Video@1"]()
+
+
+def test_io_video_2_reads_the_rate_of_each_new_capture(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.runtime import sources
+
+    rates = iter([25.0, 50.0])
+
+    def opened(self: Any) -> None:
+        self.capture, self.rate = None, next(rates)
+
+    monkeypatch.setattr(sources.Video, "_open", opened)
+    monkeypatch.setattr(sources, "read_video", lambda target, every=1: (f for f in ()))
+    video = pipeline.SOURCES["io.Video@2"](camera=0)
+    assert video.fps == 25.0 and list(video) == []
+    assert video.fps == 50.0  # the camera was opened again: its rate now, not the old one
+
+
+def test_read_video_releases_a_given_capture_that_is_not_open() -> None:
+    pytest.importorskip("cv2")
+    from tysirai.data.readers.video import read_video
+
+    released: list[int] = []
+    capture = type(
+        "Capture", (), {"isOpened": lambda self: False, "release": lambda self: released.append(1)}
+    )()
+    with pytest.raises(OSError, match="cannot open"):
+        next(read_video(capture))
+    assert released == [1]
