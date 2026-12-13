@@ -243,6 +243,9 @@ class StreamExecutor:
                 outputs = self.graph.document.outputs.items()
                 yield seq, {public: values[ref] for public, ref in outputs}
         finally:
+            # errors after the outputs ended, or after the caller closed the run early, are
+            # warnings: they come once nothing is given any more
+            cut = len(run.errors) if ended is None else ended
             run.close()
             for thread in threads:
                 if thread.ident is not None:  # started
@@ -257,13 +260,13 @@ class StreamExecutor:
                     RuntimeWarning,
                     stacklevel=2,
                 )
-            for late in run.errors[ended:] if ended is not None else []:
+            for late in run.errors[cut:]:
                 warnings.warn(
                     f"stream: an executor failed after the end of the run: {late}",
                     RuntimeWarning,
                     stacklevel=2,
                 )
-        errors = run.errors[:ended] if ended is not None else run.errors
+        errors = run.errors[:cut]
         if errors:
             error = errors[0]
             if isinstance(error, ExecutionError):

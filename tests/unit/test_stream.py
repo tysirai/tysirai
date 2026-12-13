@@ -497,12 +497,36 @@ def test_an_executor_still_running_at_the_end_is_reported(monkeypatch: pytest.Mo
             thread.join(5)
 
 
+def released_at_cleanup(monkeypatch: pytest.MonkeyPatch, release: threading.Event) -> None:
+    """The refresh is let go when the run starts its cleanup, not after some time."""
+    close = _Run.close
+
+    def closing(run: _Run) -> None:
+        close(run)
+        release.set()
+
+    monkeypatch.setattr(_Run, "close", closing)
+
+
 def test_a_refresh_failing_after_the_end_is_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     release = threading.Event()
     stream = refreshing_run(monkeypatch, release, fail=True)
-    threading.Timer(0.2, release.set).start()  # fails within the join of the end
+    released_at_cleanup(monkeypatch, release)  # fails within the join of the end
     with pytest.warns(RuntimeWarning, match="failed after the end of the run: .*refresh failed"):
         assert len(list(stream.run(stream.source()))) == 2  # type: ignore[attr-defined]
+
+
+def test_a_refresh_failing_after_an_early_close_is_a_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = threading.Event()
+    stream = refreshing_run(monkeypatch, release, fail=True)
+    released_at_cleanup(monkeypatch, release)
+    run = stream.run(stream.source())  # type: ignore[attr-defined]
+    next(run)
+    next(run)  # both outputs; the refresh holds
+    with pytest.warns(RuntimeWarning, match="failed after the end of the run: .*refresh failed"):
+        run.close()  # the caller stops early: the cleanup still reports the failure
 
 
 @register_node("streamtest.RowAdd@1")
