@@ -44,22 +44,28 @@ class Video:
         self.target: str | int = path if path is not None else camera  # type: ignore[assignment]
         self.every, self.limit, self.file = every, limit, path is not None
         self.paced = realtime and self.file
+        self.capture: Any = None  # a camera opened to read its rate, kept for the frames
 
     @property
     def fps(self) -> float:
-        """The rate of the frames given: that of the file, or 30 for a camera or a file that
-        gives none, over `every`."""
-        if not self.file:
-            return 30.0 / self.every  # shortcut: cameras are not probed (a second open can fail)
+        """The rate of the frames given, over `every`: that of the file or the camera, or 30
+        when it gives none. A camera is opened once: the capture that gave the rate also gives
+        the frames, since a second open can fail."""
         import cv2
 
-        capture = cv2.VideoCapture(str(self.target))
-        fps = capture.get(cv2.CAP_PROP_FPS) or 30.0
-        capture.release()
-        return float(fps) / self.every
+        capture = self.capture or cv2.VideoCapture(
+            self.target if isinstance(self.target, int) else str(self.target)
+        )
+        fps = capture.get(cv2.CAP_PROP_FPS) if capture.isOpened() else 0.0
+        if self.file or not capture.isOpened():
+            capture.release()
+        else:
+            self.capture = capture
+        return float(fps or 30.0) / self.every
 
     def __iter__(self) -> Iterator[dict[str, Any]]:
-        frames = read_video(self.target, every=self.every)
+        frames = read_video(self.capture or self.target, every=self.every)
+        self.capture = None  # released by the reader
         try:
             n = 0
             while self.limit is None or n < self.limit:  # never asks for a frame past the limit

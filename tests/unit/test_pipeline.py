@@ -246,7 +246,7 @@ def test_the_video_source_gives_frames_with_their_index(tmp_path: Path) -> None:
     items = list(video)
     assert [i["index"] for i in items] == [0, 2] and items[0]["images"].shape == (1, 3, 48, 64)
     assert items[1]["frames"].tolist() == [2] and video.fps == pytest.approx(12.5)
-    assert video.paced and not Video(camera=0).paced and Video(camera=0).fps == 30.0
+    assert video.paced and not Video(camera=0).paced
     with pytest.raises(ValueError, match="either path or camera"):
         Video()
 
@@ -477,10 +477,45 @@ def test_the_video_source_stops_at_its_limit_without_reading_further(
     assert [i["index"] for i in sources.Video(camera=0, limit=2)] == [0, 1] and asked == [0, 1]
 
 
-def test_a_camera_rate_is_over_every() -> None:
+class FakeCamera:
+    """A camera that gives 3 black frames at `rate` (0: no rate), and counts its opens."""
+
+    opened: ClassVar[list[Any]] = []
+
+    def __init__(self, source: Any, rate: float = 25.0, works: bool = True) -> None:
+        FakeCamera.opened.append(source)
+        self.rate, self.works, self.left, self.released = rate, works, 3, False
+
+    def isOpened(self) -> bool:
+        return self.works
+
+    def get(self, prop: int) -> float:
+        return self.rate
+
+    def read(self) -> tuple[bool, Any]:
+        self.left -= 1
+        return self.left >= 0, torch.zeros(2, 2, 3, dtype=torch.uint8).numpy()
+
+    def release(self) -> None:
+        self.released = True
+
+
+@pytest.mark.parametrize(("rate", "works", "fps"), [(25.0, True, 12.5), (0.0, True, 15.0),
+                                                    (25.0, False, 15.0)])  # fmt: skip
+def test_a_camera_rate_is_read_from_the_capture_that_gives_the_frames(
+    monkeypatch: pytest.MonkeyPatch, rate: float, works: bool, fps: float
+) -> None:
+    cv2 = pytest.importorskip("cv2")
     from tysirai.runtime.sources import Video
 
-    assert Video(camera=0, every=2).fps == 15.0  # the rate of the frames given, not probed
+    FakeCamera.opened.clear()
+    monkeypatch.setattr(cv2, "VideoCapture", lambda s: FakeCamera(s, rate, works))
+    video = Video(camera=0, every=2)
+    assert video.fps == fps  # over every; 30 when the camera gives no rate or does not open
+    if works:
+        assert [i["index"] for i in video] == [0, 2] and FakeCamera.opened == [0]  # one open
+    else:
+        assert video.capture is None
 
 
 def test_a_placed_node_runs_on_its_device_with_its_inputs_moved() -> None:

@@ -10,6 +10,7 @@ import re
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import torch
 
@@ -44,17 +45,21 @@ def redact(value: object) -> object:
     return re.split(r"[?#]", value, maxsplit=1)[0] if "://" in value else value
 
 
-def read_video(source: str | Path | int, every: int = 1) -> Generator[Frame, None, None]:
-    """The frames of `source` (a file, or the number of a camera), keeping one frame in
-    `every`. The time is the index over the frame rate, or the capture clock when the source
-    gives no frame rate (some cameras)."""
+def read_video(source: str | Path | int | Any, every: int = 1) -> Generator[Frame, None, None]:
+    """The frames of `source` (a file, the number of a camera, or a `cv2.VideoCapture` already
+    open, which is released at the end), keeping one frame in `every`. The time is the index
+    over the frame rate, or the capture clock when the source gives no frame rate (some
+    cameras)."""
     if every < 1:
         raise ValueError("every must be at least 1")
     try:
         import cv2
     except ImportError as exc:  # pragma: no cover - depends on the environment
         raise ImportError("the video reader needs OpenCV: pip install 'tysirai[face]'") from exc
-    capture = cv2.VideoCapture(source if isinstance(source, int) else str(source))
+    if isinstance(source, int | str | Path):
+        capture = cv2.VideoCapture(source if isinstance(source, int) else str(source))
+    else:
+        capture = source
     if not capture.isOpened():
         raise OSError(f"cannot open the video {redact(source)!r}")
     fps = capture.get(cv2.CAP_PROP_FPS) or 0.0
