@@ -364,6 +364,7 @@ def test_compose_refusals_and_errors(root: Path, tmp_path: Path) -> None:
     report = tools.compose(document=wrong, slots={"scorer": model_name(root)})
     assert not report["valid"] and report["errors"]
     assert tools.compose(document=STACK)["valid"] is False  # the slot is not filled
+    assert tools.compose(document=STACK, slots={"scorer": ""})["valid"] is False  # nor here
     foreign = {
         **STACK,
         "nodes": {**STACK["nodes"], "x": {"type": "mcptest_evil.Run", "inputs": {}}},
@@ -372,6 +373,19 @@ def test_compose_refusals_and_errors(root: Path, tmp_path: Path) -> None:
     assert not report["valid"] and "outside the registered node types" in report["errors"][0]
     with pytest.raises(ToolError):
         tools.run("stack:9", ["a.png"])  # never built
+
+
+def test_a_stack_whose_ports_fail_is_not_kept(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import tysirai.mcp_server
+
+    def failing(graph: Any) -> Any:
+        raise KeyError("a passthrough output")
+
+    tools = Tools([root])
+    monkeypatch.setattr(tysirai.mcp_server, "graph_slots", failing)
+    with pytest.raises(KeyError):
+        tools.compose(document=STACK, slots={"scorer": model_name(root)})
+    assert tools._stacks == {} and tools._composed == 0  # nothing kept, nothing evicted
 
 
 def test_only_the_last_stacks_are_kept(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:

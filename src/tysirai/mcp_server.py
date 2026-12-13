@@ -229,7 +229,8 @@ class Tools:
             return {"valid": False, "errors": list(exc.errors)}
         filled = {**doc.slots, **(slots or {})}
         for name in (slots or {}).values():
-            check(name)
+            if name:  # an empty slot is reported by compose, as when it is left out
+                check(name)
         for spec in doc.nodes.values():  # every component compose opens, before any fetch
             if spec.type != "graph" or spec.source is None:
                 continue
@@ -276,6 +277,7 @@ class Tools:
             }
             for node, ref in model.components.items()
         }  # fmt: skip
+        ports = [asdict(s) for s in graph_slots(model.graph)]  # before the stack is kept
         with self._loading:  # two calls at once get two names
             self._composed += 1
             name = f"stack:{self._server}-{self._composed}"
@@ -289,7 +291,6 @@ class Tools:
             while len(self._stacks) > MAX_STACKS:
                 old = next(iter(self._stacks))
                 del self._stacks[old], self._models[old]
-        ports = [asdict(s) for s in graph_slots(model.graph)]
         return {"valid": True, "model": name, "ports": ports, "components": components}
 
     # --- evaluate and run_status ------------------------------------------------------------
