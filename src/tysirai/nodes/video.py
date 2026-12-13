@@ -179,10 +179,8 @@ class VideoMAE(Node):
     def forward(self, **inputs: Any) -> dict[str, Any]:
         pixels = inputs["pixels"]
         if len(pixels) == 0:  # the attention of transformers cannot reshape zero rows
-            c = self.net.config
-            count = pixels.shape[1] // c.tubelet_size * (pixels.shape[3] // c.patch_size)
-            count *= pixels.shape[4] // c.patch_size
-            return {"tokens": pixels.new_zeros((0, count, c.hidden_size))}
+            # the patch embedding alone gives the token shape, whatever form patch_size has
+            return {"tokens": self.net.embeddings.patch_embeddings(pixels)}
         return {"tokens": self.net(pixel_values=pixels).last_hidden_state}
 
 
