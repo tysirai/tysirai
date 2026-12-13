@@ -45,23 +45,31 @@ class Video:
         self.every, self.limit, self.file = every, limit, path is not None
         self.paced = realtime and self.file
         self.capture: Any = None  # a camera opened to read its rate, kept for the frames
+        self.rate: float | None = None  # read once: a second read must not open the camera
 
     @property
     def fps(self) -> float:
         """The rate of the frames given, over `every`: that of the file or the camera, or 30
         when it gives none. A camera is opened once: the capture that gave the rate also gives
-        the frames, since a second open can fail."""
-        import cv2
+        the frames, since a second open can fail. `close` releases it if no frame is read."""
+        if self.rate is None:
+            import cv2
 
-        capture = self.capture or cv2.VideoCapture(
-            self.target if isinstance(self.target, int) else str(self.target)
-        )
-        fps = capture.get(cv2.CAP_PROP_FPS) if capture.isOpened() else 0.0
-        if self.file or not capture.isOpened():
-            capture.release()
-        else:
-            self.capture = capture
-        return float(fps or 30.0) / self.every
+            capture = cv2.VideoCapture(
+                self.target if isinstance(self.target, int) else str(self.target)
+            )
+            self.rate = float(capture.get(cv2.CAP_PROP_FPS) or 0.0) if capture.isOpened() else 0.0
+            if self.file or not capture.isOpened():
+                capture.release()
+            else:
+                self.capture = capture
+        return (self.rate or 30.0) / self.every
+
+    def close(self) -> None:
+        """Release a camera opened for its rate whose frames were never read."""
+        if self.capture is not None:
+            self.capture.release()
+            self.capture = None
 
     def __iter__(self) -> Iterator[dict[str, Any]]:
         frames = read_video(self.capture or self.target, every=self.every)

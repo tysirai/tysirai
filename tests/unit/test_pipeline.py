@@ -487,12 +487,13 @@ class FakeCamera:
         self.rate, self.works, self.left, self.released = rate, works, 3, False
 
     def isOpened(self) -> bool:
-        return self.works
+        return self.works and not self.released
 
     def get(self, prop: int) -> float:
         return self.rate
 
     def read(self) -> tuple[bool, Any]:
+        assert not self.released, "read after release"
         self.left -= 1
         return self.left >= 0, torch.zeros(2, 2, 3, dtype=torch.uint8).numpy()
 
@@ -513,7 +514,16 @@ def test_a_camera_rate_is_read_from_the_capture_that_gives_the_frames(
     video = Video(camera=0, every=2)
     assert video.fps == fps  # over every; 30 when the camera gives no rate or does not open
     if works:
-        assert [i["index"] for i in video] == [0, 2] and FakeCamera.opened == [0]  # one open
+        camera = video.capture
+        items = iter(video)
+        assert next(items)["index"] == 0 and video.fps == fps  # read again: not reopened
+        assert [i["index"] for i in items] == [2] and FakeCamera.opened == [0]  # one open
+        assert camera.released and video.capture is None  # the reader released it
+        unread = Video(camera=0)
+        assert unread.fps == (rate or 30.0)
+        held = unread.capture
+        unread.close()  # never iterated: close releases the camera
+        assert held.released and unread.capture is None
     else:
         assert video.capture is None
 
