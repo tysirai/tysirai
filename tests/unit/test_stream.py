@@ -276,7 +276,7 @@ def test_a_batch_link_needs_one_reader_and_splittable_outputs() -> None:
         "outputs": {"out": "j:y"},
         "runtime": {"edges": {"p:y": {"policy": "BATCH"}}},
     }
-    with pytest.raises(ValueError, match="reads one streaming key"):
+    with pytest.raises(ValueError, match=r"nodes \['j'\] are not rowwise"):
         StreamExecutor(Graph.build(doc))
     with pytest.raises(ValueError, match=r"nodes \['q'\] are not rowwise"):
         StreamExecutor(chain({"policy": "BATCH"}, "streamtest.Linear@1"))  # not declared
@@ -348,3 +348,73 @@ def test_a_batching_executor_reads_a_constant_once_per_batch() -> None:
     for (_, out), item in zip(got, inputs, strict=True):
         assert torch.equal(out["out"], eager(**item)["out"])
     assert stream.batched()["p:y"]["largest"] > 1  # the constant met batches of several items
+
+
+@register_node("streamtest.RowAdd@1")
+class RowAdd(Node):
+    """`y = a + b`, row by row; `delay` seconds per step."""
+
+    inputs: ClassVar[dict[str, Port]] = {"a": Tensor("B", "D"), "b": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": _X}
+    rowwise: ClassVar[bool] = True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.delay = 0.0
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        time.sleep(self.delay)
+        return {"y": inputs["a"] + inputs["b"]}
+
+
+def joined(other: str, policy: dict[str, Any] | None = None) -> Graph:
+    """x -> p (BATCH) and x -> `other` r, joined by `j = p:y + r:y`."""
+    return Graph.build({
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {
+            "p": {"type": "streamtest.Affine@1", "inputs": {"x": "x"}},
+            "r": {"type": other, "inputs": {"x": "x"}},
+            "j": {"type": "streamtest.RowAdd@1", "inputs": {"a": "p:y", "b": "r:y"}},
+        },
+        "outputs": {"out": "j:y"},
+        "runtime": {"edges": {
+            "p:y": {"policy": "BATCH", "max": 4, "timeout_ms": 50}, "r:y": policy or {}
+        }},
+    })  # fmt: skip
+
+
+def test_a_batch_key_is_joined_with_another_path() -> None:
+    stream = StreamExecutor(joined("streamtest.Affine@1"))
+    stream.eager.node("j").delay = 0.002  # items pile up: batches of several
+    inputs = [{"x": torch.full((i % 3, 3), float(i))} for i in range(30)]
+    got = list(stream.run_indexed(inputs))
+    eager = Executor(joined("streamtest.Affine@1"))
+    assert [seq for seq, _ in got] == list(range(30))
+    for (_, out), item in zip(got, inputs, strict=True):
+        assert torch.equal(out["out"], eager(**item)["out"])
+    assert stream.batched()["p:y"]["largest"] > 1
+
+
+def test_an_item_dropped_on_the_joined_path_is_left_out_of_the_batch() -> None:
+    g = joined("streamtest.Affine@1", {"policy": "LIFO"})
+    stream = StreamExecutor(g)
+    stream.eager.node("j").delay = 0.003  # r:y drops while j works; p:y keeps every item
+    inputs = [{"x": torch.full((2, 3), float(i))} for i in range(40)]
+    got = list(stream.run_indexed(inputs))
+    eager = Executor(joined("streamtest.Affine@1"))
+    seqs = [seq for seq, _ in got]
+    assert seqs == sorted(set(seqs)) and seqs[-1] == 39 and len(seqs) < 40
+    for seq, out in got:
+        assert torch.equal(out["out"], eager(**inputs[seq])["out"])
+
+
+def test_a_joined_key_must_have_the_rows_of_the_batch() -> None:
+    stream = StreamExecutor(joined("streamtest.Total@1"))  # one row per item, not two
+    with pytest.raises(ExecutionError, match="has \\[1\\] rows per item, not \\[2\\]"):
+        list(stream.run([{"x": torch.ones(2, 3)}]))
+
+
+def test_an_executor_batches_one_key() -> None:
+    with pytest.raises(ValueError, match="an executor batches one key"):
+        StreamExecutor(joined("streamtest.Affine@1", {"policy": "BATCH"}))
