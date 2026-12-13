@@ -15,7 +15,7 @@ from tysirai.core.graph import Graph
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
-from tysirai.runtime.stream import StreamExecutor
+from tysirai.runtime.stream import StreamExecutor, _Run
 
 _X = Tensor("B", "D", semantic="features")
 
@@ -403,6 +403,38 @@ def test_a_reader_of_constants_runs_on_each_new_value() -> None:
     for out, item in zip(got, inputs, strict=True):
         assert torch.equal(out["out"], eager(**item)["out"])
     assert threading.active_count() == before  # the waiting executor ends with the run
+
+
+def test_a_reader_of_constants_runs_once_per_new_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    nodes = {"m": {"type": "streamtest.Affine@1", "inputs": {"x": "scale"}}}
+    edges = {"scale": {"policy": "CONSTANT"}, "m:y": {"policy": "CONSTANT"}}
+    stream = StreamExecutor(shifted("m:y", nodes, edges))
+    seen: list[torch.Tensor] = []
+    step = stream.eager.node("m").forward
+    monkeypatch.setattr(
+        stream.eager.node("m"), "forward", lambda **i: seen.append(i["x"]) or step(**i)
+    )
+    sent = [threading.Event(), threading.Event()]
+    send = _Run.send
+
+    def gated(run: _Run, keys: Any, seq: int, values: dict[str, Any]) -> None:
+        send(run, keys, seq, values)
+        if "m:y" in keys and seq < 2:
+            sent[seq].set()
+
+    monkeypatch.setattr(_Run, "send", gated)
+    one, two, x = torch.ones(1, 3), torch.full((1, 3), 2.0), torch.zeros(1, 3)
+
+    def source() -> Any:
+        yield {"x": x, "scale": one}
+        assert sent[0].wait(5)
+        yield {"x": x, "scale": two}  # a new value: m runs again
+        assert sent[1].wait(5)
+        yield {"x": x, "scale": two}  # the same value: m does not run
+
+    got = list(stream.run(source()))
+    assert float(got[2]["out"][0, 0]) == 5.0  # 2 * 2 + 1; item 1 may still meet 1 * 2 + 1
+    assert [float(v[0, 0]) for v in seen] == [1.0, 2.0]
 
 
 def test_an_executor_without_a_streaming_input_gives_constants_only() -> None:

@@ -20,7 +20,6 @@ Built on: torch (through the reference executor), threading, queue.
 from __future__ import annotations
 
 import contextlib
-import itertools
 import queue
 import threading
 from collections.abc import Generator, Iterable, Iterator, Mapping
@@ -320,20 +319,23 @@ class StreamExecutor:
             link.changed = changed  # set before the first read: no new value is missed
         try:
             with run.modes():
-                for seq in itertools.count():
+                seq, last = 0, None
+                while True:
+                    changed.clear()  # before the read: a put during it shows on the next wait
                     values: dict[str, Any] = {}
                     if not _constants(links, values):
                         break
-                    while not control.empty():
-                        message = control.get()
-                        setattr(self.eager.node(message.node), message.name, message.value)
-                    for name in self.groups[group]:
-                        self.eager.step(name, values)
-                    run.send(outputs, seq, values)
+                    if last is None or any(values[k] is not last[k] for k in values):
+                        while not control.empty():
+                            message = control.get()
+                            setattr(self.eager.node(message.node), message.name, message.value)
+                        for name in self.groups[group]:
+                            self.eager.step(name, values)
+                        run.send(outputs, seq, values)
+                        seq, last = seq + 1, values
                     if not links:
                         break
                     changed.wait()
-                    changed.clear()
             run.finish(outputs)
         except Closed:
             pass
