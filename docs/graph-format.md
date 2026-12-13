@@ -145,7 +145,11 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
 3. **Same outputs.** The nodes are built by the reference executor. On lossless links, `run`
    yields the outputs of the reference executor, input by input and in order. Every item
    carries the number of its input, so a node that reads two paths gets values of the same
-   input even when one path dropped items.
+   input even when one path dropped items. An executor that reads no streaming key (its
+   nodes have no inputs, or read `CONSTANT` keys only) runs on the first values of its
+   constants, then each time one of them is put again; without inputs, it runs once. Its
+   outputs have no input numbers, so the keys that others read from it must be `CONSTANT`.
+   The graph outputs must read at least one streaming key.
 4. **Control.** `set_param(node, name, value)` sets an attribute of a built node; its executor
    applies it between two steps. It has an effect only on attributes that the node reads at
    each step. `swap_constant(key, value)` replaces the value of the `CONSTANT` link

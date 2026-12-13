@@ -58,6 +58,8 @@ class Link:
         self.closed = False
         self.pinned = False
         """`CONSTANT`: a swapped value, kept against later values of the producer."""
+        self.changed: threading.Event | None = None
+        """Set when a value is put or the link closes (read by an executor of constants)."""
         self._cond = threading.Condition()
 
     def put(self, item: Any) -> None:
@@ -79,6 +81,8 @@ class Link:
             if self.policy == "BATCH":
                 self.arrived.append(self.clock())
             self._cond.notify_all()
+            if self.changed is not None:
+                self.changed.set()
 
     def pin(self, value: Any, check: Callable[[Any], None] | None = None) -> None:
         """`CONSTANT`: hold `value` from now on, whatever the producer sends next. `check`
@@ -96,6 +100,8 @@ class Link:
             self.items.append((0, value))  # readers take the value, not the number
             self.pinned = True
             self._cond.notify_all()
+            if self.changed is not None:  # an executor of constants runs again with it
+                self.changed.set()
 
     def get(self) -> Any:
         with self._cond:
@@ -149,3 +155,5 @@ class Link:
         with self._cond:
             self.closed = True
             self._cond.notify_all()
+            if self.changed is not None:
+                self.changed.set()
