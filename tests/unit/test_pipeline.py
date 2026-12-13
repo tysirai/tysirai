@@ -643,11 +643,16 @@ def test_a_camera_whose_rate_cannot_be_read_is_released(monkeypatch: pytest.Monk
         def release(self) -> None:
             released.append(1)
 
+    from tysirai.runtime.sources import Video  # registers the sources too
+
     monkeypatch.setattr(cv2, "VideoCapture", Capture)
-    video = pipeline.SOURCES["io.Video@2"](camera=0)
+    video = Video(camera=0)
     with pytest.raises(RuntimeError, match="driver failed"):
         next(iter(video))
     assert released and video.capture is None  # nothing left for close
+    from pathlib import PurePath
+
+    assert Video(path=PurePath("clip.mp4")).target == "clip.mp4"  # a file name, not a capture
 
 
 def test_io_video_2_reads_the_rate_of_each_new_capture(monkeypatch: pytest.MonkeyPatch) -> None:

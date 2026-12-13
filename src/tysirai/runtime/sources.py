@@ -11,6 +11,7 @@ Built on: OpenCV through `tysirai.data.readers.video`, torch.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Generator
 from typing import Any, ClassVar
 
@@ -34,7 +35,7 @@ class Video:
 
     def __init__(
         self,
-        path: str | None = None,
+        path: str | os.PathLike[str] | None = None,
         camera: int | str | None = None,
         every: int = 1,
         limit: int | None = None,
@@ -44,7 +45,9 @@ class Video:
             raise ValueError(f"{self.name}: give either path or camera")
         if every < 1 or (limit is not None and limit < 1):
             raise ValueError(f"{self.name}: every and limit must be at least 1")
-        self.target: str | int = path if path is not None else camera  # type: ignore[assignment]
+        # a path-like file is a file name: the reader takes any other object for a capture
+        target = os.fspath(path) if path is not None else camera
+        self.target: str | int = target  # type: ignore[assignment]
         self.every, self.limit, self.file = every, limit, path is not None
         self.paced = realtime and self.file
         self.capture: Any = None  # a camera opened to read its rate, kept for the frames
