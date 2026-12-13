@@ -8,10 +8,6 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
-- Video preprocessing nodes (#263, [video nodes](docs/video-nodes.md)): `video.SampleOrPad@1`
-  gives every clip a fixed number of frames, and `video.VideoMAEProcessor@1` applies the
-  VideoMAE image processor of transformers to every frame. The `video` extra installs
-  transformers, torchvision and pillow as well.
 - Video media (#261, [data](docs/data.md)): a `video` media of a parquet card is read
   undecoded, and `tysirai.data.video.decode_video` gives every frame of a clip as uint8 RGB
   `(T, 3, H, W)` with PyAV. The `video` extra installs PyAV.
