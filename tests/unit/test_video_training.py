@@ -21,6 +21,7 @@ from tysirai.core.model import GraphModel  # noqa: E402
 from tysirai.core.node import Node  # noqa: E402
 from tysirai.core.registry import register_node  # noqa: E402
 from tysirai.core.types import Port, Tensor  # noqa: E402
+from tysirai.train import trainer as trainer_module  # noqa: E402
 from tysirai.train.recipe import Recipe  # noqa: E402
 from tysirai.train.trainer import TrainingError, _augment, _best, select_ids, train  # noqa: E402
 
@@ -321,3 +322,29 @@ def test_multiclass_metrics_and_recipes_that_mix_losses_and_metrics(tmp_path: Pa
         train(two, tmp_path / "run", data=_clips(8), val_data=_clips(4, 100), device="cpu")
     with pytest.raises(ValueError, match="not with a ctc loss"):
         _recipe(tmp_path, loss={"type": "ctc", "logits": "cls:logits"}, select=None)
+
+
+def test_a_resume_refuses_changed_ids_files(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.chdir(tmp_path)
+    clips = {"train": _clips(8), "val": _clips(4, 100)}
+
+    def data(splits: Any, recipe: Any, lists: dict[str, bytes]) -> Any:
+        return clips[splits[0].ids[:-4]]
+
+    monkeypatch.setattr(trainer_module, "_data", data)
+    for name in clips:
+        Path(f"{name}.txt").write_text("clip/1\n", encoding="utf-8")
+    data = _recipe(tmp_path).data.model_dump()
+    split = {"dataset": "toy/Clips@v1", "split": "train"}
+    data.update(train=[{**split, "ids": "train.txt"}], val=[{**split, "ids": "val.txt"}], id="path")
+    recipe = _recipe(tmp_path, data=data, epochs=1)
+    out = tmp_path / "run"
+    train(recipe, out, device="cpu", stop_after=1)
+    hashes = json.loads((out / "ids.json").read_text(encoding="utf-8"))
+    assert sorted(hashes) == ["train.txt", "val.txt"]
+    Path("val.txt").write_text("clip/2\n", encoding="utf-8")
+    with pytest.raises(TrainingError, match=r"ids files changed.*val\.txt"):
+        train(recipe, out, device="cpu", resume=True)
+    Path("val.txt").write_text("clip/1\n", encoding="utf-8")
+    train(recipe, out, device="cpu", resume=True)
+    assert json.loads((out / "train.json").read_text(encoding="utf-8"))["ids"] == hashes
