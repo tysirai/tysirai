@@ -497,15 +497,16 @@ def _augment(tensor: torch.Tensor, recipe: Recipe, row: int, epoch: int) -> torc
             torch.default_generator.manual_seed(int(draw.integers(2**63)))  # CPU only
             try:
                 out = _compose(json.dumps([t.model_dump() for t in a.transforms]))(tensor)
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, RuntimeError) as exc:
                 raise TrainingError(f"augment.transforms cannot be applied: {exc}") from None
         if (
             not isinstance(out, torch.Tensor)
             or out.dtype != tensor.dtype
-            or out.ndim != tensor.ndim
+            or out.shape[:-2] != tensor.shape[:-2]  # the height and width alone may change
         ):
             raise TrainingError(  # ToPILImage or ToDtype, for example: the graph reads uint8
-                "augment.transforms must give a tensor of the dtype and dimensions of the image"
+                "augment.transforms must give a tensor of the dtype, frames and channels "
+                "of the image"
             )
         tensor = out
     return tensor

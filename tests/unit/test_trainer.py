@@ -318,6 +318,12 @@ def test_recipe_transforms_must_give_a_uint8_image(tmp_path: Path) -> None:
     recipe = _recipe(tmp_path, data={"train": train_data, "augment": to_image})
     with pytest.raises(TrainingError, match="must give a tensor"):
         _augment(torch.zeros(3, 4, 8, dtype=torch.uint8), recipe, row=0, epoch=0)
+    blur = {"name": "GaussianBlur", "args": {"kernel_size": 9}}  # more than the image height
+    for bad, match in [({"name": "Grayscale", "args": {}}, "must give a tensor"),
+                       (blur, "cannot be applied")]:  # fmt: skip
+        recipe = _recipe(tmp_path, data={"train": train_data, "augment": {"transforms": [bad]}})
+        with pytest.raises(TrainingError, match=match):
+            _augment(torch.zeros(3, 4, 8, dtype=torch.uint8), recipe, row=0, epoch=0)
 
 
 def test_recipe_transforms_leave_the_accelerator_random_state(
