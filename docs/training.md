@@ -121,6 +121,7 @@ seeds: [42, 43, 44, 45, 46]
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
 | `train.json` | model source, steps, framework version, environment; for a graph file, its git blob id (`graph_blob`) |
 | `graph.blob` | the git blob id of the graph file when the run started; a resume after the file changed is refused |
+| `ids.json` | the sha256 of each `ids` file the run reads, when the run started; a resume after a list changed is refused. `train.json` gives them as `ids` |
 | `val.jsonl` | with validation splits, one line per epoch: `epoch`, `step`, `n` and the five binary metrics; a checkpoint is written after each of these epochs |
 
 ## 3. Exact resume
@@ -132,7 +133,6 @@ The order of the samples depends only on the seed and the epoch, and a checkpoin
 1. One device; multi-GPU training (DDP, FSDP) comes with step 1.1b.
 2. Augmentation in the recipe is limited to a flip, brightness and contrast (Section 1.3); the joint transforms of `tysirai.data.transforms` are for use in code.
 3. Validation during training scores binary classes only; evaluate other tasks with `tysirai evaluate file://<out>/model --protocol ...`.
-4. The `ids` files are not part of the recipe identity: a resume does not check that they are unchanged.
 
 ## 5. Training record on the Hub
 

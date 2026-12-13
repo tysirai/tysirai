@@ -13,7 +13,9 @@ output folder holds:
    file, also its git blob id (`graph_blob`), so the run can be tied to the file at a commit;
 6. `graph.blob`: that blob id, written when the run starts, so a resume after the graph
    file changed is refused;
-7. `val.jsonl`, with validation splits: the scores of each epoch (`epoch`, `step`, `n` and the
+7. `ids.json`: the sha256 of each `ids` file the run reads, written when the run starts, so a
+   resume after a sample list changed is refused; `train.json` gives them as `ids`;
+8. `val.jsonl`, with validation splits: the scores of each epoch (`epoch`, `step`, `n` and the
    binary metrics of the argmax of the loss logits). A checkpoint is written after each
    epoch, and with `select` the model of the best epoch is the one saved in `model/` (a tie
    keeps the earlier epoch); `train.json` names it.
@@ -137,6 +139,8 @@ def train(
             part = mark.with_name(mark.name + ".tmp")
             part.write_text(blob + "\n", encoding="utf-8")
             os.replace(part, mark)
+    ids = _ids_hashes(recipe, data, val_data)
+    _check_ids(out / "ids.json", ids, resume and checkpoint.latest(ckpt_dir) is not None)
     (input_name,) = _single_input(model)
     rows = data if data is not None else _data(recipe.data.train, recipe)
     checked = val_data
@@ -314,11 +318,34 @@ def _data(splits: list[TrainSplit], recipe: Recipe) -> Any:
     for s in splits:
         rows = load_dataset(s.dataset, s.split)
         if s.ids is not None:
-            # shortcut: an ids file is read by path, not hashed; hash it into the run record
-            # when a resume must refuse a changed file
             rows = select_ids(rows, str(recipe.data.id), Path(s.ids))
         parts.append(rows)
     return parts[0] if len(parts) == 1 else concatenate_datasets(parts)
+
+
+def _ids_hashes(recipe: Recipe, data: Any, val_data: Any) -> dict[str, str]:
+    """The sha256 of each `ids` file the run reads, by its path in the recipe."""
+    splits = (recipe.data.train if data is None else []) + (
+        recipe.data.val if val_data is None else []
+    )
+    return {
+        s.ids: hashlib.sha256(Path(s.ids).read_bytes()).hexdigest()
+        for s in splits
+        if s.ids is not None
+    }
+
+
+def _check_ids(mark: Path, ids: dict[str, str], restoring: bool) -> None:
+    """Write the hashes of the ids files from step 0; on resume, refuse changed files. A run
+    started before `ids.json` existed is resumed without the check."""
+    if restoring:
+        if mark.is_file() and (was := json.loads(mark.read_text(encoding="utf-8"))) != ids:
+            changed = sorted(k for k in was.keys() | ids.keys() if was.get(k) != ids.get(k))
+            raise TrainingError(f"resume: the ids files changed since the run started: {changed}")
+        return
+    part = mark.with_name(mark.name + ".tmp")
+    part.write_text(json.dumps(ids, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    os.replace(part, mark)
 
 
 def select_ids(rows: Any, column: str, path: Path) -> Any:
@@ -544,5 +571,8 @@ def _finish(
         record["selected"] = {"epoch": selected["epoch"], "step": selected["step"]}
     if blob:
         record["graph_blob"] = blob
+    ids = out / "ids.json"
+    if ids.is_file() and (hashes := json.loads(ids.read_text(encoding="utf-8"))):
+        record["ids"] = hashes
     (out / "train.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     return folder
