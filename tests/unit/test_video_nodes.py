@@ -36,10 +36,27 @@ def test_the_node_takes_a_batch_or_a_list_and_refuses_an_empty_clip() -> None:
         node(video=[clip(10), clip(0)])
     with pytest.raises(ValueError, match="empty list"):
         node(video=[])
-    with pytest.raises(ValueError, match="frame sizes"):
+    with pytest.raises(ValueError, match=r"frame sizes.*set size"):
         node(video=[clip(10), clip(10, size=48)])
+    sized = SampleOrPad(num_frames=16, size=[32, 32])
+    out = sized(video=[clip(10), clip(13, size=48)])["video"]  # one tensor, resized frames
+    assert out.shape == (2, 16, 3, 32, 32) and out.dtype == torch.uint8
+    assert torch.equal(out[0], node(video=[clip(10)])["video"][0])  # 32 x 32 kept as it is
+    with pytest.raises(ValueError, match=r"\[height, width\]"):
+        SampleOrPad(size=[32])
     empty = node(video=torch.zeros(0, 13, 3, 32, 32, dtype=torch.uint8))["video"]
     assert empty.shape == (0, 16, 3, 32, 32) and empty.dtype == torch.uint8
+    empty = SampleOrPad(num_frames=4, size=[24, 20])(video=torch.zeros(0, 13, 3, 32, 32))
+    assert empty["video"].shape == (0, 4, 3, 24, 20)  # the target size, as for a batch
+
+
+def test_frames_are_picked_before_they_are_resized() -> None:
+    from torchvision.transforms.v2.functional import resize
+
+    long = torch.randint(0, 256, (40, 3, 48, 48), dtype=torch.uint8)
+    out = SampleOrPad(num_frames=8, size=[24, 24])(video=[long])["video"][0]
+    every = resize(long, [24, 24], antialias=True)  # resize all, then sample: the same frames
+    assert torch.equal(out, sample_or_pad(every, 8))
 
 
 def test_the_processor_equals_the_pil_backend_of_transformers() -> None:

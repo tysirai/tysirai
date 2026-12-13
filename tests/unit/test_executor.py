@@ -151,6 +151,28 @@ def test_placement_names_unused_nodes_and_refuses_unknown_ones_and_devices() -> 
         ex.place({"s": "nodevice:0"})
 
 
+def test_a_failed_placement_leaves_the_model_as_it_was(
+    classifier_doc: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ex = Executor(Graph.build(classifier_doc))
+    ex.place({"proj": "cpu"})
+    names = [n for n in ex.order if any(True for _ in ex.node(n).parameters())]
+    calls: dict[str, list[str]] = {n: [] for n in names}
+    for n in names:  # record the moves; the last one fails (out of memory)
+
+        def to(device: Any, n: str = n) -> None:
+            calls[n].append(str(device))
+            if n == names[-1] and len(calls[n]) == 1:  # fails half moved, then moves back
+                raise RuntimeError("no memory")
+
+        monkeypatch.setattr(ex.node(n), "to", to)
+    with pytest.raises(RuntimeError, match="no memory"):
+        ex.place({}, default="meta")
+    assert len(names) > 1  # each moved, then moved back: the failing one too
+    assert all(calls[n] == ["meta", "cpu"] for n in names)
+    assert dict(ex.devices) == {"proj": torch.device("cpu")}
+
+
 def test_a_placed_node_follows_its_weights_after_a_move(classifier_doc: dict) -> None:
     ex = Executor(Graph.build(classifier_doc))
     ex.place({"proj": "cpu"})

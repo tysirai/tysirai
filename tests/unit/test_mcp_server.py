@@ -180,8 +180,6 @@ def test_describe_a_model_without_a_card(root: Path, monkeypatch: pytest.MonkeyP
     record = Tools([root]).describe(model_name(root))
     assert record["card"] is None
     assert {s["name"] for s in record["ports"]} == {"images", "score"}
-    with pytest.raises(ToolError, match="licenses of models are in their cards"):
-        Tools([root]).search(kind="model", license="MIT")
 
 
 def test_a_model_as_its_own_tool(root: Path) -> None:
@@ -467,3 +465,85 @@ def test_a_component_with_a_self_fetching_node_needs_a_card(root: Path) -> None:
     slot = "file://" + (root / "fetching").as_posix()
     report = Tools([root]).compose(document=STACK, slots={"scorer": slot})
     assert not report["valid"] and "needs a card" in report["errors"][0]
+
+
+def test_search_models_by_the_license_of_their_weights(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, classifier_doc: dict
+) -> None:
+    import tysirai.hosts.resolver
+    import tysirai.mcp_server as server
+    from tysirai.hosts.filesystem import FilesystemHost
+    from tysirai.models.cards import make_card
+
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "cache")
+    folder = GraphModel(classifier_doc).save_pretrained(tmp_path / "classifier")
+    for name, weights in [("open", "MIT"), ("closed", "CC-BY-NC-4.0")]:
+        licenses = {"code": "Apache-2.0", "weights": weights, "training_data": "unknown"}
+        make_card(folder, name=f"tysirai/{name}", version="v1", licenses=licenses).save(folder)
+        host.publish(folder, f"tysirai/{name}", "v1")
+    host.publish(root / "model", "tysirai/nocard", "v1")
+    for name, damage in [("broken", "yaml"), ("lost", "file")]:  # a bad card or a lost file
+        make_card(folder, name=f"tysirai/{name}", version="v1", licenses=licenses).save(folder)
+        card = folder / "tysirai_card.yaml"
+        if damage == "yaml":
+            card.write_text("licenses: [", encoding="utf-8")
+        host.publish(folder, f"tysirai/{name}", "v1")
+        if damage == "file":
+            next((tmp_path / "store").rglob("lost/v1/tysirai_card.yaml")).unlink()
+    names = ("open", "closed", "nocard", "missing", "broken", "lost")  # missing: on no host
+    models = [{"kind": "model", "name": f"tysirai/{n}@v1"} for n in names]
+    monkeypatch.setattr(server, "_items", lambda: models)
+    monkeypatch.setattr(tysirai.hosts.resolver, "open_hosts", lambda: [host])
+    found = Tools([root]).search(kind="model", license="mit")
+    names = [m["name"] for m in found]
+    assert names == [f"tysirai/{n}@v1" for n in ("open", "missing", "broken", "lost")]
+    assert found[2]["licenses_unknown"] == "the card is not valid YAML"
+    assert found[3]["licenses_unknown"] == "the card cannot be read"  # no path of the host
+    assert found[0]["licenses"]["weights"] == "MIT"
+    assert found[1]["licenses"] is None and "not found" in found[1]["licenses_unknown"]
+    assert not (tmp_path / "cache" / "tysirai").exists()  # cards read alone, no weights
+    assert Tools([root]).search("open", license="unknown") == []  # no card: matches no license
+    assert Tools([root]).search("nocard", license="") == []
+
+
+def test_a_license_lookup_never_gives_a_path_of_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tysirai.hosts.resolver
+    from tysirai.core.model import IntegrityError
+    from tysirai.hosts.base import HostError
+    from tysirai.mcp_server import _model_licenses
+
+    for error, reason in [
+        (IntegrityError("manifest of v1 cannot be read: /cache/secret"), "do not match"),
+        (HostError("cannot list /store/secret"), "host cannot be read"),
+        (OSError("/store/secret: permission denied"), "card cannot be read"),
+    ]:
+
+        def failing(*args: Any, error: Exception = error) -> Any:
+            raise error
+
+        monkeypatch.setattr(tysirai.hosts.resolver, "resolve", failing)
+        monkeypatch.setattr(tysirai.hosts.resolver, "open_hosts", lambda: [])
+        licenses, unknown = _model_licenses("tysirai/x@v1")
+        assert licenses is None and unknown is not None
+        assert reason in unknown and "secret" not in unknown
+
+
+def test_a_hub_that_cannot_be_reached_gives_a_host_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.hosts.resolver
+    from tysirai.hosts import huggingface
+    from tysirai.hosts.base import HostError
+    from tysirai.mcp_server import _model_licenses
+
+    class Unreachable:
+        def list_repo_refs(self, repo: str) -> Any:
+            raise huggingface._HTTP_ERROR("the connection timed out")  # not an OSError
+
+    monkeypatch.setattr(huggingface.HuggingFaceHost, "_offline", staticmethod(lambda: False))
+    host = huggingface.HuggingFaceHost("hf", "tysirai", cache=tmp_path, api=Unreachable())
+    with pytest.raises(HostError, match="cannot be reached"):
+        host.versions("tysirai/x")
+    monkeypatch.setattr(tysirai.hosts.resolver, "open_hosts", lambda: [host])
+    licenses, unknown = _model_licenses("tysirai/x@v1")  # one model fails, the search goes on
+    assert licenses is None and unknown == "the host cannot be read"

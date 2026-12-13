@@ -4,7 +4,8 @@
 
 Tools of the first version:
 
-1. `search`: models, datasets, protocols and boards of the catalogs, by words, kind or license.
+1. `search`: models, datasets, protocols and boards of the catalogs, by words, kind or license
+   (for a model, the license of its weights, read from its card without the weights).
 2. `describe`: the card of a model, dataset, protocol or board; for a model, its ports too.
 3. `run`: a pinned model, or a stack of `compose`, on image files in `eager` mode; JSON outputs
    with the provenance.
@@ -83,21 +84,23 @@ class Tools:
         """Items whose record contains every word of `query`, of one `kind`, under `license`."""
         if kind is not None and kind not in KINDS:
             raise ToolError(f"kind: expected one of {', '.join(KINDS)}, got {kind!r}")
-        if license is not None and kind == "model":
-            raise ToolError(
-                "the licenses of models are in their cards: search models without license, "
-                "then describe each one"
-            )
         words = query.lower().split()
         found = []
         for item in _items():
             if kind is not None and item["kind"] != kind:
                 continue
+            if not all(w in json.dumps(item).lower() for w in words):
+                continue
+            if license is not None and item["kind"] == "model":
+                licenses, unknown = _model_licenses(item["name"])
+                if unknown is not None:  # not checked: listed with the reason, not dropped
+                    found.append({**item, "licenses": None, "licenses_unknown": unknown})
+                elif licenses is not None and licenses["weights"].lower() == license.lower():
+                    found.append({**item, "licenses": licenses})
+                continue
             if license is not None and str(item.get("license", "")).lower() != license.lower():
                 continue
-            text = json.dumps(item).lower()
-            if all(w in text for w in words):
-                found.append(item)
+            found.append(item)
         return found
 
     def describe(self, name: str) -> dict[str, Any]:
@@ -503,6 +506,42 @@ def _trusted_graph(doc: Any) -> Any:
     return Graph.build(doc)
 
 
+def _model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
+    """The licenses of the card of a published model, read alone through the current hosts
+    (not the weights), and `None`; or `None` and why they could not be read. A model without
+    a card has no licenses: it matches no license."""
+    import yaml
+
+    from tysirai.core.model import IntegrityError
+    from tysirai.hosts.base import FileReader, HostError, NotFoundError
+    from tysirai.hosts.names import RefError, parse_ref
+    from tysirai.hosts.resolver import open_hosts, resolve
+    from tysirai.models.cards import CARD_NAME, CardError, ModelCard
+
+    try:
+        ref = parse_ref(name)
+        store, resolved = resolve(ref.repo, ref.version, open_hosts())
+        if CARD_NAME not in resolved.files:
+            return None, None
+        if not isinstance(store, FileReader):
+            return None, f"host {store.name!r} reads whole versions only"
+        data = store.read_file(resolved, CARD_NAME)
+        card = ModelCard.parse(yaml.safe_load(data), name)
+    except yaml.YAMLError:
+        return None, "the card is not valid YAML"
+    # only the errors that name the model keep their text; the others can hold a path of the
+    # host or of its cache, never given to the agent
+    except (RefError, NotFoundError, CardError) as exc:
+        return None, str(exc)
+    except OSError:
+        return None, "the card cannot be read"
+    except IntegrityError:
+        return None, "the files of the model do not match their record"
+    except HostError:
+        return None, "the host cannot be read"
+    return card.licenses.model_dump(mode="json"), None
+
+
 def _items() -> list[dict[str, Any]]:
     """The searchable records of the catalogs: datasets, protocols, boards and board models."""
     from tysirai.catalog.source import core_root
@@ -551,9 +590,7 @@ def _items() -> list[dict[str, Any]]:
                 "models": list(board.models),
             }
         )
-        # shortcut: models are those of the boards; their licenses come with describe (it
-        # fetches the card), so search by license covers datasets only. Upgrade with a model index.
-        for model in board.models:
+        for model in board.models:  # the models of the boards; `search` adds their licenses
             items.append({"kind": "model", "name": model, "board": board.name, "task": task})
     return items
 
@@ -609,7 +646,8 @@ def build_server(
     @server.tool()
     def search(query: str = "", kind: str | None = None, license: str | None = None) -> list[dict]:
         """Find models, datasets, protocols and boards. `query`: words that must all appear;
-        `kind`: model, dataset, protocol or board; `license`: an exact license name."""
+        `kind`: model, dataset, protocol or board; `license`: an exact license name (for a
+        model, that of its weights)."""
         return answer(lambda: tools.search(query, kind, license))
 
     @server.tool()

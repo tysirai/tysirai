@@ -14,7 +14,7 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `search` | `query` (words that must all appear), `kind` (`model`, `dataset`, `protocol`, `board`), `license` | records of the catalogs: datasets with their tasks and license, protocols with their task, boards with their models, and the models of the boards |
+| `search` | `query` (words that must all appear), `kind` (`model`, `dataset`, `protocol`, `board`), `license` | records of the catalogs: datasets with their tasks and license, protocols with their task, boards with their models, and the models of the boards (with `license`, their licenses) |
 | `describe` | `name`: a model (`org/name@v1`), a dataset (`org/name@v1`), a protocol (`pack/name@v1`) or a board | for a model: its card without the file checksums, and its ports (inputs, outputs and parameters, with their types and semantic tags); for the others: their record and the full card or protocol |
 | `run` | `model` (`org/name@v1`, or `stack:<server>-N` of `compose`), `files` (image files under the roots) | per file, the outputs of the model as JSON; the provenance: pinned name, host, revision, the licenses of the code, weights and training data, and the training datasets; for a stack, the model, host, revision and licenses of each component |
 | `validate` | `path` (a graph file under the roots) or `document` (the graph itself) | `valid` and the list of errors; no weight is loaded |
@@ -47,7 +47,7 @@ The model is loaded when the server starts, so a wrong or unpinned name stops th
 
 ## 4. Limits of this version
 
-1. `search` lists the models of the boards. Their licenses are in the card, so `describe` gives them (it downloads the model); `search` by license covers datasets only; asked for models, it says so.
+1. `search` lists the models of the boards. With `license`, it keeps the models whose weights have that license and adds their licenses (code, weights, training data) to each record. It reads only the card of each model that matches the query, from the current hosts, not the weights. A model without a card matches no license. A model whose card cannot be read (not found on the hosts, a host that reads whole versions only, a damaged file) is listed with `licenses: null` and the reason in `licenses_unknown`, so an unchecked model is not taken for a model of another license.
 2. `describe` and `run` download a model on first use, then read it from the cache. A loaded model is kept for the next calls of the session; calls on one model run one at a time.
 3. `compose` fetches and loads the components (`trust_code` stays false), since the ports of a slot are known only from its graph. The last 8 stacks are kept for `run`; an older `stack:<server>-N` is dropped. The `<server>` part changes with each start of the server, so a name kept from an earlier server is unknown, never another stack. Every component the stack opens (slots, their defaults, literal sources) is checked before any fetch, and a node that fetches files by itself (`vlm.External`, `face.YuNetDetector`, `age.ImageClassifier`, `age.MiVOLO`, the tokenizers of CLIP4STR and MGP-STR) must come inside a model with a card, which states its licenses; a component folder with such a node and no card is refused. The nodes of a stack document follow the rule of a loaded model: registered node types and plain `torch.nn` classes, nothing else imported.
 4. The design (`TYSIR.md`, Section 7.7) lists the later tools: stream sessions.
