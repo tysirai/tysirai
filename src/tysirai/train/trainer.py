@@ -400,12 +400,12 @@ def _validate(
 
 def _best(val_log: Path, recipe: Recipe) -> dict[str, Any]:
     """The record of the epoch chosen by `select`: the best value, the earlier epoch on a
-    tie; an epoch whose metric is undefined is never chosen."""
+    tie; an epoch whose metric is undefined (missing or NaN) is never chosen."""
     assert recipe.select is not None
     lines = val_log.read_text(encoding="utf-8").splitlines() if val_log.is_file() else []
     records = [json.loads(line) for line in lines]
     metric, sign = recipe.select.metric, 1 if recipe.select.mode == "max" else -1
-    scored = [r for r in records if r.get(metric) is not None]
+    scored = [r for r in records if r.get(metric) is not None and math.isfinite(r[metric])]
     if not scored:
         raise TrainingError(f"select: no epoch has a value of {metric} in {val_log.name}")
     return max(scored, key=lambda r: (sign * r[metric], -r["step"]))

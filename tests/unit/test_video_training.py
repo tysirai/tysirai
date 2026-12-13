@@ -148,6 +148,8 @@ def test_the_selection_rule(tmp_path: Path) -> None:
     assert pick(lines, "min") == 1
     with pytest.raises(TrainingError, match="no epoch"):
         pick([{"epoch": 1, "step": 3, "f1": None}])
+    nan = [{"epoch": 1, "step": 3, "f1": float("nan")}, {"epoch": 2, "step": 6, "f1": 0.1}]
+    assert pick(nan) == 2 and pick(nan, "min") == 2  # NaN is never chosen
 
 
 def test_the_same_seed_gives_the_same_weights_and_scores(tmp_path: Path) -> None:
