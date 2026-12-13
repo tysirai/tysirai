@@ -180,6 +180,9 @@ def test_stream_read_finds_the_jsonl_sinks_by_type(tmp_path: Path) -> None:
     (root / "streams" / "s").mkdir(parents=True)
     (root / "streams" / "s" / "out.log").write_text('{"i": 0}\n', encoding="utf-8")
     assert tools.stream_read("s")["lines"] == [{"i": 0}]  # any file name of io.JSONL@1
+    with (root / "streams" / "s" / "out.log").open("ab") as handle:
+        handle.write('{"name": "é'.encode()[:-1])  # a write cut inside a character
+    assert tools.stream_read("s")["lines"] == [{"i": 0}]  # read on the next call
     with pytest.raises(ToolError, match="no such JSONL sink"):
         tools.stream_read("s", "video")
 
