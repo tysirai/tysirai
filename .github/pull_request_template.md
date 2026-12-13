@@ -2,7 +2,8 @@ Closes #
 
 ### Summary
 
-<!-- What this pull request changes, in a few lines. -->
+<!-- What this pull request changes, in a few lines. Do not edit CHANGELOG.md: the release
+pull request writes the entry from this summary. -->
 
 ### Acceptance criteria
 

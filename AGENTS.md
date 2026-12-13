@@ -1,0 +1,38 @@
+# Agents
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) first: its workflow, setup, checks and rules apply to
+agents too. This file adds what is easy to miss.
+
+## Layout
+
+1. `src/tysirai/core/`: graph schema, node registry, executor. It imports nothing else from
+   `tysirai`.
+2. `src/tysirai/nodes/`, `data/`, `eval/`, `train/`, `runtime/`, `models/`, `catalog/`,
+   `hosts/`, `runs/`, `vlm/`, `backends/`, `classical/`: built on the core.
+3. `src/tysirai/packs/<pack>/`: one folder per domain pack.
+4. `catalog/`: a submodule ([tysirai/catalog](https://github.com/tysirai/catalog)). Cards,
+   protocols and boards change there, not here.
+5. `tests/unit/`: fast tests without network or datasets. Tests marked `network` need
+   `TYSIRAI_HF_TEST=1` and a Hugging Face token.
+
+## Before a pull request
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy
+uv run pytest tests/unit
+uv run --only-group docs zensical build --strict   # when docs/ changes
+```
+
+## Rules that are easy to miss
+
+1. A released node type (`name@1`) or file format never changes behavior. A change is
+   `name@2`, with a migration for files.
+2. Prefer a maintained package over our own code. A pull request that adds our own
+   implementation says why no package does the job.
+3. Fixtures are synthetic. Never add real dataset samples, faces or recordings to the
+   repository.
+4. Never write local paths, host names or credentials into code, tests, logs or docs.
+5. Do not edit `CHANGELOG.md` in a feature pull request: the release pull request writes it.
+6. Stage files by name. The `catalog` submodule pointer must not be committed by accident.
