@@ -53,6 +53,7 @@ nav = [
     "face-nodes.md",
     "age-models.md",
     "voice-models.md",
+    "cxr-models.md",
     "video-nodes.md",
   ] },
   { "Results" = [
