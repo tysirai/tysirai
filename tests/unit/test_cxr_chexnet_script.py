@@ -1,9 +1,11 @@
 """scripts/cxr_chexnet.py on a synthetic checkpoint with the key names of arnoweng/CheXNet: the
-keys are renamed to those of torchvision, and `stage` writes a model folder that loads and
-reproduces its fidelity set."""
+keys are renamed to those of torchvision, a file with another digest is refused, and `stage`
+writes a model folder that loads and reproduces its fidelity set, replacing an earlier folder
+only once the new one is complete."""
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -36,7 +38,7 @@ def old_name(key: str) -> str:
 
 
 @pytest.fixture(scope="module")
-def checkpoint(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, torch.Tensor]]:
+def synthetic(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, torch.Tensor]]:
     torch.manual_seed(0)
     net = torchvision.models.densenet121(weights=None, num_classes=14)
     # torch before 0.4 has no `num_batches_tracked`, so the checkpoint has none
@@ -44,6 +46,20 @@ def checkpoint(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str
     path = tmp_path_factory.mktemp("chexnet") / "model.pth.tar"
     torch.save({"state_dict": {old_name(k): v for k, v in state.items()}, "epoch": 1}, path)
     return path, state
+
+
+@pytest.fixture
+def checkpoint(synthetic, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, dict[str, torch.Tensor]]:
+    """The synthetic checkpoint, with its digest as the expected one."""
+    monkeypatch.setattr(
+        cxr_chexnet, "SHA256", hashlib.sha256(synthetic[0].read_bytes()).hexdigest()
+    )
+    return synthetic
+
+
+def test_a_checkpoint_with_another_digest_is_refused(synthetic) -> None:
+    with pytest.raises(SystemExit, match="SHA-256"):
+        cxr_chexnet.checkpoint_state(str(synthetic[0]))
 
 
 def test_keys_get_the_names_of_torchvision(checkpoint) -> None:
@@ -76,3 +92,41 @@ def test_stage_writes_a_model_that_passes_its_fidelity_check(
     card, report = check_model(str(folder))
     assert card.name == f"tysirai/{cxr_chexnet.NAME}"
     assert report.ok, report
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("interrupted")
+
+    monkeypatch.setattr("tysirai.models.cards.make_card", fail)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        cxr_chexnet.stage(str(checkpoint[0]), str(tmp_path))
+    assert check_model(str(folder))[1].ok  # the earlier complete folder is kept
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        cxr_chexnet.NAME,
+        f"{cxr_chexnet.NAME}.partial",
+    ]
+
+
+def test_staged_recovers_a_swap_stopped_between_its_renames(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    from cxr_models import staged
+
+    folder = tmp_path / "M"
+    (tmp_path / "M.old").mkdir()
+    (tmp_path / "M.old" / "card").write_text("previous", encoding="utf-8")
+    (tmp_path / "M.partial").mkdir()  # the new folder of the stopped run, never swapped in
+    with pytest.raises(RuntimeError), staged(folder):
+        raise RuntimeError("the retry fails too")
+    assert (folder / "card").read_text(encoding="utf-8") == "previous"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["M"]  # leftovers removed
+
+    def refuse(self: Path, target: Path) -> None:
+        if self.name == "M.partial":
+            raise OSError("rename refused")
+        Path.replace(self, target)
+
+    with pytest.raises(OSError), staged(folder) as partial:
+        partial.mkdir()
+        monkeypatch.setattr(Path, "rename", refuse)
+    assert (folder / "card").read_text(encoding="utf-8") == "previous"

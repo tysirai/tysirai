@@ -51,7 +51,7 @@ def graph(prompts: list[list[str]]) -> dict:
 
 
 def stage(export: Path, staging: Path) -> None:
-    from cxr_models import synthetic_images  # scripts/cxr_models.py, next to this script
+    from cxr_models import staged, synthetic_images  # scripts/cxr_models.py, next to this script
 
     from tysirai.core.model import GraphModel
     from tysirai.models.cards import make_card
@@ -70,36 +70,37 @@ def stage(export: Path, staging: Path) -> None:
     missing, unexpected = model.load_state_dict(state, strict=False)
     if unexpected or missing:
         raise SystemExit(f"missing {missing}, unexpected {unexpected}")
-    folder = model.eval().save_pretrained(staging / NAME)
-    make_fidelity_set(model, {"images": synthetic_images()}, folder / "fidelity")
-    (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
-    make_card(
-        folder,
-        name=f"tysirai/{NAME}",
-        version="v1",
-        licenses={"code": "Apache-2.0", "weights": "MIT", "training_data": "unknown"},
-        lineage={
-            "paper": PAPER,
-            "original_code": f"https://huggingface.co/{REPO}",
-            "original_weights": f"https://huggingface.co/{REPO}/resolve/{COMMIT}/"
-            "open_clip_pytorch_model.bin",
-            "training_data": [{"dataset": "PMC-15M"}],
-        },
-        fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
-        notes=[
-            "Zero-shot: BiomedCLIP is not trained on the findings of NIH ChestX-ray14. Each "
-            "finding is scored by a pair of prompts, 'this is a photo of <finding>' and "
-            "'this is a photo of no <finding>' (the template of the BiomedCLIP README), and the "
-            "softmax over the pair, as CheXzero (Tiu et al., 2022) scores findings; the pairs "
-            "are ours, not those of the authors.",
-            "The weights hold the image encoder of BiomedCLIP and the embeddings of the prompt "
-            "pairs computed by its text encoder (open_clip 2.23.0); the text encoder itself is "
-            "not part of the model.",
-            "Trained on PMC-15M, figure and caption pairs of PubMed Central articles; whether "
-            "images of NIH ChestX-ray14 are among them is not known.",
-        ],
-    ).save(folder)
-    print(NAME, folder)
+    with staged(Path(staging) / NAME) as partial:
+        folder = model.eval().save_pretrained(partial)
+        make_fidelity_set(model, {"images": synthetic_images()}, folder / "fidelity")
+        (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
+        make_card(
+            folder,
+            name=f"tysirai/{NAME}",
+            version="v1",
+            licenses={"code": "Apache-2.0", "weights": "MIT", "training_data": "unknown"},
+            lineage={
+                "paper": PAPER,
+                "original_code": f"https://huggingface.co/{REPO}",
+                "original_weights": f"https://huggingface.co/{REPO}/resolve/{COMMIT}/"
+                "open_clip_pytorch_model.bin",
+                "training_data": [{"dataset": "PMC-15M"}],
+            },
+            fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
+            notes=[
+                "Zero-shot: BiomedCLIP is not trained on the findings of NIH ChestX-ray14. Each "
+                "finding is scored by a pair of prompts, 'this is a photo of <finding>' and "
+                "'this is a photo of no <finding>' (the template of the BiomedCLIP README), and "
+                "the softmax over the pair, as CheXzero (Tiu et al., 2022) scores findings; the "
+                "pairs are ours, not those of the authors.",
+                "The weights hold the image encoder of BiomedCLIP and the embeddings of the prompt "
+                "pairs computed by its text encoder (open_clip 2.23.0); the text encoder itself is "
+                "not part of the model.",
+                "Trained on PMC-15M, figure and caption pairs of PubMed Central articles; whether "
+                "images of NIH ChestX-ray14 are among them is not known.",
+            ],
+        ).save(folder)
+    print(NAME, Path(staging) / NAME)
 
 
 if __name__ == "__main__":

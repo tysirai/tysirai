@@ -183,6 +183,7 @@ HUB_TASKS = {
     "str/recognition": "image-to-text",
     "face/detection": "object-detection",
     "face/age/group": "image-classification",
+    "medical/classification/multilabel": "image-classification",
 }
 """Hub task of a TysirAI task (https://huggingface.co/tasks). A task without one (the real and
 apparent age are regressions, which the Hub has no task for) gets no Hub task and keeps its own

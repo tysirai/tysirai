@@ -14,13 +14,20 @@ The outputs are the 14 findings of NIH ChestX-ray14 in the order of the protocol
 `cxr/nih14@v1`, picked from the 18 outputs of the network, calibrated as TorchXRayVision does by
 default (`op_norm`); the calibration does not change the AUROC.
 
+Each model folder is written whole into `<name>.partial` and only then takes the place of
+`<name>` (`staged`): an interrupted run leaves the previous complete folder, never weights
+without their card. The other cxr staging scripts use `staged` too.
+
 Built on: torch, safetensors, and the nodes of `tysirai.packs.cxr`.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import torch
@@ -100,6 +107,31 @@ def synthetic_images(n: int = 8) -> torch.Tensor:
     return torch.stack(out).contiguous()
 
 
+@contextmanager
+def staged(folder: Path) -> Iterator[Path]:
+    """A new folder next to `folder` that replaces it when the block ends without an error.
+
+    The previous folder is kept as `<name>.old` during the swap; a run stopped between the two
+    renames leaves it there, and the next call puts it back before anything else.
+    """
+    partial = folder.with_name(folder.name + ".partial")
+    old = folder.with_name(folder.name + ".old")
+    if old.exists() and not folder.exists():
+        old.rename(folder)
+    for leftover in (partial, old):
+        shutil.rmtree(leftover, ignore_errors=True)
+    yield partial
+    if folder.exists():
+        folder.rename(old)
+    try:
+        partial.rename(folder)
+    except BaseException:
+        if old.exists():
+            old.rename(folder)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def stage(export: Path, staging: Path) -> None:
     images = synthetic_images()
     for weights, (name, data, note, net, size) in MODELS.items():
@@ -114,28 +146,29 @@ def stage(export: Path, staging: Path) -> None:
         missing, unexpected = model.load_state_dict(state, strict=False)
         if unexpected or missing:
             raise SystemExit(f"{weights}: missing {missing}, unexpected {unexpected}")
-        folder = model.eval().save_pretrained(staging / name)
-        make_fidelity_set(model, {"images": images}, folder / "fidelity")
-        (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
-        make_card(
-            folder,
-            name=f"tysirai/{name}",
-            version="v1",
-            licenses={"code": "Apache-2.0", "weights": "unknown", "training_data": "mixed"},
-            lineage={
-                "paper": PAPERS,
-                "original_code": "https://github.com/mlmed/torchxrayvision",
-                "original_weights": RELEASE + info["file"],
-                "training_data": [{"dataset": d} for d in data],
-            },
-            fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
-            notes=[
-                note,
-                "The weights license is not stated by TorchXRayVision; asked in "
-                "mlmed/torchxrayvision#206.",
-            ],
-        ).save(folder)
-        print(name, folder)
+        with staged(staging / name) as partial:
+            folder = model.eval().save_pretrained(partial)
+            make_fidelity_set(model, {"images": images}, folder / "fidelity")
+            (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
+            make_card(
+                folder,
+                name=f"tysirai/{name}",
+                version="v1",
+                licenses={"code": "Apache-2.0", "weights": "unknown", "training_data": "mixed"},
+                lineage={
+                    "paper": PAPERS,
+                    "original_code": "https://github.com/mlmed/torchxrayvision",
+                    "original_weights": RELEASE + info["file"],
+                    "training_data": [{"dataset": d} for d in data],
+                },
+                fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
+                notes=[
+                    note,
+                    "The weights license is not stated by TorchXRayVision; asked in "
+                    "mlmed/torchxrayvision#206.",
+                ],
+            ).save(folder)
+        print(name, staging / name)
 
 
 if __name__ == "__main__":
