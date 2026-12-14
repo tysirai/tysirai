@@ -6,13 +6,15 @@
    resizer of TorchXRayVision, with its defaults: bilinear, with anti-aliasing).
 2. `cxr.DenseNet121@1`: torchvision DenseNet-121 with a first convolution of `in_channels`; the
    network of TorchXRayVision has the same modules and names (its `DenseNet` is a copy).
+   `cxr.ResNet50@1`: torchvision ResNet-50 with a first convolution of `in_channels`, the
+   network that the `ResNet` of TorchXRayVision wraps (its `model` attribute).
 3. `cxr.Findings@1`: the logits of the classes of a protocol, picked from the outputs of the
    network by index (`select`), and their probabilities: the sigmoid, or with `thresholds`, the
    calibration of TorchXRayVision (`op_norm`): a probability below its threshold `t` becomes
    `p / (2 t)`, one above it `1 - (1 - p) / (2 (1 - t))`, so the threshold maps to 0.5. The
    calibration keeps the order of the probabilities of each class, so the AUROC is unchanged.
 
-Built on: torchvision (DenseNet-121), scikit-image (resize), numpy, torch.
+Built on: torchvision (DenseNet-121, ResNet-50), scikit-image (resize), numpy, torch.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 
-__all__ = ["DenseNet121", "Findings", "XRVPreprocess", "op_norm"]
+__all__ = ["DenseNet121", "Findings", "ResNet50", "XRVPreprocess", "op_norm"]
 
 
 @register_node("cxr.XRVPreprocess@1")
@@ -74,6 +76,25 @@ class DenseNet121(Node):
         self.net.features.conv0 = nn.Conv2d(
             in_channels, 64, kernel_size=7, stride=2, padding=3, bias=False
         )
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"logits": self.net(inputs["pixels"])}
+
+
+@register_node("cxr.ResNet50@1", roles={"backbone": "resnet"})
+class ResNet50(Node):
+    """torchvision ResNet-50 with `in_channels` inputs and `num_classes` logits."""
+
+    inputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", "C", "H", "W")}
+    outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "K")}
+    sizes: ClassVar[dict[str, str]] = {"K": "num_classes"}
+
+    def __init__(self, in_channels: int = 1, num_classes: int = 18) -> None:
+        super().__init__()
+        from torchvision.models import resnet50
+
+        self.net = resnet50(weights=None, num_classes=num_classes)
+        self.net.conv1 = nn.Conv2d(in_channels, 64, kernel_size=7, stride=2, padding=3, bias=False)
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         return {"logits": self.net(inputs["pixels"])}

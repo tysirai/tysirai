@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from tysirai.core.model import GraphModel
-from tysirai.packs.cxr.nodes import DenseNet121, Findings, XRVPreprocess, op_norm
+from tysirai.packs.cxr.nodes import DenseNet121, Findings, ResNet50, XRVPreprocess, op_norm
 
 pytest.importorskip("skimage")
 pytest.importorskip("torchvision")
@@ -90,3 +90,14 @@ def test_a_densenet_graph_gives_one_probability_per_finding() -> None:
         probs = model(images=torch.randint(0, 256, (2, 3, 70, 64), dtype=torch.uint8))
     assert probs["multilabel:probs"].shape == (2, 3)
     assert isinstance(model.executor.node("net"), DenseNet121)
+
+
+def test_a_resnet50_of_one_channel_keeps_the_names_of_torchvision() -> None:
+    torch.manual_seed(0)
+    net = ResNet50(in_channels=1, num_classes=18).eval()
+    state = net.state_dict()
+    assert state["net.conv1.weight"].shape == (64, 1, 7, 7)  # the weights of TorchXRayVision
+    assert state["net.fc.weight"].shape == (18, 2048) and "net.layer4.2.bn3.weight" in state
+    with torch.no_grad():
+        logits = net(pixels=torch.randn(2, 1, 64, 64))["logits"]
+    assert logits.shape == (2, 18)
