@@ -199,6 +199,86 @@ def test_a_multilabel_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     first = json.loads(lines[0])
     assert first["label"] == [1, 0, None] and len(first["prediction"]) == 3
 
+    # the board: AUROC is computed again on image resamples, as AP on the detection boards
+    from tysirai.models.cards import ModelCard
+    from tysirai.runs.leaderboard import BoardSpec, PublishedModel, build_board
+
+    files = {"config.json": "a" * 64}
+    card_of_model = ModelCard.parse(
+        {
+            "name": "lab/tones",
+            "version": "v1",
+            "kind": "hosted",
+            "task": "toy/findings",
+            "interface": {"inputs": {"images": "image"}},
+            "lineage": {
+                "paper": "[CITATION NEEDED]",
+                "original_code": "https://example.org",
+                "training_data": [{"dataset": "lab/Findings"}],  # no part: may hold test images
+            },
+            "licenses": {"code": "MIT", "weights": "MIT", "training_data": "unknown"},
+        }
+    )
+    model.loaded_from = "lab/tones@v1"
+    model.provenance = {"name": "lab/tones@v1", "host": "fs", "revision": "r1", "files": files}
+    store = RunStore(tmp_path / "board-runs")
+    evaluate(model, spec, device="cpu", store=store, catalogs=[catalog])
+    board = BoardSpec.parse(
+        {
+            "name": "toy-findings",
+            "title": "Toy findings",
+            "protocol": "toy/findings@v1",
+            "primary": {"metric": "auroc_mean"},
+            "models": ["lab/tones@v1"],
+            "statistics": {"resamples": 200},
+        }
+    )
+    out = tmp_path / "board"
+    report = build_board(
+        board,
+        [store],
+        out,
+        models=lambda name: PublishedModel(card_of_model, dict(files), "r1"),
+        protocol=spec,
+        cards=lambda ref: card,
+    )
+    (row,) = report.rows
+    assert row["primary"] == pytest.approx(np.nanmean(want)) and row["rank_group"] == 1
+    low, high = row["ci"]
+    assert 0.0 <= low <= row["primary"] <= high <= 1.0
+    built = json.loads((out / "board.json").read_text(encoding="utf-8"))
+    assert "AUROC computed again" in built["statistics"]["method"]
+    assert row["training"] == ["lab/Findings"] and row["test_overlap"] is True
+    from types import SimpleNamespace
+
+    from tysirai.models.cards import TrainingData
+    from tysirai.runs.leaderboard import build
+
+    declared = TrainingData(dataset="lab/Findings", benchmark="toy/official@v1", part="train")
+    lineage = card_of_model.lineage.model_copy(update={"training_data": [declared]})
+    parts: Any = [SimpleNamespace(protocol=spec)]
+    kept_apart = build._training(card_of_model.model_copy(update={"lineage": lineage}), parts)
+    assert kept_apart == {"training": ["lab/Findings"], "test_overlap": False}
+
+
+def test_resampled_auroc_weights_count_samples_and_skip_failures() -> None:
+    from tysirai.runs.leaderboard import build
+
+    rng = np.random.default_rng(1)
+    labels = rng.integers(0, 2, (30, 3)).astype(float)
+    labels[0, 2] = np.nan  # not scored
+    scores = labels + rng.normal(0, 1, (30, 3))
+    counts = rng.multinomial(30, np.full(30, 1 / 30), size=4).astype(float)
+    scored = np.ones(30)
+    scored[5] = 0  # a sample without a prediction
+    for column in (None, 1):
+        found = build._resampled_auroc((scores, labels, scored, column), counts)
+        for value, w in zip(found, counts * scored, strict=True):
+            drawn = np.repeat(np.arange(30), w.astype(int))  # the resample, sample by sample
+            aurocs = class_aurocs(scores[drawn], labels[drawn])
+            want = np.nanmean(aurocs) if column is None else aurocs[column]
+            assert value == pytest.approx(want)
+
 
 def test_a_model_without_one_score_per_class_is_refused() -> None:
     import torch

@@ -82,7 +82,11 @@ version that made the run), `revision` (the host revision of the model), `primar
 FLOPs and the counter that measured them), and from the model card: `task`, `type` (the model
 type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
 `year`, `code` and `licenses`. `arxiv` and `year` are read from the free-text `paper` of the
-card (`null` when absent).
+card (`null` when absent). `training` lists the training datasets of the card (`null` when the
+card says `undisclosed`), and `test_overlap` is `true` when one of them is a test dataset of
+the board and the card names no benchmark part for it: the model may have been trained on test
+images (for example on a random split of all the images). A declared part, such as the
+`train` part of the official benchmark, is kept apart by the evaluator, so it is not flagged.
 
 `board.json` lists in `datasets` every dataset of the protocol, in table order, with the
 details of its dataset card: `name` (the column), `card` (the pinned card, for example
@@ -138,6 +142,11 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    set. `ci` is the percentile interval of these values, and the rank groups use the rule of
    item 2 on the differences over the same resamples. `board.json` names this method in
    `statistics.method`.
+9. **Multi-label metrics.** AUROC (`auroc_mean`, `auroc_<class>`) is not a mean of per-sample
+   values either. The images are resampled in the same way, with the same draws for every row,
+   and the AUROCs are computed again on each resample (a drawn image counts as many times as it
+   is drawn). An image without a prediction from a model is left out of that model's
+   resamples. A multi-label board has one protocol.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` to
 score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is
@@ -226,6 +235,18 @@ python scripts/publish_space.py --folder boards/spaces/age --space tysirai/Facia
 Its settings show the errors in years (`percent: false`), CS@5 in percent, the per-dataset tab
 lowest first (`lowerIsBetter`), and one group column per protocol. The predictions are
 published without labels, as for the other boards.
+
+The chest X-ray board ranks multi-label classifiers on `cxr/nih14@v1`, the official test split
+of NIH ChestX-ray14, by the mean AUROC over its 14 findings (Section 4, item 9). Its Space,
+from [boards/spaces/cxr/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/cxr), shows
+the AUROC of each finding next to the mean, and a "Training data" column from `training`; a
+row with `test_overlap` has a dagger after the model name. It will be published as
+`tysirai/Chest-X-ray-Leaderboard`, with the results in
+`tysirai/Chest-X-ray-Leaderboard-results`, once its models are published:
+
+```bash
+python scripts/publish_space.py --folder boards/spaces/cxr --space tysirai/Chest-X-ray-Leaderboard
+```
 
 ## 6. Release check
 

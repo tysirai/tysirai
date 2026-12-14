@@ -103,7 +103,15 @@ function groupTitle(group) {
 }
 
 function modelCell(row) {
-  return { text: row.model.split("/").pop(), href: `${HUB}/${row.model}` };
+  const mark = row.test_overlap ? " \u2020" : "";  // dagger: may be trained on test images
+  return { text: row.model.split("/").pop() + mark, href: `${HUB}/${row.model}` };
+}
+
+/** The training datasets of a row (`training` of board rows built since #318). */
+function trainingCell(row) {
+  if (row.training === null) return { text: "undisclosed" };
+  const names = (row.training || []).map((n) => n.split("/").pop()).join(", ");
+  return { text: row.test_overlap ? `${names} (may include test images)` : names };
 }
 
 function paperCell(row) {
@@ -224,13 +232,14 @@ function table(board, rows, everyDataset) {
   const datasets = everyDataset ? datasetOrder(board, rows) : [];
   const ci = ciHeader(board, rows);
   const typed = rows.some((r) => r.type !== undefined);
+  const trained = rows.some((r) => r.training !== undefined);
   const { metric, primaryTitle, averageColumns } = space();
   const headers = [
     "Rank", ...(ci ? ["Group"] : []), "Model", ...(typed ? ["Type"] : []), primaryTitle,
     ...(ci ? [ci] : []),
     ...groups.map(groupTitle), ...datasets,
     ...averageColumns.map((c) => c.title), "Parameters (M)", "GFLOPs", "Size (MB)", "Year",
-    "Paper", "License",
+    "Paper", "License", ...(trained ? ["Training data"] : []),
   ];
   const cells = rows.map((r) => {
     const c = r.complexity || {};
@@ -251,6 +260,7 @@ function table(board, rows, everyDataset) {
       { text: r.year ? String(r.year) : "", value: r.year },
       paperCell(r),
       { text: (r.licenses || {}).weights || "" },
+      ...(trained ? [trainingCell(r)] : []),
     ];
   });
   return { headers, rows: cells, links: datasetLinks(board) };
