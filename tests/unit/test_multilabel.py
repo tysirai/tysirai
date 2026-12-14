@@ -189,6 +189,31 @@ def test_a_split_step_is_the_mean_over_the_counted_labels_of_the_step(tmp_path: 
             assert torch.allclose(weights[0][key], other[key], atol=1e-6), key
 
 
+def test_validation_reads_whole_rows_of_a_custom_transform(tmp_path: Path) -> None:
+    graph = {
+        "schema": "graph/1",
+        "inputs": {"images": "image"},
+        "nodes": {"f": {"type": "multilabeltest.Findings@1", "inputs": {"images": "images"}}},
+        "outputs": {"findings": "f:logits"},
+    }
+    (tmp_path / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+    recipe = Recipe.model_validate({
+        "recipe": "recipe/1",
+        "model": str(tmp_path / "graph.json"),
+        "data": {"train": [{"dataset": "toy/Findings@v1", "split": "train"}],
+                 "val": [{"dataset": "toy/Findings@v1", "split": "val"}], "target": "findings"},
+        "loss": {"type": "bce", "logits": "f:logits"},
+        "optimizer": {"name": "adam", "lr": 0.1},
+        "epochs": 1,
+        "batch_size": 8,
+    })  # fmt: skip
+    out = tmp_path / "run"
+    # the transform reads the image column: a read of the target column alone would fail
+    train(recipe, out, data=_rows(16, 0), val_data=_rows(16, 1).with_transform(_inverted))
+    (scored,) = [json.loads(x) for x in (out / "val.jsonl").read_text().splitlines()]
+    assert scored["n"] == 16 and 0 <= scored["auroc_mean"] <= 1
+
+
 def _inverted(batch: dict) -> dict:
     """A transform that reads the images and the labels: twice inverted, the same rows."""
     images = [

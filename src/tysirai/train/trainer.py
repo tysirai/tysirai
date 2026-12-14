@@ -501,6 +501,7 @@ def _validate(
     regression = recipe.loss.type in ("l1", "mse")
     multilabel = recipe.loss.type == "bce"
     predicted: list[Any] = []
+    truth: list[Any] = []  # read with the predictions: a custom transform needs whole rows
     classes = 0
     model.eval()
     try:
@@ -508,6 +509,7 @@ def _validate(
             size = batch_size or recipe.batch_size
             for start in range(0, len(rows), size):
                 batch = rows[start : start + size]
+                truth += batch[recipe.data.target]
                 inputs = _images(batch[recipe.data.media], recipe, model, input_name)
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
@@ -526,10 +528,10 @@ def _validate(
         from tysirai.eval.metrics.multilabel import multilabel_metrics
         from tysirai.train.losses import multilabel_targets
 
-        truth = multilabel_targets(rows[recipe.data.target]).numpy()  # only 0 and 1 are scored
-        names = [str(k) for k in range(truth.shape[1])]
-        return {"n": len(truth), **multilabel_metrics(np.array(predicted), truth, names)}
-    labels = [float(y) for y in rows[recipe.data.target]]
+        found = multilabel_targets(truth).numpy()  # only 0 and 1 are scored
+        names = [str(k) for k in range(found.shape[1])]
+        return {"n": len(found), **multilabel_metrics(np.array(predicted), found, names)}
+    labels = [float(y) for y in truth]
     n = len(labels)
     if regression:
         return {"n": n, "mae": mae(np.array(predicted), np.array(labels))}
