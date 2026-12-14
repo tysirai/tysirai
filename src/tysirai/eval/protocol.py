@@ -50,7 +50,7 @@ from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
 from tysirai.eval.metrics.classification import BINARY_METRICS, BinaryScores
 from tysirai.eval.metrics.detection import DetectionScores
-from tysirai.eval.metrics.multilabel import MultilabelScores, metric_name
+from tysirai.eval.metrics.multilabel import RESERVED, MultilabelScores, metric_name
 from tysirai.eval.metrics.regression import NumberScores
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS, SegmentationScores
 from tysirai.eval.metrics.text import TextScores
@@ -396,9 +396,12 @@ class Protocol(_Strict):
             if self.multilabel is None:
                 problems.append("multilabel: auroc metrics need the `multilabel` section")
             else:
-                known = {"auroc_mean"} | {metric_name(c) for c in self.multilabel.classes}
-                if len(known) != len(self.multilabel.classes) + 1:
-                    problems.append("multilabel: two classes give one metric name, or auroc_mean")
+                per_class = {metric_name(c) for c in self.multilabel.classes}
+                known = {"auroc_mean"} | per_class
+                if len(per_class) != len(self.multilabel.classes) or RESERVED & per_class:
+                    problems.append(
+                        "multilabel: two classes give one metric name, or auroc_mean(_interval)"
+                    )
                 unknown = sorted(set(self.metrics) - known)
                 if unknown:
                     problems.append(f"multilabel: {unknown} name no class")

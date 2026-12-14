@@ -63,9 +63,15 @@ def multilabel_metrics(
     keys = [metric_name(n) for n in names]
     if len(set(keys)) != len(keys):
         raise ValueError(f"two class names give one metric name: {keys}")
-    if "auroc_mean" in keys:
-        raise ValueError("a class name gives auroc_mean, the name of the mean")
+    if RESERVED & set(keys):
+        raise ValueError(
+            f"a class name gives {sorted(RESERVED)}: the name of the mean or its interval"
+        )
     return {"auroc_mean": _mean(aurocs), **{k: float(a) for k, a in zip(keys, aurocs, strict=True)}}
+
+
+RESERVED = {"auroc_mean", "auroc_mean_interval"}
+"""Keys of the mean and its interval: no class may give them."""
 
 
 def metric_name(name: str) -> str:
@@ -110,7 +116,12 @@ def score_multilabel(
     model gave none), `labels[i]` one label per class (1, 0; -1 or `None` not scored)."""
     from tysirai.eval.stats import resampled_ci
 
-    kept = [i for i, p in enumerate(predictions) if p is not None]
+    # a row with a non-finite score is a failure, as in the evaluator
+    kept = [
+        i
+        for i, p in enumerate(predictions)
+        if p is not None and np.isfinite(np.asarray(p, float)).all()
+    ]
     total, k = len(predictions), len(names)
     if len(labels) != total:
         raise ValueError(f"{total} predictions for {len(labels)} labels")
