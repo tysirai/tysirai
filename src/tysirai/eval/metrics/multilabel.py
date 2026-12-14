@@ -50,6 +50,8 @@ def multilabel_metrics(
     keys = [f"auroc_{re.sub(r'[^a-z0-9]+', '_', n.lower()).strip('_')}" for n in names]
     if len(set(keys)) != len(keys):
         raise ValueError(f"two class names give one metric name: {keys}")
+    if "auroc_mean" in keys:
+        raise ValueError("a class name gives auroc_mean, the name of the mean")
     return {"auroc_mean": _mean(aurocs), **{k: float(a) for k, a in zip(keys, aurocs, strict=True)}}
 
 
@@ -61,9 +63,8 @@ def auroc_resamples(
     rng = np.random.default_rng(seed)
     # shortcut: one roc_auc_score per class and resample (seconds for the NIH test split);
     # rank the scores once per class if boards with many resamples get slow
-    return np.array(
-        [_mean(class_aurocs(s[i], y[i])) for i in rng.integers(0, len(s), (resamples, len(s)))]
-    )
+    draws = (rng.integers(0, len(s), len(s)) for _ in range(resamples))  # one resample in memory
+    return np.array([_mean(class_aurocs(s[i], y[i])) for i in draws])
 
 
 def _mean(aurocs: np.ndarray) -> float:

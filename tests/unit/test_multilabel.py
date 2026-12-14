@@ -43,6 +43,8 @@ def test_multilabel_inputs_are_checked() -> None:
         class_aurocs(np.zeros((3, 2)), np.zeros((3, 3)))
     with pytest.raises(ValueError, match="one metric name"):
         multilabel_metrics(np.zeros((2, 2)), np.array([[0, 1], [1, 0]]), ["A b", "a-B"])
+    with pytest.raises(ValueError, match="name of the mean"):
+        multilabel_metrics(np.array([[0, 1], [1, 0]]), np.array([[0, 0], [1, 1]]), ["Mean", "b"])
     with pytest.raises(ValueError, match="3 class names for 2"):
         multilabel_metrics(np.zeros((2, 2)), np.array([[0, 1], [1, 0]]), ["a", "b", "c"])
 
