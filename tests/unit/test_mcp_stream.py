@@ -309,3 +309,16 @@ def test_two_sinks_with_one_file_name_are_refused(tmp_path: Path) -> None:
     with pytest.raises(ToolError, match=r"two sinks write out\.jsonl"):
         tools.stream_start("pipe.json")
     assert tools._sessions == {}
+
+
+def test_stream_pipelines_refuse_self_fetching_nodes_and_odd_cameras(tmp_path: Path) -> None:
+    face = {"type": "face.AdaFace@1", "inputs": {"faces": "ticks:x"}}
+    tools, _ = started(tmp_path, pipeline_doc(f=face))
+    with pytest.raises(ToolError, match=r"fetch their own weights.*face\.AdaFace@1"):
+        tools.stream_start("pipe.json")
+    for camera in (1.5, True, [0]):
+        video = {"type": "io.Video@1", "args": {"camera": camera}}
+        tools, _ = started(tmp_path, pipeline_doc(ticks=video))
+        with pytest.raises(ToolError, match="device number"):
+            tools.stream_start("pipe.json")
+    assert tools._sessions == {}
