@@ -82,6 +82,27 @@ def test_the_prompt_embeddings_are_made_again_after_new_weights() -> None:
     assert not torch.allclose(before, after)
 
 
+def test_the_prompt_embeddings_are_cached_only_for_plain_inference() -> None:
+    torch.manual_seed(0)
+    node = CLIPPairsEnsemble(TOKENS, members=1, config=SMALL).eval()
+    pixels = torch.randn(1, 3, IMAGE, IMAGE)
+    for _ in range(2):  # a cached graph would fail on the second backward
+        node(pixels=pixels)["probs"].sum().backward()
+    assert node._text is None
+    with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
+        node(pixels=pixels)
+    assert node._text is None  # bfloat16 embeddings are not kept
+    with torch.no_grad():
+        assert node(pixels=pixels)["probs"].dtype == torch.float32
+    assert node._text is not None
+
+
+def test_a_tiny_fit_keeps_both_sides_of_the_image() -> None:
+    images = torch.full((1, 3, 16, 32), 200, dtype=torch.uint8)
+    pixels = CheXzeroPreprocess(fit=1, size=4, mean=100.0, std=50.0)(images=images)["pixels"]
+    assert pixels.shape == (1, 3, 4, 4)
+
+
 def test_tokens_must_come_in_pairs_that_fit_the_context() -> None:
     with pytest.raises(ValueError, match="pair of prompts"):
         CLIPPairsEnsemble(TOKENS[:3], members=1, config=SMALL)

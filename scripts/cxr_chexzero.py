@@ -18,7 +18,10 @@ The script:
    synthetic images (`scripts/cxr_models.py`), the weight map and a `rebuild` card, without
    the weights;
 3. runs `rebuild` on the folder and the 10 files, checks that it gives the same weights, and
-   checks the rebuilt model against the fidelity set.
+   checks the rebuilt model against the fidelity set. Only then does the new folder replace
+   the previous one; the rebuilt weights are kept in `CheXzero-Ensemble-CXR.rebuilt`.
+
+Each checkpoint is parsed from the same bytes whose SHA-256 is checked.
 
 `scripts/cxr_chexzero_original.py check` then runs the original code on the same images.
 
@@ -31,6 +34,7 @@ import hashlib
 import json
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -141,27 +145,28 @@ def graph(tokens: list[list[int]]) -> dict:
     }  # fmt: skip
 
 
-def checkpoints(folder: Path) -> list[Path]:
-    """The 10 files of `FILES` in `folder`, in order; refused when a SHA-256 differs."""
-    paths = [folder / name for name in FILES]
-    for path, (_, sha256) in zip(paths, FILES.values(), strict=True):
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-        if digest != sha256:
-            raise SystemExit(f"{path.name}: SHA-256 {digest}, not that of the release ({sha256})")
-    return paths
+def checkpoint(path: Path, sha256: str) -> dict[str, Any]:
+    """The tensors of one checkpoint, parsed from the same bytes whose SHA-256 is checked."""
+    from tysirai.models.safety import load_checkpoint_bytes
+
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != sha256:
+        raise SystemExit(f"{path.name}: SHA-256 {digest}, not that of the release ({sha256})")
+    return load_checkpoint_bytes(raw, path.name)
 
 
 def build(tokens: list[list[int]], paths: list[Path]) -> Any:
-    """The graph model with the weights of the 10 checkpoints."""
+    """The graph model with the weights of the 10 checkpoints (`paths`, in the order of `FILES`)."""
     from tysirai.core.model import GraphModel
     from tysirai.models.remap import WeightMap, apply_map
-    from tysirai.models.safety import load_checkpoint
 
     wmap = WeightMap.parse({"schema": "weight-map/1", "rules": RULES})
     model = GraphModel(graph(tokens))
     wanted, loaded = set(model.executor.state_dict()), set()
-    for i, path in enumerate(paths):  # one file at a time, to keep the memory of one member
-        original = {f"M{i}.{k}": v for k, v in load_checkpoint(path).items()}
+    digests = [sha256 for _, sha256 in FILES.values()]
+    for i, (path, sha256) in enumerate(zip(paths, digests, strict=True)):  # one file at a time
+        original = {f"M{i}.{k}": v for k, v in checkpoint(path, sha256).items()}
         state = apply_map(original, wmap)  # every rule matches in each file
         unexpected = model.executor.load_state_dict(state, strict=False).unexpected_keys
         if unexpected:
@@ -185,13 +190,17 @@ def stage(tokens_json: str, weights: str, staging: str) -> None:
     info = json.loads(Path(tokens_json).read_text(encoding="utf-8"))
     if info["findings"] != list(NIH14_FINDINGS):
         raise SystemExit("the prompts are not in the order of the protocol")
-    paths = checkpoints(Path(weights))
+    paths = [Path(weights) / name for name in FILES]
     model = build(info["tokens"], paths)
     root = Path(staging)
-    work = root / f"{NAME}.work"  # the weights made here, to compare with the rebuilt ones
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
-    with staged(root / NAME) as partial:
+    root.mkdir(parents=True, exist_ok=True)
+    # this run only: the weights made here, and the rebuilt ones to compare with them
+    with (
+        tempfile.TemporaryDirectory(dir=root, prefix=f"{NAME}.run-") as tmp,
+        staged(root / NAME) as partial,
+    ):
+        work, rebuilt = Path(tmp) / "work", Path(tmp) / "rebuilt"
+        work.mkdir()
         folder = model.save_pretrained(partial)
         make_fidelity_set(model, {"images": synthetic_images()}, folder / "fidelity")
         (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
@@ -236,16 +245,18 @@ def stage(tokens_json: str, weights: str, staging: str) -> None:
                 "whose data use agreement applies to the data.",
             ],
         ).save(folder)
-    del model  # 10 CLIP models: free them before rebuild makes them again
-    folder = root / NAME
-    rebuilt = root / f"{NAME}.rebuilt"
-    made = rebuild(folder, paths, out=rebuilt)
-    if sha256_file(made) != sha256_file(work / WEIGHTS_NAME):
-        raise SystemExit("the rebuilt weights differ from the staged ones")
-    _, report = check_model(str(folder), weights=rebuilt)
-    if not report.ok:
-        raise SystemExit(f"fidelity fails: {[r.detail for r in report.failures]}")
-    print(NAME, folder, "; rebuilt weights match, fidelity passes")
+        del model  # 10 CLIP models: free them before rebuild makes them again
+        # verified before `staged` promotes the folder: a failure keeps the previous one
+        made = rebuild(folder, paths, out=rebuilt)
+        if sha256_file(made) != sha256_file(work / WEIGHTS_NAME):
+            raise SystemExit("the rebuilt weights differ from the staged ones")
+        _, report = check_model(str(folder), weights=rebuilt)
+        if not report.ok:
+            raise SystemExit(f"fidelity fails: {[r.detail for r in report.failures]}")
+        kept = root / f"{NAME}.rebuilt"
+        shutil.rmtree(kept, ignore_errors=True)
+        rebuilt.replace(kept)
+    print(NAME, root / NAME, "; rebuilt weights match, fidelity passes; weights in", kept)
 
 
 if __name__ == "__main__":

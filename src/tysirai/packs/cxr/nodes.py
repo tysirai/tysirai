@@ -365,7 +365,7 @@ class CheXzeroPreprocess(Node):
         for image in images.detach().cpu():
             picture = Image.fromarray(image.permute(1, 2, 0).numpy())
             ratio = self.fit / max(picture.size)
-            new = (int(picture.size[0] * ratio), int(picture.size[1] * ratio))
+            new = (max(1, int(picture.size[0] * ratio)), max(1, int(picture.size[1] * ratio)))
             picture = picture.resize(new, Image.Resampling.LANCZOS)
             square = Image.new("L", (self.fit, self.fit))
             square.paste(picture, ((self.fit - new[0]) // 2, (self.fit - new[1]) // 2))
@@ -426,7 +426,13 @@ class CLIPPairsEnsemble(Node):
 
     def _prompts(self) -> list[torch.Tensor]:
         """The normalized prompt embeddings of each member, `(K, 2, D)`."""
-        if self._text is not None and not self.training:
+        # cache only plain inference: autograd graphs and autocast dtypes must not be reused
+        cache = not (
+            self.training
+            or torch.is_grad_enabled()
+            or torch.is_autocast_enabled(self.ids.device.type)
+        )
+        if cache and self._text is not None:
             return self._text
         found = []
         clips: list[Any] = list(self.members)  # transformers CLIPModel
@@ -434,7 +440,7 @@ class CLIPPairsEnsemble(Node):
             pooled = member.text_model(input_ids=self.ids).pooler_output
             text = nn.functional.normalize(member.text_projection(pooled), dim=-1)
             found.append(text.view(-1, 2, text.shape[-1]))
-        if not self.training:
+        if cache:
             self._text = found
         return found
 
