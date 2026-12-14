@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -171,7 +172,14 @@ def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str
     from types import SimpleNamespace
 
     calls: list[tuple[str, str, Any]] = []
-    stream = type("S", (), {"set_param": lambda self, *a: calls.append(a)})()
+    stream = type(
+        "S",
+        (),
+        {
+            "set_param": lambda self, *a: calls.append(a),
+            "swap_constant": lambda self, key, value: calls.append((key, "swap", value.tolist())),
+        },
+    )()
     det = SimpleNamespace(score_threshold=0.5)
     model = SimpleNamespace(executor=SimpleNamespace(node=lambda name: det))
     context = pipeline.RunContext(model, "cpu", stream)
@@ -185,16 +193,125 @@ def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str
         "echo a b\n",
         "echo\tc\n",  # a tab after the command word
         "resume\n",
+        "cancel\n",
+        "pause\n",  # after cancel: not read
     ]
-    pipeline._commands(lines, context, paused)
-    assert calls == [("det", "score_threshold", 0.9)] and not paused.is_set()
+    stop = threading.Event()
+    pipeline._commands(lines, context, paused, stop)
+    assert calls == [("det", "score_threshold", 0.9)]
+    assert not paused.is_set() and stop.is_set()
     err = capsys.readouterr().err
     assert "score_threshold queued: 0.9" in err and "echo a b" in err and "echo c" in err
     assert "ignored 'set nonsense'" in err and "is float, not str" in err
+    assert "cancelled" in err
     eager = pipeline.RunContext(model, "cpu")  # no stream: set at once
     assert pipeline.command(eager, "set det.score_threshold 1") == "det.score_threshold set to 1"
     assert det.score_threshold == 1.0 and isinstance(det.score_threshold, float)
     pipeline.command(eager, "set det.score_threshold 0.4")  # still a float: accepted
+
+
+def test_a_swap_waits_for_the_stream_to_start() -> None:
+    calls: list[str] = []
+    stream = type("S", (), {"swap_constant": lambda self, key, value: calls.append(key)})()
+    context = pipeline.RunContext(None, "cpu", stream)
+    started = threading.Event()
+    args = (["swap gal:emb [1]\n"], context, threading.Event(), threading.Event(), started)
+    worker = threading.Thread(target=pipeline._commands, args=args)
+    worker.start()
+    worker.join(0.2)
+    assert worker.is_alive() and calls == []  # held, not lost
+    started.set()
+    worker.join(5)
+    assert calls == ["gal:emb"]
+
+
+def test_resume_and_cancel_are_read_while_a_swap_waits() -> None:
+    release, entered, calls = threading.Event(), threading.Event(), []
+
+    def swap(self: Any, key: str, value: Any) -> None:
+        entered.set()
+        assert release.wait(5)  # no first value yet: the swap waits
+        calls.append(key)
+
+    context = pipeline.RunContext(None, "cpu", type("S", (), {"swap_constant": swap})())
+    paused, stop = threading.Event(), threading.Event()
+
+    def lines() -> Any:
+        yield from ["pause\n", "swap gal:emb [1]\n"]
+        assert entered.wait(5)  # the swap is under way, not only queued
+        yield from ["resume\n", "cancel\n"]
+
+    worker = threading.Thread(target=pipeline._commands, args=(lines(), context, paused, stop))
+    worker.start()
+    assert stop.wait(5) and not paused.is_set()  # read behind the waiting swap
+    assert calls == []
+    release.set()
+    worker.join(5)
+    assert calls == ["gal:emb"] and not worker.is_alive()
+
+
+def test_waiting_swaps_are_capped_and_the_names_of_the_runtime_are_kept(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    release, entered, calls = threading.Event(), threading.Event(), []
+
+    def swap(self: Any, key: str, value: Any) -> None:
+        entered.set()
+        assert release.wait(5)
+        calls.append(key)
+
+    context = pipeline.RunContext(None, "cpu", type("S", (), {"swap_constant": swap})())
+    stop = threading.Event()
+
+    def lines() -> Any:
+        yield "swap k0 [1]\n"
+        assert entered.wait(5)  # k0 is under way: the next ones queue behind it
+        yield from (f"swap k{i} [1]\n" for i in range(1, pipeline.MAX_SWAPS + 3))
+        yield "cancel\n"
+
+    worker = threading.Thread(
+        target=pipeline._commands, args=(lines(), context, threading.Event(), stop)
+    )
+    worker.start()
+    assert stop.wait(5)  # cancel is read behind the waiting swaps
+    release.set()
+    worker.join(5)
+    assert calls == ["k0"]  # the swap under way ends; those queued before cancel are dropped
+    assert "too many swaps wait" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="a command of the runtime"):
+        pipeline.register_command("cancel")
+
+
+def test_the_swap_worker_ends_with_the_run_and_drops_swaps_after_a_cancel() -> None:
+    release, more, entered, calls = threading.Event(), threading.Event(), threading.Event(), []
+
+    def swap(self: Any, key: str, value: Any) -> None:
+        entered.set()
+        assert release.wait(5)
+        calls.append(key)
+
+    context = pipeline.RunContext(None, "cpu", type("S", (), {"swap_constant": swap})())
+    stop = threading.Event()
+
+    def lines() -> Any:
+        yield "swap a [1]\n"
+        yield "swap b [1]\n"  # queued behind a, which waits
+        assert more.wait(5)  # stdin stays open after the run ends
+
+    reader = threading.Thread(
+        target=pipeline._commands, args=(lines(), context, threading.Event(), stop)
+    )
+    reader.start()
+    assert entered.wait(5)  # a is under way, b queued behind it
+    stop.set()  # the run ends (a cancel, or the end of the video)
+    release.set()
+    deadline = time.monotonic() + 5
+    while any(t.name == "swaps" for t in threading.enumerate()) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not any(t.name == "swaps" for t in threading.enumerate())
+    assert calls == ["a"]  # b was queued before the end: dropped
+    more.set()
+    reader.join(5)
 
 
 def test_do_commands_run_before_any_sink_opens() -> None:

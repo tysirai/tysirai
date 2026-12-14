@@ -33,7 +33,7 @@ from tysirai.core.executor import ExecutionError, Executor
 from tysirai.core.graph import Graph
 from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.runtime.control import SetParam
-from tysirai.runtime.links import END, Closed, Link
+from tysirai.runtime.links import END, Closed, Link, pin
 
 __all__ = ["StreamExecutor"]
 
@@ -159,6 +159,9 @@ class StreamExecutor:
                     f"its constants; the keys {streamed} that others read from it must be CONSTANT"
                 )
         self.links: dict[str, dict[str, Link]] = {}
+        self.active = threading.Event()
+        """Set while a run is open; `links` stays after it, for the statistics."""
+        self._swapping = threading.Lock()  # one swap at a time: all readers get the same value
         self._control: dict[str, queue.SimpleQueue[SetParam]] = {}
 
     def _outputs(self, group: str) -> set[str]:
@@ -176,6 +179,33 @@ class StreamExecutor:
         self._control.setdefault(self.owner[node], queue.SimpleQueue()).put(
             SetParam(node, name, value)
         )
+
+    def swap_constant(self, key: str, value: Any) -> None:
+        """Replace the value of the `CONSTANT` link `key` in the current run: every executor
+        that reads it gets `value` from its next step, and later values of the producer are
+        ignored until the run ends (a gallery swapped while the stream runs, for example)."""
+        if self._policy(key) != "CONSTANT":
+            raise ValueError(f"{key!r} is not a CONSTANT link")
+        links = [links[key] for links in self.links.values() if key in links]
+        if not links or not self.active.is_set():  # links of an ended run are never read
+            raise ValueError(f"no running stream reads {key!r}")
+
+        def check(current: Any) -> None:
+            # the rows may change (a gallery of other size); what each row is may not
+            if (
+                isinstance(current, torch.Tensor)
+                and isinstance(value, torch.Tensor)
+                and (value.shape[1:] != current.shape[1:] or value.dtype != current.dtype)
+            ):
+                raise ValueError(
+                    f"{key!r}: a value of shape (N, {', '.join(map(str, current.shape[1:]))}) "
+                    f"and {current.dtype} is expected, got {tuple(value.shape)} {value.dtype}"
+                )
+
+        # checked against the value each link holds, all of them under their locks; an early
+        # swap waits for the first value of the producer
+        with self._swapping:
+            pin(links, value, check)
 
     def dropped(self) -> dict[str, int]:
         """Items dropped by the `LIFO` links of the current run, per producer key."""
@@ -221,6 +251,7 @@ class StreamExecutor:
             {group: {key: self._link(key) for key in keys} for group, keys in self.reads.items()}
         )
         self.links = run.links  # for `dropped`; the threads of this run use `run` only
+        self.active.set()
         threads = [threading.Thread(target=self._source, args=(run, inputs), daemon=True)]
         threads += [
             threading.Thread(target=self._executor, args=(run, group), name=group, daemon=True)
@@ -243,6 +274,7 @@ class StreamExecutor:
                 outputs = self.graph.document.outputs.items()
                 yield seq, {public: values[ref] for public, ref in outputs}
         finally:
+            self.active.clear()
             # errors after the outputs ended, or after the caller closed the run early, are
             # warnings: they come once nothing is given any more
             cut = len(run.errors) if ended is None else ended

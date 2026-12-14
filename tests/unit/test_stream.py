@@ -161,6 +161,33 @@ def test_set_param_applies_between_steps() -> None:
     assert list(run) == []
 
 
+def test_swap_constant_holds_the_new_value_for_the_rest_of_the_run() -> None:
+    stream = StreamExecutor(graph({"edges": {"r:y": {"policy": "CONSTANT"}}}))
+    with pytest.raises(ValueError, match="no running stream"):
+        stream.swap_constant("r:y", torch.zeros(1, 1))
+    gate = threading.Event()
+
+    def source():
+        yield {"x": torch.ones(1, 1)}
+        gate.wait(5)
+        yield {"x": torch.ones(1, 1)}
+        yield {"x": torch.ones(1, 1)}
+
+    run = stream.run(source())
+    first = next(run)  # p = 3, q = r = 7, s = 14
+    with pytest.raises(ValueError, match="expected"):  # refused: the current value stays
+        stream.swap_constant("r:y", torch.zeros(1, 2))
+    stream.swap_constant("r:y", torch.zeros(1, 1))
+    gate.set()
+    rest = list(run)
+    assert float(first["out"]) == 14.0
+    assert [float(o["out"]) for o in rest] == [7.0, 7.0]  # r:y stays swapped
+    with pytest.raises(ValueError, match="not a CONSTANT link"):
+        stream.swap_constant("q:y", torch.zeros(1, 1))
+    with pytest.raises(ValueError, match="no running stream"):  # the run has ended
+        stream.swap_constant("r:y", torch.zeros(1, 1))
+
+
 def test_node_error_stops_the_stream() -> None:
     before = threading.active_count()
     stream = StreamExecutor(graph())
@@ -309,6 +336,57 @@ def test_a_batch_is_given_at_max_items_or_at_the_timeout() -> None:
     assert link.get_batch() == [END]
     assert (link.batches, link.batched, link.largest) == (3, 5, 3)
     assert link.waited == pytest.approx(0.2)
+
+
+def test_an_early_swap_waits_for_the_first_value_and_is_checked_against_it() -> None:
+    stream = StreamExecutor(graph({"edges": {"r:y": {"policy": "CONSTANT"}}}))
+    gate, checked = threading.Event(), threading.Event()
+
+    def source():
+        assert gate.wait(5)  # no item yet: r:y has no value
+        yield {"x": torch.ones(1, 1)}
+        assert checked.wait(5)  # the run stays open until the swap is checked
+
+    results: list[dict[str, Any]] = []
+    runner = threading.Thread(target=lambda: results.extend(stream.run(source())))
+    runner.start()
+    assert stream.active.wait(5)
+    errors: list[Exception] = []
+
+    def swap() -> None:
+        try:
+            stream.swap_constant("r:y", torch.zeros(1, 2))  # the wrong shape for r:y
+        except ValueError as exc:
+            errors.append(exc)
+
+    swapper = threading.Thread(target=swap)
+    swapper.start()
+    swapper.join(0.2)
+    assert swapper.is_alive() and not errors  # waits for the first value of r:y
+    gate.set()
+    try:
+        swapper.join(5)
+    finally:
+        checked.set()
+    runner.join(5)
+    assert errors and "is expected" in str(errors[0])
+    assert [float(o["out"]) for o in results] == [14.0]  # the producer value stays
+
+
+def test_a_swap_pins_all_the_readers_or_none() -> None:
+    from tysirai.runtime.links import Link, pin
+
+    good, other = Link("CONSTANT"), Link("CONSTANT")
+    good.put((0, torch.zeros(1, 2)))
+    other.put((0, torch.zeros(1, 3)))  # another value: the swap does not fit it
+
+    def check(current: Any) -> None:
+        if current.shape[1:] != (2,):
+            raise ValueError("does not fit")
+
+    with pytest.raises(ValueError, match="does not fit"):
+        pin([good, other], torch.ones(4, 2), check)
+    assert not good.pinned and torch.equal(good.get()[1], torch.zeros(1, 2))  # left unchanged
 
 
 @register_node("streamtest.Shift@1")
