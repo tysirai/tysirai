@@ -70,8 +70,9 @@ runs:
         SOURCE: ${{ github.action_path }}
       run: |
         set -euo pipefail
-        venv="$RUNNER_TEMP/tysirai-venv"
-        uv venv --quiet "$venv"
+        # one environment per use of the action, so a job can use it twice
+        venv="$(mktemp -d "$RUNNER_TEMP/tysirai-venv-XXXXXX")"
+        uv venv --quiet --allow-existing "$venv"
         # the CPU wheels of torch on a CPU run: smaller and faster to install
         if [[ "$DEVICE" == cpu* ]]; then export UV_TORCH_BACKEND=cpu; fi
         uv pip install --quiet --python "$venv" "${SOURCE}[${EXTRAS}]"
@@ -85,7 +86,9 @@ runs:
       run: |
         set -euo pipefail
         while IFS= read -r folder; do
-          [ -n "$folder" ] && tysirai data scan "$folder"
+          if [ -n "$folder" ]; then
+            tysirai data scan "$folder"
+          fi
         done <<< "$DATA"
     - name: Evaluate
       id: evaluate
@@ -105,8 +108,10 @@ runs:
         [ -n "$DATASETS" ] && args+=(--datasets "$DATASETS")
         [ -n "$LIMIT" ] && args+=(--limit "$LIMIT")
         [ "$TRUST" = "true" ] && args+=(--trust-code)
-        while IFS= read -r one; do [ -n "$one" ] && args+=(--set "$one"); done <<< "$SETS"
-        results="$RUNNER_TEMP/tysirai-results.json"
+        while IFS= read -r one; do
+          if [ -n "$one" ]; then args+=(--set "$one"); fi
+        done <<< "$SETS"
+        results="$(mktemp "$RUNNER_TEMP/tysirai-results-XXXXXX")"  # one file per use
         tysirai "${args[@]}" > "$results"
         echo "results=$results" >> "$GITHUB_OUTPUT"
         python - "$results" <<'PY' >> "$GITHUB_STEP_SUMMARY"
