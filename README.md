@@ -1,6 +1,20 @@
 # TysirAI
 
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24922611.svg)](https://doi.org/10.5281/zenodo.24922611)
+<p align="center">
+  <a href="https://pypi.org/project/tysirai/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/tysirai?logo=pypi&amp;logoColor=white"></a>
+  <a href="https://pypi.org/project/tysirai/"><img alt="PyPI downloads" src="https://img.shields.io/pypi/dm/tysirai?logo=pypi&amp;logoColor=white"></a>
+  <a href="https://huggingface.co/tysirai"><img alt="Hugging Face" src="https://img.shields.io/badge/Hugging%20Face-tysirai-FFD21E?logo=huggingface&amp;logoColor=000"></a>
+  <a href="https://github.com/tysirai/tysirai/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/tysirai/tysirai/actions/workflows/ci.yml/badge.svg?branch=main&amp;event=push"></a>
+  <a href="https://tysirai.com/docs/"><img alt="Documentation" src="https://img.shields.io/badge/docs-tysirai.com-blue?logo=readthedocs&amp;logoColor=white"></a>
+  <a href="https://tysirai.com/"><img alt="Website" src="https://img.shields.io/badge/website-tysirai.com-informational?logo=googlechrome&amp;logoColor=white"></a>
+  <a href="https://github.com/tysirai/tysirai/blob/main/pyproject.toml"><img alt="Python versions" src="https://img.shields.io/pypi/pyversions/tysirai?logo=python&amp;logoColor=white"></a>
+  <a href="https://doi.org/10.5281/zenodo.24922611"><img alt="DOI" src="https://zenodo.org/badge/DOI/10.5281/zenodo.24922611.svg"></a>
+  <a href="https://github.com/tysirai/tysirai/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/tysirai/tysirai?logo=github&amp;logoColor=white"></a>
+  <a href="https://github.com/tysirai/tysirai/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/tysirai/tysirai?logo=github&amp;logoColor=white"></a>
+  <a href="https://github.com/tysirai/tysirai/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/tysirai/tysirai?logo=github&amp;logoColor=white"></a>
+  <a href="https://github.com/astral-sh/ruff"><img alt="Ruff" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json"></a>
+  <a href="https://github.com/tysirai/tysirai/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/github/license/tysirai/tysirai"></a>
+</p>
 
 **One framework from research to deployment.** TysirAI loads the major datasets of a field in a uniform way, runs old and new models (including vision-language models) under one protocol, trains new methods with little code, and reports results that are traceable to their predictions.
 
