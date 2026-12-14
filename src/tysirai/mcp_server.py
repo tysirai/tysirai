@@ -553,7 +553,10 @@ class Tools:
                 if not isinstance(store, FileReader):
                     return  # read whole at the run; such a host serves published models only
                 data, carded = store.read_file(resolved, CONFIG_NAME), CARD_NAME in resolved.files
-            doc = load_document(json.loads(data))
+            raw = json.loads(data)
+            if not isinstance(raw, dict):  # a string would be read as a path
+                raise ValueError("not a graph")
+            doc = load_document(raw)
         except (RefError, HostError, OSError, IntegrityError, SchemaError, ValueError):
             raise ToolError(f"{name}: the graph of the component cannot be read") from None
         risky = untrusted_types(doc)

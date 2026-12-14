@@ -345,6 +345,12 @@ def test_stream_components_without_a_card_refuse_self_fetching_nodes(tmp_path: P
     tools, _ = started(tmp_path, {**pipeline_doc(), "slots": {"m": ref}})
     with pytest.raises(ToolError, match=r"face\.AdaFace@1.*needs a card"):
         tools.stream_start("pipe.json")
+    elsewhere = tmp_path / "elsewhere"  # a valid graph outside the component
+    component(elsewhere)
+    target = json.dumps(str(elsewhere / "config.json"))
+    (tmp_path / "root" / "model" / "config.json").write_text(target, encoding="utf-8")
+    with pytest.raises(ToolError, match="cannot be read"):  # a string is not read as a path
+        tools.stream_start("pipe.json")
     assert tools._sessions == {}
     assert not _fetching_type("mcpstream_never_imported.Node@1")  # not imported to find out
     import sys
