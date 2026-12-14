@@ -1,0 +1,66 @@
+name: Request a dataset
+description: Ask for a dataset to get a card, protocols and a place on a leaderboard.
+labels: ["type: feature", "area: data"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        TysirAI does not host datasets. We write a card that points to the official source and
+        records its terms, labels, splits and checksums; each user downloads the data from that
+        source, and the framework checks the copy against the card. A dataset whose terms forbid
+        this use can still get a card, with its terms stated.
+  - type: dropdown
+    id: board
+    attributes:
+      label: Board
+      options:
+        - STR (scene text recognition)
+        - Age (facial age estimation)
+        - Face detection
+        - Other (name the task in Notes)
+    validations:
+      required: true
+  - type: input
+    id: dataset
+    attributes:
+      label: Dataset
+      description: The name of the dataset, as in its paper.
+    validations:
+      required: true
+  - type: input
+    id: paper
+    attributes:
+      label: Paper
+      description: arXiv, DOI or other link to the paper that introduced it.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Official source
+      description: The download page of the authors or the hosting institution.
+    validations:
+      required: true
+  - type: textarea
+    id: terms
+    attributes:
+      label: License and terms of use
+      description: >-
+        The license or the terms as the source states them (research only, registration, a
+        data use agreement), and whether copies may be shared.
+    validations:
+      required: true
+  - type: textarea
+    id: content
+    attributes:
+      label: Content, labels and splits
+      description: >-
+        Number of samples and subjects, the labels and how they were made, and the official
+        splits (split files, a hidden test set), if any.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: >-
+        Anything that helps (file formats, known issues, overlaps with other datasets). With
+        Other, the task and the models usually evaluated on it.
