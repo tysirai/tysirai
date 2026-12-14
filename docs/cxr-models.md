@@ -18,6 +18,9 @@ The label reader `cxr.nih14` reads `Data_Entry_2017_v2020.csv` of a local copy a
 | `cxr.TenCrop@1` | preprocessing | resize the shorter side to `size` (default 256) with PIL, then ten crops of `crop` pixels (default 224: the corners and the centre, and the same of the flipped image) in [0, 1], normalized by the ImageNet mean and standard deviation: `(B, 10, 3, crop, crop)` |
 | `cxr.DenseNet121Crops@1` | backbone, family `densenet` | `cxr.DenseNet121@1` (same modules and weight names) run on each crop: `(B, M, K)` logits |
 | `cxr.CropMean@1` | head, family `multilabel` | the sigmoid of the logits of the crops, averaged over the crops of each image |
+| `cxr.CLIPPreprocess@1` | preprocessing | the preprocessing of open_clip: resize the shorter side to `size` (default 224) with PIL (bicubic), centre crop, [0, 1], normalization by the CLIP mean and standard deviation |
+| `cxr.CLIPVision@1` | backbone, family `vit` | the image encoder of an open_clip model with a timm trunk (`model`) and a linear projection to `embed_dim`; normalized embeddings |
+| `cxr.PromptPairs@1` | head, family `multilabel` | zero-shot scores: for each class, the softmax over a pair of prompts (positive, negative) whose text embeddings and logit scale are weights of the node; the logit is the scaled difference of the two similarities |
 | `cxr.Findings@1` | head, family `multilabel` | picks the classes of the protocol from the outputs by index (`select`), in order, and gives their logits and probabilities; with `thresholds`, the calibration of TorchXRayVision (`op_norm`) maps each threshold to 0.5 |
 
 The calibration keeps the order of the probabilities of each class, so the AUROCs are the same with or without it.
@@ -47,3 +50,13 @@ Three classifiers of TorchXRayVision (Cohen et al., arXiv:2111.00595 and arXiv:2
 3. The port was checked against the pipeline of `model.py`: `scripts/cxr_chexnet.py check` runs the same torchvision transforms (`Resize(256)`, `TenCrop(224)`, `ToTensor`, `Normalize`) on PIL images and the DenseNet-121 with its `Sequential(Linear, Sigmoid)` classifier. The largest difference of `multilabel:probs` was 9e-8, within the tolerance of the card (1e-5).
 4. Training data. The model was trained on a random 70/10/20 split of the images (`ChestX-ray14/labels` of the repository), not on the official split, so images of the official test split are likely in its training data. Its card states it, and the board flags its row.
 5. The repository has no license, for the code or the weights. Our code is written on torchvision, without code of the repository. The weights are not hosted on the `tysirai` Hub until their authors answer arnoweng/CheXNet#50.
+
+## 5. BiomedCLIP, zero-shot
+
+`BiomedCLIP-ZeroShot-CXR` scores the 14 findings zero-shot with BiomedCLIP (Zhang et al., arXiv:2303.00915; [microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224](https://huggingface.co/microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224) at commit `9f341de2`, MIT), trained on PMC-15M, figure and caption pairs of PubMed Central articles.
+
+1. The graph is `cxr.CLIPPreprocess@1` (224), `cxr.CLIPVision@1` (the ViT-B/16 of timm and the projection to 512) and `cxr.PromptPairs@1`. The text encoder is not part of the model: the embeddings of the prompts are computed once by the original model and stored with the weights.
+2. Prompts. Each finding is scored by a pair, "this is a photo of <finding>" and "this is a photo of no <finding>" (the template of the BiomedCLIP README, the finding in lower case), and the softmax over the pair, as CheXzero (Tiu et al., 2022) scores findings. The pairs are ours: other prompts give other results.
+3. `scripts/cxr_biomedclip_original.py export` runs in an environment with `open_clip_torch` 2.23.0 and `transformers` 4.35.2 (the versions of the README) and writes the image encoder and the prompt embeddings; `scripts/cxr_biomedclip.py` writes the model folder, the fidelity set and the card.
+4. The port was checked against the original model: `scripts/cxr_biomedclip_original.py check` runs the preprocessing of open_clip, `encode_image` and `encode_text` on the fidelity images. The largest difference of `multilabel:probs` was 0, within the tolerance of the card (1e-5).
+5. The weights are under MIT, so they can be hosted on the `tysirai` Hub with credit to their authors.

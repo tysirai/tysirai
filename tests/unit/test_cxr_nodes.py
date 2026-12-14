@@ -7,10 +7,13 @@ import torch
 
 from tysirai.core.model import GraphModel
 from tysirai.packs.cxr.nodes import (
+    CLIPPreprocess,
+    CLIPVision,
     CropMean,
     DenseNet121,
     DenseNet121Crops,
     Findings,
+    PromptPairs,
     ResNet50,
     TenCrop,
     XRVPreprocess,
@@ -142,3 +145,51 @@ def test_crops_run_through_the_densenet_and_their_probabilities_are_averaged() -
         assert torch.allclose(logits[1, 2], single(pixels=x[1, 2:3])["logits"][0], atol=1e-5)
     probs = CropMean()(logits=logits)["probs"]
     assert torch.allclose(probs, torch.sigmoid(logits).mean(1))
+
+
+def test_clip_preprocessing_is_that_of_open_clip_on_the_pil_image() -> None:
+    from PIL import Image
+    from torchvision import transforms
+
+    g = torch.Generator().manual_seed(1)
+    images = torch.randint(0, 256, (2, 3, 50, 36), dtype=torch.uint8, generator=g)
+    ours = CLIPPreprocess(size=32)(images=images)["pixels"]
+    assert ours.shape == (2, 3, 32, 32)
+    original = transforms.Compose(
+        [
+            transforms.Resize(32, interpolation=transforms.InterpolationMode.BICUBIC),
+            transforms.CenterCrop(32),
+            transforms.ToTensor(),
+            transforms.Normalize(
+                (0.48145466, 0.4578275, 0.40821073), (0.26862954, 0.26130258, 0.27577711)
+            ),
+        ]
+    )
+    for image, x in zip(images, ours, strict=True):
+        assert torch.allclose(
+            x, original(Image.fromarray(image.permute(1, 2, 0).numpy())), atol=1e-6
+        )
+
+
+def test_the_clip_image_encoder_gives_unit_embeddings_with_open_clip_names() -> None:
+    pytest.importorskip("timm")
+    torch.manual_seed(0)
+    encoder = CLIPVision(model="vit_tiny_patch16_224", embed_dim=8).eval()
+    state = encoder.state_dict()
+    assert state["head.proj.weight"].shape == (8, 192) and "trunk.cls_token" in state
+    with torch.no_grad():
+        embeddings = encoder(pixels=torch.randn(2, 3, 224, 224))["embeddings"]
+    assert embeddings.shape == (2, 8)
+    assert torch.allclose(embeddings.norm(dim=-1), torch.ones(2), atol=1e-5)
+
+
+def test_prompt_pairs_score_each_class_by_its_pair() -> None:
+    head = PromptPairs(prompts=[["a", "no a"], ["b", "no b"]], embed_dim=2)
+    head.text.copy_(torch.tensor([[[1.0, 0.0], [0.0, 1.0]], [[0.0, 1.0], [1.0, 0.0]]]))
+    head.logit_scale.fill_(10.0)
+    out = head(embeddings=torch.tensor([[1.0, 0.0]]))
+    assert torch.allclose(out["probs"], torch.sigmoid(torch.tensor([[10.0, -10.0]])))
+    assert torch.allclose(torch.sigmoid(out["logits"]), out["probs"])
+    assert set(head.state_dict()) == {"text", "logit_scale"}  # the embeddings are weights
+    with pytest.raises(ValueError, match="one pair"):
+        PromptPairs(prompts=[["a"]])
