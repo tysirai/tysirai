@@ -56,7 +56,7 @@ cxr = ["scikit-learn>=1.5", "scikit-image>=0.21", "torchvision>=0.19", "pillow>=
 audio = ["scikit-learn>=1.5", "soundfile>=0.12", "speechbrain>=1.0", "torchaudio>=2.4", "transformers>=5.18"]  # speaker models and kinship heads of the voice pack
 video = ["av>=14", "transformers>=5.18", "torch>=2.5", "torchvision>=0.19", "pillow>=10.1"]  # PyAV decodes clips (tysirai.data.video); the VideoMAE processor
 tracking = ["supervision==0.30.0"]  # shortcut: the last release with ByteTrack and without opencv-python; move to `trackers` when it drops opencv-python
-monitor = ["xpustat[nvidia]>=0.7.3"]  # energy counter of the device in benchmark-latency
+monitor = ["xpustat[nvidia]>=0.8"]  # energy counter of the device in benchmark-latency
 vlm = ["transformers[kernels]>=5.18", "accelerate>=1.10", "torchvision>=0.19", "pillow>=10.1"]
 train = ["accelerate>=1.10", "datasets>=3.1", "torchvision>=0.19", "pillow>=10.1"]
 classical = []

@@ -55,7 +55,22 @@ def fake(monkeypatch: pytest.MonkeyPatch) -> dict[str, FakeDevice]:
     monkeypatch.setattr(torch, "get_device_module", lambda kind: found[kind])
     # devices.py asks torch.backends.mps, so a Mac would otherwise find its real GPU
     monkeypatch.setattr(torch.backends.mps, "is_available", lambda: found["mps"].available)
+    monkeypatch.setattr(devices, "_PHYSICAL", {})  # the xpustat devices found by energy_j
     return found
+
+
+def fake_xpustat(stats, counters, asked):
+    """An xpustat whose `query_all` gives `stats` and whose `read` gives `counters[device]`."""
+
+    def query_all(vendors=None):
+        asked.append(vendors)
+        return stats
+
+    def read(device, fields=("energy_j", "power_w")):
+        assert fields == ("energy_j",)
+        return {"t": 0.0, "energy_j": counters[device]}
+
+    return types.SimpleNamespace(query_all=query_all, read=read)
 
 
 def test_the_default_device_is_the_first_available_accelerator(fake) -> None:
@@ -161,29 +176,29 @@ def test_energy_is_read_from_the_xpustat_device_of_the_torch_device(
     fake, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake["cuda"].available, fake["npu"].available = True, False
-    asked = []
-
-    def query_all(vendors=None):
-        asked.append(vendors)
-        return [
-            types.SimpleNamespace(torch_device="cuda:0", energy_j=12),
-            types.SimpleNamespace(torch_device="cuda:1", energy_j=99.5),
-            types.SimpleNamespace(torch_device="cuda:2", energy_j=None),  # no counter
-        ]
-
-    monkeypatch.setitem(sys.modules, "xpustat", types.SimpleNamespace(query_all=query_all))
+    stats = [
+        types.SimpleNamespace(torch_device=f"cuda:{i}", vendor="nvidia", index_label=str(i))
+        for i in range(3)
+    ]
+    counters = {"nvidia:0": 12, "nvidia:1": 99.5, "nvidia:2": None}  # nvidia:2: no counter
+    asked: list = []
+    monkeypatch.setitem(sys.modules, "xpustat", fake_xpustat(stats, counters, asked))
     assert devices.energy_j("cuda:0") == 12.0
     assert devices.energy_j("cuda") == 99.5  # the current device
     assert devices.energy_j("cuda:2") is None and devices.energy_j("cuda:3") is None
-    assert asked == [["nvidia", "amd", "hygon"]] * 4
+    counters["nvidia:0"] = 15
+    assert devices.energy_j("cuda:0") == 15.0  # a new reading, the device found once
+    assert asked == [["nvidia", "amd", "hygon"]] * 4  # one query per torch device
     assert devices.energy_j("cpu") is None and devices.energy_j("xpu:0") is None  # no device
 
     def broken(vendors=None):
         raise RuntimeError("tool failed")
 
+    monkeypatch.setattr(devices, "_PHYSICAL", {})
     monkeypatch.setitem(sys.modules, "xpustat", types.SimpleNamespace(query_all=broken))
     with pytest.warns(UserWarning, match="energy of cuda:0 not read: tool failed"):
         assert devices.energy_j("cuda:0") is None
+    assert devices._PHYSICAL == {}  # a failed query is tried again next time
     monkeypatch.setitem(sys.modules, "xpustat", None)  # not installed
     assert devices.energy_j("cuda:0") is None
 
@@ -195,12 +210,16 @@ def test_energy_follows_the_uuid_when_nvml_and_cuda_orders_differ(
     uuids = {0: "aaaa-0000", 1: "bbbb-1111"}
     fake["cuda"].get_device_properties = lambda i: types.SimpleNamespace(uuid=uuids[i])  # type: ignore[attr-defined]
     stats = [  # the NVML order: the GPU that CUDA calls 1 comes first
-        types.SimpleNamespace(torch_device="cuda:0", uuid="GPU-BBBB-1111", energy_j=7.0),
-        types.SimpleNamespace(torch_device="cuda:1", uuid="GPU-AAAA-0000", energy_j=3.0),
+        types.SimpleNamespace(
+            torch_device="cuda:0", uuid="GPU-BBBB-1111", vendor="nvidia", index_label="0"
+        ),
+        types.SimpleNamespace(
+            torch_device="cuda:1", uuid="GPU-AAAA-0000", vendor="nvidia", index_label="1"
+        ),
     ]
-    monkeypatch.setitem(
-        sys.modules, "xpustat", types.SimpleNamespace(query_all=lambda vendors=None: stats)
-    )
+    counters = {"nvidia:0": 7.0, "nvidia:1": 3.0}
+    monkeypatch.setitem(sys.modules, "xpustat", fake_xpustat(stats, counters, []))
     assert devices.energy_j("cuda:0") == 3.0 and devices.energy_j("cuda:1") == 7.0
+    monkeypatch.setattr(devices, "_PHYSICAL", {})
     uuids[0] = "cccc-2222"  # no xpustat device with this UUID: no reading, not another GPU's
     assert devices.energy_j("cuda:0") is None

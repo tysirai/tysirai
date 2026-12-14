@@ -125,13 +125,18 @@ def device_name(device: str | torch.device) -> str:
     return str(function(torch_device.index))  # None: the current device
 
 
-def energy_j(device: str | torch.device) -> float | None:
-    """The energy counter of the accelerator `device`, in joules since its driver loaded: the
-    difference of two readings is the energy used in between. None on the CPU, without xpustat,
-    or for a device without a counter (xpustat reads one for NVIDIA, through NVML).
+_PHYSICAL: dict[str, str | None] = {}
+"""The xpustat device (`vendor:index`) of each torch device, found once per process."""
 
-    The xpustat device is found by the UUID of the torch device when both report one (the
+
+def energy_j(device: str | torch.device) -> float | None:
+    """The energy counter of the accelerator `device`, in joules: the difference of two readings
+    is the energy used in between. None on the CPU, without xpustat, or for a device without a
+    counter (xpustat reads one for NVIDIA, AMD, Intel and Apple GPUs).
+
+    The xpustat device is found once, by the UUID of the torch device when both report one (the
     NVML order of NVIDIA GPUs may differ from the CUDA order), else by the torch device string.
+    Each reading is then `xpustat.read`, which keeps NVML open on NVIDIA.
     """
     torch_device = as_device(device)
     kind = torch_device.type
@@ -145,18 +150,25 @@ def energy_j(device: str | torch.device) -> float | None:
     if index is None and kind != "mps":
         index = int(_module(kind).current_device())
     wanted = "mps" if kind == "mps" else f"{kind}:{index}"
-    uuid = _uuid(kind, index)
     try:
-        stats = list(xpustat.query_all(vendors=VENDORS[kind]))
+        if wanted not in _PHYSICAL:
+            _PHYSICAL[wanted] = _physical(xpustat, kind, wanted, _uuid(kind, index))
+        physical = _PHYSICAL[wanted]
+        value = xpustat.read(physical, fields=("energy_j",))["energy_j"] if physical else None
     except Exception as exc:  # a vendor tool that fails: no energy, not a failed benchmark
         warnings.warn(f"energy of {wanted} not read: {exc}", stacklevel=2)
         return None
+    return None if value is None else float(value)
+
+
+def _physical(xpustat: Any, kind: str, wanted: str, uuid: str | None) -> str | None:
+    """The `vendor:index` of the xpustat device of the torch device `wanted`, or None."""
+    stats = list(xpustat.query_all(vendors=VENDORS[kind]))
     if uuid is not None and any(_uuid_of(d) for d in stats):
         found = [d for d in stats if _uuid_of(d) == uuid]
     else:
         found = [d for d in stats if d.torch_device == wanted]
-    value = getattr(found[0], "energy_j", None) if found else None
-    return None if value is None else float(value)
+    return f"{found[0].vendor}:{found[0].index_label}" if found else None
 
 
 def _uuid(kind: str, index: int | None) -> str | None:
