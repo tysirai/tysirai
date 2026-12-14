@@ -11,16 +11,24 @@ name.
 
     python -m tysirai.packs.cxr COPY > nih14-splits.tsv
 
+The nodes of the TorchXRayVision classifiers are in `tysirai.packs.cxr.nodes`.
+
 Built on: the standard library (csv).
 """
 
 from __future__ import annotations
 
 import csv
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+from tysirai.core.taxonomy import register_taxonomy
 from tysirai.data.loaders import register_labels
+
+register_taxonomy(files("tysirai.packs.cxr") / "taxonomy.yaml")
+
+from tysirai.packs.cxr import nodes as nodes  # noqa: E402  (registers the nodes)
 
 __all__ = ["NIH14_FINDINGS", "NIH14_LABELS", "nih14_assignments", "read_nih14"]
 
