@@ -15,15 +15,19 @@ Tools of the first version:
    `stack:<server>-N` for `run`, with the licenses of each component.
 6. `evaluate` and `run_status`, only with `--allow-evaluate`: start an evaluation of a pinned
    model on a protocol in the background, then read its progress and its metrics.
-6. `stream_start`, `stream_read`, `stream_command` and `stream_stop`, only with
+7. `stream_start`, `stream_read`, `stream_command` and `stream_stop`, only with
    `--allow-stream`: run a pipeline file in `stream` mode, read the lines of its JSONL sinks,
    pause, resume, set an argument or swap a constant, and stop it.
+8. `export`, only with `--allow-export`: export the network of a pinned model to ONNX or
+   TensorFlow Lite in the background, checked on its fidelity set, into `exports/<job>/` under
+   the first root; `run_status` reads its progress and its manifest.
 
 Rules (7.7, items 5 and 6): `trust_code` is always false; a model name must be pinned
 (`org/name@v1`, `hf://org/name@v1`) or a `file://` folder under a root; files are read only
 under the `--root` folders and no URL is fetched; nothing is trained or published, and nothing
-is written except the run folders of `evaluate` and the session folders of the stream
-sessions (`streams/<session>/` under the first root) when they are allowed. Over HTTP the
+is written except the run folders of `evaluate`, the session folders of the stream
+sessions (`streams/<session>/` under the first root) and the export folders
+(`exports/<job>/` under the first root) when they are allowed. Over HTTP the
 server binds to the local machine only, since it has no authentication.
 
 The tools are plain methods of `Tools`, so they are tested without a transport; `build_server`
@@ -74,7 +78,12 @@ class Tools:
     """The tools of the server, for the files under `roots`."""
 
     def __init__(
-        self, roots: list[Path], *, allow_evaluate: bool = False, allow_stream: bool = False
+        self,
+        roots: list[Path],
+        *,
+        allow_evaluate: bool = False,
+        allow_stream: bool = False,
+        allow_export: bool = False,
     ) -> None:
         if not roots:
             raise ToolError("at least one --root folder is needed")
@@ -92,6 +101,7 @@ class Tools:
         self._server = uuid.uuid4().hex[:8]  # a stack name of an earlier server is unknown here
         self._admitting = threading.Lock()  # the count of pending jobs and the insert together
         self.allow_stream = allow_stream
+        self.allow_export = allow_export
         self._sessions: dict[str, dict[str, Any]] = {}
 
     # --- search and describe ---------------------------------------------------------------
@@ -624,29 +634,46 @@ class Tools:
         # the name is checked now; a download happens in the job, so its failure is reported
         # by run_status and the agent gets its job id at once
         pinned = self._model_folder(model)[1] if model.startswith("file://") else _pinned(model)
-        job = uuid.uuid4().hex[:12]
-        state: dict[str, Any] = {
-            "job": job,
-            "model": pinned,
-            "protocol": protocol,
-            "state": "queued",
-            "progress": [],
-        }
-        with self._admitting:
-            pending = sum(j["state"] in ("queued", "running") for j in self._jobs.values())
-            if pending >= MAX_PENDING:
-                raise ToolError(f"{pending} evaluations are queued or running; wait for one to end")
-            self._jobs[job] = state
+        state = self._admit({"model": pinned, "protocol": protocol})
         threading.Thread(
             target=self._evaluate, args=(state, pinned, protocol, limit, datasets), daemon=True
         ).start()
-        return {"job": job, "state": "queued"}
+        return {"job": state["job"], "state": "queued"}
+
+    def export(self, model: str, to: str = "onnx") -> dict[str, Any]:
+        """Start the export of the network of a pinned model (`onnx` or `tflite`) in the
+        background, checked on its fidelity set, into `exports/<job>/` under the first root;
+        return the job id that `run_status` reads."""
+        from tysirai.models.export import FORMATS
+
+        if not self.allow_export:
+            raise ToolError("export is off: start the server with --allow-export")
+        if to not in FORMATS:
+            raise ToolError(f"format {to!r}: expected one of {list(FORMATS)}")
+        pinned = self._model_folder(model)[1] if model.startswith("file://") else _pinned(model)
+        state = self._admit({"model": pinned, "format": to})
+        threading.Thread(target=self._export, args=(state, pinned, to), daemon=True).start()
+        return {"job": state["job"], "state": "queued"}
+
+    def _admit(self, fields: dict[str, Any]) -> dict[str, Any]:
+        """A new queued job, refused when too many jobs are pending."""
+        job = uuid.uuid4().hex[:12]
+        state: dict[str, Any] = {"job": job, **fields, "state": "queued", "progress": []}
+        with self._admitting:
+            pending = sum(j["state"] in ("queued", "running") for j in self._jobs.values())
+            if pending >= MAX_PENDING:
+                raise ToolError(f"{pending} jobs are queued or running; wait for one to end")
+            self._jobs[job] = state
+        return state
 
     def run_status(self, job: str) -> dict[str, Any]:
-        """The state of an evaluation: queued, running, done (with the run id, its folder and
-        the metrics) or failed (with the error)."""
-        if not self.allow_evaluate:
-            raise ToolError("run_status is off: start the server with --allow-evaluate")
+        """The state of an evaluation or an export: queued, running, done (for an evaluation,
+        the run id, its folder and the metrics; for an export, its folder, file and manifest)
+        or failed (with the error)."""
+        if not (self.allow_evaluate or self.allow_export):
+            raise ToolError(
+                "run_status is off: start the server with --allow-evaluate or --allow-export"
+            )
         if job not in self._jobs:
             raise ToolError(f"{job}: no such job")
         state = self._jobs[job]
@@ -691,6 +718,29 @@ class Tools:
                 path=str(run.path),
                 metrics=to_json(run.metrics),
                 licenses=licenses,
+            )
+
+    def _export(self, state: dict[str, Any], pinned: str, to: str) -> None:
+        from tysirai.models.export import export
+
+        with self._evaluating:  # one job at a time: they share the device
+            state["state"] = "running"
+            try:
+                result = export(
+                    pinned,
+                    self.roots[0] / "exports" / state["job"],
+                    to=to,
+                    trust_code=False,
+                    say=state["progress"].append,
+                )
+            except Exception as exc:  # the agent reads the failure through run_status
+                state.update(state="failed", error=f"{type(exc).__name__}: {exc}")
+                return
+            state.update(
+                state="done",
+                path=str(result.folder),
+                file=str(result.file),
+                manifest=result.manifest,
             )
 
     # --- checks ----------------------------------------------------------------------------
@@ -930,17 +980,20 @@ def build_server(
     *,
     allow_evaluate: bool = False,
     allow_stream: bool = False,
+    allow_export: bool = False,
 ) -> Any:
     """The `MCPServer` with the five tools, for the files under `roots`, one tool for each
     pinned model of `expose` (loaded now, so a wrong name stops the start), and `evaluate` and
-    `run_status` when `allow_evaluate` is set, and the stream session tools when `allow_stream`
-    is set."""
+    `run_status` when `allow_evaluate` is set, the stream session tools when `allow_stream`
+    is set, and `export` (with `run_status`) when `allow_export` is set."""
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError as SDKToolError
 
     from tysirai import __version__
 
-    tools = Tools(roots, allow_evaluate=allow_evaluate, allow_stream=allow_stream)
+    tools = Tools(
+        roots, allow_evaluate=allow_evaluate, allow_stream=allow_stream, allow_export=allow_export
+    )
 
     def answer(call: Callable[[], Any]) -> Any:
         """The result of a tool, or its error as a message the agent can read (the SDK hides
@@ -998,8 +1051,28 @@ def build_server(
         return answer(lambda: tools.compose(path, document, slots))
 
     taken = {"search", "describe", "run", "validate", "compose"}
+    if allow_evaluate or allow_export:
+        taken.add("run_status")
+
+        @server.tool()
+        def run_status(job: str) -> dict:
+            """The state of an evaluation or export job: queued, running, done (an evaluation:
+            run id, folder, metrics; an export: folder, file, manifest) or failed (error), with
+            its progress messages."""
+            return answer(lambda: tools.run_status(job))
+
+    if allow_export:
+        taken.add("export")
+
+        @server.tool()
+        def export(model: str, to: str = "onnx") -> dict:
+            """Start the export of the network of a pinned model (org/name@v1) to onnx or tflite,
+            checked on the model's fidelity set; files go to exports/<job>/ under the first
+            root. Returns a job id for run_status."""
+            return answer(lambda: tools.export(model, to))
+
     if allow_evaluate:
-        taken |= {"evaluate", "run_status"}
+        taken.add("evaluate")
 
         @server.tool()
         def evaluate(
@@ -1009,12 +1082,6 @@ def build_server(
             on the datasets of the local registry; `limit`: the first samples of each dataset;
             `datasets`: a subset of the protocol's datasets. Returns a job id for run_status."""
             return answer(lambda: tools.evaluate(model, protocol, limit, datasets))
-
-        @server.tool()
-        def run_status(job: str) -> dict:
-            """The state of an evaluation job: queued, running, done (run id, folder, metrics)
-            or failed (error), with its progress messages."""
-            return answer(lambda: tools.run_status(job))
 
     if allow_stream:
         taken |= {"stream_start", "stream_read", "stream_command", "stream_stop"}

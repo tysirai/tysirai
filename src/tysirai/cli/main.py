@@ -1023,13 +1023,24 @@ def mcp_command(
             "writes streams/ under the first root).",
         ),
     ] = False,
+    allow_export: Annotated[
+        bool,
+        typer.Option(
+            "--allow-export",
+            help="Also offer export and run_status (writes exports/ under the first root).",
+        ),
+    ] = False,
 ) -> None:
     """Start the MCP server: search, describe, run and validate as tools (needs the mcp extra)."""
     from tysirai.mcp_server import ToolError, build_server
 
     try:
         server = build_server(
-            root, expose or [], allow_evaluate=allow_evaluate, allow_stream=allow_stream
+            root,
+            expose or [],
+            allow_evaluate=allow_evaluate,
+            allow_stream=allow_stream,
+            allow_export=allow_export,
         )
     except ImportError as exc:  # the mcp package is an extra, imported by build_server
         errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai[mcp]'")

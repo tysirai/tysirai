@@ -318,6 +318,60 @@ def test_evaluate_refuses_a_full_queue(root: Path, fake_evaluate: list[dict[str,
     assert not fake_evaluate
 
 
+def test_export_writes_under_the_first_root_then_run_status_reads_it(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.models import export as exporting
+
+    calls: list[dict[str, Any]] = []
+
+    def export(name: str, out: Path, **kwargs: Any) -> Any:
+        calls.append({"name": name, "out": out, **kwargs})
+        if kwargs["to"] == "tflite":
+            raise exporting.ExportError("onnx2tf not found")
+        kwargs["say"]("checking the ONNX file on the fidelity set")
+        out.mkdir(parents=True)
+        (out / "model.onnx").write_bytes(b"x")
+        return exporting.ExportResult(out, out / "model.onnx", {"format": "onnx"})
+
+    monkeypatch.setattr(exporting, "export", export)
+    with pytest.raises(ToolError, match="--allow-export"):
+        Tools([root]).export(model_name(root))
+    with pytest.raises(ToolError, match="--allow-evaluate or --allow-export"):
+        Tools([root]).run_status("x")
+    tools = Tools([root], allow_export=True)
+    with pytest.raises(ToolError, match="expected one of"):
+        tools.export(model_name(root), to="coreml")
+    with pytest.raises(ToolError, match="pinned version"):
+        tools.export("tysirai/x")
+    with pytest.raises(ToolError, match="outside the --root"):
+        tools.export("file://" + (root.parent / "elsewhere").as_posix())
+    with pytest.raises(ToolError, match="--allow-evaluate"):
+        tools.evaluate(model_name(root), "str/benchmark@v1")  # export does not open evaluate
+
+    done = _finished(tools, tools.export(model_name(root))["job"])
+    assert done["state"] == "done" and done["manifest"] == {"format": "onnx"}
+    assert Path(done["file"]).parent == root.resolve() / "exports" / done["job"]
+    assert done["progress"] == ["checking the ONNX file on the fidelity set"]
+    assert calls[0]["trust_code"] is False and calls[0]["to"] == "onnx"
+    failed = _finished(tools, tools.export(model_name(root), to="tflite")["job"])
+    assert failed["state"] == "failed" and "onnx2tf not found" in failed["error"]
+
+
+def test_export_tools_through_the_sdk_client(root: Path) -> None:
+    from mcp import Client
+
+    async def names(**flags: bool) -> set[str]:
+        async with Client(build_server([root], **flags)) as client:
+            return {t.name for t in (await client.list_tools()).tools}
+
+    assert "export" not in asyncio.run(names())
+    on = asyncio.run(names(allow_export=True))
+    assert {"export", "run_status"} <= on and "evaluate" not in on
+    both = asyncio.run(names(allow_export=True, allow_evaluate=True))
+    assert {"export", "evaluate", "run_status"} <= both
+
+
 STACK = {
     "schema": "graph/1",
     "inputs": {"images": "image"},

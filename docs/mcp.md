@@ -8,7 +8,7 @@ tysirai mcp --root /path/to/images                  # stdio
 tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127.0.0.1
 ```
 
-`--root` can be given several times. `--expose tysirai/PARSeq-STR@v1` (repeatable) also offers that model as its own tool (Section 2). `--allow-evaluate` also offers `evaluate` and `run_status` (Section 1), and `--allow-stream` the stream sessions (Section 1.1). Add the extras of the models you run (`vision` for the STR models, `vlm` for the VLMs, `face` for the face nodes).
+`--root` can be given several times. `--expose tysirai/PARSeq-STR@v1` (repeatable) also offers that model as its own tool (Section 2). `--allow-evaluate` also offers `evaluate` and `run_status` (Section 1), `--allow-stream` the stream sessions (Section 1.1), and `--allow-export` the `export` tool (Section 1). Add the extras of the models you run (`vision` for the STR models, `vlm` for the VLMs, `face` for the face nodes).
 
 ## 1. Tools
 
@@ -20,7 +20,8 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 | `validate` | `path` (a graph file under the roots) or `document` (the graph itself) | `valid` and the list of errors; no weight is loaded |
 | `compose` | `path` (a stack file under the roots) or `document` (the stack itself), `slots` (slot to a pinned model `org/name@v1`, or a model folder `file://` under the roots) | when valid: `model` (`stack:<server>-N`, for `run`), the ports of the stack and its components with their licenses; else `valid: false` and the errors |
 | `evaluate` | `model` (`org/name@v1`), `protocol` (`pack/name@v1`), `limit`, `datasets`; only with `--allow-evaluate` | a `job` id at once; the model is fetched and evaluated in the background |
-| `run_status` | `job`; only with `--allow-evaluate` | `state` (`queued`, `running`, `done`, `failed`) and the progress messages; when done, the run id, its folder, the metrics and the licenses of the model; when failed, the error (a failed download included) |
+| `run_status` | `job`; only with `--allow-evaluate` or `--allow-export` | `state` (`queued`, `running`, `done`, `failed`) and the progress messages; when an evaluation is done, the run id, its folder, the metrics and the licenses of the model; when an export is done, its folder, its file and its manifest; when failed, the error (a failed download included) |
+| `export` | `model` (`org/name@v1`, or a model folder `file://` under the roots), `to` (`onnx` or `tflite`); only with `--allow-export` | a `job` id at once; the network of the model is exported and checked on its fidelity set in the background ([Exporting a model](export.md)) |
 
 `evaluate` calls `tysirai.evaluate` with the same arguments, on the datasets of the local registry (`tysirai data scan`), so its metrics equal those of `tysirai evaluate`; the run folder goes to the run store, and a run made before is reused. Evaluations run one at a time, since they share the GPU; the jobs are kept while the server runs.
 
@@ -57,7 +58,7 @@ The model is loaded when the server starts, so a wrong or unpinned name stops th
 1. A model name must be pinned: `tysirai/CRNN-STR@v1` or `hf://org/name@v1`. A name without a version, or `@latest`, is refused, since a tool must not change behind the agent. A local model folder is allowed as `file://` under a root.
 2. `trust_code` is always false: a graph that names code outside the registered node types and plain `torch.nn` classes is refused, by `run` and also by `describe` and `validate`, before any of that code is imported.
 3. Files are read only under the `--root` folders. Paths that leave them (`..`, other drives, links) and URLs are refused, and so is a local model folder with a link that leads out of it.
-4. The server is read-only by default: it does not train, publish or change a catalog, and it evaluates only with `--allow-evaluate`, which writes run folders to the run store. With `--allow-stream`, it runs pipelines, opens local cameras named by a pipeline file, and writes the sink files of each session under `streams/` of the first root. An evaluation reads the registered local copies of the datasets of the protocol, which are outside the `--root` folders. Evaluations run one at a time; at most 8 can be queued or running.
+4. The server is read-only by default: it does not train, publish or change a catalog, and it evaluates only with `--allow-evaluate`, which writes run folders to the run store. With `--allow-stream`, it runs pipelines, opens local cameras named by a pipeline file, and writes the sink files of each session under `streams/` of the first root. With `--allow-export`, it writes each export under `exports/<job>/` of the first root; an export that fails its check writes nothing. An evaluation reads the registered local copies of the datasets of the protocol, which are outside the `--root` folders. Evaluations and exports run one at a time; at most 8 can be queued or running.
 5. Every `run` result carries the licenses of the model (`not stated` for a local model folder without a card). Some weights are non-commercial (for example MiVOLO v2, CC BY-NC 4.0): the agent and the user see it in each answer.
 6. There is no authentication, so the HTTP transport binds to 127.0.0.1 only.
 
