@@ -163,7 +163,7 @@ def train(
     torch.manual_seed(recipe.seed)
     model, blob = _model(recipe, trust_code)
     if rank:  # same weights everywhere, but each process its own dropout draws
-        torch.manual_seed(recipe.seed + rank)
+        torch.manual_seed((recipe.seed + rank) % 2**64)  # torch takes 64-bit seeds only
     mark = out / "graph.blob"  # the graph of the first step, for every resume
     if blob is not None:
         restoring = resume and checkpoint.latest(ckpt_dir) is not None
