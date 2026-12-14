@@ -5,7 +5,7 @@ Results of the age models on the age protocols ([protocols](protocols.md), secti
 ## 1. What these results are
 
 1. **Images.** Two dataset variants:
-   - `release`: local copies of the official releases of FG-NET, UTKFace, CACD and APPA-REAL (Section 2.1). AgeDB is not run on its release yet.
+   - `release`: local copies of the official releases of FG-NET, UTKFace, AgeDB, CACD and APPA-REAL (Section 2.1).
    - `crops-2021`: face images of AgeDB, UTKFace, CACD and FG-NET that were cropped in 2021 (MTCNN at 160 x 160, the dlib CNN detector when MTCNN finds no face) from the owner's copies, kept in a private catalog (Section 2.2). The protocols, the splits and the face prefix are those of the release, but the images are not the official releases, so these numbers are not those of the official images.
 2. **Face prefix.** Every model gets the same face crop: YuNet keeps the largest face, and `face.Align5` aligns it to 224 x 224 ([face nodes](face-nodes.md)). An image where YuNet finds no face is not scored (column "No face").
 3. **Models.**
@@ -13,7 +13,7 @@ Results of the age models on the age protocols ([protocols](protocols.md), secti
    - Five VLMs of the STR board, zero-shot, with the prompt `age_integer_v1` and the parser `age.IntegerParser@1` ([VLMs](vlm.md), section 4). Florence-2-large is left out: it knows only its task tokens and gives no number for the age.
    - The FairFace age-group model (`FairFace-ViT-Groups-Age`, Apache-2.0) on the protocols `age/<dataset>-groups@v1`, scored as the 9 FairFace age classes ([age models](age-models.md), section 2).
 4. **Columns.** MAE in years; CS@5, accuracy and one-off accuracy in percent. A protocol with several test sets gives the unweighted mean over them. "No number" counts the answers in which the parser found no number: 2 answers of InternVL3 on UTKFace (`release`), none otherwise.
-5. **Hardware.** `bfloat16` weights for the VLMs and `float32` for MiVOLO and the FairFace model. `crops-2021`: one AMD GPU with ROCm. `release`: one NVIDIA L4 per run (PyTorch 2.15.0, CUDA 13.2), with the code of `main` at commit `4c69720` or `ad97095`; the two differ only by the case-insensitive match of label file names (#214), and every FG-NET run scores the same 998 of 1,002 images.
+5. **Hardware.** `bfloat16` weights for the VLMs and `float32` for MiVOLO and the FairFace model. `crops-2021`: one AMD GPU with ROCm. `release`: one NVIDIA L4 per run (PyTorch 2.15.0, CUDA 13.2), with the code of `main` at commit `4c69720` or `ad97095`; the two differ only by the case-insensitive match of label file names (#214), and every FG-NET run scores the same 998 of 1,002 images. AgeDB (`release`): one AMD Radeon RX 7900 XTX with ROCm 7.2 (PyTorch 2.9.1), with the code of `main` of 2026-12-13 and 2026-12-14; the runs span several commits, and every one scores the same 16,452 of 16,503 images, with the same cached face crops.
 
 ## 2. Tables
 
@@ -21,7 +21,7 @@ The tables below are written by `scripts/age_results.py` from the run directorie
 
 ### 2.1 Official releases
 
-The MAE runs of MiVOLO v2 and the five VLMs make the [Facial Age Estimation Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard) (snapshot `2026.1`), which ranks the models by the mean MAE over FG-NET, UTKFace and CACD ([leaderboards](leaderboards.md)). The age-group runs of the FairFace model are not on the board.
+The MAE runs of MiVOLO v2 and the five VLMs make the [Facial Age Estimation Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard) (snapshot `2026.1`), which ranks the models by the mean MAE over FG-NET, UTKFace and CACD ([leaderboards](leaderboards.md)); the AgeDB runs came later and are not in that snapshot. The age-group runs of the FairFace model are not on the board.
 
 <!-- age-tables:release:start -->
 
@@ -50,6 +50,19 @@ Dataset variant: `release`. 5 test sets; primary metric MAE.
 | Qwen3-VL-8B-Age | 5.41 | 64.60 | 24,073 of 24,104 | 31 | 0 |
 | Qwen3-VL-2B-Age | 5.42 | 62.75 | 24,073 of 24,104 | 31 | 0 |
 | Qwen2.5-VL-7B-Age | 5.53 | 62.59 | 24,073 of 24,104 | 31 | 0 |
+
+### `age/agedb@v1`: AgeDB, test folders of the 5 subject-exclusive splits of Paplham and Franc
+
+Dataset variant: `release`. 5 test sets; primary metric MAE.
+
+| Model | MAE | CS@5 (%) | Scored | No face | No number |
+|---|---:|---:|---:|---:|---:|
+| MiVOLO-v2-Age | 5.51 | 55.00 | 16,452 of 16,503 | 51 | 0 |
+| LLaVA-NeXT-Mistral-7B-Age | 6.87 | 52.24 | 16,452 of 16,503 | 51 | 0 |
+| InternVL3-8B-Age | 7.13 | 48.36 | 16,452 of 16,503 | 51 | 0 |
+| Qwen2.5-VL-7B-Age | 8.19 | 43.23 | 16,452 of 16,503 | 51 | 0 |
+| Qwen3-VL-8B-Age | 8.55 | 44.23 | 16,452 of 16,503 | 51 | 0 |
+| Qwen3-VL-2B-Age | 11.85 | 30.28 | 16,452 of 16,503 | 51 | 0 |
 
 ### `age/cacd@v1`: CACD, test folder of Paplham and Franc
 
@@ -92,6 +105,14 @@ Dataset variant: `release`. 5 test sets; primary metric Accuracy (%).
 | Model | Accuracy (%) | One-off (%) | Scored | No face | No number |
 |---|---:|---:|---:|---:|---:|
 | FairFace-ViT-Groups-Age | 57.45 | 93.65 | 24,073 of 24,104 | 31 | 0 |
+
+### `age/agedb-groups@v1`: AgeDB, test folders of the 5 subject-exclusive splits of Paplham and Franc, FairFace age groups
+
+Dataset variant: `release`. 5 test sets; primary metric Accuracy (%).
+
+| Model | Accuracy (%) | One-off (%) | Scored | No face | No number |
+|---|---:|---:|---:|---:|---:|
+| FairFace-ViT-Groups-Age | 38.87 | 85.04 | 16,452 of 16,503 | 51 | 0 |
 
 ### `age/cacd-groups@v1`: CACD, test folder of Paplham and Franc, FairFace age groups
 
@@ -200,14 +221,14 @@ None of the published values below was measured with these protocols, so none is
 | Dataset | MiVOLO v2 here (`release`) | MiVOLO v2 here (`crops-2021`) | Published | Source | Not the same because |
 |---|---:|---:|---:|---|---|
 | UTKFace | 3.47 | 3.77 | 3.86 (MiVOLO-D1, face only) | Kuprashevich and Tolstykh, arXiv:2307.04616, Table 3 | trained on LAGENDA; the test split of Berg et al. (ages 21 to 60 only); their detector and crops; the first MiVOLO weights, not v2 |
-| AgeDB | not run | 5.77 | 5.55 (MiVOLO-D1, face only) | arXiv:2307.04616, Table 4 | the whole of AgeDB as test set; their detector and crops; the first MiVOLO weights |
-| AgeDB | not run | 5.77 | 5.81 (ResNet-50, cross-entropy); 5.64 (FaRL + MLP) | Paplham and Franc, CVPR 2024, arXiv:2307.04570, Table 6 | models trained on the training folders of each split (after IMDB-WIKI); RetinaFace, the whole head at 256 x 256 |
+| AgeDB | 5.51 | 5.77 | 5.55 (MiVOLO-D1, face only) | arXiv:2307.04616, Table 4 | the whole of AgeDB as test set; their detector and crops; the first MiVOLO weights |
+| AgeDB | 5.51 | 5.77 | 5.81 (ResNet-50, cross-entropy); 5.64 (FaRL + MLP) | Paplham and Franc, CVPR 2024, arXiv:2307.04570, Table 6 | models trained on the training folders of each split (after IMDB-WIKI); RetinaFace, the whole head at 256 x 256 |
 | UTKFace | 3.47 | 3.77 | 4.38 (ResNet-50, cross-entropy); 3.87 (FaRL + MLP) | arXiv:2307.04570, Table 6 | as above |
 | CACD | 3.75 | 4.53 | 3.96 (ResNet-50, cross-entropy; FaRL + MLP) | arXiv:2307.04570, Table 6 | as above |
 | FG-NET | 3.77 | 3.14 | 4.41 (best cross-dataset: ResNet-50, regression, trained on UTKFace) | arXiv:2307.04570, Table 6 | FG-NET is only a test set there; models trained on other datasets |
 
 1. The values of Paplham and Franc are those with IMDB-WIKI pre-training, trained and tested on the same dataset (FG-NET: tested only). Their splits are ours, but their models are trained on each training folder, while MiVOLO v2 and the VLMs here are not.
-2. MiVOLO v2 does better here than the ResNet-50 models of Paplham and Franc on UTKFace, CACD and FG-NET with the official releases, and about as well on AgeDB with `crops-2021`. On CACD the variant matters: 3.75 on the release, 4.53 on `crops-2021`, against 3.96 published.
+2. MiVOLO v2 does better here than the ResNet-50 models of Paplham and Franc on UTKFace, AgeDB, CACD and FG-NET with the official releases (AgeDB: 5.51 against 5.81), and about as well on AgeDB with `crops-2021` (5.77). On CACD the variant matters: 3.75 on the release, 4.53 on `crops-2021`, against 3.96 published.
 3. For the five VLMs, no published MAE was found on these datasets for the same model sizes. Their differences with published values are therefore not known.
 4. For the FairFace age-group model, the README of its repository reports 58.92% accuracy on 10,000 FairFace images without saying which; no protocol here uses FairFace, so the value is not compared.
 
