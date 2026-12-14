@@ -509,7 +509,7 @@ def _validate(
             size = batch_size or recipe.batch_size
             for start in range(0, len(rows), size):
                 batch = rows[start : start + size]
-                truth += batch[recipe.data.target]
+                truth.extend(batch[recipe.data.target])  # a list or a NumPy column
                 inputs = _images(batch[recipe.data.media], recipe, model, input_name)
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
