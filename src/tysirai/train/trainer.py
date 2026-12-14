@@ -22,6 +22,12 @@ output folder holds:
 
 With `seeds`, each seed runs into its own folder `seed-<seed>/`, as a recipe with that `seed`.
 
+Under `accelerate launch` the run is data parallel (DDP): `batch_size` is the global batch of
+a step, each process takes its own slice of it, and the gradients are averaged, so the steps
+and the learning rate do not depend on the number of processes. `device_batch_size` splits
+the slice of a process into smaller batches whose gradients are accumulated. The main process
+writes the files; every process validates the same rows.
+
 The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the
 random states, so a run stopped and resumed (`resume=True`) gives the same steps as a run
 that was never stopped. The augmentation draw of a row depends only on the seed, the row
@@ -32,6 +38,7 @@ Built on: accelerate, torch, datasets.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
@@ -92,7 +99,7 @@ def train(
             )  # fmt: skip
     if seed is not None:
         raise TrainingError("seed replaces the seed of a pairs/1 recipe only; edit the recipe")
-    from accelerate import Accelerator
+    from accelerate import Accelerator, DataLoaderConfiguration, DistributedDataParallelKwargs
     from accelerate.state import AcceleratorState
 
     say = progress or (lambda message: None)
@@ -110,9 +117,37 @@ def train(
                   val_data=val_data, stop_after=stop_after, trust_code=trust_code,
                   progress=progress)  # fmt: skip
         return out
+    # the precision and the device are process-wide state in accelerate: reset them so each
+    # call sets its own (an initialized process group is kept)
+    AcceleratorState._reset_state(reset_partial_state=True)
+    accelerator = Accelerator(
+        cpu=device == "cpu",
+        mixed_precision=recipe.precision,
+        device_placement=True,
+        # the loop splits the global batch itself: the schedule steps once per step, not
+        # once per process
+        dataloader_config=DataLoaderConfiguration(split_batches=True),
+        # a node off the path of the loss has weights without gradients
+        kwargs_handlers=[DistributedDataParallelKwargs(find_unused_parameters=True)],
+    )
+    main, world, rank = (
+        accelerator.is_main_process,
+        accelerator.num_processes,
+        accelerator.process_index,
+    )
+    if not main:
+        say = lambda message: None  # noqa: E731
+    device_batch = recipe.device_batch_size or recipe.batch_size // world
+    if device_batch < 1 or recipe.batch_size % (device_batch * world):
+        raise TrainingError(
+            f"batch_size {recipe.batch_size} is not a multiple of {world} processes times "
+            f"device_batch_size {device_batch}"
+        )
+    micro = recipe.batch_size // (device_batch * world)  # batches accumulated per step
     ckpt_dir = out / "checkpoints"
     if out.exists() and any(out.iterdir()) and not resume:
         raise TrainingError(f"{out} is not empty; give another folder or resume=True")
+    accelerator.wait_for_everyone()  # every process checked the folder before anything is written
     saved = out / "recipe.json"
     if resume and saved.is_file():
         try:  # read with the current schema: fields added since the run take their defaults
@@ -138,13 +173,13 @@ def train(
                 )
         elif restoring:
             blob = None  # started before graph.blob existed: the first graph is unknown
-        else:  # from step 0: this graph is the first one
+        elif main:  # from step 0: this graph is the first one
             part = mark.with_name(mark.name + ".tmp")
             part.write_text(blob + "\n", encoding="utf-8")
             os.replace(part, mark)
     lists = _read_ids(recipe, data, val_data)  # read once: the bytes hashed are those used
     ids = {k: hashlib.sha256(v).hexdigest() for k, v in lists.items()}
-    _check_ids(out / "ids.json", ids, resume and checkpoint.latest(ckpt_dir) is not None)
+    _check_ids(out / "ids.json", ids, resume and checkpoint.latest(ckpt_dir) is not None, main)
     (input_name,) = _single_input(model)
     rows = data if data is not None else _data(recipe.data.train, recipe, lists)
     checked = val_data
@@ -163,52 +198,61 @@ def train(
     loss_fn = make_loss(recipe.loss.type, model, recipe.loss.logits)
     optimizer = _optimizer(recipe, model)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, _lr_factor(recipe, total))
-    # the precision and the device are process-wide state in accelerate: reset them so each
-    # call sets its own
-    AcceleratorState._reset_state(reset_partial_state=True)
-    accelerator = Accelerator(
-        cpu=device == "cpu", mixed_precision=recipe.precision, device_placement=True
+    # the wrapped module returns the loss scores, so DDP averages the gradients of the step
+    model, optimizer, schedule = accelerator.prepare(
+        _Scores(model, input_name, recipe.loss.logits), optimizer, schedule
     )
-    model, optimizer, schedule = accelerator.prepare(model, optimizer, schedule)
-    inner: GraphModel = accelerator.unwrap_model(model)
+    inner: GraphModel = accelerator.unwrap_model(model).model
 
     step = 0
     log, val_log = out / "log.jsonl", out / "val.jsonl"
     if resume and (last := checkpoint.latest(ckpt_dir)) is not None:
         step = checkpoint.load(last, inner, optimizer, schedule, accelerator.scaler)
-        _cut_log(log, step)
-        _cut_val(val_log, step)
+        if main:
+            _cut_log(log, step)
+            _cut_val(val_log, step)
         say(f"resumed at step {step} from {last.name}")
     elif resume:
-        for old in (log, val_log):  # steps logged before any checkpoint are run again
-            old.unlink(missing_ok=True)
+        if main:
+            for old in (log, val_log):  # steps logged before any checkpoint are run again
+                old.unlink(missing_ok=True)
         say("no checkpoint: restarting from step 0")
-    tmp = saved.with_name(saved.name + ".tmp")  # an interrupted write keeps the old file
-    tmp.write_text(json.dumps(recipe.model_dump(mode="json"), indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, saved)
+    if main:
+        tmp = saved.with_name(saved.name + ".tmp")  # an interrupted write keeps the old file
+        dump = json.dumps(recipe.model_dump(mode="json"), indent=2)
+        tmp.write_text(dump + "\n", encoding="utf-8")
+        os.replace(tmp, saved)
     end = total if stop_after is None else min(total, step + stop_after)
     model.train()
     order_epoch, order = -1, torch.empty(0, dtype=torch.long)
-    with log.open("a", encoding="utf-8", newline="\n") as lines:
+    share = device_batch * micro  # rows of a step for one process
+    opened = log.open("a", encoding="utf-8", newline="\n") if main else contextlib.nullcontext()
+    with opened as lines:
         while step < end:
             epoch, index = divmod(step, batches_per_epoch)
             if epoch != order_epoch:
                 generator = torch.Generator().manual_seed(recipe.seed + epoch)
                 order_epoch, order = epoch, torch.randperm(len(rows), generator=generator)
             picked = order[index * recipe.batch_size : (index + 1) * recipe.batch_size]
-            batch = rows[picked.tolist()]
-            images = _images(
-                batch[recipe.data.media], recipe, inner, input_name, picked.tolist(), epoch
-            )
-            images = (
-                images.to(accelerator.device)
-                if isinstance(images, torch.Tensor)
-                else [t.to(accelerator.device) for t in images]
-            )
-            with accelerator.autocast():
-                scores = inner.executor.run({input_name: images})["values"][recipe.loss.logits]
-                loss = loss_fn(scores, batch[recipe.data.target])
-            accelerator.backward(loss)
+            mine = picked[rank * share : (rank + 1) * share].tolist()
+            total_loss = torch.zeros((), device=accelerator.device)
+            for start in range(0, share, device_batch):
+                few = mine[start : start + device_batch]
+                batch = rows[few]
+                images = _to(
+                    _images(batch[recipe.data.media], recipe, inner, input_name, few, epoch),
+                    accelerator.device,
+                )
+                last_part = start + device_batch >= share
+                # the gradients are averaged over the processes once, at the last batch
+                with contextlib.ExitStack() as syncing:
+                    if not last_part:
+                        syncing.enter_context(accelerator.no_sync(model))
+                    with accelerator.autocast():
+                        loss = loss_fn(model(images), batch[recipe.data.target]) / micro
+                    accelerator.backward(loss)
+                total_loss += loss.detach()
+            loss = accelerator.reduce(total_loss, reduction="mean")
             if recipe.grad_clip is not None:
                 accelerator.clip_grad_norm_(model.parameters(), recipe.grad_clip)
             lr = optimizer.param_groups[0]["lr"]
@@ -219,11 +263,14 @@ def train(
             value = float(loss.detach())
             if not math.isfinite(value):
                 raise TrainingError(f"step {step}: the loss is {value}")
-            lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
-            lines.flush()
+            if lines is not None:
+                lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
+                lines.flush()
             scored = recipe.data.val and (step % batches_per_epoch == 0 or step == total)
             if scored:  # logged before the checkpoint of the step: a resume cuts it
-                scores = _validate(inner, checked, recipe, input_name, accelerator)
+                # shortcut: every process scores all the validation rows, the same way; split
+                # them over the processes when validation time matters
+                scores = _validate(inner, checked, recipe, input_name, accelerator, device_batch)
                 if recipe.select is not None and recipe.select.metric not in scores:
                     raise TrainingError(
                         f"select.metric {recipe.select.metric!r} is not a score of this model; "
@@ -234,25 +281,31 @@ def train(
                     for k, x in scores.items()
                 }
                 record = {"epoch": math.ceil(step / batches_per_epoch), "step": step, **scores}
-                with val_log.open("a", encoding="utf-8", newline="\n") as v:
-                    v.write(json.dumps(record, allow_nan=False) + "\n")
+                if main:
+                    with val_log.open("a", encoding="utf-8", newline="\n") as v:
+                        v.write(json.dumps(record, allow_nan=False) + "\n")
                 say(f"epoch {record['epoch']}: " + ", ".join(
                     f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
                 ))  # fmt: skip
             if step % recipe.checkpoint_every == 0 or step == end or scored:
-                checkpoint.save(
-                    ckpt_dir,
-                    step,
-                    inner,
-                    optimizer,
-                    schedule,
-                    accelerator.scaler,
-                    accelerator.device,
-                )
+                if main:
+                    checkpoint.save(
+                        ckpt_dir,
+                        step,
+                        inner,
+                        optimizer,
+                        schedule,
+                        accelerator.scaler,
+                        accelerator.device,
+                    )
+                accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
                 say(f"step {step}: loss {value:.4f}")
     if step < total:
         say(f"stopped at step {step} of {total}; resume to continue")
         return out
+    if not main:
+        accelerator.wait_for_everyone()  # the main process writes the model
+        return out / "model"
     selected = None
     if recipe.select is not None:
         selected = _best(val_log, recipe)
@@ -260,7 +313,20 @@ def train(
         inner.load_state_dict(load_file(str(weights)))
         say(f"selected epoch {selected['epoch']} ({recipe.select.metric} "
             f"{selected[recipe.select.metric]})")  # fmt: skip
-    return _finish(out, inner, recipe, accelerator.device, blob, total, selected)
+    folder = _finish(out, inner, recipe, accelerator.device, blob, total, selected)
+    accelerator.wait_for_everyone()
+    return folder
+
+
+class _Scores(torch.nn.Module):
+    """The loss scores of a graph for one input: the module that DDP wraps."""
+
+    def __init__(self, model: GraphModel, input_name: str, logits: str) -> None:
+        super().__init__()
+        self.model, self.input_name, self.logits = model, input_name, logits
+
+    def forward(self, images: Any) -> Any:
+        return self.model.executor.run({self.input_name: images})["values"][self.logits]
 
 
 def git_blob(data: bytes) -> str:
@@ -359,13 +425,15 @@ def _read_ids(recipe: Recipe, data: Any, val_data: Any) -> dict[str, bytes]:
     return {s.ids: Path(s.ids).read_bytes() for s in splits if s.ids is not None}
 
 
-def _check_ids(mark: Path, ids: dict[str, str], restoring: bool) -> None:
+def _check_ids(mark: Path, ids: dict[str, str], restoring: bool, write: bool = True) -> None:
     """Write the hashes of the ids files from step 0; on resume, refuse changed files. A run
     started before `ids.json` existed is resumed without the check."""
     if restoring:
         if mark.is_file() and (was := json.loads(mark.read_text(encoding="utf-8"))) != ids:
             changed = sorted(k for k in was.keys() | ids.keys() if was.get(k) != ids.get(k))
             raise TrainingError(f"resume: the ids files changed since the run started: {changed}")
+        return
+    if not write:
         return
     part = mark.with_name(mark.name + ".tmp")
     part.write_text(json.dumps(ids, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -394,7 +462,12 @@ def _select(rows: Any, column: str, text: str, name: str) -> Any:
 
 
 def _validate(
-    model: GraphModel, rows: Any, recipe: Recipe, input_name: str, accelerator: Any
+    model: GraphModel,
+    rows: Any,
+    recipe: Recipe,
+    input_name: str,
+    accelerator: Any,
+    batch_size: int | None = None,
 ) -> dict[str, Any]:
     """The scores of the validation rows: for `cross_entropy`, the argmax of the loss logits
     with the binary metrics (two classes) or `accuracy` and `f1_macro`; for `l1` and `mse`,
@@ -409,8 +482,9 @@ def _validate(
     model.eval()
     try:
         with torch.no_grad():
-            for start in range(0, len(rows), recipe.batch_size):
-                batch = rows[start : start + recipe.batch_size]
+            size = batch_size or recipe.batch_size
+            for start in range(0, len(rows), size):
+                batch = rows[start : start + size]
                 inputs = _images(batch[recipe.data.media], recipe, model, input_name)
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
