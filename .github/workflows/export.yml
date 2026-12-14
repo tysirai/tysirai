@@ -1,0 +1,49 @@
+# Export a published model to ONNX or TensorFlow Lite by hand (Actions > Export a model > Run
+# workflow). The files are checked on the fidelity set of the model and kept as an artifact.
+name: Export a model
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Pinned model name, for example tysirai/CRNN-STR@v1"
+        required: true
+        type: string
+      format:
+        description: "Format"
+        required: true
+        type: choice
+        options: [onnx, tflite]
+        default: onnx
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    name: Export ${{ inputs.model }} to ${{ inputs.format }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MODEL: ${{ inputs.model }}
+      FORMAT: ${{ inputs.format }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      - run: uv sync --frozen --extra vision --extra face --extra "$FORMAT"
+      - name: Export and check
+        id: export
+        run: |
+          uv run --no-sync tysirai export "$MODEL" --to "$FORMAT" --out export
+          # an artifact name has no / or @
+          echo "name=$(printf '%s' "$MODEL" | tr -c 'A-Za-z0-9._-' '-')-$FORMAT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.export.outputs.name }}
+          path: export/
+          if-no-files-found: error

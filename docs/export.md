@@ -70,8 +70,13 @@ Exported on CPU from the published models. "Same outputs" is the check of Sectio
 
 The text decoders stay in Python, so the differences of the logits do not change the text on these samples; a sample whose two best characters are nearly tied can still read differently.
 
-## 6. Limits of this version
+## 6. Without a local install
 
-1. A manual GitHub workflow and an MCP tool come later (#326). TensorFlow SavedModel is not written: onnx2tf writes TensorFlow Lite directly.
+1. **GitHub workflow.** In the repository, open Actions, then "Export a model", then "Run workflow". Give the pinned model name and the format. The workflow runs `tysirai export` on a GitHub runner (CPU) and keeps the folder (the files and `tysirai-export.json`) as an artifact of the run, named after the model and the format. An export that fails the check fails the run and keeps nothing.
+2. **MCP tool.** `tysirai mcp --root FOLDER --allow-export` offers an `export` tool to agents ([MCP server](mcp.md)): `model` (pinned) and `to` (`onnx` or `tflite`). It runs the same export in the background and writes the folder to `exports/<job>/` under the first root; `run_status` gives its progress and, when done, the manifest.
+
+## 7. Limits of this version
+
+1. TensorFlow SavedModel is not written: onnx2tf writes TensorFlow Lite directly.
 2. VLMs are not exported: they run in `transformers` and their size is several GB.
 3. A model whose network loops over its own outputs (an attention decoder that reads the character it just gave) may fail to trace; the command names the node.
