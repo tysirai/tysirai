@@ -49,6 +49,7 @@ class _OnnxDetector(Node):
     """An ONNX face detector run with `cv2.dnn`; subclasses give `detect`."""
 
     kind: ClassVar[str] = "external"
+    fetches: ClassVar[bool] = True  # loads files of a repository by itself
     inputs: ClassVar[dict[str, Port]] = {"images": _IMAGES}
     outputs: ClassVar[dict[str, Port]] = DETECTIONS
     ragged: ClassVar[frozenset[str]] = frozenset({"images"})

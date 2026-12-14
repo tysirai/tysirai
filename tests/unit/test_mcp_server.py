@@ -461,6 +461,11 @@ def test_compose_refuses_more_self_fetching_nodes_and_a_broken_component(root: P
     fetching = {**STACK, "nodes": {**STACK["nodes"], "d": yunet}}
     report = tools.compose(document=fetching, slots={"scorer": model_name(root)})
     assert not report["valid"] and "face.YuNetDetector@1" in report["errors"][0]
+    for kind in ("face.RetinaFace@1", "face.CenterFace@1", "face.UltraLight@1",
+                 "face.EDifFIQA@1", "face.AdaFace@1"):  # fmt: skip
+        named = {**STACK, "nodes": {**STACK["nodes"], "d": {"type": kind, "inputs": {}}}}
+        report = tools.compose(document=named, slots={"scorer": model_name(root)})
+        assert not report["valid"] and kind in report["errors"][0], kind
     (root / "model" / "tysirai.json").unlink()
     report = tools.compose(document=STACK, slots={"scorer": model_name(root)})
     assert report == {"valid": False, "errors": ["a component folder misses one of its files"]}
