@@ -112,10 +112,11 @@ The setting is that of the STR study (DTR `scripts/latency.py`):
    xpustat (`pip install "tysirai[monitor]"`): `joules_per_crop` is the energy between the two
    readings divided by the number of timed images, and `mean_power_w` that energy divided by
    the time between the readings (each timed at the middle of its query). The interval also
-   holds part of the two queries, a small share of a run of hundreds of images. The counter
-   covers the whole device, so other work on it in the same time is counted too; xpustat
-   finds the device by its UUID. `null` on the CPU, without xpustat, or on a device without a
-   counter (xpustat reads one for NVIDIA GPUs).
+   holds part of the two queries, a small share of a run of hundreds of images (on NVIDIA a
+   reading takes well under a millisecond, as `xpustat.read` keeps NVML open). The counter
+   covers the whole device, so other work on it in the same time is counted too; the xpustat
+   device is found once, by its UUID. `null` on the CPU, without xpustat, or on a device
+   without a counter (xpustat 0.8 reads one for NVIDIA, AMD, Intel and Apple GPUs).
 
 The JSON gives the mean, median and 90th percentile in milliseconds per image, the peak memory in
 GiB, the energy per image and mean power, the word accuracy of the first timed pass (a check that

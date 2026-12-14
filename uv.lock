@@ -5041,7 +5041,7 @@ requires-dist = [
     { name = "transformers", extras = ["kernels"], marker = "extra == 'vlm'", specifier = ">=5.18" },
     { name = "typer", specifier = ">=0.12" },
     { name = "types-pyyaml", marker = "extra == 'dev'" },
-    { name = "xpustat", extras = ["nvidia"], marker = "extra == 'monitor'", specifier = ">=0.7.3" },
+    { name = "xpustat", extras = ["nvidia"], marker = "extra == 'monitor'", specifier = ">=0.8" },
 ]
 provides-extras = ["hf", "vision", "text", "face", "seg", "cxr", "audio", "video", "tracking", "monitor", "vlm", "train", "classical", "data", "report", "jax", "tensorflow", "onnx", "tflite", "dev", "mcp"]
 
@@ -5097,14 +5097,14 @@ wheels = [
 
 [[package]]
 name = "xpustat"
-version = "0.7.3"
+version = "0.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "psutil" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bc/85/32f61958688a16401e97c115dc65db83dfd4882a09f633dd697bded81f14/xpustat-0.7.3.tar.gz", hash = "sha256:c5d6f8cfb905ff34af1b92540f29f060279bcdff2e794a3c5560113c53a3120b", size = 177666, upload-time = "2026-12-13T18:24:12.28Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4c/a2/b11fcfca6b0fb2d32f5385a38104b20e536b29f37938b90440994d52752f/xpustat-0.8.0.tar.gz", hash = "sha256:3306f0e3e6cc8bdd76cd7d183aff370e05baba128b7fdf0758e8efed9846a191", size = 193204, upload-time = "2026-12-14T19:44:16.08Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8d/66/21d8170579dc557698f19f4064bcf7a66b818eb4b6b0f117210b202ac463/xpustat-0.7.3-py3-none-any.whl", hash = "sha256:f6d770bc7ad74d10278f2a7c2234d6a3b6d4b31e487f15f1a0c839e5285049ce", size = 144713, upload-time = "2026-12-13T18:24:10.781Z" },
+    { url = "https://files.pythonhosted.org/packages/d0/c9/1b3e045e84162fe0e87b6b33110b595daedf73e16f7d9fce0e420c38599a/xpustat-0.8.0-py3-none-any.whl", hash = "sha256:4e57b292a3331c14449013aa2d21548c18b5b4c107b88fffe82047d7cff1dc76", size = 156734, upload-time = "2026-12-14T19:44:14.379Z" },
 ]
 
 [package.optional-dependencies]
