@@ -104,3 +104,29 @@ def test_stage_writes_a_model_that_passes_its_fidelity_check(
         cxr_chexnet.NAME,
         f"{cxr_chexnet.NAME}.partial",
     ]
+
+
+def test_staged_recovers_a_swap_stopped_between_its_renames(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.syspath_prepend(str(SCRIPTS))
+    from cxr_models import staged
+
+    folder = tmp_path / "M"
+    (tmp_path / "M.old").mkdir()
+    (tmp_path / "M.old" / "card").write_text("previous", encoding="utf-8")
+    (tmp_path / "M.partial").mkdir()  # the new folder of the stopped run, never swapped in
+    with pytest.raises(RuntimeError), staged(folder):
+        raise RuntimeError("the retry fails too")
+    assert (folder / "card").read_text(encoding="utf-8") == "previous"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["M"]  # leftovers removed
+
+    def refuse(self: Path, target: Path) -> None:
+        if self.name == "M.partial":
+            raise OSError("rename refused")
+        Path.replace(self, target)
+
+    with pytest.raises(OSError), staged(folder) as partial:
+        partial.mkdir()
+        monkeypatch.setattr(Path, "rename", refuse)
+    assert (folder / "card").read_text(encoding="utf-8") == "previous"

@@ -109,15 +109,26 @@ def synthetic_images(n: int = 8) -> torch.Tensor:
 
 @contextmanager
 def staged(folder: Path) -> Iterator[Path]:
-    """A new folder next to `folder` that replaces it when the block ends without an error."""
+    """A new folder next to `folder` that replaces it when the block ends without an error.
+
+    The previous folder is kept as `<name>.old` during the swap; a run stopped between the two
+    renames leaves it there, and the next call puts it back before anything else.
+    """
     partial = folder.with_name(folder.name + ".partial")
     old = folder.with_name(folder.name + ".old")
+    if old.exists() and not folder.exists():
+        old.rename(folder)
     for leftover in (partial, old):
         shutil.rmtree(leftover, ignore_errors=True)
     yield partial
     if folder.exists():
         folder.rename(old)
-    partial.rename(folder)
+    try:
+        partial.rename(folder)
+    except BaseException:
+        if old.exists():
+            old.rename(folder)
+        raise
     shutil.rmtree(old, ignore_errors=True)
 
 
