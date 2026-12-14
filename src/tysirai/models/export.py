@@ -131,6 +131,9 @@ def find_cut(
         if graph.output_port(key).kind != "tensor":
             raise ExportError(f"{key} is not a tensor and cannot be an output of the network")
     nodes = _between(graph, start, wanted)
+    unbuilt = [n for n in nodes if n not in executor.keys]
+    if unbuilt:
+        raise ExportError(f"{unbuilt} feed no output of the graph, so they are not built")
     ahead = _ancestors(graph, start)
     rest = [n for n in order if n not in set(nodes)]
     return Cut(
@@ -220,17 +223,18 @@ def export(
 ) -> ExportResult:
     """Export the network of model `name` into `out` (default `<name>-<version>-<format>`)
     and check it on the fidelity set of the model."""
-    from tysirai.api import fetch, load
+    from tysirai.api import _fetch, load
     from tysirai.models.fidelity import load_set
 
     if to not in FORMATS:
         raise ExportError(f"format {to!r}: expected one of {list(FORMATS)}")
     say = say or (lambda message: None)
-    model = load(name, hosts=hosts, trust_code=trust_code)
+    # resolved once: the model and its fidelity set come from the same version
+    folder, _, pinned = _fetch(name, hosts, stacklevel=3)
+    model = load(pinned, hosts=hosts, trust_code=trust_code)
     card = model.card
     if card is None or card.fidelity is None:
         raise ExportError(f"{name}: no card with a fidelity set, so the export cannot be checked")
-    folder, _ = fetch(name, hosts=hosts)
     title = f"{card.name}@{card.version}"
     target = (
         Path(out) if out is not None else Path(f"{card.name.split('/')[-1]}-{card.version}-{to}")
@@ -239,6 +243,10 @@ def export(
         raise ExportError(f"{target} is not an empty folder")
     model.eval()
     cut = find_cut(model.graph, model.executor, start, ends)
+    for key in cut.ends:  # an end given by hand may be an output no node is asked for
+        node, _, port = key.partition(":")
+        built = model.executor.node(node)
+        built.wanted = frozenset({*built.wanted, port})
     say(f"network of {title}: {cut.start} -> {', '.join(cut.ends)} ({len(cut.nodes)} nodes)")
     inputs, expected = load_set(folder / card.fidelity.set)
     values = _values(model, inputs)

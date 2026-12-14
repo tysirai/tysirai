@@ -75,7 +75,7 @@ def document(nodes: dict[str, Any] | None = None, outputs: dict[str, str] | None
     }
 
 
-def published(tmp_path: Path, doc: dict | None = None) -> Path:
+def published(tmp_path: Path, doc: dict | None = None, tolerances: dict | None = None) -> Path:
     """A model folder with its fidelity set and card."""
     torch.manual_seed(0)
     model = GraphModel(doc or document())
@@ -87,7 +87,7 @@ def published(tmp_path: Path, doc: dict | None = None) -> Path:
         name="tysirai/toy",
         version="v1",
         licenses=LICENSES,
-        fidelity={"set": "fidelity", "tolerances": {"cls:probs": {"atol": 1e-6}}},
+        fidelity={"set": "fidelity", "tolerances": tolerances or {"cls:probs": {"atol": 1e-6}}},
     ).save(path)
     return path
 
@@ -151,6 +151,13 @@ def test_export_writes_a_checked_onnx_file(tmp_path: Path) -> None:
     assert torch.allclose(
         torch.from_numpy(logits).softmax(-1), want["outputs"]["cls:probs"], atol=1e-5
     )
+
+
+def test_an_end_given_by_hand_is_computed_for_the_export(tmp_path: Path) -> None:
+    doc = document(outputs={"text:labels": "words:labels"})  # nothing asks the head for probs
+    folder = published(tmp_path, doc, {"text:labels": {"atol": 0}})
+    result = export(f"file://{folder}", tmp_path / "out", ends=["head:probs"])
+    assert [o["from"] for o in result.manifest["outputs"]] == ["head:probs", "head:logits"]
 
 
 def test_an_export_that_changes_the_outputs_writes_nothing(

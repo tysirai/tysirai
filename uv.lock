@@ -4733,6 +4733,8 @@ onnx = [
     { name = "onnx" },
     { name = "onnxruntime" },
     { name = "onnxscript" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' or platform_python_implementation != 'PyPy') and sys_platform == 'darwin'" },
+    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and platform_python_implementation == 'PyPy') or sys_platform != 'darwin'" },
 ]
 report = [
     { name = "rapidfuzz" },
@@ -4751,6 +4753,8 @@ tflite = [
     { name = "onnx" },
     { name = "onnxruntime" },
     { name = "onnxscript" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' or platform_python_implementation != 'PyPy') and sys_platform == 'darwin'" },
+    { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and platform_python_implementation == 'PyPy') or sys_platform != 'darwin'" },
 ]
 tracking = [
     { name = "supervision" },
@@ -4841,6 +4845,8 @@ requires-dist = [
     { name = "supervision", marker = "extra == 'tracking'", specifier = "==0.30.0" },
     { name = "timm", marker = "extra == 'vision'", specifier = ">=1.0" },
     { name = "torch", specifier = ">=2.4", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "extra == 'onnx'", specifier = ">=2.5", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "extra == 'tflite'", specifier = ">=2.5", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "extra == 'video'", specifier = ">=2.5", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torchaudio", marker = "extra == 'audio'", specifier = ">=2.4", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torchvision", marker = "extra == 'train'", specifier = ">=0.19", index = "https://download.pytorch.org/whl/cpu" },
