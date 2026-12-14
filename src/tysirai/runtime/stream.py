@@ -239,8 +239,14 @@ class StreamExecutor:
 
     def run(self, inputs: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
         """Yield the public outputs of each input that reaches the end of the graph."""
-        for _, outputs in self.run_indexed(inputs):
-            yield outputs
+        indexed = self.run_indexed(inputs)
+        try:
+            for _, outputs in indexed:
+                yield outputs
+        finally:
+            # a caller that stops early closes this generator; the run's cleanup (threads
+            # joined, late errors warned) must run now, not when the garbage collector finds it
+            indexed.close()
 
     def run_indexed(
         self, inputs: Iterable[dict[str, Any]]
