@@ -1,0 +1,178 @@
+"""`tysirai export`: the network of a graph to ONNX, checked on the fidelity set."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+import torch
+from typer.testing import CliRunner
+
+from tysirai.cli.main import app
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor, Text
+from tysirai.models.cards import make_card
+from tysirai.models.export import MANIFEST, ExportError, export, find_cut
+from tysirai.models.fidelity import make_fidelity_set
+
+pytest.importorskip("onnxscript")
+ort = pytest.importorskip("onnxruntime")
+
+runner = CliRunner()
+LICENSES = {"code": "Apache-2.0", "weights": "Apache-2.0", "training_data": "unknown"}
+
+
+@register_node("exporttest.Scale@1")
+class Scale(Node):
+    """A processor without weights."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"out": Tensor("B", "D")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"out": inputs["x"] * 2}
+
+
+@register_node("exporttest.Words@1")
+class Words(Node):
+    """A decoder: the argmax class as a word."""
+
+    inputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "K")}
+    outputs: ClassVar[dict[str, Port]] = {"labels": Text("B", semantic="text")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"labels": ["w" * (int(i) + 1) for i in inputs["logits"].argmax(-1)]}
+
+
+def document(nodes: dict[str, Any] | None = None, outputs: dict[str, str] | None = None) -> dict:
+    return {
+        "schema": "graph/1",
+        "task": "cls/toy",
+        "inputs": {"x": "features"},
+        "nodes": nodes
+        or {
+            "pre": {"type": "exporttest.Scale@1", "inputs": {"x": "x"}},
+            "proj": {
+                "type": "torch.nn.Linear",
+                "args": {"in_features": 16, "out_features": 8},
+                "inputs": {"x": "pre:out"},
+            },
+            "act": {"type": "torch.nn.ReLU", "inputs": {"x": "proj:out"}},
+            "head": {
+                "type": "cls.LinearHead@1",
+                "args": {"in_features": 8, "num_classes": 3},
+                "inputs": {"features": "act:out"},
+            },
+            "words": {"type": "exporttest.Words@1", "inputs": {"logits": "head:logits"}},
+        },
+        "outputs": outputs or {"text:labels": "words:labels", "cls:probs": "head:probs"},
+    }
+
+
+def published(tmp_path: Path, doc: dict | None = None) -> Path:
+    """A model folder with its fidelity set and card."""
+    torch.manual_seed(0)
+    model = GraphModel(doc or document())
+    path = model.save_pretrained(tmp_path / "toy")
+    torch.manual_seed(1)
+    make_fidelity_set(model, {"x": torch.randn(8, 16)}, path / "fidelity")
+    make_card(
+        path,
+        name="tysirai/toy",
+        version="v1",
+        licenses=LICENSES,
+        fidelity={"set": "fidelity", "tolerances": {"cls:probs": {"atol": 1e-6}}},
+    ).save(path)
+    return path
+
+
+def test_the_network_runs_from_the_first_weights_to_the_tensors_of_the_outputs() -> None:
+    model = GraphModel(document())
+    cut = find_cut(model.graph, model.executor)
+    assert cut.start == "pre:out"
+    assert cut.ends == ["head:logits", "head:probs"]  # the decoder reads the logits
+    assert cut.nodes == ["proj", "act", "head"]
+    assert cut.before == ["pre"] and cut.after == ["words"]
+    given = find_cut(model.graph, model.executor, start="proj:out", ends=["head:logits"])
+    assert given.nodes == ["act", "head"] and given.ends == ["head:logits", "head:probs"]
+
+
+@pytest.mark.parametrize(
+    ("start", "ends", "message"),
+    [
+        ("nothing:out", (), "no node output"),
+        ("y", (), "no graph input"),
+        (None, ("words:labels",), "not a tensor"),
+        ("head:logits", ("proj:out",), "reads the graph input 'x'"),
+    ],
+)
+def test_a_wrong_cut_is_refused(start: str | None, ends: tuple, message: str) -> None:
+    model = GraphModel(document())
+    with pytest.raises(ExportError, match=message):
+        find_cut(model.graph, model.executor, start, ends)
+
+
+def test_a_graph_without_torch_weights_has_no_network() -> None:
+    nodes = {
+        "pre": {"type": "exporttest.Scale@1", "inputs": {"x": "x"}},
+        "words": {"type": "exporttest.Words@1", "inputs": {"logits": "pre:out"}},
+    }
+    doc = document(nodes, {"text:labels": "words:labels"})
+    model = GraphModel(doc)
+    with pytest.raises(ExportError, match="no node has torch weights"):
+        find_cut(model.graph, model.executor)
+
+
+def test_export_writes_a_checked_onnx_file(tmp_path: Path) -> None:
+    folder = published(tmp_path)
+    result = export(f"file://{folder}", tmp_path / "out")
+    manifest = json.loads((tmp_path / "out" / MANIFEST).read_text(encoding="utf-8"))
+    assert manifest == result.manifest
+    assert manifest["input"] == {
+        "name": "input", "from": "pre:out", "shape": ["batch", 16], "dtype": "float32",
+    }  # fmt: skip
+    assert [o["from"] for o in manifest["outputs"]] == ["head:logits", "head:probs"]
+    assert manifest["python"] == {"before": ["pre"], "after": ["words"]}
+    assert all(r["ok"] for r in manifest["check"]["outputs"])
+    assert manifest["check"]["samples"] == 8
+    model = GraphModel.from_pretrained(folder).eval()
+    x = torch.randn(5, 16)  # another batch size than the trace
+    session = ort.InferenceSession(str(result.file), providers=["CPUExecutionProvider"])
+    logits = session.run(["head_logits"], {"input": (x * 2).numpy()})[0]
+    with torch.no_grad():
+        want = model.executor.run({"x": x})
+    assert want["outputs"]["cls:probs"].shape == (5, 3)
+    assert torch.allclose(
+        torch.from_numpy(logits).softmax(-1), want["outputs"]["cls:probs"], atol=1e-5
+    )
+
+
+def test_an_export_that_changes_the_outputs_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = published(tmp_path)
+    run = ort.InferenceSession.run
+
+    def wrong(self: Any, names: Any, feed: Any) -> list:
+        return [-out for out in run(self, names, feed)]  # another class wins
+
+    monkeypatch.setattr(ort.InferenceSession, "run", wrong)
+    with pytest.raises(
+        ExportError, match=r"changes the outputs: cls:probs: max \|diff\| .*text:labels"
+    ):
+        export(f"file://{folder}", tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_command_prints_the_manifest(tmp_path: Path) -> None:
+    folder = published(tmp_path)
+    out = tmp_path / "out"
+    result = runner.invoke(app, ["export", f"file://{folder}", "--out", str(out), "--json"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["model"] == "tysirai/toy@v1"
+    again = runner.invoke(app, ["export", f"file://{folder}", "--out", str(out)])
+    assert again.exit_code == 1 and "not an empty folder" in again.output

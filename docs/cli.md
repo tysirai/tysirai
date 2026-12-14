@@ -14,6 +14,7 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | `tysirai doctor STACK` | Check the machine and a stack before a run (device, packages, weights, a dry run with the time per node, input and output); print a fix for each problem. | [Pipelines](pipelines.md) |
 | `tysirai models get NAME` | Download a model into the local cache; print its folder and resolved version. | [Using a published model](using-models.md) |
 | `tysirai models check NAME` | Run a model on its fidelity set; exit with 1 and list the outputs that differ. | [Fidelity sets](fidelity.md) |
+| `tysirai export NAME` | Export the network of a model to ONNX and check it on the fidelity set (needs the `onnx` extra). | [Exporting a model](export.md) |
 | `tysirai models rebuild NAME --original FILE` | Make the weights of a rebuild model from its original files. | [Rebuild repositories](rebuild.md) |
 
 ## 2. Data, evaluation and training
