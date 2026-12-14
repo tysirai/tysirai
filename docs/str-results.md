@@ -204,7 +204,7 @@ two PyTorch versions, round differently, so a nearly tied prediction can flip; t
 does not isolate the kernels. Results can therefore differ across devices and library versions
 by a few predictions; the board names the run of each row, with its device and versions.
 
-<details>
+<details markdown>
 <summary>The 106 predictions that differ between A and B</summary>
 
 | Dataset | Sample | First GPU | L4 |
@@ -484,12 +484,15 @@ tysirai data scan /path/to/str-datasets
 for m in VGG-CTC-STR CRNN-STR VGG-BiLSTM-CTC-STR ResNet-CTC-STR ResNet-TEncoder-SRN-STR \
          TPS-ResNet-BiLSTM-CTC-STR TPS-ResNet-BiLSTM-Attn-STR TPS-ResNet-BiLSTM-Attn-CS-STR \
          MORAN-STR DAN-STR ASTER-STR MGP-STR-Base-STR MGP-STR-Base-Union14M-STR PARSeq-STR \
-         CLIP4STR-B-STR CLIP4STR-B-Synth-STR MAERec-B-STR ABINet-STR \
+         CLIP4STR-B-STR CLIP4STR-B-Synth-STR MAERec-B-STR ABINet-STR ABINet-Synth-STR \
+         CRNN-MJST-STR PBBN-CTC-MJST-STR PBBN-BiLSTM-MJST-STR \
          Florence-2-large-STR GOT-OCR-2.0-STR Qwen3-VL-2B-STR; do
   tysirai evaluate tysirai/$m@v1 --protocol str/benchmark@v1 --device cuda
 done
 for m in Qwen3-VL-8B-STR Qwen2.5-VL-7B-STR LLaVA-NeXT-Mistral-7B-STR InternVL3-8B-STR; do
   tysirai evaluate tysirai/$m@v2 --protocol str/benchmark@v1 --device cuda
 done
+# about 35 GB of weights: needs several GPUs (device_map: auto), three 24 GB GPUs in the study
+tysirai evaluate tysirai/Qwen3-VL-32B-FP8-STR@v1 --protocol str/benchmark@v1 --device cuda
 python scripts/str_compare.py --markdown results.md
 ```
