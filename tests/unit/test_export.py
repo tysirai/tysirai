@@ -153,6 +153,21 @@ def test_export_writes_a_checked_onnx_file(tmp_path: Path) -> None:
     )
 
 
+def test_a_fidelity_set_outside_the_model_folder_is_refused(tmp_path: Path) -> None:
+    from tysirai.models.cards import CARD_NAME
+
+    folder = published(tmp_path)
+    shutil.copytree(folder / "fidelity", tmp_path / "outside")
+    card = folder / CARD_NAME
+    card.write_text(
+        card.read_text(encoding="utf-8").replace("set: fidelity", "set: ../outside"),
+        encoding="utf-8",
+    )
+    with pytest.raises(ExportError, match="not a folder of the model"):
+        export(f"file://{folder}", tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
 def test_an_end_given_by_hand_is_computed_for_the_export(tmp_path: Path) -> None:
     doc = document(outputs={"text:labels": "words:labels"})  # nothing asks the head for probs
     folder = published(tmp_path, doc, {"text:labels": {"atol": 0}})

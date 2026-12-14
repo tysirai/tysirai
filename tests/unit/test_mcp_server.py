@@ -358,6 +358,32 @@ def test_export_writes_under_the_first_root_then_run_status_reads_it(
     assert failed["state"] == "failed" and "onnx2tf not found" in failed["error"]
 
 
+def test_export_frees_its_slot_when_no_thread_starts(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import threading
+
+    def refuse(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    tools = Tools([root], allow_export=True)
+    with pytest.raises(ToolError, match="cannot start the job"):
+        tools.export(model_name(root))
+    assert tools._jobs == {}
+
+
+def test_export_refuses_an_exports_link_out_of_the_root(root: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    try:
+        (root / "exports").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("this system does not let the tests make links")
+    with pytest.raises(ToolError, match="leads outside"):
+        Tools([root], allow_export=True).export(model_name(root))
+
+
 def test_export_tools_through_the_sdk_client(root: Path) -> None:
     from mcp import Client
 

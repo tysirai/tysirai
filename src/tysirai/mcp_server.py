@@ -635,9 +635,7 @@ class Tools:
         # by run_status and the agent gets its job id at once
         pinned = self._model_folder(model)[1] if model.startswith("file://") else _pinned(model)
         state = self._admit({"model": pinned, "protocol": protocol})
-        threading.Thread(
-            target=self._evaluate, args=(state, pinned, protocol, limit, datasets), daemon=True
-        ).start()
+        self._start(state, self._evaluate, (state, pinned, protocol, limit, datasets))
         return {"job": state["job"], "state": "queued"}
 
     def export(self, model: str, to: str = "onnx") -> dict[str, Any]:
@@ -651,9 +649,21 @@ class Tools:
         if to not in FORMATS:
             raise ToolError(f"format {to!r}: expected one of {list(FORMATS)}")
         pinned = self._model_folder(model)[1] if model.startswith("file://") else _pinned(model)
+        exports = (self.roots[0] / "exports").resolve()
+        if not exports.is_relative_to(self.roots[0]):  # a link that leads out of the root
+            raise ToolError("exports/ under the first root leads outside it")
         state = self._admit({"model": pinned, "format": to})
-        threading.Thread(target=self._export, args=(state, pinned, to), daemon=True).start()
+        self._start(state, self._export, (state, pinned, to, exports / state["job"]))
         return {"job": state["job"], "state": "queued"}
+
+    def _start(self, state: dict[str, Any], target: Callable[..., None], args: tuple) -> None:
+        """Run a job in its own thread; if no thread can start, free its slot."""
+        try:
+            threading.Thread(target=target, args=args, daemon=True).start()
+        except RuntimeError:
+            with self._admitting:
+                del self._jobs[state["job"]]
+            raise ToolError("the server cannot start the job now; try again later") from None
 
     def _admit(self, fields: dict[str, Any]) -> dict[str, Any]:
         """A new queued job, refused when too many jobs are pending."""
@@ -720,7 +730,7 @@ class Tools:
                 licenses=licenses,
             )
 
-    def _export(self, state: dict[str, Any], pinned: str, to: str) -> None:
+    def _export(self, state: dict[str, Any], pinned: str, to: str, folder: Path) -> None:
         from tysirai.models.export import export
 
         with self._evaluating:  # one job at a time: they share the device
@@ -728,7 +738,7 @@ class Tools:
             try:
                 result = export(
                     pinned,
-                    self.roots[0] / "exports" / state["job"],
+                    folder,
                     to=to,
                     trust_code=False,
                     say=state["progress"].append,
