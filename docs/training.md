@@ -119,7 +119,7 @@ seeds: [42, 43, 44, 45, 46]
 |---|---|
 | `recipe.json` | the recipe as it was run |
 | `log.jsonl` | one line per step: `step`, `loss`, `lr` |
-| `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states), read with `weights_only=True` |
+| `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several), read with `weights_only=True` |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
 | `train.json` | model source, steps, framework version, environment; for a graph file, its git blob id (`graph_blob`) |
 | `graph.blob` | the git blob id of the graph file when the run started; a resume after the file changed is refused |
@@ -141,11 +141,12 @@ accelerate launch --multi_gpu --num_processes 4 -m tysirai train recipe.yaml run
 1. Each step takes the same `batch_size` rows of the permutation of the epoch as on one GPU. Each process takes its own slice of them, so no row is read twice in an epoch, and the gradients are averaged over the processes.
 2. The learning rate goes with the global batch: it is the same on one GPU and on several, and the steps are the same up to floating-point rounding. A recipe tuned on one GPU runs unchanged; use `device_batch_size` when its batch does not fit on one GPU.
 3. The main process writes the log, the checkpoints and the model; every process scores the validation rows.
-4. Batch normalization keeps its statistics per process (they are not synchronized), so a model with batch normalization trained on several GPUs differs from the run on one GPU.
+4. Every process draws its own random numbers (dropout, for example), from the seed plus its process index. A checkpoint keeps the random states of every process, so a run on several processes resumes exactly when it resumes on the same number of processes; on another number it continues with a warning, and its random draws differ from those of an uninterrupted run.
+5. Batch normalization keeps its statistics per process (they are not synchronized), so a model with batch normalization trained on several GPUs differs from the run on one GPU.
 
 ## 4. Limits of this version
 
-1. Several GPUs run data parallel (DDP) only: FSDP, checkpoints written by every process, and the feature cache of frozen prefixes come later (#209). A run on several processes resumes with the random states of the main process on every process, so a model with dropout does not resume exactly there.
+1. Several GPUs run data parallel (DDP) only: FSDP and the feature cache of frozen prefixes come later (#209).
 2. Augmentation in the recipe changes the image only: the transforms get no boxes, masks or keypoints, since the trainer reads none.
 3. Validation during training scores classes and single values only; evaluate other tasks (text, detection) with `tysirai evaluate file://<out>/model --protocol ...`.
 
