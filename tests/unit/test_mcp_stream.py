@@ -149,6 +149,20 @@ def test_stream_paths_and_models_stay_under_the_roots(tmp_path: Path) -> None:
     assert tools._sessions == {}  # nothing started
 
 
+def component(folder: Path, nodes: dict[str, Any] | None = None) -> str:
+    """A component folder with a graph and no card; its reference as the loader reads it."""
+    folder.mkdir(parents=True, exist_ok=True)
+    nodes = {"s": {"type": "mcpstream.Scale@1", "inputs": {"x": "x"}}, **(nodes or {})}
+    graph = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": nodes,
+        "outputs": {"y": "s:y"},
+    }
+    (folder / "config.json").write_text(json.dumps(graph), encoding="utf-8")
+    return "file://" + ("/" if folder.drive else "") + folder.as_posix()  # file:///C:/...
+
+
 def link(path: Path, target: Path) -> None:
     try:
         path.symlink_to(target, target_is_directory=target.is_dir())
@@ -298,9 +312,7 @@ def test_stream_arguments_are_checked_and_strings_redacted(tmp_path: Path) -> No
         tools.stream_read("v", offset=-1)  # checked for a video-only session too
     with pytest.raises(ToolError, match=r"NODE\.ARG"):
         tools.stream_command("s", "set scale 3")
-    model = root / "model"
-    model.mkdir()
-    tools._reference("file://" + ("/" if model.drive else "") + model.as_posix())  # file:///C:/...
+    tools._reference(component(root / "model"))
 
 
 def test_two_sinks_with_one_file_name_are_refused(tmp_path: Path) -> None:
@@ -322,3 +334,19 @@ def test_stream_pipelines_refuse_self_fetching_nodes_and_odd_cameras(tmp_path: P
         with pytest.raises(ToolError, match="device number"):
             tools.stream_start("pipe.json")
     assert tools._sessions == {}
+
+
+def test_stream_components_without_a_card_refuse_self_fetching_nodes(tmp_path: Path) -> None:
+    from tysirai.mcp_server import _fetching_type
+
+    ref = component(
+        tmp_path / "root" / "model", {"f": {"type": "face.AdaFace@1", "inputs": {"faces": "x"}}}
+    )
+    tools, _ = started(tmp_path, {**pipeline_doc(), "slots": {"m": ref}})
+    with pytest.raises(ToolError, match=r"face\.AdaFace@1.*needs a card"):
+        tools.stream_start("pipe.json")
+    assert tools._sessions == {}
+    assert not _fetching_type("mcpstream_never_imported.Node@1")  # not imported to find out
+    import sys
+
+    assert "mcpstream_never_imported" not in sys.modules

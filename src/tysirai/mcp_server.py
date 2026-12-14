@@ -528,6 +528,42 @@ class Tools:
             _no_links_out(folder, name)
         elif not name.startswith(ORACLE):
             _pinned(name)
+        if not name.startswith(ORACLE):
+            self._component_card(name)
+
+    def _component_card(self, name: str) -> None:
+        """Refuse a component whose graph names code outside the registered types, or holds
+        nodes that fetch files by themselves without a card (as compose does). Its graph and
+        file list are read, not its weights."""
+        from tysirai.core.model import IntegrityError, untrusted_types
+        from tysirai.core.schema import SchemaError, load_document
+        from tysirai.hosts.base import FileReader, HostError
+        from tysirai.hosts.names import RefError, parse_ref
+        from tysirai.hosts.resolver import open_hosts, resolve
+        from tysirai.models.cards import CARD_NAME
+
+        try:
+            ref = parse_ref(name)
+            if ref.kind == "file":
+                assert ref.path is not None
+                folder = Path(ref.path).expanduser().resolve()
+                data, carded = (folder / CONFIG_NAME).read_bytes(), (folder / CARD_NAME).is_file()
+            else:
+                store, resolved = resolve(ref.repo, ref.version, open_hosts())
+                if not isinstance(store, FileReader):
+                    return  # read whole at the run; such a host serves published models only
+                data, carded = store.read_file(resolved, CONFIG_NAME), CARD_NAME in resolved.files
+            doc = load_document(json.loads(data))
+        except (RefError, HostError, OSError, IntegrityError, SchemaError, ValueError):
+            raise ToolError(f"{name}: the graph of the component cannot be read") from None
+        risky = untrusted_types(doc)
+        if risky:
+            raise ToolError(f"{name}: it names code outside the registered node types: {risky}")
+        if not carded and _fetching(doc):
+            raise ToolError(
+                f"{name}: it has nodes that fetch files by themselves {_fetching(doc)}, "
+                "so it needs a card with their licenses"
+            )
 
     def _stream(
         self,
@@ -1089,7 +1125,14 @@ def _fetching_type(kind: str) -> bool:
     """True for a registered node type that fetches files by itself (`Node.fetches`); an
     unknown type is left to the run, which refuses it."""
     from tysirai.core.registry import REGISTRY
+    from tysirai.core.versions import parse_type_name
 
+    try:
+        name = parse_type_name(kind).name
+    except ValueError:
+        return False
+    if name not in {n.rpartition("@")[0] for n in REGISTRY.names()}:
+        return False  # never imported here: resolving a dotted name would run its module
     try:
         return bool(REGISTRY.resolve(kind).node_class.fetches)
     except LookupError:
@@ -1098,10 +1141,8 @@ def _fetching_type(kind: str) -> bool:
 
 def _fetching(doc: Any) -> list[str]:
     """The nodes of a graph document that fetch files by themselves (`Node.fetches`)."""
-    from tysirai.core.registry import REGISTRY
-
     return sorted(
         f"{n}: {s.type}"
         for n, s in doc.nodes.items()
-        if s.type != "graph" and REGISTRY.resolve(s.type).node_class.fetches
+        if s.type != "graph" and _fetching_type(s.type)
     )
