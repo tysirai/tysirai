@@ -64,7 +64,10 @@ def test_stage_writes_a_checked_folder_and_keeps_the_old_one_on_failure(
     cxr_vlms.cmd_stage(options)
     folder = tmp_path / "staging" / "Tiny-CXR"
     assert (folder / "fidelity").is_dir() and (folder / "tysirai_card.yaml").is_file()
-    before = sorted(p.name for p in folder.iterdir())
+    before = _contents(folder)
+    vlms["defaults"]["max_batch"] = 7  # a new graph: written in place, config.json would change
+    (configs / "vlms.yaml").write_text(json.dumps(vlms), encoding="utf-8")
+    cxr_vlms.cmd_configs(options)
 
     def broken(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("stopped")
@@ -72,4 +75,8 @@ def test_stage_writes_a_checked_folder_and_keeps_the_old_one_on_failure(
     monkeypatch.setattr("tysirai.models.fidelity.make_fidelity_set", broken)
     with pytest.raises(RuntimeError, match="stopped"):
         cxr_vlms.cmd_stage(options)
-    assert sorted(p.name for p in folder.iterdir()) == before  # the old folder is kept
+    assert _contents(folder) == before  # the old folder is kept, byte for byte
+
+
+def _contents(folder: Path) -> dict[str, bytes]:
+    return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
