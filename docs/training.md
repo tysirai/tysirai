@@ -30,7 +30,8 @@ loss: {type: ctc, logits: <node>:<port>}
 optimizer: {name: adadelta, lr: 1.0}
 schedule: {name: constant}
 steps: 300000
-batch_size: 192
+batch_size: 192                     # the global batch of a step, over every process
+device_batch_size: 96               # optional: the batch of one pass on one process
 seed: 0
 precision: "no"                     # no, fp16 or bf16
 grad_clip: 5.0
@@ -44,6 +45,7 @@ checkpoint_every: 10000
 5. `resize` is applied when the batch is made. Without it, the images of a batch must have the same size, unless the graph input accepts images of different sizes.
 6. `data.filter_targets: true` keeps only the samples whose label the CTC decoder can read: every character in its alphabet (case folded as the loss does), at most its `max_length` characters, and no more frames than the model gives (one per character, plus a blank between two equal characters). With `resize` the frames are measured on the first sample; without it, on each image size, which decodes every image. The clova STR training code filters on the first two. Without the filter, a label that cannot be aligned to the frames of the model stops the training.
 7. `adadelta` takes `rho` and `eps` (torch's defaults 0.9 and 1e-6; the clova STR models used 0.95 and 1e-8).
+8. `batch_size` is the global batch of a step. `device_batch_size` is the batch of one forward pass on one process; the gradients of `batch_size / (processes × device_batch_size)` such passes are accumulated in each step, so a large batch fits on a small GPU. Without it, each process takes `batch_size / processes` rows at once. `batch_size` must be a multiple of `processes × device_batch_size`.
 
 ### 1.1 Reference recipe: CRNN on MJSynth and SynthText
 
@@ -128,9 +130,22 @@ seeds: [42, 43, 44, 45, 46]
 
 The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the random states, so a run stopped and resumed gives the same steps as a run that was never stopped. `--stop-after N` stops after N steps with a checkpoint, for jobs with a time limit; `--resume` continues from the last checkpoint and drops the log and validation lines written after it.
 
+### 3.1 Several GPUs
+
+The same command runs on several GPUs under `accelerate launch` (data parallel, DDP):
+
+```bash
+accelerate launch --multi_gpu --num_processes 4 -m tysirai train recipe.yaml --out runs/crnn
+```
+
+1. Each step takes the same `batch_size` rows of the permutation of the epoch as on one GPU. Each process takes its own slice of them, so no row is read twice in an epoch, and the gradients are averaged over the processes.
+2. The learning rate goes with the global batch: it is the same on one GPU and on several, and for a model without batch normalization or dropout the steps are the same up to floating-point rounding (item 4). A recipe tuned on one GPU runs unchanged when `batch_size` divides evenly over the processes (and over `device_batch_size` times the processes, when set); otherwise the trainer stops with an error before the first step. Use `device_batch_size` when the batch of one process does not fit on its GPU.
+3. The main process writes the log, the checkpoints and the model; every process scores the validation rows.
+4. Batch normalization and dropout depend on how a step is split. Batch normalization computes its statistics on the rows of one forward pass: per process, and per pass with `device_batch_size`; they are not synchronized. Dropout draws its masks from the random numbers of the process that runs the pass, so the rows of a split step get other masks than in one pass. A model with either (CRNN has batch normalization, the `videomae-mlp` head has dropout) gives other steps on several GPUs or with `device_batch_size` than in one pass on one GPU; a model with neither gives the same steps.
+
 ## 4. Limits of this version
 
-1. One device; multi-GPU training (DDP, FSDP) comes with step 1.1b.
+1. Several GPUs run data parallel (DDP) only: FSDP, checkpoints written by every process, and the feature cache of frozen prefixes come later (#209). A run on several processes resumes with the random states of the main process on every process, so a model with dropout does not resume exactly there.
 2. Augmentation in the recipe changes the image only: the transforms get no boxes, masks or keypoints, since the trainer reads none.
 3. Validation during training scores classes and single values only; evaluate other tasks (text, detection) with `tysirai evaluate file://<out>/model --protocol ...`.
 

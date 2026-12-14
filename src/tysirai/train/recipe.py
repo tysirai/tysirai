@@ -164,6 +164,12 @@ class Recipe(_Strict):
     epochs: int | None = Field(default=None, gt=0)
     """Passes over the training rows, instead of `steps`."""
     batch_size: int = Field(gt=0)
+    """The global batch of a step, over every process; the learning rate goes with it, so it
+    does not change with the number of processes."""
+    device_batch_size: int | None = Field(default=None, gt=0)
+    """The batch of one forward pass on one process; the gradients of `batch_size / (processes
+    * device_batch_size)` such batches are accumulated per step. Default: `batch_size /
+    processes`."""
     seed: int = 0
     seeds: list[int] | None = Field(default=None, min_length=1)
     """One run per seed, each in its own folder `seed-<seed>`; `seed` is then not used."""

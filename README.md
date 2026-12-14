@@ -143,3 +143,9 @@ Each release also has its own version DOI on Zenodo (v0.0.6: [10.5281/zenodo.249
 ## License
 
 TysirAI is released under the [Apache License 2.0](LICENSE). Models and datasets referenced by the framework keep their own licenses, which are recorded in their cards.
+
+## Contributors
+
+Thank you to all the people who have contributed to TysirAI.
+
+[![Contributors](https://contrib.rocks/image?repo=tysirai/tysirai)](https://github.com/tysirai/tysirai/graphs/contributors)
