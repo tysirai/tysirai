@@ -158,11 +158,17 @@ def build(tokens: list[list[int]], paths: list[Path]) -> Any:
     from tysirai.models.safety import load_checkpoint
 
     wmap = WeightMap.parse({"schema": "weight-map/1", "rules": RULES})
-    state = {}
-    for i, path in enumerate(paths):  # one file at a time: every rule matches in each
-        state.update(apply_map({f"M{i}.{k}": v for k, v in load_checkpoint(path).items()}, wmap))
     model = GraphModel(graph(tokens))
-    model.executor.load_state_dict(state, strict=True)
+    wanted, loaded = set(model.executor.state_dict()), set()
+    for i, path in enumerate(paths):  # one file at a time, to keep the memory of one member
+        original = {f"M{i}.{k}": v for k, v in load_checkpoint(path).items()}
+        state = apply_map(original, wmap)  # every rule matches in each file
+        unexpected = model.executor.load_state_dict(state, strict=False).unexpected_keys
+        if unexpected:
+            raise SystemExit(f"{path.name}: unexpected {unexpected}")
+        loaded |= set(state)
+    if loaded != wanted:
+        raise SystemExit(f"missing {sorted(wanted - loaded)}")
     return model.eval()
 
 
