@@ -33,8 +33,8 @@ inputs:
     description: Node arguments to change, NODE.ARG=VALUE, one per line.
     default: ""
   extras:
-    description: Extras of the tysirai package to install, comma-separated (vision,text for STR).
-    default: vision,text
+    description: Extras of the tysirai package to install, comma-separated; data reads the local copies (data,vision,text for STR).
+    default: data,vision,text
   device:
     description: cpu, cuda, cuda:1, ...
     default: cpu
