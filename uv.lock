@@ -4898,6 +4898,8 @@ onnx = [
 ]
 report = [
     { name = "rapidfuzz" },
+    { name = "scikit-learn", version = "1.9.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scikit-learn", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
@@ -5000,6 +5002,7 @@ requires-dist = [
     { name = "scikit-image", marker = "extra == 'cxr'", specifier = ">=0.21" },
     { name = "scikit-learn", marker = "extra == 'audio'", specifier = ">=1.5" },
     { name = "scikit-learn", marker = "extra == 'cxr'", specifier = ">=1.5" },
+    { name = "scikit-learn", marker = "extra == 'report'", specifier = ">=1.5" },
     { name = "scipy", marker = "extra == 'face'", specifier = ">=1.15" },
     { name = "scipy", marker = "extra == 'report'", specifier = ">=1.15" },
     { name = "soundfile", marker = "extra == 'audio'", specifier = ">=0.12" },

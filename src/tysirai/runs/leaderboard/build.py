@@ -34,6 +34,10 @@ and protocol; its rows hold the scores of every dataset of every protocol, `run`
 protocol to its run, and `groups` maps each protocol name to the mean of its averaged datasets.
 An error metric (MAE) ranks the rows lowest first; its per-sample value is the absolute error,
 and a sample without a prediction (no face found, no number given) has none.
+A multi-label board (AUROC) resamples the images and computes AUROC again on each resample.
+
+Each row lists the training datasets of its card (`training`) and flags a training dataset
+that is a test dataset of the board without a declared benchmark part (`test_overlap`).
 
 Each row has the percentile bootstrap interval of its primary value (`ci`, [low, high]) and
 a rank group (`rank_group`): rows whose paired difference with the first row of the group is
@@ -60,13 +64,15 @@ from typing import Any
 from filelock import FileLock
 from packaging.version import InvalidVersion, Version
 
+from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 from tysirai.catalog.cards import DatasetCard
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
-from tysirai.eval.protocol import DETECTION_METRIC, Protocol, load_protocol
+from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
+from tysirai.eval.protocol import DETECTION_METRIC, MULTILABEL_METRIC, Protocol, load_protocol
 from tysirai.eval.stats import (
     mean_of_means_ci,
     rank_groups,
@@ -102,6 +108,11 @@ DETECTION_METHOD = (
     "percentile bootstrap, images resampled within each dataset and AP computed again on each "
     "resample; rank groups by paired bootstrap (the same resamples) of the difference with the "
     "first row of the group"
+)
+MULTILABEL_METHOD = (
+    "percentile bootstrap, images resampled within each dataset and AUROC computed again on "
+    "each resample; rank groups by paired bootstrap (the same resamples) of the difference with "
+    "the first row of the group"
 )
 
 
@@ -377,6 +388,35 @@ def _row(
         **paper_links(card.lineage.paper),
         "code": card.lineage.original_code,
         "licenses": card.licenses.model_dump(mode="json"),
+        **_training(card, parts),
+    }
+
+
+def _training(card: ModelCard, parts: list[_Part]) -> dict[str, Any]:
+    """The training datasets of the card (None: undisclosed) and `test_overlap`: one of them is
+    a test dataset of the board (any version), unless the card declares its benchmark part on
+    that exact tested version, which the evaluator keeps apart. None: unknown."""
+    data = card.lineage.training_data
+    if data == "undisclosed":
+        return {"training": None, "test_overlap": None}
+    tested = {d.dataset for p in parts for d in p.protocol.datasets}
+
+    def kept_apart(item: Any, ref: str) -> bool:
+        if item.benchmark is None:
+            return False
+        try:
+            return load_benchmark(item.benchmark).dataset == ref
+        except BenchmarkError:  # not in this catalog: warn rather than fail the build
+            return False
+
+    return {
+        "training": [t.dataset for t in data],
+        "test_overlap": any(
+            not kept_apart(t, ref)
+            for t in data
+            for ref in tested
+            if ref.split("@")[0] == t.dataset.split("@")[0]
+        ),
     }
 
 
@@ -470,31 +510,95 @@ def _detection_curves(
     return ids, curves
 
 
+def _multilabel_scores(
+    name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
+) -> tuple[list[list[str]], list[tuple[Any, ...]]]:
+    """Sample ids and `(scores, labels, scored, column)` on each averaged dataset, in sample id
+    order, scored again from the predictions; their mean must be the primary value. `scored`
+    marks the samples with a prediction; `column` is the class of the metric (None: the mean)."""
+    import numpy as np
+
+    assert protocol.multilabel is not None  # a multi-label metric validates only with it
+    classes = protocol.multilabel.classes
+    column = None if metric == "auroc_mean" else [metric_name(c) for c in classes].index(metric)
+    ids: list[list[str]] = []
+    parts: list[tuple[Any, ...]] = []
+    for dataset in averaged:
+        records = sorted(run.predictions(dataset), key=lambda r: str(r["sample_id"]))
+        ids.append([str(r["sample_id"]) for r in records])
+        if len(set(ids[-1])) != len(ids[-1]):
+            raise BoardError([f"{name}: run {run.id} repeats sample ids in {dataset}"])
+        k = len(classes)
+        given = [r["prediction"] for r in records]
+        scored = np.array(
+            [
+                p is not None and len(p) == k and np.isfinite(np.asarray(p, float)).all()
+                for p in given
+            ]
+        )
+        scores = np.array([p if ok else [0.0] * k for p, ok in zip(given, scored, strict=True)])
+        labels = np.array(
+            [[np.nan if v is None else v for v in r["label"]] for r in records], dtype=float
+        )
+        parts.append((scores, labels, scored.astype(float), column))
+    again = sum(float(_resampled_auroc(p, np.ones((1, len(p[0]))))[0]) for p in parts) / len(parts)
+    if not abs(again - primary) <= 1e-9:
+        raise BoardError(
+            [f"{name}: run {run.id} scores {again} from its predictions, not {primary}"]
+        )
+    return ids, parts
+
+
+def _resampled_auroc(part: tuple[Any, ...], weights: Any) -> Any:
+    """`auroc_mean` (or the AUROC of one class) on each resample of `weights`; a sample
+    without a prediction has weight 0, so every row is resampled on the same images."""
+    import numpy as np
+
+    scores, labels, scored, column = part
+    # shortcut: one roc_auc_score per class and resample (minutes for 1000 resamples of the NIH
+    # test split); rank the scores once per class if boards get slow
+    out = []
+    for w in weights:
+        aurocs = class_aurocs(scores, labels, w * scored)
+        chosen = aurocs if column is None else aurocs[column : column + 1]
+        out.append(np.nan if np.isnan(chosen).all() else float(np.nanmean(chosen)))
+    return np.array(out)
+
+
+def _resampled_ap(part: tuple[Any, ...], weights: Any) -> Any:
+    return resampled_ap(part[0], part[1], weights)
+
+
 def _resampled(
-    rows: list[list[tuple[Any, Any]]], resamples: int, seed: int, names: Sequence[str]
+    rows: list[list[tuple[Any, ...]]],
+    resamples: int,
+    seed: int,
+    names: Sequence[str],
+    score: Callable[[tuple[Any, ...], Any], Any],
 ) -> list[Any]:
-    """The value of each row (mean AP over the datasets) on the same image resamples. The
-    weights are drawn in batches (memory stays bounded at any number of resamples), in the
-    same order for every seed, and every row gets the same batch."""
+    """The value of each row (the mean over the datasets of `score`, AP or AUROC) on the same
+    image resamples. The weights are drawn in batches (memory stays bounded at any number of
+    resamples), in the same order for every seed, and every row gets the same batch."""
     import numpy as np
 
     rng = np.random.default_rng(seed)
     out = [np.zeros(resamples) for _ in rows]
     for d, name in enumerate(names):
-        n = len(rows[0][d][1])
+        n = len(rows[0][d][0])
         for start in range(0, resamples, _BATCH):
             size = min(_BATCH, resamples - start)
             weights = rng.multinomial(n, np.full(n, 1 / n), size=size).astype(float)
             for value, row in zip(out, rows, strict=True):
-                ap = resampled_ap(*row[d], weights)
-                if np.isnan(ap).any():  # no face of the subset in a resample: AP is undefined
+                found = score(row[d], weights)
+                if np.isnan(found).any():  # e.g. no face of the subset: AP is undefined
                     raise BoardError(
                         [
-                            f"{name}: a resample of its images has no face of the scored "
-                            "subset, so the image bootstrap is undefined (too few images)"
+                            f"{name}: a resample of its images leaves the metric undefined "
+                            "(no face of the scored subset, or no positive of a class), so the "
+                            "image bootstrap is undefined (too few images)"
                         ]
                     )
-                value[start : start + size] += ap / len(names)
+                value[start : start + size] += found / len(names)
     return out
 
 
@@ -620,10 +724,11 @@ def build_board(
     chosen = [chosen[i] for i in order]
     stats = spec.statistics
     detection = bool(DETECTION_METRIC.match(spec.primary.metric))
-    if detection and len(parts) > 1:
-        raise BoardError(["a detection board has one protocol"])
+    multilabel = bool(MULTILABEL_METRIC.match(spec.primary.metric))
+    if (detection or multilabel) and len(parts) > 1:
+        raise BoardError(["a detection or multi-label board has one protocol"])
     if (
-        not detection
+        not (detection or multilabel)
         and spec.primary.metric not in PER_SAMPLE
         and spec.primary.metric not in NUMERIC_PER_SAMPLE
     ):
@@ -632,6 +737,18 @@ def build_board(
     if detection:
         scored = [
             _detection_curves(
+                name,
+                model_runs[parts[0].ref],
+                parts[0].protocol,
+                averaged,
+                spec.primary.metric,
+                row["primary"],
+            )
+            for (name, _, model_runs), row in zip(chosen, rows, strict=True)
+        ]
+    elif multilabel:
+        scored = [
+            _multilabel_scores(
                 name,
                 model_runs[parts[0].ref],
                 parts[0].protocol,
@@ -662,8 +779,9 @@ def build_board(
     weighted = (
         None if spec.primary.aggregate == "mean_over_datasets" else [weights[d] for d in averaged]
     )
-    if detection:  # AP is not a mean of per-sample values: the images are resampled
-        resampled = _resampled(samples, stats.resamples, stats.seed, averaged)
+    if detection or multilabel:  # AP, AUROC: not means of per-sample values; images resampled
+        score = _resampled_auroc if multilabel else _resampled_ap
+        resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score)
         groups = resampled_rank_groups(resampled, confidence=stats.confidence)
         cis = [resampled_ci(r, confidence=stats.confidence) for r in resampled]
     else:
@@ -707,7 +825,13 @@ def build_board(
             "averaged": averaged,
             "datasets": datasets,
             "statistics": {
-                "method": DETECTION_METHOD if detection else STATISTICS_METHOD,
+                "method": (
+                    DETECTION_METHOD
+                    if detection
+                    else MULTILABEL_METHOD
+                    if multilabel
+                    else STATISTICS_METHOD
+                ),
                 **settings,
             },
         }

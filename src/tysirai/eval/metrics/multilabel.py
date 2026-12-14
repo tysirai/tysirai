@@ -38,17 +38,21 @@ __all__ = [
 BOOTSTRAP = 2000
 
 
-def class_aurocs(scores: np.ndarray, labels: np.ndarray) -> np.ndarray:
-    """The AUROC of each class, `(K,)`; NaN for a class without both label values."""
+def class_aurocs(
+    scores: np.ndarray, labels: np.ndarray, weights: np.ndarray | None = None
+) -> np.ndarray:
+    """The AUROC of each class, `(K,)`; NaN for a class without both label values. `weights`
+    `(N,)` counts each sample (how often a bootstrap resample draws it; 0 leaves it out)."""
     from sklearn.metrics import roc_auc_score
 
     s, y = _check(scores, labels)
+    w = np.ones(len(s)) if weights is None else np.asarray(weights, dtype=np.float64)
     out = np.full(s.shape[1], np.nan)
     for k in range(s.shape[1]):
-        scored = (y[:, k] == 0) | (y[:, k] == 1)
-        truth = y[scored, k]
-        if truth.size and 0 < truth.sum() < truth.size:
-            out[k] = roc_auc_score(truth, s[scored, k])
+        scored = ((y[:, k] == 0) | (y[:, k] == 1)) & (w > 0)
+        truth, counts = y[scored, k], w[scored]
+        if counts[truth == 1].sum() > 0 and counts[truth == 0].sum() > 0:
+            out[k] = roc_auc_score(truth, s[scored, k], sample_weight=counts)
     return out
 
 
