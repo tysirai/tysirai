@@ -1,11 +1,12 @@
-"""Stage the TorchXRayVision DenseNet-121 models of the chest X-ray pack (#318).
+"""Stage the TorchXRayVision models of the chest X-ray pack (#318): DenseNet-121 and ResNet-50.
 
     python scripts/cxr_models.py EXPORT_DIR STAGING_DIR
 
 `EXPORT_DIR` is the output of `scripts/cxr_xrv_original.py export` (run in the environment of
 TorchXRayVision): per weights, the state dict of the network and its labels and calibration
 thresholds. For each model of `MODELS`, the script writes a model folder into `STAGING_DIR`:
-the graph (`cxr.XRVPreprocess@1`, `cxr.DenseNet121@1`, `cxr.Findings@1`), the weights, a
+the graph (`cxr.XRVPreprocess@1`, `cxr.DenseNet121@1` or `cxr.ResNet50@1`, `cxr.Findings@1`,
+at the native resolution of the network: 224, or 512 for the ResNet), the weights, a
 fidelity set of 8 synthetic grayscale images and the card. `scripts/cxr_xrv_original.py check`
 then runs the original library on the same images.
 
@@ -36,7 +37,7 @@ PAPERS = (
     "X-ray prediction, MIDL 2020, arXiv:2002.02497"
 )
 RELEASE = "https://github.com/mlmed/torchxrayvision/releases/download/v1/"
-# weights name: model name, training data (TorchXRayVision `model_urls`), notes
+# weights name: model name, training data (TorchXRayVision `model_urls`), notes, network, size
 MODELS = {
     "nih": (
         "XRV-DenseNet121-NIH-CXR",
@@ -44,6 +45,7 @@ MODELS = {
         "Trained on NIH ChestX-ray14 with a random patient-wise 80/20 split of TorchXRayVision "
         "(scripts/train_model.py, GroupShuffleSplit, seed 0), not the official split: images of "
         "the official test split are likely in its training data.",
+        "cxr.DenseNet121@1", 224,
     ),
     "all": (
         "XRV-DenseNet121-All-CXR",
@@ -52,19 +54,30 @@ MODELS = {
         "Trained on NIH ChestX-ray14, PadChest, CheXpert, MIMIC-CXR, the Google labels, OpenI "
         "and RSNA Pneumonia with random patient-wise splits of TorchXRayVision, not the official "
         "NIH split: images of the official NIH test split are likely in its training data.",
+        "cxr.DenseNet121@1", 224,
+    ),
+    "resnet50-res512-all": (
+        "XRV-ResNet50-512-All-CXR",
+        ["PadChest", "tysirai/NIH-ChestXray14-Cls", "RSNA Pneumonia", "SIIM-ACR Pneumothorax",
+         "tysirai/VinDr-CXR-Cls"],
+        "Trained at 512 x 512 on PadChest, NIH ChestX-ray14, RSNA Pneumonia, SIIM-ACR "
+        "Pneumothorax and VinDr-CXR (model_urls of TorchXRayVision). The training script of "
+        "TorchXRayVision splits the images at random by patient, not with the official NIH "
+        "split: images of the official NIH test split are likely in its training data.",
+        "cxr.ResNet50@1", 512,
     ),
 }  # fmt: skip
 
 
-def graph(select: list[int], thresholds: list[float]) -> dict:
+def graph(select: list[int], thresholds: list[float], net: str, size: int) -> dict:
     return {
         "schema": "graph/1",
         "task": "medical/classification/multilabel",
         "inputs": {"images": "image"},
         "nodes": {
-            "pre": {"type": "cxr.XRVPreprocess@1", "args": {"size": 224},
+            "pre": {"type": "cxr.XRVPreprocess@1", "args": {"size": size},
                     "inputs": {"images": "images"}},
-            "net": {"type": "cxr.DenseNet121@1", "args": {"in_channels": 1, "num_classes": 18},
+            "net": {"type": net, "args": {"in_channels": 1, "num_classes": 18},
                     "inputs": {"pixels": "pre:pixels"}},
             "head": {"type": "cxr.Findings@1",
                      "args": {"select": select, "thresholds": thresholds},
@@ -89,11 +102,11 @@ def synthetic_images(n: int = 8) -> torch.Tensor:
 
 def stage(export: Path, staging: Path) -> None:
     images = synthetic_images()
-    for weights, (name, data, note) in MODELS.items():
+    for weights, (name, data, note, net, size) in MODELS.items():
         info = json.loads((export / f"{weights}.json").read_text(encoding="utf-8"))
         select = [info["labels"].index(f) for f in NIH14_FINDINGS]
         thresholds = [info["thresholds"][i] for i in select]
-        model = GraphModel(graph(select, thresholds))
+        model = GraphModel(graph(select, thresholds, net, size))
         state = {
             f"executor.nodes.net.net.{k}": v
             for k, v in load_file(export / f"{weights}.safetensors").items()

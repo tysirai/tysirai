@@ -7,12 +7,15 @@ The script runs in its own environment with `torchxrayvision` (1.5.7) and `safet
 with TysirAI. `WEIGHTS_DIR` holds the weight files of the release v1 of TorchXRayVision, read
 through the library (`cache_dir`), so nothing is downloaded again.
 
-1. `export` writes, per DenseNet-121 weights, `<name>.safetensors` (the state dict of the
-   network without its `op_threshs` buffer) and `<name>.json` (the output labels and the
-   calibration thresholds), as the library loads them.
+1. `export` writes, per weights (the DenseNet-121 weights of `NAMES` and the ResNet-50 at 512
+   px), `<name>.safetensors` (the state dict of the network without its `op_threshs` buffer;
+   for the ResNet, without the `model.` prefix of its wrapper) and `<name>.json` (the output
+   labels and the calibration thresholds), as the library loads them.
 2. `check` runs the README pipeline of TorchXRayVision on the images of a fidelity set
-   (`inputs.safetensors`, uint8 `(B, 3, H, W)`), with the calibration on, as `model(img)` does
-   by default, and prints the largest difference with the expected outputs of our port.
+   (`inputs.safetensors`, uint8 `(B, 3, H, W)`), resized to the native resolution of the model
+   (224, or 512 for the ResNet, as `scripts/model_calibrate.py`), with the calibration on, as
+   `model(img)` does by default, and prints the largest difference with the expected outputs
+   of our port.
 
 Built on: torchxrayvision, torch, safetensors.
 """
@@ -28,11 +31,17 @@ import torchxrayvision as xrv
 from safetensors.torch import load_file, save_file
 from torchvision.transforms import Compose
 
-NAMES = ("all", "nih", "pc", "chex", "rsna", "mimic_nb", "mimic_ch")
+NAMES = ("all", "nih", "pc", "chex", "rsna", "mimic_nb", "mimic_ch", "resnet50-res512-all")
 
 
-def _model(weights: str, folder: str) -> xrv.models.DenseNet:
+def _model(weights: str, folder: str) -> torch.nn.Module:
+    if weights.startswith("resnet"):
+        return xrv.models.ResNet(weights=weights, cache_dir=folder).eval()
     return xrv.models.DenseNet(weights=f"densenet121-res224-{weights}", cache_dir=folder).eval()
+
+
+def _size(weights: str) -> int:
+    return 512 if weights.startswith("resnet") else 224
 
 
 def export(folder: str, out: str) -> None:
@@ -40,7 +49,11 @@ def export(folder: str, out: str) -> None:
     target.mkdir(parents=True, exist_ok=True)
     for name in NAMES:
         model = _model(name, folder)
-        state = {k: v.contiguous() for k, v in model.state_dict().items() if k != "op_threshs"}
+        state = {
+            k.removeprefix("model.") if name.startswith("resnet") else k: v.contiguous()
+            for k, v in model.state_dict().items()
+            if k != "op_threshs"
+        }
         save_file(state, str(target / f"{name}.safetensors"))
         thresholds = [None if t != t else float(t) for t in model.op_threshs.tolist()]
         info = {"labels": list(model.pathologies), "thresholds": thresholds,
@@ -53,7 +66,8 @@ def check(folder: str, fidelity: str, weights: str) -> None:
     images = next(iter(load_file(f"{fidelity}/inputs.safetensors").values()))
     expected = load_file(f"{fidelity}/expected.safetensors")
     model = _model(weights, folder)
-    transform = Compose([xrv.datasets.XRayCenterCrop(), xrv.datasets.XRayResizer(224)])
+    resize = xrv.datasets.XRayResizer(_size(weights))
+    transform = Compose([xrv.datasets.XRayCenterCrop(), resize])
     batch = []
     for image in images.numpy():
         x = xrv.datasets.normalize(image.transpose(1, 2, 0), 255)
