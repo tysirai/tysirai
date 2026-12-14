@@ -86,6 +86,7 @@ str = "tysirai.packs.str.nodes"
 age = "tysirai.packs.age"
 face = "tysirai.packs.face"
 seg = "tysirai.packs.seg"
+cxr = "tysirai.packs.cxr"
 voice = "tysirai.packs.voice"
 blink = "tysirai.packs.blink"
 
