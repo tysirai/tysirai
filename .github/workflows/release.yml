@@ -4,7 +4,8 @@ name: Release
 # - Push a tag `vX.Y.Z` to publish to PyPI and create a GitHub release.
 # - Run manually (workflow_dispatch) to publish the current version to TestPyPI.
 # The wheel and the source archive get a signed build provenance attestation (Sigstore, free for
-# public repositories): `gh attestation verify <file> --repo tysirai/tysirai` checks that a file
+# public repositories): `gh attestation verify <file> --repo tysirai/tysirai --signer-workflow
+# tysirai/tysirai/.github/workflows/release.yml` checks that a file
 # was built by this workflow from this repository.
 
 on:
