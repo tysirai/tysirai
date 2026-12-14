@@ -256,9 +256,15 @@ def test_a_multilabel_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
 
     declared = TrainingData(dataset="lab/Findings", benchmark="toy/official@v1", part="train")
     lineage = card_of_model.lineage.model_copy(update={"training_data": [declared]})
+    declaring = card_of_model.model_copy(update={"lineage": lineage})
     parts: Any = [SimpleNamespace(protocol=spec)]
-    kept_apart = build._training(card_of_model.model_copy(update={"lineage": lineage}), parts)
-    assert kept_apart == {"training": ["lab/Findings"], "test_overlap": False}
+    for on, flagged in (("lab/Findings@v1", False), ("lab/Findings@v2", True)):
+        # a part of another version of the dataset is not kept apart from the tested one
+        monkeypatch.setattr(build, "load_benchmark", lambda ref, on=on: SimpleNamespace(dataset=on))
+        assert build._training(declaring, parts) == {
+            "training": ["lab/Findings"],
+            "test_overlap": flagged,
+        }
 
 
 def test_resampled_auroc_weights_count_samples_and_skip_failures() -> None:

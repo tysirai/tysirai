@@ -64,6 +64,7 @@ from typing import Any
 from filelock import FileLock
 from packaging.version import InvalidVersion, Version
 
+from tysirai.catalog.benchmarks import load_benchmark
 from tysirai.catalog.cards import DatasetCard
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, untrusted_types
@@ -393,17 +394,20 @@ def _row(
 
 def _training(card: ModelCard, parts: list[_Part]) -> dict[str, Any]:
     """The training datasets of the card (None: undisclosed) and `test_overlap`: one of them is
-    a test dataset of the board without a declared benchmark part, so its training images may
-    include test images (a declared part is kept apart by the evaluator). None: unknown."""
+    a test dataset of the board (any version), unless the card declares its benchmark part on
+    the exact dataset version tested, which the evaluator keeps apart. None: unknown."""
     data = card.lineage.training_data
     if data == "undisclosed":
         return {"training": None, "test_overlap": None}
-    tested = {d.dataset.split("@")[0] for p in parts for d in p.protocol.datasets}
+    tested = {d.dataset for p in parts for d in p.protocol.datasets}
+    names = {ref.split("@")[0] for ref in tested}
+
+    def kept_apart(item: Any) -> bool:
+        return item.benchmark is not None and load_benchmark(item.benchmark).dataset in tested
+
     return {
         "training": [t.dataset for t in data],
-        "test_overlap": any(
-            t.benchmark is None and t.dataset.split("@")[0] in tested for t in data
-        ),
+        "test_overlap": any(t.dataset.split("@")[0] in names and not kept_apart(t) for t in data),
     }
 
 

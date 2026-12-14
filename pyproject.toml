@@ -60,7 +60,7 @@ vlm = ["transformers[kernels]>=5.18", "accelerate>=1.10", "torchvision>=0.19", "
 train = ["accelerate>=1.10", "datasets>=3.1", "torchvision>=0.19", "pillow>=10.1"]
 classical = []
 data = ["datasets>=3.1"]  # 3.1: datasets.Video
-report = ["scipy>=1.15", "rapidfuzz>=3.0"]  # rapidfuzz: the predictions are scored again
+report = ["scipy>=1.15", "rapidfuzz>=3.0", "scikit-learn>=1.5"]  # rapidfuzz, scikit-learn: the predictions are scored again (text, AUROC)
 jax = []
 tensorflow = []
 onnx = ["torch>=2.5", "onnx>=1.20", "onnxscript>=0.6", "onnxruntime>=1.26"]  # tysirai export: the torch.onnx dynamo exporter (dynamic_shapes, external_data: torch 2.5), the check

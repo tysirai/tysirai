@@ -148,8 +148,8 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    is drawn). An image without a prediction from a model is left out of that model's
    resamples. A multi-label board has one protocol.
 
-Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` to
-score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is
+Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
+`scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is
 replaced.
 
 ## 5. Publication and the Space
