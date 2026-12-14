@@ -108,9 +108,18 @@ The setting is that of the STR study (DTR `scripts/latency.py`):
    included (`max_memory_allocated` of the device module; `null` on the CPU or a device that does
    not report it). The peak counter of the device is reset after the warm-up, for the whole
    process.
+5. Energy is read from the energy counter of the device before and after the timed passes, with
+   xpustat (`pip install "tysirai[monitor]"`): `joules_per_crop` is the energy between the two
+   readings divided by the number of timed images, and `mean_power_w` that energy divided by
+   the time between the readings (each timed at the middle of its query). The interval also
+   holds part of the two queries, a small share of a run of hundreds of images. The counter
+   covers the whole device, so other work on it in the same time is counted too; xpustat
+   finds the device by its UUID. `null` on the CPU, without xpustat, or on a device without a
+   counter (xpustat reads one for NVIDIA GPUs).
 
 The JSON gives the mean, median and 90th percentile in milliseconds per image, the peak memory in
-GiB, the word accuracy of the first timed pass (a check that the model works), the device name,
+GiB, the energy per image and mean power, the word accuracy of the first timed pass (a check that
+the model works), the device name,
 the torch version and the number of torch threads. Measure on a GPU that runs nothing else. On a
 shared machine, set `OMP_NUM_THREADS`: with one thread per core, generation by a VLM can be much
 slower when other jobs use the CPU.
