@@ -535,11 +535,11 @@ class Tools:
         """Refuse a component whose graph names code outside the registered types, or holds
         nodes that fetch files by themselves without a card (as compose does). Its graph and
         file list are read, not its weights."""
+        from tysirai.api import resolve_ref
         from tysirai.core.model import IntegrityError, untrusted_types
         from tysirai.core.schema import SchemaError, load_document
         from tysirai.hosts.base import FileReader, HostError
         from tysirai.hosts.names import RefError, parse_ref
-        from tysirai.hosts.resolver import open_hosts, resolve
         from tysirai.models.cards import CARD_NAME
 
         try:
@@ -549,7 +549,7 @@ class Tools:
                 folder = Path(ref.path).expanduser().resolve()
                 data, carded = (folder / CONFIG_NAME).read_bytes(), (folder / CARD_NAME).is_file()
             else:
-                store, resolved = resolve(ref.repo, ref.version, open_hosts())
+                store, resolved = resolve_ref(ref)  # the host the run loads it from
                 if not isinstance(store, FileReader):
                     return  # read whole at the run; such a host serves published models only
                 data, carded = store.read_file(resolved, CONFIG_NAME), CARD_NAME in resolved.files
@@ -823,15 +823,15 @@ def _model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
     a card has no licenses: it matches no license."""
     import yaml
 
+    from tysirai.api import resolve_ref
     from tysirai.core.model import IntegrityError
     from tysirai.hosts.base import FileReader, HostError, NotFoundError
     from tysirai.hosts.names import RefError, parse_ref
-    from tysirai.hosts.resolver import open_hosts, resolve
     from tysirai.models.cards import CARD_NAME, CardError, ModelCard
 
     try:
         ref = parse_ref(name)
-        store, resolved = resolve(ref.repo, ref.version, open_hosts())
+        store, resolved = resolve_ref(ref)
         if CARD_NAME not in resolved.files:
             return None, None
         if not isinstance(store, FileReader):

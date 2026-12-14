@@ -350,3 +350,35 @@ def test_stream_components_without_a_card_refuse_self_fetching_nodes(tmp_path: P
     import sys
 
     assert "mcpstream_never_imported" not in sys.modules
+
+
+def test_explicit_hub_addresses_are_read_from_their_own_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.hosts.resolver
+    from tysirai.hosts import huggingface
+    from tysirai.hosts.base import Resolved
+
+    folder = tmp_path / "graph"
+    component(folder, {"f": {"type": "face.AdaFace@1", "inputs": {"faces": "x"}}})
+    asked = []
+
+    class Hub:  # the host `api.load` uses for an explicit address
+        def __init__(self, name: str, org: str, cache: Path) -> None:
+            asked.append(org)
+
+        def resolve(self, repo: str, version: str | None) -> Resolved:
+            return Resolved(repo, "v1", "hf", files={"config.json": ""})
+
+        def read_file(self, resolved: Resolved, rel: str) -> bytes:
+            return (folder / rel).read_bytes()
+
+    def no_hosts() -> Any:
+        raise AssertionError("an explicit address does not go through the configured hosts")
+
+    monkeypatch.setattr(huggingface, "HuggingFaceHost", Hub)
+    monkeypatch.setattr(tysirai.hosts.resolver, "open_hosts", no_hosts)
+    tools, _ = started(tmp_path, {**pipeline_doc(), "slots": {"m": "hf://other/model@v1"}})
+    with pytest.raises(ToolError, match="needs a card"):
+        tools.stream_start("pipe.json")
+    assert asked == ["other"]

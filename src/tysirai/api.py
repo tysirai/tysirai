@@ -32,10 +32,10 @@ from typing import Any
 from urllib.parse import quote
 
 from tysirai.core.model import CONFIG_NAME, META_NAME, WEIGHTS_NAME, GraphModel, IntegrityError
+from tysirai.hosts import resolver
 from tysirai.hosts.base import Resolved, Store
 from tysirai.hosts.config import cache_dir
-from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
-from tysirai.hosts.resolver import open_hosts, resolve
+from tysirai.hosts.names import LATEST, Ref, RefError, check_version, parse_ref
 
 __all__ = [
     "UnpinnedVersionWarning",
@@ -204,6 +204,30 @@ def check_model_files(resolved: Resolved, *, rebuild: bool = False) -> None:
         )
 
 
+def resolve_ref(ref: Ref, hosts: Sequence[Store] | None = None) -> tuple[Store, Resolved]:
+    """The store and version of a hosted reference: an explicit `hf://` address has its own
+    host, a logical name is looked up in the configured hosts."""
+    store: Store
+    if ref.kind == "hf":
+        from tysirai.hosts.huggingface import HuggingFaceHost
+
+        if ref.version is not None and ref.version != LATEST:
+            try:
+                check_version(ref.version)
+            except RefError:
+                raise RefError(
+                    f"{ref}: only version tags ('v1', 'v2', ...) of repositories published "
+                    "by TysirAI can be loaded, not other revisions"
+                ) from None
+        assert ref.org is not None
+        # Explicit addresses have their own cache, apart from the configured hosts.
+        cache = cache_dir() / "addresses" / "hf"
+        store = HuggingFaceHost(f"hf://{ref.org}", ref.org, cache=cache)
+        return store, store.resolve(ref.repo, ref.version)
+    stores = list(hosts) if hosts is not None else resolver.open_hosts()
+    return resolver.resolve(ref.repo, ref.version, stores)
+
+
 def _fetch(
     name: str, hosts: Sequence[Store] | None, *, stacklevel: int
 ) -> tuple[Path, Resolved | None, str]:
@@ -215,26 +239,7 @@ def _fetch(
         if not folder.is_dir():
             raise FileNotFoundError(f"{name}: {folder} is not a folder")
         return folder, None, f"file://{folder}"
-    store: Store
-    if ref.kind == "hf":
-        from tysirai.hosts.huggingface import HuggingFaceHost
-
-        if ref.version is not None and ref.version != LATEST:
-            try:
-                check_version(ref.version)
-            except RefError:
-                raise RefError(
-                    f"{name}: only version tags ('v1', 'v2', ...) of repositories published "
-                    "by TysirAI can be loaded, not other revisions"
-                ) from None
-        assert ref.org is not None
-        # Explicit addresses have their own cache, apart from the configured hosts.
-        cache = cache_dir() / "addresses" / "hf"
-        store = HuggingFaceHost(f"hf://{ref.org}", ref.org, cache=cache)
-        resolved = store.resolve(ref.repo, ref.version)
-    else:
-        stores = list(hosts) if hosts is not None else open_hosts()
-        store, resolved = resolve(ref.repo, ref.version, stores)
+    store, resolved = resolve_ref(ref, hosts)
     pinned = str(ref.with_version(resolved.version))
     if ref.version is None:
         warnings.warn(
