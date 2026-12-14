@@ -48,6 +48,7 @@ def test_findings_picks_classes_in_order_and_calibrates() -> None:
     t = [float(torch.sigmoid(torch.tensor(3.0))), 0.5]
     calibrated = Findings(select=[3, 1], thresholds=t)(logits=logits)["probs"]
     assert calibrated[0, 0].item() == pytest.approx(0.5)
+    assert calibrated.dtype == logits.dtype and calibrated.device == logits.device
     for bad in (
         {"select": []},
         {"select": [1, 1]},

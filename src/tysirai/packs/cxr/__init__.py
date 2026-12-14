@@ -58,7 +58,9 @@ def read_nih14(root: Path, rels: list[str]) -> dict[str, dict[str, Any]]:
             unknown = names - set(NIH14_FINDINGS) - {_NONE}
             if unknown or (_NONE in names and len(names) > 1):
                 raise ValueError(f"{row['Image Index']}: unexpected findings {sorted(names)}")
-            table[row["Image Index"]] = [int(n in names) for n in NIH14_FINDINGS]
+            image, vector = row["Image Index"], [int(n in names) for n in NIH14_FINDINGS]
+            if table.setdefault(image, vector) != vector:
+                raise ValueError(f"{image}: two rows with different findings")
     return {rel: {"findings": table[Path(rel).name]} for rel in rels if Path(rel).name in table}
 
 

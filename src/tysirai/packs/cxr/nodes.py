@@ -96,8 +96,6 @@ class Findings(Node):
         "probs": Tensor("B", "K", semantic="multilabel.probs"),
     }
 
-    thresholds: torch.Tensor
-
     def __init__(self, select: list[int], thresholds: list[float] | None = None) -> None:
         super().__init__()
         if not select or len(set(select)) != len(select) or min(select) < 0:
@@ -108,12 +106,12 @@ class Findings(Node):
             raise ValueError("thresholds: one in (0, 1) per selected class")
         self.select = list(select)
         self.register_buffer("index", torch.tensor(select), persistent=False)
-        values = torch.tensor(thresholds if thresholds is not None else [], dtype=torch.float64)
-        self.register_buffer("thresholds", values, persistent=False)
+        self.thresholds = list(thresholds or [])  # not a buffer: MPS has no float64
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         logits = inputs["logits"].index_select(1, self.index)
         probs = torch.sigmoid(logits)
-        if self.thresholds.numel():
-            probs = op_norm(probs.double(), self.thresholds).to(probs.dtype)
+        if self.thresholds:  # in float64 on the CPU, as the check against the original
+            t = torch.tensor(self.thresholds, dtype=torch.float64)
+            probs = op_norm(probs.cpu().double(), t).to(probs.device, probs.dtype)
         return {"logits": logits, "probs": probs}

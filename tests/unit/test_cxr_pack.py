@@ -39,6 +39,13 @@ def test_unexpected_findings_are_refused(tmp_path: Path, labels: str) -> None:
         read_nih14(copy(tmp_path, [("a.png", labels)]), ["a.png"])
 
 
+def test_two_rows_of_one_image_must_agree(tmp_path: Path) -> None:
+    same = copy(tmp_path / "same", [("a.png", "Mass"), ("a.png", "Mass")])
+    assert read_nih14(same, ["a.png"])["a.png"]["findings"][4] == 1
+    with pytest.raises(ValueError, match="two rows with different findings"):
+        read_nih14(copy(tmp_path / "other", [("a.png", "Mass"), ("a.png", "Atelectasis")]), [])
+
+
 def test_the_split_of_each_image_comes_from_the_list_files(tmp_path: Path) -> None:
     root = copy(tmp_path, [])
     (root / "train_val_list.txt").write_text("a.png\nb.png", encoding="utf-8")
