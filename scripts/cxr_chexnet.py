@@ -4,8 +4,9 @@
     python scripts/cxr_chexnet.py check CHECKPOINT FIDELITY_DIR
 
 `CHECKPOINT` is `model.pth.tar` of arnoweng/CheXNet (commit 63c159f9), a DenseNet-121 with a
-classifier of 14 outputs and a sigmoid, trained on NIH ChestX-ray14. It is a plain state dict,
-read with `torch.load(weights_only=True)`.
+classifier of 14 outputs and a sigmoid, trained on NIH ChestX-ray14. It is a pickle of torch
+before 0.4, read with the shared loader `tysirai.models.safety.load_checkpoint_bytes`: size bound,
+scan of its imports, then `torch.load(weights_only=True)`.
 
 1. `stage` writes the model folder `CheXNet-DenseNet121-CXR`: the graph (`cxr.TenCrop@1`,
    `cxr.DenseNet121Crops@1` with three channels and 14 outputs, `cxr.CropMean@1`), the weights, a
@@ -48,7 +49,11 @@ _OLD = re.compile(
 
 def checkpoint_state(path: str) -> dict[str, torch.Tensor]:
     """The network of the checkpoint with the key names of `torchvision.models.densenet121`."""
-    state = torch.load(path, map_location="cpu", weights_only=True)["state_dict"]
+    from tysirai.models.safety import load_checkpoint_bytes, read_limited
+
+    # `model.pth.tar` is a plain pickle, not a tar archive: it is scanned as a `.pth` file
+    name = Path(path).name.removesuffix(".tar")
+    state = load_checkpoint_bytes(read_limited(path), name, key="state_dict")
     out = {}
     for key, value in state.items():
         key = key.removeprefix("module.densenet121.")

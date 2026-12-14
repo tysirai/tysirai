@@ -1,0 +1,78 @@
+"""scripts/cxr_chexnet.py on a synthetic checkpoint with the key names of arnoweng/CheXNet: the
+keys are renamed to those of torchvision, and `stage` writes a model folder that loads and
+reproduces its fidelity set."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+import torch
+import torchvision
+from packaging.version import Version
+
+from tysirai.core.model import WEIGHTS_NAME
+from tysirai.models.safety import SAFE_TORCH
+from tysirai.packs.cxr import NIH14_FINDINGS
+
+SCRIPTS = Path(__file__).parents[2] / "scripts"
+_spec = importlib.util.spec_from_file_location("cxr_chexnet", SCRIPTS / "cxr_chexnet.py")
+assert _spec is not None and _spec.loader is not None
+cxr_chexnet = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(cxr_chexnet)
+
+pytestmark = pytest.mark.skipif(
+    Version(torch.__version__).release < SAFE_TORCH.release,
+    reason="pickle checkpoints are refused with torch below 2.6",
+)
+
+
+def old_name(key: str) -> str:
+    """The name of a torchvision DenseNet-121 key in the CheXNet checkpoint."""
+    key = cxr_chexnet.re.sub(r"(denselayer\d+\.(?:norm|relu|conv))([12])\.", r"\1.\2.", key)
+    return "module.densenet121." + key.replace("classifier.", "classifier.0.")
+
+
+@pytest.fixture(scope="module")
+def checkpoint(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, dict[str, torch.Tensor]]:
+    torch.manual_seed(0)
+    net = torchvision.models.densenet121(weights=None, num_classes=14)
+    # torch before 0.4 has no `num_batches_tracked`, so the checkpoint has none
+    state = {k: v for k, v in net.state_dict().items() if not k.endswith("num_batches_tracked")}
+    path = tmp_path_factory.mktemp("chexnet") / "model.pth.tar"
+    torch.save({"state_dict": {old_name(k): v for k, v in state.items()}, "epoch": 1}, path)
+    return path, state
+
+
+def test_keys_get_the_names_of_torchvision(checkpoint) -> None:
+    path, state = checkpoint
+    assert old_name("features.denseblock1.denselayer1.norm1.weight") == (
+        "module.densenet121.features.denseblock1.denselayer1.norm.1.weight"
+    )
+    assert old_name("classifier.bias") == "module.densenet121.classifier.0.bias"
+    got = cxr_chexnet.checkpoint_state(str(path))
+    assert got.keys() == state.keys()
+    assert all(torch.equal(got[k], state[k]) for k in state)
+
+
+def test_stage_writes_a_model_that_passes_its_fidelity_check(
+    checkpoint, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from safetensors.torch import load_file
+
+    from tysirai.models.fidelity import check_model
+
+    monkeypatch.syspath_prepend(str(SCRIPTS))  # `stage` imports scripts/cxr_models.py
+    cxr_chexnet.stage(str(checkpoint[0]), str(tmp_path))
+    folder = tmp_path / cxr_chexnet.NAME
+    classes = json.loads((folder / "fidelity" / "classes.json").read_text(encoding="utf-8"))
+    assert classes == list(NIH14_FINDINGS)
+    weights = load_file(folder / WEIGHTS_NAME)
+    assert torch.equal(
+        weights["nodes.net.net.classifier.weight"], checkpoint[1]["classifier.weight"]
+    )
+    card, report = check_model(str(folder))
+    assert card.name == f"tysirai/{cxr_chexnet.NAME}"
+    assert report.ok, report
