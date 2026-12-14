@@ -106,7 +106,7 @@ def test_split_turns_the_source_into_inputs_and_the_sinks_into_outputs() -> None
     ("change", "message"),
     [
         (lambda d: d["nodes"].pop("sink"), "at least one sink"),
-        (lambda d: d["nodes"].update(two={"type": "pipetest.Numbers@1"}), "exactly one source"),
+        (lambda d: d["nodes"].pop("numbers"), "at least one source"),
         (lambda d: d["nodes"]["double"].update(inputs={"x": "numbers:z"}), "no output 'z'"),
         (lambda d: d["nodes"]["numbers"].update(inputs={"a": "b"}), "takes no inputs"),
         (lambda d: d["nodes"]["sink"]["inputs"].update(z="nowhere:y"), "not a node output"),
@@ -118,6 +118,86 @@ def test_split_refuses_a_wrong_pipeline(change: Any, message: str) -> None:
     change(d)
     with pytest.raises(ValueError, match=message):
         split(d)
+
+
+@register_node("pipetest.Add@1")
+class Add(Node):
+    inputs: ClassVar[dict[str, Port]] = {"a": Tensor("B", "D"), "b": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": inputs["a"] + inputs["b"]}
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_two_sources_are_read_in_lockstep(stream: bool) -> None:
+    d = {
+        "schema": "graph/1",
+        "nodes": {
+            "left": {"type": "pipetest.Numbers@1", "args": {"n": 6}},
+            "right": {"type": "pipetest.Numbers@1", "args": {"n": 4}},
+            "add": {"type": "pipetest.Add@1", "inputs": {"a": "left:x", "b": "right:x"}},
+            "sink": {"type": "pipetest.Collect@1",
+                     "inputs": {"y": "add:y", "i": "left:index", "j": "right:index"}},
+        },
+    }  # fmt: skip
+    p = split(d)
+    assert p.inputs == {"left_x": "left_x", "right_x": "right_x"}
+    assert p.graph["inputs"] == {"left_x": "features", "right_x": "features"}
+    assert p.graph["nodes"]["add"]["inputs"] == {"a": "left_x", "b": "right_x"}
+    Collect.seen.clear()
+    counts = pipeline.run(d, device="cpu", stream=stream)
+    assert counts["processed"] == 4  # the shortest source ends the run
+    assert [(v["i"], v["j"]) for v in Collect.seen] == [(i, i) for i in range(4)]
+    assert [float(v["y"][0, 0]) for v in Collect.seen] == [2.0 * i for i in range(4)]
+
+
+@register_source("pipetest.Underscore@1")
+class Underscore:
+    types: ClassVar[dict[str, str]] = {"b_x": "features"}
+
+    def __iter__(self) -> Any:
+        yield {"b_x": torch.zeros(1, 2)}
+
+
+def test_two_sources_cannot_give_one_item_key() -> None:
+    d = {
+        "schema": "graph/1",
+        "nodes": {
+            "a": {"type": "pipetest.Underscore@1"},
+            "a_b": {"type": "pipetest.Numbers@1"},
+            "add": {"type": "pipetest.Add@1", "inputs": {"a": "a:b_x", "b": "a_b:x"}},
+            "sink": {"type": "pipetest.Collect@1", "inputs": {"y": "add:y"}},
+        },
+    }
+    with pytest.raises(ValueError, match=r"a:b_x and a_b:x are both the item key 'a_b_x'"):
+        split(d)
+
+
+def test_every_source_is_closed_when_one_close_fails() -> None:
+    from tysirai.runtime.pipeline import Zip
+
+    closed = []
+
+    class Part:
+        types: ClassVar[dict[str, str]] = {}
+
+        def __init__(self, name: str, fails: bool) -> None:
+            self.name, self.fails = name, fails
+
+        def __iter__(self) -> Any:
+            return iter([{}])
+
+        def close(self) -> None:
+            closed.append(self.name)
+            if self.fails:
+                raise OSError("cannot close")
+
+    for order in (("bad", "ok"), ("ok", "bad")):
+        closed.clear()
+        with pytest.raises(OSError, match="cannot close"):
+            Zip({n: Part(n, n == "bad") for n in order}).close()
+        assert sorted(closed) == ["bad", "ok"]
 
 
 def test_split_leaves_the_document_as_it_is() -> None:
@@ -460,6 +540,10 @@ def test_a_sink_cannot_write_the_source_or_another_sink(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="same file"):
         _check_paths(split(d))
     assert clip.read_bytes() == b"video"
+    d["nodes"]["log"]["args"]["path"] = str(tmp_path / "log.jsonl")
+    d["nodes"]["every2"] = {"type": "io.Video@1", "args": {"path": str(clip), "every": 2}}
+    _check_paths(split(d))  # two sources may read one file
+    del d["nodes"]["every2"]
     document = tmp_path / "pipeline.json"  # a sink on the pipeline file, the source elsewhere
     d["nodes"]["log"]["args"]["path"] = str(document)
     with pytest.raises(ValueError, match="log and the pipeline file"):

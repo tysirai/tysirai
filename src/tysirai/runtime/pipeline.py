@@ -127,6 +127,64 @@ class Pipeline:
     """Sink name to (type, args, port to `node:port` or `<source>:<port>`)."""
     outputs: dict[str, str] = field(default_factory=dict)
     """`node:port` read by a sink to the graph output that gives it."""
+    sources: dict[str, tuple[str, dict[str, Any]]] = field(default_factory=dict)
+    """Every source: name to (type, args). With several, their items are read in lockstep
+    and a port `p` of source `s` is the item key `s_p`."""
+
+    def key(self, source: str, port: str) -> str:
+        """The item key (and graph input) of a port of a source."""
+        return port if len(self.sources) <= 1 else f"{source}_{port}"
+
+
+class Zip:
+    """Several sources read in lockstep: one item of each per item, with the keys
+    `<source>_<port>`; the run ends with the shortest source. `time` is the latest time of
+    the item, for pacing."""
+
+    def __init__(self, parts: Mapping[str, Any]) -> None:
+        self.parts = dict(parts)
+        self.types = {
+            f"{n}_{p}": kind for n, s in self.parts.items() for p, kind in s.types.items()
+        }
+        self.values = tuple(
+            f"{n}_{v}" for n, s in self.parts.items() for v in getattr(s, "values", ())
+        )
+        self.paced = any(getattr(s, "paced", False) for s in self.parts.values())
+
+    @property
+    def fps(self) -> float | None:
+        rates = [r for s in self.parts.values() if (r := getattr(s, "fps", None))]
+        return min(rates) if rates else None
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        readers = {n: iter(s) for n, s in self.parts.items()}
+        try:
+            while True:
+                item: dict[str, Any] = {}
+                times = []
+                for name, reader in readers.items():
+                    part = next(reader, None)
+                    if part is None:
+                        return
+                    item.update({f"{name}_{k}": v for k, v in part.items()})
+                    if "time" in part:
+                        times.append(float(part["time"]))
+                if times:
+                    item["time"] = max(times)
+                yield item
+        finally:
+            _close_all(readers.values())  # a generator over a camera releases it
+
+    def close(self) -> None:
+        _close_all(self.parts.values())
+
+
+def _close_all(objects: Iterable[Any]) -> None:
+    """Close each object that can be closed; one that fails does not keep the others open."""
+    with contextlib.ExitStack() as stack:
+        for obj in objects:
+            if hasattr(obj, "close"):
+                stack.callback(obj.close)
 
 
 def apply_sets(raw: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
@@ -148,15 +206,23 @@ def split(raw: Mapping[str, Any]) -> Pipeline:
     _load_io()
     raw = copy.deepcopy(dict(raw))  # the caller's document stays as it is
     nodes = dict(raw.get("nodes", {}))
-    sources = [n for n, spec in nodes.items() if spec.get("type") in SOURCES]
-    if len(sources) != 1:
-        # shortcut: one source per pipeline; several (two cameras) when a pipeline needs them
-        raise ValueError(f"a pipeline needs exactly one source node, found {sorted(sources)}")
-    source = sources[0]
-    spec = nodes.pop(source)
-    if spec.get("inputs"):
-        raise ValueError(f"source {source!r} takes no inputs")
-    kind = SOURCES[spec["type"]]
+    names = [n for n, spec in nodes.items() if spec.get("type") in SOURCES]
+    if not names:
+        raise ValueError("a pipeline needs at least one source node")
+    specs = {n: nodes.pop(n) for n in names}
+    for name, spec in specs.items():
+        if spec.get("inputs"):
+            raise ValueError(f"source {name!r} takes no inputs")
+    kinds = {n: SOURCES[spec["type"]] for n, spec in specs.items()}
+    source, spec = names[0], specs[names[0]]
+    pipeline = Pipeline(source, spec["type"], dict(spec.get("args", {})), {}, {})
+    pipeline.sources = {n: (s["type"], dict(s.get("args", {}))) for n, s in specs.items()}
+    taken: dict[str, str] = {}
+    for name, kind in kinds.items():  # `a_b:c` and `a:b_c` would both be the key `a_b_c`
+        for port in [*kind.types, *getattr(kind, "values", ())]:
+            key = pipeline.key(name, port)
+            if taken.setdefault(key, f"{name}:{port}") != f"{name}:{port}":
+                raise ValueError(f"{taken[key]} and {name}:{port} are both the item key {key!r}")
     sinks = {n: nodes.pop(n) for n in [n for n, s in nodes.items() if s.get("type") in SINKS]}
     if not sinks:
         raise ValueError("a pipeline needs at least one sink node")
@@ -166,20 +232,22 @@ def split(raw: Mapping[str, Any]) -> Pipeline:
             producer, _, out = ref.partition(":")
             if producer in sinks:
                 raise ValueError(f"{name}.{port}: a sink gives no outputs ({ref!r})")
-            if producer == source:
-                if out not in kind.types:
-                    raise ValueError(f"{name}.{port}: {source!r} has no output {out!r}")
-                inputs[out] = out
-                node.setdefault("inputs", {})[port] = out
-    pipeline = Pipeline(source, spec["type"], dict(spec.get("args", {})), {}, inputs)
+            if producer in kinds:
+                if out not in kinds[producer].types:
+                    raise ValueError(f"{name}.{port}: {producer!r} has no output {out!r}")
+                key = pipeline.key(producer, out)
+                inputs[key] = key
+                node.setdefault("inputs", {})[port] = key
+    pipeline.inputs = inputs
     outputs: dict[str, str] = {}
     for name, sink in sinks.items():
         reads = dict(sink.get("inputs", {}))
         for port, ref in reads.items():
             producer, _, out = ref.partition(":")
-            if producer == source:
+            if producer in kinds:
+                kind = kinds[producer]
                 if out not in kind.types and out not in getattr(kind, "values", ()):
-                    raise ValueError(f"{name}.{port}: {source!r} has no output {out!r}")
+                    raise ValueError(f"{name}.{port}: {producer!r} has no output {out!r}")
             elif producer in sinks or producer not in nodes or not out:
                 raise ValueError(f"{name}.{port}: {ref!r} is not a node output")
             else:
@@ -191,8 +259,9 @@ def split(raw: Mapping[str, Any]) -> Pipeline:
         pipeline.sinks[name] = (sink["type"], dict(sink.get("args", {})), reads)
     if not inputs:
         raise ValueError(f"no node reads the source {source!r}")
+    types = {pipeline.key(n, p): t for n, kind in kinds.items() for p, t in kind.types.items()}
     graph = {k: v for k, v in raw.items() if k not in ("nodes", "inputs", "outputs")}
-    graph["inputs"] = {port: kind.types[port] for port in inputs}
+    graph["inputs"] = {key: types[key] for key in inputs}
     graph["nodes"] = nodes
     graph["outputs"] = {**dict(raw.get("outputs", {})), **{v: k for k, v in outputs.items()}}
     pipeline.graph, pipeline.outputs = graph, outputs
@@ -370,7 +439,9 @@ def provenance(model: Any) -> dict[str, Any]:
 
 def _value(ref: str, pipeline: Pipeline, item: Mapping[str, Any], out: Mapping[str, Any]) -> Any:
     producer, _, port = ref.partition(":")
-    return item.get(port) if producer == pipeline.source else out[pipeline.outputs[ref]]
+    if producer in pipeline.sources:
+        return item.get(pipeline.key(producer, port))
+    return out[pipeline.outputs[ref]]
 
 
 def run(
@@ -405,7 +476,8 @@ def run(
         model.executor.place({k: as_device(v) for k, v in placement.items()}, default=device)
     else:
         model.to(device)
-    source = SOURCES[pipeline.source_type](**pipeline.source_args)
+    parts = {n: SOURCES[kind](**args) for n, (kind, args) in pipeline.sources.items()}
+    source = parts[pipeline.source] if len(parts) == 1 else Zip(parts)
     kinds = pipeline.graph["inputs"]
     runner = _stream_executor(model, kinds) if stream else None  # checked before any sink opens
     context = RunContext(model, device)  # no stream yet: a `--do` command is applied at once
@@ -461,17 +533,18 @@ def run(
 
 
 def _check_paths(pipeline: Pipeline, document: str | Path | None = None) -> None:
-    """Refuse a sink path that is the source file, the pipeline file or the path of another
+    """Refuse a sink path that is a source file, the pipeline file or the path of another
     sink: opening it would truncate the video or the pipeline, or two sinks would write one
-    file."""
-    args = pipeline.source_args
-    camera = args.get("camera")
-    named = [("the pipeline file", document), (pipeline.source, args.get("path"))]
-    if isinstance(camera, os.PathLike) or (isinstance(camera, str) and "://" not in camera):
-        named.append((pipeline.source, camera))  # a stream URL is not a local file
-    named += [(name, args.get("path")) for name, (_, args, _) in pipeline.sinks.items()]
-    seen: list[tuple[str, Path]] = []
-    for name, value in named:
+    file. Two sources may read one file."""
+    read: list[tuple[str, Any]] = [("the pipeline file", document)]
+    for name, (_, args) in pipeline.sources.items():
+        camera = args.get("camera")
+        read.append((name, args.get("path")))
+        if isinstance(camera, os.PathLike) or (isinstance(camera, str) and "://" not in camera):
+            read.append((name, camera))  # a stream URL is not a local file
+    seen = [(n, Path(v)) for n, v in read if isinstance(v, (str, os.PathLike))]
+    for name, (_, args, _) in pipeline.sinks.items():
+        value = args.get("path")
         if not isinstance(value, (str, os.PathLike)):
             continue
         path = Path(value)

@@ -12,7 +12,7 @@ tysirai run examples/pipelines/face_demo_full.json --set video.path=clip.mp4 --d
 
 A pipeline file is a graph file (`schema: graph/1`, [graph format](graph-format.md)) without `inputs` and `outputs`:
 
-1. **One source node.** Its outputs are read as `<source>:<port>`, for example `video:images`.
+1. **One or more source nodes.** Their outputs are read as `<source>:<port>`, for example `video:images`.
 2. **Model nodes**, as in any graph, including `"type": "graph"` nodes with slots.
 3. **One or more sink nodes.** They read model outputs (`age:age:years`) and source values (`video:time`).
 
@@ -28,6 +28,8 @@ A pipeline file is a graph file (`schema: graph/1`, [graph format](graph-format.
 `io.Video@2` reads the frame rate of a camera from the capture that then gives the frames, so a sink that takes the rate of the source (`io.VideoWriter@1` without `fps`) records at the rate of the camera. `io.Video@1`, as released in 0.1.1, gives 30 for every camera; it still works unchanged. To move a pipeline file to the camera rate, change its source type to `io.Video@2`; for a file source the two give the same items and rate.
 
 With `realtime`, a file is read at its own frame rate in `--stream` mode, as a camera would give it.
+
+Several sources (two cameras, for example) are read in lockstep: each item has one frame of every source, and the run ends with the shortest one. Their graph inputs are named `<source>_<port>` (`left:images` becomes the input `left_images`); with one source the name is the port, as before. A file source paces the items at the latest time of the item, and the frame rate given to the sinks is the lowest of the sources.
 
 ## 3. Sinks
 
