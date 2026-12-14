@@ -496,6 +496,7 @@ def test_latency_times_one_image_at_a_time(env: dict[str, Any], monkeypatch) -> 
     assert result["n"] == 3 and result["warmup"] == 1 and result["batch_size"] == 1
     assert result["ms_per_crop_mean"] > 0 and result["ms_per_crop_median"] > 0
     assert result["peak_memory_gb"] is None and result["device"] == "cpu"
+    assert result["joules_per_crop"] is None and result["mean_power_w"] is None
     assert result["word_accuracy"] == 1.0 and result["torch"] == torch.__version__
     with pytest.raises(EvaluationError, match="needed"):
         latency.benchmark_latency(

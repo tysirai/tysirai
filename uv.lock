@@ -2329,6 +2329,15 @@ wheels = [
 ]
 
 [[package]]
+name = "nvidia-ml-py"
+version = "13.620.70"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/de/cc/d447db1c75fef213d800a872b82249ba0e4c6b2653cc7204c283954a62ee/nvidia_ml_py-13.620.70.tar.gz", hash = "sha256:47bec673ded939be02a019da44d0fbe241af2f257679e7dbe15b569fb1547ffb", size = 57882, upload-time = "2026-12-10T15:23:08.436Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/06/2d/ed933f51fb38d0a4e72e2fa148aafcb5a0158a96f115639f1693f4af782e/nvidia_ml_py-13.620.70-py3-none-any.whl", hash = "sha256:fc0f62c93a180e6b19ab3f95942aca08d6139ed4208968c95863af499605d201", size = 58480, upload-time = "2026-12-10T15:23:07.567Z" },
+]
+
+[[package]]
 name = "onnx"
 version = "1.23.2"
 source = { registry = "https://pypi.org/simple" }
@@ -4890,6 +4899,9 @@ mcp = [
     { name = "mcp" },
     { name = "pillow" },
 ]
+monitor = [
+    { name = "xpustat", extra = ["nvidia"] },
+]
 onnx = [
     { name = "onnx" },
     { name = "onnxruntime" },
@@ -5027,8 +5039,9 @@ requires-dist = [
     { name = "transformers", extras = ["kernels"], marker = "extra == 'vlm'", specifier = ">=5.18" },
     { name = "typer", specifier = ">=0.12" },
     { name = "types-pyyaml", marker = "extra == 'dev'" },
+    { name = "xpustat", extras = ["nvidia"], marker = "extra == 'monitor'", specifier = ">=0.7.3" },
 ]
-provides-extras = ["hf", "vision", "text", "face", "seg", "cxr", "audio", "video", "tracking", "vlm", "train", "classical", "data", "report", "jax", "tensorflow", "onnx", "tflite", "dev", "mcp"]
+provides-extras = ["hf", "vision", "text", "face", "seg", "cxr", "audio", "video", "tracking", "monitor", "vlm", "train", "classical", "data", "report", "jax", "tensorflow", "onnx", "tflite", "dev", "mcp"]
 
 [package.metadata.requires-dev]
 docs = [{ name = "zensical", specifier = ">=0.1.6" }]
@@ -5078,6 +5091,23 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/20/e2/3f823c1394acf9e22d1f0e700d0edf3398209e99c04f69bcd50c279913ea/virtualenv-21.15.14.tar.gz", hash = "sha256:6c6e7aaf88064767c75c32a9df92eaa425cee5db4cc21caf031a78d89375d57f", size = 5737917, upload-time = "2026-11-27T23:02:28.548Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7e/71/1c7c4f72f4df10ef3cfe443631cdc0bae881a8abcb6bc87f2f442113dbd8/virtualenv-21.15.14-py3-none-any.whl", hash = "sha256:816503d7826a2269abc03f7f0dd48ffd3b63db1958a7a3cbeea5a70dd7fe0ff1", size = 5751246, upload-time = "2026-11-27T23:02:25.785Z" },
+]
+
+[[package]]
+name = "xpustat"
+version = "0.7.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "psutil" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/bc/85/32f61958688a16401e97c115dc65db83dfd4882a09f633dd697bded81f14/xpustat-0.7.3.tar.gz", hash = "sha256:c5d6f8cfb905ff34af1b92540f29f060279bcdff2e794a3c5560113c53a3120b", size = 177666, upload-time = "2026-12-13T18:24:12.28Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8d/66/21d8170579dc557698f19f4064bcf7a66b818eb4b6b0f117210b202ac463/xpustat-0.7.3-py3-none-any.whl", hash = "sha256:f6d770bc7ad74d10278f2a7c2234d6a3b6d4b31e487f15f1a0c839e5285049ce", size = 144713, upload-time = "2026-12-13T18:24:10.781Z" },
+]
+
+[package.optional-dependencies]
+nvidia = [
+    { name = "nvidia-ml-py" },
 ]
 
 [[package]]

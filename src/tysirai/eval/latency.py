@@ -9,8 +9,10 @@ times. Each image is timed around the call the evaluator makes (`evaluator._pred
 time includes the conversion to a tensor, the copy to the device and the model's own
 preprocessing and decoding, but not the reading of the dataset. Peak memory is the most memory
 allocated by torch on the GPU during the timed passes (weights included); `None` on the CPU.
+Energy is the difference of the energy counter of the device (`devices.energy_j`, extra
+`monitor`) over the timed passes, per image and as a mean power; `None` without a counter.
 
-Built on: torch, the evaluator and the local data registry.
+Built on: torch, the evaluator and the local data registry; xpustat for the energy.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from tysirai.devices import (
     as_device,
     default_device,
     device_name,
+    energy_j,
     peak_memory_gb,
     reset_peak_memory,
     synchronize,
@@ -92,8 +95,11 @@ def benchmark_latency(
         for image in images[:warmup]:
             timed(image)
         reset_peak_memory(torch_device)
+        before, start = energy_j(torch_device), time.perf_counter()
         passes = [[timed(image) for image in images[warmup:]] for _ in range(repeats)]
+        seconds, after = time.perf_counter() - start, energy_j(torch_device)
     times = [ms for one in passes for ms, _ in one]
+    joules = None if before is None or after is None else after - before
     score = protocol.score(entry, [text for _, text in passes[0]], list(labels))
     return {
         "model": name,
@@ -107,6 +113,8 @@ def benchmark_latency(
         "ms_per_crop_median": statistics.median(times),
         "ms_per_crop_p90": statistics.quantiles(times, n=10)[-1],
         "peak_memory_gb": peak_memory_gb(torch_device),
+        "joules_per_crop": None if joules is None else joules / len(times),
+        "mean_power_w": None if joules is None else joules / seconds,
         "word_accuracy": score.word_accuracy,  # of the first pass: a check that the model works
         "device": device_name(torch_device),
         "torch": torch.__version__,
