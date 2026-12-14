@@ -301,3 +301,11 @@ def test_stream_arguments_are_checked_and_strings_redacted(tmp_path: Path) -> No
     model = root / "model"
     model.mkdir()
     tools._reference("file://" + ("/" if model.drive else "") + model.as_posix())  # file:///C:/...
+
+
+def test_two_sinks_with_one_file_name_are_refused(tmp_path: Path) -> None:
+    twin = {**pipeline_doc()["nodes"]["log"], "args": {"path": "other/out.jsonl"}}
+    tools, _ = started(tmp_path, pipeline_doc(twin=twin))
+    with pytest.raises(ToolError, match=r"two sinks write out\.jsonl"):
+        tools.stream_start("pipe.json")
+    assert tools._sessions == {}

@@ -402,7 +402,7 @@ def test_a_closed_pinned_link_refuses_values_and_a_scalar_is_not_a_vector() -> N
     gate = threading.Event()
 
     def source():
-        yield {"x": torch.ones(1, 1)}
+        yield {"x": torch.ones(1)}  # rank one: the trailing shapes of a scalar match
         assert gate.wait(5)
 
     runner = threading.Thread(target=lambda: list(stream.run(source())))
@@ -410,7 +410,7 @@ def test_a_closed_pinned_link_refuses_values_and_a_scalar_is_not_a_vector() -> N
     assert stream.active.wait(5)
     try:
         with pytest.raises(ValueError, match="is expected"):
-            stream.swap_constant("r:y", torch.tensor(1.0))  # 0-d for (1, 1)
+            stream.swap_constant("r:y", torch.tensor(1.0))  # 0-d for (1,)
     finally:
         gate.set()
         runner.join(5)

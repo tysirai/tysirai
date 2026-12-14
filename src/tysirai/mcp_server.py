@@ -221,6 +221,8 @@ class Tools:
                 if not isinstance(args.get("path"), str):
                     raise ToolError(f"{name}: a sink needs its path")
                 args["path"] = str(folder / Path(args["path"]).name)
+                if args["path"] in {str(self.roots[0] / p) for p in sinks.values()}:
+                    raise ToolError(f"{name}: two sinks write {Path(args['path']).name}")
                 sinks[name] = (Path("streams") / session / Path(args["path"]).name).as_posix()
                 if kind == "io.JSONL@1":
                     jsonl.append(name)
