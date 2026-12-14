@@ -15,12 +15,16 @@ Tools of the first version:
    `stack:<server>-N` for `run`, with the licenses of each component.
 6. `evaluate` and `run_status`, only with `--allow-evaluate`: start an evaluation of a pinned
    model on a protocol in the background, then read its progress and its metrics.
+6. `stream_start`, `stream_read`, `stream_command` and `stream_stop`, only with
+   `--allow-stream`: run a pipeline file in `stream` mode, read the lines of its JSONL sinks,
+   pause, resume, set an argument or swap a constant, and stop it.
 
 Rules (7.7, items 5 and 6): `trust_code` is always false; a model name must be pinned
 (`org/name@v1`, `hf://org/name@v1`) or a `file://` folder under a root; files are read only
 under the `--root` folders and no URL is fetched; nothing is trained or published, and nothing
-is written except the run folders of `evaluate` when it is allowed. Over HTTP the server binds
-to the local machine only, since it has no authentication.
+is written except the run folders of `evaluate` and the session folders of the stream
+sessions (`streams/<session>/` under the first root) when they are allowed. Over HTTP the
+server binds to the local machine only, since it has no authentication.
 
 The tools are plain methods of `Tools`, so they are tested without a transport; `build_server`
 registers them on the `MCPServer` of the official SDK.
@@ -30,7 +34,9 @@ Built on: mcp (MCPServer), tysirai.api (fetch, load), the catalogs, pillow.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import queue
 import re
 import threading
 import uuid
@@ -46,6 +52,14 @@ MAX_VALUES = 4096
 """A tensor output with more values is returned as its shape and type only (7.7, item 5.2)."""
 
 MAX_PENDING = 8
+STREAM_SINKS = frozenset({"io.JSONL@1", "io.VideoWriter@1"})
+"""The sinks of a stream session: they write only their `path`, which the server moves into
+the folder of the session."""
+STREAM_COMMANDS = frozenset({"pause", "resume", "set", "swap"})
+"""Live commands an agent may send; registered commands (`gallery DIR`) may read paths."""
+MAX_LINES = 1000
+MAX_COMMANDS = 64
+"""Live commands that may wait for the pipeline of a session; a later one is refused."""
 """Evaluations queued or running at once; `evaluate` refuses more."""
 
 MAX_STACKS = 8
@@ -59,7 +73,9 @@ class ToolError(ValueError):
 class Tools:
     """The tools of the server, for the files under `roots`."""
 
-    def __init__(self, roots: list[Path], *, allow_evaluate: bool = False) -> None:
+    def __init__(
+        self, roots: list[Path], *, allow_evaluate: bool = False, allow_stream: bool = False
+    ) -> None:
         if not roots:
             raise ToolError("at least one --root folder is needed")
         self.roots = [Path(r).expanduser().resolve() for r in roots]
@@ -75,6 +91,8 @@ class Tools:
         self._composed = 0
         self._server = uuid.uuid4().hex[:8]  # a stack name of an earlier server is unknown here
         self._admitting = threading.Lock()  # the count of pending jobs and the insert together
+        self.allow_stream = allow_stream
+        self._sessions: dict[str, dict[str, Any]] = {}
 
     # --- search and describe ---------------------------------------------------------------
 
@@ -295,6 +313,294 @@ class Tools:
                 del self._stacks[old], self._models[old]
         return {"valid": True, "model": name, "ports": ports, "components": components}
 
+    # --- stream sessions -------------------------------------------------------------------
+
+    def stream_start(
+        self, path: str, device: str | None = None, slots: dict[str, str] | None = None
+    ) -> dict[str, Any]:
+        """Run a pipeline file under the roots in `stream` mode, in the background (TYSIR.md
+        7.7, item 9.2). Its source reads a file under the roots or a local camera; its sinks
+        (JSONL and video) write into `streams/<session>/` under the first root, under the file
+        names they give. One session runs at a time: they share the device."""
+        from tysirai.core.schema import SchemaError, read_raw
+        from tysirai.runtime.pipeline import SINKS, SOURCES, _load_io
+
+        if not self.allow_stream:
+            raise ToolError("stream sessions are off: start the server with --allow-stream")
+        file = self._file(path)
+        try:
+            raw = read_raw(file)
+        except (SchemaError, OSError, ValueError) as exc:  # its text holds the absolute path
+            raise ToolError(self._redact(str(exc))) from None
+        _load_io()
+        session = uuid.uuid4().hex[:12]
+        folder = self.roots[0] / "streams" / session
+        if not folder.resolve().is_relative_to(self.roots[0]):  # a linked streams/ leads out
+            raise ToolError("streams/ of the first --root points outside it")
+        nodes = raw.get("nodes", {}) if isinstance(raw, dict) else {}
+        sinks: dict[str, str] = {}
+        jsonl: list[str] = []  # by type: io.JSONL@1 writes any file name
+        for name, spec in nodes.items():
+            kind, args = spec.get("type"), spec.setdefault("args", {})
+            if kind in SOURCES:
+                camera = args.get("camera")
+                if camera is not None and (
+                    isinstance(camera, bool) or not isinstance(camera, int | str)
+                ):
+                    raise ToolError(f"{name}: camera is a device number or a file under the roots")
+                for key in ("path", "camera"):
+                    value = args.get(key)
+                    if isinstance(value, str):  # a camera number stays: a local device
+                        args[key] = str(self._beside(file, value))
+            elif kind in SINKS:
+                if kind not in STREAM_SINKS:
+                    raise ToolError(f"{name}: a stream session writes {sorted(STREAM_SINKS)} only")
+                if not isinstance(args.get("path"), str):
+                    raise ToolError(f"{name}: a sink needs its path")
+                args["path"] = str(folder / Path(args["path"]).name)
+                if args["path"] in {str(self.roots[0] / p) for p in sinks.values()}:
+                    raise ToolError(f"{name}: two sinks write {Path(args['path']).name}")
+                sinks[name] = (Path("streams") / session / Path(args["path"]).name).as_posix()
+                if kind == "io.JSONL@1":
+                    jsonl.append(name)
+            elif (
+                spec.get("type") == "graph"
+                and isinstance(spec.get("source"), str)
+                and not spec["source"].startswith("${")
+            ):
+                self._reference(spec["source"])
+        # the defaults too, even when overridden: composing loads them before the overrides
+        for value in [*(raw.get("slots") or {}).values(), *(slots or {}).values()]:
+            self._reference(value)  # checked before any fetch
+        fetching = sorted(
+            f"{n}: {spec.get('type')}"
+            for n, spec in nodes.items()
+            if spec.get("type") not in (None, "graph", *SOURCES, *SINKS)
+            and _fetching_type(spec["type"])
+        )
+        if fetching:  # as for compose: their repository would bypass the pinned components
+            raise ToolError(f"nodes that fetch their own weights go in a pinned model: {fetching}")
+        commands: queue.Queue[str | None] = queue.Queue(MAX_COMMANDS)
+        state: dict[str, Any] = {
+            "session": session,
+            "state": "running",
+            "sinks": sinks,
+            "_jsonl": jsonl,
+        }
+        with self._admitting:
+            if any(s["state"] == "running" for s in self._sessions.values()):
+                raise ToolError("a stream session is running; stop it first")
+            self._sessions[session] = state
+        thread = threading.Thread(
+            target=self._stream, args=(state, raw, device, slots, commands), daemon=True
+        )
+        state["_commands"], state["_thread"] = commands, thread
+        state["_stopping"] = threading.Event()
+        try:
+            thread.start()
+        except RuntimeError:  # no thread for the worker: free the slot for a later start
+            with self._admitting:
+                del self._sessions[session]
+            raise ToolError("the server cannot start the session now; try again later") from None
+        return {"session": session, "state": "running", "sinks": sinks}
+
+    def stream_read(
+        self, session: str, sink: str | None = None, offset: int = 0, limit: int = 100
+    ) -> dict[str, Any]:
+        """The state of a session (running, done with its counts, failed with the error) and
+        the complete lines of a JSONL sink from line `offset`, at most `limit` of them."""
+        state = self._session(session)
+        jsonl = state["_jsonl"]
+        public = {k: v for k, v in state.items() if not k.startswith("_")}
+        if offset < 0 or not 1 <= limit <= MAX_LINES:
+            raise ToolError(f"offset must be 0 or more and limit from 1 to {MAX_LINES}")
+        if sink is None and not jsonl:  # video sinks only: the state alone
+            return {**public, "sink": None, "lines": [], "next": offset}
+        if sink is None:
+            if len(jsonl) != 1:
+                raise ToolError(f"name the sink to read, one of {sorted(jsonl)}")
+            sink = jsonl[0]
+        if sink not in jsonl:
+            raise ToolError(f"{sink}: no such JSONL sink, expected one of {sorted(jsonl)}")
+        lines: list[Any] = []
+        file = self.roots[0] / state["sinks"][sink]
+        if file.is_file():
+            with file.open("rb") as handle:  # a line being written may end inside a character
+                for i, line in enumerate(handle):
+                    if i < offset:
+                        continue
+                    if not line.endswith(b"\n") or len(lines) == limit:
+                        break  # a line being written is read next time
+                    # a component given as a folder names where it is: shown as <root>
+                    lines.append(self._redacted(json.loads(line)))
+        return {**public, "sink": sink, "lines": lines, "next": offset + len(lines)}
+
+    def stream_command(self, session: str, line: str) -> dict[str, Any]:
+        """Send a live command: `pause`, `resume`, `set NODE.ARG VALUE` or `swap KEY VALUE`."""
+        state = self._session(session)
+        word = line.split(None, 1)[0] if line.strip() else ""
+        if word not in STREAM_COMMANDS:
+            raise ToolError(f"expected one of {sorted(STREAM_COMMANDS)}; stop with stream_stop")
+        if state["state"] != "running":
+            raise ToolError(f"{session} is {state['state']}")
+        if word == "set":  # tuning values only: no name, file or checksum of a model
+            parts = line.split()
+            try:
+                value = json.loads(parts[2]) if len(parts) == 3 else None
+            except json.JSONDecodeError:
+                value = None
+            node, _, arg = parts[1].partition(".") if len(parts) > 1 else ("", "", "")
+            if not (node and arg) or isinstance(value, bool) or not isinstance(value, int | float):
+                raise ToolError("set takes NODE.ARG and a number")
+        try:
+            state["_commands"].put_nowait(line)
+        except queue.Full:
+            raise ToolError(f"{MAX_COMMANDS} commands wait already; send it again later") from None
+        return {"session": session, "sent": line}
+
+    def stream_stop(self, session: str, wait: float = 30.0) -> dict[str, Any]:
+        """Stop a session: no new frame is read, those in flight finish and the sinks close.
+        Waits up to `wait` seconds for the end, then gives the state."""
+        state = self._session(session)
+        if state["state"] == "running":
+            state["_stopping"].set()
+            with contextlib.suppress(queue.Full):  # a full queue: the flag stops it alone
+                state["_commands"].put_nowait("cancel")
+            state["_thread"].join(timeout=max(0.0, min(wait, 300.0)))
+        return {k: v for k, v in state.items() if not k.startswith("_")}
+
+    def _redact(self, text: str) -> str:
+        """`text` with each root given as `<root>`: as written, in POSIX form, and escaped as in a
+        repr (the paths of an OSError) or in JSON (the lines of a sink)."""
+        for root in self.roots:
+            plain, posix = str(root), root.as_posix()
+            slashed = plain.replace("\\", "\\\\")
+            forms = {plain, posix, slashed, slashed.replace("'", "\\'"), json.dumps(plain)[1:-1]}
+            for form in sorted(forms, key=len, reverse=True):  # the escaped forms first
+                text = text.replace(form, "<root>")
+        return text
+
+    def _redacted(self, value: Any) -> Any:
+        """A decoded JSON value with `_redact` applied to every string in it."""
+        if isinstance(value, str):
+            return self._redact(value)
+        if isinstance(value, list):
+            return [self._redacted(v) for v in value]
+        if isinstance(value, dict):
+            return {k: self._redacted(v) for k, v in value.items()}
+        return value
+
+    def _beside(self, file: Path, value: str) -> Path:
+        """A file named by a pipeline file, read from its folder when relative; under the roots.
+        Errors give the path as the pipeline wrote it, not where the roots are."""
+        if "://" in value:
+            raise ToolError(f"{value}: only local files under the roots are read, not URLs")
+        path = Path(value).expanduser()
+        path = (path if path.is_absolute() else file.parent / path).resolve()
+        if not any(path.is_relative_to(root) for root in self.roots):
+            raise ToolError(f"{value}: outside the --root folders")
+        if not path.is_file():
+            raise ToolError(f"{value}: no such file")
+        return path
+
+    def _session(self, session: str) -> dict[str, Any]:
+        if not self.allow_stream:
+            raise ToolError("stream sessions are off: start the server with --allow-stream")
+        if session not in self._sessions:
+            raise ToolError(f"{session}: no such session")
+        return self._sessions[session]
+
+    def _reference(self, name: str) -> None:
+        """A model reference of a pipeline: pinned, or a folder under the roots; not fetched."""
+        from tysirai.core.compose import ORACLE
+
+        if name.startswith("file://"):
+            from tysirai.hosts.names import RefError, parse_ref
+
+            try:  # as the loader reads it (file:///C:/... on Windows)
+                path = parse_ref(name).path
+            except RefError as exc:
+                raise ToolError(str(exc)) from None
+            assert path is not None
+            folder = Path(path).expanduser().resolve()
+            if not any(folder.is_relative_to(root) for root in self.roots):
+                raise ToolError(f"{name}: outside the --root folders")
+            _no_links_out(folder, name)
+        elif not name.startswith(ORACLE):
+            _pinned(name)
+        if not name.startswith(ORACLE):
+            self._component_card(name)
+
+    def _component_card(self, name: str) -> None:
+        """Refuse a component whose graph names code outside the registered types, or holds
+        nodes that fetch files by themselves without a card (as compose does). Its graph and
+        file list are read, not its weights."""
+        from tysirai.api import resolve_ref
+        from tysirai.core.model import IntegrityError, untrusted_types
+        from tysirai.core.schema import SchemaError, load_document
+        from tysirai.hosts.base import FileReader, HostError
+        from tysirai.hosts.names import RefError, parse_ref
+        from tysirai.models.cards import CARD_NAME
+
+        try:
+            ref = parse_ref(name)
+            if ref.kind == "file":
+                assert ref.path is not None
+                folder = Path(ref.path).expanduser().resolve()
+                data, carded = (folder / CONFIG_NAME).read_bytes(), (folder / CARD_NAME).is_file()
+            else:
+                store, resolved = resolve_ref(ref)  # the host the run loads it from
+                if not isinstance(store, FileReader):
+                    return  # read whole at the run; such a host serves published models only
+                data, carded = store.read_file(resolved, CONFIG_NAME), CARD_NAME in resolved.files
+            raw = json.loads(data)
+            if not isinstance(raw, dict):  # a string would be read as a path
+                raise ValueError("not a graph")
+            doc = load_document(raw)
+        except (RefError, HostError, OSError, IntegrityError, SchemaError, ValueError):
+            raise ToolError(f"{name}: the graph of the component cannot be read") from None
+        risky = untrusted_types(doc)
+        if risky:
+            raise ToolError(f"{name}: it names code outside the registered node types: {risky}")
+        if not carded and _fetching(doc):
+            raise ToolError(
+                f"{name}: it has nodes that fetch files by themselves {_fetching(doc)}, "
+                "so it needs a card with their licenses"
+            )
+
+    def _stream(
+        self,
+        state: dict[str, Any],
+        raw: dict[str, Any],
+        device: str | None,
+        slots: dict[str, str] | None,
+        commands: queue.Queue[str | None],
+    ) -> None:
+        from tysirai.runtime.pipeline import run
+
+        def lines() -> Any:
+            while (line := commands.get()) is not None:
+                if state["_stopping"].is_set():  # a stop goes before the commands still queued
+                    yield "cancel"
+                    return
+                yield line
+
+        try:
+            counts = run(  # the stop flag also stops the source directly, before any read
+                raw, stream=True, device=device, slots=slots, commands=lines(),
+                stop=state["_stopping"],
+            )  # fmt: skip
+            state.update(state="done", counts=counts)
+        except Exception as exc:  # the agent reads the failure through stream_read
+            state.update(state="failed", error=f"{type(exc).__name__}: {self._redact(str(exc))}")
+        finally:
+            while True:  # the commands never read are dropped, then the thread ends
+                try:
+                    commands.get_nowait()
+                except queue.Empty:
+                    break
+            commands.put(None)  # ends the command thread of the pipeline
+
     # --- evaluate and run_status ------------------------------------------------------------
 
     def evaluate(
@@ -415,9 +721,7 @@ class Tools:
             folder = Path(ref.path).expanduser().resolve()
             if not any(folder.is_relative_to(root) for root in self.roots):
                 raise ToolError(f"{name}: outside the --root folders")
-            for child in folder.rglob("*"):  # a link must not lead the readers out of the folder
-                if not child.resolve().is_relative_to(folder):
-                    raise ToolError(f"{name}: {child.name} points outside the model folder")
+            _no_links_out(folder, name)
             return folder, f"file://{folder.as_posix()}"
         if ref.version is None or ref.version == LATEST:
             raise ToolError(f"{name}: give a pinned version, for example {ref.repo}@v1")
@@ -509,21 +813,28 @@ def _trusted_graph(doc: Any) -> Any:
     return Graph.build(doc)
 
 
+def _no_links_out(folder: Path, name: str) -> None:
+    """Refuse a model folder with a link that leads the readers out of it."""
+    for child in folder.rglob("*"):
+        if not child.resolve().is_relative_to(folder):
+            raise ToolError(f"{name}: {child.name} points outside the model folder")
+
+
 def _model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
     """The licenses of the card of a published model, read alone through the current hosts
     (not the weights), and `None`; or `None` and why they could not be read. A model without
     a card has no licenses: it matches no license."""
     import yaml
 
+    from tysirai.api import resolve_ref
     from tysirai.core.model import IntegrityError
     from tysirai.hosts.base import FileReader, HostError, NotFoundError
     from tysirai.hosts.names import RefError, parse_ref
-    from tysirai.hosts.resolver import open_hosts, resolve
     from tysirai.models.cards import CARD_NAME, CardError, ModelCard
 
     try:
         ref = parse_ref(name)
-        store, resolved = resolve(ref.repo, ref.version, open_hosts())
+        store, resolved = resolve_ref(ref)
         if CARD_NAME not in resolved.files:
             return None, None
         if not isinstance(store, FileReader):
@@ -614,17 +925,22 @@ def _details(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def build_server(
-    roots: list[Path], expose: list[str] | tuple[str, ...] = (), *, allow_evaluate: bool = False
+    roots: list[Path],
+    expose: list[str] | tuple[str, ...] = (),
+    *,
+    allow_evaluate: bool = False,
+    allow_stream: bool = False,
 ) -> Any:
     """The `MCPServer` with the five tools, for the files under `roots`, one tool for each
     pinned model of `expose` (loaded now, so a wrong name stops the start), and `evaluate` and
-    `run_status` when `allow_evaluate` is set."""
+    `run_status` when `allow_evaluate` is set, and the stream session tools when `allow_stream`
+    is set."""
     from mcp.server.mcpserver import MCPServer
     from mcp.server.mcpserver.exceptions import ToolError as SDKToolError
 
     from tysirai import __version__
 
-    tools = Tools(roots, allow_evaluate=allow_evaluate)
+    tools = Tools(roots, allow_evaluate=allow_evaluate, allow_stream=allow_stream)
 
     def answer(call: Callable[[], Any]) -> Any:
         """The result of a tool, or its error as a message the agent can read (the SDK hides
@@ -699,6 +1015,38 @@ def build_server(
             """The state of an evaluation job: queued, running, done (run id, folder, metrics)
             or failed (error), with its progress messages."""
             return answer(lambda: tools.run_status(job))
+
+    if allow_stream:
+        taken |= {"stream_start", "stream_read", "stream_command", "stream_stop"}
+
+        @server.tool()
+        def stream_start(
+            path: str, device: str | None = None, slots: dict[str, str] | None = None
+        ) -> dict:
+            """Run a pipeline file under the roots in stream mode, in the background. Its sinks
+            (JSONL, video) write into streams/<session>/ under the first root. Returns the
+            session id and the sink files."""
+            return answer(lambda: tools.stream_start(path, device, slots))
+
+        @server.tool()
+        def stream_read(
+            session: str, sink: str | None = None, offset: int = 0, limit: int = 100
+        ) -> dict:
+            """The state of a session (running, done, failed) and the lines of a JSONL sink
+            from line `offset`; pass `next` as the offset of the following call."""
+            return answer(lambda: tools.stream_read(session, sink, offset, limit))
+
+        @server.tool()
+        def stream_command(session: str, line: str) -> dict:
+            """Send a live command: pause, resume, set NODE.ARG VALUE or swap KEY VALUE (a JSON
+            value for a CONSTANT link)."""
+            return answer(lambda: tools.stream_command(session, line))
+
+        @server.tool()
+        def stream_stop(session: str, wait: float = 30.0) -> dict:
+            """Stop a session (no new frame; those in flight finish; the sinks close) and give
+            its state after up to `wait` seconds."""
+            return answer(lambda: tools.stream_stop(session, wait))
 
     def reported(fn: Callable[..., Any]) -> Callable[..., Any]:
         def call(files: list[str]) -> Any:
@@ -776,12 +1124,28 @@ def model_tool(tools: Tools, name: str) -> tuple[Callable[..., Any], str, str]:
     return run, tool, description
 
 
+def _fetching_type(kind: str) -> bool:
+    """True for a registered node type that fetches files by itself (`Node.fetches`); an
+    unknown type is left to the run, which refuses it."""
+    from tysirai.core.registry import REGISTRY
+    from tysirai.core.versions import parse_type_name
+
+    try:
+        name = parse_type_name(kind).name
+    except ValueError:
+        return False
+    if name not in {n.rpartition("@")[0] for n in REGISTRY.names()}:
+        return False  # never imported here: resolving a dotted name would run its module
+    try:
+        return bool(REGISTRY.resolve(kind).node_class.fetches)
+    except LookupError:
+        return False
+
+
 def _fetching(doc: Any) -> list[str]:
     """The nodes of a graph document that fetch files by themselves (`Node.fetches`)."""
-    from tysirai.core.registry import REGISTRY
-
     return sorted(
         f"{n}: {s.type}"
         for n, s in doc.nodes.items()
-        if s.type != "graph" and REGISTRY.resolve(s.type).node_class.fetches
+        if s.type != "graph" and _fetching_type(s.type)
     )

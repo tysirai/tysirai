@@ -111,6 +111,7 @@ class JSONL:
         self.file = open(self.path, "w", encoding="utf-8")  # noqa: SIM115 (closed by close)
         if line is not None:
             self.file.write(line.decode())
+            self.file.flush()
 
     def _line(self, data: dict[str, Any]) -> None:
         self.file.write(json.dumps(data, ensure_ascii=False) + "\n")
@@ -119,6 +120,7 @@ class JSONL:
         data = {k: plain(v) for k, v in values.items()}
         if self.rows is None:
             self._line(data)
+            self.file.flush()  # a reader follows the log while the run goes on
             return
         if self.rows not in data:
             raise ValueError(f"io.JSONL@1: rows {self.rows!r} is not an input")
@@ -127,6 +129,7 @@ class JSONL:
             self._line(
                 {k: v[i] if isinstance(v, list) and len(v) == n else v for k, v in data.items()}
             )
+        self.file.flush()
 
     def close(self) -> None:
         if self.file is not None:

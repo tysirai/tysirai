@@ -389,6 +389,33 @@ def test_a_swap_pins_all_the_readers_or_none() -> None:
     assert not good.pinned and torch.equal(good.get()[1], torch.zeros(1, 2))  # left unchanged
 
 
+def test_a_closed_pinned_link_refuses_values_and_a_scalar_is_not_a_vector() -> None:
+    from tysirai.runtime.links import Closed, Link, pin
+
+    link = Link("CONSTANT")
+    link.put((0, torch.zeros(3)))
+    pin([link], torch.ones(3))
+    link.close()
+    with pytest.raises(Closed):
+        link.put((1, torch.zeros(3)))
+    stream = StreamExecutor(graph({"edges": {"r:y": {"policy": "CONSTANT"}}}))
+    gate = threading.Event()
+
+    def source():
+        yield {"x": torch.ones(1)}  # rank one: the trailing shapes of a scalar match
+        assert gate.wait(5)
+
+    runner = threading.Thread(target=lambda: list(stream.run(source())))
+    runner.start()
+    assert stream.active.wait(5)
+    try:
+        with pytest.raises(ValueError, match="is expected"):
+            stream.swap_constant("r:y", torch.tensor(1.0))  # 0-d for (1,)
+    finally:
+        gate.set()
+        runner.join(5)
+
+
 @register_node("streamtest.Shift@1")
 class Shift(Node):
     """`y = x + shift`, with `shift` one row (1, D) for all the rows of `x`."""

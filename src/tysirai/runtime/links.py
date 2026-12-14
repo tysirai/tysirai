@@ -70,6 +70,8 @@ class Link:
             elif self.policy == "FIFO":
                 self._cond.wait_for(lambda: self.closed or len(self.items) < self.size)
             elif self.policy == "CONSTANT":
+                if self.closed:
+                    raise Closed
                 if (item is END or self.pinned) and self.items:
                     return  # the last (or swapped) value stays readable
                 self.items.clear()
