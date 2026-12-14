@@ -135,7 +135,7 @@ The order of the samples depends only on the seed and the epoch, and a checkpoin
 The same command runs on several GPUs under `accelerate launch` (data parallel, DDP):
 
 ```bash
-accelerate launch --multi_gpu --num_processes 4 -m tysirai train recipe.yaml runs/crnn
+accelerate launch --multi_gpu --num_processes 4 -m tysirai train recipe.yaml --out runs/crnn
 ```
 
 1. Each step takes the same `batch_size` rows of the permutation of the epoch as on one GPU. Each process takes its own slice of them, so no row is read twice in an epoch, and the gradients are averaged over the processes.

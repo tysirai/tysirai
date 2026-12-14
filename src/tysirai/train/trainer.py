@@ -99,7 +99,7 @@ def train(
             )  # fmt: skip
     if seed is not None:
         raise TrainingError("seed replaces the seed of a pairs/1 recipe only; edit the recipe")
-    from accelerate import Accelerator, DistributedDataParallelKwargs
+    from accelerate import Accelerator, DataLoaderConfiguration, DistributedDataParallelKwargs
     from accelerate.state import AcceleratorState
 
     say = progress or (lambda message: None)
@@ -124,6 +124,9 @@ def train(
         cpu=device == "cpu",
         mixed_precision=recipe.precision,
         device_placement=True,
+        # the loop splits the global batch itself: the schedule steps once per step, not
+        # once per process
+        dataloader_config=DataLoaderConfiguration(split_batches=True),
         # a node off the path of the loss has weights without gradients
         kwargs_handlers=[DistributedDataParallelKwargs(find_unused_parameters=True)],
     )
