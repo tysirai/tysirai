@@ -339,6 +339,8 @@ def run(
     context.stream = runner  # live commands are queued from here on
     sinks: dict[str, Any] = {}
     with contextlib.ExitStack() as closing:  # every sink built is closed, even if one fails
+        if hasattr(source, "close"):  # a camera opened for its rate, if no frame is read
+            closing.callback(source.close)
         for name, (kind, args, _) in pipeline.sinks.items():
             sinks[name] = SINKS[kind](**args)
             closing.callback(sinks[name].close)

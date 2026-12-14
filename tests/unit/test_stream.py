@@ -16,7 +16,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.runtime.links import Link
-from tysirai.runtime.stream import StreamExecutor, _gather_batch
+from tysirai.runtime.stream import StreamExecutor, _gather_batch, _Run
 
 _X = Tensor("B", "D", semantic="features")
 
@@ -349,6 +349,186 @@ def test_a_batching_executor_reads_a_constant_once_per_batch() -> None:
     for (_, out), item in zip(got, inputs, strict=True):
         assert torch.equal(out["out"], eager(**item)["out"])
     assert stream.batched()["p:y"]["largest"] > 1  # the constant met batches of several items
+
+
+@register_node("streamtest.Bias@1")
+class Bias(Node):
+    """No input: a learned row (1, 3); counts its steps."""
+
+    inputs: ClassVar[dict[str, Port]] = {}
+    outputs: ClassVar[dict[str, Port]] = {"y": _X}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.row = torch.nn.Parameter(torch.tensor([[1.0, 2.0, 3.0]]))
+        self.steps = 0
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        self.steps += 1
+        return {"y": self.row}
+
+
+def shifted(shift: str, nodes: dict[str, Any], edges: dict[str, Any]) -> Graph:
+    """`out = x + shift`, the shift given by `nodes` (which may read the input `scale`)."""
+    q = {"type": "streamtest.Shift@1", "inputs": {"x": "x", "shift": shift}}
+    return Graph.build({
+        "schema": "graph/1",
+        "inputs": {"x": "features", "scale": "features"},
+        "nodes": {**nodes, "q": q},
+        "outputs": {"out": "q:y"},
+        "runtime": {"edges": edges},
+    })  # fmt: skip
+
+
+def test_a_node_without_inputs_runs_once_and_gives_a_constant() -> None:
+    nodes = {"b": {"type": "streamtest.Bias@1", "inputs": {}}}
+    g = shifted("b:y", nodes, {"b:y": {"policy": "CONSTANT"}})
+    stream = StreamExecutor(g)
+    inputs = [{**item, "scale": torch.ones(1, 3)} for item in items(10)]  # scale: unread
+    got = list(stream.run(inputs))
+    eager = Executor(shifted("b:y", nodes, {}))
+    for out, item in zip(got, inputs, strict=True):
+        assert torch.equal(out["out"], eager(**item)["out"])
+    assert stream.eager.node("b").steps == 1
+
+
+def test_a_reader_of_constants_runs_on_each_new_value() -> None:
+    nodes = {"m": {"type": "streamtest.Affine@1", "inputs": {"x": "scale"}}}
+    edges = {"scale": {"policy": "CONSTANT"}, "m:y": {"policy": "CONSTANT"}}
+    stream = StreamExecutor(shifted("m:y", nodes, edges))
+    scale = torch.tensor([[1.0, 0.0, 3.0]])
+    inputs = [{"x": torch.full((2, 3), float(i)), "scale": scale} for i in range(10)]
+    before = threading.active_count()
+    got = list(stream.run(inputs))
+    eager = Executor(shifted("m:y", nodes, {}))
+    for out, item in zip(got, inputs, strict=True):
+        assert torch.equal(out["out"], eager(**item)["out"])
+    assert threading.active_count() == before  # the waiting executor ends with the run
+
+
+def test_a_reader_of_constants_runs_once_per_new_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    nodes = {"m": {"type": "streamtest.Affine@1", "inputs": {"x": "scale"}}}
+    edges = {"scale": {"policy": "CONSTANT"}, "m:y": {"policy": "CONSTANT"}}
+    stream = StreamExecutor(shifted("m:y", nodes, edges))
+    seen: list[torch.Tensor] = []
+    step = stream.eager.node("m").forward
+    monkeypatch.setattr(
+        stream.eager.node("m"), "forward", lambda **i: seen.append(i["x"]) or step(**i)
+    )
+    sent = [threading.Event(), threading.Event()]
+    send = _Run.send
+
+    def gated(run: _Run, keys: Any, seq: int, values: dict[str, Any]) -> None:
+        send(run, keys, seq, values)
+        if "m:y" in keys and seq < 2:
+            sent[seq].set()
+
+    monkeypatch.setattr(_Run, "send", gated)
+    one, two, x = torch.ones(1, 3), torch.full((1, 3), 2.0), torch.zeros(1, 3)
+
+    def source() -> Any:
+        yield {"x": x, "scale": one}
+        assert sent[0].wait(5)
+        yield {"x": x, "scale": two}  # a new value: m runs again
+        assert sent[1].wait(5)
+        yield {"x": x, "scale": two}  # the same value: m does not run
+
+    got = list(stream.run(source()))
+    assert float(got[2]["out"][0, 0]) == 5.0  # 2 * 2 + 1; item 1 may still meet 1 * 2 + 1
+    assert [float(v[0, 0]) for v in seen] == [1.0, 2.0]
+
+
+def test_an_executor_without_a_streaming_input_gives_constants_only() -> None:
+    nodes = {"b": {"type": "streamtest.Bias@1", "inputs": {}}}
+    with pytest.raises(ValueError, match=r"the keys \['b:y'\] that others read from it must be"):
+        StreamExecutor(shifted("b:y", nodes, {}))  # b:y is FIFO
+    with pytest.raises(ValueError, match="graph outputs must read at least one non-CONSTANT"):
+        StreamExecutor(
+            graph({"edges": {"s:y": {"policy": "CONSTANT"}, "p:y": {"policy": "CONSTANT"}}})
+        )
+
+
+def refreshing_run(
+    monkeypatch: pytest.MonkeyPatch, release: threading.Event, fail: bool
+) -> StreamExecutor:
+    """A run whose constant executor `refresh` starts a refresh after the first item and holds
+    it until `release`; the run ends during that refresh. `fail`: the refresh then raises."""
+    nodes = {"m": {"type": "streamtest.Affine@1", "inputs": {"x": "scale"}}}
+    edges = {"scale": {"policy": "CONSTANT"}, "m:y": {"policy": "CONSTANT"}}
+    stream = StreamExecutor(shifted("m:y", nodes, edges), executors={"refresh": ["m"]})
+    m, ran, refreshing = stream.eager.node("m"), threading.Event(), threading.Event()
+    step = m.forward
+
+    def forward(**i: Any) -> dict[str, Any]:
+        if ran.is_set():
+            refreshing.set()
+            assert release.wait(5)
+            if fail:
+                raise ValueError("refresh failed")
+        out = step(**i)
+        ran.set()
+        return out
+
+    monkeypatch.setattr(m, "forward", forward)
+    x = torch.zeros(1, 3)
+
+    def source() -> Any:
+        yield {"x": x, "scale": torch.ones(1, 3)}
+        assert ran.wait(5)
+        yield {"x": x, "scale": torch.full((1, 3), 2.0)}
+        assert refreshing.wait(5)  # the run ends during the refresh
+
+    stream.source = source  # type: ignore[attr-defined]
+    stream.refreshing = refreshing  # type: ignore[attr-defined]
+    return stream
+
+
+def test_an_executor_still_running_at_the_end_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tysirai.runtime.stream as stream_module
+
+    monkeypatch.setattr(stream_module, "JOIN_SECONDS", 0.01)
+    release = threading.Event()
+    stream = refreshing_run(monkeypatch, release, fail=False)
+    try:
+        with pytest.warns(RuntimeWarning, match=r"executors \['refresh'\] still ran"):
+            assert len(list(stream.run(stream.source()))) == 2  # type: ignore[attr-defined]
+    finally:
+        release.set()
+        for thread in stream.threads:
+            thread.join(5)
+
+
+def released_at_cleanup(monkeypatch: pytest.MonkeyPatch, release: threading.Event) -> None:
+    """The refresh is let go when the run starts its cleanup, not after some time."""
+    close = _Run.close
+
+    def closing(run: _Run) -> None:
+        close(run)
+        release.set()
+
+    monkeypatch.setattr(_Run, "close", closing)
+
+
+def test_a_refresh_failing_after_the_end_is_a_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    release = threading.Event()
+    stream = refreshing_run(monkeypatch, release, fail=True)
+    released_at_cleanup(monkeypatch, release)  # fails within the join of the end
+    with pytest.warns(RuntimeWarning, match="failed after the end of the run: .*refresh failed"):
+        assert len(list(stream.run(stream.source()))) == 2  # type: ignore[attr-defined]
+
+
+def test_a_refresh_failing_after_an_early_close_is_a_warning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = threading.Event()
+    stream = refreshing_run(monkeypatch, release, fail=True)
+    released_at_cleanup(monkeypatch, release)
+    run = stream.run(stream.source())  # type: ignore[attr-defined]
+    next(run)
+    next(run)  # both outputs
+    assert stream.refreshing.wait(5)  # type: ignore[attr-defined]  # the refresh started and holds
+    with pytest.warns(RuntimeWarning, match="failed after the end of the run: .*refresh failed"):
+        run.close()  # the caller stops early: the cleanup still reports the failure
 
 
 @register_node("streamtest.RowAdd@1")

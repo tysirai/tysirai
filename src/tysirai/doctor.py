@@ -150,12 +150,17 @@ def _inputs(kinds: Mapping[str, str], source: str | None) -> tuple[dict[str, Any
     """One frame of `source` (a file, or a camera number), else a synthetic one."""
     if source is not None:
         from tysirai.data.readers.video import redact
-        from tysirai.runtime.sources import Video
+        from tysirai.runtime.sources import Video1
 
         shown = str(redact(source))  # a stream URL can hold a user, a password or a token
         target = {"camera": int(source)} if source.isdigit() else {"path": source}
         try:
-            item = next(iter(Video(**target, limit=1, realtime=False)), None)
+            # @1: a camera is not opened for its rate, which one frame does not need
+            frames = iter(Video1(**target, limit=1, realtime=False))
+            try:
+                item = next(frames, None)
+            finally:
+                frames.close()  # the camera is released here, not by a traceback
         except (OSError, RuntimeError, ValueError, ImportError) as exc:
             return None, Check(
                 "input",
