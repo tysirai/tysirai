@@ -16,6 +16,15 @@
    and `std` (ImageNet): `(B, 10, 3, crop, crop)`. `DenseNet121Crops` is `DenseNet121` (same
    modules and weight names) run on every crop: `(B, M, K)` logits. `CropMean` gives their
    sigmoid, averaged over the crops of each image.
+5. `cxr.CLIPPreprocess@1`, `cxr.CLIPVision@1` and `cxr.PromptPairs@1`: zero-shot scoring with a
+   CLIP model whose image encoder is a timm network (BiomedCLIP). `CLIPPreprocess` is the
+   preprocessing of open_clip: resize the shorter side to `size` with PIL (bicubic), centre
+   crop, [0, 1], normalization by `mean` and `std`. `CLIPVision` is the image encoder of
+   open_clip for a timm trunk without pooling change and a linear projection (`trunk`, then
+   `head.proj` without bias); it gives normalized embeddings. `PromptPairs` holds, for each
+   class, the normalized text embeddings of a positive and a negative prompt (computed once by
+   the original model) and the logit scale; the probability of a class is the softmax over its
+   pair, and its logit is the scaled difference of the two similarities.
 3. `cxr.Findings@1`: the logits of the classes of a protocol, picked from the outputs of the
    network by index (`select`), and their probabilities: the sigmoid, or with `thresholds`, the
    calibration of TorchXRayVision (`op_norm`): a probability below its threshold `t` becomes
@@ -39,10 +48,13 @@ from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 
 __all__ = [
+    "CLIPPreprocess",
+    "CLIPVision",
     "CropMean",
     "DenseNet121",
     "DenseNet121Crops",
     "Findings",
+    "PromptPairs",
     "ResNet50",
     "TenCrop",
     "XRVPreprocess",
@@ -51,6 +63,8 @@ __all__ = [
 
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
+CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
+CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
 
 
 @register_node("cxr.XRVPreprocess@1")
@@ -215,3 +229,81 @@ class CropMean(Node):
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         return {"probs": torch.sigmoid(inputs["logits"]).mean(1)}
+
+
+@register_node("cxr.CLIPPreprocess@1")
+class CLIPPreprocess(Node):
+    """Images `(B, 3, H, W)` uint8 to the input of a CLIP image encoder, `(B, 3, size, size)`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", 3, "S", "S")}
+
+    def __init__(
+        self,
+        size: int = 224,
+        mean: tuple[float, float, float] = CLIP_MEAN,
+        std: tuple[float, float, float] = CLIP_STD,
+    ) -> None:
+        super().__init__()
+        self.size, self.mean, self.std = size, list(mean), list(std)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        from torchvision.transforms import InterpolationMode
+        from torchvision.transforms import functional as F
+
+        images = inputs["images"]
+        out = []
+        for image in images.detach().cpu():
+            picture = F.resize(F.to_pil_image(image), self.size, InterpolationMode.BICUBIC)
+            picture = F.center_crop(picture, [self.size, self.size])
+            x = F.pil_to_tensor(picture).float().div(255)
+            out.append(F.normalize(x, self.mean, self.std))
+        return {"pixels": torch.stack(out).to(images.device)}
+
+
+@register_node("cxr.CLIPVision@1", roles={"backbone": "vit"})
+class CLIPVision(Node):
+    """The image encoder of an open_clip model with a timm trunk: normalized `(B, D)`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", 3, "H", "W")}
+    outputs: ClassVar[dict[str, Port]] = {"embeddings": Tensor("B", "D")}
+    sizes: ClassVar[dict[str, str]] = {"D": "embed_dim"}
+
+    def __init__(self, model: str = "vit_base_patch16_224", embed_dim: int = 512) -> None:
+        super().__init__()
+        import timm
+
+        self.trunk: nn.Module = timm.create_model(model, pretrained=False, num_classes=0)
+        features = int(self.trunk.num_features)  # type: ignore[arg-type]
+        self.head = nn.ModuleDict({"proj": nn.Linear(features, embed_dim, bias=False)})
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        embeddings = self.head["proj"](self.trunk(inputs["pixels"]))
+        return {"embeddings": torch.nn.functional.normalize(embeddings, dim=-1)}
+
+
+@register_node("cxr.PromptPairs@1", roles={"head": "multilabel"})
+class PromptPairs(Node):
+    """Zero-shot scores of `K` classes from the normalized embeddings of their prompt pairs
+    (positive, negative): the probability is the softmax over the pair."""
+
+    inputs: ClassVar[dict[str, Port]] = {"embeddings": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "logits": Tensor("B", "K", semantic="multilabel.logits"),
+        "probs": Tensor("B", "K", semantic="multilabel.probs"),
+    }
+    text: torch.Tensor
+    logit_scale: torch.Tensor
+
+    def __init__(self, prompts: list[list[str]], embed_dim: int = 512) -> None:
+        super().__init__()
+        if not prompts or any(len(pair) != 2 for pair in prompts):
+            raise ValueError("prompts: one pair (positive, negative) per class")
+        self.prompts = [list(pair) for pair in prompts]  # recorded; the embeddings are weights
+        self.register_buffer("text", torch.zeros(len(prompts), 2, embed_dim))
+        self.register_buffer("logit_scale", torch.ones(()))
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        similarity = torch.einsum("bd,kpd->bkp", inputs["embeddings"], self.text)
+        scaled = self.logit_scale * similarity
+        return {"logits": scaled[..., 0] - scaled[..., 1], "probs": scaled.softmax(-1)[..., 0]}
