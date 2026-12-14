@@ -9,8 +9,10 @@ times. Each image is timed around the call the evaluator makes (`evaluator._pred
 time includes the conversion to a tensor, the copy to the device and the model's own
 preprocessing and decoding, but not the reading of the dataset. Peak memory is the most memory
 allocated by torch on the GPU during the timed passes (weights included); `None` on the CPU.
+Energy is the difference of the energy counter of the device (`devices.energy_j`, extra
+`monitor`) over the timed passes, per image and as a mean power; `None` without a counter.
 
-Built on: torch, the evaluator and the local data registry.
+Built on: torch, the evaluator and the local data registry; xpustat for the energy.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from tysirai.devices import (
     as_device,
     default_device,
     device_name,
+    energy_j,
     peak_memory_gb,
     reset_peak_memory,
     synchronize,
@@ -37,6 +40,14 @@ from tysirai.eval.evaluator import EvaluationError, _predict, _read_all
 from tysirai.eval.protocol import Protocol, load_protocol
 
 __all__ = ["benchmark_latency"]
+
+
+def _reading(device: torch.device) -> tuple[float | None, float]:
+    """The energy counter of `device` and the time of its reading: the middle of the query,
+    so that the energy and the duration between two readings cover the same interval."""
+    start = time.perf_counter()
+    joules = energy_j(device)
+    return joules, (start + time.perf_counter()) / 2
 
 
 def benchmark_latency(
@@ -92,8 +103,13 @@ def benchmark_latency(
         for image in images[:warmup]:
             timed(image)
         reset_peak_memory(torch_device)
+        before = _reading(torch_device)
         passes = [[timed(image) for image in images[warmup:]] for _ in range(repeats)]
+        after = _reading(torch_device)
     times = [ms for one in passes for ms, _ in one]
+    joules = seconds = None
+    if before[0] is not None and after[0] is not None:
+        joules, seconds = after[0] - before[0], after[1] - before[1]
     score = protocol.score(entry, [text for _, text in passes[0]], list(labels))
     return {
         "model": name,
@@ -107,6 +123,8 @@ def benchmark_latency(
         "ms_per_crop_median": statistics.median(times),
         "ms_per_crop_p90": statistics.quantiles(times, n=10)[-1],
         "peak_memory_gb": peak_memory_gb(torch_device),
+        "joules_per_crop": None if joules is None else joules / len(times),
+        "mean_power_w": None if joules is None or not seconds else joules / seconds,
         "word_accuracy": score.word_accuracy,  # of the first pass: a check that the model works
         "device": device_name(torch_device),
         "torch": torch.__version__,

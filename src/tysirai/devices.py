@@ -7,7 +7,10 @@ module of a device type and gives the default device, synchronization before a t
 memory, the device name and runtime, and the random state, so the rest of TysirAI names no
 vendor. A device is a string, as everywhere in TysirAI (`cuda:0`, `npu:0`, `cpu`).
 
-Built on: torch (`torch.get_device_module`), torch_npu when installed.
+`energy_j` reads the energy counter of an accelerator with xpustat (the extra `monitor`), which
+finds the device of a torch device string for every vendor it reads.
+
+Built on: torch (`torch.get_device_module`), torch_npu when installed, xpustat when installed.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ __all__ = [
     "as_device",
     "default_device",
     "device_name",
+    "energy_j",
     "get_rng_states",
     "peak_memory_gb",
     "reset_peak_memory",
@@ -33,6 +37,13 @@ __all__ = [
 
 ACCELERATORS = ("cuda", "npu", "xpu", "mps")
 """Device types tried by `default_device`, in this order."""
+VENDORS = {
+    "cuda": ["nvidia", "amd", "hygon"],
+    "npu": ["huawei"],
+    "xpu": ["intel"],
+    "mps": ["apple"],
+}
+"""The xpustat vendors of each device type (`cuda` is also the type of ROCm builds)."""
 
 
 def _module(kind: str) -> Any:
@@ -112,6 +123,57 @@ def device_name(device: str | torch.device) -> str:
     if function is None or not _available(torch_device.type):
         return torch_device.type
     return str(function(torch_device.index))  # None: the current device
+
+
+def energy_j(device: str | torch.device) -> float | None:
+    """The energy counter of the accelerator `device`, in joules since its driver loaded: the
+    difference of two readings is the energy used in between. None on the CPU, without xpustat,
+    or for a device without a counter (xpustat reads one for NVIDIA, through NVML).
+
+    The xpustat device is found by the UUID of the torch device when both report one (the
+    NVML order of NVIDIA GPUs may differ from the CUDA order), else by the torch device string.
+    """
+    torch_device = as_device(device)
+    kind = torch_device.type
+    if kind not in VENDORS or not _available(kind):
+        return None
+    try:
+        import xpustat
+    except ImportError:
+        return None
+    index = torch_device.index
+    if index is None and kind != "mps":
+        index = int(_module(kind).current_device())
+    wanted = "mps" if kind == "mps" else f"{kind}:{index}"
+    uuid = _uuid(kind, index)
+    try:
+        stats = list(xpustat.query_all(vendors=VENDORS[kind]))
+    except Exception as exc:  # a vendor tool that fails: no energy, not a failed benchmark
+        warnings.warn(f"energy of {wanted} not read: {exc}", stacklevel=2)
+        return None
+    if uuid is not None and any(_uuid_of(d) for d in stats):
+        found = [d for d in stats if _uuid_of(d) == uuid]
+    else:
+        found = [d for d in stats if d.torch_device == wanted]
+    value = getattr(found[0], "energy_j", None) if found else None
+    return None if value is None else float(value)
+
+
+def _uuid(kind: str, index: int | None) -> str | None:
+    """The UUID of a torch device, lower case without a `GPU-` prefix; None when not known."""
+    properties = getattr(_module(kind), "get_device_properties", None)
+    try:
+        uuid = (
+            getattr(properties(index), "uuid", None) if properties and index is not None else None
+        )
+    except (AssertionError, RuntimeError):  # a device the runtime cannot describe
+        return None
+    return str(uuid).lower().removeprefix("gpu-") if uuid else None
+
+
+def _uuid_of(stat: Any) -> str | None:
+    uuid = getattr(stat, "uuid", None)
+    return str(uuid).lower().removeprefix("gpu-") if uuid else None
 
 
 def runtime(device: str | torch.device) -> dict[str, str]:
