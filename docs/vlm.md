@@ -35,6 +35,7 @@ pip install "tysirai[vlm]"
 |---|---|---|---|
 | `vlm.ChatPrompt@1` | `images (B, C, H, W)`, or a list of images of different sizes | `chat` [chat] | `text` (the instruction), `system` (optional system message), `name` (label of the prompt in reports) |
 | `vlm.External@1` (kind `external`) | `chat` [chat] | `text` [text] | `model` (repository id), `revision` (full commit SHA), `engine` (`transformers`), `max_new_tokens` (32), `dtype` (`float32`, `bfloat16`, `float16`; default `float32`), `padding_side` (`left`), `input_mode` (`chat`, `prompt`, `image_only`; default `chat`), `stop_strings` (optional), `max_batch` (optional), `device_map` (optional: `auto`, `balanced`, `balanced_low_0`, `sequential`) |
+| `vlm.YesNoScore@1` (kind `external`) | `images (B, C, H, W)`, or a list of images of different sizes | `probs (B, K)` [multilabel.probs] | `model`, `revision`, `dtype`, `max_batch`, `device_map` (as `vlm.External`), `questions` (one per class), `image_size` (optional square side), `system` (optional system message) |
 | `str.WordParser@1` | `text` [text] | `labels` [text], `clean (B)` bool [text.clean] | `mode` (`extract`, `trim` or `strip`; default `extract`), `chars` (for `trim`; default `"'.,!?`) |
 
 1. `vlm.ChatPrompt` builds one conversation per image: the optional system message, then a user message with the image and the instruction. The chat template of the model is applied by its processor in `vlm.External`. It handles each image on its own, so its input accepts a list of images of different sizes (`Node.ragged`): the evaluator then passes a batch of consecutive samples as they are, without grouping them by size.
@@ -50,6 +51,7 @@ pip install "tysirai[vlm]"
    - `trim`: the answer without the surrounding white space, then without the characters of `chars` at both ends (the post-processing of the DTR study).
    - `extract`: the first non-empty line; in it, the first quoted span (`"..."`, curly double quotes, `` `...` ``, `**...**`, `'...'`) if there is one, else the text after the last colon; then without the punctuation at both ends.
 5. `clean` is true when the answer, without the surrounding white space, is one non-empty token without quotes or punctuation at its ends. The rate of false values over a dataset is the rate of answers that did not follow the prompt.
+6. `vlm.YesNoScore` scores a multi-label task without generation: each image is asked every question of `questions` (one conversation per pair, through the chat template), the model is run once on each conversation, and the score of a class is `sigmoid(log P(yes) - log P(no))` at the first answer token, each side summing its spellings that are one token (`Yes`, `yes`, ...). A ranking metric such as AUROC needs such a score; a generated yes or no gives only two values. `image_size` resizes each image to a square first, which bounds the image tokens of models with a dynamic resolution. The chest X-ray pack gives its questions (`tysirai.packs.cxr.vlm.yesno_questions`, prompt `cxr_yesno_v1`).
 
 ## 3. The VLMs of the STR board
 
