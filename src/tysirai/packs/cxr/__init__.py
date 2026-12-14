@@ -17,7 +17,6 @@ Built on: the standard library (csv).
 from __future__ import annotations
 
 import csv
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -67,7 +66,3 @@ def nih14_assignments(root: Path) -> dict[str, str]:
 
 
 register_labels("cxr.nih14", read_nih14)
-
-if __name__ == "__main__":
-    for key, split in nih14_assignments(Path(sys.argv[1])).items():
-        print(f"{key}\t{split}")

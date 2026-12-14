@@ -50,3 +50,20 @@ def test_the_split_of_each_image_comes_from_the_list_files(tmp_path: Path) -> No
     (root / "test_list.txt").unlink()
     with pytest.raises(FileNotFoundError, match="found 0"):
         nih14_assignments(root)
+
+
+def test_the_split_table_from_the_command_line(tmp_path: Path) -> None:
+    import os
+    import subprocess
+    import sys
+
+    root = copy(tmp_path, [])
+    (root / "train_val_list.txt").write_text("a.png", encoding="utf-8")
+    (root / "test_list.txt").write_text("b.png", encoding="utf-8")
+    src = str(Path(__file__).resolve().parents[2] / "src")
+    env = {**os.environ, "PYTHONPATH": src + os.pathsep + os.environ.get("PYTHONPATH", "")}
+    out = subprocess.run(
+        [sys.executable, "-m", "tysirai.packs.cxr", str(root)],
+        capture_output=True, text=True, check=True, env=env,
+    ).stdout  # fmt: skip
+    assert out.splitlines() == ["a.png\ttrain_val", "b.png\ttest"]
