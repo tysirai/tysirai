@@ -65,6 +65,8 @@ def test_the_protocol_section() -> None:
         Protocol.parse(protocol(["mae"], section))
     with pytest.raises(ProtocolError, match="give one metric name"):
         Protocol.parse(protocol(["auroc_mean"], {"classes": ["A b", "a_B"]}))
+    with pytest.raises(ProtocolError, match="give one metric name"):
+        Protocol.parse(protocol(["auroc_mean"], {"classes": ["Mean Interval", "Other"]}))
 
 
 def test_scores_skip_failures_and_unscored_labels() -> None:
@@ -89,6 +91,10 @@ def test_scores_skip_failures_and_unscored_labels() -> None:
                                     "auroc_mean_interval"}  # fmt: skip
     nothing = score_multilabel([None], [[1, 0, 1]], names=CLASSES, metrics=["auroc_mean"])
     assert nothing.n == 0 and nothing.get("auroc_mean") is None
+    nan = score_multilabel(
+        [[float("nan"), 0.3, 0.1]], [[1, 0, 1]], names=CLASSES, metrics=["auroc_mean"]
+    )
+    assert (nan.n, nan.failures) == (0, 1)
 
 
 @register_node("multilabelprotocoltest.Tones@1")
