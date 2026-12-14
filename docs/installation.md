@@ -89,6 +89,15 @@ shows how to use a GPU build with uv.
 
 [Datasets](data.md), Section 3, lists every setting.
 
+## 5. Checking a downloaded release
+
+From the next release on, the wheel and the source archive of each release (on PyPI and on the [GitHub release](https://github.com/tysirai/tysirai/releases)) carry a signed build provenance attestation: a [Sigstore](https://www.sigstore.dev/) signature that ties the file to the release workflow of `tysirai/tysirai` and to the commit it was built from. To check a file you downloaded:
+
+```bash
+gh attestation verify tysirai-0.1.3-py3-none-any.whl --repo tysirai/tysirai \
+  --signer-workflow tysirai/tysirai/.github/workflows/release.yml
+```
+
 ## Next
 
 - [Quickstart](quickstart.md): write, validate, run and save a graph.
