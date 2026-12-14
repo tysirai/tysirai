@@ -199,6 +199,12 @@ def test_energy_is_read_from_the_xpustat_device_of_the_torch_device(
     with pytest.warns(UserWarning, match="energy of cuda:0 not read: tool failed"):
         assert devices.energy_j("cuda:0") is None
     assert devices._PHYSICAL == {}  # a failed query is tried again next time
+    late: list = []  # a backend that fails gives no device, then recovers
+    asked = []
+    monkeypatch.setitem(sys.modules, "xpustat", fake_xpustat(late, counters, asked))
+    assert devices.energy_j("cuda:0") is None and devices._PHYSICAL == {}
+    late.extend(stats)
+    assert devices.energy_j("cuda:0") == 15.0 and len(asked) == 2
     monkeypatch.setitem(sys.modules, "xpustat", None)  # not installed
     assert devices.energy_j("cuda:0") is None
 

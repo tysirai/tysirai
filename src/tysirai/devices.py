@@ -125,8 +125,8 @@ def device_name(device: str | torch.device) -> str:
     return str(function(torch_device.index))  # None: the current device
 
 
-_PHYSICAL: dict[str, str | None] = {}
-"""The xpustat device (`vendor:index`) of each torch device, found once per process."""
+_PHYSICAL: dict[str, str] = {}
+"""The xpustat device (`vendor:index`) of each torch device found so far in this process."""
 
 
 def energy_j(device: str | torch.device) -> float | None:
@@ -151,9 +151,11 @@ def energy_j(device: str | torch.device) -> float | None:
         index = int(_module(kind).current_device())
     wanted = "mps" if kind == "mps" else f"{kind}:{index}"
     try:
-        if wanted not in _PHYSICAL:
-            _PHYSICAL[wanted] = _physical(xpustat, kind, wanted, _uuid(kind, index))
-        physical = _PHYSICAL[wanted]
+        physical = _PHYSICAL.get(wanted)
+        if physical is None:  # not found yet: a backend that failed may answer next time
+            physical = _physical(xpustat, kind, wanted, _uuid(kind, index))
+            if physical is not None:
+                _PHYSICAL[wanted] = physical
         value = xpustat.read(physical, fields=("energy_j",))["energy_j"] if physical else None
     except Exception as exc:  # a vendor tool that fails: no energy, not a failed benchmark
         warnings.warn(f"energy of {wanted} not read: {exc}", stacklevel=2)
