@@ -83,3 +83,35 @@ jobs:
           path: .zoo-cache
           key: zoo-${{ hashFiles('boards/*.yaml') }}
       - run: uv run pytest tests/zoo -p no:cacheprovider
+
+  action:
+    name: GitHub Action (action.yml on 16 IIIT5K images)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      # the public mirror of the IIIT5K test split that the card checks (catalog: IIIT5K-STR)
+      - run: uvx --from huggingface_hub hf download Bekhouche/IIIT_STR --repo-type dataset --include "data/test-*" --local-dir "$RUNNER_TEMP/iiit5k"
+      - id: run
+        uses: ./
+        with:
+          model: tysirai/CRNN-STR@v1
+          protocol: str/benchmark@v1
+          data: ${{ runner.temp }}/iiit5k
+          datasets: IIIT5K
+          limit: "16"
+          batch-size: "16"
+      - name: Check the outputs
+        env:
+          RUN_ID: ${{ steps.run.outputs.run-id }}
+          RESULTS: ${{ steps.run.outputs.results }}
+        run: |
+          test -n "$RUN_ID"
+          python - "$RESULTS" <<'PY'
+          import json, sys
+          run = json.load(open(sys.argv[1]))
+          accuracy = run["averages"]["classic"]["word_accuracy"]
+          assert accuracy > 0.5, accuracy
+          print("word accuracy", accuracy)
+          PY
