@@ -7,7 +7,10 @@ The script runs in its own environment with `open_clip_torch` 2.23.0 and `transf
 (the versions of the BiomedCLIP README), not with TysirAI. `MODEL_DIR` holds the files of
 microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224 (commit 9f341de2), loaded as the
 README loads a local copy (`open_clip_config.json`, `open_clip_pytorch_model.bin`); open_clip
-reads the configuration and tokenizer of its text encoder from the Hub.
+reads the configuration and tokenizer of its text encoder from the Hub. Before open_clip opens
+the pickle checkpoint, both commands check that its SHA-256 is `SHA256`, that of the file of that
+commit, and that torch is 2.6 or later, where `torch.load` uses the restricted unpickler by
+default (CVE-2025-32434).
 
 1. `export` writes `visual.safetensors` (the image encoder: the timm trunk and the projection),
    and `prompts.json`: for each finding of `cxr/nih14@v1`, the prompt pair of `PROMPTS` and the
@@ -26,6 +29,7 @@ Built on: open_clip, transformers, torch, safetensors, PIL.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -37,6 +41,8 @@ FINDINGS = [
     "Pneumothorax", "Consolidation", "Edema", "Emphysema", "Fibrosis", "Pleural_Thickening",
     "Hernia",
 ]  # fmt: skip
+CHECKPOINT = "open_clip_pytorch_model.bin"
+SHA256 = "52cc993c5c5ff962bd0c60931874bc001e7e9b41666a385530f4a036294576be"
 TEMPLATE = "this is a photo of "
 CONTEXT = 256
 
@@ -53,12 +59,18 @@ def _model(folder: str):
     from open_clip import create_model_and_transforms, get_tokenizer
     from open_clip.factory import _MODEL_CONFIGS
 
+    checkpoint = Path(folder, CHECKPOINT)
+    if tuple(int(x) for x in torch.__version__.split(".")[:2]) < (2, 6):
+        raise SystemExit(f"torch 2.6 or later is needed to load {CHECKPOINT} safely")
+    digest = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+    if digest != SHA256:
+        raise SystemExit(f"{CHECKPOINT}: SHA-256 {digest}, expected {SHA256}")
     config = json.loads(Path(folder, "open_clip_config.json").read_text(encoding="utf-8"))
     name = "biomedclip_local"
     _MODEL_CONFIGS[name] = config["model_cfg"]
     model, _, preprocess = create_model_and_transforms(
         model_name=name,
-        pretrained=str(Path(folder, "open_clip_pytorch_model.bin")),
+        pretrained=str(checkpoint),
         **{f"image_{k}": v for k, v in config["preprocess_cfg"].items()},
     )
     return model.eval(), preprocess, get_tokenizer(name)

@@ -5,8 +5,10 @@
 
 `CHECKPOINT` is `model.pth.tar` of arnoweng/CheXNet (commit 63c159f9), a DenseNet-121 with a
 classifier of 14 outputs and a sigmoid, trained on NIH ChestX-ray14. It is a pickle of torch
-before 0.4, read with the shared loader `tysirai.models.safety.load_checkpoint_bytes`: size bound,
-scan of its imports, then `torch.load(weights_only=True)`.
+before 0.4. Its bytes must have the SHA-256 `SHA256` of the file of that commit, so the staged
+weights are the release the card names; they are then read with the shared loader
+`tysirai.models.safety.load_checkpoint_bytes`: size bound, scan of its imports, then
+`torch.load(weights_only=True)`.
 
 1. `stage` writes the model folder `CheXNet-DenseNet121-CXR`: the graph (`cxr.TenCrop@1`,
    `cxr.DenseNet121Crops@1` with three channels and 14 outputs, `cxr.CropMean@1`), the weights, a
@@ -28,6 +30,7 @@ Built on: torch, torchvision, PIL, safetensors, and the nodes of `tysirai.packs.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import sys
 from pathlib import Path
@@ -37,6 +40,7 @@ import torch
 NAME = "CheXNet-DenseNet121-CXR"
 COMMIT = "63c159f973ecaef5c6de85597de60d6729fc87b4"
 WEIGHTS = f"https://github.com/arnoweng/CheXNet/raw/{COMMIT}/model.pth.tar"
+SHA256 = "3777d98828c693da2178650f91679deb9a1eb0f8a96f0f22f1c531d15df9b21d"
 PAPER = (
     "Rajpurkar et al., CheXNet: Radiologist-level pneumonia detection on chest X-rays with deep "
     "learning, arXiv:1711.05225; reimplementation by Weng, Zhuang, Tian and Liu "
@@ -53,7 +57,11 @@ def checkpoint_state(path: str) -> dict[str, torch.Tensor]:
 
     # `model.pth.tar` is a plain pickle, not a tar archive: it is scanned as a `.pth` file
     name = Path(path).name.removesuffix(".tar")
-    state = load_checkpoint_bytes(read_limited(path), name, key="state_dict")
+    raw = read_limited(path)
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != SHA256:
+        raise SystemExit(f"{name}: SHA-256 {digest}, not that of {WEIGHTS} ({SHA256})")
+    state = load_checkpoint_bytes(raw, name, key="state_dict")
     out = {}
     for key, value in state.items():
         key = key.removeprefix("module.densenet121.")
@@ -82,7 +90,7 @@ def graph() -> dict:
 def stage(checkpoint: str, staging: str) -> None:
     import json
 
-    from cxr_models import synthetic_images  # scripts/cxr_models.py, next to this script
+    from cxr_models import staged, synthetic_images  # scripts/cxr_models.py, next to this script
 
     from tysirai.core.model import GraphModel
     from tysirai.models.cards import make_card
@@ -94,35 +102,36 @@ def stage(checkpoint: str, staging: str) -> None:
     missing, unexpected = model.load_state_dict(state, strict=False)
     if unexpected or missing:
         raise SystemExit(f"missing {missing}, unexpected {unexpected}")
-    folder = model.eval().save_pretrained(Path(staging) / NAME)
-    make_fidelity_set(model, {"images": synthetic_images()}, folder / "fidelity")
-    (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
-    make_card(
-        folder,
-        name=f"tysirai/{NAME}",
-        version="v1",
-        licenses={
-            "code": "Apache-2.0",
-            "weights": "unknown",
-            "training_data": "NIH Clinical Center terms",
-        },
-        lineage={
-            "paper": PAPER,
-            "original_code": "https://github.com/arnoweng/CheXNet",
-            "original_weights": WEIGHTS,
-            "training_data": [{"dataset": "tysirai/NIH-ChestXray14-Cls"}],
-        },
-        fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
-        notes=[
-            "Trained on NIH ChestX-ray14 with a random 70/10/20 split of the images "
-            "(ChestX-ray14/labels of arnoweng/CheXNet), not the official split: images of the "
-            "official test split are likely in its training data.",
-            "The test is the ten-crop test of model.py: the probabilities of the ten crops of "
-            "each image are averaged.",
-            "arnoweng/CheXNet has no license; asked in arnoweng/CheXNet#50.",
-        ],
-    ).save(folder)
-    print(NAME, folder)
+    with staged(Path(staging) / NAME) as partial:
+        folder = model.eval().save_pretrained(partial)
+        make_fidelity_set(model, {"images": synthetic_images()}, folder / "fidelity")
+        (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
+        make_card(
+            folder,
+            name=f"tysirai/{NAME}",
+            version="v1",
+            licenses={
+                "code": "Apache-2.0",
+                "weights": "unknown",
+                "training_data": "NIH Clinical Center terms",
+            },
+            lineage={
+                "paper": PAPER,
+                "original_code": "https://github.com/arnoweng/CheXNet",
+                "original_weights": WEIGHTS,
+                "training_data": [{"dataset": "tysirai/NIH-ChestXray14-Cls"}],
+            },
+            fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
+            notes=[
+                "Trained on NIH ChestX-ray14 with a random 70/10/20 split of the images "
+                "(ChestX-ray14/labels of arnoweng/CheXNet), not the official split: images of the "
+                "official test split are likely in its training data.",
+                "The test is the ten-crop test of model.py: the probabilities of the ten crops of "
+                "each image are averaged.",
+                "arnoweng/CheXNet has no license; asked in arnoweng/CheXNet#50.",
+            ],
+        ).save(folder)
+    print(NAME, Path(staging) / NAME)
 
 
 def check(checkpoint: str, fidelity: str) -> None:
