@@ -365,6 +365,11 @@ def test_compose_refusals_and_errors(root: Path, tmp_path: Path) -> None:
     assert not report["valid"] and report["errors"]
     assert tools.compose(document=STACK)["valid"] is False  # the slot is not filled
     assert tools.compose(document=STACK, slots={"scorer": ""})["valid"] is False  # nor here
+    literal = {
+        **STACK,
+        "nodes": {**STACK["nodes"], "o": {"type": "graph", "source": "oracle:y=age"}},
+    }
+    assert tools.compose(document=literal)["errors"] == ["oracle:y=age: an oracle fills a slot"]
     foreign = {
         **STACK,
         "nodes": {**STACK["nodes"], "x": {"type": "mcptest_evil.Run", "inputs": {}}},

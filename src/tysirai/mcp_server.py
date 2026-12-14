@@ -235,6 +235,8 @@ class Tools:
             if spec.type != "graph" or spec.source is None:
                 continue
             if not (spec.source.startswith("${") and spec.source.endswith("}")):
+                if spec.source.startswith(ORACLE):  # only a slot value takes the oracle form
+                    return {"valid": False, "errors": [f"{spec.source}: an oracle fills a slot"]}
                 check(spec.source)
                 continue
             slot = spec.source[2:-1]
