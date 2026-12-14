@@ -226,16 +226,22 @@ def test_a_swap_waits_for_the_stream_to_start() -> None:
 
 
 def test_resume_and_cancel_are_read_while_a_swap_waits() -> None:
-    release, calls = threading.Event(), []
+    release, entered, calls = threading.Event(), threading.Event(), []
 
     def swap(self: Any, key: str, value: Any) -> None:
+        entered.set()
         assert release.wait(5)  # no first value yet: the swap waits
         calls.append(key)
 
     context = pipeline.RunContext(None, "cpu", type("S", (), {"swap_constant": swap})())
     paused, stop = threading.Event(), threading.Event()
-    lines = ["pause\n", "swap gal:emb [1]\n", "resume\n", "cancel\n"]
-    worker = threading.Thread(target=pipeline._commands, args=(lines, context, paused, stop))
+
+    def lines() -> Any:
+        yield from ["pause\n", "swap gal:emb [1]\n"]
+        assert entered.wait(5)  # the swap is under way, not only queued
+        yield from ["resume\n", "cancel\n"]
+
+    worker = threading.Thread(target=pipeline._commands, args=(lines(), context, paused, stop))
     worker.start()
     assert stop.wait(5) and not paused.is_set()  # read behind the waiting swap
     assert calls == []
@@ -277,9 +283,10 @@ def test_waiting_swaps_are_capped_and_the_names_of_the_runtime_are_kept(
 
 
 def test_the_swap_worker_ends_with_the_run_and_drops_swaps_after_a_cancel() -> None:
-    release, more, calls = threading.Event(), threading.Event(), []
+    release, more, entered, calls = threading.Event(), threading.Event(), threading.Event(), []
 
     def swap(self: Any, key: str, value: Any) -> None:
+        entered.set()
         assert release.wait(5)
         calls.append(key)
 
@@ -295,7 +302,7 @@ def test_the_swap_worker_ends_with_the_run_and_drops_swaps_after_a_cancel() -> N
         target=pipeline._commands, args=(lines(), context, threading.Event(), stop)
     )
     reader.start()
-    time.sleep(0.2)
+    assert entered.wait(5)  # a is under way, b queued behind it
     stop.set()  # the run ends (a cancel, or the end of the video)
     release.set()
     deadline = time.monotonic() + 5
