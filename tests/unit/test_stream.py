@@ -727,3 +727,26 @@ def test_a_dropped_item_still_reads_the_other_joined_links() -> None:
         link.close()  # frees a stuck worker
     assert got and got[0] is not None, "item 0 of `b` was never read: the source is stuck"
     assert got[0][0] == [1]
+
+
+def test_closing_the_run_closes_the_indexed_run_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    closed, kept = threading.Event(), []
+
+    def indexed(inputs: Any) -> Any:
+        try:
+            yield 0, {"y": 1}
+            yield 1, {"y": 2}
+        finally:
+            closed.set()
+
+    def run_indexed(inputs: Any) -> Any:
+        generator = indexed(inputs)
+        kept.append(generator)  # held elsewhere, as a reference cycle would: no GC close
+        return generator
+
+    stream = StreamExecutor.__new__(StreamExecutor)
+    monkeypatch.setattr(stream, "run_indexed", run_indexed, raising=False)
+    run = stream.run([])
+    assert next(run) == {"y": 1}
+    run.close()  # the caller stops early: the cleanup of the run happens now
+    assert closed.is_set()
