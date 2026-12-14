@@ -64,7 +64,9 @@ def multilabel_metrics(
     if len(set(keys)) != len(keys):
         raise ValueError(f"two class names give one metric name: {keys}")
     if RESERVED & set(keys):
-        raise ValueError(f"a class name gives {sorted(RESERVED)}: the name of the mean or its interval")
+        raise ValueError(
+            f"a class name gives {sorted(RESERVED)}: the name of the mean or its interval"
+        )
     return {"auroc_mean": _mean(aurocs), **{k: float(a) for k, a in zip(keys, aurocs, strict=True)}}
 
 
