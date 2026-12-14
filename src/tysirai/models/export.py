@@ -248,6 +248,10 @@ def export(
         built = model.executor.node(node)
         built.wanted = frozenset({*built.wanted, port})
     say(f"network of {title}: {cut.start} -> {', '.join(cut.ends)} ({len(cut.nodes)} nodes)")
+    from tysirai.models.cards import _inside
+
+    if not _inside(folder, card.fidelity.set):  # the card is not checked by load
+        raise ExportError(f"fidelity.set: {card.fidelity.set!r} is not a folder of the model")
     inputs, expected = load_set(folder / card.fidelity.set)
     values = _values(model, inputs)
     x = values[cut.start]
