@@ -104,6 +104,14 @@ def test_random_states_round_trip_and_old_checkpoints_still_load(fake) -> None:
     assert fake["cuda"].state[0].tolist() == [1, 2]
 
 
+def test_states_of_devices_not_here_are_dropped_with_a_warning(fake) -> None:
+    fake["npu"].device_count = lambda: 1  # type: ignore[attr-defined]
+    two = [torch.tensor([3], dtype=torch.uint8), torch.tensor([4], dtype=torch.uint8)]
+    with pytest.warns(UserWarning, match="2 npu random states saved, 1 devices here"):
+        devices.set_rng_states({"npu": two})
+    assert [t.tolist() for t in fake["npu"].state] == [[3]]
+
+
 def test_mps_is_found_without_is_available(fake, monkeypatch: pytest.MonkeyPatch) -> None:
     fake["npu"].available = False
     del FakeDevice.is_available  # torch.mps of PyTorch 2.4
