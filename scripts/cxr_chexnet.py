@@ -1,0 +1,169 @@
+"""Stage the CheXNet reimplementation of arnoweng/CheXNet (#318) and check it.
+
+    python scripts/cxr_chexnet.py stage CHECKPOINT STAGING_DIR
+    python scripts/cxr_chexnet.py check CHECKPOINT FIDELITY_DIR
+
+`CHECKPOINT` is `model.pth.tar` of arnoweng/CheXNet (commit 63c159f9), a DenseNet-121 with a
+classifier of 14 outputs and a sigmoid, trained on NIH ChestX-ray14. It is a pickle of torch
+before 0.4, read with the shared loader `tysirai.models.safety.load_checkpoint_bytes`: size bound,
+scan of its imports, then `torch.load(weights_only=True)`.
+
+1. `stage` writes the model folder `CheXNet-DenseNet121-CXR`: the graph (`cxr.TenCrop@1`,
+   `cxr.DenseNet121Crops@1` with three channels and 14 outputs, `cxr.CropMean@1`), the weights, a
+   fidelity set of 8 synthetic images (the images of `scripts/cxr_models.py`) and the card. The
+   keys of the checkpoint lose the `module.densenet121.` prefix of `DataParallel`, the layer
+   names of torchvision before 0.4 (`norm.1`) become the current ones (`norm1`, the rule of
+   torchvision), and `classifier.0` (the linear layer before the sigmoid) becomes `classifier`.
+2. `check` runs the test pipeline of `model.py` of arnoweng/CheXNet on the images of the fidelity
+   set, written again with the same torchvision calls: the PIL image resized by
+   `transforms.Resize(256)`, `transforms.TenCrop(224)`, `ToTensor` and `Normalize` (ImageNet)
+   of each crop, the DenseNet-121 with `Sequential(Linear, Sigmoid)`, and the mean over the ten
+   crops. It prints the largest difference with the expected outputs of our port.
+
+The outputs are the 14 findings in the order of `CLASS_NAMES` of `model.py`, which is the order
+of the protocol `cxr/nih14@v1`.
+
+Built on: torch, torchvision, PIL, safetensors, and the nodes of `tysirai.packs.cxr`.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+import torch
+
+NAME = "CheXNet-DenseNet121-CXR"
+COMMIT = "63c159f973ecaef5c6de85597de60d6729fc87b4"
+WEIGHTS = f"https://github.com/arnoweng/CheXNet/raw/{COMMIT}/model.pth.tar"
+PAPER = (
+    "Rajpurkar et al., CheXNet: Radiologist-level pneumonia detection on chest X-rays with deep "
+    "learning, arXiv:1711.05225; reimplementation by Weng, Zhuang, Tian and Liu "
+    "(arnoweng/CheXNet)"
+)
+_OLD = re.compile(
+    r"^(.*denselayer\d+\.(?:norm|relu|conv))\.((?:[12])\.(?:weight|bias|running_mean|running_var))$"
+)
+
+
+def checkpoint_state(path: str) -> dict[str, torch.Tensor]:
+    """The network of the checkpoint with the key names of `torchvision.models.densenet121`."""
+    from tysirai.models.safety import load_checkpoint_bytes, read_limited
+
+    # `model.pth.tar` is a plain pickle, not a tar archive: it is scanned as a `.pth` file
+    name = Path(path).name.removesuffix(".tar")
+    state = load_checkpoint_bytes(read_limited(path), name, key="state_dict")
+    out = {}
+    for key, value in state.items():
+        key = key.removeprefix("module.densenet121.")
+        key = _OLD.sub(r"\1\2", key)
+        out[key.replace("classifier.0.", "classifier.")] = value
+    return out
+
+
+def graph() -> dict:
+    return {
+        "schema": "graph/1",
+        "task": "medical/classification/multilabel",
+        "inputs": {"images": "image"},
+        "nodes": {
+            "pre": {"type": "cxr.TenCrop@1", "args": {"size": 256, "crop": 224},
+                    "inputs": {"images": "images"}},
+            "net": {"type": "cxr.DenseNet121Crops@1",
+                    "args": {"in_channels": 3, "num_classes": 14},
+                    "inputs": {"crops": "pre:crops"}},
+            "head": {"type": "cxr.CropMean@1", "inputs": {"logits": "net:logits"}},
+        },
+        "outputs": {"multilabel:probs": "head:probs"},
+    }  # fmt: skip
+
+
+def stage(checkpoint: str, staging: str) -> None:
+    import json
+
+    from cxr_models import synthetic_images  # scripts/cxr_models.py, next to this script
+
+    from tysirai.core.model import GraphModel
+    from tysirai.models.cards import make_card
+    from tysirai.models.fidelity import make_fidelity_set
+    from tysirai.packs.cxr import NIH14_FINDINGS
+
+    model = GraphModel(graph())
+    state = {f"executor.nodes.net.net.{k}": v for k, v in checkpoint_state(checkpoint).items()}
+    missing, unexpected = model.load_state_dict(state, strict=False)
+    if unexpected or missing:
+        raise SystemExit(f"missing {missing}, unexpected {unexpected}")
+    folder = model.eval().save_pretrained(Path(staging) / NAME)
+    make_fidelity_set(model, {"images": synthetic_images()}, folder / "fidelity")
+    (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
+    make_card(
+        folder,
+        name=f"tysirai/{NAME}",
+        version="v1",
+        licenses={
+            "code": "Apache-2.0",
+            "weights": "unknown",
+            "training_data": "NIH Clinical Center terms",
+        },
+        lineage={
+            "paper": PAPER,
+            "original_code": "https://github.com/arnoweng/CheXNet",
+            "original_weights": WEIGHTS,
+            "training_data": [{"dataset": "tysirai/NIH-ChestXray14-Cls"}],
+        },
+        fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
+        notes=[
+            "Trained on NIH ChestX-ray14 with a random 70/10/20 split of the images "
+            "(ChestX-ray14/labels of arnoweng/CheXNet), not the official split: images of the "
+            "official test split are likely in its training data.",
+            "The test is the ten-crop test of model.py: the probabilities of the ten crops of "
+            "each image are averaged.",
+            "arnoweng/CheXNet has no license; asked in arnoweng/CheXNet#50.",
+        ],
+    ).save(folder)
+    print(NAME, folder)
+
+
+def check(checkpoint: str, fidelity: str) -> None:
+    import torchvision
+    from PIL import Image
+    from safetensors.torch import load_file
+    from torch import nn
+    from torchvision import transforms
+
+    net = torchvision.models.densenet121(weights=None)
+    net.classifier = nn.Sequential(nn.Linear(1024, 14), nn.Sigmoid())
+    state = {
+        k.replace("classifier.", "classifier.0."): v
+        for k, v in checkpoint_state(checkpoint).items()
+    }
+    net.load_state_dict(state)
+    net.eval()
+    normalize = transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+    transform = transforms.Compose(
+        [
+            transforms.Resize(256),
+            transforms.TenCrop(224),
+            transforms.Lambda(lambda crops: torch.stack([transforms.ToTensor()(c) for c in crops])),
+            transforms.Lambda(lambda crops: torch.stack([normalize(c) for c in crops])),
+        ]
+    )
+    images = next(iter(load_file(f"{fidelity}/inputs.safetensors").values()))
+    expected = load_file(f"{fidelity}/expected.safetensors")["multilabel:probs"]
+    with torch.no_grad():
+        probs = torch.stack(
+            [
+                net(transform(Image.fromarray(image.permute(1, 2, 0).numpy()).convert("RGB"))).mean(
+                    0
+                )
+                for image in images
+            ]
+        )
+    diff = (probs.double() - expected.double()).abs().max().item()
+    print(f"multilabel:probs: max abs difference {diff:.3g} over {len(images)} images")
+
+
+if __name__ == "__main__":
+    command, *args = sys.argv[1:]
+    {"stage": stage, "check": check}[command](*args)

@@ -69,6 +69,28 @@ def test_pickle_with_unsafe_import_is_refused(tmp_path: Path) -> None:
     assert not (tmp_path / "evil.safetensors").exists()
 
 
+class Legacy:
+    """Pickles a tensor with the rebuilder of torch before 0.4, as old checkpoints do."""
+
+    def __init__(self, tensor: torch.Tensor) -> None:
+        self.tensor = tensor
+
+    def __reduce__(self):
+        t = self.tensor
+        storage = t.untyped_storage()
+        typed = torch.TypedStorage(wrap_storage=storage, dtype=t.dtype, _internal=True)
+        args = (typed, t.storage_offset(), tuple(t.size()), t.stride())
+        return (torch._utils._rebuild_tensor, args)
+
+
+@safe_torch
+def test_legacy_tensor_rebuilder_is_accepted(tmp_path: Path) -> None:
+    weight = torch.arange(6.0).reshape(2, 3)
+    path = tmp_path / "old.pth"
+    torch.save({"state_dict": {"w": Legacy(weight)}}, path, _use_new_zipfile_serialization=False)
+    assert torch.equal(load_checkpoint(path, key="state_dict")["w"], weight)
+
+
 def test_suspicious_import_is_refused(tmp_path: Path) -> None:
     torch.save({"x": Odd()}, tmp_path / "odd.bin")
     with pytest.raises(UnsafeCheckpointError, match=r"test_safety\.rebuild"):

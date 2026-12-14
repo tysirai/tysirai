@@ -18,6 +18,10 @@ their optimizer state or logs (the ABINet release). A numpy scalar is pickled as
 a number of a numeric dtype and runs no other code. Torch's documentation gives these globals
 as the ones to allow for such files.
 
+The tensor rebuilder of torch before 0.4, `torch._utils._rebuild_tensor`, is the other
+addition to the scan: old checkpoints use it in place of `_rebuild_tensor_v2` (the CheXNet
+release). It only builds a tensor on a storage, and the restricted unpickler of torch allows it.
+
 A `.safetensors` checkpoint holds no code and is read directly. `convert` writes the tensors of
 a checkpoint to a `.safetensors` file, unchanged.
 
@@ -82,6 +86,8 @@ NUMPY_SCALAR = frozenset(
     {"_codecs.encode", "numpy.core.multiarray.scalar", "numpy._core.multiarray.scalar"}
 )
 """The imports of a pickled numpy scalar that picklescan does not list as innocuous."""
+LEGACY_TENSOR = frozenset({"torch._utils._rebuild_tensor"})
+"""The tensor rebuilder of torch before 0.4, not listed as innocuous by picklescan."""
 NUMERIC_DTYPES: tuple[str, ...] = (
     *("Bool", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64"),
     *("Float16", "Float32", "Float64"),
@@ -114,7 +120,8 @@ def _scan(data: bytes, name: str) -> None:
         {
             f"{g.module}.{g.name}"
             for g in result.globals
-            if g.safety is not SafetyLevel.Innocuous and f"{g.module}.{g.name}" not in NUMPY_SCALAR
+            if g.safety is not SafetyLevel.Innocuous
+            and f"{g.module}.{g.name}" not in NUMPY_SCALAR | LEGACY_TENSOR
         }
     )
     if unsafe:

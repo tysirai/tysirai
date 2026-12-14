@@ -6,7 +6,16 @@ import pytest
 import torch
 
 from tysirai.core.model import GraphModel
-from tysirai.packs.cxr.nodes import DenseNet121, Findings, ResNet50, XRVPreprocess, op_norm
+from tysirai.packs.cxr.nodes import (
+    CropMean,
+    DenseNet121,
+    DenseNet121Crops,
+    Findings,
+    ResNet50,
+    TenCrop,
+    XRVPreprocess,
+    op_norm,
+)
 
 pytest.importorskip("skimage")
 pytest.importorskip("torchvision")
@@ -101,3 +110,35 @@ def test_a_resnet50_of_one_channel_keeps_the_names_of_torchvision() -> None:
     with torch.no_grad():
         logits = net(pixels=torch.randn(2, 1, 64, 64))["logits"]
     assert logits.shape == (2, 18)
+
+
+def test_ten_crops_are_those_of_torchvision_on_the_pil_image() -> None:
+    from PIL import Image
+    from torchvision import transforms
+
+    g = torch.Generator().manual_seed(0)
+    images = torch.randint(0, 256, (2, 3, 40, 30), dtype=torch.uint8, generator=g)
+    crops = TenCrop(size=24, crop=16)(images=images)["crops"]
+    assert crops.shape == (2, 10, 3, 16, 16)
+    normalize = transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+    original = transforms.Compose([transforms.Resize(24), transforms.TenCrop(16)])
+    for image, ours in zip(images, crops, strict=True):
+        picture = Image.fromarray(image.permute(1, 2, 0).numpy())
+        want = torch.stack([normalize(transforms.ToTensor()(c)) for c in original(picture)])
+        assert torch.allclose(ours, want, atol=1e-6)
+    with pytest.raises(ValueError, match="at most size"):
+        TenCrop(size=16, crop=24)
+
+
+def test_crops_run_through_the_densenet_and_their_probabilities_are_averaged() -> None:
+    torch.manual_seed(0)
+    crops = DenseNet121Crops(in_channels=3, num_classes=4).eval()
+    single = DenseNet121(in_channels=3, num_classes=4).eval()
+    assert single.load_state_dict(crops.state_dict()) is not None  # the same weight names
+    x = torch.randn(2, 3, 3, 32, 32)
+    with torch.no_grad():
+        logits = crops(crops=x)["logits"]
+        assert logits.shape == (2, 3, 4)
+        assert torch.allclose(logits[1, 2], single(pixels=x[1, 2:3])["logits"][0], atol=1e-5)
+    probs = CropMean()(logits=logits)["probs"]
+    assert torch.allclose(probs, torch.sigmoid(logits).mean(1))

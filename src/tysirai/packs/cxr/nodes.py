@@ -8,13 +8,22 @@
    network of TorchXRayVision has the same modules and names (its `DenseNet` is a copy).
    `cxr.ResNet50@1`: torchvision ResNet-50 with a first convolution of `in_channels`, the
    network that the `ResNet` of TorchXRayVision wraps (its `model` attribute).
+4. `cxr.TenCrop@1`, `cxr.DenseNet121Crops@1` and `cxr.CropMean@1`: the ten-crop test of
+   CheXNet (Rajpurkar et al.) as its reimplementations use it. `TenCrop` resizes the shorter
+   side of each image to `size` with PIL (bilinear, as torchvision `Resize` on a PIL image),
+   takes the four corners and the centre of `crop` pixels and the same of the image flipped
+   horizontally (torchvision `ten_crop`), scales them to [0, 1] and normalizes them by `mean`
+   and `std` (ImageNet): `(B, 10, 3, crop, crop)`. `DenseNet121Crops` is `DenseNet121` (same
+   modules and weight names) run on every crop: `(B, M, K)` logits. `CropMean` gives their
+   sigmoid, averaged over the crops of each image.
 3. `cxr.Findings@1`: the logits of the classes of a protocol, picked from the outputs of the
    network by index (`select`), and their probabilities: the sigmoid, or with `thresholds`, the
    calibration of TorchXRayVision (`op_norm`): a probability below its threshold `t` becomes
    `p / (2 t)`, one above it `1 - (1 - p) / (2 (1 - t))`, so the threshold maps to 0.5. The
    calibration keeps the order of the probabilities of each class, so the AUROC is unchanged.
 
-Built on: torchvision (DenseNet-121, ResNet-50), scikit-image (resize), numpy, torch.
+Built on: torchvision (DenseNet-121, ResNet-50, ten crops), scikit-image and PIL (resize),
+numpy, torch.
 """
 
 from __future__ import annotations
@@ -29,7 +38,19 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 
-__all__ = ["DenseNet121", "Findings", "ResNet50", "XRVPreprocess", "op_norm"]
+__all__ = [
+    "CropMean",
+    "DenseNet121",
+    "DenseNet121Crops",
+    "Findings",
+    "ResNet50",
+    "TenCrop",
+    "XRVPreprocess",
+    "op_norm",
+]
+
+IMAGENET_MEAN = (0.485, 0.456, 0.406)
+IMAGENET_STD = (0.229, 0.224, 0.225)
 
 
 @register_node("cxr.XRVPreprocess@1")
@@ -136,3 +157,61 @@ class Findings(Node):
             t = torch.tensor(self.thresholds, dtype=torch.float64)
             probs = op_norm(probs.cpu().double(), t).to(probs.device, probs.dtype)
         return {"logits": logits, "probs": probs}
+
+
+@register_node("cxr.TenCrop@1")
+class TenCrop(Node):
+    """Images `(B, 3, H, W)` uint8 to ten normalized crops of each, `(B, 10, 3, crop, crop)`
+    (corners and centre, then the same of the flipped image)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"crops": Tensor("B", 10, 3, "S", "S")}
+
+    def __init__(
+        self,
+        size: int = 256,
+        crop: int = 224,
+        mean: tuple[float, float, float] = IMAGENET_MEAN,
+        std: tuple[float, float, float] = IMAGENET_STD,
+    ) -> None:
+        super().__init__()
+        if not 0 < crop <= size:
+            raise ValueError("crop: at most size")
+        self.size, self.crop, self.mean, self.std = size, crop, list(mean), list(std)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        from torchvision.transforms import functional as F
+
+        images = inputs["images"]
+        out = []
+        for image in images.detach().cpu():
+            picture = F.resize(F.to_pil_image(image), self.size)  # PIL bilinear, shorter side
+            x = F.pil_to_tensor(picture).float().div(255)
+            crops = [F.normalize(c, self.mean, self.std) for c in F.ten_crop(x, self.crop)]
+            out.append(torch.stack(crops))
+        return {"crops": torch.stack(out).to(images.device)}
+
+
+@register_node("cxr.DenseNet121Crops@1", roles={"backbone": "densenet"})
+class DenseNet121Crops(DenseNet121):
+    """`DenseNet121` on `M` crops (or views) of each image: `(B, M, C, H, W)` to `(B, M, K)`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"crops": Tensor("B", "M", "C", "H", "W")}
+    outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "M", "K")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        crops = inputs["crops"]
+        logits = self.net(crops.flatten(0, 1))
+        return {"logits": logits.unflatten(0, crops.shape[:2])}
+
+
+@register_node("cxr.CropMean@1", roles={"head": "multilabel"})
+class CropMean(Node):
+    """The sigmoid of the logits of the crops of each image, `(B, M, K)`, averaged over the
+    crops: `(B, K)` probabilities."""
+
+    inputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "M", "K")}
+    outputs: ClassVar[dict[str, Port]] = {"probs": Tensor("B", "K", semantic="multilabel.probs")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"probs": torch.sigmoid(inputs["logits"]).mean(1)}
