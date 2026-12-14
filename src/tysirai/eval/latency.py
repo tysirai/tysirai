@@ -42,6 +42,14 @@ from tysirai.eval.protocol import Protocol, load_protocol
 __all__ = ["benchmark_latency"]
 
 
+def _reading(device: torch.device) -> tuple[float | None, float]:
+    """The energy counter of `device` and the time of its reading: the middle of the query,
+    so that the energy and the duration between two readings cover the same interval."""
+    start = time.perf_counter()
+    joules = energy_j(device)
+    return joules, (start + time.perf_counter()) / 2
+
+
 def benchmark_latency(
     model: GraphModel | str,
     protocol: Protocol | str = "str/benchmark@v1",
@@ -95,11 +103,13 @@ def benchmark_latency(
         for image in images[:warmup]:
             timed(image)
         reset_peak_memory(torch_device)
-        before, start = energy_j(torch_device), time.perf_counter()
+        before = _reading(torch_device)
         passes = [[timed(image) for image in images[warmup:]] for _ in range(repeats)]
-        seconds, after = time.perf_counter() - start, energy_j(torch_device)
+        after = _reading(torch_device)
     times = [ms for one in passes for ms, _ in one]
-    joules = None if before is None or after is None else after - before
+    joules = seconds = None
+    if before[0] is not None and after[0] is not None:
+        joules, seconds = after[0] - before[0], after[1] - before[1]
     score = protocol.score(entry, [text for _, text in passes[0]], list(labels))
     return {
         "model": name,
@@ -114,7 +124,7 @@ def benchmark_latency(
         "ms_per_crop_p90": statistics.quantiles(times, n=10)[-1],
         "peak_memory_gb": peak_memory_gb(torch_device),
         "joules_per_crop": None if joules is None else joules / len(times),
-        "mean_power_w": None if joules is None else joules / seconds,
+        "mean_power_w": None if joules is None or not seconds else joules / seconds,
         "word_accuracy": score.word_accuracy,  # of the first pass: a check that the model works
         "device": device_name(torch_device),
         "torch": torch.__version__,

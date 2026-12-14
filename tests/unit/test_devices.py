@@ -186,3 +186,21 @@ def test_energy_is_read_from_the_xpustat_device_of_the_torch_device(
         assert devices.energy_j("cuda:0") is None
     monkeypatch.setitem(sys.modules, "xpustat", None)  # not installed
     assert devices.energy_j("cuda:0") is None
+
+
+def test_energy_follows_the_uuid_when_nvml_and_cuda_orders_differ(
+    fake, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake["cuda"].available, fake["npu"].available = True, False
+    uuids = {0: "aaaa-0000", 1: "bbbb-1111"}
+    fake["cuda"].get_device_properties = lambda i: types.SimpleNamespace(uuid=uuids[i])  # type: ignore[attr-defined]
+    stats = [  # the NVML order: the GPU that CUDA calls 1 comes first
+        types.SimpleNamespace(torch_device="cuda:0", uuid="GPU-BBBB-1111", energy_j=7.0),
+        types.SimpleNamespace(torch_device="cuda:1", uuid="GPU-AAAA-0000", energy_j=3.0),
+    ]
+    monkeypatch.setitem(
+        sys.modules, "xpustat", types.SimpleNamespace(query_all=lambda vendors=None: stats)
+    )
+    assert devices.energy_j("cuda:0") == 3.0 and devices.energy_j("cuda:1") == 7.0
+    uuids[0] = "cccc-2222"  # no xpustat device with this UUID: no reading, not another GPU's
+    assert devices.energy_j("cuda:0") is None

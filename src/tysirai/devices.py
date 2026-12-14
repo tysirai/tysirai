@@ -128,7 +128,11 @@ def device_name(device: str | torch.device) -> str:
 def energy_j(device: str | torch.device) -> float | None:
     """The energy counter of the accelerator `device`, in joules since its driver loaded: the
     difference of two readings is the energy used in between. None on the CPU, without xpustat,
-    or for a device without a counter (xpustat reads one for NVIDIA, through NVML)."""
+    or for a device without a counter (xpustat reads one for NVIDIA, through NVML).
+
+    The xpustat device is found by the UUID of the torch device when both report one (the
+    NVML order of NVIDIA GPUs may differ from the CUDA order), else by the torch device string.
+    """
     torch_device = as_device(device)
     kind = torch_device.type
     if kind not in VENDORS or not _available(kind):
@@ -141,13 +145,35 @@ def energy_j(device: str | torch.device) -> float | None:
     if index is None and kind != "mps":
         index = int(_module(kind).current_device())
     wanted = "mps" if kind == "mps" else f"{kind}:{index}"
+    uuid = _uuid(kind, index)
     try:
-        found = [d for d in xpustat.query_all(vendors=VENDORS[kind]) if d.torch_device == wanted]
+        stats = list(xpustat.query_all(vendors=VENDORS[kind]))
     except Exception as exc:  # a vendor tool that fails: no energy, not a failed benchmark
         warnings.warn(f"energy of {wanted} not read: {exc}", stacklevel=2)
         return None
+    if uuid is not None and any(_uuid_of(d) for d in stats):
+        found = [d for d in stats if _uuid_of(d) == uuid]
+    else:
+        found = [d for d in stats if d.torch_device == wanted]
     value = getattr(found[0], "energy_j", None) if found else None
     return None if value is None else float(value)
+
+
+def _uuid(kind: str, index: int | None) -> str | None:
+    """The UUID of a torch device, lower case without a `GPU-` prefix; None when not known."""
+    properties = getattr(_module(kind), "get_device_properties", None)
+    try:
+        uuid = (
+            getattr(properties(index), "uuid", None) if properties and index is not None else None
+        )
+    except (AssertionError, RuntimeError):  # a device the runtime cannot describe
+        return None
+    return str(uuid).lower().removeprefix("gpu-") if uuid else None
+
+
+def _uuid_of(stat: Any) -> str | None:
+    uuid = getattr(stat, "uuid", None)
+    return str(uuid).lower().removeprefix("gpu-") if uuid else None
 
 
 def runtime(device: str | torch.device) -> dict[str, str]:

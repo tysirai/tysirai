@@ -498,6 +498,14 @@ def test_latency_times_one_image_at_a_time(env: dict[str, Any], monkeypatch) -> 
     assert result["peak_memory_gb"] is None and result["device"] == "cpu"
     assert result["joules_per_crop"] is None and result["mean_power_w"] is None
     assert result["word_accuracy"] == 1.0 and result["torch"] == torch.__version__
+    counters = iter([100.0, 160.0])  # joules before and after the timed passes
+    monkeypatch.setattr(latency, "energy_j", lambda device: next(counters))
+    result = latency.benchmark_latency(
+        env["model"], env["protocol"], "A", n=3, warmup=1, repeats=2, device="cpu",
+        catalogs=env["catalogs"],
+    )  # fmt: skip
+    assert result["joules_per_crop"] == pytest.approx(60.0 / 6)
+    assert result["mean_power_w"] > 0
     with pytest.raises(EvaluationError, match="needed"):
         latency.benchmark_latency(
             env["model"], env["protocol"], "A", n=4, warmup=1, catalogs=env["catalogs"]
