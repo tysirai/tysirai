@@ -524,18 +524,18 @@ def run(
 
 
 def _check_paths(pipeline: Pipeline, document: str | Path | None = None) -> None:
-    """Refuse a sink path that is the source file, the pipeline file or the path of another
+    """Refuse a sink path that is a source file, the pipeline file or the path of another
     sink: opening it would truncate the video or the pipeline, or two sinks would write one
-    file."""
-    named: list[tuple[str, Any]] = [("the pipeline file", document)]
+    file. Two sources may read one file."""
+    read: list[tuple[str, Any]] = [("the pipeline file", document)]
     for name, (_, args) in pipeline.sources.items():
         camera = args.get("camera")
-        named.append((name, args.get("path")))
+        read.append((name, args.get("path")))
         if isinstance(camera, os.PathLike) or (isinstance(camera, str) and "://" not in camera):
-            named.append((name, camera))  # a stream URL is not a local file
-    named += [(name, args.get("path")) for name, (_, args, _) in pipeline.sinks.items()]
-    seen: list[tuple[str, Path]] = []
-    for name, value in named:
+            read.append((name, camera))  # a stream URL is not a local file
+    seen = [(n, Path(v)) for n, v in read if isinstance(v, (str, os.PathLike))]
+    for name, (_, args, _) in pipeline.sinks.items():
+        value = args.get("path")
         if not isinstance(value, (str, os.PathLike)):
             continue
         path = Path(value)
