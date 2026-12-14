@@ -265,6 +265,18 @@ def test_a_multilabel_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
             "training": ["lab/Findings"],
             "test_overlap": flagged,
         }
+    # a board on two versions: the part declared on v1 does not cover v2
+    monkeypatch.setattr(
+        build, "load_benchmark", lambda ref: SimpleNamespace(dataset="lab/Findings@v1")
+    )
+    both = SimpleNamespace(datasets=[SimpleNamespace(dataset=f"lab/Findings@v{i}") for i in (1, 2)])
+    assert build._training(declaring, [SimpleNamespace(protocol=both)])["test_overlap"] is True
+
+    def missing(ref: str) -> Any:
+        raise build.BenchmarkError(f"benchmark {ref} not found")
+
+    monkeypatch.setattr(build, "load_benchmark", missing)  # not in the catalog: flagged
+    assert build._training(declaring, parts)["test_overlap"] is True
 
 
 def test_resampled_auroc_weights_count_samples_and_skip_failures() -> None:
