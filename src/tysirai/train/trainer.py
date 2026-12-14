@@ -56,7 +56,7 @@ from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.train import checkpoint
-from tysirai.train.losses import make_loss, target_filter
+from tysirai.train.losses import counted, make_loss, target_filter
 from tysirai.train.recipe import Recipe, TrainSplit
 
 __all__ = ["TrainingError", "select_ids", "train"]
@@ -197,7 +197,8 @@ def train(
     if batches_per_epoch == 0:
         raise TrainingError(f"{len(rows)} samples: fewer than one batch of {recipe.batch_size}")
     total = recipe.steps or batches_per_epoch * (recipe.epochs or 0)
-    loss_fn = make_loss(recipe.loss.type, model, recipe.loss.logits)
+    kind, uncertain = recipe.loss.type, recipe.loss.uncertain
+    loss_fn = make_loss(kind, model, recipe.loss.logits, uncertain)
     optimizer = _optimizer(recipe, model)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, _lr_factor(recipe, total))
     # the wrapped module returns the loss scores, so DDP averages the gradients of the step
@@ -230,6 +231,12 @@ def train(
     model.train()
     order_epoch, order = -1, torch.empty(0, dtype=torch.long)
     share = device_batch * micro  # rows of a step for one process
+    # bce counts some labels of a row and not others, so its parts are weighted by their
+    # counted labels (losses.counted). The column is read alone, without the images, unless
+    # a transform of the dataset (with_transform) may need the other columns
+    custom = getattr(rows, "format", {}).get("type") == "custom"
+    labels = rows[recipe.data.target] if kind == "bce" and not custom else None
+    weight = 0
     opened = log.open("a", encoding="utf-8", newline="\n") if main else contextlib.nullcontext()
     with opened as lines:
         while step < end:
@@ -239,6 +246,13 @@ def train(
                 order_epoch, order = epoch, torch.randperm(len(rows), generator=generator)
             picked = order[index * recipe.batch_size : (index + 1) * recipe.batch_size]
             mine = picked[rank * share : (rank + 1) * share].tolist()
+            if kind == "bce":  # every process knows the whole step: no exchange needed
+                step_labels = (
+                    [labels[i] for i in picked.tolist()]
+                    if labels is not None
+                    else rows[picked.tolist()][recipe.data.target]
+                )
+                weight = counted(kind, step_labels, uncertain)
             total_loss = torch.zeros((), device=accelerator.device)
             for start in range(0, share, device_batch):
                 few = mine[start : start + device_batch]
@@ -253,7 +267,14 @@ def train(
                     if not last_part:
                         syncing.enter_context(accelerator.no_sync(model))
                     with accelerator.autocast():
-                        loss = loss_fn(model(images), batch[recipe.data.target]) / micro
+                        targets = batch[recipe.data.target]
+                        loss = loss_fn(model(images), targets)
+                        if kind != "bce":  # every sample counts: equal parts
+                            loss = loss / micro
+                        else:  # weighted by its share of the counted labels of the step, times
+                            # the processes, since DDP averages the gradients
+                            here = counted(kind, targets, uncertain)
+                            loss = loss * (here * world / weight if weight else 0.0)
                     accelerator.backward(loss)
                 total_loss += loss.detach()
             loss = accelerator.reduce(total_loss, reduction="mean")
@@ -483,13 +504,16 @@ def _validate(
 ) -> dict[str, Any]:
     """The scores of the validation rows: for `cross_entropy`, the argmax of the loss logits
     with the binary metrics (two classes) or `accuracy` and `f1_macro`; for `l1` and `mse`,
-    the MAE of the values."""
+    the MAE of the values; for `bce`, `auroc_mean` and the AUROC of each class (`auroc_<k>`,
+    by class index), on the labels 0 and 1."""
     from tysirai.eval.metrics.classification import multiclass_metrics, score_binary
     from tysirai.eval.metrics.regression import mae
     from tysirai.train.losses import values
 
     regression = recipe.loss.type in ("l1", "mse")
-    predicted: list[float] = []
+    multilabel = recipe.loss.type == "bce"
+    predicted: list[Any] = []
+    truth: list[Any] = []  # read with the predictions: a custom transform needs whole rows
     classes = 0
     model.eval()
     try:
@@ -497,6 +521,7 @@ def _validate(
             size = batch_size or recipe.batch_size
             for start in range(0, len(rows), size):
                 batch = rows[start : start + size]
+                truth.extend(batch[recipe.data.target])  # a list or a NumPy column
                 inputs = _images(batch[recipe.data.media], recipe, model, input_name)
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
@@ -504,12 +529,21 @@ def _validate(
                 scores = logits[recipe.loss.logits]
                 if regression:
                     predicted += values(scores).tolist()
+                elif multilabel:
+                    predicted += scores.float().cpu().tolist()
                 else:
                     classes = scores.shape[-1]
                     predicted += scores.argmax(-1).tolist()
     finally:
         model.train()
-    labels = [float(y) for y in rows[recipe.data.target]]
+    if multilabel:
+        from tysirai.eval.metrics.multilabel import multilabel_metrics
+        from tysirai.train.losses import multilabel_targets
+
+        found = multilabel_targets(truth).numpy()  # only 0 and 1 are scored
+        names = [str(k) for k in range(found.shape[1])]
+        return {"n": len(found), **multilabel_metrics(np.array(predicted), found, names)}
+    labels = [float(y) for y in truth]
     n = len(labels)
     if regression:
         return {"n": n, "mae": mae(np.array(predicted), np.array(labels))}

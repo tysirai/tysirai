@@ -4708,6 +4708,11 @@ audio = [
     { name = "torchaudio", version = "2.11.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
     { name = "transformers" },
 ]
+cxr = [
+    { name = "pillow" },
+    { name = "scikit-learn", version = "1.9.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scikit-learn", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+]
 data = [
     { name = "datasets" },
 ]
@@ -4819,6 +4824,7 @@ requires-dist = [
     { name = "opencv-python-headless", marker = "extra == 'face'", specifier = ">=5.0" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "picklescan", specifier = ">=1.0.4" },
+    { name = "pillow", marker = "extra == 'cxr'", specifier = ">=10.1" },
     { name = "pillow", marker = "extra == 'mcp'", specifier = ">=10.1" },
     { name = "pillow", marker = "extra == 'seg'", specifier = ">=10.1" },
     { name = "pillow", marker = "extra == 'train'", specifier = ">=10.1" },
@@ -4837,6 +4843,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
     { name = "safetensors", specifier = ">=0.4" },
     { name = "scikit-learn", marker = "extra == 'audio'", specifier = ">=1.5" },
+    { name = "scikit-learn", marker = "extra == 'cxr'", specifier = ">=1.5" },
     { name = "scipy", marker = "extra == 'face'", specifier = ">=1.15" },
     { name = "scipy", marker = "extra == 'report'", specifier = ">=1.15" },
     { name = "soundfile", marker = "extra == 'audio'", specifier = ">=0.12" },
@@ -4859,7 +4866,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.12" },
     { name = "types-pyyaml", marker = "extra == 'dev'" },
 ]
-provides-extras = ["hf", "vision", "text", "face", "seg", "audio", "video", "tracking", "vlm", "train", "classical", "data", "report", "jax", "tensorflow", "onnx", "tflite", "dev", "mcp"]
+provides-extras = ["hf", "vision", "text", "face", "seg", "cxr", "audio", "video", "tracking", "vlm", "train", "classical", "data", "report", "jax", "tensorflow", "onnx", "tflite", "dev", "mcp"]
 
 [package.metadata.requires-dev]
 docs = [{ name = "zensical", specifier = ">=0.1.6" }]
