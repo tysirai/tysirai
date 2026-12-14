@@ -33,6 +33,7 @@ nav = [
     "dtr.md",
     "vlm.md",
     "mcp.md",
+    "github-action.md",
   ] },
   { "Reference" = [
     "cli.md",
