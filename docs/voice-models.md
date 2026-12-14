@@ -58,7 +58,7 @@ UniSpeech-SAT has no cached embeddings in the KinshipVoice runs and was not comp
 ### Results on KinshipVoice
 
 Zero-shot cosine scoring on the test split, CPU, `tysirai.evaluate` with the protocols of
-[Protocols](protocols.md), Section 12, against the numbers of the KinshipVoice paper:
+[Protocols](protocols.md), Section 13, against the numbers of the KinshipVoice paper:
 
 | Model | Matched EER [95% interval] | TAR at FAR 1 / 5 / 10% | Legacy EER (`eer_roc`) | Paper (matched / legacy) |
 |---|---|---|---|---|

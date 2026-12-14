@@ -25,7 +25,9 @@ and `ap@<subset>` over the faces of a subset, a layer of the card that lists the
 gives boxes, scores and a validity mask (`detection`). Verification metrics
 (`tysirai.eval.metrics.verification`): `eer` (with its bootstrap interval), `eer_roc` and
 `tar@far<x>` over trials, pairs of clips of the dataset listed in a file per dataset (`trials`),
-scored by the cosine similarity of the model's embeddings (`verification`). A protocol uses one
+scored by the cosine similarity of the model's embeddings (`verification`). Multi-label
+metrics (`tysirai.eval.metrics.multilabel`): `auroc_mean` and `auroc_<class>`, with the classes
+in the order of the model scores and of the target lists (`multilabel`). A protocol uses one
 kind of metrics.
 
 A run records the protocol name and version; a change of any choice is a new version. A
@@ -48,6 +50,7 @@ from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
 from tysirai.eval.metrics.classification import BINARY_METRICS, BinaryScores
 from tysirai.eval.metrics.detection import DetectionScores
+from tysirai.eval.metrics.multilabel import MultilabelScores, metric_name
 from tysirai.eval.metrics.regression import NumberScores
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS, SegmentationScores
 from tysirai.eval.metrics.text import TextScores
@@ -60,6 +63,7 @@ __all__ = [
     "DatasetEntry",
     "Detection",
     "Group",
+    "Multilabel",
     "Normalization",
     "Prefix",
     "Protocol",
@@ -84,18 +88,20 @@ Metric = Annotated[
             r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?"
             r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95"
             r"|f1|f1_macro_by"
-            r"|eer|eer_roc|tar@far[1-9][0-9]?)$"
+            r"|eer|eer_roc|tar@far[1-9][0-9]?"
+            r"|auroc_[a-z0-9_]+)$"
         )
     ),
 ]
 ADDED_FIELDS = (
     "target_std", "prefix", "clip", "age_groups", "classes", "detection", "verification",
-    "binary",
+    "binary", "multilabel",
 )  # fmt: skip
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
 _NAME = re.compile(r"[a-z0-9_]+/[a-z0-9_-]+")
 VERIFICATION_METRIC = re.compile(r"^(eer|eer_roc|tar@far[1-9][0-9]?)$")
+MULTILABEL_METRIC = re.compile(r"^auroc_[a-z0-9_]+$")
 
 
 class ProtocolError(ValueError):
@@ -196,6 +202,16 @@ class Binary(_Strict):
     """Value of the layer to the name shown, for example `{"zuo": "left", "you": "right"}`."""
 
 
+class Multilabel(_Strict):
+    """Multi-label metrics (`tysirai.eval.metrics.multilabel`): the prediction is one score per
+    class, `(B, K)`, and the target one label per class (1, 0; -1 or null not scored), both in
+    the order of `classes`."""
+
+    classes: list[NonEmpty] = Field(min_length=2)
+    """The class names, for example the findings of a chest X-ray; `auroc_<class>` is the
+    metric of one class, the name in lower case with `_` for other characters."""
+
+
 class Trials(_Strict):
     """The trials file of one dataset: a CSV with the header `left,right,label` (and optional
     columns), one trial per row, `label` 1 for a positive trial and 0 for a negative one."""
@@ -286,6 +302,8 @@ class Protocol(_Strict):
     binary: Binary | None = None
     """Binary classification metrics: `accuracy`, `precision`, `recall`, `f1`, `specificity`,
     `f1_macro_by` (the names of the first four are also segmentation metrics)."""
+    multilabel: Multilabel | None = None
+    """Multi-label metrics: `auroc_mean` and `auroc_<class>`."""
     groups: dict[str, Group] = Field(min_length=1)
     datasets: list[DatasetEntry] = Field(min_length=1)
     notes: list[Line] = Field(default_factory=list)
@@ -371,6 +389,23 @@ class Protocol(_Strict):
                 problems.append("datasets: each dataset of a verification protocol has `trials`")
         elif self.verification is not None or any(d.trials for d in self.datasets):
             problems.append("verification: only for the verification metrics (eer, tar@far)")
+        by_auroc = {bool(MULTILABEL_METRIC.match(m)) for m in self.metrics}
+        if len(by_auroc) > 1:
+            problems.append("metrics: multi-label metrics are not mixed with other metrics")
+        elif by_auroc == {True}:
+            if self.multilabel is None:
+                problems.append("multilabel: auroc metrics need the `multilabel` section")
+            else:
+                known = {"auroc_mean"} | {metric_name(c) for c in self.multilabel.classes}
+                if len(known) != len(self.multilabel.classes) + 1:
+                    problems.append("multilabel: two classes give one metric name, or auroc_mean")
+                unknown = sorted(set(self.metrics) - known)
+                if unknown:
+                    problems.append(f"multilabel: {unknown} name no class")
+            if self.prefix or self.clip or self.age_groups or self.target_std or self.classes:
+                problems.append("multilabel: multi-label metrics take no prefix, clip or edges")
+        elif self.multilabel is not None:
+            problems.append("multilabel: only for the multi-label metrics (auroc)")
         names = [d.name.casefold() for d in self.datasets]  # also file names: ignore case
         repeated = sorted({d.name for d in self.datasets if names.count(d.name.casefold()) > 1})
         if repeated:
@@ -406,6 +441,11 @@ class Protocol(_Strict):
     def is_binary(self) -> bool:
         """Binary classification metrics (the `binary` section)."""
         return self.binary is not None
+
+    @property
+    def is_multilabel(self) -> bool:
+        """Multi-label metrics (the `multilabel` section)."""
+        return self.multilabel is not None
 
     @property
     def is_verification(self) -> bool:
@@ -518,6 +558,17 @@ class Protocol(_Strict):
             predictions, labels, metrics=self.metrics, by=by, names=self.binary.values
         )
 
+    def score_multilabel(
+        self, predictions: list[list[float] | None], labels: list[list[Any]]
+    ) -> MultilabelScores:
+        """Scores of one dataset with multi-label metrics (see `score_multilabel`)."""
+        from tysirai.eval.metrics.multilabel import score_multilabel
+
+        assert self.multilabel is not None
+        return score_multilabel(
+            predictions, labels, names=self.multilabel.classes, metrics=self.metrics
+        )
+
     def score_trials(self, scores: list[float | None], labels: list[int]) -> VerificationScores:
         """Scores of one dataset with verification metrics (see `score_trials`)."""
         from tysirai.eval.metrics.verification import score_trials
@@ -577,6 +628,7 @@ class Protocol(_Strict):
             | dict[str, SegmentationScores]
             | dict[str, VerificationScores]
             | dict[str, BinaryScores]
+            | dict[str, MultilabelScores]
         ),
     ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
@@ -661,6 +713,7 @@ def _value(
         | SegmentationScores
         | VerificationScores
         | BinaryScores
+        | MultilabelScores
     ),
     metric: str,
 ) -> float | None:
