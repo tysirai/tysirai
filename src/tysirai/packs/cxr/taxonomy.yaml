@@ -1,0 +1,10 @@
+# Taxonomy of the chest X-ray pack (#318). A model gives one score per finding of a chest X-ray
+# (multi-label). DenseNet-121: Huang et al., CVPR 2017, as trained by TorchXRayVision (Cohen et al.).
+schema: taxonomy/1
+version: 1
+tasks:
+  medical/classification/multilabel:
+    roles:
+      backbone: [densenet]
+      head: [multilabel]
+methods: []

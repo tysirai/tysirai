@@ -1,0 +1,117 @@
+"""Nodes of the chest X-ray pack: the TorchXRayVision classifiers (Cohen et al.).
+
+1. `cxr.XRVPreprocess@1`: the preprocessing of TorchXRayVision. Each image (uint8) is scaled to
+   [-1024, 1024] (`2 * x / 255 - 1`, times 1024), its channels are averaged to one, it is
+   cropped to the centred square and resized to `size` with `skimage.transform.resize` (the
+   resizer of TorchXRayVision, with its defaults: bilinear, with anti-aliasing).
+2. `cxr.DenseNet121@1`: torchvision DenseNet-121 with a first convolution of `in_channels`; the
+   network of TorchXRayVision has the same modules and names (its `DenseNet` is a copy).
+3. `cxr.Findings@1`: the logits of the classes of a protocol, picked from the outputs of the
+   network by index (`select`), and their probabilities: the sigmoid, or with `thresholds`, the
+   calibration of TorchXRayVision (`op_norm`): a probability below its threshold `t` becomes
+   `p / (2 t)`, one above it `1 - (1 - p) / (2 (1 - t))`, so the threshold maps to 0.5. The
+   calibration keeps the order of the probabilities of each class, so the AUROC is unchanged.
+
+Built on: torchvision (DenseNet-121), scikit-image (resize), numpy, torch.
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+import numpy as np
+import torch
+from torch import nn
+
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+
+__all__ = ["DenseNet121", "Findings", "XRVPreprocess", "op_norm"]
+
+
+@register_node("cxr.XRVPreprocess@1")
+class XRVPreprocess(Node):
+    """Images `(B, C, H, W)` uint8 to the input of TorchXRayVision, `(B, 1, size, size)`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", "C", "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", 1, "S", "S")}
+
+    def __init__(self, size: int = 224) -> None:
+        super().__init__()
+        self.size = size
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        from skimage.transform import resize
+
+        images = inputs["images"]
+        out = []
+        for image in images.detach().cpu().numpy():
+            x = (2 * (image.astype(np.float32) / 255) - 1.0) * 1024
+            x = x.mean(0)
+            h, w = x.shape
+            side = min(h, w)
+            top, left = h // 2 - side // 2, w // 2 - side // 2
+            x = x[top : top + side, left : left + side][None]
+            x = resize(x, (1, self.size, self.size), mode="constant", preserve_range=True)
+            out.append(torch.from_numpy(x.astype(np.float32)))
+        return {"pixels": torch.stack(out).to(images.device)}
+
+
+@register_node("cxr.DenseNet121@1", roles={"backbone": "densenet"})
+class DenseNet121(Node):
+    """torchvision DenseNet-121 with `in_channels` inputs and `num_classes` logits."""
+
+    inputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", "C", "H", "W")}
+    outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "K")}
+    sizes: ClassVar[dict[str, str]] = {"K": "num_classes"}
+
+    def __init__(self, in_channels: int = 1, num_classes: int = 18) -> None:
+        super().__init__()
+        from torchvision.models import densenet121
+
+        self.net = densenet121(weights=None, num_classes=num_classes)
+        self.net.features.conv0 = nn.Conv2d(
+            in_channels, 64, kernel_size=7, stride=2, padding=3, bias=False
+        )
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"logits": self.net(inputs["pixels"])}
+
+
+def op_norm(probs: torch.Tensor, thresholds: torch.Tensor) -> torch.Tensor:
+    """The calibration of TorchXRayVision: each threshold maps to 0.5, linearly on each side."""
+    t = thresholds.to(probs.dtype)
+    return torch.where(probs < t, probs / (2 * t), 1 - (1 - probs) / (2 * (1 - t)))
+
+
+@register_node("cxr.Findings@1", roles={"head": "multilabel"})
+class Findings(Node):
+    """The logits of the classes `select` (indices of the network outputs, in protocol order)
+    and their probabilities, calibrated by `thresholds` when given (one per selected class)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", "N")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "logits": Tensor("B", "K", semantic="multilabel.logits"),
+        "probs": Tensor("B", "K", semantic="multilabel.probs"),
+    }
+
+    def __init__(self, select: list[int], thresholds: list[float] | None = None) -> None:
+        super().__init__()
+        if not select or len(set(select)) != len(select) or min(select) < 0:
+            raise ValueError("select: distinct output indices, one per class")
+        if thresholds is not None and (
+            len(thresholds) != len(select) or not all(0 < t < 1 for t in thresholds)
+        ):
+            raise ValueError("thresholds: one in (0, 1) per selected class")
+        self.select = list(select)
+        self.register_buffer("index", torch.tensor(select), persistent=False)
+        self.thresholds = list(thresholds or [])  # not a buffer: MPS has no float64
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        logits = inputs["logits"].index_select(1, self.index)
+        probs = torch.sigmoid(logits)
+        if self.thresholds:  # in float64 on the CPU, as the check against the original
+            t = torch.tensor(self.thresholds, dtype=torch.float64)
+            probs = op_norm(probs.cpu().double(), t).to(probs.device, probs.dtype)
+        return {"logits": logits, "probs": probs}

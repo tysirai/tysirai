@@ -1,0 +1,129 @@
+"""Stage the TorchXRayVision DenseNet-121 models of the chest X-ray pack (#318).
+
+    python scripts/cxr_models.py EXPORT_DIR STAGING_DIR
+
+`EXPORT_DIR` is the output of `scripts/cxr_xrv_original.py export` (run in the environment of
+TorchXRayVision): per weights, the state dict of the network and its labels and calibration
+thresholds. For each model of `MODELS`, the script writes a model folder into `STAGING_DIR`:
+the graph (`cxr.XRVPreprocess@1`, `cxr.DenseNet121@1`, `cxr.Findings@1`), the weights, a
+fidelity set of 8 synthetic grayscale images and the card. `scripts/cxr_xrv_original.py check`
+then runs the original library on the same images.
+
+The outputs are the 14 findings of NIH ChestX-ray14 in the order of the protocol
+`cxr/nih14@v1`, picked from the 18 outputs of the network, calibrated as TorchXRayVision does by
+default (`op_norm`); the calibration does not change the AUROC.
+
+Built on: torch, safetensors, and the nodes of `tysirai.packs.cxr`.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import torch
+from safetensors.torch import load_file
+
+from tysirai.core.model import GraphModel
+from tysirai.models.cards import make_card
+from tysirai.models.fidelity import make_fidelity_set
+from tysirai.packs.cxr import NIH14_FINDINGS
+
+PAPERS = (
+    "Cohen et al., TorchXRayVision: A library of chest X-ray datasets and models, MIDL 2022, "
+    "arXiv:2111.00595; Cohen et al., On the limits of cross-domain generalization in automated "
+    "X-ray prediction, MIDL 2020, arXiv:2002.02497"
+)
+RELEASE = "https://github.com/mlmed/torchxrayvision/releases/download/v1/"
+# weights name: model name, training data (TorchXRayVision `model_urls`), notes
+MODELS = {
+    "nih": (
+        "XRV-DenseNet121-NIH-CXR",
+        ["tysirai/NIH-ChestXray14-Cls"],
+        "Trained on NIH ChestX-ray14 with a random patient-wise 80/20 split of TorchXRayVision "
+        "(scripts/train_model.py, GroupShuffleSplit, seed 0), not the official split: images of "
+        "the official test split are likely in its training data.",
+    ),
+    "all": (
+        "XRV-DenseNet121-All-CXR",
+        ["tysirai/NIH-ChestXray14-Cls", "PadChest", "tysirai/CheXpert-Cls",
+         "tysirai/MIMIC-CXR-JPG-Cls", "Google labels of NIH", "OpenI", "RSNA Pneumonia"],
+        "Trained on NIH ChestX-ray14, PadChest, CheXpert, MIMIC-CXR, the Google labels, OpenI "
+        "and RSNA Pneumonia with random patient-wise splits of TorchXRayVision, not the official "
+        "NIH split: images of the official NIH test split are likely in its training data.",
+    ),
+}  # fmt: skip
+
+
+def graph(select: list[int], thresholds: list[float]) -> dict:
+    return {
+        "schema": "graph/1",
+        "task": "medical/classification/multilabel",
+        "inputs": {"images": "image"},
+        "nodes": {
+            "pre": {"type": "cxr.XRVPreprocess@1", "args": {"size": 224},
+                    "inputs": {"images": "images"}},
+            "net": {"type": "cxr.DenseNet121@1", "args": {"in_channels": 1, "num_classes": 18},
+                    "inputs": {"pixels": "pre:pixels"}},
+            "head": {"type": "cxr.Findings@1",
+                     "args": {"select": select, "thresholds": thresholds},
+                     "inputs": {"logits": "net:logits"}},
+        },
+        "outputs": {"multilabel:probs": "head:probs", "multilabel:logits": "head:logits"},
+    }  # fmt: skip
+
+
+def synthetic_images(n: int = 8) -> torch.Tensor:
+    """Grayscale images with smooth shapes and noise, 320 x 288 (not square, so cropped)."""
+    g = torch.Generator().manual_seed(0)
+    y, x = torch.meshgrid(torch.linspace(-1, 1, 320), torch.linspace(-1, 1, 288), indexing="ij")
+    out = []
+    for _ in range(n):
+        cx, cy, r = (torch.rand(3, generator=g) * torch.tensor([1.2, 1.2, 0.5]) - 0.6).tolist()
+        blob = torch.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (0.1 + abs(r)))
+        image = 0.5 * blob + 0.3 * (y + 1) / 2 + 0.05 * torch.randn(320, 288, generator=g)
+        out.append((image.clamp(0, 1) * 255).round().to(torch.uint8).expand(3, -1, -1))
+    return torch.stack(out).contiguous()
+
+
+def stage(export: Path, staging: Path) -> None:
+    images = synthetic_images()
+    for weights, (name, data, note) in MODELS.items():
+        info = json.loads((export / f"{weights}.json").read_text(encoding="utf-8"))
+        select = [info["labels"].index(f) for f in NIH14_FINDINGS]
+        thresholds = [info["thresholds"][i] for i in select]
+        model = GraphModel(graph(select, thresholds))
+        state = {
+            f"executor.nodes.net.net.{k}": v
+            for k, v in load_file(export / f"{weights}.safetensors").items()
+        }
+        missing, unexpected = model.load_state_dict(state, strict=False)
+        if unexpected or missing:
+            raise SystemExit(f"{weights}: missing {missing}, unexpected {unexpected}")
+        folder = model.eval().save_pretrained(staging / name)
+        make_fidelity_set(model, {"images": images}, folder / "fidelity")
+        (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
+        make_card(
+            folder,
+            name=f"tysirai/{name}",
+            version="v1",
+            licenses={"code": "Apache-2.0", "weights": "unknown", "training_data": "mixed"},
+            lineage={
+                "paper": PAPERS,
+                "original_code": "https://github.com/mlmed/torchxrayvision",
+                "original_weights": RELEASE + info["file"],
+                "training_data": [{"dataset": d} for d in data],
+            },
+            fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
+            notes=[
+                note,
+                "The weights license is not stated by TorchXRayVision; asked in "
+                "mlmed/torchxrayvision#206.",
+            ],
+        ).save(folder)
+        print(name, folder)
+
+
+if __name__ == "__main__":
+    stage(Path(sys.argv[1]), Path(sys.argv[2]))
