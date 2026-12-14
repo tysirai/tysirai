@@ -142,7 +142,7 @@ accelerate launch --multi_gpu --num_processes 4 -m tysirai train recipe.yaml --o
 2. The learning rate goes with the global batch: it is the same on one GPU and on several, and the steps are the same up to floating-point rounding. A recipe tuned on one GPU runs unchanged; use `device_batch_size` when its batch does not fit on one GPU.
 3. The main process writes the log, the checkpoints and the model; every process scores the validation rows.
 4. Every process draws its own random numbers (dropout, for example), from the seed plus its process index. A checkpoint keeps the random states of every process, so a run on several processes resumes exactly when it resumes on the same number of processes; on another number it continues with a warning, and its random draws differ from those of an uninterrupted run.
-5. Batch normalization keeps its statistics per process (they are not synchronized), so a model with batch normalization trained on several GPUs differs from the run on one GPU.
+5. Batch normalization computes its statistics on the rows of one forward pass: per process, and per pass with `device_batch_size`. They are not synchronized, so a model with batch normalization (CRNN, for example) gives slightly other steps on several GPUs or with `device_batch_size` than in one pass on one GPU; a model without it gives the same steps.
 
 ## 4. Limits of this version
 
