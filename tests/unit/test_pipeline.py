@@ -152,6 +152,54 @@ def test_two_sources_are_read_in_lockstep(stream: bool) -> None:
     assert [float(v["y"][0, 0]) for v in Collect.seen] == [2.0 * i for i in range(4)]
 
 
+@register_source("pipetest.Underscore@1")
+class Underscore:
+    types: ClassVar[dict[str, str]] = {"b_x": "features"}
+
+    def __iter__(self) -> Any:
+        yield {"b_x": torch.zeros(1, 2)}
+
+
+def test_two_sources_cannot_give_one_item_key() -> None:
+    d = {
+        "schema": "graph/1",
+        "nodes": {
+            "a": {"type": "pipetest.Underscore@1"},
+            "a_b": {"type": "pipetest.Numbers@1"},
+            "add": {"type": "pipetest.Add@1", "inputs": {"a": "a:b_x", "b": "a_b:x"}},
+            "sink": {"type": "pipetest.Collect@1", "inputs": {"y": "add:y"}},
+        },
+    }
+    with pytest.raises(ValueError, match=r"a:b_x and a_b:x are both the item key 'a_b_x'"):
+        split(d)
+
+
+def test_every_source_is_closed_when_one_close_fails() -> None:
+    from tysirai.runtime.pipeline import Zip
+
+    closed = []
+
+    class Part:
+        types: ClassVar[dict[str, str]] = {}
+
+        def __init__(self, name: str, fails: bool) -> None:
+            self.name, self.fails = name, fails
+
+        def __iter__(self) -> Any:
+            return iter([{}])
+
+        def close(self) -> None:
+            closed.append(self.name)
+            if self.fails:
+                raise OSError("cannot close")
+
+    for order in (("bad", "ok"), ("ok", "bad")):
+        closed.clear()
+        with pytest.raises(OSError, match="cannot close"):
+            Zip({n: Part(n, n == "bad") for n in order}).close()
+        assert sorted(closed) == ["bad", "ok"]
+
+
 def test_split_leaves_the_document_as_it_is() -> None:
     d = doc()
     split(d)

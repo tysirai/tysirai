@@ -173,15 +173,18 @@ class Zip:
                     item["time"] = max(times)
                 yield item
         finally:
-            for reader in readers.values():
-                close = getattr(reader, "close", None)
-                if close is not None:
-                    close()  # a generator over a camera releases it
+            _close_all(readers.values())  # a generator over a camera releases it
 
     def close(self) -> None:
-        for source in self.parts.values():
-            if hasattr(source, "close"):
-                source.close()
+        _close_all(self.parts.values())
+
+
+def _close_all(objects: Iterable[Any]) -> None:
+    """Close each object that can be closed; one that fails does not keep the others open."""
+    with contextlib.ExitStack() as stack:
+        for obj in objects:
+            if hasattr(obj, "close"):
+                stack.callback(obj.close)
 
 
 def apply_sets(raw: Mapping[str, Any], overrides: Mapping[str, Any]) -> dict[str, Any]:
@@ -214,6 +217,12 @@ def split(raw: Mapping[str, Any]) -> Pipeline:
     source, spec = names[0], specs[names[0]]
     pipeline = Pipeline(source, spec["type"], dict(spec.get("args", {})), {}, {})
     pipeline.sources = {n: (s["type"], dict(s.get("args", {}))) for n, s in specs.items()}
+    taken: dict[str, str] = {}
+    for name, kind in kinds.items():  # `a_b:c` and `a:b_c` would both be the key `a_b_c`
+        for port in [*kind.types, *getattr(kind, "values", ())]:
+            key = pipeline.key(name, port)
+            if taken.setdefault(key, f"{name}:{port}") != f"{name}:{port}":
+                raise ValueError(f"{taken[key]} and {name}:{port} are both the item key {key!r}")
     sinks = {n: nodes.pop(n) for n in [n for n, s in nodes.items() if s.get("type") in SINKS]}
     if not sinks:
         raise ValueError("a pipeline needs at least one sink node")
