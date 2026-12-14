@@ -1,7 +1,8 @@
 # Taxonomy of the chest X-ray pack (#318). A model gives one score per finding of a chest X-ray
 # (multi-label). DenseNet-121: Huang et al., CVPR 2017; ResNet-50: He et al., CVPR 2016; both as
 # trained by TorchXRayVision (Cohen et al.); ViT-B/16: the image encoder of BiomedCLIP
-# (Zhang et al.), used zero-shot.
+# (Zhang et al.), used zero-shot; ViT-B/32: the image encoders of CheXzero (Tiu et al.), used
+# zero-shot.
 schema: taxonomy/1
 version: 1
 tasks:
