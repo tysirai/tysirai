@@ -182,6 +182,7 @@ class MGPSTRSubwordDecoder(Node):
     the first call; no code of the repository is run.
     """
 
+    fetches: ClassVar[bool] = True  # loads files of a repository by itself
     kind: ClassVar[str] = "external"
     inputs: ClassVar[dict[str, Port]] = {"logits": _LOGITS}
     outputs: ClassVar[dict[str, Port]] = {"labels": _LABELS, "scores": _SCORES}

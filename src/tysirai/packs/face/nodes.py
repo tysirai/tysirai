@@ -138,6 +138,7 @@ class YuNetDetector(Node):
     outputs are zeros.
     """
 
+    fetches: ClassVar[bool] = True  # loads files of a repository by itself
     kind: ClassVar[str] = "external"
     inputs: ClassVar[dict[str, Port]] = {"images": _IMAGES}
     outputs: ClassVar[dict[str, Port]] = {

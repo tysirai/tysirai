@@ -74,6 +74,7 @@ class External(Node):
     """
 
     kind: ClassVar[str] = "external"
+    fetches: ClassVar[bool] = True
     inputs: ClassVar[dict[str, Port]] = {"chat": Chat("B", semantic="chat")}
     outputs: ClassVar[dict[str, Port]] = {"text": Text("B", semantic="text")}
 
