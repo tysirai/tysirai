@@ -28,6 +28,8 @@ _SEMANTIC_TAGS: set[str] = {
     "seg.mask", "seg.probs", "seg.uncertainty",
     # detection
     "det.boxes", "det.scores", "det.labels",
+    # multi-label classification: one score or one 0/1 label per class, (B, K)
+    "multilabel.logits", "multilabel.probs", "multilabel.labels",
     # face analysis
     "face.boxes", "face.landmarks", "face.embedding", "id.label", "id.score",
 }  # fmt: skip

@@ -94,7 +94,9 @@ class Select(_Strict):
     """The validation metric that chooses the epoch whose model is kept; a tie keeps the
     earlier epoch."""
 
-    metric: Literal["accuracy", "precision", "recall", "f1", "specificity", "f1_macro", "mae"]
+    metric: Literal[
+        "accuracy", "precision", "recall", "f1", "specificity", "f1_macro", "mae", "auroc_mean"
+    ]
     mode: Literal["max", "min"] = "max"
     """`min` by default for `mae`, an error."""
 
@@ -125,9 +127,12 @@ class Data(_Strict):
 
 
 class Loss(_Strict):
-    type: Literal["ctc", "cross_entropy", "l1", "mse"]
+    type: Literal["ctc", "cross_entropy", "l1", "mse", "bce"]
     logits: str
     """The graph output that the loss reads, as `node:port` (an inner output is allowed)."""
+    uncertain: Literal["ignore", "zeros", "ones"] | None = None
+    """For `bce`: how an uncertain label (-1, as in CheXpert) counts: skipped (`ignore`, the
+    default), as a negative (`zeros`) or as a positive (`ones`). A missing label is skipped."""
 
 
 class Optimizer(_Strict):
@@ -177,12 +182,16 @@ class Recipe(_Strict):
             raise ValueError("select needs validation splits (data.val)")
         if self.data.val and self.loss.type == "ctc":
             raise ValueError("validation scores classes or values: not with a ctc loss")
-        regression = self.loss.type in ("l1", "mse")
-        if self.select is not None and (self.select.metric == "mae") != regression:
-            raise ValueError(
-                f"select.metric {self.select.metric!r} does not fit a {self.loss.type} loss "
-                "(mae for l1 and mse, the class metrics for cross_entropy)"
-            )
+        if self.loss.uncertain is not None and self.loss.type != "bce":
+            raise ValueError("loss.uncertain is for the bce loss only")
+        if self.select is not None:
+            fits = {"mae": ("l1", "mse"), "auroc_mean": ("bce",)}
+            if self.loss.type not in fits.get(self.select.metric, ("cross_entropy",)):
+                raise ValueError(
+                    f"select.metric {self.select.metric!r} does not fit a {self.loss.type} loss "
+                    "(mae for l1 and mse, auroc_mean for bce, the class metrics for "
+                    "cross_entropy)"
+                )
         if self.data.id is None and any(s.ids for s in [*self.data.train, *self.data.val]):
             raise ValueError("ids files need data.id, the column of the sample ids")
         if self.seeds is not None and len(set(self.seeds)) != len(self.seeds):

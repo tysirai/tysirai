@@ -160,7 +160,7 @@ def train(
     if batches_per_epoch == 0:
         raise TrainingError(f"{len(rows)} samples: fewer than one batch of {recipe.batch_size}")
     total = recipe.steps or batches_per_epoch * (recipe.epochs or 0)
-    loss_fn = make_loss(recipe.loss.type, model, recipe.loss.logits)
+    loss_fn = make_loss(recipe.loss.type, model, recipe.loss.logits, recipe.loss.uncertain)
     optimizer = _optimizer(recipe, model)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, _lr_factor(recipe, total))
     # the precision and the device are process-wide state in accelerate: reset them so each
@@ -398,13 +398,15 @@ def _validate(
 ) -> dict[str, Any]:
     """The scores of the validation rows: for `cross_entropy`, the argmax of the loss logits
     with the binary metrics (two classes) or `accuracy` and `f1_macro`; for `l1` and `mse`,
-    the MAE of the values."""
+    the MAE of the values; for `bce`, `auroc_mean` and the AUROC of each class (`auroc_<k>`,
+    by class index), on the labels 0 and 1."""
     from tysirai.eval.metrics.classification import multiclass_metrics, score_binary
     from tysirai.eval.metrics.regression import mae
     from tysirai.train.losses import values
 
     regression = recipe.loss.type in ("l1", "mse")
-    predicted: list[float] = []
+    multilabel = recipe.loss.type == "bce"
+    predicted: list[Any] = []
     classes = 0
     model.eval()
     try:
@@ -418,11 +420,20 @@ def _validate(
                 scores = logits[recipe.loss.logits]
                 if regression:
                     predicted += values(scores).tolist()
+                elif multilabel:
+                    predicted += scores.float().cpu().tolist()
                 else:
                     classes = scores.shape[-1]
                     predicted += scores.argmax(-1).tolist()
     finally:
         model.train()
+    if multilabel:
+        from tysirai.eval.metrics.multilabel import multilabel_metrics
+        from tysirai.train.losses import multilabel_targets
+
+        truth = multilabel_targets(rows[recipe.data.target]).numpy()  # only 0 and 1 are scored
+        names = [str(k) for k in range(truth.shape[1])]
+        return {"n": len(truth), **multilabel_metrics(np.array(predicted), truth, names)}
     labels = [float(y) for y in rows[recipe.data.target]]
     n = len(labels)
     if regression:

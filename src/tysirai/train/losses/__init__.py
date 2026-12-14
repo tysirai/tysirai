@@ -1,5 +1,10 @@
 """Losses on a graph output: `ctc` for STR models with a CTC decoder, `cross_entropy` for
-classes, `l1` and `mse` for one number per sample (an age, for example).
+classes, `l1` and `mse` for one number per sample (an age, for example), `bce` for several
+labels per sample (multi-label: one logit per class, `(B, K)`).
+
+The targets of `bce` are one list of K labels per sample: 1 positive, 0 negative, -1
+uncertain (counted as `uncertain` says), and `None` or NaN missing (skipped). The loss is the
+binary cross-entropy averaged over the labels that count.
 
 A loss reads the scores of one graph output (`node:port`, from the recipe) and the target
 column of the batch. The CTC loss takes its alphabet from the node that decodes those scores
@@ -10,6 +15,7 @@ Built on: torch.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Sequence
 from itertools import pairwise
 from typing import Any
@@ -24,8 +30,10 @@ class LossError(ValueError):
     """The loss does not fit the model or the data."""
 
 
-def make_loss(kind: str, model: GraphModel, logits: str) -> Any:
+def make_loss(kind: str, model: GraphModel, logits: str, uncertain: str | None = None) -> Any:
     """The loss function `(scores, targets) -> loss` of the recipe."""
+    if kind == "bce":
+        return functools.partial(_bce, uncertain=uncertain or "ignore")
     if kind == "cross_entropy":
         return lambda scores, targets: F.cross_entropy(
             scores, torch.as_tensor(targets, device=scores.device)
@@ -38,6 +46,29 @@ def make_loss(kind: str, model: GraphModel, logits: str) -> Any:
             values(scores), torch.as_tensor(targets, dtype=torch.float32, device=scores.device)
         )
     raise LossError(f"unknown loss {kind!r}")
+
+
+def multilabel_targets(targets: Any, uncertain: str = "ignore") -> torch.Tensor:
+    """The targets of `bce` as a float `(B, K)` tensor: 1, 0, and NaN for a label that is
+    skipped (missing, or uncertain with `ignore`)."""
+    rows = [[float("nan") if v is None else float(v) for v in row] for row in targets]
+    if not rows or len({len(r) for r in rows}) != 1:
+        raise LossError("bce reads one list of labels per sample, all of one length")
+    t = torch.tensor(rows, dtype=torch.float32)
+    if uncertain != "ignore":
+        t[t == -1] = 1.0 if uncertain == "ones" else 0.0
+    t[(t != 0) & (t != 1)] = float("nan")
+    return t
+
+
+def _bce(scores: torch.Tensor, targets: Any, uncertain: str) -> torch.Tensor:
+    t = multilabel_targets(targets, uncertain).to(scores.device)
+    if scores.shape != t.shape:
+        raise LossError(f"bce: scores {tuple(scores.shape)} for targets {tuple(t.shape)}")
+    counted = ~torch.isnan(t)
+    if not counted.any():  # no label counts in this batch: no gradient, the step goes on
+        return scores.sum() * 0.0
+    return F.binary_cross_entropy_with_logits(scores[counted].float(), t[counted])
 
 
 def values(scores: torch.Tensor) -> torch.Tensor:
