@@ -56,7 +56,7 @@ from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.train import checkpoint
-from tysirai.train.losses import make_loss, target_filter
+from tysirai.train.losses import counted, make_loss, target_filter
 from tysirai.train.recipe import Recipe, TrainSplit
 
 __all__ = ["TrainingError", "select_ids", "train"]
@@ -195,7 +195,8 @@ def train(
     if batches_per_epoch == 0:
         raise TrainingError(f"{len(rows)} samples: fewer than one batch of {recipe.batch_size}")
     total = recipe.steps or batches_per_epoch * (recipe.epochs or 0)
-    loss_fn = make_loss(recipe.loss.type, model, recipe.loss.logits, recipe.loss.uncertain)
+    kind, uncertain = recipe.loss.type, recipe.loss.uncertain
+    loss_fn = make_loss(kind, model, recipe.loss.logits, uncertain)
     optimizer = _optimizer(recipe, model)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, _lr_factor(recipe, total))
     # the wrapped module returns the loss scores, so DDP averages the gradients of the step
@@ -226,6 +227,10 @@ def train(
     model.train()
     order_epoch, order = -1, torch.empty(0, dtype=torch.long)
     share = device_batch * micro  # rows of a step for one process
+    # bce counts some labels of a row and not others, so its parts are weighted by their
+    # counted labels (losses.counted); its column is read without the images
+    labels = rows[recipe.data.target] if kind == "bce" else None
+    weight = 0
     opened = log.open("a", encoding="utf-8", newline="\n") if main else contextlib.nullcontext()
     with opened as lines:
         while step < end:
@@ -235,6 +240,8 @@ def train(
                 order_epoch, order = epoch, torch.randperm(len(rows), generator=generator)
             picked = order[index * recipe.batch_size : (index + 1) * recipe.batch_size]
             mine = picked[rank * share : (rank + 1) * share].tolist()
+            if labels is not None:  # every process knows the whole step: no exchange needed
+                weight = counted(kind, [labels[i] for i in picked.tolist()], uncertain)
             total_loss = torch.zeros((), device=accelerator.device)
             for start in range(0, share, device_batch):
                 few = mine[start : start + device_batch]
@@ -249,7 +256,14 @@ def train(
                     if not last_part:
                         syncing.enter_context(accelerator.no_sync(model))
                     with accelerator.autocast():
-                        loss = loss_fn(model(images), batch[recipe.data.target]) / micro
+                        targets = batch[recipe.data.target]
+                        loss = loss_fn(model(images), targets)
+                        if labels is None:  # every sample counts: equal parts
+                            loss = loss / micro
+                        else:  # weighted by its share of the counted labels of the step, times
+                            # the processes, since DDP averages the gradients
+                            here = counted(kind, targets, uncertain)
+                            loss = loss * (here * world / weight if weight else 0.0)
                     accelerator.backward(loss)
                 total_loss += loss.detach()
             loss = accelerator.reduce(total_loss, reduction="mean")

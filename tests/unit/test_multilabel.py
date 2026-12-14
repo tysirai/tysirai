@@ -89,6 +89,8 @@ datasets = pytest.importorskip("datasets")
 PIL = pytest.importorskip("PIL.Image")
 pytest.importorskip("accelerate")
 
+from safetensors.torch import load_file  # noqa: E402
+
 from tysirai.core.node import Node  # noqa: E402
 from tysirai.core.registry import register_node  # noqa: E402
 from tysirai.core.types import Port, Tensor  # noqa: E402
@@ -149,6 +151,41 @@ def test_a_multilabel_model_trains_and_is_selected_by_auroc_mean(tmp_path: Path)
     chosen = json.loads((out / "train.json").read_text())["selected"]
     best = max(scores, key=lambda r: (r["auroc_mean"], -r["step"]))
     assert chosen == {"epoch": best["epoch"], "step": best["step"]}
+
+
+def test_a_split_step_is_the_mean_over_the_counted_labels_of_the_step(tmp_path: Path) -> None:
+    graph = {
+        "schema": "graph/1",
+        "inputs": {"images": "image"},
+        "nodes": {"f": {"type": "multilabeltest.Findings@1", "inputs": {"images": "images"}}},
+        "outputs": {"findings": "f:logits"},
+    }
+    (tmp_path / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+    rows = _rows(4, 0)
+    # 3, 1, 2 and 3 counted labels: the rows weigh differently in the mean of the step
+    labels = [[1, 1, 0], [None, None, 1], [0, None, 1], [1, 0, 1]]
+    rows = rows.remove_columns("findings").add_column("findings", labels)
+    weights = []
+    for device_batch in (4, 1):
+        recipe = Recipe.model_validate({
+            "recipe": "recipe/1",
+            "model": str(tmp_path / "graph.json"),
+            "data": {"train": [{"dataset": "toy/Findings@v1", "split": "train"}],
+                     "target": "findings"},
+            "loss": {"type": "bce", "logits": "f:logits"},
+            "optimizer": {"name": "sgd", "lr": 1.0},
+            "steps": 1,
+            "batch_size": 4,
+            "device_batch_size": device_batch,
+        })  # fmt: skip
+        out = tmp_path / f"run-{device_batch}"
+        train(recipe, out, data=rows, device="cpu")
+        weights.append(load_file(str(out / "model" / "model.safetensors")))
+        logged = json.loads((out / "log.jsonl").read_text().splitlines()[0])["loss"]
+        weights[-1]["loss"] = torch.tensor(logged)
+    assert weights[0].keys() == weights[1].keys()
+    for key in weights[0]:
+        assert torch.allclose(weights[0][key], weights[1][key], atol=1e-6), key
 
 
 def test_recipe_checks_of_the_multilabel_fields() -> None:

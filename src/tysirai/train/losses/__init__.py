@@ -48,6 +48,15 @@ def make_loss(kind: str, model: GraphModel, logits: str, uncertain: str | None =
     raise LossError(f"unknown loss {kind!r}")
 
 
+def counted(kind: str, targets: Any, uncertain: str | None = None) -> int:
+    """What the loss of a batch averages over: the labels that count for `bce`, the samples
+    for the others. The trainer weights each part of a split `bce` step by it, so the step
+    gives the mean over all its counted labels, however it is split."""
+    if kind == "bce":
+        return int((~torch.isnan(multilabel_targets(targets, uncertain or "ignore"))).sum())
+    return len(targets)
+
+
 def multilabel_targets(targets: Any, uncertain: str = "ignore") -> torch.Tensor:
     """The targets of `bce` as a float `(B, K)` tensor: 1, 0, and NaN for a label that is
     skipped (missing, or uncertain with `ignore`)."""
