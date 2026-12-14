@@ -14,6 +14,9 @@ body:
       label: Board
       options:
         - STR (scene text recognition)
+        - Age (facial age estimation)
+        - Face detection
+        - Other (name the task in Notes)
     validations:
       required: true
   - type: input
@@ -48,4 +51,6 @@ body:
     id: notes
     attributes:
       label: Notes
-      description: Anything that helps the port (input size, vocabulary, known issues).
+      description: >-
+        Anything that helps the port (input size, vocabulary, known issues). With Other, the
+        task of the model and the benchmarks it is evaluated on.
