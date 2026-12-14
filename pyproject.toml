@@ -63,6 +63,7 @@ report = ["scipy>=1.15", "rapidfuzz>=3.0"]  # rapidfuzz: the predictions are sco
 jax = []
 tensorflow = []
 onnx = ["onnx>=1.20", "onnxscript>=0.6", "onnxruntime>=1.26"]  # tysirai export: the torch.onnx dynamo exporter, the check
+tflite = ["onnx>=1.20", "onnxscript>=0.6", "onnxruntime>=1.26", "ai-edge-litert>=2.1"]  # tysirai export --to tflite: the interpreter of the check; onnx2tf runs in its own environment
 dev = [
     "pytest>=8",
     "pytest-cov>=5",

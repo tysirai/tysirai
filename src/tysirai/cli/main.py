@@ -587,7 +587,7 @@ def benchmark_latency_command(
 @app.command("export")
 def export_command(
     name: Annotated[str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1.")],
-    to: Annotated[str, typer.Option("--to", help="Format: onnx.")] = "onnx",
+    to: Annotated[str, typer.Option("--to", help="Format: onnx or tflite.")] = "onnx",
     out: Annotated[
         Path | None, typer.Option("--out", help="Empty folder (default <name>-<version>-<format>).")
     ] = None,
@@ -604,7 +604,7 @@ def export_command(
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Print the manifest as JSON.")] = False,
 ) -> None:
-    """Export the network of a model (ONNX) and check it on the fidelity set of the model."""
+    """Export the network of a model (ONNX, TensorFlow Lite) and check it on its fidelity set."""
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
     from tysirai.models.cards import CardError

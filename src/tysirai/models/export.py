@@ -1,4 +1,5 @@
-"""Export the network of a published model to ONNX, checked against its fidelity set.
+"""Export the network of a published model to ONNX or TensorFlow Lite, checked against its
+fidelity set.
 
 The network is the part of the graph that runs as tensors from end to end:
 
@@ -15,11 +16,16 @@ exported file (ONNX Runtime), and compares every expected output, as `tysirai mo
 does: labels and text must be equal, floating-point outputs must agree within the tolerance
 of the card or of the export, whichever is larger. A failed check writes nothing.
 
-The folder gets the ONNX file and `tysirai-export.json`: the model and its provenance, the
-input and outputs with the graph values they stand for, the nodes left in Python, the check
-and the versions of the tools.
+TensorFlow Lite is converted from the checked ONNX file by onnx2tf, which runs in its own
+environment (it pins its dependencies): the `onnx2tf` on the PATH, else `uvx` with the version
+of `ONNX2TF`. The TensorFlow Lite file is checked in the same way, one sample at a time.
 
-Built on: torch.onnx (the dynamo exporter, with onnxscript), onnx, onnxruntime.
+The folder gets the ONNX file (and the TensorFlow Lite file) and `tysirai-export.json`: the
+model and its provenance, the input and outputs with the graph values they stand for, the
+nodes left in Python, the check and the versions of the tools.
+
+Built on: torch.onnx (the dynamo exporter, with onnxscript), onnx, onnxruntime; onnx2tf and
+ai-edge-litert for TensorFlow Lite.
 """
 
 from __future__ import annotations
@@ -28,14 +34,17 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
+import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import torch
 from torch import nn
 
@@ -50,8 +59,11 @@ if TYPE_CHECKING:
 
 __all__ = ["FORMATS", "MANIFEST", "Cut", "ExportError", "ExportResult", "export", "find_cut"]
 
-FORMATS = ("onnx",)
+FORMATS = ("onnx", "tflite")
 MANIFEST = "tysirai-export.json"
+ONNX2TF = "onnx2tf==2.6.9"
+"""The converter `uvx` runs when no `onnx2tf` is on the PATH (it pins its own dependencies,
+so it runs in its own environment, never in this one)."""
 ATOL = RTOL = 1e-4
 """Tolerance of the export on floating-point outputs, when the card allows less."""
 
@@ -233,24 +245,38 @@ def export(
     x = values[cut.start]
     if not isinstance(x, torch.Tensor) or x.ndim == 0 or x.shape[0] < 2:
         raise ExportError(f"{cut.start}: expected a batch of at least 2 tensors to trace")
+    tools = _versions()
     with tempfile.TemporaryDirectory() as tmp:
-        file = Path(tmp) / "model.onnx"
-        names = _onnx_export(_Network(model.executor, cut).eval(), x.clone(), cut, file)
-        say("checking the export on the fidelity set")
-        report, diffs = _check(model, cut, inputs, expected, file, names, card, atol, rtol)
-        if not report.ok:
-            failing = "; ".join(f"{r.name}: {r.detail}" for r in report.failures)
-            raise ExportError(f"the exported network changes the outputs: {failing}")
+        onnx_file = Path(tmp) / "model.onnx"
+        names = _onnx_export(_Network(model.executor, cut).eval(), x.clone(), cut, onnx_file)
+        files = [onnx_file]
+        say("checking the ONNX file on the fidelity set")
+        report, diffs = _passed(
+            model, cut, inputs, expected, _onnx_runner(onnx_file, names), card, atol, rtol
+        )
+        if to == "tflite":
+            say("converting the ONNX file to TensorFlow Lite (onnx2tf)")
+            tflite_file, tools["onnx2tf"] = _onnx2tf(onnx_file, Path(tmp) / "tflite")
+            files.append(tflite_file)
+            say("checking the TensorFlow Lite file on the fidelity set")
+            runner = _tflite_runner(tflite_file, names, x)
+            report, diffs = _passed(model, cut, inputs, expected, runner, card, atol, rtol)
         target.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(file), target / file.name)
-    file = target / "model.onnx"
+        for one in files:
+            shutil.move(str(one), target / one.name)
+    file = target / files[-1].name
     manifest = {
         "export": "export/1",
         "model": title,
         "provenance": model.provenance,
         "format": to,
         "file": file.name,
-        "sha256": hashlib.sha256(file.read_bytes()).hexdigest(),
+        "sha256": _sha256(file),
+        **(
+            {"onnx": {"file": "model.onnx", "sha256": _sha256(target / "model.onnx")}}
+            if to != "onnx"
+            else {}
+        ),
         "input": _port(names[0], cut.start, x),
         "outputs": [_port(n, key, values[key]) for n, key in zip(names[1:], cut.ends, strict=True)],
         "network": cut.nodes,
@@ -263,7 +289,7 @@ def export(
             "max_abs_diff": diffs,
             "outputs": report.to_dict()["results"],
         },
-        "tools": _versions(),
+        "tools": tools,
     }
     (target / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return ExportResult(target, file, manifest)
@@ -325,32 +351,115 @@ def _onnx_export(net: nn.Module, x: torch.Tensor, cut: Cut, file: Path) -> list[
     return names
 
 
+def _passed(
+    model: GraphModel,
+    cut: Cut,
+    inputs: dict[str, torch.Tensor],
+    expected: dict[str, Any],
+    network: Callable[[np.ndarray], list[np.ndarray]],
+    card: Any,
+    atol: float,
+    rtol: float,
+) -> tuple[FidelityReport, dict[str, float]]:
+    """`_check`, raising `ExportError` when an output differs."""
+    report, diffs = _check(model, cut, inputs, expected, network, card, atol, rtol)
+    if not report.ok:
+        failing = "; ".join(f"{r.name}: {r.detail}" for r in report.failures)
+        raise ExportError(f"the exported network changes the outputs: {failing}")
+    return report, diffs
+
+
+def _onnx_runner(file: Path, names: list[str]) -> Callable[[np.ndarray], list[np.ndarray]]:
+    try:
+        import onnxruntime as ort
+    except ImportError as exc:
+        raise ImportError("the check needs onnxruntime: pip install 'tysirai[onnx]'") from exc
+    session = ort.InferenceSession(str(file), providers=["CPUExecutionProvider"])
+    return lambda x: list(session.run(names[1:], {names[0]: x}))
+
+
+def _onnx2tf(onnx_file: Path, folder: Path) -> tuple[Path, str]:
+    """Convert with onnx2tf, in its own environment; return the float32 file and the
+    converter used. The input keeps its layout (`-k`), so the file reads what the ONNX
+    file reads."""
+    found = shutil.which("onnx2tf")
+    uvx = shutil.which("uvx")
+    if found is not None:
+        command, used = [found], "onnx2tf on the PATH"
+    elif uvx is not None:
+        command, used = [uvx, "--python", "3.12", "--from", ONNX2TF, "onnx2tf"], ONNX2TF
+    else:
+        raise ExportError(
+            "TensorFlow Lite needs onnx2tf (Python 3.12 or later) in its own environment: "
+            "uv tool install onnx2tf, or install uv so that uvx runs it"
+        )
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1"}
+    done = subprocess.run(
+        [*command, "-i", str(onnx_file), "-o", str(folder), "-k", "input"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, check=False,
+    )  # fmt: skip
+    made = folder / f"{onnx_file.stem}_float32.tflite"
+    if done.returncode != 0 or not made.is_file():
+        tail = re.sub(r"\x1b\[[0-9;]*m", "", (done.stderr or done.stdout)).strip()[-1500:]
+        raise ExportError(f"onnx2tf failed (exit {done.returncode}): {tail}")
+    return made.rename(folder.parent / "model.tflite"), used
+
+
+def _tflite_runner(
+    file: Path, names: list[str], x: torch.Tensor
+) -> Callable[[np.ndarray], list[np.ndarray]]:
+    """Runs the TensorFlow Lite file one sample at a time: its batch size is 1."""
+    try:
+        from ai_edge_litert.interpreter import Interpreter
+    except ImportError as exc:
+        raise ImportError("the check needs ai-edge-litert: pip install 'tysirai[tflite]'") from exc
+    interpreter = Interpreter(model_content=file.read_bytes())  # a path stays open on Windows
+    interpreter.allocate_tensors()
+    (given,) = interpreter.get_input_details()
+    if list(given["shape"][1:]) != list(x.shape[1:]):
+        raise ExportError(
+            f"the TensorFlow Lite input has the shape {list(given['shape'])}, "
+            f"the network reads {['batch', *x.shape[1:]]}"
+        )
+    found = {d["name"]: d["index"] for d in interpreter.get_output_details()}
+    missing = [n for n in names[1:] if n not in found]
+    if missing:
+        raise ExportError(
+            f"the TensorFlow Lite file has no output {missing}; it has {sorted(found)}"
+        )
+
+    def run(batch: np.ndarray) -> list[np.ndarray]:
+        rows: list[list[np.ndarray]] = [[] for _ in names[1:]]
+        for row in batch:
+            interpreter.set_tensor(given["index"], row[None].astype(given["dtype"]))
+            interpreter.invoke()
+            for out, name in zip(rows, names[1:], strict=True):
+                out.append(interpreter.get_tensor(found[name]).copy())
+        return [np.concatenate(out) for out in rows]
+
+    return run
+
+
 def _check(
     model: GraphModel,
     cut: Cut,
     inputs: dict[str, torch.Tensor],
     expected: dict[str, Any],
-    file: Path,
-    names: list[str],
+    network: Callable[[np.ndarray], list[np.ndarray]],
     card: Any,
     atol: float,
     rtol: float,
 ) -> tuple[FidelityReport, dict[str, float]]:
-    """Run the graph with the exported network on the fidelity set; compare every expected
-    output, and measure the largest difference of each output of the network."""
-    try:
-        import onnxruntime as ort
-    except ImportError as exc:
-        raise ImportError("the check needs onnxruntime: pip install 'tysirai[onnx]'") from exc
+    """Run the graph with `network` in place of the nodes of `cut` on the fidelity set;
+    compare every expected output, and measure the largest difference of each output of
+    the network."""
     from tysirai.models.cards import Tolerance
     from tysirai.models.fidelity import FidelityReport, OutputResult, _compare
 
-    session = ort.InferenceSession(str(file), providers=["CPUExecutionProvider"])
     diffs: dict[str, float] = {}
 
     def replace(values: dict[str, Any]) -> None:
-        x = values[cut.start].detach().cpu().numpy()
-        outs = session.run(names[1:], {names[0]: x})
+        outs = network(values[cut.start].detach().cpu().numpy())
         for key, out in zip(cut.ends, outs, strict=True):
             values[key] = torch.from_numpy(out)
 
@@ -386,9 +495,13 @@ def _port(name: str, key: str, value: torch.Tensor) -> dict[str, Any]:
     }
 
 
+def _sha256(file: Path) -> str:
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
 def _versions() -> dict[str, str]:
     out = {}
-    for package in ("tysirai", "torch", "onnx", "onnxscript", "onnxruntime"):
+    for package in ("tysirai", "torch", "onnx", "onnxscript", "onnxruntime", "ai-edge-litert"):
         try:
             out[package] = metadata.version(package)
         except metadata.PackageNotFoundError:

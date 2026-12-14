@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -176,3 +178,28 @@ def test_the_command_prints_the_manifest(tmp_path: Path) -> None:
     assert json.loads(result.stdout)["model"] == "tysirai/toy@v1"
     again = runner.invoke(app, ["export", f"file://{folder}", "--out", str(out)])
     assert again.exit_code == 1 and "not an empty folder" in again.output
+
+
+def test_tflite_without_onnx2tf_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = published(tmp_path)
+    monkeypatch.setattr("tysirai.models.export.shutil.which", lambda name: None)
+    with pytest.raises(ExportError, match="needs onnx2tf"):
+        export(f"file://{folder}", tmp_path / "out", to="tflite")
+    assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.skipif(
+    shutil.which("onnx2tf") is None and not os.environ.get("TYSIRAI_TFLITE_TEST"),
+    reason="needs onnx2tf on the PATH, or TYSIRAI_TFLITE_TEST=1 to run it with uvx",
+)
+def test_tflite_export_is_checked(tmp_path: Path) -> None:
+    pytest.importorskip("ai_edge_litert")
+    folder = published(tmp_path)
+    result = export(f"file://{folder}", tmp_path / "out", to="tflite")
+    manifest = result.manifest
+    assert result.file.name == "model.tflite" and manifest["format"] == "tflite"
+    assert manifest["onnx"]["file"] == "model.onnx" and (tmp_path / "out" / "model.onnx").is_file()
+    assert all(r["ok"] for r in manifest["check"]["outputs"])
+    assert "onnx2tf" in manifest["tools"]
