@@ -300,6 +300,47 @@ def test_filter_targets_counts_the_frames_of_each_image(tmp_path: Path) -> None:
     assert "filter_targets: kept 2 of 3 samples" in messages  # 8 frames would keep aaa
 
 
+def test_filter_targets_keeps_the_frames_when_a_transform_crops(tmp_path: Path) -> None:
+    rows = _data(4).map(lambda r: {"text": "ababa"})  # 5 frames: fits 8 columns, not 4
+    recipe = _recipe(tmp_path, steps=2, batch_size=2,
+                     data={"train": [{"dataset": "toy/Text@v1", "split": "train"}],
+                           "resize": [4, 8], "filter_targets": True,
+                           "augment": {"transforms": [{"name": "RandomCrop",
+                                                       "args": {"size": [4, 4]}}]}})  # fmt: skip
+    train(recipe, tmp_path / "run", data=rows, device="cpu")  # the loss would refuse 4 frames
+
+
+def test_recipe_transforms_must_give_a_uint8_image(tmp_path: Path) -> None:
+    from tysirai.train.trainer import _augment
+
+    to_image = {"transforms": [{"name": "ToPILImage", "args": {}}]}
+    train_data = [{"dataset": "toy/Text@v1", "split": "train"}]
+    recipe = _recipe(tmp_path, data={"train": train_data, "augment": to_image})
+    with pytest.raises(TrainingError, match="must give a tensor"):
+        _augment(torch.zeros(3, 4, 8, dtype=torch.uint8), recipe, row=0, epoch=0)
+    blur = {"name": "GaussianBlur", "args": {"kernel_size": 9}}  # more than the image height
+    for bad, match in [({"name": "Grayscale", "args": {}}, "must give a tensor"),
+                       (blur, "cannot be applied")]:  # fmt: skip
+        recipe = _recipe(tmp_path, data={"train": train_data, "augment": {"transforms": [bad]}})
+        with pytest.raises(TrainingError, match=match):
+            _augment(torch.zeros(3, 4, 8, dtype=torch.uint8), recipe, row=0, epoch=0)
+
+
+def test_recipe_transforms_leave_the_accelerator_random_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded: list[str] = []
+    monkeypatch.setattr(torch, "manual_seed", lambda s: seeded.append("all"))
+    monkeypatch.setattr(torch.cuda, "manual_seed_all", lambda s: seeded.append("cuda"))
+    from tysirai.train.trainer import _augment
+
+    rotate = {"transforms": [{"name": "RandomRotation", "args": {"degrees": 10}}]}
+    train_data = [{"dataset": "toy/Text@v1", "split": "train"}]
+    recipe = _recipe(tmp_path, data={"train": train_data, "augment": rotate})
+    _augment(torch.zeros(3, 4, 8, dtype=torch.uint8), recipe, row=0, epoch=0)
+    assert seeded == []  # torch.manual_seed would reseed CUDA too
+
+
 def test_a_checkpoint_saves_weights_that_share_storage(tmp_path: Path) -> None:
     from tysirai.train import checkpoint
 

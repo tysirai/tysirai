@@ -57,6 +57,14 @@ class TrainSplit(_Strict):
     matched against the column `data.id`."""
 
 
+class Transform(_Strict):
+    """A transform of `torchvision.transforms.v2` (or `HorizontalFlipSwap` of
+    `tysirai.data.transforms`), by its class name, with its arguments."""
+
+    name: str
+    args: dict[str, Any] = Field(default_factory=dict)
+
+
 class Augment(_Strict):
     """Random changes of the training rows, one draw per row (a clip gets the same change on
     all its frames): a horizontal flip, then brightness, then contrast. The draw depends only
@@ -68,6 +76,8 @@ class Augment(_Strict):
     """Range of the brightness factor, drawn uniformly (1 keeps the row)."""
     contrast: tuple[float, float] | None = None
     """Range of the contrast factor, drawn uniformly (1 keeps the row)."""
+    transforms: list[Transform] = Field(default_factory=list)
+    """Applied after the flip, brightness and contrast, in order, as one `v2.Compose`."""
     redraw: Literal["per_run", "per_epoch"] = "per_run"
     """`per_run`: one draw per row for the whole run; `per_epoch`: a new draw every epoch."""
 
