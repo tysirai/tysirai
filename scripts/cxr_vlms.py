@@ -88,68 +88,81 @@ def cmd_configs(options: argparse.Namespace) -> None:
 
 def cmd_stage(options: argparse.Namespace) -> None:
     sys.path.insert(0, str(ROOT / "scripts"))
-    from cxr_models import synthetic_images  # scripts/cxr_models.py, next to this script
+    from cxr_models import staged, synthetic_images  # scripts/cxr_models.py, next to this script
 
     from tysirai.core.model import GraphModel
-    from tysirai.models.cards import check_card, make_card
-    from tysirai.models.fidelity import make_fidelity_set
 
     defaults, models = load_vlms()
     staging = Path(options.staging)
     images = synthetic_images()
-    device = options.device_name or options.device
     for name in select(models, options.model):
         spec = models[name]
         config = json.loads((CONFIGS / name / "config.json").read_text(encoding="utf-8"))
         if config != graph(defaults, spec):
             raise SystemExit(f"{name}: config.json is not up to date; run the configs stage")
-        folder = staging / name
-        model = GraphModel(config)
-        model.save_pretrained(folder)
-        model = model.to(options.device).eval()
-        make_fidelity_set(model, {"images": images}, folder / FIDELITY)
-        card = make_card(
-            folder,
-            name=f"{ORG}/{name}",
-            version=spec.get("version", VERSION),
-            licenses={
-                "code": "Apache-2.0",
-                "weights": spec["license"],
-                "training_data": "undisclosed",
-            },
-            lineage={
-                "paper": spec["paper"],
-                "original_weights": f"https://huggingface.co/{spec['repository']}",
-            },
-            fidelity={"set": FIDELITY, "tolerances": {"multilabel:probs": {"atol": 1e-2}}},
-            model_type="vlm",
-            external=[
-                {
-                    "repository": spec["repository"],
-                    "revision": spec["revision"],
-                    "license": spec["license"],
-                }
-            ],
-            notes=[
-                f"Zero-shot use of {spec['repository']} (commit {spec['revision'][:12]}) for "
-                "the 14 findings of NIH ChestX-ray14; the weights are loaded from that "
-                "repository and are not copied here.",
-                f"Prompt {defaults['prompt_name']}: each image, resized to "
-                f"{defaults['image_size']} x {defaults['image_size']}, is asked 'Does this "
-                "chest X-ray show <finding>? Answer with yes or no.' for each finding. The "
-                "score of a finding is the probability of yes against no at the first answer "
-                f"token (vlm.YesNoScore@1), with {spec.get('dtype', defaults['dtype'])} weights.",
-                "The training data of the model is not disclosed, so whether it holds images "
-                "of NIH ChestX-ray14 is not known.",
-                f"The fidelity outputs were produced on {device} from synthetic images; a VLM "
-                "can score differently on another device or library version.",
-                f"License of the weights: {spec['license']}, as stated by {spec['repository']}.",
-                "A research model, not a medical device: it must not be used for diagnosis.",
-            ],
-        )
-        card.save(folder)
-        check_card(folder)
+        with staged(staging / name) as partial:  # replaces the folder only once all is written
+            _stage_one(GraphModel(config), partial, name, spec, defaults, images, options)
         print(f"{name}: staged")
+
+
+def _stage_one(
+    model: Any,
+    folder: Path,
+    name: str,
+    spec: dict[str, Any],
+    defaults: dict[str, Any],
+    images: Any,
+    options: argparse.Namespace,
+) -> None:
+    """The folder of one VLM in `folder`: graph, fidelity set and checked card."""
+    from tysirai.models.cards import check_card, make_card
+    from tysirai.models.fidelity import make_fidelity_set
+
+    device = options.device_name or options.device
+    folder = model.save_pretrained(folder)
+    model = model.to(options.device).eval()
+    make_fidelity_set(model, {"images": images}, folder / FIDELITY)
+    card = make_card(
+        folder,
+        name=f"{ORG}/{name}",
+        version=spec.get("version", VERSION),
+        licenses={
+            "code": "Apache-2.0",
+            "weights": spec["license"],
+            "training_data": "undisclosed",
+        },
+        lineage={
+            "paper": spec["paper"],
+            "original_weights": f"https://huggingface.co/{spec['repository']}",
+        },
+        fidelity={"set": FIDELITY, "tolerances": {"multilabel:probs": {"atol": 1e-2}}},
+        model_type="vlm",
+        external=[
+            {
+                "repository": spec["repository"],
+                "revision": spec["revision"],
+                "license": spec["license"],
+            }
+        ],
+        notes=[
+            f"Zero-shot use of {spec['repository']} (commit {spec['revision'][:12]}) for "
+            "the 14 findings of NIH ChestX-ray14; the weights are loaded from that "
+            "repository and are not copied here.",
+            f"Prompt {defaults['prompt_name']}: each image, resized to "
+            f"{defaults['image_size']} x {defaults['image_size']}, is asked 'Does this "
+            "chest X-ray show <finding>? Answer with yes or no.' for each finding. The "
+            "score of a finding is the probability of yes against no at the first answer "
+            f"token (vlm.YesNoScore@1), with {spec.get('dtype', defaults['dtype'])} weights.",
+            "The training data of the model is not disclosed, so whether it holds images "
+            "of NIH ChestX-ray14 is not known.",
+            f"The fidelity outputs were produced on {device} from synthetic images; a VLM "
+            "can score differently on another device or library version.",
+            f"License of the weights: {spec['license']}, as stated by {spec['repository']}.",
+            "A research model, not a medical device: it must not be used for diagnosis.",
+        ],
+    )
+    card.save(folder)
+    check_card(folder)
 
 
 def main() -> None:
