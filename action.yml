@@ -1,0 +1,132 @@
+name: TysirAI evaluate
+description: Evaluate a model on a TysirAI protocol, with the code of this TysirAI version.
+author: TysirAI
+branding:
+  icon: check-circle
+  color: blue
+
+# Usage (docs/github-action.md):
+#   - uses: tysirai/tysirai@v0.1.3
+#     with:
+#       model: tysirai/CRNN-STR@v1
+#       protocol: str/benchmark@v1
+#       data: ./copies        # folders with your copies of the datasets
+# The inputs reach the scripts only through environment variables, never as shell text.
+
+inputs:
+  model:
+    description: Model name (tysirai/CRNN-STR@v1) or a model folder (file://path).
+    required: true
+  protocol:
+    description: Protocol name, for example str/benchmark@v1.
+    required: true
+  data:
+    description: Folders that hold copies of the datasets, one per line; each is scanned first.
+    default: ""
+  datasets:
+    description: Only these datasets of the protocol, comma-separated.
+    default: ""
+  limit:
+    description: Only the first N samples of each dataset (for a quick check).
+    default: ""
+  set:
+    description: Node arguments to change, NODE.ARG=VALUE, one per line.
+    default: ""
+  extras:
+    description: Extras of the tysirai package to install, comma-separated; data reads the local copies (data,vision,text for STR).
+    default: data,vision,text
+  device:
+    description: cpu, cuda, cuda:1, ...
+    default: cpu
+  batch-size:
+    description: Samples per batch.
+    default: "64"
+  trust-code:
+    description: Allow code named by the graph ("true" or "false").
+    default: "false"
+  python-version:
+    description: Python version.
+    default: "3.12"
+
+outputs:
+  run-id:
+    description: The id of the run in the run store.
+    value: ${{ steps.evaluate.outputs.run-id }}
+  results:
+    description: Path of the results file (the JSON of `tysirai evaluate --json`).
+    value: ${{ steps.evaluate.outputs.results }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v6
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install TysirAI
+      shell: bash
+      env:
+        EXTRAS: ${{ inputs.extras }}
+        DEVICE: ${{ inputs.device }}
+        SOURCE: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        # one environment per use of the action, so a job can use it twice
+        venv="$(mktemp -d "$RUNNER_TEMP/tysirai-venv-XXXXXX")"
+        uv venv --quiet --allow-existing "$venv"
+        # the CPU wheels of torch on a CPU run: smaller and faster to install
+        if [[ "$DEVICE" == cpu* ]]; then export UV_TORCH_BACKEND=cpu; fi
+        uv pip install --quiet --python "$venv" "${SOURCE}[${EXTRAS}]"
+        echo "$venv/bin" >> "$GITHUB_PATH"
+        echo "TYSIRAI_HOME=$RUNNER_TEMP/tysirai-home" >> "$GITHUB_ENV"
+    - name: Scan the copies of the datasets
+      if: inputs.data != ''
+      shell: bash
+      env:
+        DATA: ${{ inputs.data }}
+      run: |
+        set -euo pipefail
+        while IFS= read -r folder; do
+          if [ -n "$folder" ]; then
+            tysirai data scan "$folder"
+          fi
+        done <<< "$DATA"
+    - name: Evaluate
+      id: evaluate
+      shell: bash
+      env:
+        MODEL: ${{ inputs.model }}
+        PROTOCOL: ${{ inputs.protocol }}
+        DATASETS: ${{ inputs.datasets }}
+        LIMIT: ${{ inputs.limit }}
+        SETS: ${{ inputs.set }}
+        DEVICE: ${{ inputs.device }}
+        BATCH: ${{ inputs.batch-size }}
+        TRUST: ${{ inputs.trust-code }}
+      run: |
+        set -euo pipefail
+        args=(evaluate "$MODEL" --protocol "$PROTOCOL" --device "$DEVICE" --batch-size "$BATCH" --json)
+        [ -n "$DATASETS" ] && args+=(--datasets "$DATASETS")
+        [ -n "$LIMIT" ] && args+=(--limit "$LIMIT")
+        [ "$TRUST" = "true" ] && args+=(--trust-code)
+        while IFS= read -r one; do
+          if [ -n "$one" ]; then args+=(--set "$one"); fi
+        done <<< "$SETS"
+        results="$(mktemp "$RUNNER_TEMP/tysirai-results-XXXXXX")"  # one file per use
+        tysirai "${args[@]}" > "$results"
+        echo "results=$results" >> "$GITHUB_OUTPUT"
+        python - "$results" <<'PY' >> "$GITHUB_STEP_SUMMARY"
+        import json, os, sys
+        run = json.load(open(sys.argv[1], encoding="utf-8"))
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+            out.write(f"run-id={run['id']}\n")
+        print(f"### {os.environ['MODEL']} on {os.environ['PROTOCOL']}\n")
+        print(f"Run `{run['id']}`" + (" (reused)" if run.get("reused") else "") + "\n")
+        averages = run.get("averages", {})
+        metrics = sorted({m for v in averages.values() for m in v if not m.endswith("_weighted")})
+        if metrics:
+            print("| Group | " + " | ".join(metrics) + " |")
+            print("|---|" + "---|" * len(metrics))
+            for group, values in averages.items():
+                cells = ["-" if values.get(m) is None else f"{values[m]:.4f}" for m in metrics]
+                print(f"| {group} | " + " | ".join(cells) + " |")
+        PY
