@@ -61,11 +61,17 @@ def _recipe(folder: Path, **changes: Any) -> Recipe:
         "data": {"train": [{"dataset": "toy/Tones@v1", "split": "train"}], "target": "label"},
         "loss": {"type": "cross_entropy", "logits": "cls:logits"},
         "optimizer": {"name": "adam", "lr": 0.05},
+        "schedule": {"name": "linear", "warmup_steps": 2},  # each step moves the rate
         "steps": 12,
         "batch_size": 4,
         "checkpoint_every": 6,
     }
     return Recipe.model_validate({**data, **changes})
+
+
+def _rates(out: Path) -> list[float]:
+    lines = (out / "log.jsonl").read_text(encoding="utf-8").splitlines()
+    return [json.loads(line)["lr"] for line in lines]
 
 
 def _losses(out: Path) -> list[float]:
@@ -80,6 +86,7 @@ def _weights(folder: Path) -> dict[str, torch.Tensor]:
 def _same_run(a: Path, b: Path) -> None:
     assert len(_losses(a)) == len(_losses(b)) == 12  # each step logged once
     assert np.allclose(_losses(a), _losses(b), rtol=1e-5, atol=1e-6)
+    assert _rates(a) == _rates(b)
     wa, wb = _weights(a / "model"), _weights(b / "model")
     assert all(torch.allclose(wa[k], wb[k], rtol=1e-5, atol=1e-6) for k in wa)
 
