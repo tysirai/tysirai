@@ -29,7 +29,7 @@ from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.vlm.generate import External
 
-__all__ = ["YES", "NO", "YesNoScore"]
+__all__ = ["NO", "YES", "YesNoScore"]
 
 YES = ("Yes", "yes", "YES", " Yes", " yes")
 NO = ("No", "no", "NO", " No", " no")
