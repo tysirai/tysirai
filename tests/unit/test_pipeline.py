@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -203,7 +204,14 @@ def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str
     from types import SimpleNamespace
 
     calls: list[tuple[str, str, Any]] = []
-    stream = type("S", (), {"set_param": lambda self, *a: calls.append(a)})()
+    stream = type(
+        "S",
+        (),
+        {
+            "set_param": lambda self, *a: calls.append(a),
+            "swap_constant": lambda self, key, value: calls.append((key, "swap", value.tolist())),
+        },
+    )()
     det = SimpleNamespace(score_threshold=0.5)
     model = SimpleNamespace(executor=SimpleNamespace(node=lambda name: det))
     context = pipeline.RunContext(model, "cpu", stream)
@@ -217,16 +225,125 @@ def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str
         "echo a b\n",
         "echo\tc\n",  # a tab after the command word
         "resume\n",
+        "cancel\n",
+        "pause\n",  # after cancel: not read
     ]
-    pipeline._commands(lines, context, paused)
-    assert calls == [("det", "score_threshold", 0.9)] and not paused.is_set()
+    stop = threading.Event()
+    pipeline._commands(lines, context, paused, stop)
+    assert calls == [("det", "score_threshold", 0.9)]
+    assert not paused.is_set() and stop.is_set()
     err = capsys.readouterr().err
     assert "score_threshold queued: 0.9" in err and "echo a b" in err and "echo c" in err
     assert "ignored 'set nonsense'" in err and "is float, not str" in err
+    assert "cancelled" in err
     eager = pipeline.RunContext(model, "cpu")  # no stream: set at once
     assert pipeline.command(eager, "set det.score_threshold 1") == "det.score_threshold set to 1"
     assert det.score_threshold == 1.0 and isinstance(det.score_threshold, float)
     pipeline.command(eager, "set det.score_threshold 0.4")  # still a float: accepted
+
+
+def test_a_swap_waits_for_the_stream_to_start() -> None:
+    calls: list[str] = []
+    stream = type("S", (), {"swap_constant": lambda self, key, value: calls.append(key)})()
+    context = pipeline.RunContext(None, "cpu", stream)
+    started = threading.Event()
+    args = (["swap gal:emb [1]\n"], context, threading.Event(), threading.Event(), started)
+    worker = threading.Thread(target=pipeline._commands, args=args)
+    worker.start()
+    worker.join(0.2)
+    assert worker.is_alive() and calls == []  # held, not lost
+    started.set()
+    worker.join(5)
+    assert calls == ["gal:emb"]
+
+
+def test_resume_and_cancel_are_read_while_a_swap_waits() -> None:
+    release, entered, calls = threading.Event(), threading.Event(), []
+
+    def swap(self: Any, key: str, value: Any) -> None:
+        entered.set()
+        assert release.wait(5)  # no first value yet: the swap waits
+        calls.append(key)
+
+    context = pipeline.RunContext(None, "cpu", type("S", (), {"swap_constant": swap})())
+    paused, stop = threading.Event(), threading.Event()
+
+    def lines() -> Any:
+        yield from ["pause\n", "swap gal:emb [1]\n"]
+        assert entered.wait(5)  # the swap is under way, not only queued
+        yield from ["resume\n", "cancel\n"]
+
+    worker = threading.Thread(target=pipeline._commands, args=(lines(), context, paused, stop))
+    worker.start()
+    assert stop.wait(5) and not paused.is_set()  # read behind the waiting swap
+    assert calls == []
+    release.set()
+    worker.join(5)
+    assert calls == ["gal:emb"] and not worker.is_alive()
+
+
+def test_waiting_swaps_are_capped_and_the_names_of_the_runtime_are_kept(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    release, entered, calls = threading.Event(), threading.Event(), []
+
+    def swap(self: Any, key: str, value: Any) -> None:
+        entered.set()
+        assert release.wait(5)
+        calls.append(key)
+
+    context = pipeline.RunContext(None, "cpu", type("S", (), {"swap_constant": swap})())
+    stop = threading.Event()
+
+    def lines() -> Any:
+        yield "swap k0 [1]\n"
+        assert entered.wait(5)  # k0 is under way: the next ones queue behind it
+        yield from (f"swap k{i} [1]\n" for i in range(1, pipeline.MAX_SWAPS + 3))
+        yield "cancel\n"
+
+    worker = threading.Thread(
+        target=pipeline._commands, args=(lines(), context, threading.Event(), stop)
+    )
+    worker.start()
+    assert stop.wait(5)  # cancel is read behind the waiting swaps
+    release.set()
+    worker.join(5)
+    assert calls == ["k0"]  # the swap under way ends; those queued before cancel are dropped
+    assert "too many swaps wait" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="a command of the runtime"):
+        pipeline.register_command("cancel")
+
+
+def test_the_swap_worker_ends_with_the_run_and_drops_swaps_after_a_cancel() -> None:
+    release, more, entered, calls = threading.Event(), threading.Event(), threading.Event(), []
+
+    def swap(self: Any, key: str, value: Any) -> None:
+        entered.set()
+        assert release.wait(5)
+        calls.append(key)
+
+    context = pipeline.RunContext(None, "cpu", type("S", (), {"swap_constant": swap})())
+    stop = threading.Event()
+
+    def lines() -> Any:
+        yield "swap a [1]\n"
+        yield "swap b [1]\n"  # queued behind a, which waits
+        assert more.wait(5)  # stdin stays open after the run ends
+
+    reader = threading.Thread(
+        target=pipeline._commands, args=(lines(), context, threading.Event(), stop)
+    )
+    reader.start()
+    assert entered.wait(5)  # a is under way, b queued behind it
+    stop.set()  # the run ends (a cancel, or the end of the video)
+    release.set()
+    deadline = time.monotonic() + 5
+    while any(t.name == "swaps" for t in threading.enumerate()) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert not any(t.name == "swaps" for t in threading.enumerate())
+    assert calls == ["a"]  # b was queued before the end: dropped
+    more.set()
+    reader.join(5)
 
 
 def test_do_commands_run_before_any_sink_opens() -> None:
@@ -278,7 +395,7 @@ def test_the_video_source_gives_frames_with_their_index(tmp_path: Path) -> None:
     items = list(video)
     assert [i["index"] for i in items] == [0, 2] and items[0]["images"].shape == (1, 3, 48, 64)
     assert items[1]["frames"].tolist() == [2] and video.fps == pytest.approx(12.5)
-    assert video.paced and not Video(camera=0).paced and Video(camera=0).fps == 30.0
+    assert video.paced and not Video(camera=0).paced
     with pytest.raises(ValueError, match="either path or camera"):
         Video()
 
@@ -505,14 +622,88 @@ def test_the_video_source_stops_at_its_limit_without_reading_further(
             asked.append(i)
             yield Frame(i, i / 30, torch.zeros(3, 2, 2, dtype=torch.uint8))
 
+    monkeypatch.setattr(sources.Video, "_open", lambda self: None)  # no real camera
     monkeypatch.setattr(sources, "read_video", frames)
     assert [i["index"] for i in sources.Video(camera=0, limit=2)] == [0, 1] and asked == [0, 1]
 
 
-def test_a_camera_rate_is_over_every() -> None:
+def test_a_camera_is_released_even_when_its_reader_never_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tysirai.runtime import sources
+
+    released: list[int] = []
+    camera = type("Capture", (), {"release": lambda self: released.append(1)})()
+
+    def opened(self: Any) -> None:
+        self.capture, self.rate = camera, 25.0
+
+    def broken(target: Any, every: int = 1) -> Any:
+        raise RuntimeError("no reader")  # fails before its generator holds the camera
+
+    monkeypatch.setattr(sources.Video, "_open", opened)
+    monkeypatch.setattr(sources, "read_video", broken)
+    video = sources.Video(camera=0)
+    assert video.fps == 25.0
+    with pytest.raises(RuntimeError, match="no reader"):
+        list(video)
+    assert released == [1] and video.capture is None
+
+
+class FakeCamera:
+    """A camera that gives 3 black frames at `rate` (0: no rate), and counts its opens."""
+
+    opened: ClassVar[list[Any]] = []
+
+    def __init__(self, source: Any, rate: float = 25.0, works: bool = True) -> None:
+        FakeCamera.opened.append(source)
+        self.rate, self.works, self.left, self.released = rate, works, 3, False
+
+    def isOpened(self) -> bool:
+        return self.works and not self.released
+
+    def get(self, prop: int) -> float:
+        return self.rate
+
+    def read(self) -> tuple[bool, Any]:
+        assert not self.released, "read after release"
+        self.left -= 1
+        return self.left >= 0, torch.zeros(2, 2, 3, dtype=torch.uint8).numpy()
+
+    def release(self) -> None:
+        self.released = True
+
+
+@pytest.mark.parametrize(("rate", "works", "fps"), [(25.0, True, 12.5), (0.0, True, 15.0),
+                                                    (25.0, False, 15.0)])  # fmt: skip
+def test_a_camera_rate_is_read_from_the_capture_that_gives_the_frames(
+    monkeypatch: pytest.MonkeyPatch, rate: float, works: bool, fps: float
+) -> None:
+    cv2 = pytest.importorskip("cv2")
     from tysirai.runtime.sources import Video
 
-    assert Video(camera=0, every=2).fps == 15.0  # the rate of the frames given, not probed
+    FakeCamera.opened.clear()
+    monkeypatch.setattr(cv2, "VideoCapture", lambda s: FakeCamera(s, rate, works))
+    video = Video(camera=0, every=2)
+    assert video.fps == fps  # over every; 30 when the camera gives no rate or does not open
+    if works:
+        camera = video.capture
+        items = iter(video)
+        assert next(items)["index"] == 0 and video.fps == fps  # read again: not reopened
+        assert [i["index"] for i in items] == [2] and FakeCamera.opened == [0]  # one open
+        assert camera.released and video.capture is None  # the reader released it
+        unread = Video(camera=0)
+        assert unread.fps == (rate or 30.0)
+        held = unread.capture
+        unread.close()  # never iterated: close releases the camera
+        assert held.released and unread.capture is None
+        FakeCamera.opened.clear()
+        first = Video(camera=0)
+        frames = iter(first)
+        assert next(frames)["index"] == 0  # iterated before the rate is asked for
+        assert first.fps == (rate or 30.0) and FakeCamera.opened == [0]  # not opened again
+    else:
+        assert video.capture is None
 
 
 def test_a_placed_node_runs_on_its_device_with_its_inputs_moved() -> None:
@@ -543,3 +734,99 @@ def test_a_component_is_placed_with_all_its_inlined_nodes() -> None:
     Collect.seen.clear()
     pipeline.run(d, device="cpu", overrides={"numbers.n": 1})
     assert Collect.seen[0]["y"].device.type == "cpu"
+
+
+def test_io_video_1_keeps_the_released_camera_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.runtime import sources
+
+    def never(self: Any) -> None:
+        raise AssertionError("@1 does not open a camera for its rate")
+
+    asked: list[Any] = []
+
+    def frames(target: Any, every: int = 1):  # type: ignore[no-untyped-def]
+        asked.append(target)
+        yield from ()
+
+    monkeypatch.setattr(sources.Video, "_open", never)
+    monkeypatch.setattr(sources, "read_video", frames)
+    video = pipeline.SOURCES["io.Video@1"](camera=0, every=2)
+    assert video.fps == 15.0 and list(video) == [] and asked == [0]  # the camera, not a capture
+    with pytest.raises(ValueError, match=r"io\.Video@1: give either"):
+        pipeline.SOURCES["io.Video@1"]()
+
+
+def test_io_video_1_probes_a_file_on_each_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    cv2 = pytest.importorskip("cv2")
+    rates = iter([25.0, 50.0, 0.0])
+
+    class Capture:
+        def __init__(self, target: str) -> None:
+            self.rate = next(rates)
+
+        def get(self, prop: int) -> float:
+            return self.rate
+
+        def release(self) -> None:
+            pass
+
+    monkeypatch.setattr(cv2, "VideoCapture", Capture)
+    video = pipeline.SOURCES["io.Video@1"](path="clip.mp4")
+    assert [video.fps, video.fps, video.fps] == [25.0, 50.0, 30.0]  # a replaced file, then none
+
+
+def test_a_camera_whose_rate_cannot_be_read_is_released(monkeypatch: pytest.MonkeyPatch) -> None:
+    cv2 = pytest.importorskip("cv2")
+    released: list[int] = []
+
+    class Capture:
+        def __init__(self, target: int) -> None:
+            pass
+
+        def isOpened(self) -> bool:
+            return not released
+
+        def get(self, prop: int) -> float:
+            raise RuntimeError("the driver failed")
+
+        def release(self) -> None:
+            released.append(1)
+
+    from tysirai.runtime.sources import Video  # registers the sources too
+
+    monkeypatch.setattr(cv2, "VideoCapture", Capture)
+    video = Video(camera=0)
+    with pytest.raises(RuntimeError, match="driver failed"):
+        next(iter(video))
+    assert released and video.capture is None  # nothing left for close
+    from pathlib import PurePath
+
+    assert Video(path=PurePath("clip.mp4")).target == "clip.mp4"  # a file name, not a capture
+
+
+def test_io_video_2_reads_the_rate_of_each_new_capture(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.runtime import sources
+
+    rates = iter([25.0, 50.0])
+
+    def opened(self: Any) -> None:
+        self.capture, self.rate = None, next(rates)
+
+    monkeypatch.setattr(sources.Video, "_open", opened)
+    monkeypatch.setattr(sources, "read_video", lambda target, every=1: (f for f in ()))
+    video = pipeline.SOURCES["io.Video@2"](camera=0)
+    assert video.fps == 25.0 and list(video) == []
+    assert video.fps == 50.0  # the camera was opened again: its rate now, not the old one
+
+
+def test_read_video_releases_a_given_capture_that_is_not_open() -> None:
+    pytest.importorskip("cv2")
+    from tysirai.data.readers.video import read_video
+
+    released: list[int] = []
+    capture = type(
+        "Capture", (), {"isOpened": lambda self: False, "release": lambda self: released.append(1)}
+    )()
+    with pytest.raises(OSError, match="cannot open"):
+        next(read_video(capture))
+    assert released == [1]

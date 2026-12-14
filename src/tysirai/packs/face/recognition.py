@@ -77,6 +77,7 @@ class EDifFIQA(Node):
     per the OpenCV Zoo)."""
 
     kind: ClassVar[str] = "external"
+    fetches: ClassVar[bool] = True  # loads files of a repository by itself
     inputs: ClassVar[dict[str, Port]] = {"faces": _FACES}
     outputs: ClassVar[dict[str, Port]] = {"quality": Tensor("B", semantic=QUALITY)}
 
@@ -171,6 +172,7 @@ class AdaFace(Node):
     repository at a commit (`model.safetensors` only)."""
 
     kind: ClassVar[str] = "external"
+    fetches: ClassVar[bool] = True  # loads files of a repository by itself
     anchor: torch.Tensor
     inputs: ClassVar[dict[str, Port]] = {"faces": _FACES}
     outputs: ClassVar[dict[str, Port]] = {"embedding": _EMBEDDING}

@@ -32,6 +32,7 @@ Built on: accelerate, torch, datasets.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import math
@@ -99,6 +100,8 @@ def train(
     if stop_after is not None and stop_after < 1:
         raise TrainingError(f"stop_after must be positive, got {stop_after}")
     out = Path(out)
+    if recipe.data.augment is not None and recipe.data.augment.transforms:  # refused before data
+        _compose(json.dumps([t.model_dump() for t in recipe.data.augment.transforms]))
     if recipe.seeds is not None:
         for each in recipe.seeds:
             say(f"seed {each}")
@@ -221,9 +224,18 @@ def train(
             scored = recipe.data.val and (step % batches_per_epoch == 0 or step == total)
             if scored:  # logged before the checkpoint of the step: a resume cuts it
                 scores = _validate(inner, checked, recipe, input_name, accelerator)
+                if recipe.select is not None and recipe.select.metric not in scores:
+                    raise TrainingError(
+                        f"select.metric {recipe.select.metric!r} is not a score of this model; "
+                        f"its validation gives {sorted(k for k in scores if k != 'n')}"
+                    )
+                scores = {  # an undefined score (NaN, inf) is null: the file stays strict JSON
+                    k: None if isinstance(x, float) and not math.isfinite(x) else x
+                    for k, x in scores.items()
+                }
                 record = {"epoch": math.ceil(step / batches_per_epoch), "step": step, **scores}
                 with val_log.open("a", encoding="utf-8", newline="\n") as v:
-                    v.write(json.dumps(record) + "\n")
+                    v.write(json.dumps(record, allow_nan=False) + "\n")
                 say(f"epoch {record['epoch']}: " + ", ".join(
                     f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
                 ))  # fmt: skip
@@ -384,11 +396,16 @@ def _select(rows: Any, column: str, text: str, name: str) -> Any:
 def _validate(
     model: GraphModel, rows: Any, recipe: Recipe, input_name: str, accelerator: Any
 ) -> dict[str, Any]:
-    """The binary scores of the argmax of the loss logits on the validation rows."""
-    from tysirai.eval.metrics.classification import score_binary
+    """The scores of the validation rows: for `cross_entropy`, the argmax of the loss logits
+    with the binary metrics (two classes) or `accuracy` and `f1_macro`; for `l1` and `mse`,
+    the MAE of the values."""
+    from tysirai.eval.metrics.classification import multiclass_metrics, score_binary
+    from tysirai.eval.metrics.regression import mae
+    from tysirai.train.losses import values
 
-    names = ["accuracy", "precision", "recall", "f1", "specificity"]
-    predicted: list[float | None] = []
+    regression = recipe.loss.type in ("l1", "mse")
+    predicted: list[float] = []
+    classes = 0
     model.eval()
     try:
         with torch.no_grad():
@@ -398,22 +415,33 @@ def _validate(
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
                     logits = model.executor.run({input_name: inputs})["values"]
-                predicted += logits[recipe.loss.logits].argmax(-1).tolist()
+                scores = logits[recipe.loss.logits]
+                if regression:
+                    predicted += values(scores).tolist()
+                else:
+                    classes = scores.shape[-1]
+                    predicted += scores.argmax(-1).tolist()
     finally:
         model.train()
     labels = [float(y) for y in rows[recipe.data.target]]
-    scores = score_binary(predicted, labels, metrics=names)
-    return {"n": scores.n, **scores.values}
+    n = len(labels)
+    if regression:
+        return {"n": n, "mae": mae(np.array(predicted), np.array(labels))}
+    if classes > 2:
+        return {"n": n, **multiclass_metrics(np.array(predicted), np.array(labels))}
+    names = ["accuracy", "precision", "recall", "f1", "specificity"]
+    binary = score_binary([*predicted], labels, metrics=names)
+    return {"n": binary.n, **binary.values}
 
 
 def _best(val_log: Path, recipe: Recipe) -> dict[str, Any]:
     """The record of the epoch chosen by `select`: the best value, the earlier epoch on a
-    tie; an epoch whose metric is undefined is never chosen."""
+    tie; an epoch whose metric is undefined (missing or NaN) is never chosen."""
     assert recipe.select is not None
     lines = val_log.read_text(encoding="utf-8").splitlines() if val_log.is_file() else []
     records = [json.loads(line) for line in lines]
     metric, sign = recipe.select.metric, 1 if recipe.select.mode == "max" else -1
-    scored = [r for r in records if r.get(metric) is not None]
+    scored = [r for r in records if r.get(metric) is not None and math.isfinite(r[metric])]
     if not scored:
         raise TrainingError(f"select: no epoch has a value of {metric} in {val_log.name}")
     return max(scored, key=lambda r: (sign * r[metric], -r["step"]))
@@ -464,7 +492,51 @@ def _augment(tensor: torch.Tensor, recipe: Recipe, row: int, epoch: int) -> torc
     if a.contrast is not None:
         low, high = a.contrast
         tensor = adjust_contrast(tensor, low + (high - low) * contrast)
+    if a.transforms:  # torchvision draws from torch: seed it from the same draw, then restore
+        with torch.random.fork_rng(devices=[]):
+            torch.default_generator.manual_seed(int(draw.integers(2**63)))  # CPU only
+            try:
+                out = _compose(json.dumps([t.model_dump() for t in a.transforms]))(tensor)
+            except (TypeError, ValueError, RuntimeError) as exc:
+                raise TrainingError(f"augment.transforms cannot be applied: {exc}") from None
+        if (
+            not isinstance(out, torch.Tensor)
+            or out.dtype != tensor.dtype
+            or out.shape[:-2] != tensor.shape[:-2]  # the height and width alone may change
+        ):
+            raise TrainingError(  # ToPILImage or ToDtype, for example: the graph reads uint8
+                "augment.transforms must give a tensor of the dtype, frames and channels "
+                "of the image"
+            )
+        tensor = out
     return tensor
+
+
+@functools.cache
+def _compose(spec: str) -> Any:
+    """`v2.Compose` of the recipe transforms (JSON, so the result can be cached). Only classes
+    of `torchvision.transforms.v2` and `HorizontalFlipSwap` are allowed."""
+    from torchvision.transforms import v2
+
+    from tysirai.data import transforms
+
+    steps = []
+    for t in json.loads(spec):
+        name = t["name"]
+        cls = (
+            transforms.HorizontalFlipSwap
+            if name == "HorizontalFlipSwap"
+            else getattr(v2, name, None)
+        )
+        if not (isinstance(cls, type) and issubclass(cls, v2.Transform)) or cls is v2.Lambda:
+            raise TrainingError(f"augment.transforms: {name!r} is not a torchvision v2 transform")
+        if cls in (v2.FiveCrop, v2.TenCrop):  # several images per image: not one row
+            raise TrainingError(f"augment.transforms: {name} gives several images")
+        try:
+            steps.append(cls(**t["args"]))
+        except (TypeError, ValueError, ImportError) as exc:
+            raise TrainingError(f"augment.transforms: {name}: {exc}") from None
+    return v2.Compose(steps)
 
 
 def _images(
@@ -494,7 +566,13 @@ def _images(
     if recipe.data.resize is not None:
         tensors = [resize(t, list(recipe.data.resize), antialias=True) for t in tensors]
     if rows is not None and recipe.data.augment is not None:
-        tensors = [_augment(t, recipe, row, epoch) for t, row in zip(tensors, rows, strict=True)]
+        augmented = [_augment(t, recipe, row, epoch) for t, row in zip(tensors, rows, strict=True)]
+        if recipe.data.filter_targets:  # targets were filtered for the size before augmenting
+            augmented = [
+                a if a.shape[-2:] == t.shape[-2:] else resize(a, list(t.shape[-2:]), antialias=True)
+                for a, t in zip(augmented, tensors, strict=True)
+            ]
+        tensors = augmented
     if len({tuple(t.shape) for t in tensors}) == 1:
         return torch.stack(tensors)
     if model.graph.accepts_ragged(input_name):

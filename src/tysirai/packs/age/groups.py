@@ -37,6 +37,7 @@ class ImageClassifier(Node):
     it is loaded. `dtype` is the dtype of the network on the device.
     """
 
+    fetches: ClassVar[bool] = True  # loads files of a repository by itself
     kind: ClassVar[str] = "external"
     anchor: torch.Tensor
     inputs: ClassVar[dict[str, Port]] = {"faces": Tensor("B", 3, "H", "W", dtype="uint8")}

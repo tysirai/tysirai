@@ -16,6 +16,7 @@ import contextlib
 import copy
 import json
 import os
+import queue
 import sys
 import threading
 import time
@@ -75,7 +76,17 @@ def register_sink(name: str) -> Callable[[type], type]:
     return add
 
 
+BUILTIN_COMMANDS = frozenset({"pause", "resume", "cancel", "set", "swap"})
+MAX_SWAPS = 16
+"""Swaps that may wait at once in a stream run; a later one is ignored until one ends."""
+
+
 def register_command(name: str) -> Callable[[Callable[..., str]], Callable[..., str]]:
+    if name in BUILTIN_COMMANDS:
+        raise ValueError(
+            f"{name!r} is a command of the runtime; give the pack command another name"
+        )
+
     def add(fn: Callable[..., str]) -> Callable[..., str]:
         COMMANDS[name] = fn
         return fn
@@ -292,9 +303,18 @@ def command(context: RunContext, line: str) -> str:
     word, *rest = line.split(None, 1) or [""]  # any whitespace after the command word
     if word in COMMANDS:
         return COMMANDS[word](context, rest[0].strip() if rest else "")
+    words = line.split(None, 2)
+    if word == "swap" and len(words) == 3:  # a CONSTANT link of the stream, to a JSON value
+        if context.stream is None:
+            raise ValueError("swap needs a --stream run")
+        value = json.loads(words[2])
+        context.stream.swap_constant(words[1], torch.as_tensor(value, device=context.device))
+        return f"{words[1]} swapped"
     words = line.split()
     if len(words) != 3 or word != "set" or "." not in words[1]:
-        known = ", ".join(["pause", "resume", "set NODE.ARG VALUE", *sorted(COMMANDS)])
+        known = ", ".join(
+            ["pause", "resume", "cancel", "set NODE.ARG VALUE", "swap KEY VALUE", *sorted(COMMANDS)]
+        )
         raise ValueError(f"expected one of: {known}")
     node, _, arg = words[1].partition(".")
     value = json.loads(words[2])
@@ -325,9 +345,43 @@ def _same_kind(current: Any, value: Any) -> bool:
     return isinstance(value, type(current))
 
 
-def _commands(lines: Iterable[str], context: RunContext, paused: threading.Event) -> None:
-    """Live commands of a stream run: `pause`, `resume`, `set NODE.ARG VALUE` and the commands
-    of the packs."""
+def _commands(
+    lines: Iterable[str],
+    context: RunContext,
+    paused: threading.Event,
+    stop: threading.Event | None = None,
+    started: threading.Event | None = None,
+) -> None:
+    """Live commands of a stream run: `pause`, `resume`, `cancel`, `set NODE.ARG VALUE`,
+    `swap KEY VALUE` and the commands of the packs. A swap waits for the first value of its
+    link, so the swaps run in order on one worker thread, at most `MAX_SWAPS` waiting:
+    `resume` and `cancel` are still read meanwhile."""
+    swaps: queue.Queue[str | None] = queue.Queue(MAX_SWAPS)
+    worker: threading.Thread | None = None
+
+    def swap_all() -> None:  # ends with the run, or at the end of the commands
+        while stop is None or not stop.is_set():
+            try:
+                line = swaps.get(timeout=0.1)
+            except queue.Empty:
+                continue
+            if line is None:
+                return
+            if stop is None or not stop.is_set():  # a swap queued before a cancel is dropped
+                run_line(line)
+
+    def run_line(line: str) -> None:
+        if line.split()[0] == "swap" and started is not None:  # the links exist once it starts
+            while not started.wait(0.05):
+                if stop is not None and stop.is_set():
+                    return
+        try:
+            message = command(context, line)
+        except (SystemExit, Exception) as error:  # a wrong command never stops the run
+            print(f"ignored {line.strip()!r}: {error}", file=sys.stderr)
+            return
+        print(message, file=sys.stderr)
+
     for line in lines:
         words = line.split()
         if not words:
@@ -336,12 +390,32 @@ def _commands(lines: Iterable[str], context: RunContext, paused: threading.Event
             paused.set() if words == ["pause"] else paused.clear()
             print("paused" if paused.is_set() else "resumed", file=sys.stderr)
             continue
-        try:
-            message = command(context, line)
-        except (SystemExit, Exception) as error:  # a wrong command never stops the run
-            print(f"ignored {line.strip()!r}: {error}", file=sys.stderr)
+        if words == ["cancel"] and stop is not None:  # no new frame; those in flight finish
+            stop.set()
+            print("cancelled", file=sys.stderr)
+            break
+        if words[0] == "swap":
+            try:
+                if worker is None:
+                    worker = threading.Thread(target=swap_all, name="swaps", daemon=True)
+                    worker.start()
+                swaps.put_nowait(line)
+            except (RuntimeError, queue.Full) as error:  # the reader goes on with the next lines
+                worker = worker if worker is not None and worker.is_alive() else None
+                print(
+                    f"ignored {line.strip()!r}: {str(error) or 'too many swaps wait'}",
+                    file=sys.stderr,
+                )
             continue
-        print(message, file=sys.stderr)
+        run_line(line)
+    while worker is not None and worker.is_alive():  # a waiting swap ends with the run
+        try:
+            swaps.put(None, timeout=0.1)
+            break
+        except queue.Full:
+            continue
+    if worker is not None:
+        worker.join()
 
 
 def provenance(model: Any) -> dict[str, Any]:
@@ -372,6 +446,7 @@ def run(
     commands: Iterable[str] | None = None,
     do: Iterable[str] = (),
     place: Mapping[str, str] | None = None,
+    stop: threading.Event | None = None,
 ) -> dict[str, int]:
     """Run a pipeline file; give the numbers of items read, processed and skipped. `do` are
     commands run once before any sink opens (for example `gallery DIR`); one that fails stops
@@ -402,6 +477,8 @@ def run(
     context.stream = runner  # live commands are queued from here on
     sinks: dict[str, Any] = {}
     with contextlib.ExitStack() as closing:  # every sink built is closed, even if one fails
+        if hasattr(source, "close"):  # a camera opened for its rate, if no frame is read
+            closing.callback(source.close)
         for name, (kind, args, _) in pipeline.sinks.items():
             sinks[name] = SINKS[kind](**args)
             closing.callback(sinks[name].close)
@@ -439,7 +516,9 @@ def run(
                 # every image port of the source, also those only sinks read
                 types = getattr(source, "types", {})
                 images = {port for port, kind in types.items() if kind == "image"}
-                _streamed(runner, source, graph_inputs, deliver, counts, commands, images, context)
+                _streamed(
+                    runner, source, graph_inputs, deliver, counts, commands, images, context, stop
+                )
     counts["skipped"] = counts["read"] - counts["processed"] - counts["paused"]
     return counts
 
@@ -485,20 +564,29 @@ def _streamed(
     commands: Iterable[str] | None,
     images: set[str],
     context: RunContext | None = None,
+    stop: threading.Event | None = None,
 ) -> None:
-    paused, stop = threading.Event(), threading.Event()
+    paused, started = threading.Event(), threading.Event()
+    stop = stop if stop is not None else threading.Event()  # a caller may stop it directly
     if commands is not None and context is not None:
-        threading.Thread(target=_commands, args=(commands, context, paused), daemon=True).start()
+        threading.Thread(
+            target=_commands, args=(commands, context, paused, stop, started), daemon=True
+        ).start()
     kept: dict[int, Mapping[str, Any]] = {}  # by the number of the input given to the stream
 
     def items() -> Iterator[dict[str, Any]]:
         start, sent = time.monotonic(), 0
-        for item in source:
-            if stop.is_set():
+        started.set()  # read in the source thread of the stream: its links exist
+        frames = iter(source)
+        while not stop.is_set():  # checked before each read: no frame is read after cancel
+            item = next(frames, None)
+            if item is None or stop.is_set():
                 return
             counts["read"] += 1
-            if getattr(source, "paced", False):  # a file at its own rate, as a camera gives it
-                time.sleep(max(0.0, float(item.get("time", 0.0)) - (time.monotonic() - start)))
+            # a file at its own rate, as a camera gives it; a cancel ends the wait, with no frame
+            delay = float(item.get("time", 0.0)) - (time.monotonic() - start)
+            if getattr(source, "paced", False) and stop.wait(max(0.0, delay)):
+                return
             if paused.is_set():  # read and dropped: the video goes on, as a camera does
                 counts["paused"] += 1
                 continue

@@ -11,7 +11,9 @@ The nodes are built by the reference executor, so on lossless links `run` yields
 
 An executor that reads a `BATCH` key gathers several items, concatenates their values along the
 first dimension (tensors, or lists), runs its nodes once, and splits each output back per item
-by the sizes of the inputs, so the items go on with their own sequence numbers.
+by the sizes of the inputs, so the items go on with their own sequence numbers. Its other
+streaming keys are joined to the items of the batch by their numbers; a CONSTANT key gives
+one value per batch, not one per row.
 
 Built on: torch (through the reference executor), threading, queue.
 """
@@ -21,6 +23,7 @@ from __future__ import annotations
 import contextlib
 import queue
 import threading
+import warnings
 from collections.abc import Generator, Iterable, Iterator, Mapping
 from typing import Any
 
@@ -30,9 +33,12 @@ from tysirai.core.executor import ExecutionError, Executor
 from tysirai.core.graph import Graph
 from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.runtime.control import SetParam
-from tysirai.runtime.links import END, Closed, Link
+from tysirai.runtime.links import END, Closed, Link, pin
 
 __all__ = ["StreamExecutor"]
+
+JOIN_SECONDS = 5.0
+"""How long the end of a run waits for each of its threads."""
 
 
 class StreamExecutor:
@@ -124,24 +130,12 @@ class StreamExecutor:
                 )
         for group, keys in self.reads.items():
             batched = [k for k in keys if self._policy(k) == "BATCH"]
-            streaming = [k for k in keys if self._policy(k) != "CONSTANT"]
             if batched and not group:
                 raise ValueError(f"the graph outputs cannot read the BATCH key {batched[0]!r}")
-            if batched and len(streaming) < len(keys):
-                # shortcut: a CONSTANT value is one value per batch, not one per row; refuse it
-                # until a graph needs constants repeated per item
+            if len(batched) > 1:
                 raise ValueError(
-                    f"executor {group!r} reads the BATCH key {batched[0]!r} and CONSTANT keys "
-                    f"{[k for k in keys if k not in streaming]}; a batching executor reads no "
-                    "CONSTANT key"
-                )
-            if batched and len(streaming) > 1:
-                # shortcut: one streaming key per batching executor; a join of a BATCH key with
-                # another path waits for items in two shapes, add it when a graph needs it
-                raise ValueError(
-                    f"executor {group!r} reads the BATCH key {batched[0]!r} with other "
-                    f"streaming keys {[k for k in streaming if k != batched[0]]}; a batching "
-                    "executor reads one streaming key"
+                    f"executor {group!r} reads the BATCH keys {batched}; an executor batches "
+                    "one key, the others are joined to its items"
                 )
             per_item = [n for n in self.groups.get(group, []) if not self.eager.node(n).rowwise]
             if batched and per_item:
@@ -149,14 +143,31 @@ class StreamExecutor:
                     f"executor {group!r} reads the BATCH key {batched[0]!r}, but its nodes "
                     f"{per_item} are not rowwise (Node.rowwise): their rows could mix items"
                 )
+        if all(self._policy(k) == "CONSTANT" for k in self.reads[""]):
+            raise ValueError("the graph outputs must read at least one non-CONSTANT link")
+        read = {key for keys in self.reads.values() for key in keys}
         for group, keys in self.reads.items():
-            # shortcut: a step needs one streaming link to know its input; nodes without
-            # inputs and CONSTANT-only readers are rejected until a demo needs them
-            if all(self._policy(k) == "CONSTANT" for k in keys):
-                who = f"executor {group!r}" if group else "the graph outputs"
-                raise ValueError(f"{who} must read at least one non-CONSTANT link")
+            if not group or any(self._policy(k) != "CONSTANT" for k in keys):
+                continue
+            # no streaming input: the executor runs once per value of its constants (once if
+            # it reads none), so its outputs have no item numbers to join on
+            produced = self._outputs(group) & read
+            streamed = sorted(k for k in produced if self._policy(k) != "CONSTANT")
+            if streamed:
+                raise ValueError(
+                    f"executor {group!r} reads no streaming key, so it runs once per value of "
+                    f"its constants; the keys {streamed} that others read from it must be CONSTANT"
+                )
         self.links: dict[str, dict[str, Link]] = {}
+        self.active = threading.Event()
+        """Set while a run is open; `links` stays after it, for the statistics."""
+        self._swapping = threading.Lock()  # one swap at a time: all readers get the same value
+        self._owner: Any = None  # the run that set `active`
         self._control: dict[str, queue.SimpleQueue[SetParam]] = {}
+
+    def _outputs(self, group: str) -> set[str]:
+        """The keys that the nodes of `group` give (read by others or not)."""
+        return {f"{n}:{port}" for n in self.groups[group] for port in self.eager.node(n).wanted}
 
     def _policy(self, key: str) -> str:
         spec = self.edges.get(key)
@@ -169,6 +180,37 @@ class StreamExecutor:
         self._control.setdefault(self.owner[node], queue.SimpleQueue()).put(
             SetParam(node, name, value)
         )
+
+    def swap_constant(self, key: str, value: Any) -> None:
+        """Replace the value of the `CONSTANT` link `key` in the current run: every executor
+        that reads it gets `value` from its next step, and later values of the producer are
+        ignored until the run ends (a gallery swapped while the stream runs, for example)."""
+        if self._policy(key) != "CONSTANT":
+            raise ValueError(f"{key!r} is not a CONSTANT link")
+        links = [links[key] for links in self.links.values() if key in links]
+        if not links or not self.active.is_set():  # links of an ended run are never read
+            raise ValueError(f"no running stream reads {key!r}")
+
+        def check(current: Any) -> None:
+            # the rows may change (a gallery of other size); what each row is may not
+            if (
+                isinstance(current, torch.Tensor)
+                and isinstance(value, torch.Tensor)
+                and (
+                    value.ndim != current.ndim  # a scalar for a vector, for example
+                    or value.shape[1:] != current.shape[1:]
+                    or value.dtype != current.dtype
+                )
+            ):
+                raise ValueError(
+                    f"{key!r}: a value of shape (N, {', '.join(map(str, current.shape[1:]))}) "
+                    f"and {current.dtype} is expected, got {tuple(value.shape)} {value.dtype}"
+                )
+
+        # checked against the value each link holds, all of them under their locks; an early
+        # swap waits for the first value of the producer
+        with self._swapping:
+            pin(links, value, check)
 
     def dropped(self) -> dict[str, int]:
         """Items dropped by the `LIFO` links of the current run, per producer key."""
@@ -214,12 +256,15 @@ class StreamExecutor:
             {group: {key: self._link(key) for key in keys} for group, keys in self.reads.items()}
         )
         self.links = run.links  # for `dropped`; the threads of this run use `run` only
+        self.active.set()
+        self._owner = run  # a run closed later than a newer one does not end its swaps
         threads = [threading.Thread(target=self._source, args=(run, inputs), daemon=True)]
         threads += [
-            threading.Thread(target=self._executor, args=(run, group), daemon=True)
+            threading.Thread(target=self._executor, args=(run, group), name=group, daemon=True)
             for group in self.groups
         ]
         self.threads = threads  # so that a caller can wait for a failed run to stop
+        ended: int | None = None
         try:
             for thread in threads:  # inside the try: a failed start still closes the run
                 thread.start()
@@ -229,17 +274,40 @@ class StreamExecutor:
                 except Closed:
                     break
                 if got is None:
+                    ended = len(run.errors)  # later errors come after the last output
                     break
                 seq, values = got
                 outputs = self.graph.document.outputs.items()
                 yield seq, {public: values[ref] for public, ref in outputs}
         finally:
+            if self._owner is run:
+                self.active.clear()
+            # errors after the outputs ended, or after the caller closed the run early, are
+            # warnings: they come once nothing is given any more
+            cut = len(run.errors) if ended is None else ended
             run.close()
             for thread in threads:
                 if thread.ident is not None:  # started
-                    thread.join(timeout=5)
-        if run.errors:
-            error = run.errors[0]
+                    thread.join(timeout=JOIN_SECONDS)
+            # a refresh of constants can outlive the last output: what it does then is
+            # reported, but does not turn a finished run into a failure
+            running = [t.name for t in threads[1:] if t.is_alive()]
+            if running:
+                warnings.warn(
+                    f"stream: the executors {running} still ran {JOIN_SECONDS:g} s after the "
+                    "end of the run; an error they raise now is not reported",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+            for late in run.errors[cut:]:
+                warnings.warn(
+                    f"stream: an executor failed after the end of the run: {late}",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+        errors = run.errors[:cut]
+        if errors:
+            error = errors[0]
             if isinstance(error, ExecutionError):
                 raise error
             raise ExecutionError(f"stream failed: {error}") from error
@@ -265,12 +333,14 @@ class StreamExecutor:
 
     def _executor(self, run: _Run, group: str) -> None:
         names = self.groups[group]
-        outputs = {f"{name}:{port}" for name in names for port in self.eager.node(name).wanted} & {
-            key for keys in self.reads.values() for key in keys
-        }
+        outputs = self._outputs(group) & {key for keys in self.reads.values() for key in keys}
         control = self._control.setdefault(group, queue.SimpleQueue())
         links = run.links[group]
         batch = next((k for k, link in links.items() if link.policy == "BATCH"), None)
+        if all(link.policy == "CONSTANT" for link in links.values()):
+            self._constant_executor(run, group, outputs)
+            return
+        ahead: dict[str, Any] = {}  # the items of the joined links read past a batch
         try:
             with run.modes():
                 while True:
@@ -281,8 +351,8 @@ class StreamExecutor:
                             break
                         seqs, values = [one[0]], one[1]
                     else:
-                        many = _gather_batch(links, batch)
-                        if many is None:
+                        many = _gather_batch(links, batch, ahead)
+                        if many is None or not _constants(links, many[2]):
                             break
                         seqs, sizes, values = many
                     while not control.empty():
@@ -297,6 +367,39 @@ class StreamExecutor:
                     for i, seq in enumerate(seqs):
                         run.send(outputs, seq, {key: part[i] for key, part in parts.items()})
                 run.finish(outputs)
+        except Closed:
+            pass
+        except BaseException as exc:
+            run.fail(exc)
+
+    def _constant_executor(self, run: _Run, group: str, outputs: set[str]) -> None:
+        """An executor without a streaming input: its nodes run on the first values of its
+        constants, then each time one of them is put again; without inputs, once."""
+        links = run.links[group]
+        control = self._control.setdefault(group, queue.SimpleQueue())
+        changed = threading.Event()
+        for link in links.values():
+            link.changed = changed  # set before the first read: no new value is missed
+        try:
+            with run.modes():
+                seq, last = 0, None
+                while True:
+                    changed.clear()  # before the read: a put during it shows on the next wait
+                    values: dict[str, Any] = {}
+                    if not _constants(links, values):
+                        break
+                    if last is None or any(values[k] is not last[k] for k in values):
+                        while not control.empty():
+                            message = control.get()
+                            setattr(self.eager.node(message.node), message.name, message.value)
+                        for name in self.groups[group]:
+                            self.eager.step(name, values)
+                        run.send(outputs, seq, values)
+                        seq, last = seq + 1, values
+                    if not links:
+                        break
+                    changed.wait()
+            run.finish(outputs)
         except Closed:
             pass
         except BaseException as exc:
@@ -343,27 +446,65 @@ class _Run:
 
 
 def _gather_batch(
-    links: dict[str, Link], key: str
+    links: dict[str, Link], key: str, ahead: dict[str, Any]
 ) -> tuple[list[int], list[int], dict[str, Any]] | None:
     """The items of one batch of the `BATCH` link `key`: their sequence numbers, their sizes
-    along the first dimension and the merged values; `None` at the end of the stream."""
-    items = links[key].get_batch()
-    if items[0] is END:
-        return None
-    seqs = [seq for seq, _ in items]
-    parts = [value for _, value in items]
+    along the first dimension and the merged values; `None` at the end of the stream.
+
+    The other streaming links are joined item by item: each gives its item of the same
+    number, read past older ones; an item that another path dropped is left out of the batch
+    (`ahead` keeps the newer item read meanwhile). Their values are merged in the same way
+    and must have the rows of the batch key, item by item."""
+    joined = [k for k, link in links.items() if k != key and link.policy != "CONSTANT"]
+    while True:
+        items = links[key].get_batch()
+        if items[0] is END:
+            return None
+        rows: list[tuple[int, dict[str, Any]]] = []
+        for seq, value in items:
+            row: dict[str, Any] | None = {key: value}
+            for k in joined:
+                item = ahead.pop(k, None) or links[k].get()
+                while item is not END and item[0] < seq:
+                    item = links[k].get()
+                if item is END:
+                    return None
+                if item[0] > seq:  # this path dropped the item
+                    ahead[k] = item
+                    row = None
+                elif row is not None:  # still read the other links, or a full one blocks
+                    row[k] = item[1]
+            if row is not None:
+                rows.append((seq, row))
+        if rows:
+            break
+    seqs = [seq for seq, _ in rows]
+    values: dict[str, Any] = {}
+    sizes: list[int] = []
+    for k in [key, *joined]:
+        values[k] = _merge(k, [row[k] for _, row in rows])
+        rowed = [len(row[k]) for _, row in rows]
+        if k == key:
+            sizes = rowed
+        elif rowed != sizes:
+            raise ExecutionError(
+                f"BATCH {key!r}: the joined key {k!r} has {rowed} rows per item, not {sizes}; "
+                "rowwise nodes would mix items"
+            )
+    return seqs, sizes, values
+
+
+def _merge(key: str, parts: list[Any]) -> Any:
+    """The values of the items of a batch, merged along the first dimension."""
     if all(isinstance(v, torch.Tensor) and v.dim() > 0 for v in parts):
         kinds = sorted({f"{v.dtype} {tuple(v.shape[1:])} on {v.device}" for v in parts})
         if len(kinds) > 1:  # `cat` would promote a dtype, or pad an empty item to a shape
             raise ExecutionError(f"BATCH {key!r}: items of {kinds} cannot be batched")
-        values: dict[str, Any] = {key: torch.cat(parts)}
-    elif all(isinstance(v, list) for v in parts):
-        values = {key: [x for v in parts for x in v]}
-    else:
-        kinds = sorted({type(v).__name__ for v in parts})
-        names = sorted({type(v).__name__ for v in parts})
-        raise ExecutionError(f"BATCH {key!r}: only tensors and lists are batched, got {names}")
-    return seqs, [len(v) for v in parts], values
+        return torch.cat(parts)
+    if all(isinstance(v, list) for v in parts):
+        return [x for v in parts for x in v]
+    names = sorted({type(v).__name__ for v in parts})
+    raise ExecutionError(f"BATCH {key!r}: only tensors and lists are batched, got {names}")
 
 
 def _split(key: str, value: Any, sizes: list[int]) -> list[Any]:
@@ -397,10 +538,16 @@ def _gather(links: dict[str, Link]) -> tuple[int, dict[str, Any]] | None:
         for k in behind:
             items[k] = streams[k].get()
     values = {k: item[1] for k, item in items.items()}
+    return (top, values) if _constants(links, values) else None
+
+
+def _constants(links: dict[str, Link], values: dict[str, Any]) -> bool:
+    """Adds the current value of each CONSTANT link to `values`; `False` at the end of the
+    stream. A batch gets one value, as is: its rowwise nodes read it for every row."""
     for k, link in links.items():
         if link.policy == "CONSTANT":
             item = link.get()
             if item is END:
-                return None
+                return False
             values[k] = item[1]
-    return top, values
+    return True

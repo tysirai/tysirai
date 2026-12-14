@@ -64,7 +64,8 @@ def sample_or_pad(clip: torch.Tensor, num_frames: int) -> torch.Tensor:
 @register_node("video.SampleOrPad@1")
 class SampleOrPad(Node):
     """Every clip to `num_frames` frames (`sample_or_pad`). The clips of a list may differ in
-    length, not in frame size; an empty clip is refused."""
+    length; with `size` (height, width) every frame is resized to it (bilinear, antialiased),
+    so they may differ in frame size too. An empty clip is refused."""
 
     inputs: ClassVar[dict[str, Port]] = {"video": _CLIPS}
     outputs: ClassVar[dict[str, Port]] = {
@@ -73,26 +74,37 @@ class SampleOrPad(Node):
     sizes: ClassVar[dict[str, str]] = {"N": "num_frames"}
     ragged: ClassVar[frozenset[str]] = frozenset({"video"})
 
-    def __init__(self, num_frames: int = 16) -> None:
+    def __init__(self, num_frames: int = 16, size: list[int] | None = None) -> None:
         super().__init__()
         if num_frames < 1:
             raise ValueError("num_frames must be at least 1")
-        self.num_frames = num_frames
+        if size is not None and (len(size) != 2 or min(size) < 1):
+            raise ValueError(f"size: expected [height, width], got {size}")
+        self.num_frames, self.size = num_frames, size
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         video = inputs["video"]
         if isinstance(video, torch.Tensor) and len(video) == 0:  # no clip: no row
-            return {"video": video.new_zeros((0, self.num_frames, *video.shape[2:]))}
+            shape = (*video.shape[2:3], *(self.size or video.shape[3:]))
+            return {"video": video.new_zeros((0, self.num_frames, *shape))}
         clips = list(video)
         if not clips:  # a list has no frame size to give an empty batch
             raise ValueError("video: an empty list of clips; give a (0, T, 3, H, W) tensor")
         for i, clip in enumerate(clips):
             if clip.dim() != 4 or len(clip) == 0:
                 raise ValueError(f"video: clip {i} has shape {tuple(clip.shape)}, not (T, 3, H, W)")
+        # frames are picked before they are resized: the same output, N resizes per clip
+        clips = [sample_or_pad(c, self.num_frames) for c in clips]
+        if self.size is not None:
+            from torchvision.transforms.v2.functional import resize
+
+            clips = [resize(c, list(self.size), antialias=True) for c in clips]
         sizes = {tuple(c.shape[1:]) for c in clips}
-        if len(sizes) > 1:  # shortcut: one frame size per batch; resize first when sizes mix
-            raise ValueError(f"video: the clips of a batch have different frame sizes {sizes}")
-        return {"video": torch.stack([sample_or_pad(c, self.num_frames) for c in clips])}
+        if len(sizes) > 1:  # the output is one tensor: the frames must have one size
+            raise ValueError(
+                f"video: the clips of a batch have different frame sizes {sizes}; set size"
+            )
+        return {"video": torch.stack(clips)}
 
 
 @register_node("video.VideoMAEProcessor@1")

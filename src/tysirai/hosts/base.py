@@ -2,8 +2,9 @@
 
 Every external service is reached through one of these interfaces, with one backend per
 service. Hugging Face is the first host, not a fixed part of the design: a new host is added
-by writing a backend, without changing cards, configurations or runs. `Store` and `Publisher`
-are implemented in this release; the other interfaces are declared for later backends.
+by writing a backend, without changing cards, configurations or runs. `Store` (with the
+optional `FileReader`) and `Publisher` are implemented in this release; the other interfaces
+are declared for later backends.
 
 Built on: typing.Protocol.
 """
@@ -59,6 +60,16 @@ class Store(Protocol):
 
     def fetch(self, resolved: Resolved) -> Path:
         """Local folder with the files of a resolved version, checked against their checksums."""
+        ...
+
+
+@runtime_checkable
+class FileReader(Protocol):
+    """Read one file of a version without fetching the others, for example the card of a
+    model without its weights. Optional: a `Store` without it fetches the whole version."""
+
+    def read_file(self, resolved: Resolved, rel: str) -> bytes:
+        """The content of the file `rel` of a resolved version, checked against its checksum."""
         ...
 
 

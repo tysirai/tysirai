@@ -22,7 +22,10 @@ A pipeline file is a graph file (`schema: graph/1`, [graph format](graph-format.
 
 | Type | Arguments | Outputs |
 |---|---|---|
-| `io.Video@1` | `path` (a file) or `camera` (a number or a stream URL); `every` (keep one frame in N, 1); `limit` (at most N frames); `realtime` (true) | `images` (`1, 3, H, W` uint8 RGB, input type `image`), `frames` (the frame index, input type `frame_index`); for sinks only: `time` (seconds) and `index` |
+| `io.Video@2` | `path` (a file) or `camera` (a number or a stream URL); `every` (keep one frame in N, 1); `limit` (at most N frames); `realtime` (true) | `images` (`1, 3, H, W` uint8 RGB, input type `image`), `frames` (the frame index, input type `frame_index`); for sinks only: `time` (seconds) and `index` |
+| `io.Video@1` | as `io.Video@2` | as `io.Video@2`; a camera is not opened for its rate, which is given as 30 |
+
+`io.Video@2` reads the frame rate of a camera from the capture that then gives the frames, so a sink that takes the rate of the source (`io.VideoWriter@1` without `fps`) records at the rate of the camera. `io.Video@1`, as released in 0.1.1, gives 30 for every camera; it still works unchanged. To move a pipeline file to the camera rate, change its source type to `io.Video@2`; for a file source the two give the same items and rate.
 
 With `realtime`, a file is read at its own frame rate in `--stream` mode, as a camera would give it.
 
@@ -33,7 +36,7 @@ Several sources (two cameras, for example) are read in lockstep: each item has o
 | Type | Arguments | Inputs |
 |---|---|---|
 | `io.JSONL@1` | `path`; `rows` (one line per row of this input); `header` (true) | any; tensors are written as lists, NaN as null |
-| `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source); `label` | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
+| `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source; 30 for a camera of `io.Video@1`, and for one of `io.Video@2` that gives none or whose first open fails, so give it for a camera that may start late); `label` | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
 | `io.Window@1` | `title`; `label` | as `io.VideoWriter@1`; `q` in the window ends the run |
 | `face.DemoLog@1` | `path`; `min_quality`; `gallery` (the gallery node, `gallery`) | `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and `identity`, `similarity`, `gallery`: one line per face, as the [face demo](face-demo.md) log |
 | `face.DemoVideo@1` | `path`; `fps`; `min_quality`; `gallery` | `images` and the inputs of `face.DemoLog@1` but `frame` and `time`: the face demo video |
@@ -50,7 +53,7 @@ Several sources (two cameras, for example) are read in lockstep: each item has o
 3. A sink path that is the source file, the pipeline file or the path of another sink is refused before anything is opened. Other paths are written as given: a pipeline file chooses what it reads and writes, so run only pipeline files you trust, as you would a script.
 4. `--device` chooses the device (by default the first accelerator, [installation](installation.md)).
 5. Without `--stream`, every frame goes through the graph, one after the other. With `--stream`, each node runs in its own thread and the image input keeps only the newest frame, so the frames the graph cannot follow are skipped. The nodes that read the image, and the nodes between them, share one thread so that they work on the same frame. The other source values (the frame index) are queued, so a node that joins them with the image path gets the values of the same frame.
-6. In `--stream` mode, type a command and Enter while it runs: `pause`, `resume`, `set NODE.ARG VALUE` (for example `set det__detect.score_threshold 0.8`), or a command of a pack. `set` refuses a value of another kind than the one it replaces (text for a number), and in `--stream` mode it is applied before the next step of the node, so it says `queued`. A wrong command is ignored with a message.
+6. In `--stream` mode, type a command and Enter while it runs: `pause`, `resume`, `cancel` (no new frame is read; the frames in flight finish and the sinks close as at the end of the video), `set NODE.ARG VALUE` (for example `set det__detect.score_threshold 0.8`), `swap KEY VALUE` (the `CONSTANT` link `KEY` holds the JSON value as a tensor for the rest of the run, whatever its producer sends; a swap before the first value of the link waits for it, in order with the other swaps, at most 16 at a time, while the other commands are still read; the swaps still waiting at the end of the run or at a cancel are dropped), or a command of a pack (a pack cannot register one of the names above). `set` refuses a value of another kind than the one it replaces (text for a number), and in `--stream` mode it is applied before the next step of the node, so it says `queued`. A wrong command is ignored with a message.
 7. `--place NAME=DEVICE` puts a node or a component on a device, for example `--place age=cuda:1` to run the age model on a second GPU; it adds to and overrides `runtime.placement` of the file ([graph format](graph-format.md), Section 7.2). It is repeatable; the other nodes run on `--device`.
 8. `--do "COMMAND"` runs a command once, after the graph is built and before any sink opens; a refused one stops the run, so no log is truncated. It is repeatable and works in both modes.
 9. The face pack adds `gallery DIR` (a new gallery from `DIR/<name>/` photos, as `--gallery` of the [face demo](face-demo.md), with the same checks; use it only with people who agreed in writing) and `threshold X` (the score threshold of the detector, in (0, 1); `queued` in `--stream` mode, as `set`). A `--do` command is applied at once, before the stream starts. A pipeline that takes a gallery declares the outputs `identity`, `similarity` and `gallery` of its `gallery` node, as `examples/pipelines/face_demo_full.json` does.

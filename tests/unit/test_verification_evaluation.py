@@ -136,6 +136,15 @@ def test_decode_audio_reads_float_wav() -> None:
     assert torch.equal(decode_audio(raw), torch.from_numpy(samples))
 
 
+@pytest.mark.parametrize(("subtype", "step"), [("PCM_U8", 1 / 128), ("PCM_24", 1 / 2**23)])
+def test_decode_audio_reads_8_and_24_bit_pcm(subtype: str, step: float) -> None:
+    soundfile = pytest.importorskip("soundfile")
+    samples = np.array([0.0, 0.5, -0.5, -1.0], dtype=np.float32)
+    raw = io.BytesIO()
+    soundfile.write(raw, samples, 16000, subtype=subtype, format="WAV")
+    assert torch.allclose(decode_audio(raw.getvalue()), torch.from_numpy(samples), atol=step)
+
+
 def test_decode_audio_resamples() -> None:
     pytest.importorskip("torchaudio")
     wave_ = decode_audio({"array": np.zeros(8000), "sampling_rate": 8000})
