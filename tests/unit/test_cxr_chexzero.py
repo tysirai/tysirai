@@ -82,16 +82,21 @@ def test_the_prompt_embeddings_are_made_again_after_new_weights() -> None:
     assert not torch.allclose(before, after)
 
 
-def test_the_prompt_embeddings_are_cached_only_for_plain_inference() -> None:
+def test_the_prompt_embeddings_are_cached_only_for_plain_inference(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     torch.manual_seed(0)
     node = CLIPPairsEnsemble(TOKENS, members=1, config=SMALL).eval()
     pixels = torch.randn(1, 3, IMAGE, IMAGE)
     for _ in range(2):  # a cached graph would fail on the second backward
         node(pixels=pixels)["probs"].sum().backward()
     assert node._text is None
-    with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
+    # autocast is faked: bfloat16 on the CPU is an illegal instruction on some CI runners
+    monkeypatch.setattr(torch, "is_autocast_enabled", lambda *args: True)
+    with torch.no_grad():
         node(pixels=pixels)
-    assert node._text is None  # bfloat16 embeddings are not kept
+    assert node._text is None  # embeddings made under autocast are not kept
+    monkeypatch.undo()
     with torch.no_grad():
         assert node(pixels=pixels)["probs"].dtype == torch.float32
     assert node._text is not None
