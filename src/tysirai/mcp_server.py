@@ -265,6 +265,8 @@ class Tools:
         state = self._session(session)
         jsonl = state["_jsonl"]
         public = {k: v for k, v in state.items() if not k.startswith("_")}
+        if offset < 0 or not 1 <= limit <= MAX_LINES:
+            raise ToolError(f"offset must be 0 or more and limit from 1 to {MAX_LINES}")
         if sink is None and not jsonl:  # video sinks only: the state alone
             return {**public, "sink": None, "lines": [], "next": offset}
         if sink is None:
@@ -273,8 +275,6 @@ class Tools:
             sink = jsonl[0]
         if sink not in jsonl:
             raise ToolError(f"{sink}: no such JSONL sink, expected one of {sorted(jsonl)}")
-        if offset < 0 or not 1 <= limit <= MAX_LINES:
-            raise ToolError(f"offset must be 0 or more and limit from 1 to {MAX_LINES}")
         lines: list[Any] = []
         file = self.roots[0] / state["sinks"][sink]
         if file.is_file():
@@ -285,7 +285,7 @@ class Tools:
                     if not line.endswith(b"\n") or len(lines) == limit:
                         break  # a line being written is read next time
                     # a component given as a folder names where it is: shown as <root>
-                    lines.append(json.loads(self._redact(line.decode("utf-8"))))
+                    lines.append(self._redacted(json.loads(line)))
         return {**public, "sink": sink, "lines": lines, "next": offset + len(lines)}
 
     def stream_command(self, session: str, line: str) -> dict[str, Any]:
@@ -302,7 +302,8 @@ class Tools:
                 value = json.loads(parts[2]) if len(parts) == 3 else None
             except json.JSONDecodeError:
                 value = None
-            if isinstance(value, bool) or not isinstance(value, int | float):
+            node, _, arg = parts[1].partition(".") if len(parts) > 1 else ("", "", "")
+            if not (node and arg) or isinstance(value, bool) or not isinstance(value, int | float):
                 raise ToolError("set takes NODE.ARG and a number")
         try:
             state["_commands"].put_nowait(line)
@@ -332,6 +333,16 @@ class Tools:
                 text = text.replace(form, "<root>")
         return text
 
+    def _redacted(self, value: Any) -> Any:
+        """A decoded JSON value with `_redact` applied to every string in it."""
+        if isinstance(value, str):
+            return self._redact(value)
+        if isinstance(value, list):
+            return [self._redacted(v) for v in value]
+        if isinstance(value, dict):
+            return {k: self._redacted(v) for k, v in value.items()}
+        return value
+
     def _beside(self, file: Path, value: str) -> Path:
         """A file named by a pipeline file, read from its folder when relative; under the roots.
         Errors give the path as the pipeline wrote it, not where the roots are."""
@@ -357,7 +368,14 @@ class Tools:
         from tysirai.core.compose import ORACLE
 
         if name.startswith("file://"):
-            folder = Path(name.removeprefix("file://")).expanduser().resolve()
+            from tysirai.hosts.names import RefError, parse_ref
+
+            try:  # as the loader reads it (file:///C:/... on Windows)
+                path = parse_ref(name).path
+            except RefError as exc:
+                raise ToolError(str(exc)) from None
+            assert path is not None
+            folder = Path(path).expanduser().resolve()
             if not any(folder.is_relative_to(root) for root in self.roots):
                 raise ToolError(f"{name}: outside the --root folders")
             _no_links_out(folder, name)
@@ -382,7 +400,10 @@ class Tools:
                 yield line
 
         try:
-            counts = run(raw, stream=True, device=device, slots=slots, commands=lines())
+            counts = run(  # the stop flag also stops the source directly, before any read
+                raw, stream=True, device=device, slots=slots, commands=lines(),
+                stop=state["_stopping"],
+            )  # fmt: skip
             state.update(state="done", counts=counts)
         except Exception as exc:  # the agent reads the failure through stream_read
             state.update(state="failed", error=f"{type(exc).__name__}: {self._redact(str(exc))}")

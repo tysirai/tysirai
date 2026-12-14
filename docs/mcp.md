@@ -32,10 +32,10 @@ With `--allow-stream`, an agent runs a pipeline file (see [Pipelines](pipelines.
 | `stream_start` | `path` (a pipeline file under the roots), `device`, `slots` | a `session` id at once and its sink files; the pipeline runs in the background |
 | `stream_read` | `session`, `sink` (a JSONL sink; optional when there is one), `offset`, `limit` (up to 1,000) | `state` (`running`, `done` with the counts, `failed` with the error) and the complete lines of the sink from line `offset`; `next` is the offset of the following call |
 | `stream_command` | `session`, `line`: `pause`, `resume`, `set NODE.ARG VALUE` (a number), or `swap KEY VALUE` (a JSON value for a `CONSTANT` link) | the line sent; the pipeline applies it between frames. At most 64 commands wait; a later one is refused |
-| `stream_stop` | `session`, `wait` (seconds, 30 by default) | the state after the stop: no new frame is read, those in flight finish and the sinks close |
+| `stream_stop` | `session`, `wait` (seconds, 30 by default) | the state when the stop ends or `wait` runs out: no new frame is read, those in flight finish and the sinks close. A state still `running` means the cleanup goes on; read the sink files or start another session once the state is `done` or `failed` |
 
 1. The source reads a file under the roots (a path relative to the pipeline file) or a local camera given by its number. A stream URL is refused.
-2. The sinks are `io.JSONL@1` and `io.VideoWriter@1`. Each writes into `streams/<session>/` under the first root, under the file name it gives, so a session never replaces a file. The JSONL sink flushes each item, so `stream_read` follows it while the run goes on.
+2. The sinks are `io.JSONL@1` and `io.VideoWriter@1`. Each writes into `streams/<session>/` under the first root, under the file name it gives, so a session never replaces a file. The server never deletes them: a camera without a frame limit writes until it is stopped, so the operator watches and cleans `streams/`. The JSONL sink flushes each item, so `stream_read` follows it while the run goes on.
 3. Every model of the pipeline (slots, their defaults, sources of components) must be pinned or a `file://` folder under the roots; this is checked before any download.
 4. One session runs at a time, since sessions share the device. The registered commands of the command line (`gallery DIR`) are not offered: they can read paths outside the roots.
 

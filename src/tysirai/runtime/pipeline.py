@@ -384,6 +384,7 @@ def run(
     commands: Iterable[str] | None = None,
     do: Iterable[str] = (),
     place: Mapping[str, str] | None = None,
+    stop: threading.Event | None = None,
 ) -> dict[str, int]:
     """Run a pipeline file; give the numbers of items read, processed and skipped. `do` are
     commands run once before any sink opens (for example `gallery DIR`); one that fails stops
@@ -452,7 +453,9 @@ def run(
                 # every image port of the source, also those only sinks read
                 types = getattr(source, "types", {})
                 images = {port for port, kind in types.items() if kind == "image"}
-                _streamed(runner, source, graph_inputs, deliver, counts, commands, images, context)
+                _streamed(
+                    runner, source, graph_inputs, deliver, counts, commands, images, context, stop
+                )
     counts["skipped"] = counts["read"] - counts["processed"] - counts["paused"]
     return counts
 
@@ -497,8 +500,10 @@ def _streamed(
     commands: Iterable[str] | None,
     images: set[str],
     context: RunContext | None = None,
+    stop: threading.Event | None = None,
 ) -> None:
-    paused, stop, started = threading.Event(), threading.Event(), threading.Event()
+    paused, started = threading.Event(), threading.Event()
+    stop = stop if stop is not None else threading.Event()  # a caller may stop it directly
     if commands is not None and context is not None:
         threading.Thread(
             target=_commands, args=(commands, context, paused, stop, started), daemon=True

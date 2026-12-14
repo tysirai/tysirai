@@ -162,6 +162,7 @@ class StreamExecutor:
         self.active = threading.Event()
         """Set while a run is open; `links` stays after it, for the statistics."""
         self._swapping = threading.Lock()  # one swap at a time: all readers get the same value
+        self._owner: Any = None  # the run that set `active`
         self._control: dict[str, queue.SimpleQueue[SetParam]] = {}
 
     def _outputs(self, group: str) -> set[str]:
@@ -195,7 +196,11 @@ class StreamExecutor:
             if (
                 isinstance(current, torch.Tensor)
                 and isinstance(value, torch.Tensor)
-                and (value.shape[1:] != current.shape[1:] or value.dtype != current.dtype)
+                and (
+                    value.ndim != current.ndim  # a scalar for a vector, for example
+                    or value.shape[1:] != current.shape[1:]
+                    or value.dtype != current.dtype
+                )
             ):
                 raise ValueError(
                     f"{key!r}: a value of shape (N, {', '.join(map(str, current.shape[1:]))}) "
@@ -252,6 +257,7 @@ class StreamExecutor:
         )
         self.links = run.links  # for `dropped`; the threads of this run use `run` only
         self.active.set()
+        self._owner = run  # a run closed later than a newer one does not end its swaps
         threads = [threading.Thread(target=self._source, args=(run, inputs), daemon=True)]
         threads += [
             threading.Thread(target=self._executor, args=(run, group), name=group, daemon=True)
@@ -274,7 +280,8 @@ class StreamExecutor:
                 outputs = self.graph.document.outputs.items()
                 yield seq, {public: values[ref] for public, ref in outputs}
         finally:
-            self.active.clear()
+            if self._owner is run:
+                self.active.clear()
             # errors after the outputs ended, or after the caller closed the run early, are
             # warnings: they come once nothing is given any more
             cut = len(run.errors) if ended is None else ended

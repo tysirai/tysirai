@@ -278,3 +278,26 @@ def test_quoted_roots_sink_lines_and_full_queues(tmp_path: Path) -> None:
     tools.stream_command("s", "pause")
     with pytest.raises(ToolError, match="commands wait already"):
         tools.stream_command("s", "resume")
+
+
+def test_stream_arguments_are_checked_and_strings_redacted(tmp_path: Path) -> None:
+    root = tmp_path / "dé"  # escaped as \u00e9 in the sink line
+    root.mkdir()
+    tools = Tools([root], allow_stream=True)
+    (root / "streams" / "s").mkdir(parents=True)
+    header = {"model": f"file://{root.as_posix()}/m", "list": [str(root)]}
+    line = json.dumps(header) + "\n"
+    (root / "streams" / "s" / "out.jsonl").write_text(line, encoding="utf-8")
+    import queue
+
+    tools._sessions["s"] = {"session": "s", "state": "running", "_commands": queue.Queue(4),
+                            "sinks": {"log": "streams/s/out.jsonl"}, "_jsonl": ["log"]}  # fmt: skip
+    assert tools.stream_read("s")["lines"] == [{"model": "file://<root>/m", "list": ["<root>"]}]
+    tools._sessions["v"] = {**tools._sessions["s"], "sinks": {}, "_jsonl": []}
+    with pytest.raises(ToolError, match="offset must be"):
+        tools.stream_read("v", offset=-1)  # checked for a video-only session too
+    with pytest.raises(ToolError, match=r"NODE\.ARG"):
+        tools.stream_command("s", "set scale 3")
+    model = root / "model"
+    model.mkdir()
+    tools._reference("file://" + ("/" if model.drive else "") + model.as_posix())  # file:///C:/...
