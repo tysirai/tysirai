@@ -25,6 +25,16 @@
    class, the normalized text embeddings of a positive and a negative prompt (computed once by
    the original model) and the logit scale; the probability of a class is the softmax over its
    pair, and its logit is the scaled difference of the two similarities.
+6. `cxr.CheXzeroPreprocess@1` and `cxr.CLIPPairsEnsemble@1`: CheXzero (Tiu et al.), an
+   ensemble of OpenAI CLIP models, zero-shot. `CheXzeroPreprocess` is its preprocessing: the
+   image is resized with PIL (Lanczos) so that its longer side is `fit`, pasted at the centre
+   of a black `fit` square in grayscale, normalized by `mean` and `std` (on the 0 to 255
+   scale), and resized to `size` (bicubic, on the tensor, without anti-aliasing, as torchvision
+   before 0.17). `CLIPPairsEnsemble` holds `members` CLIP models (transformers `CLIPModel`) and
+   the token ids of a positive and a negative prompt per class; each member scores a class by
+   the softmax over the pair of the `scale` times the cosine similarities of the image with the
+   two prompts, and the probabilities of the members are averaged. The prompt embeddings are
+   computed from the weights of the text encoders, and kept while the node is in eval mode.
 3. `cxr.Findings@1`: the logits of the classes of a protocol, picked from the outputs of the
    network by index (`select`), and their probabilities: the sigmoid, or with `thresholds`, the
    calibration of TorchXRayVision (`op_norm`): a probability below its threshold `t` becomes
@@ -32,7 +42,7 @@
    calibration keeps the order of the probabilities of each class, so the AUROC is unchanged.
 
 Built on: torchvision (DenseNet-121, ResNet-50, ten crops), scikit-image and PIL (resize),
-numpy, torch.
+transformers (CLIP), numpy, torch.
 """
 
 from __future__ import annotations
@@ -48,8 +58,10 @@ from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 
 __all__ = [
+    "CLIPPairsEnsemble",
     "CLIPPreprocess",
     "CLIPVision",
+    "CheXzeroPreprocess",
     "CropMean",
     "DenseNet121",
     "DenseNet121Crops",
@@ -65,6 +77,21 @@ IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
 CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
 CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
+CHEXZERO_MEAN = 101.48761
+CHEXZERO_STD = 83.43944
+OPENAI_VIT_B32 = {
+    "text_config": {
+        "hidden_act": "quick_gelu", "vocab_size": 49408, "hidden_size": 512,
+        "intermediate_size": 2048, "num_attention_heads": 8, "num_hidden_layers": 12,
+        "max_position_embeddings": 77, "bos_token_id": 49406, "eos_token_id": 49407,
+    },
+    "vision_config": {
+        "hidden_act": "quick_gelu", "hidden_size": 768, "intermediate_size": 3072,
+        "num_attention_heads": 12, "num_hidden_layers": 12, "image_size": 224, "patch_size": 32,
+    },
+    "projection_dim": 512,
+}  # fmt: skip
+"""The configuration of OpenAI CLIP ViT-B/32 in transformers (QuickGELU)."""
 
 
 @register_node("cxr.XRVPreprocess@1")
@@ -307,3 +334,123 @@ class PromptPairs(Node):
         similarity = torch.einsum("bd,kpd->bkp", inputs["embeddings"], self.text)
         scaled = self.logit_scale * similarity
         return {"logits": scaled[..., 0] - scaled[..., 1], "probs": scaled.softmax(-1)[..., 0]}
+
+
+@register_node("cxr.CheXzeroPreprocess@1")
+class CheXzeroPreprocess(Node):
+    """Images `(B, 3, H, W)` uint8 to the input of CheXzero, `(B, 3, size, size)`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", 3, "S", "S")}
+
+    def __init__(
+        self,
+        fit: int = 320,
+        size: int = 224,
+        mean: float = CHEXZERO_MEAN,
+        std: float = CHEXZERO_STD,
+    ) -> None:
+        super().__init__()
+        if fit < 1 or size < 1 or std <= 0:
+            raise ValueError("fit and size: positive; std: positive")
+        self.fit, self.size, self.mean, self.std = fit, size, mean, std
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        from PIL import Image
+        from torchvision.transforms import InterpolationMode
+        from torchvision.transforms import functional as F
+
+        images = inputs["images"]
+        out = []
+        for image in images.detach().cpu():
+            picture = Image.fromarray(image.permute(1, 2, 0).numpy())
+            ratio = self.fit / max(picture.size)
+            new = (max(1, int(picture.size[0] * ratio)), max(1, int(picture.size[1] * ratio)))
+            picture = picture.resize(new, Image.Resampling.LANCZOS)
+            square = Image.new("L", (self.fit, self.fit))
+            square.paste(picture, ((self.fit - new[0]) // 2, (self.fit - new[1]) // 2))
+            x = torch.from_numpy(np.asarray(square, dtype=np.float32).copy())
+            x = (x.expand(3, -1, -1) - self.mean) / self.std
+            x = F.resize(x, self.size, InterpolationMode.BICUBIC, antialias=False)
+            out.append(x)
+        return {"pixels": torch.stack(out).to(images.device)}
+
+
+@register_node("cxr.CLIPPairsEnsemble@1", roles={"backbone": "vit", "head": "multilabel"})
+class CLIPPairsEnsemble(Node):
+    """Zero-shot scores of `K` classes by an ensemble of CLIP models: `tokens` holds the token
+    ids of the positive then the negative prompt of each class (`2 K` lists, without padding);
+    the probability of a class is the mean over the members of the softmax over its pair."""
+
+    inputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", 3, "H", "W")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "probs": Tensor("B", "K", semantic="multilabel.probs"),
+    }
+    ids: torch.Tensor
+
+    def __init__(
+        self,
+        tokens: list[list[int]],
+        members: int = 10,
+        scale: float = 1.0,
+        config: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__()
+        from transformers import CLIPConfig, CLIPModel
+
+        clip_config = CLIPConfig(**(config or OPENAI_VIT_B32))
+        context = int(clip_config.text_config.max_position_embeddings)  # type: ignore[union-attr]
+        if not tokens or len(tokens) % 2 or any(not 0 < len(t) <= context for t in tokens):
+            raise ValueError(f"tokens: a pair of prompts per class, each 1 to {context} ids")
+        if members < 1:
+            raise ValueError("members: at least 1")
+        self.tokens, self.scale = [list(t) for t in tokens], scale
+        ids = torch.zeros(len(tokens), context, dtype=torch.long)  # padded with 0, as CLIP
+        for row, t in zip(ids, tokens, strict=True):
+            row[: len(t)] = torch.tensor(t)
+        self.register_buffer("ids", ids, persistent=False)
+        self.members = nn.ModuleList(CLIPModel(clip_config) for _ in range(members))
+        self._text: list[torch.Tensor] | None = None
+
+    def _apply(self, fn: Any, *args: Any, **kwargs: Any) -> Any:
+        self._text = None  # a move or a cast changes the text encoders
+        return super()._apply(fn, *args, **kwargs)
+
+    def train(self, mode: bool = True) -> CLIPPairsEnsemble:
+        self._text = None
+        return super().train(mode)
+
+    def _load_from_state_dict(self, *args: Any, **kwargs: Any) -> None:
+        self._text = None
+        super()._load_from_state_dict(*args, **kwargs)
+
+    def _prompts(self) -> list[torch.Tensor]:
+        """The normalized prompt embeddings of each member, `(K, 2, D)`."""
+        # cache only plain inference: autograd graphs and autocast dtypes must not be reused
+        cache = not (
+            self.training
+            or torch.is_grad_enabled()
+            or torch.is_autocast_enabled(self.ids.device.type)
+        )
+        if cache and self._text is not None:
+            return self._text
+        found = []
+        clips: list[Any] = list(self.members)  # transformers CLIPModel
+        for member in clips:
+            pooled = member.text_model(input_ids=self.ids).pooler_output
+            text = nn.functional.normalize(member.text_projection(pooled), dim=-1)
+            found.append(text.view(-1, 2, text.shape[-1]))
+        if cache:
+            self._text = found
+        return found
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        pixels = inputs["pixels"]
+        probs = []
+        clips: list[Any] = list(self.members)  # transformers CLIPModel
+        for member, text in zip(clips, self._prompts(), strict=True):
+            pooled = member.vision_model(pixel_values=pixels).pooler_output
+            image = nn.functional.normalize(member.visual_projection(pooled), dim=-1)
+            similarity = torch.einsum("bd,kpd->bkp", image, text)
+            probs.append((self.scale * similarity).softmax(-1)[..., 0])
+        return {"probs": torch.stack(probs).mean(0)}

@@ -372,8 +372,9 @@ def rebuild(
     merged: dict[str, torch.Tensor] = {}
     given_by: dict[str, str] = {}
     twice: list[str] = []
-    for path, data, source in zip(paths, originals, spec.sources, strict=True):
-        tensors = load_checkpoint_bytes(data, path.name, key=wmap.key)
+    for i, (path, source) in enumerate(zip(paths, spec.sources, strict=True)):
+        tensors = load_checkpoint_bytes(originals[i], path.name, key=wmap.key)
+        originals[i] = b""  # loaded: the bytes are not needed again (several large files)
         for key, tensor in sorted(tensors.items()):
             name = (source.prefix or "") + key
             if name in merged:
@@ -383,6 +384,7 @@ def rebuild(
     if twice:
         raise RemapError(twice)
     state = apply_map(merged, wmap)
+    del merged, tensors  # the tensors that a cast replaced are no longer needed
     doc = load_document(json.loads(raw[CONFIG_NAME]))
     risky = [] if trust_code else untrusted_types(doc)
     if risky:

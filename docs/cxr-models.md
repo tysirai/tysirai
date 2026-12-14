@@ -21,6 +21,8 @@ The label reader `cxr.nih14` reads `Data_Entry_2017_v2020.csv` of a local copy a
 | `cxr.CLIPPreprocess@1` | preprocessing | the preprocessing of open_clip: resize the shorter side to `size` (default 224) with PIL (bicubic), centre crop, [0, 1], normalization by the CLIP mean and standard deviation |
 | `cxr.CLIPVision@1` | backbone, family `vit` | the image encoder of an open_clip model with a timm trunk (`model`) and a linear projection to `embed_dim`; normalized embeddings |
 | `cxr.PromptPairs@1` | head, family `multilabel` | zero-shot scores: for each class, the softmax over a pair of prompts (positive, negative) whose text embeddings and logit scale are weights of the node; the logit is the scaled difference of the two similarities |
+| `cxr.CheXzeroPreprocess@1` | preprocessing | the preprocessing of CheXzero: resize with PIL (Lanczos) so that the longer side is `fit` (default 320), paste at the centre of a black square, normalize by the CheXzero mean and standard deviation (0 to 255 scale), resize to `size` (default 224, bicubic, without anti-aliasing) |
+| `cxr.CLIPPairsEnsemble@1` | backbone `vit`, head `multilabel` | an ensemble of `members` CLIP models (transformers `CLIPModel`) and the token ids of a prompt pair per class; each member gives the softmax over the pair of the `scale` times the two cosine similarities, and the members are averaged; the prompt embeddings come from the text encoders |
 | `cxr.Findings@1` | head, family `multilabel` | picks the classes of the protocol from the outputs by index (`select`), in order, and gives their logits and probabilities; with `thresholds`, the calibration of TorchXRayVision (`op_norm`) maps each threshold to 0.5 |
 
 The calibration keeps the order of the probabilities of each class, so the AUROCs are the same with or without it.
@@ -60,3 +62,19 @@ Three classifiers of TorchXRayVision (Cohen et al., arXiv:2111.00595 and arXiv:2
 3. `scripts/cxr_biomedclip_original.py export` runs in an environment with `open_clip_torch` 2.23.0 and `transformers` 4.35.2 (the versions of the README) and writes the image encoder and the prompt embeddings; `scripts/cxr_biomedclip.py` writes the model folder, the fidelity set and the card.
 4. The port was checked against the original model: `scripts/cxr_biomedclip_original.py check` runs the preprocessing of open_clip, `encode_image` and `encode_text` on the fidelity images. The largest difference of `multilabel:probs` was 0, within the tolerance of the card (1e-5).
 5. The weights are under MIT, so they can be hosted on the `tysirai` Hub with credit to their authors.
+
+## 6. CheXzero, zero-shot
+
+`CheXzero-Ensemble-CXR` scores the 14 findings zero-shot with CheXzero (Tiu et al., Nature Biomedical Engineering, 2022; [rajpurkarlab/CheXzero](https://github.com/rajpurkarlab/CheXzero) at commit `5c341db0`, code under MIT), an ensemble of 10 CLIP ViT-B/32 models trained on MIMIC-CXR, chest X-rays and their reports.
+
+1. The graph is `cxr.CheXzeroPreprocess@1` and `cxr.CLIPPairsEnsemble@1` with the 10 models of the release. Unlike BiomedCLIP, the text encoders are part of the model: the prompt embeddings are computed from the weights, which are not published here.
+2. Prompts. Each finding is scored by the pair of the CheXzero notebook, "<finding>" and "no <finding>", and the softmax over the pair of the two cosine similarities (no logit scale), and the 10 models are averaged, as the notebook does. The findings are those of NIH ChestX-ray14, not the labels CheXzero was evaluated on.
+3. A `rebuild` model. The license of the weights is not stated and they are trained on MIMIC-CXR, under a data use agreement, so the repository holds the graph, the weight map and the card, and the weights are made from the 10 files of the authors' Google Drive folder (linked from their README):
+
+    ```bash
+    tysirai models rebuild tysirai/CheXzero-Ensemble-CXR@v1 --original best_128_0.0002_original_15000_0.859.pt ...
+    ```
+
+    The files are given in the order of the card (sorted names); each one is checked against its SHA-256 and read with the safe loader.
+4. `scripts/cxr_chexzero_original.py tokens` writes the token ids of the prompts with the tokenizer of the repository; `scripts/cxr_chexzero.py` builds the model from the 10 files, writes the folder, the fidelity set and the card, and checks that `rebuild` gives the same weights.
+5. The port was checked against the original code: `scripts/cxr_chexzero_original.py check` prepares the fidelity images as `data_process.preprocess` and `zero_shot.make` do, runs `zero_shot.run_softmax_eval` with each of the 10 models and averages them. The largest difference of `multilabel:probs` was 1.2e-7, within the tolerance of the card (1e-5).
