@@ -112,12 +112,22 @@ class YesNoScore(External):
         yes, no = self.answer_ids(processor.tokenizer)
         chats = [self._conversation(p, q) for p in pictures for q in self.questions]
         size = self.max_batch or len(chats)
+        # only the logits of the last position are needed: the others are not computed
+        last = {"logits_to_keep": 1} if _keeps_logits(model) else {}
         scores = []
         for start in range(0, len(chats), size):
             batch = self._batch(processor, chats[start : start + size]).to(model.device)
             with torch.no_grad():
-                logits = model(**batch).logits[:, -1, :].float()  # left padding: the last token
+                out = model(**batch, **last)
+                logits = out.logits[:, -1, :].float()  # left padding: the last token
             log_p = logits.log_softmax(-1)
             scores.append(log_p[:, yes].logsumexp(-1) - log_p[:, no].logsumexp(-1))
         probs = torch.cat(scores).sigmoid().view(len(pictures), len(self.questions))
         return {"probs": probs.cpu()}
+
+
+def _keeps_logits(model: Any) -> bool:
+    """Whether the forward of `model` takes `logits_to_keep` (most transformers models)."""
+    import inspect
+
+    return "logits_to_keep" in inspect.signature(model.forward).parameters

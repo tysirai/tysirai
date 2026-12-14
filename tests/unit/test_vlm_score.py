@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 import pytest
@@ -47,6 +48,9 @@ class _Model:
     def __init__(self, want: torch.Tensor) -> None:
         self.want = want
         self.batches: list[int] = []
+
+    def forward(self, index: torch.Tensor) -> Any:  # no logits_to_keep: the fallback
+        return self(index)
 
     def __call__(self, index: torch.Tensor) -> Any:
         self.batches.append(len(index))
@@ -100,7 +104,7 @@ def test_a_model_without_a_one_token_answer_is_refused() -> None:
         node.answer_ids(Split())
 
 
-def test_tiny_vlm_scores_on_cpu() -> None:
+def test_tiny_vlm_scores_on_cpu(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("transformers")
     from huggingface_hub import snapshot_download
 
@@ -129,6 +133,13 @@ def test_tiny_vlm_scores_on_cpu() -> None:
         alone = model(images=images[1:])["multilabel:probs"]
     assert first.shape == (2, 2) and ((first > 0) & (first < 1)).all()
     torch.testing.assert_close(first[1:], alone, atol=1e-4, rtol=1e-3)  # batching aside
+    score = model.executor.node("score")
+    hf, _ = score.load()
+    assert "logits_to_keep" in inspect.signature(hf.forward).parameters
+    monkeypatch.setattr("tysirai.vlm.score._keeps_logits", lambda m: False)
+    with torch.inference_mode():
+        full = model(images=images)["multilabel:probs"]  # every position's logits
+    torch.testing.assert_close(first, full, atol=1e-5, rtol=1e-4)
 
 
 def test_the_cxr_questions_follow_the_findings_of_the_protocol() -> None:
