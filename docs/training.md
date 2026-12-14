@@ -139,9 +139,9 @@ accelerate launch --multi_gpu --num_processes 4 -m tysirai train recipe.yaml --o
 ```
 
 1. Each step takes the same `batch_size` rows of the permutation of the epoch as on one GPU. Each process takes its own slice of them, so no row is read twice in an epoch, and the gradients are averaged over the processes.
-2. The learning rate goes with the global batch: it is the same on one GPU and on several, and the steps are the same up to floating-point rounding. A recipe tuned on one GPU runs unchanged; use `device_batch_size` when its batch does not fit on one GPU.
+2. The learning rate goes with the global batch: it is the same on one GPU and on several, and for a model without batch normalization or dropout the steps are the same up to floating-point rounding (item 4). A recipe tuned on one GPU runs unchanged; use `device_batch_size` when its batch does not fit on one GPU.
 3. The main process writes the log, the checkpoints and the model; every process scores the validation rows.
-4. Batch normalization computes its statistics on the rows of one forward pass: per process, and per pass with `device_batch_size`. They are not synchronized, so a model with batch normalization (CRNN, for example) gives slightly other steps on several GPUs or with `device_batch_size` than in one pass on one GPU; a model without it gives the same steps.
+4. Batch normalization and dropout depend on how a step is split. Batch normalization computes its statistics on the rows of one forward pass: per process, and per pass with `device_batch_size`; they are not synchronized. Dropout draws its masks from the random numbers of the process that runs the pass, so the rows of a split step get other masks than in one pass. A model with either (CRNN has batch normalization, the `videomae-mlp` head has dropout) gives other steps on several GPUs or with `device_batch_size` than in one pass on one GPU; a model with neither gives the same steps.
 
 ## 4. Limits of this version
 
