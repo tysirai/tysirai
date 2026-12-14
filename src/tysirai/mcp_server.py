@@ -7,9 +7,13 @@ Tools of the first version:
 1. `search`: models, datasets, protocols and boards of the catalogs, by words, kind or license
    (for a model, the license of its weights, read from its card without the weights).
 2. `describe`: the card of a model, dataset, protocol or board; for a model, its ports too.
-3. `run`: a pinned model on image files in `eager` mode; JSON outputs with the provenance.
+3. `run`: a pinned model, or a stack of `compose`, on image files in `eager` mode; JSON outputs
+   with the provenance.
 4. `validate`: checks a graph document (a file under a root, or the document itself).
-5. `evaluate` and `run_status`, only with `--allow-evaluate`: start an evaluation of a pinned
+5. `compose`: builds a stack from its components and slots (a file under a root, or the
+   document), with pinned models or model folders under the roots; a valid stack is kept as
+   `stack:<server>-N` for `run`, with the licenses of each component.
+6. `evaluate` and `run_status`, only with `--allow-evaluate`: start an evaluation of a pinned
    model on a protocol in the background, then read its progress and its metrics.
 6. `stream_start`, `stream_read`, `stream_command` and `stream_stop`, only with
    `--allow-stream`: run a pipeline file in `stream` mode, read the lines of its JSONL sinks,
@@ -58,6 +62,9 @@ MAX_COMMANDS = 64
 """Live commands that may wait for the pipeline of a session; a later one is refused."""
 """Evaluations queued or running at once; `evaluate` refuses more."""
 
+MAX_STACKS = 8
+"""Stacks built by `compose` and kept for `run`; the oldest is dropped past this number."""
+
 
 class ToolError(ValueError):
     """A refused or failed request; the message is returned to the agent."""
@@ -80,6 +87,9 @@ class Tools:
         self.allow_evaluate = allow_evaluate
         self._jobs: dict[str, dict[str, Any]] = {}
         self._evaluating = threading.Lock()  # one evaluation at a time: they share the GPU
+        self._stacks: dict[str, dict[str, Any]] = {}  # name (stack:<server>-N) to its provenance
+        self._composed = 0
+        self._server = uuid.uuid4().hex[:8]  # a stack name of an earlier server is unknown here
         self._admitting = threading.Lock()  # the count of pending jobs and the insert together
         self.allow_stream = allow_stream
         self._sessions: dict[str, dict[str, Any]] = {}
@@ -155,7 +165,10 @@ class Tools:
             with lock, torch.no_grad():
                 outputs = graph_model(**{inputs[0].name: image})
             results.append({"file": given, "outputs": {k: to_json(v) for k, v in outputs.items()}})
-        return {"model": pinned, "provenance": _provenance(graph_model, card), "results": results}
+        # a stack keeps its provenance in place of a card: read with the model, so an
+        # eviction during the run cannot lose it
+        provenance = card if isinstance(card, dict) else _provenance(graph_model, card)
+        return {"model": pinned, "provenance": provenance, "results": results}
 
     # --- validate --------------------------------------------------------------------------
 
@@ -180,6 +193,125 @@ class Tools:
         except ToolError as exc:
             return {"valid": False, "errors": [str(exc)]}
         return {"valid": True, "errors": []}
+
+    # --- compose ---------------------------------------------------------------------------
+
+    def compose(
+        self,
+        path: str | None = None,
+        document: dict[str, Any] | None = None,
+        slots: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Build a stack from its components (TYSIR.md 5.8): a stack file under a root, or the
+        document, with `slots` filled by pinned models or model folders under the roots. A
+        valid stack is kept as `stack:<server>-N` for `run`; its ports and its components (with
+        their licenses) are returned. An invalid one gives its errors."""
+        from tysirai.api import load
+        from tysirai.core.compose import ORACLE, compose
+        from tysirai.core.graph import GraphError
+        from tysirai.core.model import IntegrityError, UntrustedCodeError, untrusted_types
+        from tysirai.core.schema import SchemaError, load_document, read_raw
+        from tysirai.core.types import PortTypeError
+
+        if (path is None) == (document is None):
+            raise ToolError("give either path or document")
+        file = self._file(path) if path is not None else None
+        licenses: dict[str, Any] = {}
+
+        def open_model(name: str) -> GraphModel:
+            # trust_code stays false; a name is pinned, or a folder under the roots (7.7, 6.1)
+            _, pinned = self._model_folder(name)
+            loaded = load(pinned, trust_code=False)
+            if loaded.card is None and _fetching(loaded.document):
+                raise ToolError(
+                    f"{name}: it has nodes that fetch files by themselves "
+                    f"{_fetching(loaded.document)}, so it needs a card with their licenses"
+                )
+            licenses[name] = (  # from the card of this load; keyed as `components` gives it
+                loaded.card.licenses.model_dump(mode="json")
+                if loaded.card is not None
+                else "not stated: the model has no card"
+            )
+            return loaded
+
+        def check(ref: str) -> None:
+            if ref.startswith("file://"):
+                self._model_folder(ref)
+            elif not ref.startswith(ORACLE):
+                _pinned(ref)
+
+        try:
+            raw = read_raw(file) if file is not None else dict(document or {})
+            doc = load_document(raw)
+        except SchemaError as exc:
+            return {"valid": False, "errors": list(exc.errors)}
+        filled = {**doc.slots, **(slots or {})}
+        for name in (slots or {}).values():
+            if name:  # an empty slot is reported by compose, as when it is left out
+                check(name)
+        for spec in doc.nodes.values():  # every component compose opens, before any fetch
+            if spec.type != "graph" or spec.source is None:
+                continue
+            if not (spec.source.startswith("${") and spec.source.endswith("}")):
+                if spec.source.startswith(ORACLE):  # only a slot value takes the oracle form
+                    return {"valid": False, "errors": [f"{spec.source}: an oracle fills a slot"]}
+                check(spec.source)
+                continue
+            slot = spec.source[2:-1]
+            value = filled.get(slot)
+            if value:
+                check(value)
+                if value.startswith(ORACLE) and doc.slots.get(slot):
+                    check(doc.slots[slot])  # an oracle opens the default of its slot
+        try:
+            risky = untrusted_types(doc)  # checked before any component is fetched
+            if risky:
+                raise ToolError(f"the stack names code outside the registered node types: {risky}")
+            fetching = _fetching(doc)
+            if fetching:  # its repository would bypass the pinned components and their licenses
+                raise ToolError(
+                    f"nodes that fetch their own weights go in a pinned model: {fetching}"
+                )
+            with self._loading:  # one cache fill at a time, as for run
+                model = compose(doc, open_model, slots=slots).eval()
+        except (SchemaError, GraphError) as exc:
+            return {"valid": False, "errors": list(exc.errors)}
+        except (
+            ToolError,
+            PortTypeError,
+            ValueError,
+            LookupError,
+            TypeError,
+            UntrustedCodeError,
+            IntegrityError,
+        ) as exc:
+            return {"valid": False, "errors": [str(exc)]}
+        except FileNotFoundError:  # its text holds a path: the agent gets the fact only
+            return {"valid": False, "errors": ["a component folder misses one of its files"]}
+        components = {
+            node: {
+                "model": ref,
+                **{k: v for k, v in model.component_provenance.get(node, {}).items()
+                   if k not in ("name", "files")},
+                "licenses": licenses.get(ref, "not stated: the model has no card"),
+            }
+            for node, ref in model.components.items()
+        }  # fmt: skip
+        ports = [asdict(s) for s in graph_slots(model.graph)]  # before the stack is kept
+        with self._loading:  # two calls at once get two names
+            self._composed += 1
+            name = f"stack:{self._server}-{self._composed}"
+            self._models[name] = (
+                model,
+                {"name": name, "components": components},
+                name,
+                threading.Lock(),
+            )
+            self._stacks[name] = self._models[name][1]
+            while len(self._stacks) > MAX_STACKS:
+                old = next(iter(self._stacks))
+                del self._stacks[old], self._models[old]
+        return {"valid": True, "model": name, "ports": ports, "components": components}
 
     # --- stream sessions -------------------------------------------------------------------
 
@@ -211,6 +343,11 @@ class Tools:
         for name, spec in nodes.items():
             kind, args = spec.get("type"), spec.setdefault("args", {})
             if kind in SOURCES:
+                camera = args.get("camera")
+                if camera is not None and (
+                    isinstance(camera, bool) or not isinstance(camera, int | str)
+                ):
+                    raise ToolError(f"{name}: camera is a device number or a file under the roots")
                 for key in ("path", "camera"):
                     value = args.get(key)
                     if isinstance(value, str):  # a camera number stays: a local device
@@ -235,6 +372,14 @@ class Tools:
         # the defaults too, even when overridden: composing loads them before the overrides
         for value in [*(raw.get("slots") or {}).values(), *(slots or {}).values()]:
             self._reference(value)  # checked before any fetch
+        fetching = sorted(
+            f"{n}: {spec.get('type')}"
+            for n, spec in nodes.items()
+            if spec.get("type") not in (None, "graph", *SOURCES, *SINKS)
+            and _fetching_type(spec["type"])
+        )
+        if fetching:  # as for compose: their repository would bypass the pinned components
+            raise ToolError(f"nodes that fetch their own weights go in a pinned model: {fetching}")
         commands: queue.Queue[str | None] = queue.Queue(MAX_COMMANDS)
         state: dict[str, Any] = {
             "session": session,
@@ -550,8 +695,9 @@ class Tools:
         from tysirai.api import load
         from tysirai.models.cards import CARD_NAME, ModelCard
 
-        if name in self._models:  # a loaded model does not wait for another one to load
-            return self._models[name]
+        found = self._models.get(name)  # one read: a stack may be evicted meanwhile
+        if found is not None:  # a loaded model does not wait for another one to load
+            return found
         with self._loading:
             if name not in self._models:  # a pinned name does not change: resolved once
                 folder, pinned = self._model_folder(name)
@@ -746,7 +892,7 @@ def build_server(
     allow_evaluate: bool = False,
     allow_stream: bool = False,
 ) -> Any:
-    """The `MCPServer` with the four tools, for the files under `roots`, one tool for each
+    """The `MCPServer` with the five tools, for the files under `roots`, one tool for each
     pinned model of `expose` (loaded now, so a wrong name stops the start), and `evaluate` and
     `run_status` when `allow_evaluate` is set, and the stream session tools when `allow_stream`
     is set."""
@@ -771,7 +917,8 @@ def build_server(
         instructions=(
             "TysirAI models and catalogs. Use search to find models, datasets, protocols and "
             "boards, describe to read a card and the ports of a model, run to apply a pinned "
-            "model to image files under the server's roots, and validate to check a graph. "
+            "model to image files under the server's roots, validate to check a graph, and "
+            "compose to build a stack of components that run then takes. "
             "Every run result carries the licenses of the model: some are non-commercial."
         ),
     )
@@ -791,8 +938,9 @@ def build_server(
 
     @server.tool()
     def run(model: str, files: list[str]) -> dict:
-        """Run a pinned model (org/name@v1) on image files under the server's roots. Returns
-        the outputs of each file and the provenance (version, licenses, training data)."""
+        """Run a pinned model (org/name@v1), or a stack built by compose (stack:<server>-N), on
+        image files under the server's roots. Returns the outputs of each file and the provenance
+        (version, licenses, training data; for a stack, those of each component)."""
         return answer(lambda: tools.run(model, files))
 
     @server.tool()
@@ -800,7 +948,17 @@ def build_server(
         """Check a graph without running it: a graph file under the roots, or the document."""
         return answer(lambda: tools.validate(path, document))
 
-    taken = {"search", "describe", "run", "validate"}
+    @server.tool()
+    def compose(
+        path: str | None = None, document: dict | None = None, slots: dict[str, str] | None = None
+    ) -> dict:
+        """Build a stack of components: a stack file under the roots, or the document; `slots`
+        maps each slot to a pinned model (org/name@v1) or a model folder under the roots. If
+        valid, gives the name (stack:<server>-N) to pass to run, its ports and the licenses of each
+        component; else the errors."""
+        return answer(lambda: tools.compose(path, document, slots))
+
+    taken = {"search", "describe", "run", "validate", "compose"}
     if allow_evaluate:
         taken |= {"evaluate", "run_status"}
 
@@ -925,3 +1083,25 @@ def model_tool(tools: Tools, name: str) -> tuple[Callable[..., Any], str, str]:
     outs = ", ".join(f"{s.name}: {s.type}" for s in slots if s.kind == "Out")
     description = f"{pinned} ({task}): {ins} -> {outs}. Licenses: {licenses}."
     return run, tool, description
+
+
+def _fetching_type(kind: str) -> bool:
+    """True for a registered node type that fetches files by itself (`Node.fetches`); an
+    unknown type is left to the run, which refuses it."""
+    from tysirai.core.registry import REGISTRY
+
+    try:
+        return bool(REGISTRY.resolve(kind).node_class.fetches)
+    except LookupError:
+        return False
+
+
+def _fetching(doc: Any) -> list[str]:
+    """The nodes of a graph document that fetch files by themselves (`Node.fetches`)."""
+    from tysirai.core.registry import REGISTRY
+
+    return sorted(
+        f"{n}: {s.type}"
+        for n, s in doc.nodes.items()
+        if s.type != "graph" and REGISTRY.resolve(s.type).node_class.fetches
+    )

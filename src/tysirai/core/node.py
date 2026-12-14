@@ -49,6 +49,9 @@ class Node(nn.Module):
     sizes: ClassVar[dict[str, str]] = {}
     ragged: ClassVar[frozenset[str]] = frozenset()
     rowwise: ClassVar[bool] = False
+    fetches: ClassVar[bool] = False
+    """The node loads files by itself (weights, a tokenizer) from a repository named by its
+    arguments or its code, not from the model folder."""
     parent: ClassVar[str | None] = None
     """`merge` nodes: the input at the unit the outputs go back to."""
     item_inputs: ClassVar[frozenset[str]] = frozenset()
