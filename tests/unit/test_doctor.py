@@ -145,7 +145,7 @@ def test_a_video_frame_goes_to_the_declared_input_names(monkeypatch: pytest.Monk
         def __iter__(self) -> Any:
             yield {"images": torch.zeros(1, 3, 4, 6, dtype=torch.uint8), "frames": torch.zeros(1)}
 
-    monkeypatch.setattr(sources, "Video", OneFrame)
+    monkeypatch.setattr(sources, "Video1", OneFrame)
     inputs, check = doctor._inputs({"photo": "image"}, "rtsp://user:secret@camera/live?token=t")
     assert inputs is not None and set(inputs) == {"photo"} and check.status == "ok"
     assert "secret" not in check.detail and "token" not in check.detail
