@@ -584,6 +584,59 @@ def benchmark_latency_command(
     typer.echo(json.dumps(result, indent=2))
 
 
+@app.command("export")
+def export_command(
+    name: Annotated[str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1.")],
+    to: Annotated[str, typer.Option("--to", help="Format: onnx or tflite.")] = "onnx",
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Empty folder (default <name>-<version>-<format>).")
+    ] = None,
+    start: Annotated[
+        str | None, typer.Option(help="Value the network reads (node:port), if not found.")
+    ] = None,
+    end: Annotated[
+        list[str] | None, typer.Option(help="Value the network gives (node:port); repeatable.")
+    ] = None,
+    atol: Annotated[float, typer.Option(help="Least atol on floating-point outputs.")] = 1e-4,
+    rtol: Annotated[float, typer.Option(help="Least rtol on floating-point outputs.")] = 1e-4,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the manifest as JSON.")] = False,
+) -> None:
+    """Export the network of a model (ONNX, TensorFlow Lite) and check it on its fidelity set."""
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+    from tysirai.models.cards import CardError
+    from tysirai.models.export import ExportError, export
+    from tysirai.models.fidelity import FidelityError
+
+    say = None if as_json else (lambda message: console.print(escape(message)))
+    try:
+        result = export(
+            name, out, to=to, start=start, ends=end or (), atol=atol, rtol=rtol,
+            trust_code=trust_code, say=say,
+        )  # fmt: skip
+    except RefError as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    except (
+        CardError, ExportError, FidelityError, HostError, ImportError, IntegrityError, OSError,
+        RuntimeError,
+    ) as exc:  # fmt: skip
+        errors.print(f"[bold red]error[/]: {escape(str(exc) or type(exc).__name__)}")
+        raise typer.Exit(1) from None
+    if as_json:
+        typer.echo(json.dumps(result.manifest, indent=2))
+        return
+    check, python = result.manifest["check"], result.manifest["python"]
+    diffs = ", ".join(f"{k} {v:.3g}" for k, v in check["max_abs_diff"].items())
+    console.print(f"same outputs on the {check['samples']} samples of the fidelity set")
+    console.print(f"network outputs, max |diff|: {escape(diffs)}")
+    console.print(f"left in Python: before {python['before']}, after {python['after']}")
+    console.print(f"written: {escape(str(result.file))}")
+
+
 @app.command("train")
 def train_command(
     recipe: Annotated[Path, typer.Argument(exists=True, dir_okay=False, help="Recipe file.")],

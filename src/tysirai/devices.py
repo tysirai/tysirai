@@ -13,6 +13,7 @@ Built on: torch (`torch.get_device_module`), torch_npu when installed.
 from __future__ import annotations
 
 import importlib
+import warnings
 from typing import Any
 
 import torch
@@ -152,6 +153,14 @@ def set_rng_states(states: dict[str, Any]) -> None:
         if not state or not _available(kind):
             continue
         module = _module(kind)
+        count = getattr(module, "device_count", None)
+        if callable(count) and len(state) > (seen := count()):  # saved with more devices
+            warnings.warn(
+                f"{len(state)} {kind} random states saved, {seen} devices here: the states of "
+                "the other devices are not restored",
+                stacklevel=2,
+            )
+            state = state[:seen]  # torch restores by device index and fails on a missing one
         set_all = getattr(module, "set_rng_state_all", None)
         if set_all is not None:
             set_all(state)

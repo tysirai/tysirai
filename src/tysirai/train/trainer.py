@@ -162,6 +162,8 @@ def train(
 
     torch.manual_seed(recipe.seed)
     model, blob = _model(recipe, trust_code)
+    if rank:  # same weights everywhere, but each process its own dropout draws
+        torch.manual_seed((recipe.seed + rank) % 2**64)  # torch takes 64-bit seeds only
     mark = out / "graph.blob"  # the graph of the first step, for every resume
     if blob is not None:
         restoring = resume and checkpoint.latest(ckpt_dir) is not None
@@ -208,7 +210,9 @@ def train(
     step = 0
     log, val_log = out / "log.jsonl", out / "val.jsonl"
     if resume and (last := checkpoint.latest(ckpt_dir)) is not None:
-        step = checkpoint.load(last, inner, optimizer, schedule, accelerator.scaler)
+        step = checkpoint.load(
+            last, inner, optimizer, schedule, accelerator.scaler, process=rank, count=world
+        )
         if main:
             _cut_log(log, step)
             _cut_val(val_log, step)
@@ -309,6 +313,13 @@ def train(
                     f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
                 ))  # fmt: skip
             if step % recipe.checkpoint_every == 0 or step == end or scored:
+                states = checkpoint.process_rng(accelerator.device)
+                if world > 1:  # every process takes part: the main one writes them all
+                    from accelerate.utils import gather_object
+
+                    every = gather_object([states])
+                else:
+                    every = [states]
                 if main:
                     checkpoint.save(
                         ckpt_dir,
@@ -318,6 +329,7 @@ def train(
                         schedule,
                         accelerator.scaler,
                         accelerator.device,
+                        every,
                     )
                 accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
                 say(f"step {step}: loss {value:.4f}")
@@ -509,7 +521,7 @@ def _validate(
             size = batch_size or recipe.batch_size
             for start in range(0, len(rows), size):
                 batch = rows[start : start + size]
-                truth += batch[recipe.data.target]
+                truth.extend(batch[recipe.data.target])  # a list or a NumPy column
                 inputs = _images(batch[recipe.data.media], recipe, model, input_name)
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():

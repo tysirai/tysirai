@@ -32,12 +32,14 @@ class Classes(Node):
     inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
     outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", 2, semantic="features")}
 
-    def __init__(self) -> None:
+    def __init__(self, dropout: float = 0.0) -> None:
         super().__init__()
         self.linear = torch.nn.Linear(3, 2)
+        self.dropout = torch.nn.Dropout(dropout)
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
-        return {"logits": self.linear(inputs["images"].float().mean(dim=(2, 3)) / 255)}
+        tones = inputs["images"].float().mean(dim=(2, 3)) / 255
+        return {"logits": self.linear(self.dropout(tones))}
 
 
 def _rows() -> Any:
@@ -47,11 +49,16 @@ def _rows() -> Any:
     return datasets.Dataset.from_dict({"image": images, "label": labels})
 
 
-def _recipe(folder: Path, **changes: Any) -> Recipe:
+def _recipe(folder: Path, dropout: float = 0.0, **changes: Any) -> Recipe:
+    cls = {
+        "type": "trainpar.Classes@1",
+        "args": {"dropout": dropout},
+        "inputs": {"images": "images"},
+    }
     graph = {
         "schema": "graph/1",
         "inputs": {"images": "image"},
-        "nodes": {"cls": {"type": "trainpar.Classes@1", "inputs": {"images": "images"}}},
+        "nodes": {"cls": cls},
         "outputs": {"logits": "cls:logits"},
     }
     (folder / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
@@ -103,7 +110,9 @@ def test_a_batch_that_does_not_split_is_refused(tmp_path: Path) -> None:
         train(_recipe(tmp_path, device_batch_size=3), tmp_path / "run", data=_rows(), device="cpu")
 
 
-def _worker(rank: int, world: int, store: str, folder: str, changes: dict[str, Any]) -> None:
+def _worker(
+    rank: int, world: int, store: str, folder: str, changes: dict[str, Any], **run: Any
+) -> None:
     import os
 
     import torch.distributed as dist
@@ -116,7 +125,7 @@ def _worker(rank: int, world: int, store: str, folder: str, changes: dict[str, A
     dist.init_process_group("gloo", init_method=store, rank=rank, world_size=world)
     try:
         out = Path(folder)
-        train(_recipe(out.parent, **changes), out, data=_rows(), device="cpu")
+        train(_recipe(out.parent, **changes), out, data=_rows(), device="cpu", **run)
     finally:
         dist.destroy_process_group()
 
@@ -135,3 +144,46 @@ def test_two_processes_give_the_steps_of_one(tmp_path: Path, changes: dict[str, 
     _same_run(tmp_path / "one", tmp_path / "two")
     names = sorted(p.name for p in (tmp_path / "two" / "checkpoints").iterdir())
     assert names == ["step-000000006", "step-000000012"]
+
+
+def _spawn(tmp_path: Path, folder: str, changes: dict[str, Any], *runs: dict[str, Any]) -> None:
+    import torch.multiprocessing as mp
+
+    for i, run in enumerate(runs):  # a new file store for each group
+        store = "file:///" + (tmp_path / f"store-{folder}-{i}").as_posix().lstrip("/")
+        mp.spawn(_run, args=(2, store, str(tmp_path / folder), changes, run), nprocs=2)
+
+
+def _run(rank: int, world: int, store: str, folder: str, changes: dict[str, Any],
+         run: dict[str, Any]) -> None:  # fmt: skip
+    _worker(rank, world, store, folder, changes, **run)
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_two_processes_with_dropout_resume_exactly(tmp_path: Path) -> None:
+    import torch.distributed as dist
+
+    if not dist.is_available() or not dist.is_gloo_available():
+        pytest.skip("torch.distributed with gloo is not available")
+    changes = {"dropout": 0.5}
+    _spawn(tmp_path, "whole", changes, {})
+    _spawn(tmp_path, "parts", changes, {"stop_after": 5}, {"resume": True})
+    assert _losses(tmp_path / "parts") == _losses(tmp_path / "whole")
+    wa, wb = _weights(tmp_path / "whole" / "model"), _weights(tmp_path / "parts" / "model")
+    assert all(torch.equal(wa[k], wb[k]) for k in wa)
+    last = tmp_path / "whole" / "checkpoints" / "step-000000012" / "state.pt"
+    saved = torch.load(last, weights_only=True)["processes"]
+    assert len(saved) == 2  # each process keeps its own states, and they differ
+    assert not torch.equal(saved[0]["rng"], saved[1]["rng"])
+
+
+def test_a_resume_on_another_number_of_processes_warns(tmp_path: Path) -> None:
+    from tysirai.train import checkpoint
+
+    model = torch.nn.Linear(2, 2)
+    opt = torch.optim.SGD(model.parameters(), lr=0.1)
+    sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: 1.0)
+    one = checkpoint.save(tmp_path, 1, model, opt, sched, processes=[checkpoint.process_rng()])
+    assert checkpoint.load(one, model, opt, sched) == 1
+    with pytest.warns(UserWarning, match="written by 1 processes, resumed on 2"):
+        checkpoint.load(one, model, opt, sched, process=1, count=2)
