@@ -228,8 +228,10 @@ def train(
     order_epoch, order = -1, torch.empty(0, dtype=torch.long)
     share = device_batch * micro  # rows of a step for one process
     # bce counts some labels of a row and not others, so its parts are weighted by their
-    # counted labels (losses.counted); its column is read without the images
-    labels = rows[recipe.data.target] if kind == "bce" else None
+    # counted labels (losses.counted). The column is read alone, without the images, unless
+    # a transform of the dataset (with_transform) may need the other columns
+    custom = getattr(rows, "format", {}).get("type") == "custom"
+    labels = rows[recipe.data.target] if kind == "bce" and not custom else None
     weight = 0
     opened = log.open("a", encoding="utf-8", newline="\n") if main else contextlib.nullcontext()
     with opened as lines:
@@ -240,8 +242,13 @@ def train(
                 order_epoch, order = epoch, torch.randperm(len(rows), generator=generator)
             picked = order[index * recipe.batch_size : (index + 1) * recipe.batch_size]
             mine = picked[rank * share : (rank + 1) * share].tolist()
-            if labels is not None:  # every process knows the whole step: no exchange needed
-                weight = counted(kind, [labels[i] for i in picked.tolist()], uncertain)
+            if kind == "bce":  # every process knows the whole step: no exchange needed
+                step_labels = (
+                    [labels[i] for i in picked.tolist()]
+                    if labels is not None
+                    else rows[picked.tolist()][recipe.data.target]
+                )
+                weight = counted(kind, step_labels, uncertain)
             total_loss = torch.zeros((), device=accelerator.device)
             for start in range(0, share, device_batch):
                 few = mine[start : start + device_batch]
@@ -258,7 +265,7 @@ def train(
                     with accelerator.autocast():
                         targets = batch[recipe.data.target]
                         loss = loss_fn(model(images), targets)
-                        if labels is None:  # every sample counts: equal parts
+                        if kind != "bce":  # every sample counts: equal parts
                             loss = loss / micro
                         else:  # weighted by its share of the counted labels of the step, times
                             # the processes, since DDP averages the gradients

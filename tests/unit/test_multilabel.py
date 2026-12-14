@@ -166,7 +166,7 @@ def test_a_split_step_is_the_mean_over_the_counted_labels_of_the_step(tmp_path: 
     labels = [[1, 1, 0], [None, None, 1], [0, None, 1], [1, 0, 1]]
     rows = rows.remove_columns("findings").add_column("findings", labels)
     weights = []
-    for device_batch in (4, 1):
+    for device_batch, data in ((4, rows), (1, rows), (1, rows.with_transform(_inverted))):
         recipe = Recipe.model_validate({
             "recipe": "recipe/1",
             "model": str(tmp_path / "graph.json"),
@@ -178,14 +178,23 @@ def test_a_split_step_is_the_mean_over_the_counted_labels_of_the_step(tmp_path: 
             "batch_size": 4,
             "device_batch_size": device_batch,
         })  # fmt: skip
-        out = tmp_path / f"run-{device_batch}"
-        train(recipe, out, data=rows, device="cpu")
+        out = tmp_path / f"run-{len(weights)}"
+        train(recipe, out, data=data, device="cpu")
         weights.append(load_file(str(out / "model" / "model.safetensors")))
         logged = json.loads((out / "log.jsonl").read_text().splitlines()[0])["loss"]
         weights[-1]["loss"] = torch.tensor(logged)
-    assert weights[0].keys() == weights[1].keys()
-    for key in weights[0]:
-        assert torch.allclose(weights[0][key], weights[1][key], atol=1e-6), key
+    for other in weights[1:]:  # split; split with a transform that reads every column
+        assert weights[0].keys() == other.keys()
+        for key in weights[0]:
+            assert torch.allclose(weights[0][key], other[key], atol=1e-6), key
+
+
+def _inverted(batch: dict) -> dict:
+    """A transform that reads the images and the labels: twice inverted, the same rows."""
+    images = [
+        PIL.fromarray(255 - np.asarray(PIL.fromarray(255 - np.asarray(i)))) for i in batch["image"]
+    ]
+    return {"image": images, "findings": batch["findings"]}
 
 
 def test_recipe_checks_of_the_multilabel_fields() -> None:
