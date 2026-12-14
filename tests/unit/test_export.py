@@ -177,7 +177,7 @@ def test_the_command_prints_the_manifest(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["model"] == "tysirai/toy@v1"
     again = runner.invoke(app, ["export", f"file://{folder}", "--out", str(out)])
-    assert again.exit_code == 1 and "not an empty folder" in again.output
+    assert again.exit_code == 1 and "not an empty folder" in " ".join(again.output.split())
 
 
 def test_tflite_without_onnx2tf_writes_nothing(
