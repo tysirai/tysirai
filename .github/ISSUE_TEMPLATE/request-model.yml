@@ -14,6 +14,8 @@ body:
       label: Board
       options:
         - STR (scene text recognition)
+        - Age (facial age estimation)
+        - Face detection
     validations:
       required: true
   - type: input
