@@ -10,6 +10,10 @@
 
 Labels are an `(N, K)` array: 1 positive, 0 negative, any other value (NaN, -1) not scored.
 
+`score_multilabel` scores one dataset of a protocol: the predictions (one score per class, or
+`None` when the model gave none) and the labels, with `auroc_mean_interval`, the 95%
+percentile interval of `auroc_resamples`.
+
 Built on: scikit-learn (`roc_auc_score`), numpy.
 """
 
@@ -17,10 +21,19 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
-__all__ = ["auroc_resamples", "class_aurocs", "multilabel_metrics"]
+__all__ = [
+    "MultilabelScores",
+    "auroc_resamples",
+    "class_aurocs",
+    "metric_name",
+    "multilabel_metrics",
+    "score_multilabel",
+]
 
 BOOTSTRAP = 2000
 
@@ -47,12 +60,84 @@ def multilabel_metrics(
     aurocs = class_aurocs(scores, labels)
     if len(names) != aurocs.size:
         raise ValueError(f"{len(names)} class names for {aurocs.size} classes")
-    keys = [f"auroc_{re.sub(r'[^a-z0-9]+', '_', n.lower()).strip('_')}" for n in names]
+    keys = [metric_name(n) for n in names]
     if len(set(keys)) != len(keys):
         raise ValueError(f"two class names give one metric name: {keys}")
-    if "auroc_mean" in keys:
-        raise ValueError("a class name gives auroc_mean, the name of the mean")
+    if RESERVED & set(keys):
+        raise ValueError(
+            f"a class name gives {sorted(RESERVED)}: the name of the mean or its interval"
+        )
     return {"auroc_mean": _mean(aurocs), **{k: float(a) for k, a in zip(keys, aurocs, strict=True)}}
+
+
+RESERVED = {"auroc_mean", "auroc_mean_interval"}
+"""Keys of the mean and its interval: no class may give them."""
+
+
+def metric_name(name: str) -> str:
+    """The metric of one class: `Pleural_Thickening` gives `auroc_pleural_thickening`."""
+    return f"auroc_{re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')}"
+
+
+@dataclass
+class MultilabelScores:
+    """Scores of one dataset of multi-label predictions."""
+
+    n: int
+    """Samples scored."""
+    total: int
+    """Samples of the dataset."""
+    failures: int = 0
+    """Samples without a prediction; not scored."""
+    values: dict[str, float | None] = field(default_factory=dict)
+    interval: tuple[float, float] | None = None
+    """95% bootstrap interval of `auroc_mean`."""
+
+    def get(self, metric: str) -> float | None:
+        return self.values[metric]
+
+    def as_dict(self) -> dict[str, object]:
+        out: dict[str, object] = {"n": self.n, "total": self.total, "failures": self.failures}
+        out |= self.values
+        if self.interval is not None:
+            out["auroc_mean_interval"] = list(self.interval)
+        return out
+
+
+def score_multilabel(
+    predictions: Sequence[Sequence[float] | None],
+    labels: Sequence[Sequence[Any]],
+    *,
+    names: Sequence[str],
+    metrics: Sequence[str],
+    resamples: int = BOOTSTRAP,
+) -> MultilabelScores:
+    """Score one dataset: `predictions[i]` one score per class of `names` (`None` when the
+    model gave none), `labels[i]` one label per class (1, 0; -1 or `None` not scored)."""
+    from tysirai.eval.stats import resampled_ci
+
+    # a row with a non-finite score is a failure, as in the evaluator
+    kept = [
+        i
+        for i, p in enumerate(predictions)
+        if p is not None and np.isfinite(np.asarray(p, float)).all()
+    ]
+    total, k = len(predictions), len(names)
+    if len(labels) != total:
+        raise ValueError(f"{total} predictions for {len(labels)} labels")
+    if not kept:
+        return MultilabelScores(0, total, total, dict.fromkeys(metrics))
+    scores = np.array([predictions[i] for i in kept], dtype=np.float64)
+    truth = np.array(
+        [[np.nan if v is None else v for v in labels[i]] for i in kept], dtype=np.float64
+    )
+    if scores.shape != (len(kept), k) or truth.shape != (len(kept), k):
+        raise ValueError(f"expected {k} scores and {k} labels per sample, one per class")
+    found = multilabel_metrics(scores, truth, names)
+    values = {m: (None if np.isnan(found[m]) else found[m]) for m in metrics}
+    draws = auroc_resamples(scores, truth, resamples=resamples) if resamples else None
+    interval = None if draws is None or np.isnan(draws).all() else resampled_ci(draws)
+    return MultilabelScores(len(kept), total, total - len(kept), values, interval)
 
 
 def auroc_resamples(

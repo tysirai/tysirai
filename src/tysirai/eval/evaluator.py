@@ -185,6 +185,41 @@ def _predict_numbers(
     return values, found, sample
 
 
+def _predict_scores(
+    model: GraphModel, protocol: Protocol, images: list[Any], device: torch.device
+) -> tuple[list[list[float] | None], torch.Tensor | None]:
+    """Multi-label predictions for a list of images: one score per class of the protocol (or
+    `None` when one is not finite), and a model input (for the complexity)."""
+    assert protocol.multilabel is not None
+    (input_name,) = protocol.inputs
+    k = len(protocol.multilabel.classes)
+    tensors = [_to_tensor(img).to(device) for img in images]
+    ragged = model.graph.accepts_ragged(input_name)
+    by_shape: dict[tuple[int, ...], list[int]] = {}  # a dense model: one batch per image shape
+    for i, t in enumerate(tensors):
+        by_shape.setdefault(() if ragged else tuple(t.shape), []).append(i)
+    out: list[list[float] | None] = [None] * len(tensors)
+    sample = None
+    for indices in by_shape.values():
+        items = [tensors[i] for i in indices]
+        batch: Any = items if ragged else torch.stack(items)
+        oracle.select(model, indices, device)
+        result = model(**{input_name: batch})
+        if protocol.prediction not in result:
+            raise EvaluationError(f"the model has no output {protocol.prediction!r}")
+        scores = result[protocol.prediction]
+        if not isinstance(scores, torch.Tensor) or tuple(scores.shape) != (len(indices), k):
+            shape = tuple(scores.shape) if isinstance(scores, torch.Tensor) else type(scores)
+            raise EvaluationError(
+                f"{protocol.prediction!r} is {shape}, not one score per class ({len(indices)}, {k})"
+            )
+        for i, row in zip(indices, scores.detach().cpu().double().tolist(), strict=True):
+            out[i] = row if all(math.isfinite(v) for v in row) else None  # a failure, not scored
+        if sample is None and isinstance(batch, torch.Tensor):
+            sample = batch
+    return out, sample
+
+
 def _run_prefix(
     prefix: GraphModel,
     protocol: Protocol,
@@ -802,6 +837,18 @@ def _make_run(
                         record["subsets"] = {s: rows[s][i] for s in protocol.subsets}
                         records.append(record)
                     continue
+                if protocol.is_multilabel:
+                    with torch.inference_mode():
+                        found_scores, batch = _predict_scores(model, protocol, media, torch_device)
+                    if sample_input is None and batch is not None and len(batch):
+                        sample_input = {input_name: batch[:1].clone()}
+                    records += [
+                        {"sample_id": sid, "prediction": p, "label": list(label)}
+                        for sid, p, label in zip(
+                            rows["sample_id"], found_scores, rows[protocol.target], strict=True
+                        )
+                    ]
+                    continue
                 if protocol.text:
                     with torch.inference_mode():
                         texts = _predict(model, protocol, media, torch_device)
@@ -862,6 +909,15 @@ def _make_run(
             )
             scores[entry.name] = result
             say(f"{entry.name}: word accuracy {100 * result.word_accuracy:.2f} ({result.n})")
+            continue
+        if protocol.is_multilabel:
+            aurocs = protocol.score_multilabel(
+                [r["prediction"] for r in records], [r["label"] for r in records]
+            )
+            scores[entry.name] = aurocs
+            value = aurocs.get(protocol.primary)
+            shown = "none" if value is None else f"{value:.4f}"
+            say(f"{entry.name}: {protocol.primary} {shown} ({aurocs.n} of {aurocs.total} scored)")
             continue
         if protocol.binary is not None:
             binary = protocol.score_binary(

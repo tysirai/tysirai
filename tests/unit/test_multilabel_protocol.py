@@ -1,0 +1,224 @@
+"""Multi-label protocols (#318): the `multilabel` section, the scores of one dataset with the
+interval of `auroc_mean`, and a run end to end."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import numpy as np
+import pytest
+
+from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.scanner import Registry, scan
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+from tysirai.data.loaders import register_labels
+from tysirai.eval.evaluator import evaluate
+from tysirai.eval.metrics.multilabel import class_aurocs, score_multilabel
+from tysirai.eval.protocol import Protocol, ProtocolError
+from tysirai.hosts.integrity import sha256_file
+from tysirai.runs.store import RunStore
+
+pytest.importorskip("sklearn")
+
+CLASSES = ["Red", "Green", "Pleural_Thickening"]
+
+
+def protocol(metrics: list[str], multilabel: dict[str, Any] | None = None) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "protocol": "protocol/2",
+        "name": "toy/findings",
+        "version": "v1",
+        "title": "Toy findings",
+        "task": "toy/findings",
+        "inputs": {"images": "image"},
+        "target": "findings",
+        "prediction": "multilabel:probs",
+        "preprocessing": "none",
+        "metrics": metrics,
+        "primary": metrics[0],
+        "groups": {"all": {"title": "All"}},
+        "datasets": [
+            {"name": "test", "dataset": "lab/Findings@v1", "split": "test", "group": "all"}
+        ],
+    }
+    if multilabel is not None:
+        data["multilabel"] = multilabel
+    return data
+
+
+def test_the_protocol_section() -> None:
+    section = {"classes": CLASSES}
+    parsed = Protocol.parse(protocol(["auroc_mean", "auroc_pleural_thickening"], section))
+    assert parsed.is_multilabel and not parsed.is_binary and not parsed.is_segmentation
+    with pytest.raises(ProtocolError, match="need the `multilabel` section"):
+        Protocol.parse(protocol(["auroc_mean"]))
+    with pytest.raises(ProtocolError, match="name no class"):
+        Protocol.parse(protocol(["auroc_mean", "auroc_blue"], section))
+    with pytest.raises(ProtocolError, match="not mixed"):
+        Protocol.parse(protocol(["auroc_mean", "mae"], section))
+    with pytest.raises(ProtocolError, match="only for the multi-label metrics"):
+        Protocol.parse(protocol(["mae"], section))
+    with pytest.raises(ProtocolError, match="give one metric name"):
+        Protocol.parse(protocol(["auroc_mean"], {"classes": ["A b", "a_B"]}))
+    with pytest.raises(ProtocolError, match="give one metric name"):
+        Protocol.parse(protocol(["auroc_mean"], {"classes": ["Mean Interval", "Other"]}))
+
+
+def test_scores_skip_failures_and_unscored_labels() -> None:
+    rng = np.random.default_rng(0)
+    labels = rng.integers(0, 2, (40, 3)).astype(float)
+    scores = labels + rng.normal(0, 0.8, (40, 3))
+    given: list[list[Any]] = labels.tolist()
+    given[0][1], given[1][2] = None, -1  # missing and uncertain: not scored
+    predictions: list[list[float] | None] = scores.tolist()
+    predictions[2] = None  # a failure
+    found = score_multilabel(
+        predictions, given, names=CLASSES, metrics=["auroc_mean", "auroc_red"], resamples=200
+    )
+    kept = [i for i in range(40) if i != 2]
+    truth = np.array([[np.nan if v is None else v for v in given[i]] for i in kept])
+    want = class_aurocs(scores[kept], truth)
+    assert (found.n, found.total, found.failures) == (39, 40, 1)
+    assert found.get("auroc_mean") == pytest.approx(want.mean())
+    assert found.get("auroc_red") == pytest.approx(want[0])
+    assert found.interval is not None and found.interval[0] < want.mean() < found.interval[1]
+    assert set(found.as_dict()) == {"n", "total", "failures", "auroc_mean", "auroc_red",
+                                    "auroc_mean_interval"}  # fmt: skip
+    nothing = score_multilabel([None], [[1, 0, 1]], names=CLASSES, metrics=["auroc_mean"])
+    assert nothing.n == 0 and nothing.get("auroc_mean") is None
+    nan = score_multilabel(
+        [[float("nan"), 0.3, 0.1]], [[1, 0, 1]], names=CLASSES, metrics=["auroc_mean"]
+    )
+    assert (nan.n, nan.failures) == (0, 1)
+
+
+@register_node("multilabelprotocoltest.Tones@1")
+class Tones(Node):
+    """One score per class: the mean of each colour channel."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"probs": Tensor("B", 3, semantic="multilabel.probs")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        means = inputs["images"].float().mean(dim=(2, 3)) / 255
+        return {"probs": means}
+
+
+def read_findings(root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
+    table = json.loads((root / "labels.json").read_text(encoding="utf-8"))
+    return {rel: {"findings": table[Path(rel).name]} for rel in files}
+
+
+register_labels("multilabelprotocoltest.labels", read_findings)
+
+# file, colour, findings (Red, Green, Pleural_Thickening)
+IMAGES = [
+    ("a.png", (200, 10, 90), [1, 0, None]), ("b.png", (10, 200, 10), [0, 1, 0]),
+    ("c.png", (180, 190, 200), [1, 1, 1]), ("d.png", (20, 30, 40), [0, 0, 0]),
+    ("e.png", (90, 90, 150), [0, -1, 1]),
+]  # fmt: skip
+
+
+def test_a_multilabel_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("datasets")
+    image = pytest.importorskip("PIL.Image")
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    copy = tmp_path / "data" / "Findings"
+    (copy / "test").mkdir(parents=True)
+    for name, colour, _ in IMAGES:
+        image.new("RGB", (8, 8), color=colour).save(copy / "test" / name)
+    labels = {name: findings for name, _, findings in IMAGES}
+    (copy / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+    rels = [f"test/{name}" for name, *_ in IMAGES]
+    card = DatasetCard.parse(
+        {
+            "name": "lab/Findings",
+            "version": "v1",
+            "title": "Findings",
+            "tasks": ["toy/findings"],
+            "license": {
+                "name": "unknown",
+                "redistribution": "unstated",
+                "commercial": "unstated",
+                "checked": "2026-12-14",
+            },
+            "acquire": {"access": "open", "source": "https://example.org"},
+            "governance": {"access": "public", "allowed_uses": ["research"]},
+            "samples": {"id": "{path}", "media": {"image": "image"}},
+            "layers": {"findings": {"type": "multilabel.labels", "scheme": "3 findings"}},
+            "splits": {"test": {"size": len(rels)}},
+            "variants": {
+                "folder": {
+                    "format": "image-folder",
+                    "labels": "multilabelprotocoltest.labels",
+                    "columns": {"image": "path", "findings": "findings"},
+                    "splits": {"test": rels},
+                    "files": {rel: sha256_file(copy / rel) for rel in rels},
+                }
+            },
+        }
+    )
+    catalog = tmp_path / "catalog"
+    card.save(catalog / "Findings")
+    registry = Registry()
+    registry.update(scan([copy], [card], registry), [copy])
+    registry.save()
+    core = tmp_path / "core"
+    core.mkdir()
+    (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
+    model = GraphModel(
+        {
+            "schema": "graph/1",
+            "task": "toy/findings",
+            "inputs": {"images": "image"},
+            "nodes": {
+                "m": {"type": "multilabelprotocoltest.Tones@1", "inputs": {"images": "images"}}
+            },
+            "outputs": {"multilabel:probs": "m:probs"},
+        }
+    )
+    spec = Protocol.parse(protocol(["auroc_mean", "auroc_green"], {"classes": CLASSES}))
+    run = evaluate(model, spec, device="cpu", store=RunStore(tmp_path / "runs"), catalogs=[catalog])
+    scores = run.metrics["datasets"]["test"]
+    scores_in = np.array([[c / 255 for c in colour] for _, colour, _ in IMAGES])
+    truth = np.array([[np.nan if v is None else v for v in f] for *_, f in IMAGES], dtype=float)
+    want = class_aurocs(scores_in, truth)
+    assert scores["n"] == 5 and scores["failures"] == 0
+    assert scores["auroc_mean"] == pytest.approx(np.nanmean(want))
+    assert scores["auroc_green"] == pytest.approx(want[1])
+    assert len(scores["auroc_mean_interval"]) == 2
+    assert run.metrics["averages"]["all"]["auroc_mean"] == pytest.approx(np.nanmean(want))
+    lines = (run.path / "predictions" / "test.jsonl").read_text(encoding="utf-8").splitlines()
+    first = json.loads(lines[0])
+    assert first["label"] == [1, 0, None] and len(first["prediction"]) == 3
+
+
+def test_a_model_without_one_score_per_class_is_refused() -> None:
+    import torch
+
+    from tysirai.eval.evaluator import EvaluationError, _predict_scores
+
+    image = pytest.importorskip("PIL.Image")
+    model = GraphModel(
+        {
+            "schema": "graph/1",
+            "task": "toy/findings",
+            "inputs": {"images": "image"},
+            "nodes": {
+                "m": {"type": "multilabelprotocoltest.Tones@1", "inputs": {"images": "images"}}
+            },
+            "outputs": {"multilabel:probs": "m:probs"},
+        }
+    )
+    spec = Protocol.parse(
+        protocol(["auroc_mean"], {"classes": ["a", "b"]})  # the model gives 3 scores
+    )
+    with pytest.raises(EvaluationError, match="not one score per class"):
+        _predict_scores(model, spec, [image.new("RGB", (4, 4))], torch.device("cpu"))

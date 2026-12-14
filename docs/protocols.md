@@ -30,10 +30,11 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), the output that marks the samples where the prefix found its object (`found`), and, for a prefix that gives all the faces of an image, its `(B, N)` mask of face slots (`valid`, optional). |
 | `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels. |
 | `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
-| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`), detection (`ap`, `ap@<subset>`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`) or binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`), one kind per protocol. |
+| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`), detection (`ap`, `ap@<subset>`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`) binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`) or multi-label (`auroc_mean`, `auroc_<class>`, with `multilabel`), one kind per protocol. |
 | `detection` | Detection only: the outputs of the model with the scores and the validity mask of its boxes (`scores`, `valid`); `prediction` names the boxes. |
 | `verification` | Verification only: the layer that names a sample in the trials files (`key`), the role of a clip to its media (`clips`, for example `{parent: parent_audio}`) and the scoring (`cosine`). See Section 10. |
 | `binary` | Binary classification only: `by`, a layer whose values get their own metrics, and `values`, the names shown for them (`{zuo: left, you: right}`). See Section 11. |
+| `multilabel` | Multi-label classification only: `classes`, the class names in the order of the model scores and of the target labels. See Section 12. |
 | `age_groups` | Edges of the age groups of the MAE by group: `[0, 13, 20]` gives 0-12, 13-19 and 20+. |
 | `classes` | Lower edges of the classes of `class_accuracy` and `one_off`: `[0, 3, 10]` gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2. Only with these two metrics, and without `clip` or `age_groups`. |
 | `groups` | Groups of datasets, in table order; `average: false` reports a group without an average. |
@@ -260,7 +261,30 @@ binary:
 A sample without a prediction is counted in `failures` and not scored. `by` names a layer of the dataset card, and every scored sample needs a value of it. Leaderboards do not rank binary metrics yet: a binary protocol gives runs, not a ranked board. Hand-computed cases and
 scikit-learn as the oracle are in `tests/unit/test_binary_metrics.py`.
 
-## 12. `voice/kinship-matched@v1` and `voice/kinship-legacy@v1`
+## 12. Multi-label metrics
+
+A protocol with a `multilabel` section scores one score per class (for example
+`multilabel:probs`, `(B, K)`) against a target layer that holds one label per class, in the
+order of `classes`: 1 positive, 0 negative, -1 uncertain or `null` missing. Only the labels 0
+and 1 are scored (`tysirai.eval.metrics.multilabel`, scikit-learn `roc_auc_score`):
+
+| Metric | Definition |
+|---|---|
+| `auroc_<class>` | The area under the ROC curve of the scores of one class, over the samples whose label of that class is 0 or 1. The name is the class in lower case, with `_` for other characters: `Pleural_Thickening` gives `auroc_pleural_thickening`. A class with one label value only has no AUROC. |
+| `auroc_mean` | The mean of the defined per-class AUROCs. Reported with `auroc_mean_interval`, the 95% percentile bootstrap interval (2,000 resamples of the samples with replacement, NumPy `default_rng(0)`). |
+
+```yaml
+target: findings
+prediction: multilabel:probs
+metrics: [auroc_mean, auroc_atelectasis, auroc_cardiomegaly]
+primary: auroc_mean
+multilabel:
+  classes: [Atelectasis, Cardiomegaly, Effusion]
+```
+
+A score is a probability or a logit: the AUROC depends only on the order of the scores. A sample whose scores are not all finite is counted in `failures` and not scored. A multi-label protocol takes no prefix. Leaderboards do not rank multi-label metrics yet. Tests: `tests/unit/test_multilabel_protocol.py`.
+
+## 13. `voice/kinship-matched@v1` and `voice/kinship-legacy@v1`
 
 Parent-child trials of the test split of KinshipVoice (`tysirai/KinshipVoice-Kinship@v1`,
 Bekhouche et al.), clips named `<pair_id>/parent` and `<pair_id>/child`.
