@@ -51,7 +51,8 @@ def graph(prompts: list[list[str]]) -> dict:
 
 
 def stage(export: Path, staging: Path) -> None:
-    from cxr_models import staged, synthetic_images  # scripts/cxr_models.py, next to this script
+    # scripts/cxr_models.py, next to this script
+    from cxr_models import TOLERANCES, staged, synthetic_images
 
     from tysirai.core.model import GraphModel
     from tysirai.models.cards import make_card
@@ -77,7 +78,7 @@ def stage(export: Path, staging: Path) -> None:
         make_card(
             folder,
             name=f"tysirai/{NAME}",
-            version="v1",
+            version="v2",
             licenses={"code": "Apache-2.0", "weights": "MIT", "training_data": "unknown"},
             lineage={
                 "paper": PAPER,
@@ -86,7 +87,7 @@ def stage(export: Path, staging: Path) -> None:
                 "open_clip_pytorch_model.bin",
                 "training_data": [{"dataset": "PMC-15M"}],
             },
-            fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
+            fidelity={"set": "fidelity", "tolerances": TOLERANCES},
             notes=[
                 "Zero-shot: BiomedCLIP is not trained on the findings of NIH ChestX-ray14. Each "
                 "finding is scored by a pair of prompts, 'this is a photo of <finding>' and "
