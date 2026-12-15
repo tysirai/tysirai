@@ -384,3 +384,40 @@ def test_a_records_copy_of_slake_end_to_end(
     wrong.save(catalog / "Slake")
     with pytest.raises(DataNotFoundError, match="gives 3 rows"):
         load_dataset("lab/Slake@v1", "test", catalogs=[catalog])
+
+
+def test_a_fidelity_set_keeps_the_questions(tmp_path: Path) -> None:
+    from tysirai.models.fidelity import FidelityError, check_fidelity, make_fidelity_set
+
+    model = GraphModel(
+        {
+            "schema": "graph/1",
+            "task": "toy/vqa",
+            "inputs": {"images": "image", "questions": "text"},
+            "nodes": {
+                "m": {
+                    "type": "vqatest.Reader@1",
+                    "inputs": {"images": "images", "questions": "questions"},
+                }
+            },
+            "outputs": {"text:answers": "m:answers"},
+        }
+    )
+    images = torch.zeros(4, 3, 4, 4, dtype=torch.uint8)
+    images[:2, 0] = 255  # two red images
+    questions = ["is it red?", "which colour?", "is it red?", "which colour?"]
+    folder = make_fidelity_set(model, {"images": images, "questions": questions}, tmp_path / "f")
+    assert json.loads((folder / "inputs.json").read_text(encoding="utf-8")) == {
+        "questions": questions
+    }
+    assert json.loads((folder / "expected.json").read_text(encoding="utf-8")) == {
+        "text:answers": ["Yes", "Red.", "no", "green"]
+    }
+    assert check_fidelity(model, folder).ok
+    (folder / "inputs.json").write_text('{"questions": [1, 2, 3, 4]}', encoding="utf-8")
+    with pytest.raises(FidelityError, match="lists of strings"):
+        check_fidelity(model, folder)
+    with pytest.raises(FidelityError, match="at least one input is a tensor"):
+        make_fidelity_set(model, {"images": ["a"] * 4, "questions": questions}, tmp_path / "g")
+    with pytest.raises(FidelityError, match="the same for every input"):
+        make_fidelity_set(model, {"images": images, "questions": questions[:3]}, tmp_path / "h")

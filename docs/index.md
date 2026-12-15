@@ -19,7 +19,7 @@ text recognition (STR), age estimation and face detection.
 - [Converting checkpoints](converting-checkpoints.md): reading pickle checkpoints safely, conversion to `safetensors`.
 - [Rebuild repositories](rebuild.md): weight maps that produce the weights of a model locally from its original checkpoint.
 - [DTR configurations](dtr.md): converting DTR `PipelineConfig` files and weights to TysirAI.
-- [VLMs](vlm.md): vision-language models as graphs: chat prompt, generation through `transformers`, and the STR word parser.
+- [VLMs](vlm.md): vision-language models as graphs: chat and question prompts, generation through `transformers`, and the parsers of the STR, age and medical VQA packs.
 - [MCP server](mcp.md): `tysirai mcp`, models and catalogs as tools for agent frameworks.
 
 ## Reference

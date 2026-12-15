@@ -9,6 +9,7 @@ The set is a folder of the model repository, named by `fidelity.set` in the card
 | File | Content |
 |---|---|
 | `inputs.safetensors` | One tensor per graph input, with the samples along the first axis. Floating-point inputs are `float32`. |
+| `inputs.json` | The text inputs, if the graph has any (the questions of a VQA model): one list of strings per input, one string per sample. |
 | `expected.safetensors` | The tensor outputs. |
 | `expected.json` | The other outputs (text, lists of labels), as JSON. |
 
