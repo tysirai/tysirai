@@ -36,7 +36,8 @@ An error metric (MAE) ranks the rows lowest first; its per-sample value is the a
 and a sample without a prediction (no face found, no number given) has none.
 A multi-label board (AUROC) resamples the images and computes AUROC again on each resample.
 A VQA board (`exact_match`, `token_recall`, and their `_closed` and `_open` parts) takes the
-value of each question; a question outside the part of the metric has none.
+value of each question; a question outside the part of the metric has none. Its runs must have
+read the same data (card, variant and files), so that the rows pair the same questions.
 
 Each row lists the training datasets of its card (`training`) and flags a training dataset
 that is a test dataset of the board without a declared benchmark part (`test_overlap`).
@@ -618,6 +619,24 @@ _BATCH = 100
 """Resamples drawn at once by `_resampled`."""
 
 
+def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any]) -> list[str]:
+    """For each VQA protocol, the runs that read other data than the first run: the rows pair
+    the questions by their place in the files read, so every run must read the same files."""
+    problems = []
+    for part in parts:
+        if part.protocol.vqa is None or not chosen:
+            continue
+        first_name, _, first = chosen[0]
+        want = first[part.ref].record["identity"].get("data")
+        problems += [
+            f"{name}: run {runs[part.ref].id} read other data than run {first[part.ref].id} of "
+            f"{first_name} on {part.ref} (card, variant or files); set data_variant"
+            for name, _, runs in chosen[1:]
+            if runs[part.ref].record["identity"].get("data") != want
+        ]
+    return problems
+
+
 def _prediction_folder(name: str) -> str:
     """`org/name/v1` for `org/name@v1`: distinct for every pinned model."""
     repo, version = name.rsplit("@", 1)
@@ -724,6 +743,7 @@ def build_board(
                 of_model[part.ref] = run
         if len(of_model) == len(parts):
             chosen.append((name, model, of_model))
+    problems += _different_data(chosen, parts)
     if problems:
         raise BoardError(problems, spec.name)
     rows = [

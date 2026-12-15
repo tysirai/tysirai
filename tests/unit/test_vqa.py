@@ -294,6 +294,18 @@ def test_a_vqa_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         return ids[0]
 
     assert keys("yes") != keys("no")
+
+    # and every run must have read the same data: another variant or file is refused
+    def run(rid: str, variant: str) -> Any:
+        record = {"identity": {"data": [{"name": "test", "variant": variant, "files": []}]}}
+        return SimpleNamespace(id=rid, record=record)
+
+    parts: Any = [SimpleNamespace(ref="p", protocol=spec)]
+    same: Any = [("a", None, {"p": run("r1", "v")}), ("b", None, {"p": run("r2", "v")})]
+    assert build._different_data(same, parts) == []
+    other: Any = [same[0], ("b", None, {"p": run("r2", "w")})]
+    (problem,) = build._different_data(other, parts)
+    assert problem.startswith("b: run r2 read other data than run r1 of a")
     scored = score_answers(["yes", "red"], ["yes", "red"], metrics=["exact_match_open"])
     closed, opened = scored.samples["exact_match_open"]
     assert closed != closed and opened == 1.0  # NaN for the closed question
