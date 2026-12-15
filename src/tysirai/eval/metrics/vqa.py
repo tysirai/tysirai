@@ -11,12 +11,15 @@ punctuation at both ends removed. Then, per question:
 Each metric is also given over the closed questions (`_closed`) and the open ones (`_open`).
 A question is closed when its kind (a layer of the card, mapped by the protocol) says so, or,
 without a kind, when its label is `yes` or `no`. A metric over no question is `None`.
+`VqaScores.samples` keeps the value of each question (NaN for a question outside the part of
+the metric), from which the boards compute their intervals.
 
 Built on: the standard library (re).
 """
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -55,6 +58,8 @@ class VqaScores:
     closed: int
     """Closed questions."""
     values: dict[str, float | None] = field(default_factory=dict)
+    samples: dict[str, list[float]] = field(default_factory=dict, repr=False)
+    """Metric to the value of each question; NaN for a question outside its part."""
 
     @property
     def total(self) -> int:
@@ -90,8 +95,18 @@ def score_answers(
     ]
     recall = [token_recall(a, y) for a, y in zip(answers, labels, strict=True)]
     found: dict[str, float | None] = {}
+    samples: dict[str, list[float]] = {}
     for part, keep in (("", None), ("_closed", CLOSED), ("_open", OPEN)):
         rows = [i for i, k in enumerate(kinds) if keep is None or k == keep]
         for name, per in (("exact_match", exact), ("token_recall", recall)):
             found[name + part] = sum(per[i] for i in rows) / len(rows) if rows else None
-    return VqaScores(len(labels), kinds.count(CLOSED), {m: found[m] for m in metrics})
+            samples[name + part] = [
+                v if keep is None or k == keep else math.nan
+                for v, k in zip(per, kinds, strict=True)
+            ]
+    return VqaScores(
+        len(labels),
+        kinds.count(CLOSED),
+        {m: found[m] for m in metrics},
+        {m: samples[m] for m in metrics},
+    )
