@@ -414,6 +414,11 @@ def test_a_fidelity_set_keeps_the_questions(tmp_path: Path) -> None:
         "text:answers": ["Yes", "Red.", "no", "green"]
     }
     assert check_fidelity(model, folder).ok
+    from tysirai.models.export import _values
+    from tysirai.models.fidelity import load_set
+
+    inputs, _ = load_set(folder)  # the exporter runs the graph on the set, questions included
+    assert _values(model, inputs)["m:answers"] == ["Yes", "Red.", "no", "green"]
     (folder / "inputs.json").write_text('{"questions": [1, 2, 3, 4]}', encoding="utf-8")
     with pytest.raises(FidelityError, match="lists of strings"):
         check_fidelity(model, folder)
