@@ -10,12 +10,13 @@ at the native resolution of the network: 224, or 512 for the ResNet), the weight
 fidelity set of 8 synthetic grayscale images and the card. `scripts/cxr_xrv_original.py check`
 then runs the original library on the same images.
 
-The weights of the models in `REBUILD` are not published: their folder is a `rebuild`
-repository (docs/rebuild.md) whose weights are made from the release file of TorchXRayVision,
-found in `ORIGINALS_DIR`. The script checks that `rebuild` gives the staged weights and keeps
-them in `<name>.rebuilt`. The DenseNet files of the release pickle the whole network: their
-source has `module: true`, and their state dict is read without running the classes of
-TorchXRayVision.
+The weights of TorchXRayVision are under CC BY 4.0 (its LICENSE, since 2026-12-09), so they are
+published with the card (v3); v1 and v2 were `rebuild` repositories (docs/rebuild.md). Before
+a folder is promoted, the staged weights must equal, tensor by tensor, the release file of
+TorchXRayVision in `ORIGINALS_DIR`, checked by its SHA-256 (`ORIGINALS`). The DenseNet files
+pickle the whole network: they are read with `module=True`, without running the classes of
+TorchXRayVision. The helpers `detach`, `check_rebuild` and `keep` stay for
+`scripts/cxr_chexnet.py`.
 
 The outputs are the 14 findings of NIH ChestX-ray14 in the order of the protocol
 `cxr/nih14@v1`, picked from the 18 outputs of the network, calibrated as TorchXRayVision does by
@@ -30,14 +31,13 @@ Built on: torch, safetensors, and the nodes of `tysirai.packs.cxr`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sys
-import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
 
 import torch
 import yaml
@@ -48,6 +48,7 @@ from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import make_card
 from tysirai.models.fidelity import check_model, make_fidelity_set
 from tysirai.models.remap import MAP_NAME, rebuild
+from tysirai.models.safety import MAX_PICKLE_BYTES, load_checkpoint_bytes
 from tysirai.packs.cxr import NIH14_FINDINGS
 
 PAPERS = (
@@ -86,24 +87,23 @@ MODELS = {
         "cxr.ResNet50@1", 512,
     ),
 }  # fmt: skip
-# weights name: the release file (SHA-256, whole module or not); its tensors keep their names
-# under the network node
-REBUILD: dict[str, dict[str, Any]] = {
-    "nih": {
-        "sha256": "31a5475c6b1383a7edbfcaf96af9ce302eb9969cfe28b6b8b5859afc6f274fdf",
-        "module": True,
-    },
-    "all": {
-        "sha256": "56524913dd16a906422e8d8b66a7a5c46be1d82eb7ac012d8103776f1aa68899",
-        "module": True,
-    },
-    "resnet50-res512-all": {
-        "sha256": "7724248ef6972be85a3e0d2fabe0a561634e11eb776d51b3999682c19fc596d9",
-    },
+# weights name: SHA-256 of the release file, and whether it pickles the whole network
+ORIGINALS = {
+    "nih": ("31a5475c6b1383a7edbfcaf96af9ce302eb9969cfe28b6b8b5859afc6f274fdf", True),
+    "all": ("56524913dd16a906422e8d8b66a7a5c46be1d82eb7ac012d8103776f1aa68899", True),
+    "resnet50-res512-all": (
+        "7724248ef6972be85a3e0d2fabe0a561634e11eb776d51b3999682c19fc596d9",
+        False,
+    ),
 }
-RENAMES = [{"rename": {"match": "(.*)", "to": r"nodes.net.net.\1"}}]
 # v2: v1 had no tolerance for the logits, which differ by about 1e-5 across platforms
 TOLERANCES = {"multilabel:probs": {"atol": 1e-5}, "multilabel:logits": {"atol": 1e-4}}
+# v3: the weights are published, under the license of TorchXRayVision
+CREDIT = (
+    "Weights by Joseph Paul Cohen et al. (TorchXRayVision), CC BY 4.0, "
+    "https://creativecommons.org/licenses/by/4.0/. Changes: converted to safetensors and renamed "
+    "under the network node of the graph; the values are unchanged."
+)
 REBUILD_NOTE = (
     "The weights are not published here: they are made from the file of the authors "
     "(tysirai models rebuild), whose SHA-256 the card records."
@@ -187,6 +187,22 @@ def check_rebuild(folder: Path, originals: list[Path], work: Path) -> None:
         raise SystemExit(f"{folder.name}: fidelity fails: {[r.detail for r in report.failures]}")
 
 
+def check_original(state: dict[str, torch.Tensor], original: Path, weights: str) -> None:
+    """The exported state dict must be the release file of the authors, unchanged: every
+    tensor, read from the same bytes whose SHA-256 is checked."""
+    sha256, module = ORIGINALS[weights]
+    if original.stat().st_size > MAX_PICKLE_BYTES:  # bounded, as the loader reads pickles
+        raise SystemExit(f"{original.name}: larger than {MAX_PICKLE_BYTES} bytes")
+    raw = original.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != sha256:
+        raise SystemExit(f"{original.name}: SHA-256 differs from the release file")
+    reference = load_checkpoint_bytes(raw, original.name, module=module)
+    if reference.keys() != state.keys() or any(
+        not torch.equal(state[k], v) for k, v in reference.items()
+    ):
+        raise SystemExit(f"{weights}: the exported weights differ from {original.name}")
+
+
 def keep(work: Path, kept: Path) -> None:
     """Put the weights rebuilt by `check_rebuild` in `kept`, swapped like the repository."""
     with staged(kept) as partial:
@@ -201,47 +217,30 @@ def stage(export: Path, staging: Path, originals: Path) -> None:
         select = [info["labels"].index(f) for f in NIH14_FINDINGS]
         thresholds = [info["thresholds"][i] for i in select]
         model = GraphModel(graph(select, thresholds, net, size))
-        state = {
-            f"executor.nodes.net.net.{k}": v
-            for k, v in load_file(export / f"{weights}.safetensors").items()
-        }
+        exported = load_file(export / f"{weights}.safetensors")
+        state = {f"executor.nodes.net.net.{k}": v for k, v in exported.items()}
         missing, unexpected = model.load_state_dict(state, strict=False)
         if unexpected or missing:
             raise SystemExit(f"{weights}: missing {missing}, unexpected {unexpected}")
-        original = REBUILD.get(weights)
-        with tempfile.TemporaryDirectory(dir=staging, prefix=f"{name}.run-") as work:
-            with staged(staging / name) as partial:
-                folder = model.eval().save_pretrained(partial)
-                make_fidelity_set(model, {"images": images}, folder / "fidelity")
-                (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
-                if original:
-                    detach(folder, RENAMES, Path(work))
-                sources = [{"url": RELEASE + info["file"], **(original or {})}]
-                spec = {"method": "remap", "sources": sources, "map": MAP_NAME}
-                make_card(
-                    folder,
-                    name=f"tysirai/{name}",
-                    version="v2",
-                    rebuild=spec if original else None,
-                    licenses={"code": "Apache-2.0", "weights": "unknown", "training_data": "mixed"},
-                    lineage={
-                        "paper": PAPERS,
-                        "original_code": "https://github.com/mlmed/torchxrayvision",
-                        "original_weights": RELEASE + info["file"],
-                        "training_data": [{"dataset": d} for d in data],
-                    },
-                    fidelity={"set": "fidelity", "tolerances": TOLERANCES},
-                    notes=[
-                        note,
-                        "The weights license is not stated by TorchXRayVision; asked in "
-                        "mlmed/torchxrayvision#206.",
-                        *([REBUILD_NOTE] if original else []),
-                    ],
-                ).save(folder)
-                if original:  # verified before `staged` promotes the folder
-                    check_rebuild(folder, [originals / info["file"]], Path(work))
-            if original:  # after the repository: a failed run keeps both earlier folders
-                keep(Path(work), staging / f"{name}.rebuilt")
+        with staged(staging / name) as partial:  # a refused export is never promoted
+            check_original(exported, originals / info["file"], weights)
+            folder = model.eval().save_pretrained(partial)
+            make_fidelity_set(model, {"images": images}, folder / "fidelity")
+            (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
+            make_card(
+                folder,
+                name=f"tysirai/{name}",
+                version="v3",
+                licenses={"code": "Apache-2.0", "weights": "CC-BY-4.0", "training_data": "mixed"},
+                lineage={
+                    "paper": PAPERS,
+                    "original_code": "https://github.com/mlmed/torchxrayvision",
+                    "original_weights": RELEASE + info["file"],
+                    "training_data": [{"dataset": d} for d in data],
+                },
+                fidelity={"set": "fidelity", "tolerances": TOLERANCES},
+                notes=[note, CREDIT],
+            ).save(folder)
         print(name, staging / name)
 
 
