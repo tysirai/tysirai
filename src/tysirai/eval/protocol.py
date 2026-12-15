@@ -27,8 +27,11 @@ gives boxes, scores and a validity mask (`detection`). Verification metrics
 `tar@far<x>` over trials, pairs of clips of the dataset listed in a file per dataset (`trials`),
 scored by the cosine similarity of the model's embeddings (`verification`). Multi-label
 metrics (`tysirai.eval.metrics.multilabel`): `auroc_mean` and `auroc_<class>`, with the classes
-in the order of the model scores and of the target lists (`multilabel`). A protocol uses one
-kind of metrics.
+in the order of the model scores and of the target lists (`multilabel`). Visual question
+answering metrics (`tysirai.eval.metrics.vqa`): `exact_match` and `token_recall`, also over
+the closed (`_closed`) and open (`_open`) questions (`vqa`); the protocol then feeds two model
+inputs, the images and the questions (a `text` media of the card). A protocol uses one kind
+of metrics.
 
 A run records the protocol name and version; a change of any choice is a new version. A
 `protocol/1` file (no prefix, text metrics) is read as `protocol/2`.
@@ -55,6 +58,7 @@ from tysirai.eval.metrics.regression import NumberScores
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS, SegmentationScores
 from tysirai.eval.metrics.text import TextScores
 from tysirai.eval.metrics.verification import VerificationScores
+from tysirai.eval.metrics.vqa import VQA_METRICS, VqaScores
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 
 __all__ = [
@@ -70,6 +74,7 @@ __all__ = [
     "ProtocolError",
     "Trials",
     "Verification",
+    "Vqa",
     "load_protocol",
 ]
 
@@ -89,13 +94,14 @@ Metric = Annotated[
             r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95"
             r"|f1|f1_macro_by"
             r"|eer|eer_roc|tar@far[1-9][0-9]?"
-            r"|auroc_[a-z0-9_]+)$"
+            r"|auroc_[a-z0-9_]+"
+            r"|(exact_match|token_recall)(_closed|_open)?)$"
         )
     ),
 ]
 ADDED_FIELDS = (
     "target_std", "prefix", "clip", "age_groups", "classes", "detection", "verification",
-    "binary", "multilabel",
+    "binary", "multilabel", "vqa",
 )  # fmt: skip
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
@@ -212,6 +218,18 @@ class Multilabel(_Strict):
     metric of one class, the name in lower case with `_` for other characters."""
 
 
+class Vqa(_Strict):
+    """Visual question answering metrics (`tysirai.eval.metrics.vqa`): the prediction is one
+    answer per question, the target the answer of the dataset. With `kind`, a layer of the card
+    says which questions are closed; without, a question is closed when its answer is yes or
+    no."""
+
+    kind: NonEmpty | None = None
+    """Layer of the card with the kind of each question, for example `answer_type`."""
+    values: dict[str, Literal["closed", "open"]] = Field(default_factory=dict)
+    """Value of the layer to the kind, for example `{"CLOSED": "closed", "OPEN": "open"}`."""
+
+
 class Trials(_Strict):
     """The trials file of one dataset: a CSV with the header `left,right,label` (and optional
     columns), one trial per row, `label` 1 for a positive trial and 0 for a negative one."""
@@ -304,6 +322,9 @@ class Protocol(_Strict):
     `f1_macro_by` (the names of the first four are also segmentation metrics)."""
     multilabel: Multilabel | None = None
     """Multi-label metrics: `auroc_mean` and `auroc_<class>`."""
+    vqa: Vqa | None = None
+    """Visual question answering metrics: `exact_match` and `token_recall`; the only metrics
+    with two model inputs, the images and the questions."""
     groups: dict[str, Group] = Field(min_length=1)
     datasets: list[DatasetEntry] = Field(min_length=1)
     notes: list[Line] = Field(default_factory=list)
@@ -409,6 +430,24 @@ class Protocol(_Strict):
                 problems.append("multilabel: multi-label metrics take no prefix, clip or edges")
         elif self.multilabel is not None:
             problems.append("multilabel: only for the multi-label metrics (auroc)")
+        by_answer = {m in VQA_METRICS for m in self.metrics}
+        if len(by_answer) > 1:
+            problems.append("metrics: VQA metrics are not mixed with other metrics")
+        elif by_answer == {True}:
+            if self.vqa is None:
+                problems.append("vqa: exact_match and token_recall need the `vqa` section")
+            elif bool(self.vqa.kind) != bool(self.vqa.values):
+                problems.append("vqa: `kind` and `values` go together")
+            if self.prefix or self.clip or self.age_groups or self.target_std or self.classes:
+                problems.append("vqa: VQA metrics take no prefix, clip or edges")
+            if len(self.inputs) != 2:
+                problems.append(
+                    "inputs: a VQA protocol feeds two model inputs, images and questions"
+                )
+        elif self.vqa is not None:
+            problems.append("vqa: only for the VQA metrics (exact_match, token_recall)")
+        if len(self.inputs) > 1 and by_answer != {True}:
+            problems.append("inputs: only VQA protocols feed more than one model input")
         names = [d.name.casefold() for d in self.datasets]  # also file names: ignore case
         repeated = sorted({d.name for d in self.datasets if names.count(d.name.casefold()) > 1})
         if repeated:
@@ -449,6 +488,11 @@ class Protocol(_Strict):
     def is_multilabel(self) -> bool:
         """Multi-label metrics (the `multilabel` section)."""
         return self.multilabel is not None
+
+    @property
+    def is_vqa(self) -> bool:
+        """Visual question answering metrics (the `vqa` section)."""
+        return self.vqa is not None
 
     @property
     def is_verification(self) -> bool:
@@ -502,7 +546,8 @@ class Protocol(_Strict):
             if entry.benchmark is not None:
                 problems.extend(f"{entry.name}: {p}" for p in _benchmark_problems(entry))
             key = None if self.verification is None else self.verification.key
-            for layer in (self.target, self.target_std, *self.subsets, key):
+            kind = None if self.vqa is None else self.vqa.kind
+            for layer in (self.target, self.target_std, *self.subsets, key, kind):
                 if layer is not None and layer not in card.layers:
                     problems.append(f"{entry.name}: {card.name} has no layer {layer!r}")
             media = (
@@ -572,6 +617,20 @@ class Protocol(_Strict):
             predictions, labels, names=self.multilabel.classes, metrics=self.metrics
         )
 
+    def score_vqa(
+        self, answers: list[str], labels: list[str], kinds: list[str] | None
+    ) -> VqaScores:
+        """Scores of one dataset with VQA metrics; `kinds` are the values of the `kind` layer."""
+        from tysirai.eval.metrics.vqa import score_answers
+
+        assert self.vqa is not None
+        if kinds is not None:
+            unknown = sorted(set(kinds) - set(self.vqa.values))
+            if unknown:
+                raise ProtocolError([f"vqa: the kinds {unknown} are not in values"], self.ref)
+            kinds = [self.vqa.values[k] for k in kinds]
+        return score_answers(answers, labels, metrics=self.metrics, kinds=kinds)
+
     def score_trials(self, scores: list[float | None], labels: list[int]) -> VerificationScores:
         """Scores of one dataset with verification metrics (see `score_trials`)."""
         from tysirai.eval.metrics.verification import score_trials
@@ -632,6 +691,7 @@ class Protocol(_Strict):
             | dict[str, VerificationScores]
             | dict[str, BinaryScores]
             | dict[str, MultilabelScores]
+            | dict[str, VqaScores]
         ),
     ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
@@ -717,6 +777,7 @@ def _value(
         | VerificationScores
         | BinaryScores
         | MultilabelScores
+        | VqaScores
     ),
     metric: str,
 ) -> float | None:

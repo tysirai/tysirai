@@ -1,0 +1,12 @@
+# Taxonomy of the medical visual question answering pack: a model answers a question about a
+# medical image (radiology for VQA-RAD), in free text. vlm: general vision-language models,
+# asked zero-shot with vlm.QuestionPrompt@1; answer: the first line of the answer, trimmed.
+schema: taxonomy/1
+version: 1
+tasks:
+  medical/vqa:
+    roles:
+      prompt: [chat]
+      generate: [vlm]
+      parser: [answer]
+methods: []

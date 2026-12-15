@@ -1,0 +1,235 @@
+"""Visual question answering: the metrics, the `vqa` section of a protocol, the question prompt,
+the answer parser of the medvqa pack, and a run end to end with two model inputs."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+import torch
+
+from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.scanner import Registry, scan
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor, Text
+from tysirai.eval.evaluator import evaluate
+from tysirai.eval.metrics.vqa import normalize_answer, score_answers, token_recall
+from tysirai.eval.protocol import Protocol, ProtocolError
+from tysirai.hosts.integrity import sha256_file
+from tysirai.packs.medvqa import AnswerParser, parse_answer
+from tysirai.runs.store import RunStore
+from tysirai.vlm.prompts import QuestionPrompt
+
+METRICS = ["exact_match", "exact_match_closed", "exact_match_open", "token_recall_open"]
+
+
+def protocol(
+    metrics: list[str] = METRICS,
+    vqa: dict[str, Any] | None = None,
+    inputs: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "protocol": "protocol/2",
+        "name": "toy/vqa",
+        "version": "v1",
+        "title": "Toy VQA",
+        "task": "toy/vqa",
+        "inputs": inputs or {"images": "image", "questions": "question"},
+        "target": "answer",
+        "prediction": "text:answers",
+        "preprocessing": "none",
+        "metrics": metrics,
+        "primary": metrics[0],
+        "groups": {"all": {"title": "All"}},
+        "datasets": [{"name": "test", "dataset": "lab/Vqa@v1", "split": "test", "group": "all"}],
+    }
+    if vqa is not None:
+        data["vqa"] = vqa
+    return data
+
+
+def test_answers_are_normalized_and_scored() -> None:
+    assert normalize_answer("  Yes.\n") == "yes"
+    assert normalize_answer('"Left  Lung"') == "left lung"
+    assert token_recall("The left lung, upper lobe", "left lung") == 1.0
+    assert token_recall("right lung", "left lung") == 0.5
+    assert token_recall("", "") == 1.0 and token_recall("x", "") == 0.0
+    found = score_answers(
+        ["Yes.", "no", "left lung", "the brain"],
+        ["yes", "yes", "Left lung", "brain"],
+        metrics=[*METRICS, "token_recall"],
+    )
+    assert (found.n, found.closed) == (4, 2)
+    assert found.get("exact_match") == 0.5
+    assert found.get("exact_match_closed") == 0.5 and found.get("exact_match_open") == 0.5
+    assert found.get("token_recall_open") == 1.0
+    assert found.as_dict()["open"] == 2
+    # kinds from the card instead of the yes/no rule
+    kinds = score_answers(["left", "no"], ["left", "no"], metrics=METRICS, kinds=["closed", "open"])
+    assert kinds.closed == 1 and kinds.get("exact_match_open") == 1.0
+    empty = score_answers(["a"], ["a"], metrics=METRICS)
+    assert empty.get("exact_match_closed") is None
+    with pytest.raises(ValueError, match="kinds"):
+        score_answers(["a"], ["a"], metrics=METRICS, kinds=["maybe"])
+
+
+def test_the_protocol_section() -> None:
+    parsed = Protocol.parse(protocol(vqa={}))
+    assert parsed.is_vqa and not parsed.text and not parsed.is_multilabel
+    with pytest.raises(ProtocolError, match="need the `vqa` section"):
+        Protocol.parse(protocol())
+    with pytest.raises(ProtocolError, match="not mixed"):
+        Protocol.parse(protocol(["exact_match", "mae"], {}))
+    with pytest.raises(ProtocolError, match="only for the VQA metrics"):
+        Protocol.parse(protocol(["mae"], {}, inputs={"images": "image"}))
+    with pytest.raises(ProtocolError, match="go together"):
+        Protocol.parse(protocol(vqa={"kind": "answer_type"}))
+    with pytest.raises(ProtocolError, match="two model inputs"):
+        Protocol.parse(protocol(vqa={}, inputs={"images": "image"}))
+    with pytest.raises(ProtocolError, match="more than one model input"):
+        Protocol.parse(protocol(["mae"], inputs={"images": "image", "questions": "question"}))
+    typed = Protocol.parse(protocol(vqa={"kind": "kind", "values": {"C": "closed", "O": "open"}}))
+    assert typed.score_vqa(["a", "b"], ["a", "c"], ["C", "O"]).get("exact_match_closed") == 1.0
+    with pytest.raises(ProtocolError, match="not in values"):
+        typed.score_vqa(["a"], ["a"], ["X"])
+    assert "vqa" not in Protocol.parse(protocol(["mae"], inputs={"images": "image"})).identity()
+
+
+def test_the_question_prompt_asks_each_image_its_question() -> None:
+    images = [torch.zeros(3, 4, 4, dtype=torch.uint8), torch.zeros(3, 6, 2, dtype=torch.uint8)]
+    node = QuestionPrompt(text="Answer briefly.", system="You are a radiologist.")
+    chat = node(images=images, questions=[" Is it normal? ", "Which organ?"])["chat"]
+    assert [m["role"] for m in chat[0]] == ["system", "user"]
+    image, text = chat[1][1]["content"]
+    assert image["image"].size == (2, 6) and text["text"] == "Which organ?\nAnswer briefly."
+    plain = QuestionPrompt()(images=images[:1], questions=["Is it normal?"])["chat"]
+    assert plain[0][0]["content"][1]["text"] == "Is it normal?"
+    with pytest.raises(ValueError, match="2 images for 1 questions"):
+        node(images=images, questions=["a"])
+    with pytest.raises(ValueError, match="empty"):
+        node(images=images[:1], questions=["  "])
+    with pytest.raises(ValueError, match="empty"):
+        QuestionPrompt(text=" ")
+
+
+def test_the_answer_parser_keeps_the_first_line() -> None:
+    assert parse_answer("  Left lung \n") == ("Left lung", True)
+    assert parse_answer("\nYes.\nThe image shows...") == ("Yes.", False)
+    assert parse_answer("") == ("", False)
+    out = AnswerParser()(text=["yes", "a\nb"])
+    assert out["answers"] == ["yes", "a"] and out["clean"].tolist() == [True, False]
+
+
+@register_node("vqatest.Reader@1")
+class Reader(Node):
+    """Answers `red` or `green` when asked for the colour, else yes when the image is red."""
+
+    inputs: ClassVar[dict[str, Port]] = {
+        "images": Tensor("B", 3, "H", "W", dtype="uint8"),
+        "questions": Text("B", semantic="text"),
+    }
+    outputs: ClassVar[dict[str, Port]] = {"answers": Text("B", semantic="text")}
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        answers = []
+        for image, question in zip(inputs["images"], inputs["questions"], strict=True):
+            red = bool(image[0].float().mean() > 128)
+            if "colour" in question:
+                answers.append("Red." if red else "green")
+            else:
+                answers.append("Yes" if red else "no")
+        return {"answers": answers}
+
+
+# colour, size, question, answer: the model is wrong on the last question
+ROWS = [
+    ((200, 0, 0), (8, 8), "is it red?", "yes"),
+    ((0, 200, 0), (6, 10), "is it red?", "no"),
+    ((200, 0, 0), (8, 8), "which colour?", "red"),
+    ((0, 200, 0), (4, 4), "which colour?", "dark green"),
+]
+
+
+def test_a_vqa_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    datasets = pytest.importorskip("datasets")
+    image = pytest.importorskip("PIL.Image")
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    copy = tmp_path / "data" / "Vqa"
+    (copy / "data").mkdir(parents=True)
+    table = datasets.Dataset.from_dict(
+        {
+            "img": [image.new("RGB", size, color=c) for c, size, _, _ in ROWS],
+            "q": [q for *_, q, _ in ROWS],
+            "a": [a for *_, a in ROWS],
+        }
+    ).cast_column("img", datasets.Image())
+    rel = "data/test.parquet"
+    table.to_parquet(str(copy / rel))
+    card = DatasetCard.parse(
+        {
+            "name": "lab/Vqa",
+            "version": "v1",
+            "title": "Vqa",
+            "tasks": ["toy/vqa"],
+            "license": {
+                "name": "unknown",
+                "redistribution": "unstated",
+                "commercial": "unstated",
+                "checked": "2026-12-15",
+            },
+            "acquire": {"access": "open", "source": "https://example.org"},
+            "governance": {"access": "public", "allowed_uses": ["research"]},
+            "samples": {"id": "{split}/{row}", "media": {"image": "image", "question": "text"}},
+            "layers": {"answer": {"type": "text.answer", "scheme": "a short answer"}},
+            "splits": {"test": {"size": len(ROWS)}},
+            "variants": {
+                "parquet": {
+                    "format": "parquet",
+                    "columns": {"image": "img", "question": "q", "answer": "a"},
+                    "splits": {"test": [rel]},
+                    "files": {rel: sha256_file(copy / rel)},
+                }
+            },
+        }
+    )
+    catalog = tmp_path / "catalog"
+    card.save(catalog / "Vqa")
+    registry = Registry()
+    registry.update(scan([copy], [card], registry), [copy])
+    registry.save()
+    core = tmp_path / "core"
+    core.mkdir()
+    (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
+    model = GraphModel(
+        {
+            "schema": "graph/1",
+            "task": "toy/vqa",
+            "inputs": {"images": "image", "questions": "text"},
+            "nodes": {
+                "m": {
+                    "type": "vqatest.Reader@1",
+                    "inputs": {"images": "images", "questions": "questions"},
+                }
+            },
+            "outputs": {"text:answers": "m:answers"},
+        }
+    )
+    spec = Protocol.parse(protocol([*METRICS, "token_recall"], {}))
+    run = evaluate(
+        model, spec, device="cpu", batch_size=3, store=RunStore(tmp_path / "runs"),
+        catalogs=[catalog],
+    )  # fmt: skip
+    scores = run.metrics["datasets"]["test"]
+    assert (scores["n"], scores["closed"], scores["open"]) == (4, 2, 2)
+    assert scores["exact_match"] == 0.75 and scores["exact_match_closed"] == 1.0
+    assert scores["exact_match_open"] == 0.5 and scores["token_recall_open"] == 0.75
+    assert run.metrics["averages"]["all"]["exact_match"] == 0.75
+    lines = (run.path / "predictions" / "test.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[2]) == {"sample_id": "test/2", "prediction": "Red.", "label": "red"}

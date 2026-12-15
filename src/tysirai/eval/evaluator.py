@@ -127,6 +127,32 @@ def _predict(
     return [x for x in out if x is not None]
 
 
+def _predict_answers(
+    model: GraphModel, protocol: Protocol, card: Any, rows: dict[str, list[Any]], device: Any
+) -> list[str]:
+    """One answer per question of a VQA batch: each model input gets its media, the images as
+    a list of tensors (sizes differ), the `text` media as a list of strings."""
+    kinds = card.samples.media
+    inputs: dict[str, Any] = {}
+    for name, media in protocol.inputs.items():
+        if kinds.get(media) == "text":
+            inputs[name] = [str(x) for x in rows[media]]
+        elif kinds.get(media) == "image":
+            inputs[name] = [_to_tensor(img).to(device) for img in rows[media]]
+        else:
+            raise EvaluationError(
+                f"VQA feeds image and text media; {media!r} is {kinds.get(media)!r}"
+            )
+    oracle.select(model, list(range(len(rows["sample_id"]))), device)
+    result = model(**inputs)
+    if protocol.prediction not in result:
+        raise EvaluationError(f"the model has no output {protocol.prediction!r}")
+    texts = list(result[protocol.prediction])
+    if len(texts) != len(rows["sample_id"]) or not all(isinstance(x, str) for x in texts):
+        raise EvaluationError(f"{protocol.prediction!r} is not one string per question")
+    return texts
+
+
 def _numbers(values: Any, n: int, name: str) -> list[float | None]:
     """A model output as one number (or `None`) per sample."""
     if isinstance(values, torch.Tensor):
@@ -607,8 +633,8 @@ def evaluate(
     elif overrides:
         raise ValueError("overrides apply to a model given by name; build the changed graph")
     _check_oracles(model)  # before a stored run is reused
-    if len(protocol.inputs) != 1:
-        raise EvaluationError("the evaluation feeds exactly one model input")
+    if len(protocol.inputs) != 1 and not protocol.is_vqa:
+        raise EvaluationError("the evaluation feeds exactly one model input (two for VQA)")
     if batch_size < 1 or (limit is not None and limit < 1):
         raise ValueError("batch_size and limit must be positive")
     device = device or default_device()
@@ -742,8 +768,7 @@ def _make_run(
     model = model.to(device).eval()
     torch_device = torch.device(device)
     prefix = None if prefix_doc is None else GraphModel(prefix_doc).to(device).eval()
-    (input_name,) = protocol.inputs
-    media_name = protocol.inputs[input_name]
+    input_name, media_name = next(iter(protocol.inputs.items()))  # VQA: `_predict_answers`
     scores: dict[str, Any] = {}
     sample_input: dict[str, Any] | None = None
     caches: dict[str, str] = {}
@@ -849,6 +874,17 @@ def _make_run(
                         )
                     ]
                     continue
+                if protocol.is_vqa:
+                    with torch.inference_mode():
+                        texts = _predict_answers(model, protocol, srcs[0].card, rows, torch_device)
+                    kind = None if protocol.vqa is None else protocol.vqa.kind
+                    for i, sid in enumerate(rows["sample_id"]):
+                        record = {"sample_id": sid, "prediction": texts[i]}
+                        record["label"] = rows[protocol.target][i]
+                        if kind is not None:
+                            record["kind"] = rows[kind][i]
+                        records.append(record)
+                    continue
                 if protocol.text:
                     with torch.inference_mode():
                         texts = _predict(model, protocol, media, torch_device)
@@ -876,7 +912,7 @@ def _make_run(
                         record["found"] = found[i]
                     records.append(record)
             _write_jsonl(target, records)
-        if sample_input is None and n:  # predictions kept from an earlier attempt
+        if sample_input is None and n and not protocol.is_vqa:  # kept from an earlier attempt
             first = _to_tensor(data[0][media_name]).to(torch_device)
             if prefix is None or protocol.prefix is None:
                 sample_input = {input_name: first.unsqueeze(0)}
@@ -902,6 +938,18 @@ def _make_run(
             value = detections.get(protocol.primary)
             shown = "none" if value is None else f"{value:.4f}"
             say(f"{entry.name}: {protocol.primary} {shown} ({detections.n} images)")
+            continue
+        if protocol.is_vqa:
+            assert protocol.vqa is not None
+            answers = protocol.score_vqa(
+                [r["prediction"] for r in records],
+                [r["label"] for r in records],
+                [r["kind"] for r in records] if protocol.vqa.kind is not None else None,
+            )
+            scores[entry.name] = answers
+            value = answers.get(protocol.primary)
+            shown = "none" if value is None else f"{value:.4f}"
+            say(f"{entry.name}: {protocol.primary} {shown} ({answers.n} questions)")
             continue
         if protocol.text:
             result = protocol.score(

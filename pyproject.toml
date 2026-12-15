@@ -88,6 +88,7 @@ age = "tysirai.packs.age"
 face = "tysirai.packs.face"
 seg = "tysirai.packs.seg"
 cxr = "tysirai.packs.cxr"
+medvqa = "tysirai.packs.medvqa"
 voice = "tysirai.packs.voice"
 blink = "tysirai.packs.blink"
 
