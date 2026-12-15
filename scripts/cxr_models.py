@@ -102,6 +102,8 @@ REBUILD: dict[str, dict[str, Any]] = {
     },
 }
 RENAMES = [{"rename": {"match": "(.*)", "to": r"nodes.net.net.\1"}}]
+# v2: v1 had no tolerance for the logits, which differ by about 1e-5 across platforms
+TOLERANCES = {"multilabel:probs": {"atol": 1e-5}, "multilabel:logits": {"atol": 1e-4}}
 REBUILD_NOTE = (
     "The weights are not published here: they are made from the file of the authors "
     "(tysirai models rebuild), whose SHA-256 the card records."
@@ -219,7 +221,7 @@ def stage(export: Path, staging: Path, originals: Path) -> None:
                 make_card(
                     folder,
                     name=f"tysirai/{name}",
-                    version="v1",
+                    version="v2",
                     rebuild=spec if original else None,
                     licenses={"code": "Apache-2.0", "weights": "unknown", "training_data": "mixed"},
                     lineage={
@@ -228,10 +230,7 @@ def stage(export: Path, staging: Path, originals: Path) -> None:
                         "original_weights": RELEASE + info["file"],
                         "training_data": [{"dataset": d} for d in data],
                     },
-                    fidelity={
-                        "set": "fidelity",
-                        "tolerances": {"multilabel:probs": {"atol": 1e-5}},
-                    },
+                    fidelity={"set": "fidelity", "tolerances": TOLERANCES},
                     notes=[
                         note,
                         "The weights license is not stated by TorchXRayVision; asked in "
