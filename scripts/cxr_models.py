@@ -48,7 +48,7 @@ from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import make_card
 from tysirai.models.fidelity import check_model, make_fidelity_set
 from tysirai.models.remap import MAP_NAME, rebuild
-from tysirai.models.safety import load_checkpoint_bytes
+from tysirai.models.safety import MAX_PICKLE_BYTES, load_checkpoint_bytes
 from tysirai.packs.cxr import NIH14_FINDINGS
 
 PAPERS = (
@@ -191,6 +191,8 @@ def check_original(state: dict[str, torch.Tensor], original: Path, weights: str)
     """The exported state dict must be the release file of the authors, unchanged: every
     tensor, read from the same bytes whose SHA-256 is checked."""
     sha256, module = ORIGINALS[weights]
+    if original.stat().st_size > MAX_PICKLE_BYTES:  # bounded, as the loader reads pickles
+        raise SystemExit(f"{original.name}: larger than {MAX_PICKLE_BYTES} bytes")
     raw = original.read_bytes()
     if hashlib.sha256(raw).hexdigest() != sha256:
         raise SystemExit(f"{original.name}: SHA-256 differs from the release file")
