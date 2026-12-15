@@ -309,7 +309,7 @@ def export(
 
 def _values(
     model: GraphModel,
-    inputs: dict[str, torch.Tensor],
+    inputs: dict[str, Any],
     replace: Callable[[dict[str, Any]], None] | None = None,
     cut: Cut | None = None,
 ) -> dict[str, Any]:
@@ -317,7 +317,10 @@ def _values(
     `cut` are not run and `replace(values)` adds their outputs when they are first needed."""
     from tysirai.models.fidelity import _deterministic
 
-    values: dict[str, Any] = {k: v.clone() for k, v in inputs.items()}
+    # text inputs of a fidelity set (questions) are lists of strings: copied, not cloned
+    values: dict[str, Any] = {
+        k: v.clone() if isinstance(v, torch.Tensor) else list(v) for k, v in inputs.items()
+    }
     inside = set(cut.nodes) if cut is not None else set()
     done = False
     with _deterministic():

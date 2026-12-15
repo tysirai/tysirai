@@ -72,11 +72,21 @@ Five VLMs of the STR board answer the age protocols zero-shot (`catalog/configs/
 4. The parser `age.IntegerParser@1` (role `parser`, family `integer`) reads the first integer of the answer (`3.5` gives 3). An answer without a number gives NaN: the evaluator counts it in `failures` and does not score it. The output `text:clean` marks the answers that were only an integer.
 5. The fidelity set is made from 8 drawn faces (shapes, no photograph of a person).
 
-## 5. Run identity
+## 5. The VLMs of the medical VQA protocols
+
+Five VLMs of the STR board answer the medical VQA protocols `medvqa/vqa-rad@v1` and `medvqa/slake@v1` zero-shot (`catalog/configs/medvqa/vlms.yaml`, built with `scripts/medvqa_vlms.py`): Qwen3-VL-2B, Qwen3-VL-8B, Qwen2.5-VL-7B, InternVL3-8B and LLaVA-NeXT (Mistral 7B), with the repository, commit and license of their STR entry.
+
+1. The inputs are the image as stored and its question ([protocols](protocols.md), Section 14).
+2. The prompt `medvqa_short_v1`: the question, then "Answer with one word or a short phrase." (`vlm.QuestionPrompt@1`).
+3. Greedy decoding, at most 32 new tokens, `bfloat16` weights, 2 conversations at once (8 for Qwen3-VL-2B), which fit a 24 GB GPU with the largest images of VQA-RAD.
+4. The parser `medvqa.AnswerParser@1` keeps the first non-empty line of the answer; the protocol normalizes case, spaces and end punctuation before scoring.
+5. The fidelity set is made from 8 synthetic grayscale images, each with a fixed question; the questions are stored in `inputs.json` ([fidelity](fidelity.md)).
+
+## 6. Run identity
 
 The run identity holds the hash of the graph (see [Evaluation and runs](evaluation.md)). For a VLM, the graph holds the prompt text, the repository and commit of the model, the generation settings and the parser mode: changing any of them gives another run.
 
-## 6. Not yet supported
+## 7. Not yet supported
 
 1. Serving engines (vLLM, SGLang) through the `runtime` section.
 2. Models that need code from their repository (`trust_remote_code`).
