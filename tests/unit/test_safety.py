@@ -196,6 +196,13 @@ def test_module_mode_still_refuses_dangerous_imports(tmp_path: Path) -> None:
 
 
 @safe_torch
+def test_module_mode_refuses_torchscript(tmp_path: Path) -> None:
+    torch.jit.save(torch.jit.script(torch.nn.Linear(2, 3)), tmp_path / "net.pt")
+    with pytest.raises(UnsafeCheckpointError, match="TorchScript"):
+        load_checkpoint(tmp_path / "net.pt", module=True)
+
+
+@safe_torch
 def test_module_mode_refuses_what_the_scan_did_not_list(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

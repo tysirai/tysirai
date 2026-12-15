@@ -14,7 +14,7 @@ The file is read once into memory and both steps read those bytes, so it cannot 
 Some releases save the whole network (`torch.save(model)`), not its state dict, for example the DenseNets of TorchXRayVision. The pickle imports the classes of the network, and the old file format of torch stores their source code, so `weights_only=True` refuses it. `load_checkpoint(path, module=True)` reads such a file in two steps as well:
 
 1. The scan accepts the imports that picklescan rates as suspicious (classes of the network), and still refuses the dangerous ones (`eval`, `os.system`, ...).
-2. `torch.load` runs with an unpickler of ours. Its `find_class` returns what the restricted unpickler of torch allows (tensor rebuilders, storages, `OrderedDict`), maps the suspicious imports of the scan to an empty class, and refuses any other import. Unpickling only creates instances of the empty class and fills their attributes: no code of the network's classes runs, and their package need not be installed.
+2. `torch.load` runs with an unpickler of ours. Its `find_class` returns what the restricted unpickler of torch allows (tensor rebuilders, storages, `OrderedDict`), maps the suspicious imports of the scan to an empty class, and refuses any other import. Unpickling only creates instances of the empty class and fills their attributes: no code of the network's classes runs, and their package need not be installed. A TorchScript archive is refused in this mode, since `torch.load` would give it to `torch.jit.load`, not to this unpickler.
 
 The parameters and persistent buffers are then collected from the tree of submodules, with the names `state_dict` gives them. In a rebuild card, such a source has `module: true` ([Rebuild repositories](rebuild.md)).
 

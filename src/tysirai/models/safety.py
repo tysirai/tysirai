@@ -31,7 +31,8 @@ the restricted unpickler of torch allows (tensor rebuilders, storages, `OrderedD
 suspicious imports of the scan to `_Module`, an empty class, and refuses any other import.
 Unpickling only creates `_Module` instances and fills their `__dict__`, so no code of the
 classes runs, and they need not be installed. The parameters and persistent buffers are then
-read from the tree of `_modules`, with the names `state_dict` gives them.
+read from the tree of `_modules`, with the names `state_dict` gives them. A TorchScript archive
+is refused in this mode: `torch.load` would pass it to `torch.jit.load`, not to our unpickler.
 
 A `.safetensors` checkpoint holds no code and is read directly. `convert` writes the tensors of
 a checkpoint to a `.safetensors` file, unchanged.
@@ -49,6 +50,7 @@ import tempfile
 import threading
 import types
 import warnings
+import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -85,6 +87,15 @@ class _Module:
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:  # pickles of protocol below 2
         pass
+
+
+def _is_torchscript(raw: bytes) -> bool:
+    """Whether `raw` is a TorchScript archive, which `torch.load` gives to `torch.jit.load`
+    (the test of torch: a `constants.pkl` record in the zip file)."""
+    if not zipfile.is_zipfile(io.BytesIO(raw)):
+        return False
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        return any(n.rsplit("/", 1)[-1] == "constants.pkl" for n in archive.namelist())
 
 
 def _module_pickle(stubs: set[str]) -> types.SimpleNamespace:
@@ -240,6 +251,8 @@ def load_checkpoint_bytes(
         return _select(load(raw), key, name)
     _check_torch(name)
     stubs = _scan(raw, name, module)
+    if module and _is_torchscript(raw):
+        raise UnsafeCheckpointError(f"{name}: a TorchScript archive, not a pickled network")
     try:
         if module:
             with warnings.catch_warnings():  # the saved source of the classes is not checked
