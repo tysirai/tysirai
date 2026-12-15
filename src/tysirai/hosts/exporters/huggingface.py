@@ -8,7 +8,9 @@ Hub) carries:
   (the license written in the characters the Hub allows: lowercase letters, digits, `-`, `.`);
 - `tags`: `tysirai`, the kind and the task, and the model type when it is not `specialized`
   (`vlm`, `foundation`);
-- `datasets`: the training datasets of the lineage, when disclosed;
+- `datasets`: the training datasets of the lineage, when disclosed, that have the form of a
+  Hub dataset id (`MJSynth`, `org/name`); the Hub refuses others (`RSNA Pneumonia`), which the
+  body still lists;
 - `library_name: tysirai`;
 - `tysirai`: name, version, kind, task, and the licenses of code, weights and training data;
 - `model-index`, when board results are given (`board_results`): the scores of the model's
@@ -53,6 +55,7 @@ TRAINING_SCHEMA = "training-record/1"
 _TRAINING_HEADING = "## Training"
 _MARKDOWN = re.compile(r"[\\`*_{}\[\]<>|#!~]")
 """Characters escaped in card text, so that a card can only write literal text."""
+_HUB_DATASET = re.compile(r"[\w.-]+(?:/[\w.-]+)?", re.ASCII)  # the Hub refuses `café`
 _URL = re.compile(r"https?://[^\s<>`\"'\\]+")
 """A value that is exactly one web address, written as an autolink `<...>`."""
 GENERATED = "<!-- Generated from tysirai_card.yaml by TysirAI. Do not edit: edit the card. -->"
@@ -158,7 +161,9 @@ def readme_metadata(card: ModelCard) -> dict[str, Any]:
     if card.model_type != "specialized":
         meta["tags"].append(card.model_type)
     if card.lineage.training_data != "undisclosed":
-        meta["datasets"] = [d.dataset for d in card.lineage.training_data]
+        ids = [d.dataset for d in card.lineage.training_data if _HUB_DATASET.fullmatch(d.dataset)]
+        if ids:
+            meta["datasets"] = ids
     meta["tysirai"] = {
         "name": card.name,
         "version": card.version,
