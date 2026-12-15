@@ -159,9 +159,10 @@ def detach(folder: Path, rules: list[dict], work: Path, key: str | None = None) 
     (folder / MAP_NAME).write_text(yaml.safe_dump(wmap, sort_keys=False), encoding="utf-8")
 
 
-def check_rebuild(folder: Path, originals: list[Path], work: Path, kept: Path) -> None:
+def check_rebuild(folder: Path, originals: list[Path], work: Path) -> None:
     """`rebuild` on the original files must give the weights moved to `work` by `detach`, and
-    the rebuilt model must pass the fidelity check; the rebuilt folder is then kept in `kept`."""
+    the rebuilt model must pass the fidelity check. The rebuilt folder stays in `work` for
+    `keep`, called once `staged` has promoted the repository."""
     rebuilt = work / "rebuilt"
     made = rebuild(folder, originals, out=rebuilt)
     if sha256_file(made) != sha256_file(work / WEIGHTS_NAME):
@@ -169,8 +170,12 @@ def check_rebuild(folder: Path, originals: list[Path], work: Path, kept: Path) -
     _, report = check_model(str(folder), weights=rebuilt)
     if not report.ok:
         raise SystemExit(f"{folder.name}: fidelity fails: {[r.detail for r in report.failures]}")
-    shutil.rmtree(kept, ignore_errors=True)
-    rebuilt.replace(kept)
+
+
+def keep(work: Path, kept: Path) -> None:
+    """Put the weights rebuilt by `check_rebuild` in `kept`, swapped like the repository."""
+    with staged(kept) as partial:
+        (work / "rebuilt").replace(partial)
 
 
 def stage(export: Path, staging: Path, originals: Path) -> None:
@@ -189,40 +194,42 @@ def stage(export: Path, staging: Path, originals: Path) -> None:
         if unexpected or missing:
             raise SystemExit(f"{weights}: missing {missing}, unexpected {unexpected}")
         sha256 = REBUILD.get(weights)
-        with (
-            tempfile.TemporaryDirectory(dir=staging, prefix=f"{name}.run-") as work,
-            staged(staging / name) as partial,
-        ):
-            folder = model.eval().save_pretrained(partial)
-            make_fidelity_set(model, {"images": images}, folder / "fidelity")
-            (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
-            if sha256:
-                detach(folder, RENAMES, Path(work))
-            source = {"url": RELEASE + info["file"], "sha256": sha256}
-            spec = {"method": "remap", "sources": [source], "map": MAP_NAME} if sha256 else None
-            make_card(
-                folder,
-                name=f"tysirai/{name}",
-                version="v1",
-                rebuild=spec,
-                licenses={"code": "Apache-2.0", "weights": "unknown", "training_data": "mixed"},
-                lineage={
-                    "paper": PAPERS,
-                    "original_code": "https://github.com/mlmed/torchxrayvision",
-                    "original_weights": RELEASE + info["file"],
-                    "training_data": [{"dataset": d} for d in data],
-                },
-                fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
-                notes=[
-                    note,
-                    "The weights license is not stated by TorchXRayVision; asked in "
-                    "mlmed/torchxrayvision#206.",
-                    *([REBUILD_NOTE] if sha256 else []),
-                ],
-            ).save(folder)
-            if sha256:  # verified before `staged` promotes the folder
-                kept = staging / f"{name}.rebuilt"
-                check_rebuild(folder, [originals / info["file"]], Path(work), kept)
+        with tempfile.TemporaryDirectory(dir=staging, prefix=f"{name}.run-") as work:
+            with staged(staging / name) as partial:
+                folder = model.eval().save_pretrained(partial)
+                make_fidelity_set(model, {"images": images}, folder / "fidelity")
+                (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
+                if sha256:
+                    detach(folder, RENAMES, Path(work))
+                source = {"url": RELEASE + info["file"], "sha256": sha256}
+                spec = {"method": "remap", "sources": [source], "map": MAP_NAME} if sha256 else None
+                make_card(
+                    folder,
+                    name=f"tysirai/{name}",
+                    version="v1",
+                    rebuild=spec,
+                    licenses={"code": "Apache-2.0", "weights": "unknown", "training_data": "mixed"},
+                    lineage={
+                        "paper": PAPERS,
+                        "original_code": "https://github.com/mlmed/torchxrayvision",
+                        "original_weights": RELEASE + info["file"],
+                        "training_data": [{"dataset": d} for d in data],
+                    },
+                    fidelity={
+                        "set": "fidelity",
+                        "tolerances": {"multilabel:probs": {"atol": 1e-5}},
+                    },
+                    notes=[
+                        note,
+                        "The weights license is not stated by TorchXRayVision; asked in "
+                        "mlmed/torchxrayvision#206.",
+                        *([REBUILD_NOTE] if sha256 else []),
+                    ],
+                ).save(folder)
+                if sha256:  # verified before `staged` promotes the folder
+                    check_rebuild(folder, [originals / info["file"]], Path(work))
+            if sha256:  # after the repository: a failed run keeps both earlier folders
+                keep(Path(work), staging / f"{name}.rebuilt")
         print(name, staging / name)
 
 

@@ -104,7 +104,7 @@ def stage(checkpoint: str, staging: str) -> None:
     import json
 
     # scripts/cxr_models.py, next to this script
-    from cxr_models import REBUILD_NOTE, check_rebuild, detach, staged, synthetic_images
+    from cxr_models import REBUILD_NOTE, check_rebuild, detach, keep, staged, synthetic_images
 
     from tysirai.core.model import GraphModel
     from tysirai.models.cards import make_card
@@ -119,44 +119,43 @@ def stage(checkpoint: str, staging: str) -> None:
         raise SystemExit(f"missing {missing}, unexpected {unexpected}")
     root = Path(staging)
     root.mkdir(parents=True, exist_ok=True)
-    with (
-        tempfile.TemporaryDirectory(dir=root, prefix=f"{NAME}.run-") as work,
-        staged(root / NAME) as partial,
-    ):
-        folder = model.eval().save_pretrained(partial)
-        make_fidelity_set(model, {"images": synthetic_images()}, folder / "fidelity")
-        (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
-        detach(folder, RULES, Path(work), key="state_dict")
-        source = {"url": WEIGHTS, "sha256": SHA256}
-        make_card(
-            folder,
-            name=f"tysirai/{NAME}",
-            version="v1",
-            licenses={
-                "code": "Apache-2.0",
-                "weights": "unknown",
-                "training_data": "NIH Clinical Center terms",
-            },
-            lineage={
-                "paper": PAPER,
-                "original_code": "https://github.com/arnoweng/CheXNet",
-                "original_weights": WEIGHTS,
-                "training_data": [{"dataset": "tysirai/NIH-ChestXray14-Cls"}],
-            },
-            fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
-            rebuild={"method": "remap", "sources": [source], "map": MAP_NAME},
-            notes=[
-                "Trained on NIH ChestX-ray14 with a random 70/10/20 split of the images "
-                "(ChestX-ray14/labels of arnoweng/CheXNet), not the official split: images of the "
-                "official test split are likely in its training data.",
-                "The test is the ten-crop test of model.py: the probabilities of the ten crops of "
-                "each image are averaged.",
-                "arnoweng/CheXNet has no license; asked in arnoweng/CheXNet#50.",
-                REBUILD_NOTE,
-            ],
-        ).save(folder)
-        # verified before `staged` promotes the folder: a failure keeps the previous one
-        check_rebuild(folder, [Path(checkpoint)], Path(work), root / f"{NAME}.rebuilt")
+    with tempfile.TemporaryDirectory(dir=root, prefix=f"{NAME}.run-") as work:
+        with staged(root / NAME) as partial:
+            folder = model.eval().save_pretrained(partial)
+            make_fidelity_set(model, {"images": synthetic_images()}, folder / "fidelity")
+            (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
+            detach(folder, RULES, Path(work), key="state_dict")
+            source = {"url": WEIGHTS, "sha256": SHA256}
+            make_card(
+                folder,
+                name=f"tysirai/{NAME}",
+                version="v1",
+                licenses={
+                    "code": "Apache-2.0",
+                    "weights": "unknown",
+                    "training_data": "NIH Clinical Center terms",
+                },
+                lineage={
+                    "paper": PAPER,
+                    "original_code": "https://github.com/arnoweng/CheXNet",
+                    "original_weights": WEIGHTS,
+                    "training_data": [{"dataset": "tysirai/NIH-ChestXray14-Cls"}],
+                },
+                fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
+                rebuild={"method": "remap", "sources": [source], "map": MAP_NAME},
+                notes=[
+                    "Trained on NIH ChestX-ray14 with a random 70/10/20 split of the images "
+                    "(ChestX-ray14/labels of arnoweng/CheXNet), not the official split: images "
+                    "of the official test split are likely in its training data.",
+                    "The test is the ten-crop test of model.py: the probabilities of the ten "
+                    "crops of each image are averaged.",
+                    "arnoweng/CheXNet has no license; asked in arnoweng/CheXNet#50.",
+                    REBUILD_NOTE,
+                ],
+            ).save(folder)
+            # verified before `staged` promotes the folder: a failure keeps the previous one
+            check_rebuild(folder, [Path(checkpoint)], Path(work))
+        keep(Path(work), root / f"{NAME}.rebuilt")  # after the repository, like it
     print(NAME, root / NAME)
 
 
