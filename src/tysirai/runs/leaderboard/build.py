@@ -471,6 +471,9 @@ def _per_sample(
             answers = [r["prediction"] for r in records]
             vqa = part.protocol.score_vqa(answers, [r["label"] for r in records], kinds)
             values.append(vqa.samples[metric])
+            # rows are paired by these keys: the same id must be the same question (label and
+            # kind), or two copies of a dataset could pair different questions
+            ids[-1] = [json.dumps([r["sample_id"], r["label"], r.get("kind")]) for r in records]
             continue
         entry = next(d for d in part.protocol.datasets if d.name == dataset)
         scores = part.protocol.score(

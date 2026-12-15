@@ -279,6 +279,21 @@ def test_a_vqa_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         assert row["primary"] == want and row["rank_group"] == 1
         low, high = row["ci"]
         assert 0.0 <= low <= want <= high <= 1.0
+    # rows are paired by id, label and kind: another label under the same id is another question
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard import build
+
+    def keys(label: str) -> list[str]:
+        records = [{"sample_id": "test/0", "prediction": "yes", "label": label}]
+        runs: Any = {"p": SimpleNamespace(predictions=lambda name: records, id="r")}
+        where: Any = {"test": SimpleNamespace(ref="p", protocol=spec)}
+        ids, _ = build._per_sample(
+            "m", runs, where, ["test"], {"test": 1.0}, "exact_match", float(label == "yes")
+        )
+        return ids[0]
+
+    assert keys("yes") != keys("no")
     scored = score_answers(["yes", "red"], ["yes", "red"], metrics=["exact_match_open"])
     closed, opened = scored.samples["exact_match_open"]
     assert closed != closed and opened == 1.0  # NaN for the closed question

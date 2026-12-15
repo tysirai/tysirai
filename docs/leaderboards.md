@@ -152,6 +152,7 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    and `_open` parts, a question of the other part has no value and is left out, as a sample
    without a prediction is for MAE. The question kinds come from the predictions (`kind`) when
    the protocol maps a layer of the card, otherwise from the labels (`yes` or `no` is closed).
+   Rows are paired by sample id, label and kind, so two runs pair only the same questions.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
 `scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is
