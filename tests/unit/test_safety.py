@@ -48,6 +48,23 @@ class Odd:
         return (rebuild, ())
 
 
+class Trap(torch.nn.Module):
+    """A network whose code leaves a marker file when it runs on unpickling."""
+
+    marker: Path | None = None
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.body = torch.nn.Sequential(torch.nn.Conv2d(1, 2, 3), torch.nn.BatchNorm2d(2))
+        self.head = torch.nn.Linear(2, 3)
+        self.register_buffer("scratch", torch.ones(1), persistent=False)
+
+    def __setstate__(self, state: dict) -> None:
+        if Trap.marker is not None:
+            Trap.marker.touch()
+        super().__setstate__(state)
+
+
 def state() -> dict[str, torch.Tensor]:
     torch.manual_seed(0)
     weight = torch.randn(4, 3)
@@ -102,7 +119,7 @@ def test_torch_refuses_what_the_scan_lets_through(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     torch.save({"x": Odd()}, tmp_path / "odd.pt")
-    monkeypatch.setattr(safety, "_scan", lambda data, path: None)
+    monkeypatch.setattr(safety, "_scan", lambda data, path, module=False: [])
     with pytest.raises(UnsafeCheckpointError, match=r"refused by torch\.load"):
         load_checkpoint(tmp_path / "odd.pt")
 
@@ -151,6 +168,44 @@ def test_pth_tar_is_read_as_a_torch_file(tmp_path: Path, legacy: bool) -> None:
 
 
 @safe_torch
+@pytest.mark.parametrize("legacy", [False, True])
+def test_pickled_module_is_read_without_running_its_classes(
+    tmp_path: Path, legacy: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch.manual_seed(0)
+    net = Trap()
+    path = tmp_path / "net.pt"
+    torch.save({"model": net}, path, _use_new_zipfile_serialization=not legacy)
+    with pytest.raises(UnsafeCheckpointError, match="not innocuous"):
+        load_checkpoint(path, key="model")
+    monkeypatch.setattr(Trap, "marker", tmp_path / "ran")
+    got = load_checkpoint(path, key="model", module=True)
+    assert not (tmp_path / "ran").exists()
+    want = net.state_dict()  # the non-persistent buffer is left out, as here
+    assert got.keys() == want.keys()
+    assert all(torch.equal(got[k], want[k]) for k in want)
+
+
+@safe_torch
+def test_module_mode_still_refuses_dangerous_imports(tmp_path: Path) -> None:
+    marker = tmp_path / "ran"
+    torch.save({"model": Evil(marker)}, tmp_path / "evil.pt")
+    with pytest.raises(UnsafeCheckpointError, match="dangerous"):
+        load_checkpoint(tmp_path / "evil.pt", module=True)
+    assert not marker.exists()
+
+
+@safe_torch
+def test_module_mode_refuses_what_the_scan_did_not_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch.save({"model": Trap()}, tmp_path / "net.pt")
+    monkeypatch.setattr(safety, "_scan", lambda data, name, module=False: [])
+    with pytest.raises(UnsafeCheckpointError, match="is not allowed"):
+        load_checkpoint(tmp_path / "net.pt", key="model", module=True)
+
+
+@safe_torch
 def test_nested_key_and_non_tensors(tmp_path: Path) -> None:
     torch.save({"model": {"ema": {"w": torch.ones(2)}}, "epoch": 3}, tmp_path / "c.ckpt")
     assert torch.equal(load_checkpoint(tmp_path / "c.ckpt", key="model.ema")["w"], torch.ones(2))
@@ -192,9 +247,10 @@ def test_load_reads_the_bytes_it_scanned(tmp_path: Path, monkeypatch: pytest.Mon
     torch.save({"w": torch.ones(2)}, path)
     real = safety._scan
 
-    def then_swap(data: bytes, where: Path) -> None:
-        real(data, where)
+    def then_swap(data: bytes, where: Path, module: bool = False) -> list[str]:
+        found = real(data, where, module)
         torch.save({"x": Odd()}, path)  # replaced after the scan
+        return found
 
     monkeypatch.setattr(safety, "_scan", then_swap)
     assert set(load_checkpoint(path)) == {"w"}

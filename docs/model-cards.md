@@ -21,7 +21,7 @@ generated from it.
 | `fidelity` | Folder of the fidelity set and the tolerance of each output (optional). |
 | `model_type` | The model type facet of the taxonomy: `classical`, `specialized` (default), `foundation`, `vlm`, `llm`, `generalist` or `hybrid` (classical and deep parts). Boards show and filter it. |
 | `external` | Models that `external` nodes of the graph load from their own repositories (VLMs): `repository`, `revision` (a full commit SHA) and `license` of each. Every such node of the graph must load one of them, at that commit, and every listed model must be loaded (optional; empty for most models). |
-| `rebuild` | How a `rebuild` model produces its weights: `remap` with the original checkpoint files (`sources`, one or more, each with `url`, `sha256` and an optional name `prefix`) and a weight map (`map`), or `remake` with a training recipe (`recipe`). Required for `rebuild`, absent for `hosted`. See [Rebuild repositories](rebuild.md). |
+| `rebuild` | How a `rebuild` model produces its weights: `remap` with the original checkpoint files (`sources`, one or more, each with `url`, `sha256`, an optional name `prefix` and `module: true` for a file that pickles a whole network) and a weight map (`map`), or `remake` with a training recipe (`recipe`). Required for `rebuild`, absent for `hosted`. See [Rebuild repositories](rebuild.md). |
 | `notes` | Facts a user should know, such as a conversion, a fix of the original configuration, or terms stated by the authors: a list of lines of plain text (optional). |
 
 A reference that has not been checked is written `[CITATION NEEDED]`; it is the default of

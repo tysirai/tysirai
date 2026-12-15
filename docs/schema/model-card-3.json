@@ -285,6 +285,18 @@
           ],
           "default": null,
           "title": "Prefix"
+        },
+        "module": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Module"
         }
       },
       "required": [

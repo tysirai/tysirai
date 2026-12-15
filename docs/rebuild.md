@@ -16,6 +16,8 @@ rebuild:
 
 Some models are released as several files, for example one file per module with the same tensor names in each. Give each source a `prefix`: it is prepended to every tensor name of that file before the weight map runs, so the names cannot collide.
 
+Some releases pickle the whole network (`torch.save(model)`), not its state dict. Give such a source `module: true`: its parameters and persistent buffers are read with the names of `state_dict`, without running the classes of the network (see [Converting checkpoints](converting-checkpoints.md)).
+
 ```yaml
   sources:
     - {url: https://example.org/M0.pth, sha256: <sha256>, prefix: M0.}
