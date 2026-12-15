@@ -139,6 +139,18 @@ def test_safe_checkpoint_converts_with_identical_tensors(tmp_path: Path, legacy:
 
 
 @safe_torch
+@pytest.mark.parametrize("legacy", [False, True])
+def test_pth_tar_is_read_as_a_torch_file(tmp_path: Path, legacy: bool) -> None:
+    torch.save(
+        {"state_dict": state(), "epoch": 3},
+        tmp_path / "model.pth.tar",
+        _use_new_zipfile_serialization=not legacy,
+    )
+    got = load_checkpoint(tmp_path / "model.pth.tar", key="state_dict")
+    assert set(got) == set(state()) and torch.equal(got["w"], state()["w"])
+
+
+@safe_torch
 def test_nested_key_and_non_tensors(tmp_path: Path) -> None:
     torch.save({"model": {"ema": {"w": torch.ones(2)}}, "epoch": 3}, tmp_path / "c.ckpt")
     assert torch.equal(load_checkpoint(tmp_path / "c.ckpt", key="model.ema")["w"], torch.ones(2))
