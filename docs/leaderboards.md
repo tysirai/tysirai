@@ -152,9 +152,10 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    and `_open` parts, a question of the other part has no value and is left out, as a sample
    without a prediction is for MAE. The question kinds come from the predictions (`kind`) when
    the protocol maps a layer of the card, otherwise from the labels (`yes` or `no` is closed).
-   Rows are paired by sample id, label and kind, and every run of a VQA board must have read
-   the same data (card, variant and files, as its record lists them), so the rows pair the same
-   questions; set `data_variant` when copies of several variants exist.
+   Rows are paired by sample id, label and kind. When the primary metric is a VQA metric,
+   every run must have read the same data (card, variant and files, as its record lists them),
+   so the rows pair the same questions; set `data_variant` when copies of several variants
+   exist.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
 `scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is

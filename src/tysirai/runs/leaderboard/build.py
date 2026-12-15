@@ -36,8 +36,9 @@ An error metric (MAE) ranks the rows lowest first; its per-sample value is the a
 and a sample without a prediction (no face found, no number given) has none.
 A multi-label board (AUROC) resamples the images and computes AUROC again on each resample.
 A VQA board (`exact_match`, `token_recall`, and their `_closed` and `_open` parts) takes the
-value of each question; a question outside the part of the metric has none. Its runs must have
-read the same data (card, variant and files), so that the rows pair the same questions.
+value of each question; a question outside the part of the metric has none. When the primary
+metric is a VQA metric, the runs must have read the same data (card, variant and files), so
+that the rows pair the same questions.
 
 Each row lists the training datasets of its card (`training`) and flags a training dataset
 that is a test dataset of the board without a declared benchmark part (`test_overlap`).
@@ -743,7 +744,8 @@ def build_board(
                 of_model[part.ref] = run
         if len(of_model) == len(parts):
             chosen.append((name, model, of_model))
-    problems += _different_data(chosen, parts)
+    if spec.primary.metric in VQA_METRICS:  # only paired statistics need the same questions
+        problems += _different_data(chosen, parts)
     if problems:
         raise BoardError(problems, spec.name)
     rows = [
