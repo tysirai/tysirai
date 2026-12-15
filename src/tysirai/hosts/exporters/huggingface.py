@@ -55,7 +55,7 @@ TRAINING_SCHEMA = "training-record/1"
 _TRAINING_HEADING = "## Training"
 _MARKDOWN = re.compile(r"[\\`*_{}\[\]<>|#!~]")
 """Characters escaped in card text, so that a card can only write literal text."""
-_HUB_DATASET = re.compile(r"[\w.-]+(?:/[\w.-]+)?")
+_HUB_DATASET = re.compile(r"[\w.-]+(?:/[\w.-]+)?", re.ASCII)  # the Hub refuses `café`
 _URL = re.compile(r"https?://[^\s<>`\"'\\]+")
 """A value that is exactly one web address, written as an autolink `<...>`."""
 GENERATED = "<!-- Generated from tysirai_card.yaml by TysirAI. Do not edit: edit the card. -->"

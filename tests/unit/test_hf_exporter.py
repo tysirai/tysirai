@@ -98,13 +98,13 @@ def test_only_hub_dataset_ids_enter_the_metadata(card: ModelCard) -> None:
         update={
             "training_data": [
                 TrainingData(dataset=d)
-                for d in ("tysirai/NIH-ChestXray14-Cls", "RSNA Pneumonia", "PadChest")
+                for d in ("tysirai/NIH-ChestXray14-Cls", "RSNA Pneumonia", "PadChest", "café")
             ]
         }
     )
     text = export_readme(card.model_copy(update={"lineage": named}))
     assert HubCard(text).data.to_dict()["datasets"] == ["tysirai/NIH-ChestXray14-Cls", "PadChest"]
-    assert "RSNA Pneumonia" in text  # the body lists every training dataset
+    assert "RSNA Pneumonia" in text and "café" in text  # the body lists every dataset
     rsna = [TrainingData(dataset="RSNA Pneumonia")]
     only = card.lineage.model_copy(update={"training_data": rsna})
     assert "datasets" not in readme_metadata(card.model_copy(update={"lineage": only}))
