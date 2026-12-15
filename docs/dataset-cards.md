@@ -23,7 +23,7 @@ A catalog is a folder with one sub-folder per dataset, named after the dataset:
 | `samples` | `id`, the rule of the stable `sample_id` (for example `{split}/{row}`), and `media`, the media names and their data types. |
 | `layers` | One entry per kind of label: `level` (`sample`, `instance`, ...), semantic `type` (for example `text.labels`), `scheme` (what was annotated and how), `coverage` (share of samples with the label), `sensitive`. |
 | `splits` | One entry per split: `size` (number of samples), `official` (defined by the authors) and an optional `note`. |
-| `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format` (`parquet`, `image-folder`, ...), `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file), or a `manifest` that lists them (Section 5). |
+| `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format` (`parquet`, `image-folder`, `records`), `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file), or a `manifest` that lists them (Section 5). |
 | `notes` | Facts a user should know, such as a fix applied when reading, a quirk of a copy, or terms of the authors: one line each (optional). |
 
 The checks report every problem with its field path. Besides the types and the closed values
@@ -145,6 +145,13 @@ results on such a variant are labelled with it and are not compared with results
 The labels of a folder of images come from the label reader that the variant names (`labels`),
 registered by a pack with `tysirai.data.loaders.register_labels`. The media column is `path`
 (the image file); the layer columns are the fields of the reader.
+
+A `records` variant is for data whose samples are not one per file, such as several questions
+about one image (SLAKE). The records reader that the variant names (`labels`), registered by a
+pack with `tysirai.data.loaders.register_records`, reads the files of a split and gives one row
+per sample; an image column holds the path of a file of the split, so every image is checked
+against the manifest like the other files. The number of rows must be the size of the split in
+the card, and `sample_id` is `{split}/{row}`. The medical VQA pack gives `medvqa.slake`.
 
 ## 6. The age catalog
 

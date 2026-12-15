@@ -1,5 +1,6 @@
 """Visual question answering: the metrics, the `vqa` section of a protocol, the question prompt,
-the answer parser of the medvqa pack, and a run end to end with two model inputs."""
+the answer parser and the SLAKE reader of the medvqa pack, and runs end to end with two model
+inputs."""
 
 from __future__ import annotations
 
@@ -277,3 +278,109 @@ def test_one_string_for_a_batch_is_refused() -> None:
     spec = Protocol.parse(protocol(vqa={}))
     with pytest.raises(EvaluationError, match="not one string per question"):
         _predict_answers(model, spec, card, rows, torch.device("cpu"))
+
+
+SLAKE = [  # image, question, answer, answer type, language
+    ("a", "is it red?", "yes", "CLOSED", "en"),
+    ("a", "它是红色的吗?", "是", "CLOSED", "zh"),
+    ("b", "which colour?", "green", "OPEN", "en"),
+    ("b", "is it red?", "No", "CLOSED", "en"),
+]
+
+
+def slake_card(copy: Path, size: int = 3) -> DatasetCard:
+    rels = ["test.json", "imgs/a/source.jpg", "imgs/b/source.jpg"]
+    columns = ["image", "question", "answer", "answer_type", "content_type", "qid"]
+    return DatasetCard.parse(
+        {
+            "name": "lab/Slake",
+            "version": "v1",
+            "title": "Slake",
+            "tasks": ["toy/vqa"],
+            "license": {
+                "name": "unknown",
+                "redistribution": "unstated",
+                "commercial": "unstated",
+                "checked": "2026-12-15",
+            },
+            "acquire": {"access": "open", "source": "https://example.org"},
+            "governance": {"access": "public", "allowed_uses": ["research"]},
+            "samples": {"id": "{split}/{row}", "media": {"image": "image", "question": "text"}},
+            "layers": {name: {"type": "text.labels", "scheme": name} for name in columns[2:]},
+            "splits": {"test": {"size": size}},
+            "variants": {
+                "release": {
+                    "format": "records",
+                    "labels": "medvqa.slake",
+                    "columns": {name: name for name in columns},
+                    "splits": {"test": rels},
+                    "files": {rel: sha256_file(copy / rel) for rel in rels},
+                }
+            },
+        }
+    )
+
+
+def test_a_records_copy_of_slake_end_to_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("datasets")
+    image = pytest.importorskip("PIL.Image")
+    from tysirai.data.loaders import DataNotFoundError, load_dataset
+
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    copy = tmp_path / "data" / "Slake"
+    for name, colour, size in (("a", (200, 0, 0), (8, 6)), ("b", (0, 200, 0), (5, 5))):
+        (copy / "imgs" / name).mkdir(parents=True)
+        image.new("RGB", size, color=colour).save(copy / "imgs" / name / "source.jpg")
+    records = [
+        {"img_name": f"{i}/source.jpg", "question": q, "answer": a, "answer_type": t,
+         "q_lang": lang, "content_type": "Color", "qid": n}
+        for n, (i, q, a, t, lang) in enumerate(SLAKE)
+    ]  # fmt: skip
+    (copy / "test.json").write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+    catalog = tmp_path / "catalog"
+    card = slake_card(copy)
+    card.save(catalog / "Slake")
+    registry = Registry()
+    registry.update(scan([copy], [card], registry), [copy])
+    registry.save()
+    core = tmp_path / "core"
+    core.mkdir()
+    (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
+
+    data = load_dataset("lab/Slake@v1", "test", catalogs=[catalog])
+    assert data["sample_id"] == ["test/0", "test/1", "test/2"]  # the English questions only
+    assert data["question"] == ["is it red?", "which colour?", "is it red?"]
+    assert data["qid"] == [0, 2, 3] and data[1]["image"].size == (5, 5)
+
+    model = GraphModel(
+        {
+            "schema": "graph/1",
+            "task": "toy/vqa",
+            "inputs": {"images": "image", "questions": "text"},
+            "nodes": {
+                "m": {
+                    "type": "vqatest.Reader@1",
+                    "inputs": {"images": "images", "questions": "questions"},
+                }
+            },
+            "outputs": {"text:answers": "m:answers"},
+        }
+    )
+    spec = protocol(vqa={"kind": "answer_type", "values": {"CLOSED": "closed", "OPEN": "open"}})
+    spec["datasets"][0]["dataset"] = "lab/Slake@v1"
+    run = evaluate(
+        model, Protocol.parse(spec), device="cpu", store=RunStore(tmp_path / "runs"),
+        catalogs=[catalog],
+    )  # fmt: skip
+    scores = run.metrics["datasets"]["test"]
+    assert (scores["closed"], scores["open"]) == (2, 1)
+    assert scores["exact_match_closed"] == 1.0 and scores["exact_match_open"] == 1.0
+
+    wrong = slake_card(copy, size=4)  # the card counts a question the reader does not give
+    wrong.save(catalog / "Slake")
+    with pytest.raises(DataNotFoundError, match="gives 3 rows"):
+        load_dataset("lab/Slake@v1", "test", catalogs=[catalog])
