@@ -1,6 +1,6 @@
 """Stage the TorchXRayVision models of the chest X-ray pack (#318): DenseNet-121 and ResNet-50.
 
-    python scripts/cxr_models.py EXPORT_DIR STAGING_DIR
+    python scripts/cxr_models.py EXPORT_DIR STAGING_DIR ORIGINALS_DIR
 
 `EXPORT_DIR` is the output of `scripts/cxr_xrv_original.py export` (run in the environment of
 TorchXRayVision): per weights, the state dict of the network and its labels and calibration
@@ -11,8 +11,12 @@ fidelity set of 8 synthetic grayscale images and the card. `scripts/cxr_xrv_orig
 then runs the original library on the same images.
 
 The weights of TorchXRayVision are under CC BY 4.0 (its LICENSE, since 2026-12-09), so they are
-published with the card (v3); v1 and v2 were `rebuild` repositories (docs/rebuild.md). The
-helpers `detach`, `check_rebuild` and `keep` stay for `scripts/cxr_chexnet.py`.
+published with the card (v3); v1 and v2 were `rebuild` repositories (docs/rebuild.md). Before
+a folder is promoted, the staged weights must equal, tensor by tensor, the release file of
+TorchXRayVision in `ORIGINALS_DIR`, checked by its SHA-256 (`ORIGINALS`). The DenseNet files
+pickle the whole network: they are read with `module=True`, without running the classes of
+TorchXRayVision. The helpers `detach`, `check_rebuild` and `keep` stay for
+`scripts/cxr_chexnet.py`.
 
 The outputs are the 14 findings of NIH ChestX-ray14 in the order of the protocol
 `cxr/nih14@v1`, picked from the 18 outputs of the network, calibrated as TorchXRayVision does by
@@ -43,6 +47,7 @@ from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import make_card
 from tysirai.models.fidelity import check_model, make_fidelity_set
 from tysirai.models.remap import MAP_NAME, rebuild
+from tysirai.models.safety import load_checkpoint
 from tysirai.packs.cxr import NIH14_FINDINGS
 
 PAPERS = (
@@ -81,6 +86,15 @@ MODELS = {
         "cxr.ResNet50@1", 512,
     ),
 }  # fmt: skip
+# weights name: SHA-256 of the release file, and whether it pickles the whole network
+ORIGINALS = {
+    "nih": ("31a5475c6b1383a7edbfcaf96af9ce302eb9969cfe28b6b8b5859afc6f274fdf", True),
+    "all": ("56524913dd16a906422e8d8b66a7a5c46be1d82eb7ac012d8103776f1aa68899", True),
+    "resnet50-res512-all": (
+        "7724248ef6972be85a3e0d2fabe0a561634e11eb776d51b3999682c19fc596d9",
+        False,
+    ),
+}
 # v2: v1 had no tolerance for the logits, which differ by about 1e-5 across platforms
 TOLERANCES = {"multilabel:probs": {"atol": 1e-5}, "multilabel:logits": {"atol": 1e-4}}
 # v3: the weights are published, under the license of TorchXRayVision
@@ -172,13 +186,27 @@ def check_rebuild(folder: Path, originals: list[Path], work: Path) -> None:
         raise SystemExit(f"{folder.name}: fidelity fails: {[r.detail for r in report.failures]}")
 
 
+def check_original(state: dict[str, torch.Tensor], original: Path, weights: str) -> None:
+    """The exported state dict must be the release file of the authors, unchanged."""
+    sha256, module = ORIGINALS[weights]
+    if sha256_file(original) != sha256:
+        raise SystemExit(f"{original.name}: SHA-256 differs from the release file")
+    reference = load_checkpoint(original, module=module)
+    reference = {k: v for k, v in reference.items() if not k.endswith("num_batches_tracked")}
+    ours = {k: v for k, v in state.items() if not k.endswith("num_batches_tracked")}
+    if reference.keys() != ours.keys() or any(
+        not torch.equal(ours[k], v) for k, v in reference.items()
+    ):
+        raise SystemExit(f"{weights}: the exported weights differ from {original.name}")
+
+
 def keep(work: Path, kept: Path) -> None:
     """Put the weights rebuilt by `check_rebuild` in `kept`, swapped like the repository."""
     with staged(kept) as partial:
         (work / "rebuilt").replace(partial)
 
 
-def stage(export: Path, staging: Path) -> None:
+def stage(export: Path, staging: Path, originals: Path) -> None:
     images = synthetic_images()
     staging.mkdir(parents=True, exist_ok=True)
     for weights, (name, data, note, net, size) in MODELS.items():
@@ -186,10 +214,9 @@ def stage(export: Path, staging: Path) -> None:
         select = [info["labels"].index(f) for f in NIH14_FINDINGS]
         thresholds = [info["thresholds"][i] for i in select]
         model = GraphModel(graph(select, thresholds, net, size))
-        state = {
-            f"executor.nodes.net.net.{k}": v
-            for k, v in load_file(export / f"{weights}.safetensors").items()
-        }
+        exported = load_file(export / f"{weights}.safetensors")
+        check_original(exported, originals / info["file"], weights)
+        state = {f"executor.nodes.net.net.{k}": v for k, v in exported.items()}
         missing, unexpected = model.load_state_dict(state, strict=False)
         if unexpected or missing:
             raise SystemExit(f"{weights}: missing {missing}, unexpected {unexpected}")
@@ -215,4 +242,4 @@ def stage(export: Path, staging: Path) -> None:
 
 
 if __name__ == "__main__":
-    stage(Path(sys.argv[1]), Path(sys.argv[2]))
+    stage(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))
