@@ -196,12 +196,14 @@ class Variant(_Strict):
     revision: NonEmpty | None = None
     """Host revision of the files (a commit), when the host has one."""
     format: NonEmpty
-    """File format, for example `parquet`, or `image-folder` for one image per file."""
+    """File format, for example `parquet`, `image-folder` for one image per file, or `records`
+    for rows given by a reader of a pack (several questions about one image)."""
     manifest: Manifest | None = None
     """The file that lists `files` and `splits`; they are then not written in the card."""
     labels: NonEmpty | None = None
     """For an `image-folder` copy: the label reader that gives the layers of each image, a
-    name registered by a pack (`tysirai.data.loaders.register_labels`)."""
+    name registered by a pack (`tysirai.data.loaders.register_labels`). For a `records` copy:
+    the reader that gives the rows of a split (`tysirai.data.loaders.register_records`)."""
     columns: dict[str, NonEmpty] = Field(min_length=1)
     """Media or layer name of the card to its column in the files; one field per column. In
     an `image-folder` copy, the media column is `path` (the image file) and the layer columns

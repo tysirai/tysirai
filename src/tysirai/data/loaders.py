@@ -9,10 +9,14 @@ they are read (hashed again only if their size or time changed). The columns are
 media and layer names of the card, and `sample_id` follows the card rule (`{split}/{row}`, or
 `{path}` for a folder of images).
 
-Two formats are read: `parquet`, and `image-folder` (one image per file). The labels of a
-folder of images come from the label reader that its variant names (`labels`), registered by
-a pack with `register_labels`: a function of the copy folder and the image files that returns
-the fields of each image. Audio media of a parquet copy are given undecoded
+Three formats are read: `parquet`, `image-folder` (one image per file) and `records`. The
+labels of a folder of images come from the label reader that its variant names (`labels`),
+registered by a pack with `register_labels`: a function of the copy folder and the image files
+that returns the fields of each image. A `records` copy has its rows given by the records
+reader that its variant names (`labels`), registered with `register_records`: a function of
+the copy folder and the files of the split that returns one row per sample (a question about
+an image, for example), whose image fields are files of the split; `sample_id` is
+`{split}/{row}`. Audio media of a parquet copy are given undecoded
 (`{"bytes", "path"}`); `tysirai.data.audio.decode_audio` reads them.
 
 Built on: datasets (Hugging Face), the dataset cards and the scanner.
@@ -37,6 +41,7 @@ __all__ = [
     "load_dataset",
     "read_split",
     "register_labels",
+    "register_records",
     "resolve_split",
     "split_ids",
 ]
@@ -44,6 +49,10 @@ __all__ = [
 LabelReader = Callable[[Path, list[str]], dict[str, dict[str, Any]]]
 """`(copy folder, image files) -> {file: {field: value}}`, one entry per image file."""
 _label_readers: dict[str, LabelReader] = {}
+RecordsReader = Callable[[Path, list[str]], list[dict[str, Any]]]
+"""`(copy folder, files of the split) -> rows`, each `{column: value}`; an image column holds
+the path of a file of the split, relative to the copy folder."""
+_records_readers: dict[str, RecordsReader] = {}
 
 
 def register_labels(name: str, reader: LabelReader) -> None:
@@ -51,6 +60,23 @@ def register_labels(name: str, reader: LabelReader) -> None:
     if name in _label_readers and _label_readers[name] is not reader:
         raise ValueError(f"label reader {name!r} is already registered")
     _label_readers[name] = reader
+
+
+def register_records(name: str, reader: RecordsReader) -> None:
+    """Register the records reader `name` (for example `medvqa.slake`) for `records` copies."""
+    if name in _records_readers and _records_readers[name] is not reader:
+        raise ValueError(f"records reader {name!r} is already registered")
+    _records_readers[name] = reader
+
+
+def _records(name: str) -> RecordsReader:
+    if name not in _records_readers:
+        from tysirai.core.registry import load_plugins
+
+        load_plugins()  # packs register their readers on import
+    if name not in _records_readers:
+        raise DataNotFoundError(f"no records reader {name!r}; install the pack that provides it")
+    return _records_readers[name]
 
 
 def _labels(name: str) -> LabelReader:
@@ -127,7 +153,7 @@ def resolve_split(
 def split_ids(card: DatasetCard, variant: str, split: str) -> list[str]:
     """The sample ids of a split of a variant of the card, in reading order: one per file of
     an image folder, one per row (the size of the split in the card) of parquet files."""
-    if card.variants[variant].format == "parquet":
+    if card.variants[variant].format in ("parquet", "records"):
         return [card.samples.id.format(split=split, row=i) for i in range(card.splits[split].size)]
     rels = card.variants[variant].splits[split]
     return [card.samples.id.format(split=split, row=i, path=r) for i, r in enumerate(rels)]
@@ -144,6 +170,8 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
         raise ImportError("load_dataset needs datasets: pip install 'tysirai[data]'") from exc
     if variant.format == "image-folder":
         return _read_images(source, paths)
+    if variant.format == "records":
+        return _read_records(source, paths)
     if variant.format != "parquet":
         raise DataNotFoundError(f"{card.name}: format {variant.format!r} cannot be read yet")
     data = datasets.load_dataset("parquet", data_files=[str(p) for p in paths], split="train")
@@ -190,6 +218,44 @@ def _read_images(source: SplitSource, paths: list[Path]) -> Any:
     data = datasets.Dataset.from_dict(columns)
     for name in card.samples.media:
         if card.samples.media[name] == "image":
+            data = data.cast_column(name, datasets.Image())
+    return data.select_columns(["sample_id", *variant.columns])
+
+
+def _read_records(source: SplitSource, paths: list[Path]) -> Any:
+    """Rows from the records reader of the variant; image fields become images of the files
+    of the split, checked like every other file."""
+    import datasets
+
+    card, copy, split = source.card, source.copy, source.split
+    variant = card.variants[copy.variant]
+    if variant.labels is None:
+        raise DataNotFoundError(f"{card.name}: a records variant names its reader (labels)")
+    rels = list(source.files)
+    rows = _records(variant.labels)(Path(copy.root), rels)
+    if len(rows) != card.splits[split].size:
+        raise DataNotFoundError(
+            f"{card.name}: the records reader gives {len(rows)} rows for split {split!r}, "
+            f"the card says {card.splits[split].size}"
+        )
+    where = dict(zip(rels, paths, strict=True))
+    columns: dict[str, list[Any]] = {
+        "sample_id": [card.samples.id.format(split=split, row=i) for i in range(len(rows))]
+    }
+    for name, column in variant.columns.items():
+        values = [row.get(column) for row in rows]
+        if card.samples.media.get(name) == "image":
+            unknown = sorted({str(v) for v in values if v not in where})
+            if unknown:
+                raise DataNotFoundError(
+                    f"{card.name}: {len(unknown)} images of split {split!r} are not files of "
+                    f"the split, for example {unknown[0]}"
+                )
+            values = [str(where[str(v)]) for v in values]
+        columns[name] = values
+    data = datasets.Dataset.from_dict(columns)
+    for name, kind in card.samples.media.items():
+        if kind == "image":
             data = data.cast_column(name, datasets.Image())
     return data.select_columns(["sample_id", *variant.columns])
 

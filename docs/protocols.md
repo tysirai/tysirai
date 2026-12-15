@@ -335,3 +335,8 @@ VQA metrics yet. Tests: `tests/unit/test_vqa.py`.
 The protocol `medvqa/vqa-rad@v1` scores the 451 questions of the official test split of
 VQA-RAD (`tysirai/VQA-RAD-VQA@v1`). Its mirror has no answer type, so a question is closed
 when its answer is yes or no (251 of the 451); the original answer type differs.
+
+The protocol `medvqa/slake@v1` scores the 1,061 English questions of the official test split
+of SLAKE (`tysirai/SLAKE-VQA@v1`, a `records` copy read by `medvqa.slake`), with the answer
+type of the release (`vqa: {kind: answer_type, values: {CLOSED: closed, OPEN: open}}`): 416
+closed and 645 open questions.
