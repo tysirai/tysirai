@@ -13,9 +13,21 @@ from huggingface_hub import ModelCard as HubCard
 from test_huggingface_host import FakeHub
 
 from tysirai.core.model import GraphModel
-from tysirai.hosts.exporters.huggingface import GENERATED, check_readme, export_readme
+from tysirai.hosts.exporters.huggingface import (
+    GENERATED,
+    check_readme,
+    export_readme,
+    readme_metadata,
+)
 from tysirai.hosts.huggingface import HuggingFaceHost
-from tysirai.models.cards import CardError, ExternalModel, ModelCard, check_card, make_card
+from tysirai.models.cards import (
+    CardError,
+    ExternalModel,
+    ModelCard,
+    TrainingData,
+    check_card,
+    make_card,
+)
 
 LICENSES = {"code": "Apache-2.0", "weights": "Apache-2.0", "training_data": "mixed"}
 
@@ -79,6 +91,23 @@ def test_other_license_and_undisclosed_data(card: ModelCard) -> None:
     meta = HubCard(export_readme(other)).data.to_dict()
     assert meta["license"] == "other" and meta["license_name"] == "research-only"
     assert "datasets" not in meta
+
+
+def test_only_hub_dataset_ids_enter_the_metadata(card: ModelCard) -> None:
+    named = card.lineage.model_copy(
+        update={
+            "training_data": [
+                TrainingData(dataset=d)
+                for d in ("tysirai/NIH-ChestXray14-Cls", "RSNA Pneumonia", "PadChest")
+            ]
+        }
+    )
+    text = export_readme(card.model_copy(update={"lineage": named}))
+    assert HubCard(text).data.to_dict()["datasets"] == ["tysirai/NIH-ChestXray14-Cls", "PadChest"]
+    assert "RSNA Pneumonia" in text  # the body lists every training dataset
+    rsna = [TrainingData(dataset="RSNA Pneumonia")]
+    only = card.lineage.model_copy(update={"training_data": rsna})
+    assert "datasets" not in readme_metadata(card.model_copy(update={"lineage": only}))
 
 
 def test_validator_finds_disagreements(card: ModelCard) -> None:
