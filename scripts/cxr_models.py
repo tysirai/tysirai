@@ -1,6 +1,6 @@
 """Stage the TorchXRayVision models of the chest X-ray pack (#318): DenseNet-121 and ResNet-50.
 
-    python scripts/cxr_models.py EXPORT_DIR STAGING_DIR ORIGINALS_DIR
+    python scripts/cxr_models.py EXPORT_DIR STAGING_DIR
 
 `EXPORT_DIR` is the output of `scripts/cxr_xrv_original.py export` (run in the environment of
 TorchXRayVision): per weights, the state dict of the network and its labels and calibration
@@ -10,12 +10,9 @@ at the native resolution of the network: 224, or 512 for the ResNet), the weight
 fidelity set of 8 synthetic grayscale images and the card. `scripts/cxr_xrv_original.py check`
 then runs the original library on the same images.
 
-The weights of the models in `REBUILD` are not published: their folder is a `rebuild`
-repository (docs/rebuild.md) whose weights are made from the release file of TorchXRayVision,
-found in `ORIGINALS_DIR`. The script checks that `rebuild` gives the staged weights and keeps
-them in `<name>.rebuilt`. The DenseNet files of the release pickle the whole network: their
-source has `module: true`, and their state dict is read without running the classes of
-TorchXRayVision.
+The weights of TorchXRayVision are under CC BY 4.0 (its LICENSE, since 2026-12-09), so they are
+published with the card (v3); v1 and v2 were `rebuild` repositories (docs/rebuild.md). The
+helpers `detach`, `check_rebuild` and `keep` stay for `scripts/cxr_chexnet.py`.
 
 The outputs are the 14 findings of NIH ChestX-ray14 in the order of the protocol
 `cxr/nih14@v1`, picked from the 18 outputs of the network, calibrated as TorchXRayVision does by
@@ -33,11 +30,9 @@ from __future__ import annotations
 import json
 import shutil
 import sys
-import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
 
 import torch
 import yaml
@@ -86,24 +81,14 @@ MODELS = {
         "cxr.ResNet50@1", 512,
     ),
 }  # fmt: skip
-# weights name: the release file (SHA-256, whole module or not); its tensors keep their names
-# under the network node
-REBUILD: dict[str, dict[str, Any]] = {
-    "nih": {
-        "sha256": "31a5475c6b1383a7edbfcaf96af9ce302eb9969cfe28b6b8b5859afc6f274fdf",
-        "module": True,
-    },
-    "all": {
-        "sha256": "56524913dd16a906422e8d8b66a7a5c46be1d82eb7ac012d8103776f1aa68899",
-        "module": True,
-    },
-    "resnet50-res512-all": {
-        "sha256": "7724248ef6972be85a3e0d2fabe0a561634e11eb776d51b3999682c19fc596d9",
-    },
-}
-RENAMES = [{"rename": {"match": "(.*)", "to": r"nodes.net.net.\1"}}]
 # v2: v1 had no tolerance for the logits, which differ by about 1e-5 across platforms
 TOLERANCES = {"multilabel:probs": {"atol": 1e-5}, "multilabel:logits": {"atol": 1e-4}}
+# v3: the weights are published, under the license of TorchXRayVision
+CREDIT = (
+    "Weights by Joseph Paul Cohen et al. (TorchXRayVision), CC BY 4.0, "
+    "https://creativecommons.org/licenses/by/4.0/. Changes: converted to safetensors and renamed "
+    "under the network node of the graph; the values are unchanged."
+)
 REBUILD_NOTE = (
     "The weights are not published here: they are made from the file of the authors "
     "(tysirai models rebuild), whose SHA-256 the card records."
@@ -193,7 +178,7 @@ def keep(work: Path, kept: Path) -> None:
         (work / "rebuilt").replace(partial)
 
 
-def stage(export: Path, staging: Path, originals: Path) -> None:
+def stage(export: Path, staging: Path) -> None:
     images = synthetic_images()
     staging.mkdir(parents=True, exist_ok=True)
     for weights, (name, data, note, net, size) in MODELS.items():
@@ -208,42 +193,26 @@ def stage(export: Path, staging: Path, originals: Path) -> None:
         missing, unexpected = model.load_state_dict(state, strict=False)
         if unexpected or missing:
             raise SystemExit(f"{weights}: missing {missing}, unexpected {unexpected}")
-        original = REBUILD.get(weights)
-        with tempfile.TemporaryDirectory(dir=staging, prefix=f"{name}.run-") as work:
-            with staged(staging / name) as partial:
-                folder = model.eval().save_pretrained(partial)
-                make_fidelity_set(model, {"images": images}, folder / "fidelity")
-                (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
-                if original:
-                    detach(folder, RENAMES, Path(work))
-                sources = [{"url": RELEASE + info["file"], **(original or {})}]
-                spec = {"method": "remap", "sources": sources, "map": MAP_NAME}
-                make_card(
-                    folder,
-                    name=f"tysirai/{name}",
-                    version="v2",
-                    rebuild=spec if original else None,
-                    licenses={"code": "Apache-2.0", "weights": "unknown", "training_data": "mixed"},
-                    lineage={
-                        "paper": PAPERS,
-                        "original_code": "https://github.com/mlmed/torchxrayvision",
-                        "original_weights": RELEASE + info["file"],
-                        "training_data": [{"dataset": d} for d in data],
-                    },
-                    fidelity={"set": "fidelity", "tolerances": TOLERANCES},
-                    notes=[
-                        note,
-                        "The weights license is not stated by TorchXRayVision; asked in "
-                        "mlmed/torchxrayvision#206.",
-                        *([REBUILD_NOTE] if original else []),
-                    ],
-                ).save(folder)
-                if original:  # verified before `staged` promotes the folder
-                    check_rebuild(folder, [originals / info["file"]], Path(work))
-            if original:  # after the repository: a failed run keeps both earlier folders
-                keep(Path(work), staging / f"{name}.rebuilt")
+        with staged(staging / name) as partial:
+            folder = model.eval().save_pretrained(partial)
+            make_fidelity_set(model, {"images": images}, folder / "fidelity")
+            (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
+            make_card(
+                folder,
+                name=f"tysirai/{name}",
+                version="v3",
+                licenses={"code": "Apache-2.0", "weights": "CC-BY-4.0", "training_data": "mixed"},
+                lineage={
+                    "paper": PAPERS,
+                    "original_code": "https://github.com/mlmed/torchxrayvision",
+                    "original_weights": RELEASE + info["file"],
+                    "training_data": [{"dataset": d} for d in data],
+                },
+                fidelity={"set": "fidelity", "tolerances": TOLERANCES},
+                notes=[note, CREDIT],
+            ).save(folder)
         print(name, staging / name)
 
 
 if __name__ == "__main__":
-    stage(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))
+    stage(Path(sys.argv[1]), Path(sys.argv[2]))
