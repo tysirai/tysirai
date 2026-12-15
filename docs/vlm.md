@@ -81,6 +81,17 @@ Five VLMs of the STR board answer the medical VQA protocols `medvqa/vqa-rad@v1` 
 3. Greedy decoding, at most 32 new tokens, `bfloat16` weights, 2 conversations at once (8 for Qwen3-VL-2B), which fit a 24 GB GPU with the largest images of VQA-RAD.
 4. The parser `medvqa.AnswerParser@1` keeps the first non-empty line of the answer; the protocol normalizes case, spaces and end punctuation before scoring.
 5. The fidelity set is made from 8 synthetic grayscale images, each with a fixed question; the questions are stored in `inputs.json` ([fidelity](fidelity.md)).
+6. Results, exact match after normalization, on the test splits (VQA-RAD: 451 questions, 251 closed and 200 open; SLAKE, English: 1061 questions, 416 closed and 645 open). One run per model, on an AMD Radeon RX 7900 XTX.
+
+| Model | VQA-RAD | closed | open | SLAKE | closed | open |
+|---|---|---|---|---|---|---|
+| Qwen3-VL-2B | 0.499 | 0.725 | 0.215 | 0.486 | 0.748 | 0.318 |
+| Qwen3-VL-8B | 0.508 | 0.737 | 0.220 | 0.549 | 0.762 | 0.412 |
+| Qwen2.5-VL-7B | 0.539 | 0.729 | 0.300 | 0.490 | 0.733 | 0.333 |
+| InternVL3-8B | 0.539 | 0.773 | 0.245 | **0.662** | **0.829** | **0.553** |
+| LLaVA-NeXT (Mistral 7B) | 0.419 | 0.629 | 0.155 | 0.380 | 0.565 | 0.260 |
+
+7. We can observe that closed questions (yes/no and other fixed choices) are answered far better than open ones by every model, and that exact match is strict for open answers: a correct answer worded differently counts as wrong. InternVL3-8B leads on SLAKE; on VQA-RAD, Qwen2.5-VL-7B and InternVL3-8B tie overall, with InternVL3-8B better on closed and Qwen2.5-VL-7B on open questions.
 
 ## 6. Run identity
 
