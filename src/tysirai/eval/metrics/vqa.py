@@ -26,7 +26,7 @@ __all__ = ["VQA_METRICS", "VqaScores", "normalize_answer", "score_answers", "tok
 VQA_METRICS = tuple(
     f"{m}{part}" for m in ("exact_match", "token_recall") for part in ("", "_closed", "_open")
 )
-_EDGES = " \t\r\n.,;:!?\"'`()[]{}"
+_EDGES = " \t\r\n.,;:!?\"'`()[]{}*\u201c\u201d\u2018\u2019"  # with curved quotes
 _WORDS = re.compile(r"[^\W_]+")
 CLOSED, OPEN = "closed", "open"
 

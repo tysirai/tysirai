@@ -147,7 +147,8 @@ def _predict_answers(
     result = model(**inputs)
     if protocol.prediction not in result:
         raise EvaluationError(f"the model has no output {protocol.prediction!r}")
-    texts = list(result[protocol.prediction])
+    found = result[protocol.prediction]
+    texts = [] if isinstance(found, str) else list(found)  # one string is not a batch
     if len(texts) != len(rows["sample_id"]) or not all(isinstance(x, str) for x in texts):
         raise EvaluationError(f"{protocol.prediction!r} is not one string per question")
     return texts

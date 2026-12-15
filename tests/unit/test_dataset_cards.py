@@ -185,8 +185,10 @@ def test_catalog() -> None:
             assert card.tasks == ["audio/kinship/verification"], name
             assert "voice" in card.governance.personal_data, name
         elif name.endswith(("-Cls", "-VQA")):
-            want = "medical/classification/" if name.endswith("-Cls") else "medical/vqa"
-            assert all(t.startswith(want) for t in card.tasks), name
+            if name.endswith("-Cls"):
+                assert all(t.startswith("medical/classification/") for t in card.tasks), name
+            else:
+                assert card.tasks == ["medical/vqa"], name
             assert "health" in card.governance.personal_data, name
         else:
             assert all(t.startswith("face/age/") for t in card.tasks), name

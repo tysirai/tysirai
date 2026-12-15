@@ -55,6 +55,7 @@ def protocol(
 def test_answers_are_normalized_and_scored() -> None:
     assert normalize_answer("  Yes.\n") == "yes"
     assert normalize_answer('"Left  Lung"') == "left lung"
+    assert normalize_answer("\u201cYes.\u201d") == normalize_answer("**yes**") == "yes"
     assert token_recall("The left lung, upper lobe", "left lung") == 1.0
     assert token_recall("right lung", "left lung") == 0.5
     assert token_recall("", "") == 1.0 and token_recall("x", "") == 0.0
@@ -233,3 +234,46 @@ def test_a_vqa_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert run.metrics["averages"]["all"]["exact_match"] == 0.75
     lines = (run.path / "predictions" / "test.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(lines[2]) == {"sample_id": "test/2", "prediction": "Red.", "label": "red"}
+
+
+@register_node("vqatest.OneString@1")
+class OneString(Node):
+    """Gives one string for the whole batch: not one answer per question."""
+
+    inputs: ClassVar[dict[str, Port]] = Reader.inputs
+    outputs: ClassVar[dict[str, Port]] = Reader.outputs
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"answers": "no"}
+
+
+def test_one_string_for_a_batch_is_refused() -> None:
+    from tysirai.eval.evaluator import EvaluationError, _predict_answers
+
+    image = pytest.importorskip("PIL.Image")
+    model = GraphModel(
+        {
+            "schema": "graph/1",
+            "task": "toy/vqa",
+            "inputs": {"images": "image", "questions": "text"},
+            "nodes": {
+                "m": {
+                    "type": "vqatest.OneString@1",
+                    "inputs": {"images": "images", "questions": "questions"},
+                }
+            },
+            "outputs": {"text:answers": "m:answers"},
+        }
+    )
+    card: Any = type(
+        "Card", (), {"samples": type("S", (), {"media": {"image": "image", "question": "text"}})}
+    )
+    rows = {
+        "sample_id": ["a", "b"],
+        "image": [image.new("RGB", (4, 4))] * 2,
+        "question": ["x", "y"],
+    }
+    spec = Protocol.parse(protocol(vqa={}))
+    with pytest.raises(EvaluationError, match="not one string per question"):
+        _predict_answers(model, spec, card, rows, torch.device("cpu"))
