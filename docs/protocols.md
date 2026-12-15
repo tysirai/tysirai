@@ -22,7 +22,7 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 |---|---|
 | `name`, `version` | `<pack>/<name>` and `v1`, `v2`, ... |
 | `title`, `task` | Description and task, for example `str/recognition`. |
-| `inputs` | Model input to the media of the dataset that feeds it: `{images: image}`. A verification protocol feeds one input with each clip of its trials: `{audio: clip}`. |
+| `inputs` | Model input to the media of the dataset that feeds it: `{images: image}`. A verification protocol feeds one input with each clip of its trials: `{audio: clip}`. A VQA protocol feeds two, the images and the questions (a `text` media of the card): `{images: image, questions: question}`; no other protocol feeds more than one. |
 | `target` | Layer of the dataset that holds the label: `text`, `age`. |
 | `target_std` | Layer with the standard deviation of the label (apparent age), needed by `epsilon_error`. |
 | `prediction` | Output of the model that is scored: `text:labels`, `age:years`. |
@@ -30,11 +30,12 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), the output that marks the samples where the prefix found its object (`found`), and, for a prefix that gives all the faces of an image, its `(B, N)` mask of face slots (`valid`, optional). |
 | `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels. |
 | `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
-| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`), detection (`ap`, `ap@<subset>`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`) binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`) or multi-label (`auroc_mean`, `auroc_<class>`, with `multilabel`), one kind per protocol. |
+| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`), detection (`ap`, `ap@<subset>`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`), binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`), multi-label (`auroc_mean`, `auroc_<class>`, with `multilabel`) or VQA (`exact_match`, `token_recall`, each also with `_closed` and `_open`, with `vqa`), one kind per protocol. |
 | `detection` | Detection only: the outputs of the model with the scores and the validity mask of its boxes (`scores`, `valid`); `prediction` names the boxes. |
 | `verification` | Verification only: the layer that names a sample in the trials files (`key`), the role of a clip to its media (`clips`, for example `{parent: parent_audio}`) and the scoring (`cosine`). See Section 10. |
 | `binary` | Binary classification only: `by`, a layer whose values get their own metrics, and `values`, the names shown for them (`{zuo: left, you: right}`). See Section 11. |
 | `multilabel` | Multi-label classification only: `classes`, the class names in the order of the model scores and of the target labels. See Section 12. |
+| `vqa` | Visual question answering only: `kind`, a layer with the kind of each question, and `values`, its values mapped to `closed` or `open`; both left out (`vqa: {}`), a question is closed when its answer is yes or no. See Section 14. |
 | `age_groups` | Edges of the age groups of the MAE by group: `[0, 13, 20]` gives 0-12, 13-19 and 20+. |
 | `classes` | Lower edges of the classes of `class_accuracy` and `one_off`: `[0, 3, 10]` gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2. Only with these two metrics, and without `clip` or `age_groups`. |
 | `groups` | Groups of datasets, in table order; `average: false` reports a group without an average. |
@@ -302,3 +303,35 @@ Bekhouche et al.), clips named `<pair_id>/parent` and `<pair_id>/child`.
 The trials are those of seed 0 of the paper's code (`protocol/negatives.csv.gz`), exported from
 its `PairSet.parent_child_pairs` and checked against its EERs. The speaker models of the voice
 pack give the paper's zero-shot numbers ([Voice models](voice-models.md), Section 3).
+
+## 14. Visual question answering metrics
+
+A protocol with a `vqa` section feeds each model two inputs, the images and the questions,
+and scores one answer per question (a list of strings, for example `text:answers`) against a
+target layer with the answer of the dataset (`tysirai.eval.metrics.vqa`). A sample is one
+question; an image may be asked several. Answers and labels are first put in lower case, with
+spaces collapsed and punctuation at both ends removed (`normalize_answer`).
+
+| Metric | Definition |
+|---|---|
+| `exact_match` | The share of questions whose normalized answer equals the normalized label. |
+| `token_recall` | The mean over questions of the share of the label words found in the answer: partial credit for open questions, whose answers are often longer than the label. |
+| `<metric>_closed`, `<metric>_open` | The same over the closed or the open questions only; `None` when there are none. |
+
+```yaml
+inputs: {images: image, questions: question}
+target: answer
+prediction: text:answers
+metrics: [exact_match, exact_match_closed, exact_match_open, token_recall]
+primary: exact_match
+vqa: {}  # closed: the answer is yes or no
+```
+
+With `vqa: {kind: answer_type, values: {CLOSED: closed, OPEN: open}}`, the kind comes from the
+card. Every question is scored: an empty answer is wrong. A VQA protocol takes no prefix, and
+its runs have no complexity report yet (the model has two inputs). Leaderboards do not rank
+VQA metrics yet. Tests: `tests/unit/test_vqa.py`.
+
+The protocol `medvqa/vqa-rad@v1` scores the 451 questions of the official test split of
+VQA-RAD (`tysirai/VQA-RAD-VQA@v1`). Its mirror has no answer type, so a question is closed
+when its answer is yes or no (251 of the 451); the original answer type differs.

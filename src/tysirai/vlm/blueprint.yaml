@@ -6,4 +6,4 @@ version: 1
 roles:
   prompt: {required: true, families: [chat]}
   generate: {required: true, families: [vlm]}
-  parser: {required: true, families: [word, integer]}
+  parser: {required: true, families: [word, integer, answer]}
