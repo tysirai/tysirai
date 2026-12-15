@@ -147,6 +147,11 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    and the AUROCs are computed again on each resample (a drawn image counts as many times as it
    is drawn). An image without a prediction from a model is left out of that model's
    resamples. A multi-label board has one protocol.
+10. **VQA metrics.** `exact_match` and `token_recall` are means over the questions: the
+   per-sample value is the score of each question (1 or 0 for `exact_match`). For the `_closed`
+   and `_open` parts, a question of the other part has no value and is left out, as a sample
+   without a prediction is for MAE. The question kinds come from the predictions (`kind`) when
+   the protocol maps a layer of the card, otherwise from the labels (`yes` or `no` is closed).
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
 `scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is

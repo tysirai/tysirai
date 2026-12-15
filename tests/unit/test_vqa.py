@@ -236,6 +236,53 @@ def test_a_vqa_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     lines = (run.path / "predictions" / "test.jsonl").read_text(encoding="utf-8").splitlines()
     assert json.loads(lines[2]) == {"sample_id": "test/2", "prediction": "Red.", "label": "red"}
 
+    # the board: the value of each question; the open part leaves the closed questions out
+    from tysirai.models.cards import ModelCard
+    from tysirai.runs.leaderboard import BoardSpec, PublishedModel, build_board
+
+    files = {"config.json": "a" * 64}
+    card_of_model = ModelCard.parse(
+        {
+            "name": "lab/reader",
+            "version": "v1",
+            "kind": "hosted",
+            "task": "toy/vqa",
+            "interface": {"inputs": {"images": "image", "questions": "text"}},
+            "lineage": {"paper": "[CITATION NEEDED]", "original_code": "https://example.org"},
+            "licenses": {"code": "MIT", "weights": "MIT", "training_data": "unknown"},
+        }
+    )
+    model.loaded_from = "lab/reader@v1"
+    model.provenance = {"name": "lab/reader@v1", "host": "fs", "revision": "r1", "files": files}
+    store = RunStore(tmp_path / "board-runs")
+    evaluate(model, spec, device="cpu", store=store, catalogs=[catalog])
+    for metric, want in (("exact_match", 0.75), ("exact_match_open", 0.5)):
+        board = BoardSpec.parse(
+            {
+                "name": "toy-vqa",
+                "title": "Toy VQA",
+                "protocol": "toy/vqa@v1",
+                "primary": {"metric": metric},
+                "models": ["lab/reader@v1"],
+                "statistics": {"resamples": 200},
+            }
+        )
+        report = build_board(
+            board,
+            [store],
+            tmp_path / f"board-{metric}",
+            models=lambda name: PublishedModel(card_of_model, dict(files), "r1"),
+            protocol=spec,
+            cards=lambda ref: card,
+        )
+        (row,) = report.rows
+        assert row["primary"] == want and row["rank_group"] == 1
+        low, high = row["ci"]
+        assert 0.0 <= low <= want <= high <= 1.0
+    scored = score_answers(["yes", "red"], ["yes", "red"], metrics=["exact_match_open"])
+    closed, opened = scored.samples["exact_match_open"]
+    assert closed != closed and opened == 1.0  # NaN for the closed question
+
 
 @register_node("vqatest.OneString@1")
 class OneString(Node):

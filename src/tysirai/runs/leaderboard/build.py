@@ -35,6 +35,8 @@ protocol to its run, and `groups` maps each protocol name to the mean of its ave
 An error metric (MAE) ranks the rows lowest first; its per-sample value is the absolute error,
 and a sample without a prediction (no face found, no number given) has none.
 A multi-label board (AUROC) resamples the images and computes AUROC again on each resample.
+A VQA board (`exact_match`, `token_recall`, and their `_closed` and `_open` parts) takes the
+value of each question; a question outside the part of the metric has none.
 
 Each row lists the training datasets of its card (`training`) and flags a training dataset
 that is a test dataset of the board without a declared benchmark part (`test_overlap`).
@@ -72,6 +74,7 @@ from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
+from tysirai.eval.metrics.vqa import VQA_METRICS
 from tysirai.eval.protocol import DETECTION_METRIC, MULTILABEL_METRIC, Protocol, load_protocol
 from tysirai.eval.stats import (
     mean_of_means_ci,
@@ -463,6 +466,12 @@ def _per_sample(
         if metric in NUMERIC_PER_SAMPLE:
             values.append(_errors(part.protocol, records))
             continue
+        if part.protocol.vqa is not None:
+            kinds = None if part.protocol.vqa.kind is None else [r["kind"] for r in records]
+            answers = [r["prediction"] for r in records]
+            vqa = part.protocol.score_vqa(answers, [r["label"] for r in records], kinds)
+            values.append(vqa.samples[metric])
+            continue
         entry = next(d for d in part.protocol.datasets if d.name == dataset)
         scores = part.protocol.score(
             entry, [r["prediction"] for r in records], [r["label"] for r in records]
@@ -731,6 +740,7 @@ def build_board(
         not (detection or multilabel)
         and spec.primary.metric not in PER_SAMPLE
         and spec.primary.metric not in NUMERIC_PER_SAMPLE
+        and spec.primary.metric not in VQA_METRICS
     ):
         raise BoardError([f"no per-sample values for the metric {spec.primary.metric!r}"])
     scored: list[tuple[list[list[str]], list[Any]]]
