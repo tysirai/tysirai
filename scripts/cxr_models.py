@@ -31,6 +31,7 @@ Built on: torch, safetensors, and the nodes of `tysirai.packs.cxr`.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import sys
@@ -47,7 +48,7 @@ from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import make_card
 from tysirai.models.fidelity import check_model, make_fidelity_set
 from tysirai.models.remap import MAP_NAME, rebuild
-from tysirai.models.safety import load_checkpoint
+from tysirai.models.safety import load_checkpoint_bytes
 from tysirai.packs.cxr import NIH14_FINDINGS
 
 PAPERS = (
@@ -187,15 +188,15 @@ def check_rebuild(folder: Path, originals: list[Path], work: Path) -> None:
 
 
 def check_original(state: dict[str, torch.Tensor], original: Path, weights: str) -> None:
-    """The exported state dict must be the release file of the authors, unchanged."""
+    """The exported state dict must be the release file of the authors, unchanged: every
+    tensor, read from the same bytes whose SHA-256 is checked."""
     sha256, module = ORIGINALS[weights]
-    if sha256_file(original) != sha256:
+    raw = original.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != sha256:
         raise SystemExit(f"{original.name}: SHA-256 differs from the release file")
-    reference = load_checkpoint(original, module=module)
-    reference = {k: v for k, v in reference.items() if not k.endswith("num_batches_tracked")}
-    ours = {k: v for k, v in state.items() if not k.endswith("num_batches_tracked")}
-    if reference.keys() != ours.keys() or any(
-        not torch.equal(ours[k], v) for k, v in reference.items()
+    reference = load_checkpoint_bytes(raw, original.name, module=module)
+    if reference.keys() != state.keys() or any(
+        not torch.equal(state[k], v) for k, v in reference.items()
     ):
         raise SystemExit(f"{weights}: the exported weights differ from {original.name}")
 
@@ -215,12 +216,12 @@ def stage(export: Path, staging: Path, originals: Path) -> None:
         thresholds = [info["thresholds"][i] for i in select]
         model = GraphModel(graph(select, thresholds, net, size))
         exported = load_file(export / f"{weights}.safetensors")
-        check_original(exported, originals / info["file"], weights)
         state = {f"executor.nodes.net.net.{k}": v for k, v in exported.items()}
         missing, unexpected = model.load_state_dict(state, strict=False)
         if unexpected or missing:
             raise SystemExit(f"{weights}: missing {missing}, unexpected {unexpected}")
-        with staged(staging / name) as partial:
+        with staged(staging / name) as partial:  # a refused export is never promoted
+            check_original(exported, originals / info["file"], weights)
             folder = model.eval().save_pretrained(partial)
             make_fidelity_set(model, {"images": images}, folder / "fidelity")
             (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
