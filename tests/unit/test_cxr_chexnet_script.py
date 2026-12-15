@@ -1,7 +1,8 @@
 """scripts/cxr_chexnet.py on a synthetic checkpoint with the key names of arnoweng/CheXNet: the
 keys are renamed to those of torchvision, a file with another digest is refused, and `stage`
-writes a model folder that loads and reproduces its fidelity set, replacing an earlier folder
-only once the new one is complete."""
+writes a rebuild repository whose weights `rebuild` makes from the checkpoint (which has no
+`num_batches_tracked`, as torch before 0.4) and which reproduces its fidelity set, replacing an
+earlier folder only once the new one is complete."""
 
 from __future__ import annotations
 
@@ -73,7 +74,7 @@ def test_keys_get_the_names_of_torchvision(checkpoint) -> None:
     assert all(torch.equal(got[k], state[k]) for k in state)
 
 
-def test_stage_writes_a_model_that_passes_its_fidelity_check(
+def test_stage_writes_a_rebuild_model_that_passes_its_fidelity_check(
     checkpoint, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from safetensors.torch import load_file
@@ -85,12 +86,16 @@ def test_stage_writes_a_model_that_passes_its_fidelity_check(
     folder = tmp_path / cxr_chexnet.NAME
     classes = json.loads((folder / "fidelity" / "classes.json").read_text(encoding="utf-8"))
     assert classes == list(NIH14_FINDINGS)
-    weights = load_file(folder / WEIGHTS_NAME)
+    rebuilt = tmp_path / f"{cxr_chexnet.NAME}.rebuilt"
+    assert not (folder / WEIGHTS_NAME).exists()
+    weights = load_file(rebuilt / WEIGHTS_NAME)
     assert torch.equal(
         weights["nodes.net.net.classifier.weight"], checkpoint[1]["classifier.weight"]
     )
-    card, report = check_model(str(folder))
-    assert card.name == f"tysirai/{cxr_chexnet.NAME}"
+    card, report = check_model(str(folder), weights=rebuilt)
+    assert card.name == f"tysirai/{cxr_chexnet.NAME}" and card.kind == "rebuild"
+    assert card.rebuild is not None and card.rebuild.sources is not None
+    assert card.rebuild.sources[0].sha256 == cxr_chexnet.SHA256
     assert report.ok, report
 
     def fail(*args, **kwargs):
@@ -99,10 +104,11 @@ def test_stage_writes_a_model_that_passes_its_fidelity_check(
     monkeypatch.setattr("tysirai.models.cards.make_card", fail)
     with pytest.raises(RuntimeError, match="interrupted"):
         cxr_chexnet.stage(str(checkpoint[0]), str(tmp_path))
-    assert check_model(str(folder))[1].ok  # the earlier complete folder is kept
+    assert check_model(str(folder), weights=rebuilt)[1].ok  # the earlier folder is kept
     assert sorted(p.name for p in tmp_path.iterdir()) == [
         cxr_chexnet.NAME,
         f"{cxr_chexnet.NAME}.partial",
+        f"{cxr_chexnet.NAME}.rebuilt",
     ]
 
 

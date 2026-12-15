@@ -1,6 +1,6 @@
 # Converting original checkpoints
 
-TysirAI models ship their weights as `model.safetensors`. Original checkpoints of other projects are often pickle files (`.pt`, `.pth`, `.bin`, `.ckpt`), and loading a pickle can run code. `tysirai.models.safety` reads them without that risk and converts them to `safetensors`.
+TysirAI models ship their weights as `model.safetensors`. Original checkpoints of other projects are often pickle files (`.pt`, `.pth`, `.pth.tar`, `.bin`, `.ckpt`), and loading a pickle can run code. `tysirai.models.safety` reads them without that risk and converts them to `safetensors`.
 
 ## 1. How a pickle checkpoint is read
 

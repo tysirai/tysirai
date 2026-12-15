@@ -390,7 +390,12 @@ def rebuild(
     if risky:
         raise UntrustedCodeError(f"{CONFIG_NAME} names code that building would run: {risky}")
     model = GraphModel(doc)
-    problems = check_state(state, model.executor.state_dict())
+    expected = model.executor.state_dict()
+    # as BatchNorm does on load: checkpoints of torch before 0.4 have no `num_batches_tracked`
+    for name, tensor in expected.items():
+        if name.endswith(".num_batches_tracked"):
+            state.setdefault(name, tensor)
+    problems = check_state(state, expected)
     if problems:
         raise RemapError(problems)
     model.executor.load_state_dict(state, strict=True)

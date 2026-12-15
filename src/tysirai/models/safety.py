@@ -113,7 +113,9 @@ def _numpy_scalar_globals() -> list[Any]:
 
 
 def _scan(data: bytes, name: str) -> None:
-    result = scan_bytes(io.BytesIO(data), name, Path(name).suffix)
+    # `.pth.tar` (the PyTorch ImageNet example) is a plain torch file, not a tar archive
+    suffix = ".pth" if name.endswith(".pth.tar") else Path(name).suffix
+    result = scan_bytes(io.BytesIO(data), name, suffix)
     if result.scan_err or result.scanned_files == 0:
         raise UnsafeCheckpointError(f"{name}: cannot be scanned as a pickle checkpoint")
     unsafe = sorted(
