@@ -373,7 +373,9 @@ def rebuild(
     given_by: dict[str, str] = {}
     twice: list[str] = []
     for i, (path, source) in enumerate(zip(paths, spec.sources, strict=True)):
-        tensors = load_checkpoint_bytes(originals[i], path.name, key=wmap.key)
+        tensors = load_checkpoint_bytes(
+            originals[i], path.name, key=wmap.key, module=bool(source.module)
+        )
         originals[i] = b""  # loaded: the bytes are not needed again (several large files)
         for key, tensor in sorted(tensors.items()):
             name = (source.prefix or "") + key

@@ -13,8 +13,9 @@ then runs the original library on the same images.
 The weights of the models in `REBUILD` are not published: their folder is a `rebuild`
 repository (docs/rebuild.md) whose weights are made from the release file of TorchXRayVision,
 found in `ORIGINALS_DIR`. The script checks that `rebuild` gives the staged weights and keeps
-them in `<name>.rebuilt`. The DenseNet files of the release are pickled modules, which the safe
-loader refuses, so they cannot be rebuilt this way.
+them in `<name>.rebuilt`. The DenseNet files of the release pickle the whole network: their
+source has `module: true`, and their state dict is read without running the classes of
+TorchXRayVision.
 
 The outputs are the 14 findings of NIH ChestX-ray14 in the order of the protocol
 `cxr/nih14@v1`, picked from the 18 outputs of the network, calibrated as TorchXRayVision does by
@@ -36,6 +37,7 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import torch
 import yaml
@@ -84,9 +86,20 @@ MODELS = {
         "cxr.ResNet50@1", 512,
     ),
 }  # fmt: skip
-# weights name: SHA-256 of the release file; its tensors keep their names under the network node
-REBUILD = {
-    "resnet50-res512-all": "7724248ef6972be85a3e0d2fabe0a561634e11eb776d51b3999682c19fc596d9",
+# weights name: the release file (SHA-256, whole module or not); its tensors keep their names
+# under the network node
+REBUILD: dict[str, dict[str, Any]] = {
+    "nih": {
+        "sha256": "31a5475c6b1383a7edbfcaf96af9ce302eb9969cfe28b6b8b5859afc6f274fdf",
+        "module": True,
+    },
+    "all": {
+        "sha256": "56524913dd16a906422e8d8b66a7a5c46be1d82eb7ac012d8103776f1aa68899",
+        "module": True,
+    },
+    "resnet50-res512-all": {
+        "sha256": "7724248ef6972be85a3e0d2fabe0a561634e11eb776d51b3999682c19fc596d9",
+    },
 }
 RENAMES = [{"rename": {"match": "(.*)", "to": r"nodes.net.net.\1"}}]
 REBUILD_NOTE = (
@@ -193,21 +206,21 @@ def stage(export: Path, staging: Path, originals: Path) -> None:
         missing, unexpected = model.load_state_dict(state, strict=False)
         if unexpected or missing:
             raise SystemExit(f"{weights}: missing {missing}, unexpected {unexpected}")
-        sha256 = REBUILD.get(weights)
+        original = REBUILD.get(weights)
         with tempfile.TemporaryDirectory(dir=staging, prefix=f"{name}.run-") as work:
             with staged(staging / name) as partial:
                 folder = model.eval().save_pretrained(partial)
                 make_fidelity_set(model, {"images": images}, folder / "fidelity")
                 (folder / "fidelity" / "classes.json").write_text(json.dumps(list(NIH14_FINDINGS)))
-                if sha256:
+                if original:
                     detach(folder, RENAMES, Path(work))
-                source = {"url": RELEASE + info["file"], "sha256": sha256}
-                spec = {"method": "remap", "sources": [source], "map": MAP_NAME} if sha256 else None
+                sources = [{"url": RELEASE + info["file"], **(original or {})}]
+                spec = {"method": "remap", "sources": sources, "map": MAP_NAME}
                 make_card(
                     folder,
                     name=f"tysirai/{name}",
                     version="v1",
-                    rebuild=spec,
+                    rebuild=spec if original else None,
                     licenses={"code": "Apache-2.0", "weights": "unknown", "training_data": "mixed"},
                     lineage={
                         "paper": PAPERS,
@@ -223,12 +236,12 @@ def stage(export: Path, staging: Path, originals: Path) -> None:
                         note,
                         "The weights license is not stated by TorchXRayVision; asked in "
                         "mlmed/torchxrayvision#206.",
-                        *([REBUILD_NOTE] if sha256 else []),
+                        *([REBUILD_NOTE] if original else []),
                     ],
                 ).save(folder)
-                if sha256:  # verified before `staged` promotes the folder
+                if original:  # verified before `staged` promotes the folder
                     check_rebuild(folder, [originals / info["file"]], Path(work))
-            if sha256:  # after the repository: a failed run keeps both earlier folders
+            if original:  # after the repository: a failed run keeps both earlier folders
                 keep(Path(work), staging / f"{name}.rebuilt")
         print(name, staging / name)
 

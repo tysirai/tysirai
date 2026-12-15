@@ -148,6 +148,9 @@ class Source(_Strict):
     prefix: NonEmpty | None = None
     """Prepended to every tensor name of this file before the weight map runs (`M0.`), so
     that files with the same tensor names do not collide."""
+    module: bool | None = None
+    """`true` when the file pickles a whole `torch.nn.Module`: its state dict is read without
+    running its classes (`models.safety`, `module=True`). Left out otherwise."""
 
 
 class Rebuild(_Strict):
