@@ -1,0 +1,10 @@
+# Taxonomy of the histopathology pack (#362). A model gives one class per H&E patch
+# (multi-class, or two classes for PCam). The models are listed in #362.
+schema: taxonomy/1
+version: 1
+tasks:
+  medical/classification/multiclass:
+    roles:
+      backbone: [vit, cnn, vlm]
+      head: [linear]
+methods: []
