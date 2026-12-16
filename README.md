@@ -1,5 +1,7 @@
 # TysirAI
 
+<!-- mcp-name: io.github.tysirai/tysirai -->
+
 <p align="center">
   <a href="https://pypi.org/project/tysirai/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/tysirai?logo=pypi&amp;logoColor=white"></a>
   <a href="https://pypi.org/project/tysirai/"><img alt="PyPI downloads" src="https://img.shields.io/pypi/dm/tysirai?logo=pypi&amp;logoColor=white"></a>

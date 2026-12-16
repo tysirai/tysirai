@@ -87,3 +87,19 @@ async def main():
 
 asyncio.run(main())
 ```
+
+## 6. MCP Registry entry
+
+The server is listed in the official [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.tysirai/tysirai`, from version 0.1.3. The registry is in preview: its entries and format may change.
+
+1. `server.json`, at the root of the repository, describes the entry: the PyPI package `tysirai`, started by `uvx` with `--with "mcp>=2.3" --with "pillow>=10.1"` (the `mcp` extra), the argument `mcp` and the optional, repeatable `--root`, over stdio.
+2. The registry checks that the package belongs to the entry from the line `<!-- mcp-name: io.github.tysirai/tysirai -->` of `README.md`, which is the PyPI description of each version.
+3. The release workflow publishes the entry after PyPI: the job `mcp-registry` checks the signature of a pinned `mcp-publisher` with cosign, sets the version of `server.json` to the released version, logs in with GitHub OIDC and publishes. No secret is stored.
+4. With the entry, a client of the registry starts the server as
+
+    ```bash
+    uvx --with "mcp>=2.3" --with "pillow>=10.1" tysirai mcp --root /path/to/images
+    ```
+
+    The models it runs may need more extras (`vision`, `vlm`, `face`): add them with more `--with` arguments, or install `tysirai` with its extras and start `tysirai mcp`.
+

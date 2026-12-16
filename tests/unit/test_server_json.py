@@ -1,0 +1,20 @@
+"""server.json, the entry of the MCP Registry (docs/mcp.md, Section 6)."""
+
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_server_json_matches_the_readme_and_the_registry_rules() -> None:
+    entry = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    names = re.findall(r"mcp-name: (\S+) -->", readme)
+    assert names == [entry["name"]]
+    assert entry["name"].startswith("io.github.tysirai/")
+    assert len(entry["description"]) <= 100  # longer descriptions fail the registry check
+    (package,) = entry["packages"]
+    assert package["registryType"] == "pypi" and package["identifier"] == "tysirai"
+    assert package["version"] == entry["version"]
+    assert package["packageArguments"][0] == {"type": "positional", "value": "mcp"}
