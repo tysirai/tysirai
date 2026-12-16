@@ -31,7 +31,7 @@ optimizer: {name: adadelta, lr: 1.0}
 schedule: {name: constant}
 steps: 300000
 batch_size: 192                     # the global batch of a step, over every process
-device_batch_size: 96               # optional: the batch of one pass on one process
+device_batch_size: 48               # optional: the batch of one pass on one process
 seed: 0
 precision: "no"                     # no, fp16 or bf16
 grad_clip: 5.0
