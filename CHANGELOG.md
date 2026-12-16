@@ -4,6 +4,119 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-16
+
+### Added
+
+- Chest X-ray pack `tysirai.packs.cxr` (#331, #334, #335, #336, #339, #337,
+  [chest X-ray models](docs/cxr-models.md)): the label reader `cxr.nih14` (the 14 findings of
+  NIH ChestX-ray14 in the order of the protocol `cxr/nih14@v1`) and the split of every image
+  from the official lists, and the nodes of six models, each checked against its original
+  code on a fidelity set: the TorchXRayVision DenseNet-121 (NIH and All) and ResNet-50 at
+  512 px, CheXNet with its ten-crop test, BiomedCLIP (zero-shot, prompt pairs) and CheXzero
+  (an ensemble of 10 CLIP models, zero-shot). The `cxr` extra installs what they need, and
+  `medical/classification/multilabel` maps to the Hub task `image-classification`.
+- Chest X-ray models on the Hub (#347, #349, #351, #353, [chest X-ray models](docs/cxr-models.md),
+  Sections 3 to 6): the three TorchXRayVision models with their weights at `@v3` (CC BY 4.0,
+  stated by TorchXRayVision), BiomedCLIP hosted at `@v2`, and CheXNet and CheXzero as `rebuild`
+  repositories whose weights are made from the original files with `tysirai models rebuild`.
+  The v2 and v3 cards give a tolerance for `multilabel:logits`. The catalog adds the chest X-ray
+  board.
+- Multi-label classification (#321, #330, [training](docs/training.md),
+  [protocols](docs/protocols.md), Section 12): the semantic tags `multilabel.logits`,
+  `multilabel.probs` and `multilabel.labels`; the loss `bce`, with missing labels skipped and
+  uncertain labels skipped or counted as 0 or 1 (`loss.uncertain`); validation and epoch
+  selection by `auroc_mean`; protocols with a `multilabel` section and the metrics
+  `auroc_mean` (with a bootstrap interval) and `auroc_<class>`.
+- Multi-label boards and the chest X-ray Space (#332, [leaderboards](docs/leaderboards.md),
+  Section 4): a board on AUROC resamples the images; each row gives the training data of its
+  card, and a model whose training data includes a test dataset of the board is marked with a
+  dagger (`test_overlap`).
+- `vlm.YesNoScore@1` (#342, #343, [VLM](docs/vlm.md)): a VLM scores each class of a multi-label
+  task by a yes/no question, as `sigmoid(log P(yes) - log P(no))` at the first answer token,
+  without generation. `scripts/cxr_vlms.py` writes and stages the chest X-ray VLMs with the
+  prompt `cxr_yesno_v1`.
+- Rebuild from pickled networks (#339, #347, #349, [rebuild](docs/rebuild.md),
+  [converting checkpoints](docs/converting-checkpoints.md), Section 1.1):
+  `load_checkpoint(..., module=True)` reads a file that pickles a whole network without running
+  any code of its classes, and a rebuild source of a model card takes `module: true`. The
+  safety scan reads `.pth.tar` files, and `rebuild` fills a missing `num_batches_tracked`
+  (checkpoints of torch before 0.4) and uses less memory.
+- Visual question answering (#344, #345, [protocols](docs/protocols.md), Section 14): a `vqa`
+  protocol section feeds two model inputs (images and questions) and scores `exact_match` and
+  `token_recall`, also over the closed and open questions. Nodes `vlm.QuestionPrompt@1` and, in
+  the new pack `medvqa`, `medvqa.AnswerParser@1`. A card variant with `format: records` names a
+  reader registered by a pack, for datasets with several samples per image; `medvqa.slake`
+  reads SLAKE. The catalog adds the VQA-RAD and SLAKE cards and the protocols
+  `medvqa/vqa-rad@v1` and `medvqa/slake@v1`.
+- Medical VQA models and boards (#346, #352, [VLM](docs/vlm.md), Section 5,
+  [fidelity](docs/fidelity.md)): fidelity sets take text inputs (`inputs.json`);
+  `scripts/medvqa_vlms.py` writes and stages the VLMs; boards rank VQA runs with a bootstrap
+  interval. The catalog adds the VQA-RAD and SLAKE boards with five VLMs published as v1.
+- `tysirai export` (#327, #329, [export](docs/export.md)): writes the network of a published
+  model to ONNX, or to TensorFlow Lite with `--to tflite`, with the existing converters, and
+  checks it on the fidelity set of the model; a failed check writes nothing. A manual workflow
+  (Actions > Export a model) exports a model on a GitHub runner. Extras `onnx` and `tflite`.
+- GitHub Action (#323, [GitHub Action](docs/github-action.md)): `uses: tysirai/tysirai@<tag>`
+  evaluates a model on a protocol and gives the run id, the results file and a summary table.
+- MCP server (#310, #313, #314, #329, #360, [MCP](docs/mcp.md)): `search` filters models by the
+  license of their weights; `compose` fills the slots of a stack with pinned models, and `run`
+  runs it with the provenance of each component; with `--allow-stream`, stream sessions run a
+  pipeline in the background (`stream_start`, `stream_read`, `stream_command`, `stream_stop`);
+  with `--allow-export`, the `export` tool. The server is listed in the MCP Registry as
+  `io.github.tysirai/tysirai` (`server.json`), published by the release workflow from this
+  version on (Section 6).
+- Stream executor (#309, #311, #312, [graph format](docs/graph-format.md), Section 7.1): a
+  batching executor reads `CONSTANT` keys and joins other streaming keys to the items of its
+  batch, and an executor without a streaming input runs on its constants each time one changes.
+- Pipelines ([pipelines](docs/pipelines.md)): several sources in one file, read in lockstep
+  (#307); the live command `cancel` and `swap KEY VALUE`, through
+  `StreamExecutor.swap_constant` (#306); `io.Video@2`, which reads the frame rate of a camera
+  (`io.Video@1` gives 30) (#302).
+- Trainer ([training](docs/training.md)): several GPUs with DDP under `accelerate launch`, with
+  `device_batch_size` for gradient accumulation, and checkpoints with the random states of
+  every process (#315, #316, Section 3.1); validation of more than two classes (`accuracy`,
+  `f1_macro`) and the losses `l1` and `mse`, validated by `mae` (#300); the torchvision v2
+  transforms in `data.augment.transforms`, seeded per row (#304); the SHA-256 of the ids files
+  in `ids.json`, checked on resume (#297).
+- Energy in `tysirai benchmark-latency` (#338, #340, [evaluation](docs/evaluation.md),
+  Section 4): `joules_per_crop` and `mean_power_w`, read through xpustat (`monitor` extra);
+  `null` when the device has no counter.
+- `video.SampleOrPad@1` takes `size`, so clips of several frame sizes make one batch (#301,
+  [video nodes](docs/video-nodes.md), Section 1).
+- APPA-REAL: the label reader of the age pack reads the real age and the extended annotations
+  (`gender`, `race`, `makeup`, `time`, `happiness`) when the copy has their files (#308,
+  [dataset cards](docs/dataset-cards.md)).
+- Release files carry build provenance attestations, checked with `gh attestation verify`
+  (#322, [installation](docs/installation.md), Section 5).
+- Issue forms: "Request a dataset", and the age and face detection boards in "Request a model"
+  (#317, #320).
+
+### Changed
+
+- `tysirai.data.audio.read_wav` decodes with soundfile, so 8 and 24-bit PCM and FLAC are read;
+  the `audio` extra names `soundfile` (#299).
+- Prefix cache: padded prefixes (all-faces mode) are read from the cache instead of run again
+  (#305, [protocols](docs/protocols.md)).
+- README: a row of badges and a contributors section (#319, #333).
+- Docs: age results on the official AgeDB release (#328, [age results](docs/age-results.md),
+  Section 2.1); the STR comparison table renders and the reproduce section covers all 30 models
+  (#325, [STR results](docs/str-results.md)); medical VQA results of ten VLMs on VQA-RAD and
+  SLAKE (#355, #357, [VLM](docs/vlm.md), Section 5); chest X-ray results of the zero-shot VLMs
+  on `cxr/nih14@v1` (#359, [chest X-ray models](docs/cxr-models.md), Section 7).
+
+### Fixed
+
+- Composition keeps the `runtime` section of a stack, with component outputs in `edges` and
+  `taps` mapped to their inlined producers (#303, [graph format](docs/graph-format.md),
+  Section 9).
+- Trainer: `data.filter_targets` counts the frames of the loss per image size when there is no
+  `data.resize`; a target that did not fit a narrower image could stop the CTC training (#298).
+- Stream executor: closing a run early closes the indexed run at once, instead of at garbage
+  collection (#341).
+- Hub export: the README metadata `datasets` keeps only Hub dataset ids; the Hub refused a
+  README with plain names (#348).
+
 ## [0.1.2] - 2026-12-13
 
 ### Added
