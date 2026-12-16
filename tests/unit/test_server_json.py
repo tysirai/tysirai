@@ -18,3 +18,5 @@ def test_server_json_matches_the_readme_and_the_registry_rules() -> None:
     assert package["registryType"] == "pypi" and package["identifier"] == "tysirai"
     assert package["version"] == entry["version"]
     assert package["packageArguments"][0] == {"type": "positional", "value": "mcp"}
+    root = package["packageArguments"][1]
+    assert root["name"] == "--root" and root["isRequired"]  # tysirai mcp needs a root

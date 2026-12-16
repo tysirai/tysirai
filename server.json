@@ -26,9 +26,9 @@
         {
           "type": "named",
           "name": "--root",
-          "description": "A folder whose image and graph files the tools may read; can be given several times.",
+          "description": "A folder whose image and graph files the tools may read (at least one); can be given several times.",
           "valueHint": "directory",
-          "isRequired": false,
+          "isRequired": true,
           "isRepeated": true
         }
       ]
