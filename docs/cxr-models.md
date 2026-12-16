@@ -80,3 +80,24 @@ Three classifiers of TorchXRayVision (Cohen et al., arXiv:2111.00595 and arXiv:2
     The files are given in the order of the card (sorted names); each one is checked against its SHA-256 and read with the safe loader.
 4. `scripts/cxr_chexzero_original.py tokens` writes the token ids of the prompts with the tokenizer of the repository; `scripts/cxr_chexzero.py` builds the model from the 10 files, writes the folder, the fidelity set and the card, and checks that `rebuild` gives the same weights.
 5. The port was checked against the original code: `scripts/cxr_chexzero_original.py check` prepares the fidelity images as `data_process.preprocess` and `zero_shot.make` do, runs `zero_shot.run_softmax_eval` with each of the 10 models and averages them. The largest difference of `multilabel:probs` was 1.2e-7, within the tolerance of the card (1e-5).
+
+## 7. VLMs, zero-shot yes/no
+
+General vision-language models score the 14 findings zero-shot with `vlm.YesNoScore@1` (`catalog/configs/cxr/vlms.yaml`, built with `scripts/cxr_vlms.py`): each image, resized to 448 x 448, is asked one question per finding with the prompt `cxr_yesno_v1`, and the score of a finding is the probability of "yes" against "no" at the first answer token ([VLMs](vlm.md), item 6). The weights stay in their own repositories at a pinned commit.
+
+1. Results on the official test split (`cxr/nih14@v1`, 25,596 images), mean AUROC over the 14 findings with its 95% bootstrap interval, one run per model on an AMD Instinct MI300X (`bfloat16`, 112 conversations at once); no image failed.
+
+| Model | Mean AUROC | 95% interval | Hours |
+|---|---|---|---|
+| Qwen3-VL-2B | 0.623 | [0.617, 0.629] | 1.0 |
+| Qwen3-VL-8B | 0.631 | [0.626, 0.637] | 1.8 |
+| Qwen2.5-VL-7B | 0.562 | [0.555, 0.568] | 2.9 |
+| InternVL3-8B | 0.642 | [0.637, 0.647] | 1.4 |
+| Qwen3-VL-30B-A3B | **0.675** | [0.670, 0.680] | 1.7 |
+| Qwen3-VL-32B | 0.647 | [0.641, 0.652] | 4.1 |
+| Qwen2.5-VL-32B | 0.574 | [0.567, 0.580] | 6.4 |
+| InternVL3-38B | 0.633 | [0.627, 0.639] | 7.0 |
+
+2. We can observe that every VLM is far below the trained classifiers of sections 3 and 4 and below CheXzero (section 6): a general VLM asked yes or no ranks the findings only a little better than chance. Size helps little: the best model is the 30B mixture of experts with 3B active parameters, and the Qwen2.5-VL models stay below the Qwen3-VL ones at every size.
+3. The hours are the wall time of the evaluation. The Qwen2.5-VL-32B run was paused for about 30 minutes, which is counted.
+
