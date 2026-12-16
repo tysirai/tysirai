@@ -92,6 +92,17 @@ Five VLMs of the STR board answer the medical VQA protocols `medvqa/vqa-rad@v1` 
 | LLaVA-NeXT (Mistral 7B) | 0.419 | 0.629 | 0.155 | 0.380 | 0.565 | 0.260 |
 
 7. We can observe that closed questions (yes/no and other fixed choices) are answered far better than open ones by every model, and that exact match is strict for open answers: a correct answer worded differently counts as wrong. InternVL3-8B leads on SLAKE; on VQA-RAD, Qwen2.5-VL-7B and InternVL3-8B tie overall, with InternVL3-8B better on closed and Qwen2.5-VL-7B on open questions.
+8. Larger VLMs. Five larger VLMs have configs too (Qwen3-VL-32B, Qwen3-VL-30B-A3B, Qwen2.5-VL-32B, InternVL3-38B and Qwen2.5-VL-72B, at the commits of their chest X-ray runs), not yet published. One run per model on an AMD Instinct MI300X, the same prompt and parser, exact match:
+
+| Model | VQA-RAD | closed | open | SLAKE | closed | open |
+|---|---|---|---|---|---|---|
+| Qwen3-VL-32B | 0.550 | 0.753 | 0.295 | 0.626 | 0.796 | 0.516 |
+| Qwen3-VL-30B-A3B | 0.594 | 0.837 | 0.290 | 0.620 | 0.825 | 0.488 |
+| Qwen2.5-VL-32B | **0.654** | 0.853 | **0.405** | 0.599 | 0.827 | 0.453 |
+| InternVL3-38B | 0.565 | 0.793 | 0.280 | 0.616 | 0.764 | 0.521 |
+| Qwen2.5-VL-72B | 0.623 | 0.853 | 0.335 | 0.629 | **0.849** | 0.487 |
+
+9. We can observe that size helps on VQA-RAD (Qwen2.5-VL-32B reaches 0.654, against 0.539 for the best small model) but less on SLAKE, where InternVL3-8B (0.662) stays ahead of every larger model. The 72B model does not beat the 32B model of the same family on VQA-RAD.
 
 ## 6. Run identity
 
