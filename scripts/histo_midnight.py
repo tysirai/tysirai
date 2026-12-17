@@ -112,8 +112,9 @@ def stage(snapshot: Path, staging: Path) -> None:
     want = original(snapshot, images)
     diff = float((ours - want).abs().max())
     print(f"features {tuple(ours.shape)}, max difference to the original {diff:.2e}")
-    if diff > TOLERANCES["features"]["atol"]:
-        raise SystemExit("the features differ from the original model")
+    finite = bool(ours.isfinite().all() and want.isfinite().all())
+    if not finite or not diff <= TOLERANCES["features"]["atol"]:
+        raise SystemExit("the features differ from the original model, or are not finite")
     with staged(Path(staging) / NAME) as partial:
         folder = model.save_pretrained(partial)
         make_fidelity_set(model, {"images": images}, folder / "fidelity")

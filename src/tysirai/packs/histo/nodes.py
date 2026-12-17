@@ -66,7 +66,7 @@ class DINOv2(Node):
         try:
             from transformers import Dinov2Config, Dinov2Model
         except ImportError as exc:  # pragma: no cover - depends on the environment
-            raise ImportError("histo.DINOv2@1 needs transformers: pip install transformers") from exc
+            raise ImportError("histo.DINOv2@1 needs transformers: tysirai[vlm]") from exc
 
         self.net = Dinov2Model(Dinov2Config(**config))
 
