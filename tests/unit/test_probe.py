@@ -1,0 +1,263 @@
+"""Linear probe (#362): features cached once, a logistic regression fitted on them, and the
+saved graph (encoder, then cls.LinearHead@1) giving the probabilities of scikit-learn."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import numpy as np
+import pytest
+import torch
+
+from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.scanner import Registry, scan
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+from tysirai.data.loaders import register_labels
+from tysirai.hosts.integrity import sha256_file
+from tysirai.train.features import split_features
+from tysirai.train.probe import ProbeRecipe, fit_probe, is_probe_recipe
+
+pytest.importorskip("sklearn")
+pytest.importorskip("datasets")
+
+
+@register_node("probetest.Means@1")
+class Means(Node):
+    """Features: the mean of each colour channel, in [0, 1]."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", 3, semantic="features")}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.scale = torch.nn.Parameter(torch.tensor(1.0 / 255))  # a weight to copy
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"features": inputs["images"].float().mean(dim=(2, 3)) * self.scale}
+
+
+def read_colours(root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
+    table = json.loads((root / "labels.json").read_text(encoding="utf-8"))
+    return {rel: {"colour": table[rel]} for rel in files}
+
+
+register_labels("probetest.labels", read_colours)
+
+
+def dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, classes: int = 3) -> Path:
+    """60 patches per split; class k is brightest in channel k, with noise."""
+    image = pytest.importorskip("PIL.Image")
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    copy = tmp_path / "data" / "Colours"
+    rng = np.random.default_rng(0)
+    labels, splits = {}, {}
+    for split in ("train", "test"):
+        (copy / split).mkdir(parents=True)
+        splits[split] = []
+        for i in range(60):
+            k = i % classes
+            colour = rng.integers(40, 120, 3)
+            colour[k] += 100
+            rel = f"{split}/{i:03d}.png"
+            image.new("RGB", (8, 8), color=tuple(int(c) for c in colour)).save(copy / rel)
+            labels[rel], splits[split] = k, [*splits[split], rel]
+    (copy / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+    card = DatasetCard.parse(
+        {
+            "name": "lab/Colours",
+            "version": "v1",
+            "title": "Colours",
+            "tasks": ["toy/colours"],
+            "license": {
+                "name": "unknown",
+                "redistribution": "unstated",
+                "commercial": "unstated",
+                "checked": "2026-12-17",
+            },
+            "acquire": {"access": "open", "source": "https://example.org"},
+            "governance": {"access": "public", "allowed_uses": ["research"]},
+            "samples": {"id": "{path}", "media": {"image": "image"}},
+            "layers": {"colour": {"type": "cls.label", "scheme": f"{classes} colours"}},
+            "splits": {s: {"size": len(r)} for s, r in splits.items()},
+            "variants": {
+                "folder": {
+                    "format": "image-folder",
+                    "labels": "probetest.labels",
+                    "columns": {"image": "path", "colour": "colour"},
+                    "splits": splits,
+                    "files": {r: sha256_file(copy / r) for rels in splits.values() for r in rels},
+                }
+            },
+        }
+    )
+    catalog = tmp_path / "catalog"
+    card.save(catalog / "Colours")
+    registry = Registry()
+    registry.update(scan([copy], [card], registry), [copy])
+    registry.save()
+    core = tmp_path / "core"
+    core.mkdir()
+    (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
+    encoder = tmp_path / "encoder.json"
+    encoder.write_text(
+        json.dumps(
+            {
+                "schema": "graph/1",
+                "inputs": {"images": "image"},
+                "nodes": {"enc": {"type": "probetest.Means@1", "inputs": {"images": "images"}}},
+                "outputs": {"features": "enc:features"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return catalog
+
+
+def recipe(tmp_path: Path, classes: int = 3, **extra: Any) -> ProbeRecipe:
+    return ProbeRecipe.model_validate(
+        {
+            "recipe": "probe/1",
+            "model": str(tmp_path / "encoder.json"),
+            "features": "enc:features",
+            "data": {
+                "train": [{"dataset": "lab/Colours@v1", "split": "train"}],
+                "target": "colour",
+            },
+            "classes": classes,
+            "C": [0.01, 1.0, 100.0],
+            "holdout": 0.25,
+            **extra,
+        }
+    )
+
+
+def test_the_probe_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sklearn.linear_model import LogisticRegression
+
+    catalog = dataset(tmp_path, monkeypatch)
+    spec = recipe(tmp_path)
+    folder = fit_probe(spec, tmp_path / "out", catalogs=[catalog])
+    record = json.loads((tmp_path / "out" / "probe.json").read_text(encoding="utf-8"))
+    assert record["C"] in spec.C and record["train_rows"] == 60 and record["select"]["rows"] == 15
+    model = GraphModel.from_pretrained(folder)
+    assert set(model.document.outputs) == {"cls:logits", "cls:probs", "cls:label"}
+
+    # the saved graph gives the probabilities of scikit-learn on standardized features
+    from tysirai.train.probe import _encoder
+
+    encoder = _encoder(spec.model, trust_code=False)
+    found = split_features(encoder, "enc:features", "lab/Colours@v1", "test", target="colour",
+                           catalogs=[catalog])  # fmt: skip
+    train = split_features(encoder, "enc:features", "lab/Colours@v1", "train", target="colour",
+                           catalogs=[catalog])  # fmt: skip
+    assert train.cached and not found.cached  # the fit read the train split only
+    mean, std = train.features.mean(axis=0), train.features.std(axis=0)
+    clf = LogisticRegression(C=record["C"], max_iter=1000, random_state=0)
+    clf.fit((train.features - mean) / std, train.targets)
+    want = clf.predict_proba((found.features - mean) / std)
+    from PIL import Image
+
+    copy = tmp_path / "data" / "Colours"
+    images = torch.stack(
+        [
+            torch.from_numpy(np.array(Image.open(copy / sid).convert("RGB"))).permute(2, 0, 1)
+            for sid in found.ids
+        ]
+    )
+    with torch.inference_mode():
+        probs = model(images=images)["cls:probs"].numpy()
+    assert np.abs(probs - want).max() < 1e-4
+    assert (probs.argmax(axis=1) == found.targets).mean() > 0.9
+
+
+def test_the_cache_and_two_classes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    catalog = dataset(tmp_path, monkeypatch, classes=2)
+    spec = recipe(tmp_path, classes=2)
+    first = fit_probe(spec, tmp_path / "a", catalogs=[catalog])
+    cached = list((tmp_path / "cache" / "features").glob("*.npz"))
+    assert len(cached) == 1  # one split read, once
+    fit_probe(spec, tmp_path / "b", catalogs=[catalog])
+    assert list((tmp_path / "cache" / "features").glob("*.npz")) == cached
+    model = GraphModel.from_pretrained(first)
+    weight = model.executor.node("probe").fc.weight
+    assert tuple(weight.shape) == (2, 3)  # one row per class, as cls.LinearHead@1 takes them
+    with pytest.raises(FileExistsError):
+        fit_probe(spec, tmp_path / "a", catalogs=[catalog])
+
+
+def test_recipes_are_checked(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="node:port"):
+        recipe(tmp_path, features="enc")
+    with pytest.raises(ValueError, match="positive"):
+        recipe(tmp_path, C=[0.0])
+    path = tmp_path / "r.yaml"
+    path.write_text("recipe: probe/1\n", encoding="utf-8")
+    assert is_probe_recipe(path)
+    path.write_text("recipe: recipe/1\n", encoding="utf-8")
+    assert not is_probe_recipe(path)
+
+
+def test_cached_features_take_the_labels_as_read_now(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train.probe import _encoder
+
+    catalog = dataset(tmp_path, monkeypatch)
+    encoder = _encoder(str(tmp_path / "encoder.json"), trust_code=False)
+    args = ("enc:features", "lab/Colours@v1", "test")
+    first = split_features(encoder, *args, target="colour", catalogs=[catalog])
+    table = tmp_path / "data" / "Colours" / "labels.json"
+    labels = json.loads(table.read_text(encoding="utf-8"))
+    table.write_text(json.dumps({k: 0 for k in labels}), encoding="utf-8")  # outside the files
+    again = split_features(encoder, *args, target="colour", catalogs=[catalog])
+    assert again.cached and np.array_equal(again.features, first.features)
+    assert first.targets.any() and not again.targets.any()
+
+
+def test_a_node_without_loaded_weights_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train.probe import _encoder
+
+    catalog = dataset(tmp_path, monkeypatch)
+    path = tmp_path / "encoder.json"
+    graph = json.loads(path.read_text(encoding="utf-8"))
+    graph["nodes"]["latent"] = {"type": "probetest.Means@1", "inputs": {"images": "images"}}
+    path.write_text(json.dumps(graph), encoding="utf-8")
+    encoder = _encoder(str(path), trust_code=False)
+    with pytest.raises(ValueError, match="does not run"):
+        split_features(encoder, "latent:features", "lab/Colours@v1", "test", target="colour",
+                       catalogs=[catalog])  # fmt: skip
+
+
+def test_overlap_unreadable_cache_and_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = dataset(tmp_path, monkeypatch)
+    split = [{"dataset": "lab/Colours@v1", "split": "train"}]
+    data = {"train": split, "val": split, "target": "colour"}
+    with pytest.raises(ValueError, match="also training rows"):
+        fit_probe(recipe(tmp_path, data=data), tmp_path / "out", catalogs=[catalog])
+    unversioned = {
+        **data,
+        "val": [{"dataset": "lab/Colours", "split": "train"}],
+    }  # one card, two names
+    with pytest.raises(ValueError, match="also training rows"), pytest.warns(match="no version"):
+        fit_probe(recipe(tmp_path, data=unversioned), tmp_path / "out", catalogs=[catalog])
+    twice = {"train": split + split, "target": "colour"}
+    with pytest.raises(ValueError, match="read twice"):  # the holdout could split a sample
+        fit_probe(recipe(tmp_path, data=twice), tmp_path / "out", catalogs=[catalog])
+    assert not (tmp_path / "out").exists()
+    (entry,) = (tmp_path / "cache" / "features").glob("*.npz")
+    entry.write_bytes(b"")  # an empty file: np.load raises EOFError
+    folder = fit_probe(recipe(tmp_path), tmp_path / "out", catalogs=[catalog])
+    assert folder == tmp_path / "out" / "model" and (tmp_path / "out" / "probe.json").is_file()
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".out.")) == []

@@ -1,0 +1,285 @@
+"""Linear probe: a logistic regression on the features of a frozen encoder, saved as a plain
+graph model (the encoder, then `cls.LinearHead@1`).
+
+    recipe: probe/1
+    model: tysirai/Midnight-12k@v1     # the encoder: a model name, a file:// folder, a graph file
+    features: encoder:features         # the node:port read as features, (B, D)
+    data:
+      train: [{dataset: tysirai/NCT-CRC-HE-Cls@v1, split: train}]
+      val: []                          # empty: `holdout` of the training rows choose C
+      media: image
+      target: tissue
+    classes: 9                         # the labels are the class numbers 0 to classes - 1
+    C: [0.001, 0.01, 0.1, 1.0, 10.0]   # inverse regularization strengths tried
+    select: balanced_accuracy          # or accuracy, f1_macro: the value of C kept
+    holdout: 0.1
+    max_iter: 1000
+    seed: 0
+
+1. The features of every split are computed once with the encoder frozen and cached
+   (`tysirai.train.features`).
+2. The features are standardized (mean and standard deviation of the training rows), then
+   scikit-learn `LogisticRegression` (L-BFGS, multinomial) is fitted for each `C` on the
+   training rows, without the validation rows (the `val` splits, or `holdout` of the training
+   rows drawn with `seed`). The `C` with the best `select` on the validation rows is kept,
+   the first on ties, and the head is fitted again with it on all training rows.
+3. The standardization is folded into the linear layer (`W / s`, `b - W m / s`), so the saved
+   graph is the encoder and one `cls.LinearHead@1` reading the raw features; its outputs are
+   `cls:logits`, `cls:probs` and `cls:label`.
+
+`OUT/model` is the model folder; `OUT/probe.json` records the recipe, the score of each `C`,
+the `C` kept, the feature cache keys and the environment.
+
+Built on: scikit-learn, numpy, torch.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Any, Literal
+
+import numpy as np
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from tysirai.train.recipe import TrainSplit
+
+__all__ = ["HEAD", "ProbeData", "ProbeRecipe", "fit_probe", "is_probe_recipe", "load_probe_recipe"]
+
+HEAD = "probe"
+"""Graph node name of the fitted head."""
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ProbeData(_Strict):
+    train: list[TrainSplit] = Field(min_length=1)
+    val: list[TrainSplit] = Field(default_factory=list)
+    media: str = "image"
+    target: str = "label"
+
+
+class ProbeRecipe(_Strict):
+    recipe: Literal["probe/1"]
+    model: str
+    features: str
+    """`node:port` of the encoder output read as features."""
+    data: ProbeData
+    classes: int = Field(ge=2)
+    C: list[float] = Field(default=[1.0], min_length=1)
+    select: Literal["balanced_accuracy", "accuracy", "f1_macro"] = "balanced_accuracy"
+    holdout: float = Field(default=0.1, gt=0, lt=1)
+    max_iter: int = Field(default=1000, gt=0)
+    seed: int = 0
+    batch_size: int = Field(default=64, gt=0)
+
+    @model_validator(mode="after")
+    def _check(self) -> ProbeRecipe:
+        if ":" not in self.features:
+            raise ValueError(f"features: expected 'node:port', got {self.features!r}")
+        if any(c <= 0 for c in self.C):
+            raise ValueError("C: the values are positive")
+        if any(s.ids for s in self.data.train + self.data.val):
+            raise ValueError("data: ids lists are not read by probe recipes")
+        return self
+
+
+def is_probe_recipe(path: str | Path) -> bool:
+    """Whether the recipe file at `path` is a `probe/1` recipe."""
+    try:
+        data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return False
+    return isinstance(data, dict) and data.get("recipe") == "probe/1"
+
+
+def load_probe_recipe(path: str | Path) -> ProbeRecipe:
+    return ProbeRecipe.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+
+
+def fit_probe(
+    recipe: ProbeRecipe,
+    out: str | Path,
+    *,
+    device: str = "cpu",
+    trust_code: bool = False,
+    catalogs: list[Path] | None = None,
+) -> Path:
+    """Fit the probe of `recipe`; return the folder of the saved model (`OUT/model`)."""
+    from tysirai import __version__
+    from tysirai.eval.metrics.multiclass import multiclass_scores
+    from tysirai.runs.provenance import environment
+    from tysirai.train.features import split_features
+
+    target = Path(out)
+    if target.exists() and any(target.iterdir()):
+        raise FileExistsError(f"{target} is not empty")
+    encoder = _encoder(recipe.model, trust_code)
+
+    def read(
+        splits: list[TrainSplit],
+    ) -> tuple[np.ndarray, np.ndarray, list[str], set[tuple[str, str, str]]]:
+        parts = [
+            split_features(
+                encoder,
+                recipe.features,
+                s.dataset,
+                s.split,
+                media=recipe.data.media,
+                target=recipe.data.target,
+                batch_size=recipe.batch_size,
+                device=device,
+                catalogs=catalogs,
+            )
+            for s in splits
+        ]
+        x = np.concatenate([p.features for p in parts])
+        y = _labels(np.concatenate([p.targets for p in parts]), recipe.classes)
+        rows = [(p.source, s.split, i) for s, p in zip(splits, parts, strict=True) for i in p.ids]
+        ids = set(rows)  # by resolved card, so `name` and `name@v1` are one dataset
+        if len(ids) != len(rows):
+            raise ValueError(f"{len(rows) - len(ids)} rows are read twice")
+        return x, y, [p.key for p in parts], ids
+
+    x, y, keys, train_ids = read(recipe.data.train)
+    if recipe.data.val:
+        vx, vy, val_keys, val_ids = read(recipe.data.val)
+        if train_ids & val_ids:
+            raise ValueError(f"{len(train_ids & val_ids)} validation rows are also training rows")
+        fx, fy = x, y
+    else:
+        order = np.random.default_rng(recipe.seed).permutation(len(x))
+        cut = max(1, round(recipe.holdout * len(x)))
+        held, kept = order[:cut], order[cut:]
+        fx, fy, vx, vy, val_keys = x[kept], y[kept], x[held], y[held], []
+    scores = []
+    for c in recipe.C:
+        weights, bias = _fit(fx, fy, recipe, c)
+        probs = _softmax(vx @ weights.T + bias)
+        scores.append(multiclass_scores(probs, vy, [recipe.select])[recipe.select])
+    chosen = recipe.C[int(np.argmax(scores))]
+    weights, bias = _fit(x, y, recipe, chosen)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
+    record = {
+        "recipe": recipe.model_dump(mode="json"),
+        "select": {
+            "metric": recipe.select,
+            "rows": len(vx),
+            "scores": dict(zip(map(str, recipe.C), scores, strict=True)),
+        },
+        "C": chosen,
+        "train_rows": len(x),
+        "features": {"train": keys, "val": val_keys},
+        "tysirai": __version__,
+        "environment": environment(str(device)),
+    }
+    try:  # the model and its record appear together, or not at all
+        _save(encoder, recipe, weights, bias, staging / "model")
+        (staging / "probe.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        if target.exists():
+            target.rmdir()  # empty, checked above; fails if another fit wrote into it since
+        os.rename(staging, target)  # fails if another fit created it since
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return target / "model"
+
+
+def _encoder(name: str, trust_code: bool) -> Any:
+    from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
+    from tysirai.core.schema.graph import load_document
+
+    source = Path(name)
+    if source.suffix in (".json", ".yaml", ".yml") and source.is_file():
+        document = load_document(source)
+        risky = [] if trust_code else untrusted_types(document)
+        if risky:
+            raise UntrustedCodeError(
+                f"{source.name} names code that building it would run: {risky}"
+            )
+        return GraphModel(document).eval()
+    from tysirai.api import load
+
+    return load(name, trust_code=trust_code).eval()
+
+
+def _labels(values: np.ndarray, classes: int) -> np.ndarray:
+    y = np.asarray(values)
+    if y.size and not np.array_equal(y, np.round(y.astype(np.float64))):
+        raise ValueError("the targets are class numbers, not fractions")
+    y = y.astype(np.int64)
+    if y.size and (np.min(y) < 0 or np.max(y) >= classes):
+        raise ValueError(f"the targets are class numbers 0 to {classes - 1}")
+    return y
+
+
+def _fit(
+    x: np.ndarray, y: np.ndarray, recipe: ProbeRecipe, c: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """Weights `(K, D)` and bias `(K,)` on the raw features, the standardization folded in."""
+    from sklearn.linear_model import LogisticRegression
+
+    if len(np.unique(y)) < 2:
+        raise ValueError("the training rows hold one class only")
+    mean, std = x.mean(axis=0), x.std(axis=0)
+    std = np.where(std > 0, std, 1.0)  # a constant feature stays 0 after centering
+    clf = LogisticRegression(C=c, max_iter=recipe.max_iter, random_state=recipe.seed)
+    clf.fit((x - mean) / std, y)
+    w, b = clf.coef_, clf.intercept_
+    if len(clf.classes_) != recipe.classes or w.shape[0] == 1:
+        w, b = _full(clf, recipe.classes)
+    weights = w / std
+    return weights, b - weights @ mean
+
+
+def _full(clf: Any, classes: int) -> tuple[np.ndarray, np.ndarray]:
+    """One row per class 0 to `classes - 1`: scikit-learn gives one row for two classes, and
+    none for a class absent from the training rows (its logit then stays far below)."""
+    w = np.zeros((classes, clf.coef_.shape[1]))
+    b = np.full(classes, -1e4)
+    if clf.coef_.shape[0] == 1:  # two classes: p(class 1) = sigmoid(z), the softmax of [0, z]
+        w[clf.classes_[1]], b[clf.classes_[1]] = clf.coef_[0], clf.intercept_[0]
+        b[clf.classes_[0]] = 0.0
+        return w, b
+    for row, k in enumerate(clf.classes_):
+        w[k], b[k] = clf.coef_[row], clf.intercept_[row]
+    return w, b
+
+
+def _softmax(z: np.ndarray) -> np.ndarray:
+    e = np.exp(z - z.max(axis=1, keepdims=True))
+    return e / e.sum(axis=1, keepdims=True)
+
+
+def _save(
+    encoder: Any, recipe: ProbeRecipe, weights: np.ndarray, bias: np.ndarray, folder: Path
+) -> Path:
+    import torch
+
+    from tysirai.core.model import GraphModel
+    from tysirai.core.schema.nodes import NodeSpec
+
+    doc = encoder.document.model_copy(deep=True)
+    if HEAD in doc.nodes:
+        raise ValueError(f"the encoder graph already has a node {HEAD!r}")
+    doc.nodes[HEAD] = NodeSpec(
+        type="cls.LinearHead@1",
+        args={"in_features": int(weights.shape[1]), "num_classes": recipe.classes},
+        inputs={"features": recipe.features},
+    )
+    doc.outputs = {f"cls:{p}": f"{HEAD}:{p}" for p in ("logits", "probs", "label")}
+    model = GraphModel(doc)
+    for name in model.executor.keys:
+        if name in encoder.executor.keys:
+            model.executor.node(name).load_state_dict(encoder.executor.node(name).state_dict())
+    head = model.executor.node(HEAD)
+    state = {"fc.weight": torch.from_numpy(weights), "fc.bias": torch.from_numpy(bias)}
+    head.load_state_dict({k: v.to(torch.float32) for k, v in state.items()})
+    return model.save_pretrained(folder)

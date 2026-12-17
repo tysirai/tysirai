@@ -85,10 +85,21 @@ def train(
     target columns), and `val_data` its validation data. `stop_after` stops after that many
     steps of this call, with a checkpoint (for jobs with a time limit); `resume=True`
     continues from the last checkpoint in `out`. A `pairs/1` recipe (`tysirai.train.pairs`)
-    is trained by `train_pairs`; `seed` replaces its seed.
+    is trained by `train_pairs`; `seed` replaces its seed. A `probe/1` recipe
+    (`tysirai.train.probe`) is fitted by `fit_probe`.
     """
     if not isinstance(recipe, Recipe):
         from tysirai.train.pairs import is_pairs_recipe, train_pairs
+        from tysirai.train.probe import fit_probe, is_probe_recipe, load_probe_recipe
+
+        if is_probe_recipe(recipe):
+            if resume or stop_after is not None or data is not None or val_data is not None:
+                raise TrainingError("a probe/1 recipe has no resume, stop_after, data or val_data")
+            if seed is not None:
+                raise TrainingError("seed replaces the seed of a pairs/1 recipe only")
+            return fit_probe(
+                load_probe_recipe(recipe), out, device=device or "cpu", trust_code=trust_code
+            )
 
         if is_pairs_recipe(recipe):
             if resume or stop_after is not None or data is not None or val_data is not None:

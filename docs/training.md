@@ -223,3 +223,31 @@ tysirai evaluate file://runs/affine/model --protocol voice/kinship-matched@v1
    `model/`. There is no resume: a head trains in seconds to minutes.
 4. `tysirai.train.pairs.train_pairs` takes `seed` and `slots` to override the recipe, and
    `embeddings` (clip name to embedding) to train on embeddings computed elsewhere.
+
+## 7. Linear probe (`probe/1`)
+
+A `probe/1` recipe fits a logistic regression on the features of a frozen encoder, the
+evaluation of pathology foundation models ([protocols](protocols.md), Section 15). It needs
+scikit-learn (`pip install "tysirai[train,report]"`) and runs with `tysirai train`:
+
+```yaml
+recipe: probe/1
+model: tysirai/<encoder>@v1          # a model name, a file:// folder, or a graph file
+features: encoder:features           # the node:port read as features, (B, D)
+data:
+  train: [{dataset: tysirai/NCT-CRC-HE-Cls@v1, split: train}]
+  val: []                            # empty: `holdout` of the training rows choose C
+  media: image
+  target: tissue
+classes: 9                           # the targets are the class numbers 0 to classes - 1
+C: [0.001, 0.01, 0.1, 1.0, 10.0]
+select: balanced_accuracy            # or accuracy, f1_macro
+holdout: 0.1
+max_iter: 1000
+seed: 0
+```
+
+1. Features. The encoder runs once on each split, frozen, and its output is cached in `TYSIRAI_CACHE/features/<key>.npz` (`tysirai.train.features`). The key is the SHA-256 of the graph and weights of the encoder, its node types as resolved (with their versions), the output read, the card and files of the split, and the media and target read; a change of any of them gives a new file. The split is read on every call, so the copy is checked and the labels are those the reader gives now; only the features come from the cache, and only when their sample ids match. The output must come from nodes the model runs (the public graph); a node outside it would get state that was not loaded, and is refused.
+2. Fit. The features are standardized with the mean and standard deviation of the training rows, then scikit-learn `LogisticRegression` (L-BFGS) is fitted for each `C` on the training rows without the validation rows: the `val` splits, or `holdout` of the training rows drawn with `seed`. A `val` row that is also a training row (same card and version, split and sample id), or a row read twice, stops the fit. The `C` with the best `select` on the validation rows is kept (the first on ties), and the head is fitted again with it on all training rows.
+3. Model. The standardization is folded into the linear layer, so `OUT/model` is the encoder graph and one `cls.LinearHead@1` node (`probe`) reading the raw features, with the outputs `cls:logits`, `cls:probs` and `cls:label`; it is evaluated and published as any graph model. `OUT/probe.json` records the recipe, the score of each `C`, the `C` kept, the cache keys of the features and the environment. Both are written in a staging folder next to `OUT`, which is then renamed to `OUT`, so a stopped fit leaves no model without its record. An unreadable cache file is computed again.
+4. There is no augmentation and no resume: the features are those of the images as stored. Tests: `tests/unit/test_probe.py`.
