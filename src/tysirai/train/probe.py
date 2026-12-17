@@ -122,7 +122,9 @@ def fit_probe(
         raise FileExistsError(f"{target} is not empty")
     encoder = _encoder(recipe.model, trust_code)
 
-    def read(splits: list[TrainSplit]) -> tuple[np.ndarray, np.ndarray, list[str], set[str]]:
+    def read(
+        splits: list[TrainSplit],
+    ) -> tuple[np.ndarray, np.ndarray, list[str], set[tuple[str, str, str]]]:
         parts = [
             split_features(
                 encoder,
@@ -139,9 +141,10 @@ def fit_probe(
         ]
         x = np.concatenate([p.features for p in parts])
         y = _labels(np.concatenate([p.targets for p in parts]), recipe.classes)
-        ids = {
-            f"{s.dataset}/{s.split}/{i}" for s, p in zip(splits, parts, strict=True) for i in p.ids
-        }
+        rows = [(p.source, s.split, i) for s, p in zip(splits, parts, strict=True) for i in p.ids]
+        ids = set(rows)  # by resolved card, so `name` and `name@v1` are one dataset
+        if len(ids) != len(rows):
+            raise ValueError(f"{len(rows) - len(ids)} rows are read twice")
         return x, y, [p.key for p in parts], ids
 
     x, y, keys, train_ids = read(recipe.data.train)

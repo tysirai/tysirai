@@ -38,6 +38,8 @@ class SplitFeatures:
     key: str
     cached: bool
     """True when read from the cache, False when computed by this call."""
+    source: str = ""
+    """The resolved dataset, `name@version` of its card."""
 
 
 def feature_key(identity: dict[str, str], output: str, data: dict[str, Any]) -> str:
@@ -96,16 +98,21 @@ def split_features(
         )
     for name in runner.keys:  # by graph node name, as the module keys can differ
         runner.node(name).load_state_dict(model.executor.node(name).state_dict())
-    key = feature_key(model_identity(model), output, data_id)
+    identity = {  # the node types as resolved now: an unversioned type can change
+        **model_identity(model),
+        "types": canonical_hash({n: b.node_type.name for n, b in model.graph.nodes.items()}),
+    }
+    key = feature_key(identity, output, data_id)
+    source_name = f"{source.card.name}@{source.card.version}"
     path = cache_dir() / "features" / f"{key}.npz"
     if path.is_file():
         try:
             with np.load(path, allow_pickle=False) as saved:
                 cached_ids, features = [str(i) for i in saved["ids"]], saved["features"]
-        except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        except (OSError, EOFError, ValueError, KeyError, zipfile.BadZipFile):
             cached_ids = []  # unreadable: computed again, and replaced by a whole file
         if cached_ids == ids:
-            return SplitFeatures(ids, features, targets, key, True)
+            return SplitFeatures(ids, features, targets, key, True, source_name)
     runner.to(device).eval()
     chunks = []
     with torch.inference_mode():
@@ -120,7 +127,9 @@ def split_features(
             if not isinstance(out, torch.Tensor) or out.ndim != 2:
                 raise ValueError(f"{output!r} is not a (B, D) tensor of features")
             chunks.append(out.detach().float().cpu().numpy())
-    found = SplitFeatures(ids, np.concatenate(chunks).astype(np.float32), targets, key, False)
+    found = SplitFeatures(
+        ids, np.concatenate(chunks).astype(np.float32), targets, key, False, source_name
+    )
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, tmp = tempfile.mkstemp(suffix=".npz", prefix=f".{key}.", dir=path.parent)
     try:  # one staging file per call, written whole, then renamed

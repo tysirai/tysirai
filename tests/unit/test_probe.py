@@ -246,9 +246,18 @@ def test_overlap_unreadable_cache_and_staging(
     data = {"train": split, "val": split, "target": "colour"}
     with pytest.raises(ValueError, match="also training rows"):
         fit_probe(recipe(tmp_path, data=data), tmp_path / "out", catalogs=[catalog])
+    unversioned = {
+        **data,
+        "val": [{"dataset": "lab/Colours", "split": "train"}],
+    }  # one card, two names
+    with pytest.raises(ValueError, match="also training rows"), pytest.warns(match="no version"):
+        fit_probe(recipe(tmp_path, data=unversioned), tmp_path / "out", catalogs=[catalog])
+    twice = {"train": split + split, "target": "colour"}
+    with pytest.raises(ValueError, match="read twice"):  # the holdout could split a sample
+        fit_probe(recipe(tmp_path, data=twice), tmp_path / "out", catalogs=[catalog])
     assert not (tmp_path / "out").exists()
     (entry,) = (tmp_path / "cache" / "features").glob("*.npz")
-    entry.write_bytes(b"not an archive")
+    entry.write_bytes(b"")  # an empty file: np.load raises EOFError
     folder = fit_probe(recipe(tmp_path), tmp_path / "out", catalogs=[catalog])
     assert folder == tmp_path / "out" / "model" and (tmp_path / "out" / "probe.json").is_file()
     assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".out.")) == []
