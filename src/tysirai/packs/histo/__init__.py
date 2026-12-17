@@ -1,11 +1,13 @@
 """Histopathology pack: classification of H&E tissue patches (#362).
 
+The encoders of the patches are in `tysirai.packs.histo.nodes`.
+
 The label reader `histo.nct_crc` gives, for each image of a copy of NCT-CRC-HE-100K or
 CRC-VAL-HE-7K (Kather et al., 2019), its tissue class as an index into `NCT_CRC_CLASSES`: the
 name of the folder that holds the image (`ADI/ADI-AAAFLCLY.tif` is class 0). An image outside
 the nine class folders has no labels.
 
-Built on: the standard library (pathlib).
+Built on: the standard library (pathlib); the nodes: transformers, torchvision, torch.
 """
 
 from __future__ import annotations
@@ -18,6 +20,8 @@ from tysirai.core.taxonomy import register_taxonomy
 from tysirai.data.loaders import register_labels
 
 register_taxonomy(files("tysirai.packs.histo") / "taxonomy.yaml")
+
+from tysirai.packs.histo import nodes as nodes  # noqa: E402  (registers the nodes)
 
 __all__ = ["NCT_CRC_CLASSES", "read_nct_crc"]
 

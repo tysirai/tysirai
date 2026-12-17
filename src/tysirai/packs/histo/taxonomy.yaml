@@ -1,5 +1,6 @@
 # Taxonomy of the histopathology pack (#362). A model gives one class per H&E patch
-# (multi-class, or two classes for PCam). The models are listed in #362.
+# (multi-class, or two classes for PCam). The models are listed in #362. An encoder alone
+# gives one embedding per patch; a linear probe (probe/1) adds the classifier.
 schema: taxonomy/1
 version: 1
 tasks:
@@ -7,4 +8,7 @@ tasks:
     roles:
       backbone: [vit, cnn, vlm]
       head: [linear]
+  medical/histopathology/embedding:
+    roles:
+      backbone: [vit]
 methods: []
