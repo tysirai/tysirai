@@ -1,0 +1,144 @@
+"""Metrics of single-label classification: each sample has one of K classes (K >= 2), and the
+model gives one probability per class.
+
+- The predicted class is the one of the highest probability (the first on ties, as
+  `numpy.argmax`).
+- `accuracy`: the share of samples whose predicted class is the label.
+- `balanced_accuracy`: the mean recall over the classes that are a label (scikit-learn
+  `balanced_accuracy_score`).
+- `f1_macro`: the mean F1 over the classes that are a label or a prediction (scikit-learn
+  `f1_score(average="macro")`).
+- `auroc`: the mean one-vs-rest AUROC of the probabilities of each class, over the classes
+  with both label values; with two classes, the AUROC of the probability of class 1.
+
+`score_multiclass` scores one dataset of a protocol: the predictions (one probability per
+class, or `None` when the model gave none) and the labels (the class numbers 0 to K-1), with
+`<primary>_interval`, the 95% percentile bootstrap interval of the primary metric (2,000
+resamples of the samples, NumPy `default_rng(0)`).
+
+Built on: scikit-learn (`roc_auc_score`, through `class_aurocs`), numpy.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from tysirai.eval.metrics.classification import multiclass_metrics as _accuracy_f1
+from tysirai.eval.metrics.multilabel import class_aurocs
+
+__all__ = ["MULTICLASS_METRICS", "MulticlassScores", "multiclass_scores", "score_multiclass"]
+
+MULTICLASS_METRICS = ("accuracy", "balanced_accuracy", "f1_macro", "auroc")
+BOOTSTRAP = 2000
+TOLERANCE = 1e-3
+"""Largest distance of the sum of the probabilities of a sample from 1."""
+
+
+def multiclass_scores(probs: np.ndarray, labels: np.ndarray) -> dict[str, float]:
+    """The four metrics of `(N, K)` probabilities against `(N,)` class numbers; `auroc` is NaN
+    when no class has both label values."""
+    p, y = _check(probs, labels)
+    predicted = p.argmax(axis=1)
+    found = _accuracy_f1(predicted, y)
+    recalls = [float((predicted[y == c] == c).mean()) for c in np.unique(y)]
+    onehot = np.eye(p.shape[1])[y]
+    aurocs = class_aurocs(p, onehot)
+    defined = aurocs[~np.isnan(aurocs)]
+    return {
+        "accuracy": found["accuracy"],
+        "balanced_accuracy": float(np.mean(recalls)),
+        "f1_macro": found["f1_macro"],
+        "auroc": float(defined.mean()) if defined.size else float("nan"),
+    }
+
+
+@dataclass
+class MulticlassScores:
+    """Scores of one dataset of single-label predictions."""
+
+    n: int
+    """Samples scored."""
+    total: int
+    """Samples of the dataset."""
+    primary: str
+    failures: int = 0
+    """Samples without a prediction; not scored."""
+    values: dict[str, float | None] = field(default_factory=dict)
+    interval: tuple[float, float] | None = None
+    """95% bootstrap interval of the primary metric."""
+
+    def get(self, metric: str) -> float | None:
+        return self.values[metric]
+
+    def as_dict(self) -> dict[str, object]:
+        out: dict[str, object] = {"n": self.n, "total": self.total, "failures": self.failures}
+        out |= self.values
+        if self.interval is not None:
+            out[f"{self.primary}_interval"] = list(self.interval)
+        return out
+
+
+def score_multiclass(
+    predictions: Sequence[Sequence[float] | None],
+    labels: Sequence[int],
+    *,
+    k: int,
+    metrics: Sequence[str],
+    primary: str,
+    resamples: int = BOOTSTRAP,
+) -> MulticlassScores:
+    """Score one dataset: `predictions[i]` one probability per class (`None` when the model
+    gave none), `labels[i]` the class number. Scores that are not probabilities (a value out of
+    [0, 1], or a sum away from 1) are refused, never turned into probabilities: the AUROC of
+    logits is not the AUROC of their softmax."""
+    from tysirai.eval.stats import resampled_ci
+
+    total = len(predictions)
+    if len(labels) != total:
+        raise ValueError(f"{total} predictions for {len(labels)} labels")
+    kept = [
+        i
+        for i, p in enumerate(predictions)
+        if p is not None and np.isfinite(np.asarray(p, float)).all()
+    ]
+    if not kept:
+        return MulticlassScores(0, total, primary, total, dict.fromkeys(metrics))
+    probs = np.array([predictions[i] for i in kept], dtype=np.float64)
+    truth = np.array([labels[i] for i in kept])
+    if probs.shape != (len(kept), k):
+        raise ValueError(f"expected {k} probabilities per sample, one per class")
+    found = multiclass_scores(probs, truth)
+    values = {m: (None if np.isnan(found[m]) else found[m]) for m in metrics}
+    interval = None
+    if resamples:
+        rng = np.random.default_rng(0)
+        n = len(kept)
+        draws = np.array(
+            [
+                multiclass_scores(probs[i], truth[i])[primary]
+                for i in (rng.integers(0, n, n) for _ in range(resamples))
+            ]
+        )
+        if not np.isnan(draws).all():
+            interval = resampled_ci(draws)
+    return MulticlassScores(len(kept), total, primary, total - len(kept), values, interval)
+
+
+def _check(probs: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    p = np.asarray(probs, dtype=np.float64)
+    raw = np.asarray(labels)
+    if p.ndim != 2 or p.shape[1] < 2 or raw.shape != (len(p),):
+        raise ValueError(f"probabilities {p.shape} and labels {raw.shape}: expected (N, K), (N,)")
+    if raw.size and not np.array_equal(raw, np.round(raw)):
+        raise ValueError("labels are class numbers, not fractions")
+    y = raw.astype(np.int64)
+    if y.size and (y.min() < 0 or y.max() >= p.shape[1]):
+        raise ValueError(f"labels are class numbers 0 to {p.shape[1] - 1}")
+    if p.size and (p.min() < 0 or p.max() > 1 or np.abs(p.sum(axis=1) - 1).max() > TOLERANCE):
+        raise ValueError(
+            "the scores are not probabilities (each in [0, 1], summing to 1): give the softmax"
+        )
+    return p, y

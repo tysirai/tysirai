@@ -27,7 +27,9 @@ gives boxes, scores and a validity mask (`detection`). Verification metrics
 `tar@far<x>` over trials, pairs of clips of the dataset listed in a file per dataset (`trials`),
 scored by the cosine similarity of the model's embeddings (`verification`). Multi-label
 metrics (`tysirai.eval.metrics.multilabel`): `auroc_mean` and `auroc_<class>`, with the classes
-in the order of the model scores and of the target lists (`multilabel`). Visual question
+in the order of the model scores and of the target lists (`multilabel`). Single-label metrics
+(`tysirai.eval.metrics.multiclass`): `accuracy`, `balanced_accuracy`, `f1_macro` and `auroc`,
+from one probability per class (`multiclass`). Visual question
 answering metrics (`tysirai.eval.metrics.vqa`): `exact_match` and `token_recall`, also over
 the closed (`_closed`) and open (`_open`) questions (`vqa`); the protocol then feeds two model
 inputs, the images and the questions (a `text` media of the card). A protocol uses one kind
@@ -53,6 +55,7 @@ from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
 from tysirai.eval.metrics.classification import BINARY_METRICS, BinaryScores
 from tysirai.eval.metrics.detection import DetectionScores
+from tysirai.eval.metrics.multiclass import MULTICLASS_METRICS, MulticlassScores
 from tysirai.eval.metrics.multilabel import RESERVED, MultilabelScores, metric_name
 from tysirai.eval.metrics.regression import NumberScores
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS, SegmentationScores
@@ -67,6 +70,7 @@ __all__ = [
     "DatasetEntry",
     "Detection",
     "Group",
+    "Multiclass",
     "Multilabel",
     "Normalization",
     "Prefix",
@@ -92,7 +96,7 @@ Metric = Annotated[
             r"^(word_accuracy|one_minus_ned|mae|epsilon_error|cs@[1-9][0-9]?"
             r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?"
             r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95"
-            r"|f1|f1_macro_by"
+            r"|f1|f1_macro_by|balanced_accuracy|f1_macro|auroc"
             r"|eer|eer_roc|tar@far[1-9][0-9]?"
             r"|auroc_[a-z0-9_]+"
             r"|(exact_match|token_recall)(_closed|_open)?)$"
@@ -101,7 +105,7 @@ Metric = Annotated[
 ]
 ADDED_FIELDS = (
     "target_std", "prefix", "clip", "age_groups", "classes", "detection", "verification",
-    "binary", "multilabel", "vqa",
+    "binary", "multilabel", "vqa", "multiclass",
 )  # fmt: skip
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
@@ -218,6 +222,15 @@ class Multilabel(_Strict):
     metric of one class, the name in lower case with `_` for other characters."""
 
 
+class Multiclass(_Strict):
+    """Single-label metrics (`tysirai.eval.metrics.multiclass`): the prediction is one
+    probability per class, `(B, K)`, and the target the class number, 0 to K-1, in the order of
+    `classes`."""
+
+    classes: list[NonEmpty] = Field(min_length=2)
+    """The class names, for example `[no_tumor, tumor]`."""
+
+
 class Vqa(_Strict):
     """Visual question answering metrics (`tysirai.eval.metrics.vqa`): the prediction is one
     answer per question, the target the answer of the dataset. With `kind`, a layer of the card
@@ -322,6 +335,9 @@ class Protocol(_Strict):
     `f1_macro_by` (the names of the first four are also segmentation metrics)."""
     multilabel: Multilabel | None = None
     """Multi-label metrics: `auroc_mean` and `auroc_<class>`."""
+    multiclass: Multiclass | None = None
+    """Single-label metrics: `accuracy`, `balanced_accuracy`, `f1_macro`, `auroc` (`accuracy`
+    is also a binary and a segmentation metric)."""
     vqa: Vqa | None = None
     """Visual question answering metrics: `exact_match` and `token_recall`; the only metrics
     with two model inputs, the images and the questions."""
@@ -381,8 +397,26 @@ class Protocol(_Strict):
                 problems.append("binary: values name the values of `by`")
         elif set(self.metrics) & {"f1", "f1_macro_by"}:
             problems.append("binary: f1 and f1_macro_by need the `binary` section")
-        # the binary section takes the names it shares with the segmentation metrics
-        by_mask = set() if self.binary else {m in SEGMENTATION_METRICS for m in self.metrics}
+        if self.multiclass is not None:
+            other = sorted(set(self.metrics) - set(MULTICLASS_METRICS))
+            if other:
+                problems.append(f"multiclass: {other} are not single-label metrics")
+            if self.prefix or self.clip or self.age_groups or self.target_std or self.classes:
+                problems.append("multiclass: single-label metrics take no prefix, clip or edges")
+            if self.binary is not None:
+                problems.append("multiclass: a protocol has `binary` or `multiclass`, not both")
+            if len(set(self.multiclass.classes)) != len(self.multiclass.classes):
+                problems.append("multiclass: a class name is repeated")
+        elif set(self.metrics) & {"balanced_accuracy", "f1_macro", "auroc"}:
+            problems.append(
+                "multiclass: balanced_accuracy, f1_macro and auroc need the `multiclass` section"
+            )
+        # the binary and multiclass sections take the names they share with the segmentation metrics
+        by_mask = (
+            set()
+            if self.binary or self.multiclass
+            else {m in SEGMENTATION_METRICS for m in self.metrics}
+        )
         if len(by_mask) > 1:
             problems.append("metrics: segmentation metrics are not mixed with other metrics")
         elif by_mask == {True} and (self.prefix or self.clip or self.age_groups or self.target_std):
@@ -477,7 +511,11 @@ class Protocol(_Strict):
     @property
     def is_segmentation(self) -> bool:
         """Segmentation metrics (`dice`, `iou`, `hd95`, ...)."""
-        return self.binary is None and self.metrics[0] in SEGMENTATION_METRICS
+        return (
+            self.binary is None
+            and self.multiclass is None
+            and self.metrics[0] in SEGMENTATION_METRICS
+        )
 
     @property
     def is_binary(self) -> bool:
@@ -488,6 +526,11 @@ class Protocol(_Strict):
     def is_multilabel(self) -> bool:
         """Multi-label metrics (the `multilabel` section)."""
         return self.multilabel is not None
+
+    @property
+    def is_multiclass(self) -> bool:
+        """Single-label metrics (the `multiclass` section)."""
+        return self.multiclass is not None
 
     @property
     def is_vqa(self) -> bool:
@@ -617,6 +660,21 @@ class Protocol(_Strict):
             predictions, labels, names=self.multilabel.classes, metrics=self.metrics
         )
 
+    def score_multiclass(
+        self, predictions: list[list[float] | None], labels: list[int]
+    ) -> MulticlassScores:
+        """Scores of one dataset with single-label metrics (see `score_multiclass`)."""
+        from tysirai.eval.metrics.multiclass import score_multiclass
+
+        assert self.multiclass is not None
+        return score_multiclass(
+            predictions,
+            labels,
+            k=len(self.multiclass.classes),
+            metrics=self.metrics,
+            primary=self.primary,
+        )
+
     def score_vqa(
         self, answers: list[str], labels: list[str], kinds: list[str] | None
     ) -> VqaScores:
@@ -691,6 +749,7 @@ class Protocol(_Strict):
             | dict[str, VerificationScores]
             | dict[str, BinaryScores]
             | dict[str, MultilabelScores]
+            | dict[str, MulticlassScores]
             | dict[str, VqaScores]
         ),
     ) -> dict[str, dict[str, float | None]]:
@@ -777,6 +836,7 @@ def _value(
         | VerificationScores
         | BinaryScores
         | MultilabelScores
+        | MulticlassScores
         | VqaScores
     ),
     metric: str,
