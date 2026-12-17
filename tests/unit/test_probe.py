@@ -236,3 +236,19 @@ def test_a_node_without_loaded_weights_is_refused(
     with pytest.raises(ValueError, match="does not run"):
         split_features(encoder, "latent:features", "lab/Colours@v1", "test", target="colour",
                        catalogs=[catalog])  # fmt: skip
+
+
+def test_overlap_unreadable_cache_and_staging(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = dataset(tmp_path, monkeypatch)
+    split = [{"dataset": "lab/Colours@v1", "split": "train"}]
+    data = {"train": split, "val": split, "target": "colour"}
+    with pytest.raises(ValueError, match="also training rows"):
+        fit_probe(recipe(tmp_path, data=data), tmp_path / "out", catalogs=[catalog])
+    assert not (tmp_path / "out").exists()
+    (entry,) = (tmp_path / "cache" / "features").glob("*.npz")
+    entry.write_bytes(b"not an archive")
+    folder = fit_probe(recipe(tmp_path), tmp_path / "out", catalogs=[catalog])
+    assert folder == tmp_path / "out" / "model" and (tmp_path / "out" / "probe.json").is_file()
+    assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".out.")) == []

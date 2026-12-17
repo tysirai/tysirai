@@ -36,6 +36,9 @@ Built on: scikit-learn, numpy, torch.
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Any, Literal
 
@@ -119,7 +122,7 @@ def fit_probe(
         raise FileExistsError(f"{target} is not empty")
     encoder = _encoder(recipe.model, trust_code)
 
-    def read(splits: list[TrainSplit]) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    def read(splits: list[TrainSplit]) -> tuple[np.ndarray, np.ndarray, list[str], set[str]]:
         parts = [
             split_features(
                 encoder,
@@ -136,11 +139,16 @@ def fit_probe(
         ]
         x = np.concatenate([p.features for p in parts])
         y = _labels(np.concatenate([p.targets for p in parts]), recipe.classes)
-        return x, y, [p.key for p in parts]
+        ids = {
+            f"{s.dataset}/{s.split}/{i}" for s, p in zip(splits, parts, strict=True) for i in p.ids
+        }
+        return x, y, [p.key for p in parts], ids
 
-    x, y, keys = read(recipe.data.train)
+    x, y, keys, train_ids = read(recipe.data.train)
     if recipe.data.val:
-        vx, vy, val_keys = read(recipe.data.val)
+        vx, vy, val_keys, val_ids = read(recipe.data.val)
+        if train_ids & val_ids:
+            raise ValueError(f"{len(train_ids & val_ids)} validation rows are also training rows")
         fx, fy = x, y
     else:
         order = np.random.default_rng(recipe.seed).permutation(len(x))
@@ -154,7 +162,8 @@ def fit_probe(
         scores.append(multiclass_scores(probs, vy, [recipe.select])[recipe.select])
     chosen = recipe.C[int(np.argmax(scores))]
     weights, bias = _fit(x, y, recipe, chosen)
-    folder = _save(encoder, recipe, weights, bias, target / "model")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
     record = {
         "recipe": recipe.model_dump(mode="json"),
         "select": {
@@ -168,8 +177,16 @@ def fit_probe(
         "tysirai": __version__,
         "environment": environment(str(device)),
     }
-    (target / "probe.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-    return folder
+    try:  # the model and its record appear together, or not at all
+        _save(encoder, recipe, weights, bias, staging / "model")
+        (staging / "probe.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+        if target.exists():
+            target.rmdir()  # empty, checked above; fails if another fit wrote into it since
+        os.rename(staging, target)  # fails if another fit created it since
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return target / "model"
 
 
 def _encoder(name: str, trust_code: bool) -> Any:

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import tempfile
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -98,9 +99,13 @@ def split_features(
     key = feature_key(model_identity(model), output, data_id)
     path = cache_dir() / "features" / f"{key}.npz"
     if path.is_file():
-        with np.load(path, allow_pickle=False) as saved:
-            if [str(i) for i in saved["ids"]] == ids:
-                return SplitFeatures(ids, saved["features"], targets, key, True)
+        try:
+            with np.load(path, allow_pickle=False) as saved:
+                cached_ids, features = [str(i) for i in saved["ids"]], saved["features"]
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+            cached_ids = []  # unreadable: computed again, and replaced by a whole file
+        if cached_ids == ids:
+            return SplitFeatures(ids, features, targets, key, True)
     runner.to(device).eval()
     chunks = []
     with torch.inference_mode():
