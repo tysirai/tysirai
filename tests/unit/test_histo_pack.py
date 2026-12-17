@@ -1,8 +1,11 @@
-"""The histopathology pack: the NCT-CRC-HE label reader, on file names only."""
+"""The histopathology pack: the NCT-CRC-HE label reader and the encoder nodes."""
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
+
+import pytest
 
 from tysirai.data.loaders import _labels
 from tysirai.packs.histo import NCT_CRC_CLASSES, read_nct_crc
@@ -24,3 +27,63 @@ def test_the_class_is_the_folder_of_the_image(tmp_path: Path) -> None:
     }
     assert len(NCT_CRC_CLASSES) == 9
     assert _labels("histo.nct_crc") is read_nct_crc
+
+
+def test_the_dinov2_encoder_gives_class_and_mean_tokens() -> None:
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    from tysirai.core.model import GraphModel
+
+    config = {"hidden_size": 32, "num_hidden_layers": 2, "num_attention_heads": 2,
+              "patch_size": 14, "image_size": 28, "use_swiglu_ffn": True}  # fmt: skip
+    graph = {
+        "schema": "graph/1",
+        "task": "medical/histopathology/embedding",
+        "inputs": {"images": "image"},
+        "nodes": {
+            "pre": {"type": "histo.Preprocess@1", "args": {"size": 28},
+                    "inputs": {"images": "images"}},
+            "enc": {"type": "histo.DINOv2@1", "args": {"config": config},
+                    "inputs": {"pixels": "pre:pixels"}},
+        },
+        "outputs": {"features": "enc:features"},
+    }  # fmt: skip
+    model = GraphModel(graph).eval()
+    images = torch.randint(0, 256, (2, 3, 40, 32), dtype=torch.uint8)  # resized, then cropped
+    with torch.inference_mode():
+        features = model(images=images)["features"]
+        net = model.executor.node("enc").net
+        pixels = model.executor.node("pre")(images=images)["pixels"]
+        tokens = net(pixel_values=pixels).last_hidden_state
+    assert isinstance(net, transformers.Dinov2Model) and tuple(pixels.shape) == (2, 3, 28, 28)
+    assert torch.allclose(features, torch.cat([tokens[:, 0], tokens[:, 1:].mean(1)], -1))
+    assert tuple(features.shape) == (2, 64)
+
+
+def test_the_probe_recipes_parse() -> None:
+    from importlib.resources import files
+
+    from tysirai.train.probe import load_probe_recipe
+
+    folder = files("tysirai.packs.histo") / "recipes"
+    for name, classes in (("midnight-crc-v1.yaml", 9), ("midnight-pcam-v1.yaml", 2)):
+        recipe = load_probe_recipe(Path(str(folder / name)))
+        assert recipe.classes == classes and recipe.features == "enc:features"
+
+
+def test_staging_refuses_features_that_differ_or_are_not_finite() -> None:
+    torch = pytest.importorskip("torch")
+    spec = importlib.util.spec_from_file_location(
+        "histo_midnight", Path(__file__).parents[2] / "scripts" / "histo_midnight.py"
+    )
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    want = torch.zeros(2, 4)
+    assert script.check_features(want + 1e-4, want) == pytest.approx(1e-4)
+    for bad in (float("nan"), float("inf"), 1.0):
+        ours = want.clone()
+        ours[0, 0] = bad
+        for pair in ((ours, want), (want, ours)):
+            with pytest.raises(SystemExit):
+                script.check_features(*pair)
