@@ -91,6 +91,7 @@ cxr = "tysirai.packs.cxr"
 medvqa = "tysirai.packs.medvqa"
 voice = "tysirai.packs.voice"
 blink = "tysirai.packs.blink"
+histo = "tysirai.packs.histo"
 
 [dependency-groups]
 docs = ["zensical>=0.1.6"]  # the documentation site (zensical.toml)

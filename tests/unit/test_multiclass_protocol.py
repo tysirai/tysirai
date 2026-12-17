@@ -1,0 +1,243 @@
+"""Single-label protocols (#362): the `multiclass` section, the metrics against scikit-learn,
+the refusal of scores that are not probabilities, and a run end to end."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, ClassVar
+
+import numpy as np
+import pytest
+
+from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.scanner import Registry, scan
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
+from tysirai.data.loaders import register_labels
+from tysirai.eval.evaluator import evaluate
+from tysirai.eval.metrics.multiclass import multiclass_scores, score_multiclass
+from tysirai.eval.protocol import Protocol, ProtocolError
+from tysirai.hosts.integrity import sha256_file
+from tysirai.runs.store import RunStore
+
+sklearn_metrics = pytest.importorskip("sklearn.metrics")
+
+CLASSES = ["red", "green", "blue"]
+
+
+def protocol(metrics: list[str], multiclass: dict[str, Any] | None = None) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "protocol": "protocol/2",
+        "name": "toy/colours",
+        "version": "v1",
+        "title": "Toy colours",
+        "task": "toy/colours",
+        "inputs": {"images": "image"},
+        "target": "colour",
+        "prediction": "cls:probs",
+        "preprocessing": "none",
+        "metrics": metrics,
+        "primary": metrics[0],
+        "groups": {"all": {"title": "All"}},
+        "datasets": [
+            {"name": "test", "dataset": "lab/Colours@v1", "split": "test", "group": "all"}
+        ],
+    }
+    if multiclass is not None:
+        data["multiclass"] = multiclass
+    return data
+
+
+def test_the_protocol_section() -> None:
+    section = {"classes": CLASSES}
+    parsed = Protocol.parse(protocol(["accuracy", "balanced_accuracy", "f1_macro"], section))
+    assert parsed.is_multiclass and not parsed.is_segmentation and not parsed.is_binary
+    with pytest.raises(ProtocolError, match="need the `multiclass` section"):
+        Protocol.parse(protocol(["balanced_accuracy"]))
+    with pytest.raises(ProtocolError, match="not single-label metrics"):
+        Protocol.parse(protocol(["accuracy", "mae"], section))
+    with pytest.raises(ProtocolError, match="not single-label metrics"):
+        Protocol.parse(protocol(["accuracy", "dice"], section))
+    with pytest.raises(ProtocolError, match="not both"):
+        Protocol.parse({**protocol(["accuracy"], section), "binary": {}})
+    with pytest.raises(ProtocolError, match="repeated"):
+        Protocol.parse(protocol(["accuracy"], {"classes": ["a", "a"]}))
+    # without the section, accuracy stays a segmentation metric
+    assert Protocol.parse(protocol(["accuracy"])).is_segmentation
+
+
+def test_the_metrics_match_scikit_learn() -> None:
+    rng = np.random.default_rng(0)
+    labels = rng.integers(0, 3, 300)
+    logits = rng.normal(0, 1, (300, 3)) + 1.5 * np.eye(3)[labels]
+    probs = np.exp(logits) / np.exp(logits).sum(axis=1, keepdims=True)
+    found = multiclass_scores(probs, labels)
+    predicted = probs.argmax(axis=1)
+    assert found["accuracy"] == pytest.approx(sklearn_metrics.accuracy_score(labels, predicted))
+    assert found["balanced_accuracy"] == pytest.approx(
+        sklearn_metrics.balanced_accuracy_score(labels, predicted)
+    )
+    assert found["f1_macro"] == pytest.approx(
+        sklearn_metrics.f1_score(labels, predicted, average="macro")
+    )
+    assert found["auroc"] == pytest.approx(
+        sklearn_metrics.roc_auc_score(labels, probs, multi_class="ovr", average="macro")
+    )
+    # two classes: the AUROC of the probability of class 1
+    two = np.stack([1 - probs[:, 0], probs[:, 0]], axis=1)
+    binary = (labels == 0).astype(int)
+    assert multiclass_scores(two, binary)["auroc"] == pytest.approx(
+        sklearn_metrics.roc_auc_score(binary, two[:, 1])
+    )
+
+
+def test_two_classes_use_the_column_of_class_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    # within the sum tolerance the two columns rank differently: class 0 gives 0, class 1 gives 1
+    probs = np.array([[0.5, 0.5], [0.5004, 0.5005]])
+    assert multiclass_scores(probs, np.array([0, 1]), ["auroc"])["auroc"] == pytest.approx(1.0)
+    # class numbers given as floats (a parquet column): validated once, the draws use them too
+    floats = score_multiclass(
+        [[0.9, 0.1], [0.3, 0.7]], [0.0, 1.0], k=2, metrics=["auroc"], primary="auroc",
+        resamples=50,
+    )  # fmt: skip
+    assert floats.get("auroc") == 1.0
+    # metrics not asked for are not computed: accuracy needs no AUROC (and no scikit-learn)
+    from tysirai.eval.metrics import multiclass
+
+    def no_auroc(*_: Any) -> None:
+        raise AssertionError("AUROC computed")
+
+    monkeypatch.setattr(multiclass, "class_aurocs", no_auroc)
+    found = score_multiclass(
+        [[0.9, 0.1], [0.3, 0.7]], [0, 1], k=2, metrics=["accuracy"], primary="accuracy",
+        resamples=50,
+    )  # fmt: skip
+    assert found.get("accuracy") == 1.0
+
+
+def test_scores_refuse_logits_and_skip_failures() -> None:
+    with pytest.raises(ValueError, match="not probabilities"):
+        multiclass_scores(np.array([[2.0, -1.0], [0.5, 0.1]]), np.array([0, 1]))
+    with pytest.raises(ValueError, match="class numbers 0 to 1"):
+        multiclass_scores(np.array([[0.5, 0.5]]), np.array([2]))
+    with pytest.raises(ValueError, match="not fractions"):
+        multiclass_scores(np.array([[0.5, 0.5]]), np.array([0.5]))
+    with pytest.raises(ValueError, match="not fractions"):  # as the evaluator stores them
+        score_multiclass([[0.5, 0.5]], [0.5], k=2, metrics=["accuracy"], primary="accuracy")  # type: ignore[list-item]
+    predictions: list[list[float] | None] = [
+        [0.9, 0.1], [0.2, 0.8], None, [float("nan"), 1.0], [0.6, 0.4], [0.3, 0.7],
+    ]  # fmt: skip
+    found = score_multiclass(
+        predictions, [0, 1, 1, 0, 1, 0], k=2, metrics=["accuracy", "auroc"],
+        primary="accuracy", resamples=200,
+    )  # fmt: skip
+    assert (found.n, found.total, found.failures) == (4, 6, 2)
+    assert found.get("accuracy") == pytest.approx(0.5)
+    assert found.interval is not None and found.interval[0] <= 0.5 <= found.interval[1]
+    assert set(found.as_dict()) == {"n", "total", "failures", "accuracy", "auroc",
+                                    "accuracy_interval"}  # fmt: skip
+    nothing = score_multiclass([None], [0], k=2, metrics=["accuracy"], primary="accuracy")
+    assert nothing.n == 0 and nothing.get("accuracy") is None
+
+
+@register_node("multiclassprotocoltest.Tones@1")
+class Tones(Node):
+    """One probability per class: the softmax of the mean of each colour channel."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"probs": Tensor("B", 3, semantic="cls.probs")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        means = inputs["images"].float().mean(dim=(2, 3)) / 25.5
+        return {"probs": means.softmax(dim=1)}
+
+
+def read_colours(root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
+    table = json.loads((root / "labels.json").read_text(encoding="utf-8"))
+    return {rel: {"colour": table[Path(rel).name]} for rel in files}
+
+
+register_labels("multiclassprotocoltest.labels", read_colours)
+
+# file, colour, class (red 0, green 1, blue 2); e.png is blue but looks red
+IMAGES = [
+    ("a.png", (200, 10, 90), 0), ("b.png", (10, 200, 10), 1), ("c.png", (20, 30, 220), 2),
+    ("d.png", (90, 180, 40), 1), ("e.png", (190, 30, 120), 2),
+]  # fmt: skip
+
+
+def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("datasets")
+    image = pytest.importorskip("PIL.Image")
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    copy = tmp_path / "data" / "Colours"
+    (copy / "test").mkdir(parents=True)
+    for name, colour, _ in IMAGES:
+        image.new("RGB", (8, 8), color=colour).save(copy / "test" / name)
+    labels = {name: label for name, _, label in IMAGES}
+    (copy / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
+    rels = [f"test/{name}" for name, *_ in IMAGES]
+    card = DatasetCard.parse(
+        {
+            "name": "lab/Colours",
+            "version": "v1",
+            "title": "Colours",
+            "tasks": ["toy/colours"],
+            "license": {
+                "name": "unknown",
+                "redistribution": "unstated",
+                "commercial": "unstated",
+                "checked": "2026-12-17",
+            },
+            "acquire": {"access": "open", "source": "https://example.org"},
+            "governance": {"access": "public", "allowed_uses": ["research"]},
+            "samples": {"id": "{path}", "media": {"image": "image"}},
+            "layers": {"colour": {"type": "cls.label", "scheme": "3 colours"}},
+            "splits": {"test": {"size": len(rels)}},
+            "variants": {
+                "folder": {
+                    "format": "image-folder",
+                    "labels": "multiclassprotocoltest.labels",
+                    "columns": {"image": "path", "colour": "colour"},
+                    "splits": {"test": rels},
+                    "files": {rel: sha256_file(copy / rel) for rel in rels},
+                }
+            },
+        }
+    )
+    catalog = tmp_path / "catalog"
+    card.save(catalog / "Colours")
+    registry = Registry()
+    registry.update(scan([copy], [card], registry), [copy])
+    registry.save()
+    core = tmp_path / "core"
+    core.mkdir()
+    (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
+    model = GraphModel(
+        {
+            "schema": "graph/1",
+            "task": "toy/colours",
+            "inputs": {"images": "image"},
+            "nodes": {
+                "m": {"type": "multiclassprotocoltest.Tones@1", "inputs": {"images": "images"}}
+            },
+            "outputs": {"cls:probs": "m:probs"},
+        }
+    )
+    metrics = ["accuracy", "balanced_accuracy", "f1_macro", "auroc"]
+    spec = Protocol.parse(protocol(metrics, {"classes": CLASSES}))
+    run = evaluate(model, spec, device="cpu", store=RunStore(tmp_path / "runs"), catalogs=[catalog])
+    scores = run.metrics["datasets"]["test"]
+    assert scores["n"] == 5 and scores["failures"] == 0
+    assert scores["accuracy"] == pytest.approx(0.8)  # e.png is taken for red
+    assert scores["balanced_accuracy"] == pytest.approx((1 + 1 + 0.5) / 3)
+    assert len(scores["accuracy_interval"]) == 2
+    assert run.metrics["averages"]["all"]["accuracy"] == pytest.approx(0.8)
+    lines = (run.path / "predictions" / "test.jsonl").read_text(encoding="utf-8").splitlines()
+    first = json.loads(lines[0])
+    assert isinstance(first["label"], int) and len(first["prediction"]) == 3

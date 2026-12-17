@@ -30,11 +30,12 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), the output that marks the samples where the prefix found its object (`found`), and, for a prefix that gives all the faces of an image, its `(B, N)` mask of face slots (`valid`, optional). |
 | `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels. |
 | `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
-| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`), detection (`ap`, `ap@<subset>`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`), binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`), multi-label (`auroc_mean`, `auroc_<class>`, with `multilabel`) or VQA (`exact_match`, `token_recall`, each also with `_closed` and `_open`, with `vqa`), one kind per protocol. |
+| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, `epsilon_error`), detection (`ap`, `ap@<subset>`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`), binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`), multi-label (`auroc_mean`, `auroc_<class>`, with `multilabel`), single-label (`accuracy`, `balanced_accuracy`, `f1_macro`, `auroc`, with `multiclass`) or VQA (`exact_match`, `token_recall`, each also with `_closed` and `_open`, with `vqa`), one kind per protocol. |
 | `detection` | Detection only: the outputs of the model with the scores and the validity mask of its boxes (`scores`, `valid`); `prediction` names the boxes. |
 | `verification` | Verification only: the layer that names a sample in the trials files (`key`), the role of a clip to its media (`clips`, for example `{parent: parent_audio}`) and the scoring (`cosine`). See Section 10. |
 | `binary` | Binary classification only: `by`, a layer whose values get their own metrics, and `values`, the names shown for them (`{zuo: left, you: right}`). See Section 11. |
 | `multilabel` | Multi-label classification only: `classes`, the class names in the order of the model scores and of the target labels. See Section 12. |
+| `multiclass` | Single-label classification only: `classes`, the class names in the order of the model probabilities; the target is the class number. See Section 15. |
 | `vqa` | Visual question answering only: `kind`, a layer with the kind of each question, and `values`, its values mapped to `closed` or `open`; both left out (`vqa: {}`), a question is closed when its answer is yes or no. See Section 14. |
 | `age_groups` | Edges of the age groups of the MAE by group: `[0, 13, 20]` gives 0-12, 13-19 and 20+. |
 | `classes` | Lower edges of the classes of `class_accuracy` and `one_off`: `[0, 3, 10]` gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2. Only with these two metrics, and without `clip` or `age_groups`. |
@@ -340,3 +341,32 @@ The protocol `medvqa/slake@v1` scores the 1,061 English questions of the officia
 of SLAKE (`tysirai/SLAKE-VQA@v1`, a `records` copy read by `medvqa.slake`), with the answer
 type of the release (`vqa: {kind: answer_type, values: {CLOSED: closed, OPEN: open}}`): 416
 closed and 645 open questions.
+
+## 15. Single-label metrics
+
+A protocol with a `multiclass` section scores one probability per class (for example
+`cls:probs`, `(B, K)`, K >= 2) against a target layer that holds the class number, 0 to K-1,
+in the order of `classes`. The predicted class is the one of the highest probability, the
+first on ties (`tysirai.eval.metrics.multiclass`):
+
+| Metric | Definition |
+|---|---|
+| `accuracy` | The share of samples whose predicted class is the label. |
+| `balanced_accuracy` | The mean recall over the classes that are a label (scikit-learn `balanced_accuracy_score`). |
+| `f1_macro` | The mean F1 over the classes that are a label or a prediction (scikit-learn `f1_score(average="macro")`). |
+| `auroc` | The mean one-vs-rest AUROC of the probabilities of each class, over the classes with both label values (scikit-learn `roc_auc_score(multi_class="ovr")`); with two classes, the AUROC of the probability of class 1. |
+
+Only the metrics of the protocol are computed; `auroc` needs scikit-learn (the `report` extra).
+The primary metric is reported with `<primary>_interval`, the 95% percentile bootstrap
+interval (2,000 resamples of the samples with replacement, NumPy `default_rng(0)`).
+
+```yaml
+target: tissue
+prediction: cls:probs
+metrics: [accuracy, balanced_accuracy, f1_macro]
+primary: balanced_accuracy
+multiclass:
+  classes: [ADI, BACK, DEB, LYM, MUC, MUS, NORM, STR, TUM]
+```
+
+The scores must be probabilities: each in [0, 1], summing to 1 per sample (within 0.001). Logits are refused, never turned into probabilities, since the one-vs-rest AUROC of logits is not the AUROC of their softmax; a model that gives logits ends with a softmax node. A sample whose scores are not all finite is counted in `failures` and not scored. With the `multiclass` section, `accuracy` is a single-label metric, not the segmentation metric of the same name. A single-label protocol takes no prefix. Leaderboards do not rank single-label metrics yet. Tests: `tests/unit/test_multiclass_protocol.py`.
