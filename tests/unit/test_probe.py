@@ -233,6 +233,6 @@ def test_a_node_without_loaded_weights_is_refused(
     graph["nodes"]["latent"] = {"type": "probetest.Means@1", "inputs": {"images": "images"}}
     path.write_text(json.dumps(graph), encoding="utf-8")
     encoder = _encoder(str(path), trust_code=False)
-    with pytest.raises(ValueError, match="does not load"):
+    with pytest.raises(ValueError, match="does not run"):
         split_features(encoder, "latent:features", "lab/Colours@v1", "test", target="colour",
                        catalogs=[catalog])  # fmt: skip

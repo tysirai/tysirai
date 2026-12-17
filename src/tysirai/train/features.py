@@ -87,14 +87,14 @@ def split_features(
     ids = [str(i) for i in rows["sample_id"]]
     targets = np.asarray(rows[target])
     runner = Executor(model.graph, extra_outputs=[output])
+    unloaded = [name for name in runner.keys if name not in model.executor.keys]
+    if unloaded:  # their state (parameters or buffers) would be built afresh, not loaded
+        raise ValueError(
+            f"{output!r} needs nodes the model does not run, {unloaded}: "
+            "read an output of the public graph"
+        )
     for name in runner.keys:  # by graph node name, as the module keys can differ
-        if name in model.executor.keys:
-            runner.node(name).load_state_dict(model.executor.node(name).state_dict())
-        elif any(True for _ in runner.node(name).parameters()):
-            raise ValueError(
-                f"{output!r} needs node {name!r}, whose weights the model does not load: "
-                "read an output of the public graph"
-            )
+        runner.node(name).load_state_dict(model.executor.node(name).state_dict())
     key = feature_key(model_identity(model), output, data_id)
     path = cache_dir() / "features" / f"{key}.npz"
     if path.is_file():
