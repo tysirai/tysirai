@@ -94,6 +94,24 @@ def test_the_metrics_match_scikit_learn() -> None:
     )
 
 
+def test_two_classes_use_the_column_of_class_1(monkeypatch: pytest.MonkeyPatch) -> None:
+    # within the sum tolerance the two columns rank differently: class 0 gives 0, class 1 gives 1
+    probs = np.array([[0.5, 0.5], [0.5004, 0.5005]])
+    assert multiclass_scores(probs, np.array([0, 1]), ["auroc"])["auroc"] == pytest.approx(1.0)
+    # metrics not asked for are not computed: accuracy needs no AUROC (and no scikit-learn)
+    from tysirai.eval.metrics import multiclass
+
+    def no_auroc(*_: Any) -> None:
+        raise AssertionError("AUROC computed")
+
+    monkeypatch.setattr(multiclass, "class_aurocs", no_auroc)
+    found = score_multiclass(
+        [[0.9, 0.1], [0.3, 0.7]], [0, 1], k=2, metrics=["accuracy"], primary="accuracy",
+        resamples=50,
+    )  # fmt: skip
+    assert found.get("accuracy") == 1.0
+
+
 def test_scores_refuse_logits_and_skip_failures() -> None:
     with pytest.raises(ValueError, match="not probabilities"):
         multiclass_scores(np.array([[2.0, -1.0], [0.5, 0.1]]), np.array([0, 1]))
@@ -101,6 +119,8 @@ def test_scores_refuse_logits_and_skip_failures() -> None:
         multiclass_scores(np.array([[0.5, 0.5]]), np.array([2]))
     with pytest.raises(ValueError, match="not fractions"):
         multiclass_scores(np.array([[0.5, 0.5]]), np.array([0.5]))
+    with pytest.raises(ValueError, match="not fractions"):  # as the evaluator stores them
+        score_multiclass([[0.5, 0.5]], [0.5], k=2, metrics=["accuracy"], primary="accuracy")  # type: ignore[list-item]
     predictions: list[list[float] | None] = [
         [0.9, 0.1], [0.2, 0.8], None, [float("nan"), 1.0], [0.6, 0.4], [0.3, 0.7],
     ]  # fmt: skip

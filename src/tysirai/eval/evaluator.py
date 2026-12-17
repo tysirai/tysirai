@@ -873,7 +873,8 @@ def _make_run(
                         {
                             "sample_id": sid,
                             "prediction": p,
-                            "label": int(label) if protocol.is_multiclass else list(label),
+                            # a class number as given: the scorer refuses fractions
+                            "label": label if protocol.is_multiclass else list(label),
                         }
                         for sid, p, label in zip(
                             rows["sample_id"], found_scores, rows[protocol.target], strict=True

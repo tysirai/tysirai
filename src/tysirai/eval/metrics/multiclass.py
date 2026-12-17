@@ -9,7 +9,10 @@ model gives one probability per class.
 - `f1_macro`: the mean F1 over the classes that are a label or a prediction (scikit-learn
   `f1_score(average="macro")`).
 - `auroc`: the mean one-vs-rest AUROC of the probabilities of each class, over the classes
-  with both label values; with two classes, the AUROC of the probability of class 1.
+  with both label values; with two classes, the AUROC of the probability of class 1 (the
+  two columns may rank differently within the tolerance of the sum).
+
+Only the metrics asked for are computed: `auroc` alone needs scikit-learn.
 
 `score_multiclass` scores one dataset of a protocol: the predictions (one probability per
 class, or `None` when the model gave none) and the labels (the class numbers 0 to K-1), with
@@ -37,22 +40,28 @@ TOLERANCE = 1e-3
 """Largest distance of the sum of the probabilities of a sample from 1."""
 
 
-def multiclass_scores(probs: np.ndarray, labels: np.ndarray) -> dict[str, float]:
-    """The four metrics of `(N, K)` probabilities against `(N,)` class numbers; `auroc` is NaN
+def multiclass_scores(
+    probs: np.ndarray, labels: np.ndarray, metrics: Sequence[str] = MULTICLASS_METRICS
+) -> dict[str, float]:
+    """The `metrics` of `(N, K)` probabilities against `(N,)` class numbers; `auroc` is NaN
     when no class has both label values."""
     p, y = _check(probs, labels)
+    return {m: _metric(m, p, y) for m in metrics}
+
+
+def _metric(name: str, p: np.ndarray, y: np.ndarray) -> float:
+    if name == "auroc":
+        aurocs = class_aurocs(p, np.eye(p.shape[1])[y])
+        if p.shape[1] == 2:
+            return float(aurocs[1])
+        defined = aurocs[~np.isnan(aurocs)]
+        return float(defined.mean()) if defined.size else float("nan")
     predicted = p.argmax(axis=1)
-    found = _accuracy_f1(predicted, y)
-    recalls = [float((predicted[y == c] == c).mean()) for c in np.unique(y)]
-    onehot = np.eye(p.shape[1])[y]
-    aurocs = class_aurocs(p, onehot)
-    defined = aurocs[~np.isnan(aurocs)]
-    return {
-        "accuracy": found["accuracy"],
-        "balanced_accuracy": float(np.mean(recalls)),
-        "f1_macro": found["f1_macro"],
-        "auroc": float(defined.mean()) if defined.size else float("nan"),
-    }
+    if name == "balanced_accuracy":
+        return float(np.mean([(predicted[y == c] == c).mean() for c in np.unique(y)]))
+    if name in ("accuracy", "f1_macro"):
+        return _accuracy_f1(predicted, y)[name]
+    raise ValueError(f"{name!r} is not a single-label metric")
 
 
 @dataclass
@@ -110,7 +119,7 @@ def score_multiclass(
     truth = np.array([labels[i] for i in kept])
     if probs.shape != (len(kept), k):
         raise ValueError(f"expected {k} probabilities per sample, one per class")
-    found = multiclass_scores(probs, truth)
+    found = multiclass_scores(probs, truth, metrics)
     values = {m: (None if np.isnan(found[m]) else found[m]) for m in metrics}
     interval = None
     if resamples:
@@ -118,7 +127,7 @@ def score_multiclass(
         n = len(kept)
         draws = np.array(
             [
-                multiclass_scores(probs[i], truth[i])[primary]
+                _metric(primary, probs[i], truth[i])
                 for i in (rng.integers(0, n, n) for _ in range(resamples))
             ]
         )
@@ -135,9 +144,9 @@ def _check(probs: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarra
     if raw.size and not np.array_equal(raw, np.round(raw)):
         raise ValueError("labels are class numbers, not fractions")
     y = raw.astype(np.int64)
-    if y.size and (y.min() < 0 or y.max() >= p.shape[1]):
+    if y.size and (np.min(y) < 0 or np.max(y) >= p.shape[1]):
         raise ValueError(f"labels are class numbers 0 to {p.shape[1] - 1}")
-    if p.size and (p.min() < 0 or p.max() > 1 or np.abs(p.sum(axis=1) - 1).max() > TOLERANCE):
+    if p.size and (np.min(p) < 0 or np.max(p) > 1 or np.max(np.abs(p.sum(axis=1) - 1)) > TOLERANCE):
         raise ValueError(
             "the scores are not probabilities (each in [0, 1], summing to 1): give the softmax"
         )
