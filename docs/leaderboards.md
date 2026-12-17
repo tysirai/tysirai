@@ -249,9 +249,11 @@ The chest X-ray board ranks multi-label classifiers on `cxr/nih14@v1`, the offic
 of NIH ChestX-ray14, by the mean AUROC over its 14 findings (Section 4, item 9). Its Space,
 from [boards/spaces/cxr/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/cxr), shows
 the AUROC of each finding next to the mean, and a "Training data" column from `training`; a
-row with `test_overlap` has a dagger after the model name. It will be published as
-`tysirai/Chest-X-ray-Leaderboard`, with the results in
-`tysirai/Chest-X-ray-Leaderboard-results`, once its models are published:
+row with `test_overlap` has a dagger after the model name. The Space is
+[tysirai/Chest-X-ray-Leaderboard](https://huggingface.co/spaces/tysirai/Chest-X-ray-Leaderboard),
+with the results in
+[tysirai/Chest-X-ray-Leaderboard-results](https://huggingface.co/datasets/tysirai/Chest-X-ray-Leaderboard-results)
+(CC BY 4.0; first snapshot `2026.1`: six models). It is published with:
 
 ```bash
 python scripts/publish_space.py --folder boards/spaces/cxr --space tysirai/Chest-X-ray-Leaderboard
