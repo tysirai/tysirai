@@ -7,7 +7,7 @@ sdk: static
 app_file: index.html
 pinned: true
 license: apache-2.0
-short_description: Multi-label chest X-ray models on the official NIH test split
+short_description: Multi-label chest X-ray models, official NIH test split
 tags:
   - leaderboard
   - medical-imaging
