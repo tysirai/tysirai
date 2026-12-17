@@ -4,8 +4,9 @@ dataset split, computed once and kept as a NumPy file.
 The key of a cached split is the SHA-256 of the model identity (graph and weights,
 `tysirai.eval.evaluator.model_identity`), the output read (`node:port`), the card and the files
 of the split, and the media and target read. A change of any of them gives a new file; nothing
-is ever overwritten in place. The file holds `ids` (the sample ids), `features` `(N, D)`
-float32 and `targets` `(N,)`.
+is ever overwritten in place. The file holds `ids` (the sample ids) and `features` `(N, D)`
+float32. The split is read on every call, so the copy check runs and the ids and targets come
+from the reader as it is now; the cached features are used only when their ids match.
 
 Files: `TYSIRAI_CACHE/features/<key>.npz`.
 
@@ -15,6 +16,7 @@ Built on: numpy, torch.
 from __future__ import annotations
 
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -78,43 +80,51 @@ def split_features(
         "media": media,
         "target": target,
     }
-    key = feature_key(model_identity(model), output, data_id)
-    path = cache_dir() / "features" / f"{key}.npz"
-    if path.is_file():
-        with np.load(path, allow_pickle=False) as saved:
-            return SplitFeatures(
-                [str(i) for i in saved["ids"]], saved["features"], saved["targets"], key, True
-            )
-    rows = read_split(source, registry)
+    rows = read_split(source, registry)  # checks the copy, even when the features are cached
     for column in (media, target):
         if column not in rows.column_names:
             raise ValueError(f"{dataset} {split} has no column {column!r}")
+    ids = [str(i) for i in rows["sample_id"]]
+    targets = np.asarray(rows[target])
     runner = Executor(model.graph, extra_outputs=[output])
     for name in runner.keys:  # by graph node name, as the module keys can differ
         if name in model.executor.keys:
             runner.node(name).load_state_dict(model.executor.node(name).state_dict())
+        elif any(True for _ in runner.node(name).parameters()):
+            raise ValueError(
+                f"{output!r} needs node {name!r}, whose weights the model does not load: "
+                "read an output of the public graph"
+            )
+    key = feature_key(model_identity(model), output, data_id)
+    path = cache_dir() / "features" / f"{key}.npz"
+    if path.is_file():
+        with np.load(path, allow_pickle=False) as saved:
+            if [str(i) for i in saved["ids"]] == ids:
+                return SplitFeatures(ids, saved["features"], targets, key, True)
     runner.to(device).eval()
     chunks = []
     with torch.inference_mode():
         for start in range(0, len(rows), batch_size):
             batch = rows[start : start + batch_size]
             images = _batch(batch[media], model, input_name)
-            images = images.to(device) if isinstance(images, torch.Tensor) else images
+            if isinstance(images, torch.Tensor):
+                images = images.to(device)
+            else:
+                images = [image.to(device) for image in images]
             out = runner.run({input_name: images})["values"][output]
             if not isinstance(out, torch.Tensor) or out.ndim != 2:
                 raise ValueError(f"{output!r} is not a (B, D) tensor of features")
             chunks.append(out.detach().float().cpu().numpy())
-    found = SplitFeatures(
-        list(rows["sample_id"]),
-        np.concatenate(chunks).astype(np.float32),
-        np.asarray(rows[target]),
-        key,
-        False,
-    )
+    found = SplitFeatures(ids, np.concatenate(chunks).astype(np.float32), targets, key, False)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.stem}.{os.getpid()}.npz")  # written whole, then renamed
-    np.savez(tmp, ids=np.array(found.ids), features=found.features, targets=found.targets)
-    os.replace(tmp, path)
+    handle, tmp = tempfile.mkstemp(suffix=".npz", prefix=f".{key}.", dir=path.parent)
+    try:  # one staging file per call, written whole, then renamed
+        with os.fdopen(handle, "wb") as stream:
+            np.savez(stream, ids=np.array(ids), features=found.features)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
     return found
 
 

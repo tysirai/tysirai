@@ -203,3 +203,36 @@ def test_recipes_are_checked(tmp_path: Path) -> None:
     assert is_probe_recipe(path)
     path.write_text("recipe: recipe/1\n", encoding="utf-8")
     assert not is_probe_recipe(path)
+
+
+def test_cached_features_take_the_labels_as_read_now(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train.probe import _encoder
+
+    catalog = dataset(tmp_path, monkeypatch)
+    encoder = _encoder(str(tmp_path / "encoder.json"), trust_code=False)
+    args = ("enc:features", "lab/Colours@v1", "test")
+    first = split_features(encoder, *args, target="colour", catalogs=[catalog])
+    table = tmp_path / "data" / "Colours" / "labels.json"
+    labels = json.loads(table.read_text(encoding="utf-8"))
+    table.write_text(json.dumps({k: 0 for k in labels}), encoding="utf-8")  # outside the files
+    again = split_features(encoder, *args, target="colour", catalogs=[catalog])
+    assert again.cached and np.array_equal(again.features, first.features)
+    assert first.targets.any() and not again.targets.any()
+
+
+def test_a_node_without_loaded_weights_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train.probe import _encoder
+
+    catalog = dataset(tmp_path, monkeypatch)
+    path = tmp_path / "encoder.json"
+    graph = json.loads(path.read_text(encoding="utf-8"))
+    graph["nodes"]["latent"] = {"type": "probetest.Means@1", "inputs": {"images": "images"}}
+    path.write_text(json.dumps(graph), encoding="utf-8")
+    encoder = _encoder(str(path), trust_code=False)
+    with pytest.raises(ValueError, match="does not load"):
+        split_features(encoder, "latent:features", "lab/Colours@v1", "test", target="colour",
+                       catalogs=[catalog])  # fmt: skip
