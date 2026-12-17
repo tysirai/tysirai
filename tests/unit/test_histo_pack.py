@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 
 import pytest
@@ -68,3 +69,21 @@ def test_the_probe_recipes_parse() -> None:
     for name, classes in (("midnight-crc-v1.yaml", 9), ("midnight-pcam-v1.yaml", 2)):
         recipe = load_probe_recipe(Path(str(folder / name)))
         assert recipe.classes == classes and recipe.features == "enc:features"
+
+
+def test_staging_refuses_features_that_differ_or_are_not_finite() -> None:
+    torch = pytest.importorskip("torch")
+    spec = importlib.util.spec_from_file_location(
+        "histo_midnight", Path(__file__).parents[2] / "scripts" / "histo_midnight.py"
+    )
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    want = torch.zeros(2, 4)
+    assert script.check_features(want + 1e-4, want) == pytest.approx(1e-4)
+    for bad in (float("nan"), float("inf"), 1.0):
+        ours = want.clone()
+        ours[0, 0] = bad
+        for pair in ((ours, want), (want, ours)):
+            with pytest.raises(SystemExit):
+                script.check_features(*pair)

@@ -88,6 +88,16 @@ def original(snapshot: Path, images: torch.Tensor) -> torch.Tensor:
     return torch.cat([tokens[:, 0, :], tokens[:, 1:, :].mean(1)], dim=-1)
 
 
+def check_features(ours: torch.Tensor, want: torch.Tensor) -> float:
+    """The largest difference between the two feature tensors; stops unless both are finite and
+    the difference is within the tolerance."""
+    diff = float((ours - want).abs().max())
+    finite = bool(ours.isfinite().all() and want.isfinite().all())
+    if not finite or not diff <= TOLERANCES["features"]["atol"]:
+        raise SystemExit("the features differ from the original model, or are not finite")
+    return diff
+
+
 def stage(snapshot: Path, staging: Path) -> None:
     from cxr_models import staged  # scripts/cxr_models.py, next to this script
 
@@ -110,11 +120,8 @@ def stage(snapshot: Path, staging: Path) -> None:
     with torch.inference_mode():
         ours = model.eval()(images=images)["features"]
     want = original(snapshot, images)
-    diff = float((ours - want).abs().max())
+    diff = check_features(ours, want)
     print(f"features {tuple(ours.shape)}, max difference to the original {diff:.2e}")
-    finite = bool(ours.isfinite().all() and want.isfinite().all())
-    if not finite or not diff <= TOLERANCES["features"]["atol"]:
-        raise SystemExit("the features differ from the original model, or are not finite")
     with staged(Path(staging) / NAME) as partial:
         folder = model.save_pretrained(partial)
         make_fidelity_set(model, {"images": images}, folder / "fidelity")
