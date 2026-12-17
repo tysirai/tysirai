@@ -119,6 +119,7 @@ def score_multiclass(
     truth = np.array([labels[i] for i in kept])
     if probs.shape != (len(kept), k):
         raise ValueError(f"expected {k} probabilities per sample, one per class")
+    probs, truth = _check(probs, truth)  # class numbers as int64, for the draws too
     found = multiclass_scores(probs, truth, metrics)
     values = {m: (None if np.isnan(found[m]) else found[m]) for m in metrics}
     interval = None

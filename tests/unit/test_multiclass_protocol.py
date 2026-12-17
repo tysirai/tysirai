@@ -98,6 +98,12 @@ def test_two_classes_use_the_column_of_class_1(monkeypatch: pytest.MonkeyPatch) 
     # within the sum tolerance the two columns rank differently: class 0 gives 0, class 1 gives 1
     probs = np.array([[0.5, 0.5], [0.5004, 0.5005]])
     assert multiclass_scores(probs, np.array([0, 1]), ["auroc"])["auroc"] == pytest.approx(1.0)
+    # class numbers given as floats (a parquet column): validated once, the draws use them too
+    floats = score_multiclass(
+        [[0.9, 0.1], [0.3, 0.7]], [0.0, 1.0], k=2, metrics=["auroc"], primary="auroc",
+        resamples=50,
+    )  # fmt: skip
+    assert floats.get("auroc") == 1.0
     # metrics not asked for are not computed: accuracy needs no AUROC (and no scikit-learn)
     from tysirai.eval.metrics import multiclass
 
