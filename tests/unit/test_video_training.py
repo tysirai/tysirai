@@ -448,10 +448,18 @@ def test_init_from_a_checkpoint_loads_the_mapped_tensors_only(
     with pytest.raises(TrainingError, match="no node 'nope'"):
         trainer_module._model(_recipe(tmp_path, init={**cover, "cover": ["nope"]}), False)
     assert model.init_drawn == {"cls": 1}  # the bias, drawn from the seed
+    out = tmp_path / "run"  # stopped, then resumed from its checkpoint
+    train(recipe, out, data=_clips(12), val_data=_clips(8, 100), device="cpu", stop_after=2)
     fetched = len(asked)
-    trainer_module._model(recipe, trust_code=False, pretrained=False)  # a resumed run
+    train(recipe, out, data=_clips(12), val_data=_clips(8, 100), device="cpu", resume=True)
     assert len(asked) == fetched  # its checkpoint has the weights: no fetch
-    saved = recipe.model_dump(mode="json")  # as recipe.json
+    assert '"from"' in (out / "recipe.json").read_text(encoding="utf-8")
+    assert json.loads((out / "train.json").read_text(encoding="utf-8"))["init_drawn"] == {"cls": 1}
+    at = "https://example.org/releases/model@v1/w.safetensors"  # an @ in the path is allowed
+    assert _recipe(
+        tmp_path, init={"from": {"url": at, "sha256": "a" * 64}, "map": {"rules": rules}}
+    )
+    saved = recipe.model_dump(mode="json", by_alias=True)  # as recipe.json
     assert "from" in saved["init"] and Recipe.model_validate(saved) == recipe
     old = {**saved, "init": {**saved["init"], "from_": saved["init"]["from"]}}
     del old["init"]["from"]

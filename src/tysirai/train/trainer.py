@@ -166,22 +166,28 @@ def train(
             run = Recipe.model_validate_json(saved.read_text(encoding="utf-8"))
         except ValueError as exc:
             raise TrainingError(f"{saved}: not readable ({exc}); restore it to resume") from None
-        was, now = run.model_dump(mode="json"), recipe.model_dump(mode="json")
+        was, now = (
+            run.model_dump(mode="json", by_alias=True),
+            recipe.model_dump(mode="json", by_alias=True),
+        )
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
     out.mkdir(parents=True, exist_ok=True)
 
     torch.manual_seed(recipe.seed)
-    # a resumed run takes its weights from its checkpoint: the pretrained file is not needed
-    model, blob = _model(
-        recipe, trust_code, pretrained=not (resume and checkpoint.latest(ckpt_dir) is not None)
-    )
+    restoring = resume and checkpoint.latest(ckpt_dir) is not None
+    # a resumed run takes its weights from its checkpoint: the pretrained file is not needed.
+    # The main process fetches it first; the others then read it from the cache
+    with accelerator.main_process_first():
+        model, blob = _model(recipe, trust_code, pretrained=not restoring)
+    drawn_file = out / "init_drawn.json"  # kept for train.json, also across a resume
+    if main and not restoring and (drawn := getattr(model, "init_drawn", None)) is not None:
+        drawn_file.write_text(json.dumps(drawn, indent=2) + "\n", encoding="utf-8")
     if rank:  # same weights everywhere, but each process its own dropout draws
         torch.manual_seed((recipe.seed + rank) % 2**64)  # torch takes 64-bit seeds only
     mark = out / "graph.blob"  # the graph of the first step, for every resume
     if blob is not None:
-        restoring = resume and checkpoint.latest(ckpt_dir) is not None
         if restoring and mark.is_file():
             if mark.read_text(encoding="utf-8").strip() != blob:
                 raise TrainingError(
@@ -239,7 +245,7 @@ def train(
         say("no checkpoint: restarting from step 0")
     if main:
         tmp = saved.with_name(saved.name + ".tmp")  # an interrupted write keeps the old file
-        dump = json.dumps(recipe.model_dump(mode="json"), indent=2)
+        dump = json.dumps(recipe.model_dump(mode="json", by_alias=True), indent=2)
         tmp.write_text(dump + "\n", encoding="utf-8")
         os.replace(tmp, saved)
     end = total if stop_after is None else min(total, step + stop_after)
@@ -845,8 +851,8 @@ def _finish(
         "tysirai": __version__,
         "environment": environment(str(device)),
     }
-    if (drawn := getattr(model, "init_drawn", None)) is not None:
-        record["init_drawn"] = drawn
+    if (drawn_file := out / "init_drawn.json").is_file():
+        record["init_drawn"] = json.loads(drawn_file.read_text(encoding="utf-8"))
     if recipe.epochs is not None:
         record["epochs"] = recipe.epochs
     if selected is not None:

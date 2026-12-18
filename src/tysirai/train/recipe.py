@@ -167,7 +167,7 @@ class Source(_Strict):
     is published with the model, so it must not carry an access token."""
 
     hub: HubFile | None = None
-    url: Annotated[str, Field(pattern=r"^https://[^\s?#@]+$")] | None = None
+    url: Annotated[str, Field(pattern=r"^https://[^\s/?#@]+(/[^\s?#]*)?$")] | None = None
     sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
     @model_validator(mode="after")
@@ -178,10 +178,9 @@ class Source(_Strict):
 
 
 class Pretrained(_Strict):
-    # written as `from` (recipe.json, train.json); records written as `from_` stay readable
-    model_config = ConfigDict(
-        extra="forbid", validate_by_name=True, validate_by_alias=True, serialize_by_alias=True
-    )
+    # read as `from` or `from_` (records written before the trainer dumped by alias); the
+    # trainer writes `from` with `by_alias=True`, which every pydantic 2.7+ honours
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     """Start from a checkpoint: the graph is drawn from the seed, then the tensors that the
     weight map (`weight-map/1`, `tysirai.models.remap`) makes from the checkpoint replace those

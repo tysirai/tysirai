@@ -50,7 +50,8 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
 
 
 def _digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as file:  # in chunks: a checkpoint may not fit in memory
+        return hashlib.file_digest(file, "sha256").hexdigest()
 
 
 def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path:
