@@ -83,3 +83,19 @@ def test_the_split_files_of_the_pack_are_those_of_the_paper() -> None:
     }
     for name, digest in want.items():
         assert hashlib.sha256((folder / name).read_bytes()).hexdigest() == digest, name
+
+
+def test_each_blink_graph_has_a_recipe_on_the_split_of_its_span() -> None:
+    from tysirai.train.recipe import Pretrained, Recipe
+
+    pack = Path(__file__).parents[2] / "src" / "tysirai" / "packs" / "blink"
+    graphs = sorted(p.stem for p in (pack / "graphs").glob("*.json"))
+    assert sorted(p.stem for p in (pack / "recipes").glob("*.yaml")) == graphs
+    for name in graphs:
+        recipe = Recipe.load(pack / "recipes" / f"{name}.yaml")
+        graph = json.loads(recipe.file(recipe.model).read_bytes())
+        span = "10" if graph["nodes"]["sample"]["args"]["num_frames"] == 10 else "13"
+        files = [s.ids for s in recipe.data.train + recipe.data.val]
+        assert files == [f"../splits/{span}/train-sub.txt", f"../splits/{span}/val.txt"], name
+        assert all(recipe.file(f).is_file() for f in files if f)
+        assert isinstance(recipe.init, Pretrained) and recipe.seeds == [42, 43, 44, 45, 46]
