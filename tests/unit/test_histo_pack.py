@@ -109,3 +109,7 @@ def test_the_timm_encoder_pools_tokens_and_takes_only_listed_layers() -> None:
         TimmViT("vit_small_patch16_224", {**small, "mlp_layer": "os.system"})
     with pytest.raises(ValueError, match="pool"):
         TimmViT("vit_small_patch16_224", small, pool="mean")
+    with pytest.raises(ValueError, match="checkpoint_path"):
+        TimmViT("vit_small_patch16_224", {**small, "checkpoint_path": "weights.pth"})
+    with pytest.raises(ValueError, match="architecture name"):
+        TimmViT("hf-hub:someone/model", small)

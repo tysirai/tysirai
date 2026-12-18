@@ -90,7 +90,9 @@ class TimmViT(Node):
     """A timm vision transformer built from `model` and `args` (the `model_args` of a timm Hub
     config). `pool` is `token` (the class token) or `token+mean` (the class token, then the
     mean of the patch tokens; register tokens are left out of the mean). The layer arguments
-    `mlp_layer` and `act_layer` name one of a fixed set of layers, never a module path."""
+    `mlp_layer` and `act_layer` name one of a fixed set of layers, never a module path. `args`
+    takes only the arguments of a timm `VisionTransformer` and `model` only an architecture name,
+    so the node never loads a file or fetches from the Hub: the weights come from the graph."""
 
     inputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", 3, "H", "W")}
     outputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", "F", semantic="features")}
@@ -104,7 +106,16 @@ class TimmViT(Node):
         except ImportError as exc:  # pragma: no cover - depends on the environment
             raise ImportError("histo.TimmViT@1 needs timm: tysirai[vision]") from exc
 
+        from inspect import signature
+
+        from timm.models.vision_transformer import VisionTransformer
+
+        if ":" in model:  # hf-hub:, local-dir: and the like fetch a config or weights
+            raise ValueError(f"model must be a timm architecture name, not {model!r}")
         kwargs = dict(args or {})
+        known = set(signature(VisionTransformer.__init__).parameters) - {"self"}
+        if unknown := sorted(set(kwargs) - known):  # checkpoint_path and the like load files
+            raise ValueError(f"args takes the arguments of a timm VisionTransformer, not {unknown}")
         layers = _layers()
         for key in ("mlp_layer", "act_layer"):
             if key in kwargs:
