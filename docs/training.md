@@ -46,6 +46,23 @@ checkpoint_every: 10000
 6. `data.filter_targets: true` keeps only the samples whose label the CTC decoder can read: every character in its alphabet (case folded as the loss does), at most its `max_length` characters, and no more frames than the model gives (one per character, plus a blank between two equal characters). With `resize` the frames are measured on the first sample; without it, on each image size, which decodes every image. The clova STR training code filters on the first two. Without the filter, a label that cannot be aligned to the frames of the model stops the training.
 7. `adadelta` takes `rho` and `eps` (torch's defaults 0.9 and 1e-6; the clova STR models used 0.95 and 1e-8).
 8. `batch_size` is the global batch of a step. `device_batch_size` is the batch of one forward pass on one process; the gradients of `batch_size / (processes × device_batch_size)` such passes are accumulated in each step, so a large batch fits on a small GPU. Without it, each process takes `batch_size / processes` rows at once. `batch_size` must be a multiple of `processes × device_batch_size`.
+9. `init` is `scratch` (new random weights from the seed), `loaded` (the weights of the model as loaded), or a checkpoint to start from:
+
+   ```yaml
+   init:
+     from:
+       hub: {repo: MCG-NJU/videomae-base-finetuned-kinetics, revision: <40-hex commit>, file: model.safetensors}
+       sha256: <64-hex>                # or url: https://... with its sha256
+     map:                              # a weight map (weight-map/1), as for rebuild repositories
+       rules:
+         - drop: {match: 'classifier\..*'}
+         - rename: {match: '(.*)\.attention\.attention\.q_bias', to: '\1.attention.attention.query.bias'}
+         - rename: {match: '(.*)\.attention\.attention\.v_bias', to: '\1.attention.attention.value.bias'}
+         - rename: {match: 'videomae\.(.*)', to: 'nodes.backbone.net.\1'}
+     cover: [backbone]                 # every backbone weight from the checkpoint
+   ```
+
+   The graph is drawn from the seed first; then the tensors that the map makes from the checkpoint replace those of the same name. Every tensor the map gives must be a weight of the graph, with its shape and dtype (drop the others with `drop` rules); the weights it does not give keep the draw of the seed, so each seed of `seeds` gets its own head. The file is fetched at its revision (`hub`) or address (`url`: https only, also after redirects, with no query, fragment or user part, since the recipe is published with the model), checked against its SHA-256, and read safely (a pickle checkpoint with `torch.load(weights_only=True)`). `cover` (optional) names nodes whose every weight must come from the map, for example `cover: [backbone]`: a weight of these nodes that the map misses is refused instead of being drawn from the seed. `train.json` records the `init` as given, and in `init_drawn` the number of weights of each node that the seed drew. A resumed run takes all its weights from its checkpoint and does not fetch the file again.
 
 ### 1.1 Reference recipe: CRNN on MJSynth and SynthText
 

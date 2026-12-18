@@ -44,6 +44,7 @@ import hashlib
 import json
 import math
 import os
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -57,7 +58,7 @@ from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.train import checkpoint
 from tysirai.train.losses import counted, make_loss, target_filter
-from tysirai.train.recipe import Recipe, TrainSplit
+from tysirai.train.recipe import Pretrained, Recipe, TrainSplit
 
 __all__ = ["TrainingError", "select_ids", "train"]
 
@@ -165,19 +166,30 @@ def train(
             run = Recipe.model_validate_json(saved.read_text(encoding="utf-8"))
         except ValueError as exc:
             raise TrainingError(f"{saved}: not readable ({exc}); restore it to resume") from None
-        was, now = run.model_dump(mode="json"), recipe.model_dump(mode="json")
+        was, now = (
+            run.model_dump(mode="json", by_alias=True),
+            recipe.model_dump(mode="json", by_alias=True),
+        )
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
     out.mkdir(parents=True, exist_ok=True)
 
     torch.manual_seed(recipe.seed)
-    model, blob = _model(recipe, trust_code)
+    restoring = resume and checkpoint.latest(ckpt_dir) is not None
+    # a resumed run takes its weights from its checkpoint: the pretrained file is not needed.
+    # The main process fetches it first; the others then read it from the cache
+    with accelerator.main_process_first():
+        model, blob = _model(recipe, trust_code, pretrained=not restoring)
+    drawn_file = out / "init_drawn.json"  # kept for train.json, also across a resume
+    if main and not restoring:
+        drawn_file.unlink(missing_ok=True)  # the counts of an earlier failed attempt
+        if (drawn := getattr(model, "init_drawn", None)) is not None:
+            drawn_file.write_text(json.dumps(drawn, indent=2) + "\n", encoding="utf-8")
     if rank:  # same weights everywhere, but each process its own dropout draws
         torch.manual_seed((recipe.seed + rank) % 2**64)  # torch takes 64-bit seeds only
     mark = out / "graph.blob"  # the graph of the first step, for every resume
     if blob is not None:
-        restoring = resume and checkpoint.latest(ckpt_dir) is not None
         if restoring and mark.is_file():
             if mark.read_text(encoding="utf-8").strip() != blob:
                 raise TrainingError(
@@ -235,7 +247,7 @@ def train(
         say("no checkpoint: restarting from step 0")
     if main:
         tmp = saved.with_name(saved.name + ".tmp")  # an interrupted write keeps the old file
-        dump = json.dumps(recipe.model_dump(mode="json"), indent=2)
+        dump = json.dumps(recipe.model_dump(mode="json", by_alias=True), indent=2)
         tmp.write_text(dump + "\n", encoding="utf-8")
         os.replace(tmp, saved)
     end = total if stop_after is None else min(total, step + stop_after)
@@ -379,7 +391,9 @@ def git_blob(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
-def _model(recipe: Recipe, trust_code: bool) -> tuple[GraphModel, str | None]:
+def _model(
+    recipe: Recipe, trust_code: bool, pretrained: bool = True
+) -> tuple[GraphModel, str | None]:
     """The model of the recipe, with an executor that also returns the scores of the loss,
     and the git blob id of the graph file it was built from (None for a hosted model)."""
     source = recipe.file(recipe.model)
@@ -406,8 +420,55 @@ def _model(recipe: Recipe, trust_code: bool) -> tuple[GraphModel, str | None]:
     trained = Executor(model.graph, extra_outputs=[recipe.loss.logits])  # new random weights
     if recipe.init == "loaded":
         _copy_nodes(model.executor, trained)
+    elif isinstance(recipe.init, Pretrained) and pretrained:
+        drawn = _load_pretrained(recipe.init, trained)
+        # read by _finish for train.json: the weights left to the seed, counted per graph node
+        name = {key: node for node, key in trained.keys.items()}  # `training_node` -> `training`
+        counts = dict(sorted(Counter(name[k.split(".")[1]] for k in drawn).items()))
+        object.__setattr__(model, "init_drawn", counts)  # a plain attribute, not a module
     model.executor = trained
     return model, blob
+
+
+def _load_pretrained(init: Pretrained, executor: Executor) -> list[str]:
+    """Replace the weights that the map of `init` makes from its checkpoint; the others keep
+    the draw of the seed and are returned. A node of `init.cover` must get all its weights.
+    The checkpoint is fetched at its pinned revision and checked against its SHA-256, and read
+    safely (`tysirai.models.safety`)."""
+    from tysirai.hosts.pinned import fetch_hub, fetch_url
+    from tysirai.models.remap import RemapError, WeightMap, apply_map, check_state
+    from tysirai.models.safety import load_checkpoint
+
+    source = init.from_
+    if source.hub is not None:
+        hub = source.hub
+        path = fetch_hub(hub.repo, hub.revision, hub.file, source.sha256)
+    else:
+        path = fetch_url(str(source.url), source.sha256)
+    wmap = WeightMap.parse(init.map, source="init.map")
+    try:
+        state = apply_map(load_checkpoint(path, key=wmap.key), wmap)
+    except RemapError as exc:
+        raise TrainingError(f"init: {exc}") from None
+    expected = executor.state_dict()
+    problems = [f"tensors the graph does not have: {sorted(set(state) - set(expected))}"]
+    if set(state) <= set(expected):
+        problems = check_state(state, {k: v for k, v in expected.items() if k in state})
+    if not state:
+        problems = ["the map gives no tensor"]
+    drawn = sorted(set(expected) - set(state))
+    for node in init.cover:
+        prefix = f"nodes.{executor.keys.get(node, node)}."
+        if not any(k.startswith(prefix) for k in expected):
+            problems.append(f"cover: the graph has no node {node!r} with weights")
+        elif missing := [k for k in drawn if k.startswith(prefix)]:
+            problems.append(
+                f"cover: the map does not give {len(missing)} weights of {node!r}: {missing[:3]}"
+            )
+    if problems:
+        raise TrainingError("init: " + "; ".join(problems))
+    executor.load_state_dict(state, strict=False)
+    return drawn
 
 
 def _filter_targets(rows: Any, model: GraphModel, recipe: Recipe, input_name: str) -> Any:
@@ -785,11 +846,15 @@ def _finish(
     folder = final.save_pretrained(out / "model")
     record = {
         "model": recipe.model,
-        "init": recipe.init,
+        "init": recipe.init
+        if isinstance(recipe.init, str)
+        else recipe.init.model_dump(by_alias=True),
         "steps": total,
         "tysirai": __version__,
         "environment": environment(str(device)),
     }
+    if (drawn_file := out / "init_drawn.json").is_file():
+        record["init_drawn"] = json.loads(drawn_file.read_text(encoding="utf-8"))
     if recipe.epochs is not None:
         record["epochs"] = recipe.epochs
     if selected is not None:

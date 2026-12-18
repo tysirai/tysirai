@@ -4,7 +4,8 @@ A recipe is a YAML or JSON file, schema `recipe/1`:
 
     recipe: recipe/1
     model: tysirai/CRNN-STR@v1          # a model name, a file:// folder, or a graph file (*)
-    init: scratch                       # scratch: new random weights; loaded: keep the weights
+    init: scratch                       # scratch: new random weights; loaded: keep the weights;
+                                        # or {from: {hub | url, sha256}, map: weight-map/1}
     data:
       train: [{dataset: tysirai/MJSynth-STR@v1, split: train}]
       media: image                      # the column fed to the graph input
@@ -43,7 +44,7 @@ Built on: pydantic, PyYAML.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
@@ -156,12 +157,65 @@ class Schedule(_Strict):
     warmup_steps: int = Field(default=0, ge=0)
 
 
+class HubFile(_Strict):
+    """A file of a Hugging Face model repository at a commit."""
+
+    repo: Annotated[str, Field(min_length=1)]
+    revision: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
+    file: Annotated[str, Field(min_length=1)]
+
+
+class Source(_Strict):
+    """Where pretrained weights come from: a Hub file (`hub`) or an `https` address (`url`),
+    with the SHA-256 of the file. The address has no query, fragment or user part: the recipe
+    is published with the model, so it must not carry an access token."""
+
+    hub: HubFile | None = None
+    url: Annotated[str, Field(pattern=r"^https://[^\s/?#@]+(/[^\s?#]*)?$")] | None = None
+    sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+    @model_validator(mode="after")
+    def _one(self) -> Source:
+        if (self.hub is None) == (self.url is None):
+            raise ValueError("init.from: give hub or url, one of the two")
+        return self
+
+
+class Pretrained(_Strict):
+    # read as `from` or `from_` (records written before the trainer dumped by alias); the
+    # trainer writes `from` with `by_alias=True`, which every pydantic 2.7+ honours
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+    """Start from a checkpoint: the graph is drawn from the seed, then the tensors that the
+    weight map (`weight-map/1`, `tysirai.models.remap`) makes from the checkpoint replace those
+    of the same name. Every tensor the map gives must be a weight of the graph, with its shape
+    and dtype; the others keep the draw of the seed (a new head for each seed). The weights left
+    to the seed are counted per node in `train.json` (`init_drawn`)."""
+
+    from_: Source = Field(alias="from")
+    map: dict[str, Any]
+    """The weight map: `key` (optional) and `rules`, as in a `weight_map.yaml`."""
+    cover: list[str] = Field(default_factory=list)
+    """Nodes whose every weight must come from the map, for example `[backbone]`: a weight of
+    these nodes that the map does not give is refused instead of being drawn from the seed."""
+
+    @model_validator(mode="after")
+    def _check_map(self) -> Pretrained:
+        from tysirai.models.remap import RemapError, WeightMap
+
+        try:
+            WeightMap.parse(self.map, source="init.map")
+        except RemapError as exc:
+            raise ValueError("; ".join(exc.errors)) from None
+        return self
+
+
 class Recipe(_Strict):
     _folder: Path | None = PrivateAttr(default=None)
 
     recipe: Literal["recipe/1"]
     model: str
-    init: Literal["scratch", "loaded"] = "scratch"
+    init: Literal["scratch", "loaded"] | Pretrained = "scratch"
     data: Data
     loss: Loss
     optimizer: Optimizer
