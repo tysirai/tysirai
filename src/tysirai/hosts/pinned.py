@@ -46,6 +46,7 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
             raise urllib.error.HTTPError(
                 newurl, code, f"redirect to a non-https address: {newurl}", headers, fp
             )
+        fp.close()  # the stdlib then reads the redirect body whole; a closed one reads b""
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 

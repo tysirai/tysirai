@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import urllib.error
+import urllib.request
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -509,6 +510,11 @@ def test_fetch_url_takes_https_and_checks_the_sha256(
         pinned.fetch_url("https://example.org/w.pth?token=secret", "a" * 64)
     with pytest.raises(urllib.error.HTTPError, match="non-https"):  # a redirect to http
         pinned._HttpsOnly().redirect_request(None, None, 302, "", {}, "http://example.org/w.pth")
+
+    body = io.BytesIO(b"x" * 2**20)  # the stdlib reads a redirect body whole: close it first
+    req = urllib.request.Request("https://example.org/a.pth")
+    pinned._HttpsOnly().redirect_request(req, body, 302, "", {}, "https://example.org/b.pth")
+    assert body.closed
 
     class Opener:
         def open(self, url: str, timeout: float) -> Response:

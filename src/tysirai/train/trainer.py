@@ -182,8 +182,10 @@ def train(
     with accelerator.main_process_first():
         model, blob = _model(recipe, trust_code, pretrained=not restoring)
     drawn_file = out / "init_drawn.json"  # kept for train.json, also across a resume
-    if main and not restoring and (drawn := getattr(model, "init_drawn", None)) is not None:
-        drawn_file.write_text(json.dumps(drawn, indent=2) + "\n", encoding="utf-8")
+    if main and not restoring:
+        drawn_file.unlink(missing_ok=True)  # the counts of an earlier failed attempt
+        if (drawn := getattr(model, "init_drawn", None)) is not None:
+            drawn_file.write_text(json.dumps(drawn, indent=2) + "\n", encoding="utf-8")
     if rank:  # same weights everywhere, but each process its own dropout draws
         torch.manual_seed((recipe.seed + rank) % 2**64)  # torch takes 64-bit seeds only
     mark = out / "graph.blob"  # the graph of the first step, for every resume
