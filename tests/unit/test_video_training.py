@@ -396,3 +396,79 @@ def test_an_undefined_score_is_written_as_null(tmp_path: Path, monkeypatch: Any)
     assert [r["mae"] for r in rows] == [None, 0.5]
     record = json.loads((out / "train.json").read_text(encoding="utf-8"))
     assert record["selected"]["epoch"] == 2
+
+
+def test_init_from_a_checkpoint_loads_the_mapped_tensors_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pydantic import ValidationError
+    from safetensors.torch import save_file
+
+    from tysirai.hosts import pinned
+
+    weight = torch.tensor([[3.0], [-3.0]])
+    checkpoint = tmp_path / "pretrained.safetensors"
+    save_file({"encoder.fc.weight": weight, "classifier.weight": torch.zeros(5, 1)}, checkpoint)
+    asked: list[tuple[str, str]] = []
+
+    def fetch(url: str, sha256: str) -> Path:
+        asked.append((url, sha256))
+        return checkpoint
+
+    monkeypatch.setattr(pinned, "fetch_url", fetch)
+    source = {"url": "https://example.org/pretrained.safetensors", "sha256": "a" * 64}
+    rules = [
+        {"drop": {"match": "classifier\\..*"}},
+        {"rename": {"match": "encoder\\.fc\\.(.*)", "to": "nodes.cls.linear.\\1"}},
+    ]
+    recipe = _recipe(tmp_path, init={"from": source, "map": {"rules": rules}})
+    model, _ = trainer_module._model(recipe, trust_code=False)
+    scratch, _ = trainer_module._model(_recipe(tmp_path), trust_code=False)  # the same seed
+    state, drawn = model.executor.state_dict(), scratch.executor.state_dict()
+    assert asked == [(source["url"], source["sha256"])]
+    assert state["nodes.cls.linear.weight"].equal(weight)  # from the checkpoint
+    assert state["nodes.cls.linear.bias"].equal(drawn["nodes.cls.linear.bias"])  # from the seed
+    assert recipe.model_dump(by_alias=True)["init"]["from"]["url"] == source["url"]
+
+    unknown = [{"rename": {"match": "encoder\\.fc\\.(.*)", "to": "nodes.head.\\1"}}]
+    with pytest.raises(TrainingError, match="does not have"):
+        trainer_module._model(
+            _recipe(tmp_path, init={"from": source, "map": {"rules": unknown}}), False
+        )
+    shape = [{"drop": {"match": "encoder\\..*"}},
+             {"rename": {"match": "classifier\\.(.*)", "to": "nodes.cls.linear.\\1"}}]  # fmt: skip
+    with pytest.raises(TrainingError, match="shape"):
+        trainer_module._model(
+            _recipe(tmp_path, init={"from": source, "map": {"rules": shape}}), False
+        )
+    with pytest.raises(ValidationError, match="hub or url"):
+        _recipe(tmp_path, init={"from": {"sha256": "a" * 64}, "map": {"rules": rules}})
+    with pytest.raises(ValidationError, match="rules"):
+        _recipe(tmp_path, init={"from": source, "map": {"rules": [{"spin": {}}]}})
+
+
+def test_fetch_url_takes_https_and_checks_the_sha256(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import hashlib
+
+    from tysirai.hosts import pinned
+
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
+    with pytest.raises(ValueError, match="https"):
+        pinned.fetch_url("http://example.org/w.pth", "a" * 64)
+
+    class Response(io.BytesIO):
+        def __enter__(self) -> Response:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            pass
+
+    monkeypatch.setattr(pinned.urllib.request, "urlopen", lambda url, timeout: Response(b"w"))
+    with pytest.raises(ValueError, match="does not match"):
+        pinned.fetch_url("https://example.org/w.pth", "a" * 64)
+    good = hashlib.sha256(b"w").hexdigest()
+    path = pinned.fetch_url("https://example.org/w.pth", good)
+    assert path.read_bytes() == b"w" and path.name == "w.pth"
+    assert pinned.fetch_url("https://example.org/w.pth", good) == path  # from the cache

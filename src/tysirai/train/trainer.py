@@ -57,7 +57,7 @@ from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.train import checkpoint
 from tysirai.train.losses import counted, make_loss, target_filter
-from tysirai.train.recipe import Recipe, TrainSplit
+from tysirai.train.recipe import Pretrained, Recipe, TrainSplit
 
 __all__ = ["TrainingError", "select_ids", "train"]
 
@@ -406,8 +406,40 @@ def _model(recipe: Recipe, trust_code: bool) -> tuple[GraphModel, str | None]:
     trained = Executor(model.graph, extra_outputs=[recipe.loss.logits])  # new random weights
     if recipe.init == "loaded":
         _copy_nodes(model.executor, trained)
+    elif isinstance(recipe.init, Pretrained):
+        _load_pretrained(recipe.init, trained)
     model.executor = trained
     return model, blob
+
+
+def _load_pretrained(init: Pretrained, executor: Executor) -> None:
+    """Replace the weights that the map of `init` makes from its checkpoint; the others keep
+    the draw of the seed. The checkpoint is fetched at its pinned revision and checked against
+    its SHA-256, and read safely (`tysirai.models.safety`)."""
+    from tysirai.hosts.pinned import fetch_hub, fetch_url
+    from tysirai.models.remap import RemapError, WeightMap, apply_map, check_state
+    from tysirai.models.safety import load_checkpoint
+
+    source = init.from_
+    if source.hub is not None:
+        hub = source.hub
+        path = fetch_hub(hub.repo, hub.revision, hub.file, source.sha256)
+    else:
+        path = fetch_url(str(source.url), source.sha256)
+    wmap = WeightMap.parse(init.map, source="init.map")
+    try:
+        state = apply_map(load_checkpoint(path, key=wmap.key), wmap)
+    except RemapError as exc:
+        raise TrainingError(f"init: {exc}") from None
+    expected = executor.state_dict()
+    problems = [f"tensors the graph does not have: {sorted(set(state) - set(expected))}"]
+    if set(state) <= set(expected):
+        problems = check_state(state, {k: v for k, v in expected.items() if k in state})
+    if not state:
+        problems = ["the map gives no tensor"]
+    if problems:
+        raise TrainingError("init: " + "; ".join(problems))
+    executor.load_state_dict(state, strict=False)
 
 
 def _filter_targets(rows: Any, model: GraphModel, recipe: Recipe, input_name: str) -> Any:
@@ -785,7 +817,9 @@ def _finish(
     folder = final.save_pretrained(out / "model")
     record = {
         "model": recipe.model,
-        "init": recipe.init,
+        "init": recipe.init
+        if isinstance(recipe.init, str)
+        else recipe.init.model_dump(by_alias=True),
         "steps": total,
         "tysirai": __version__,
         "environment": environment(str(device)),

@@ -2,9 +2,11 @@
 their SHA-256.
 
 Packs reach GitHub only through `fetch_pinned` (model files such as YuNet, split files of
-published benchmarks). A file is downloaded once into the cache; its bytes are checked before
-they enter the cache and again when they are read from it. A cached file that no longer matches
-is downloaded again and replaced in one step (`os.replace`), so a reader never sees it missing.
+published benchmarks); `fetch_url` gets a release file at another `https` address (the
+pretrained weights of a recipe `init`). A file is downloaded once into the cache; its bytes
+are checked before they enter the cache and again when they are read from it. A cached file
+that no longer matches is downloaded again and replaced in one step (`os.replace`), so a
+reader never sees it missing.
 
 Built on: urllib, hashlib, huggingface_hub.
 """
@@ -21,7 +23,7 @@ from pathlib import Path
 from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import IntegrityError, check_relative
 
-__all__ = ["fetch_hub", "fetch_pinned"]
+__all__ = ["fetch_hub", "fetch_pinned", "fetch_url"]
 
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -57,6 +59,35 @@ def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path
             tmp.write_bytes(response.read())
         if _digest(tmp) != sha256:
             raise ValueError(f"{repository}@{revision}/{path} does not match its SHA-256")
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return target
+
+
+def fetch_url(url: str, sha256: str) -> Path:
+    """A file at an `https` URL (the release files of torchvision, for example), downloaded
+    once into the cache under its SHA-256 and checked against it (also when it is read from
+    the cache)."""
+    if not url.startswith("https://"):
+        raise ValueError(f"url must start with https://, got {url!r}")
+    if not _SHA256.match(sha256):
+        raise ValueError(f"sha256 must be 64 hex characters, got {sha256!r}")
+    name = url.rsplit("/", 1)[-1].split("?", 1)[0]
+    try:
+        check_relative(name)
+    except IntegrityError as exc:
+        raise ValueError(f"{url}: {exc}") from None
+    target = cache_dir() / "external" / "url" / sha256 / name
+    if target.is_file() and _digest(target) == sha256:
+        return target
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            tmp.write_bytes(response.read())
+        if _digest(tmp) != sha256:
+            raise ValueError(f"{url} does not match its SHA-256")
         os.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
