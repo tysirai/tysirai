@@ -180,11 +180,15 @@ class Pretrained(_Strict):
     """Start from a checkpoint: the graph is drawn from the seed, then the tensors that the
     weight map (`weight-map/1`, `tysirai.models.remap`) makes from the checkpoint replace those
     of the same name. Every tensor the map gives must be a weight of the graph, with its shape
-    and dtype; the others keep the draw of the seed (a new head for each seed)."""
+    and dtype; the others keep the draw of the seed (a new head for each seed). The weights left
+    to the seed are counted per node in `train.json` (`init_drawn`)."""
 
     from_: Source = Field(alias="from")
     map: dict[str, Any]
     """The weight map: `key` (optional) and `rules`, as in a `weight_map.yaml`."""
+    cover: list[str] = Field(default_factory=list)
+    """Nodes whose every weight must come from the map, for example `[backbone]`: a weight of
+    these nodes that the map does not give is refused instead of being drawn from the seed."""
 
     @model_validator(mode="after")
     def _check_map(self) -> Pretrained:

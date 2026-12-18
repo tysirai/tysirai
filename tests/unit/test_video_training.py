@@ -441,6 +441,12 @@ def test_init_from_a_checkpoint_loads_the_mapped_tensors_only(
         trainer_module._model(
             _recipe(tmp_path, init={"from": source, "map": {"rules": shape}}), False
         )
+    cover = {"from": source, "map": {"rules": rules}}
+    with pytest.raises(TrainingError, match="does not give 1 weights of 'cls'"):
+        trainer_module._model(_recipe(tmp_path, init={**cover, "cover": ["cls"]}), False)
+    with pytest.raises(TrainingError, match="no node 'nope'"):
+        trainer_module._model(_recipe(tmp_path, init={**cover, "cover": ["nope"]}), False)
+    assert model.init_drawn == {"cls": 1}  # the bias, drawn from the seed
     with pytest.raises(ValidationError, match="hub or url"):
         _recipe(tmp_path, init={"from": {"sha256": "a" * 64}, "map": {"rules": rules}})
     with pytest.raises(ValidationError, match="rules"):

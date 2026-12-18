@@ -44,6 +44,7 @@ import hashlib
 import json
 import math
 import os
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -407,15 +408,19 @@ def _model(recipe: Recipe, trust_code: bool) -> tuple[GraphModel, str | None]:
     if recipe.init == "loaded":
         _copy_nodes(model.executor, trained)
     elif isinstance(recipe.init, Pretrained):
-        _load_pretrained(recipe.init, trained)
+        drawn = _load_pretrained(recipe.init, trained)
+        # read by _finish for train.json: the weights left to the seed, counted per node
+        counts = dict(sorted(Counter(k.split(".")[1] for k in drawn).items()))
+        object.__setattr__(model, "init_drawn", counts)  # a plain attribute, not a module
     model.executor = trained
     return model, blob
 
 
-def _load_pretrained(init: Pretrained, executor: Executor) -> None:
+def _load_pretrained(init: Pretrained, executor: Executor) -> list[str]:
     """Replace the weights that the map of `init` makes from its checkpoint; the others keep
-    the draw of the seed. The checkpoint is fetched at its pinned revision and checked against
-    its SHA-256, and read safely (`tysirai.models.safety`)."""
+    the draw of the seed and are returned. A node of `init.cover` must get all its weights.
+    The checkpoint is fetched at its pinned revision and checked against its SHA-256, and read
+    safely (`tysirai.models.safety`)."""
     from tysirai.hosts.pinned import fetch_hub, fetch_url
     from tysirai.models.remap import RemapError, WeightMap, apply_map, check_state
     from tysirai.models.safety import load_checkpoint
@@ -437,9 +442,19 @@ def _load_pretrained(init: Pretrained, executor: Executor) -> None:
         problems = check_state(state, {k: v for k, v in expected.items() if k in state})
     if not state:
         problems = ["the map gives no tensor"]
+    drawn = sorted(set(expected) - set(state))
+    for node in init.cover:
+        prefix = f"nodes.{node}."
+        if not any(k.startswith(prefix) for k in expected):
+            problems.append(f"cover: the graph has no node {node!r} with weights")
+        elif missing := [k for k in drawn if k.startswith(prefix)]:
+            problems.append(
+                f"cover: the map does not give {len(missing)} weights of {node!r}: {missing[:3]}"
+            )
     if problems:
         raise TrainingError("init: " + "; ".join(problems))
     executor.load_state_dict(state, strict=False)
+    return drawn
 
 
 def _filter_targets(rows: Any, model: GraphModel, recipe: Recipe, input_name: str) -> Any:
@@ -824,6 +839,8 @@ def _finish(
         "tysirai": __version__,
         "environment": environment(str(device)),
     }
+    if (drawn := getattr(model, "init_drawn", None)) is not None:
+        record["init_drawn"] = drawn
     if recipe.epochs is not None:
         record["epochs"] = recipe.epochs
     if selected is not None:
