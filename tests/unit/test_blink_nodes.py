@@ -114,6 +114,8 @@ def test_heads_encoder_and_r3d18_shapes_and_sizes() -> None:
 def test_every_graph_is_valid_and_fits_the_blueprint(path: Path) -> None:
     doc = json.loads(path.read_text(encoding="utf-8"))
     assert validate(doc) == []
+    head = doc["outputs"]["cls:logits"].split(":")[0]
+    assert doc["outputs"]["cls:probs"] == f"{head}:probs"  # the AUC protocols read probabilities
     record = taxonomy_record(Graph.build(doc))
     assert record.blueprint == "video/blink/classification@1" and not record.misfit
 
