@@ -382,7 +382,7 @@ def git_blob(data: bytes) -> str:
 def _model(recipe: Recipe, trust_code: bool) -> tuple[GraphModel, str | None]:
     """The model of the recipe, with an executor that also returns the scores of the loss,
     and the git blob id of the graph file it was built from (None for a hosted model)."""
-    source = Path(recipe.model)
+    source = recipe.file(recipe.model)
     blob = None
     if source.suffix in (".json", ".yaml", ".yml") and source.is_file():
         content = source.read_bytes()  # read once: the blob is of the graph that is built
@@ -498,7 +498,7 @@ def _read_ids(recipe: Recipe, data: Any, val_data: Any) -> dict[str, bytes]:
     splits = (recipe.data.train if data is None else []) + (
         recipe.data.val if val_data is None else []
     )
-    return {s.ids: Path(s.ids).read_bytes() for s in splits if s.ids is not None}
+    return {s.ids: recipe.file(s.ids).read_bytes() for s in splits if s.ids is not None}
 
 
 def _check_ids(mark: Path, ids: dict[str, str], restoring: bool, write: bool = True) -> None:
