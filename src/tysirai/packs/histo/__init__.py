@@ -7,7 +7,7 @@ CRC-VAL-HE-7K (Kather et al., 2019), its tissue class as an index into `NCT_CRC_
 name of the folder that holds the image (`ADI/ADI-AAAFLCLY.tif` is class 0). An image outside
 the nine class folders has no labels.
 
-Built on: the standard library (pathlib); the nodes: transformers, torchvision, torch.
+Built on: the standard library (pathlib); the nodes: transformers, timm, torchvision, torch.
 """
 
 from __future__ import annotations

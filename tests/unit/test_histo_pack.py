@@ -87,3 +87,29 @@ def test_staging_refuses_features_that_differ_or_are_not_finite() -> None:
         for pair in ((ours, want), (want, ours)):
             with pytest.raises(SystemExit):
                 script.check_features(*pair)
+
+
+def test_the_timm_encoder_pools_tokens_and_takes_only_listed_layers() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("timm")
+    from tysirai.packs.histo.nodes import TimmViT
+
+    small = {"img_size": 32, "patch_size": 16, "embed_dim": 32, "depth": 1, "num_heads": 2}
+    virchow_like = {**small, "mlp_layer": "SwiGLUPacked", "act_layer": "SiLU", "reg_tokens": 2}
+    pixels = torch.rand(2, 3, 32, 32)
+    with torch.inference_mode():
+        token = TimmViT("vit_small_patch16_224", small).eval()(pixels=pixels)["features"]
+        both = TimmViT("vit_small_patch16_224", virchow_like, pool="token+mean").eval()
+        tokens = both.net.forward_features(pixels)
+        features = both(pixels=pixels)["features"]
+    assert token.shape == (2, 32)
+    assert features.shape == (2, 64)
+    assert torch.allclose(features[:, 32:], tokens[:, 3:].mean(1))  # class + 2 registers skipped
+    with pytest.raises(ValueError, match="mlp_layer"):
+        TimmViT("vit_small_patch16_224", {**small, "mlp_layer": "os.system"})
+    with pytest.raises(ValueError, match="pool"):
+        TimmViT("vit_small_patch16_224", small, pool="mean")
+    with pytest.raises(ValueError, match="checkpoint_path"):
+        TimmViT("vit_small_patch16_224", {**small, "checkpoint_path": "weights.pth"})
+    with pytest.raises(ValueError, match="architecture name"):
+        TimmViT("hf-hub:someone/model", small)
