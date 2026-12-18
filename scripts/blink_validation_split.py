@@ -12,9 +12,17 @@ The packs have no movie identity, so the split is not subject-disjoint.
     python scripts/blink_validation_split.py train.parquet train_10.parquet --out splits/ \\
         --fraction 0.15 --seed 0
 
-writes one sample id per line (`<span>/train-sub.txt`, `<span>/val.txt`, the format of the
-benchmark files of the catalog) and `summary.json` with the counts and the SHA-256 of each file.
-The `--out` folder must be new or empty.
+`--draw paper` draws as the BlinkVideoMAE paper did: one `random.Random(seed)` shuffles the
+shots of each class in turn (non-blink, then blink), each list sorted as text first, and the ids
+are written in the order of the parquet file. With `--fraction 0.15 --seed 0` on the `train`
+and `train_10` files of revision 06c18c9 of Bekhouche/HUST-LBEW it gives the files of the paper
+(#373): `span13/val.txt` 128 clips, SHA-256 711ed3b0036bcc7e..., `span13/train-sub.txt` 733,
+425a0b3266cc8c3b..., `span10/val.txt` 128, c4640c499d8ca556..., `span10/train-sub.txt` 728,
+ebec69b97daf5d84.... The default draw (`numpy`) uses a numpy generator and sorted ids.
+
+The script writes one sample id per line (`<span>/train-sub.txt`, `<span>/val.txt`, the
+format of the benchmark files of the catalog) and `summary.json` with the counts and the
+SHA-256 of each file. The `--out` folder must be new or empty.
 """
 
 from __future__ import annotations
@@ -23,6 +31,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import random
 from collections import Counter
 from pathlib import Path
 
@@ -63,6 +72,17 @@ def choose(shots: dict[str, int], fraction: float, seed: int) -> set[str]:
     return chosen
 
 
+def choose_paper(shots: dict[str, int], fraction: float, seed: int) -> set[str]:
+    """As `choose`, with the draw of the paper: one `random.Random(seed)` for all classes."""
+    rng = random.Random(seed)
+    chosen: set[str] = set()
+    for label in sorted(set(shots.values())):
+        of_class = sorted(s for s, lab in shots.items() if lab == label)
+        rng.shuffle(of_class)
+        chosen |= set(of_class[: round(fraction * len(of_class))])
+    return chosen
+
+
 def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -73,6 +93,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--fraction", type=float, default=0.15)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--draw", choices=("numpy", "paper"), default="numpy")
     args = parser.parse_args()
     if not 0 < args.fraction < 1:
         raise SystemExit("--fraction must be between 0 and 1")
@@ -96,10 +117,12 @@ def write(args: argparse.Namespace) -> None:
     """Draw the shots and write the split files and the summary into `args.out`."""
     splits = {p: read(p) for p in args.parquet}
     shots = {r["shot"]: r["label"] for rows in splits.values() for r in rows}
-    val_shots = choose(shots, args.fraction, args.seed)
+    draw = choose_paper if args.draw == "paper" else choose
+    val_shots = draw(shots, args.fraction, args.seed)
     summary: dict = {
         "fraction": args.fraction,
         "seed": args.seed,
+        "draw": args.draw,
         "shots": len(shots),
         "val_shots": len(val_shots),
         "val_shots_by_class": dict(Counter(shots[s] for s in sorted(val_shots))),
@@ -123,7 +146,9 @@ def write(args: argparse.Namespace) -> None:
         folder.mkdir(parents=True, exist_ok=True)
         entry: dict = {"file": path.name, "sha256": sha256(path), "clips": len(rows)}
         for part, keep in (("train-sub", False), ("val", True)):
-            ids = sorted(r["path"] for r in rows if (r["shot"] in val_shots) == keep)
+            ids = [r["path"] for r in rows if (r["shot"] in val_shots) == keep]
+            if args.draw == "numpy":
+                ids.sort()
             target = folder / f"{part}.txt"
             target.write_text("".join(f"{i}\n" for i in ids), encoding="utf-8", newline="\n")
             labels = Counter(r["label"] for r in rows if (r["shot"] in val_shots) == keep)
