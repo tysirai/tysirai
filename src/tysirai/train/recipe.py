@@ -3,7 +3,7 @@
 A recipe is a YAML or JSON file, schema `recipe/1`:
 
     recipe: recipe/1
-    model: tysirai/CRNN-STR@v1          # a model name, a file:// folder, or a graph file
+    model: tysirai/CRNN-STR@v1          # a model name, a file:// folder, or a graph file (*)
     init: scratch                       # scratch: new random weights; loaded: keep the weights
     data:
       train: [{dataset: tysirai/MJSynth-STR@v1, split: train}]
@@ -33,6 +33,10 @@ Video clips, augmentation and a validation split with checkpoint selection (all 
     select: {metric: f1, mode: max}     # the epoch whose model is kept
     seeds: [42, 43, 44]                 # one run per seed, in OUT/seed-<seed>/
 
+(*) A relative graph file or `ids` file is read from the folder of the recipe file when it is
+there (a recipe shipped in a pack with its graphs and split files), else from the current
+folder.
+
 Built on: pydantic, PyYAML.
 """
 
@@ -42,7 +46,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 
 class _Strict(BaseModel):
@@ -153,6 +157,8 @@ class Schedule(_Strict):
 
 
 class Recipe(_Strict):
+    _folder: Path | None = PrivateAttr(default=None)
+
     recipe: Literal["recipe/1"]
     model: str
     init: Literal["scratch", "loaded"] = "scratch"
@@ -204,6 +210,15 @@ class Recipe(_Strict):
             raise ValueError(f"seeds: each seed once, got {self.seeds}")
         return self
 
+    def file(self, name: str) -> Path:
+        """A file the recipe names (a graph `model`, an `ids` file): relative to the folder of
+        the recipe file when it is there, so a recipe can ship with its files in a pack; else
+        as given, relative to the current folder."""
+        path = Path(name)
+        if self._folder is not None and not path.is_absolute() and (self._folder / path).is_file():
+            return self._folder / path
+        return path
+
     @classmethod
     def load(cls, path: str | Path) -> Recipe:
         """Read a recipe from a YAML or JSON file."""
@@ -212,4 +227,6 @@ class Recipe(_Strict):
             data: Any = yaml.safe_load(text)
         except yaml.YAMLError as exc:
             raise ValueError(f"{path}: not a valid YAML or JSON recipe: {exc}") from None
-        return cls.model_validate(data)
+        recipe = cls.model_validate(data)
+        recipe._folder = Path(path).parent
+        return recipe

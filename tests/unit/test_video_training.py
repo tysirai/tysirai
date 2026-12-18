@@ -396,3 +396,31 @@ def test_an_undefined_score_is_written_as_null(tmp_path: Path, monkeypatch: Any)
     assert [r["mae"] for r in rows] == [None, 0.5]
     record = json.loads((out / "train.json").read_text(encoding="utf-8"))
     assert record["selected"]["epoch"] == 2
+
+
+def test_a_recipe_file_reads_its_graph_and_ids_files_next_to_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pack = tmp_path / "pack"
+    (pack / "graphs").mkdir(parents=True)
+    (pack / "splits").mkdir()
+    (pack / "graphs" / "g.json").write_text(json.dumps(GRAPH), encoding="utf-8")
+    (pack / "splits" / "val.txt").write_bytes(b"clip/1\n")
+    data = _recipe(tmp_path).model_dump(mode="json", exclude_none=True)
+    data["model"] = "graphs/g.json"
+    data["data"]["id"] = "path"
+    data["data"]["val"] = [{"dataset": "toy/Clips@v1", "split": "train", "ids": "splits/val.txt"}]
+    (pack / "recipe.json").write_text(json.dumps(data), encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)  # the files are found next to the recipe, not here
+    recipe = Recipe.load(pack / "recipe.json")
+    assert recipe.file("graphs/g.json") == pack / "graphs" / "g.json"
+    assert recipe.file("missing.json") == Path("missing.json")  # else as given
+    one = recipe.model_copy(update={"seed": 43, "seeds": None})  # one run of `seeds`
+    assert one.file("splits/val.txt") == pack / "splits" / "val.txt"
+    _, blob = trainer_module._model(one, trust_code=False)
+    assert blob is not None  # built from the graph file next to the recipe
+    assert trainer_module._read_ids(one, data=object(), val_data=None) == {
+        "splits/val.txt": b"clip/1\n"
+    }
