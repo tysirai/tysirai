@@ -11,8 +11,9 @@ output folder holds:
    `GraphModel.from_pretrained` or evaluate it as `file://<out>/model`);
 5. `train.json`: the model source, the framework version and the environment; for a graph
    file, also its git blob id (`graph_blob`), so the run can be tied to the file at a commit;
-6. `graph.blob`: that blob id, written when the run starts, so a resume after the graph
-   file changed is refused;
+6. `graph.blob`: that blob id (`hosted:<name>` for a hosted model), written when the run
+   starts, so a resume after the graph file changed, or now resolves to another source, is
+   refused;
 7. `ids.json`: the sha256 of each `ids` file the run reads, written when the run starts, so a
    resume after a sample list changed is refused; `train.json` gives them as `ids`;
 8. `val.jsonl`, with validation splits: the scores of each epoch (`epoch`, `step`, `n` and the
@@ -188,20 +189,20 @@ def train(
             drawn_file.write_text(json.dumps(drawn, indent=2) + "\n", encoding="utf-8")
     if rank:  # same weights everywhere, but each process its own dropout draws
         torch.manual_seed((recipe.seed + rank) % 2**64)  # torch takes 64-bit seeds only
-    mark = out / "graph.blob"  # the graph of the first step, for every resume
-    if blob is not None:
-        if restoring and mark.is_file():
-            if mark.read_text(encoding="utf-8").strip() != blob:
-                raise TrainingError(
-                    f"resume: {recipe.model} changed since the run started; restore it "
-                    "or train in another folder"
-                )
-        elif restoring:
-            blob = None  # started before graph.blob existed: the first graph is unknown
-        elif main:  # from step 0: this graph is the first one
-            part = mark.with_name(mark.name + ".tmp")
-            part.write_text(blob + "\n", encoding="utf-8")
-            os.replace(part, mark)
+    mark = out / "graph.blob"  # the model of the first step, for every resume
+    source = blob if blob is not None else f"hosted:{recipe.model}"  # a graph file or a name
+    if restoring and mark.is_file():
+        if mark.read_text(encoding="utf-8").strip() != source:
+            raise TrainingError(
+                f"resume: {recipe.model} changed since the run started; restore it "
+                "or train in another folder"
+            )
+    elif restoring:
+        blob = None  # started before graph.blob existed: the first graph is unknown
+    elif main:  # from step 0 (also over a failed attempt): this model is the first one
+        part = mark.with_name(mark.name + ".tmp")
+        part.write_text(source + "\n", encoding="utf-8")
+        os.replace(part, mark)
     lists = _read_ids(recipe, data, val_data)  # read once: the bytes hashed are those used
     ids = {k: hashlib.sha256(v).hexdigest() for k, v in lists.items()}
     _check_ids(out / "ids.json", ids, resume and checkpoint.latest(ckpt_dir) is not None, main)

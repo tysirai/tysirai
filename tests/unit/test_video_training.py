@@ -421,6 +421,8 @@ def test_a_recipe_file_reads_its_graph_and_ids_files_next_to_it(
     pack = pack.resolve()
     assert recipe.file("graphs/g.json") == pack / "graphs" / "g.json"
     assert recipe.file("missing.json") == Path("missing.json")  # else as given
+    (pack / "x@v1.json").write_text("{}", encoding="utf-8")  # a hosted name is never a file
+    assert recipe.file("x@v1.json") == Path("x@v1.json")
     one = recipe.model_copy(update={"seed": 43, "seeds": None})  # one run of `seeds`
     assert one.file("splits/val.txt") == pack / "splits" / "val.txt"
     _, blob = trainer_module._model(one, trust_code=False)

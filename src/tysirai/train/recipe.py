@@ -269,6 +269,8 @@ class Recipe(_Strict):
         the recipe file when it is there, so a recipe can ship with its files in a pack; else
         as given, relative to the current folder."""
         path = Path(name)
+        if "://" in name or "@" in name:  # an address or a hosted name, never a recipe file
+            return path
         if self._folder is not None and not path.is_absolute() and (self._folder / path).is_file():
             return self._folder / path
         return path
