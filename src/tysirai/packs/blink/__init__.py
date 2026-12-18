@@ -8,7 +8,8 @@ video nodes they follow (VideoMAE, the token pooling, the heads, R3D-18) are gen
 `splits/13/` and `splits/10/` hold the validation split of the BlinkVideoMAE paper for the
 `train` and `train_10` splits of tysirai/HUST-LBEW-Blink (`train-sub.txt`, `val.txt`, one clip
 `path` per line), made by `scripts/blink_validation_split.py --draw paper --fraction 0.15 --seed
-0` (the `--draw paper` mode comes with tysirai/tysirai#375). A recipe of the pack names them relative to its own file.
+0` (the `--draw paper` mode comes with tysirai/tysirai#375). A recipe of the pack names them
+relative to its own file.
 """
 
 from importlib.resources import files
