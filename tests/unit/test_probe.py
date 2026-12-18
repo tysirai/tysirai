@@ -261,3 +261,31 @@ def test_overlap_unreadable_cache_and_staging(
     folder = fit_probe(recipe(tmp_path), tmp_path / "out", catalogs=[catalog])
     assert folder == tmp_path / "out" / "model" and (tmp_path / "out" / "probe.json").is_file()
     assert sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".out.")) == []
+
+
+@pytest.mark.parametrize("new_api", [True, False])
+def test_the_strength_is_given_as_alpha_when_scikit_learn_has_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, new_api: bool
+) -> None:
+    import sklearn.linear_model
+
+    from tysirai.train import probe
+
+    seen: dict[str, float] = {}
+
+    class Stop(Exception):
+        pass
+
+    def new(alpha: float = 1.0, max_iter: int = 100, random_state: int | None = None) -> None:
+        seen["alpha"] = alpha
+        raise Stop
+
+    def old(C: float = 1.0, max_iter: int = 100, random_state: int | None = None) -> None:
+        seen["C"] = C
+        raise Stop
+
+    monkeypatch.setattr(sklearn.linear_model, "LogisticRegression", new if new_api else old)
+    x, y = np.zeros((4, 2)), np.array([0, 1, 0, 1])
+    with pytest.raises(Stop):
+        probe._fit(x, y, recipe(tmp_path), 0.01)
+    assert seen == ({"alpha": 100.0} if new_api else {"C": 0.01})
