@@ -75,7 +75,7 @@ def test_the_split_files_of_the_pack_are_those_of_the_paper() -> None:
     import hashlib
 
     folder = Path(__file__).parents[2] / "src" / "tysirai" / "packs" / "blink" / "splits"
-    want = {  # tysirai/tysirai#373; made by --draw paper --fraction 0.15 --seed 0
+    want = {  # tysirai/tysirai#373; made by --draw paper (#375) --fraction 0.15 --seed 0
         "13/train-sub.txt": "425a0b3266cc8c3b20c4fec7c730dc806da01930a47cadaba1cb5776565d87f9",
         "13/val.txt": "711ed3b0036bcc7e77dbb884f092c8865242baa5abf5e8b79f94dcab980edbb9",
         "10/train-sub.txt": "ebec69b97daf5d84538fa19c1a2bddc612cb49e1b8cb2bf434fdf422e56232c2",

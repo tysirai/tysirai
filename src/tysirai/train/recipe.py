@@ -228,5 +228,5 @@ class Recipe(_Strict):
         except yaml.YAMLError as exc:
             raise ValueError(f"{path}: not a valid YAML or JSON recipe: {exc}") from None
         recipe = cls.model_validate(data)
-        recipe._folder = Path(path).parent
+        recipe._folder = Path(path).resolve().parent
         return recipe

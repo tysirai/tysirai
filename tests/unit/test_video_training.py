@@ -413,8 +413,10 @@ def test_a_recipe_file_reads_its_graph_and_ids_files_next_to_it(
     (pack / "recipe.json").write_text(json.dumps(data), encoding="utf-8")
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
+    monkeypatch.chdir(tmp_path)
+    recipe = Recipe.load(Path("pack/recipe.json"))  # a relative path, then another folder
     monkeypatch.chdir(elsewhere)  # the files are found next to the recipe, not here
-    recipe = Recipe.load(pack / "recipe.json")
+    pack = pack.resolve()
     assert recipe.file("graphs/g.json") == pack / "graphs" / "g.json"
     assert recipe.file("missing.json") == Path("missing.json")  # else as given
     one = recipe.model_copy(update={"seed": 43, "seeds": None})  # one run of `seeds`
