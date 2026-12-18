@@ -26,7 +26,7 @@ def write(path: Path, span: int) -> None:
     pq.write_table(pa.Table.from_pylist(rows), path)
 
 
-def run(tmp_path: Path, out: str, fraction: str = "0.15") -> dict:
+def run(tmp_path: Path, out: str, fraction: str = "0.15", draw: str = "numpy") -> dict:
     args = [
         str(tmp_path / "t13.parquet"),
         str(tmp_path / "t10.parquet"),
@@ -34,6 +34,8 @@ def run(tmp_path: Path, out: str, fraction: str = "0.15") -> dict:
         str(tmp_path / out),
         "--fraction",
         fraction,
+        "--draw",
+        draw,
     ]
     subprocess.run([sys.executable, str(SCRIPT), *args], check=True, capture_output=True)
     return json.loads((tmp_path / out / "summary.json").read_text(encoding="utf-8"))
@@ -83,3 +85,21 @@ def test_the_split_files_of_the_pack_are_those_of_the_paper() -> None:
     }
     for name, digest in want.items():
         assert hashlib.sha256((folder / name).read_bytes()).hexdigest() == digest, name
+
+
+def test_the_paper_draw_uses_one_python_generator_and_keeps_the_file_order(tmp_path: Path) -> None:
+    import random
+
+    write(tmp_path / "t13.parquet", 13)
+    write(tmp_path / "t10.parquet", 10)
+    summary = run(tmp_path, "paper", draw="paper")
+    assert summary["draw"] == "paper"
+    rng, want = random.Random(0), set()
+    for c in ("unblink", "blink"):  # label 0, then 1
+        shots = sorted(f"{c}/{i}" for i in range(20))
+        rng.shuffle(shots)
+        want |= set(shots[:3])  # round(0.15 * 20)
+    val = (tmp_path / "paper" / "span13" / "val.txt").read_text(encoding="utf-8").split()
+    assert {"/".join(v.split("/")[1:3]) for v in val} == want
+    rows = pq.read_table(tmp_path / "t13.parquet").column("path").to_pylist()
+    assert val == [r for r in rows if r in set(val)]  # the order of the parquet file

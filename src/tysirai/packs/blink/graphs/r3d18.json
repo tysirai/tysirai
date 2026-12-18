@@ -32,6 +32,7 @@
   },
   "outputs": {
     "cls:logits": "model:logits",
+    "cls:probs": "model:probs",
     "cls:label": "model:label"
   }
 }
