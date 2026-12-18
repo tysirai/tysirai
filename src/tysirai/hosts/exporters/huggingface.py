@@ -341,7 +341,7 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
     as it was run, the code commit, the hardware and the final loss. The record must be of the
     card's model and version, and its recipe a valid recipe."""
     from tysirai.hosts.integrity import IntegrityError, check_relative
-    from tysirai.train.recipe import Recipe
+    from tysirai.train.recipe import Pretrained, Recipe
 
     if not isinstance(record, dict) or record.get("schema") != TRAINING_SCHEMA:
         raise ValueError(f"{TRAINING_NAME}: schema must be {TRAINING_SCHEMA!r}")
@@ -380,9 +380,13 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
     data = ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in recipe.data.train)
     length = f"{recipe.steps:,}" if recipe.steps else f"{recipe.epochs} epochs"
     size = recipe.data.resize
+    if isinstance(recipe.init, Pretrained):
+        start = "a checkpoint through a weight map; the other weights drawn from the seed"
+    else:
+        start = "new random weights" if recipe.init == "scratch" else "the loaded weights"
     rows = [
         ("Training data", data),
-        ("Start", "new random weights" if recipe.init == "scratch" else "the loaded weights"),
+        ("Start", start),
         ("Images", f"resized to {size[0]} x {size[1]}" if size else "as read"),
         ("Targets", "only those the decoder can read" if recipe.data.filter_targets else "all"),
         ("Loss", _code(recipe.loss.type)),
