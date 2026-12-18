@@ -15,6 +15,7 @@ graph model (the encoder, then `cls.LinearHead@1`).
     holdout: 0.1
     max_iter: 1000
     seed: 0
+    task: medical/classification/multiclass  # of the saved graph; default: the encoder's
 
 1. The features of every split are computed once with the encoder frozen and cached
    (`tysirai.train.features`).
@@ -25,7 +26,8 @@ graph model (the encoder, then `cls.LinearHead@1`).
    the first on ties, and the head is fitted again with it on all training rows.
 3. The standardization is folded into the linear layer (`W / s`, `b - W m / s`), so the saved
    graph is the encoder and one `cls.LinearHead@1` reading the raw features; its outputs are
-   `cls:logits`, `cls:probs` and `cls:label`.
+   `cls:logits`, `cls:probs` and `cls:label`. Its task is `task` when the recipe gives one
+   (the encoder alone is usually an embedding task, the probe a classification task).
 
 `OUT/model` is the model folder; `OUT/probe.json` records the recipe, the score of each `C`,
 the `C` kept, the feature cache keys and the environment.
@@ -79,6 +81,9 @@ class ProbeRecipe(_Strict):
     max_iter: int = Field(default=1000, gt=0)
     seed: int = 0
     batch_size: int = Field(default=64, gt=0)
+    task: str | None = None
+    """Task of the saved graph, for example `medical/classification/multiclass`; by default the
+    task of the encoder graph."""
 
     @model_validator(mode="after")
     def _check(self) -> ProbeRecipe:
@@ -278,6 +283,8 @@ def _save(
         inputs={"features": recipe.features},
     )
     doc.outputs = {f"cls:{p}": f"{HEAD}:{p}" for p in ("logits", "probs", "label")}
+    if recipe.task is not None:
+        doc.task = recipe.task
     model = GraphModel(doc)
     for name in model.executor.keys:
         if name in encoder.executor.keys:

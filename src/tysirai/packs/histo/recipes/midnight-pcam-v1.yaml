@@ -13,4 +13,5 @@ C: [0.00001, 0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]  # PCam peaks at 0.0001 (valid
 select: accuracy
 max_iter: 1000
 seed: 0
+task: medical/classification/multiclass  # the task of the protocol histo/pcam
 batch_size: 64
