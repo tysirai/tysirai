@@ -93,10 +93,15 @@ def _public_name(model: GraphModel) -> str | None:
     return None if name is None or name.startswith("file://") else name
 
 
-def _to_tensor(image: Any) -> torch.Tensor:
+def _to_tensor(value: Any) -> torch.Tensor:
+    """An image as `(3, H, W)`, or a clip read without decoding as `(T, 3, H, W)`, uint8."""
     from torchvision.transforms.functional import pil_to_tensor
 
-    return pil_to_tensor(image.convert("RGB"))
+    if isinstance(value, dict | bytes | bytearray):  # a video column (`tysirai.data.loaders`)
+        from tysirai.data.video import decode_video
+
+        return decode_video(value)
+    return pil_to_tensor(value.convert("RGB"))
 
 
 def _predict(
