@@ -9,7 +9,7 @@ data:
   media: image
   target: label
 classes: 2
-C: [0.001, 0.01, 0.1, 1.0, 10.0]
+C: [0.00001, 0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]  # PCam peaks at 0.0001 (validation accuracy 0.931)
 select: accuracy
 max_iter: 1000
 seed: 0
