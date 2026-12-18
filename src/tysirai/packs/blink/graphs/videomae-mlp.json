@@ -60,6 +60,7 @@
   },
   "outputs": {
     "cls:logits": "head:logits",
+    "cls:probs": "head:probs",
     "cls:label": "head:label"
   }
 }
