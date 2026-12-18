@@ -39,6 +39,7 @@ import json
 import os
 import shutil
 import tempfile
+from inspect import signature
 from pathlib import Path
 from typing import Any, Literal
 
@@ -230,7 +231,9 @@ def _fit(
         raise ValueError("the training rows hold one class only")
     mean, std = x.mean(axis=0), x.std(axis=0)
     std = np.where(std > 0, std, 1.0)  # a constant feature stays 0 after centering
-    clf = LogisticRegression(C=c, max_iter=recipe.max_iter, random_state=recipe.seed)
+    # scikit-learn 1.10 replaces C by alpha = 1 / C (same fit); C is removed in 1.14
+    strength = {"alpha": 1 / c} if "alpha" in signature(LogisticRegression).parameters else {"C": c}
+    clf = LogisticRegression(**strength, max_iter=recipe.max_iter, random_state=recipe.seed)
     clf.fit((x - mean) / std, y)
     w, b = clf.coef_, clf.intercept_
     if len(clf.classes_) != recipe.classes or w.shape[0] == 1:
