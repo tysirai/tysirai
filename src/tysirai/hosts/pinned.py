@@ -16,9 +16,12 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from typing import Any
 
 from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import IntegrityError, check_relative
@@ -28,6 +31,22 @@ __all__ = ["fetch_hub", "fetch_pinned", "fetch_url"]
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
+_MAX_URL_BYTES = (
+    64 * 2**30
+)  # shortcut: one cap for every URL file, raise it for a larger checkpoint
+
+
+class _HttpsOnly(urllib.request.HTTPRedirectHandler):
+    """Follow a redirect only to another `https` address."""
+
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> Any:
+        if not newurl.startswith("https://"):
+            raise urllib.error.HTTPError(
+                newurl, code, f"redirect to a non-https address: {newurl}", headers, fp
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _digest(path: Path) -> str:
@@ -68,12 +87,16 @@ def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path
 def fetch_url(url: str, sha256: str) -> Path:
     """A file at an `https` URL (the release files of torchvision, for example), downloaded
     once into the cache under its SHA-256 and checked against it (also when it is read from
-    the cache)."""
-    if not url.startswith("https://"):
+    the cache). The URL has no query, fragment or user part; redirects stay on `https`; the
+    download is streamed and hashed on the way, up to 64 GiB."""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
         raise ValueError(f"url must start with https://, got {url!r}")
+    if parts.query or parts.fragment or parts.username or parts.password:
+        raise ValueError(f"url must have no query, fragment or user part, got {url!r}")
     if not _SHA256.match(sha256):
         raise ValueError(f"sha256 must be 64 hex characters, got {sha256!r}")
-    name = url.rsplit("/", 1)[-1].split("?", 1)[0]
+    name = PurePosixPath(urllib.parse.unquote(parts.path)).name
     try:
         check_relative(name)
     except IntegrityError as exc:
@@ -83,10 +106,17 @@ def fetch_url(url: str, sha256: str) -> Path:
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    digest, size = hashlib.sha256(), 0
     try:
-        with urllib.request.urlopen(url, timeout=60) as response:
-            tmp.write_bytes(response.read())
-        if _digest(tmp) != sha256:
+        opener = urllib.request.build_opener(_HttpsOnly)
+        with opener.open(url, timeout=60) as response, tmp.open("wb") as out:
+            while chunk := response.read(2**20):
+                size += len(chunk)
+                if size > _MAX_URL_BYTES:
+                    raise ValueError(f"{url} is larger than {_MAX_URL_BYTES} bytes")
+                digest.update(chunk)
+                out.write(chunk)
+        if digest.hexdigest() != sha256:
             raise ValueError(f"{url} does not match its SHA-256")
         os.replace(tmp, target)
     finally:

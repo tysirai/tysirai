@@ -173,7 +173,10 @@ def train(
     out.mkdir(parents=True, exist_ok=True)
 
     torch.manual_seed(recipe.seed)
-    model, blob = _model(recipe, trust_code)
+    # a resumed run takes its weights from its checkpoint: the pretrained file is not needed
+    model, blob = _model(
+        recipe, trust_code, pretrained=not (resume and checkpoint.latest(ckpt_dir) is not None)
+    )
     if rank:  # same weights everywhere, but each process its own dropout draws
         torch.manual_seed((recipe.seed + rank) % 2**64)  # torch takes 64-bit seeds only
     mark = out / "graph.blob"  # the graph of the first step, for every resume
@@ -380,7 +383,9 @@ def git_blob(data: bytes) -> str:
     return hashlib.sha1(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
 
-def _model(recipe: Recipe, trust_code: bool) -> tuple[GraphModel, str | None]:
+def _model(
+    recipe: Recipe, trust_code: bool, pretrained: bool = True
+) -> tuple[GraphModel, str | None]:
     """The model of the recipe, with an executor that also returns the scores of the loss,
     and the git blob id of the graph file it was built from (None for a hosted model)."""
     source = Path(recipe.model)
@@ -407,10 +412,11 @@ def _model(recipe: Recipe, trust_code: bool) -> tuple[GraphModel, str | None]:
     trained = Executor(model.graph, extra_outputs=[recipe.loss.logits])  # new random weights
     if recipe.init == "loaded":
         _copy_nodes(model.executor, trained)
-    elif isinstance(recipe.init, Pretrained):
+    elif isinstance(recipe.init, Pretrained) and pretrained:
         drawn = _load_pretrained(recipe.init, trained)
-        # read by _finish for train.json: the weights left to the seed, counted per node
-        counts = dict(sorted(Counter(k.split(".")[1] for k in drawn).items()))
+        # read by _finish for train.json: the weights left to the seed, counted per graph node
+        name = {key: node for node, key in trained.keys.items()}  # `training_node` -> `training`
+        counts = dict(sorted(Counter(name[k.split(".")[1]] for k in drawn).items()))
         object.__setattr__(model, "init_drawn", counts)  # a plain attribute, not a module
     model.executor = trained
     return model, blob
@@ -444,7 +450,7 @@ def _load_pretrained(init: Pretrained, executor: Executor) -> list[str]:
         problems = ["the map gives no tensor"]
     drawn = sorted(set(expected) - set(state))
     for node in init.cover:
-        prefix = f"nodes.{node}."
+        prefix = f"nodes.{executor.keys.get(node, node)}."
         if not any(k.startswith(prefix) for k in expected):
             problems.append(f"cover: the graph has no node {node!r} with weights")
         elif missing := [k for k in drawn if k.startswith(prefix)]:

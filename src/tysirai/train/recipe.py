@@ -163,10 +163,11 @@ class HubFile(_Strict):
 
 class Source(_Strict):
     """Where pretrained weights come from: a Hub file (`hub`) or an `https` address (`url`),
-    with the SHA-256 of the file."""
+    with the SHA-256 of the file. The address has no query, fragment or user part: the recipe
+    is published with the model, so it must not carry an access token."""
 
     hub: HubFile | None = None
-    url: Annotated[str, Field(pattern=r"^https://\S+$")] | None = None
+    url: Annotated[str, Field(pattern=r"^https://[^\s?#@]+$")] | None = None
     sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
     @model_validator(mode="after")
@@ -177,6 +178,11 @@ class Source(_Strict):
 
 
 class Pretrained(_Strict):
+    # written as `from` (recipe.json, train.json); records written as `from_` stay readable
+    model_config = ConfigDict(
+        extra="forbid", validate_by_name=True, validate_by_alias=True, serialize_by_alias=True
+    )
+
     """Start from a checkpoint: the graph is drawn from the seed, then the tensors that the
     weight map (`weight-map/1`, `tysirai.models.remap`) makes from the checkpoint replace those
     of the same name. Every tensor the map gives must be a weight of the graph, with its shape

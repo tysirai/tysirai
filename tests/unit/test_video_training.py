@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import urllib.error
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -447,6 +448,31 @@ def test_init_from_a_checkpoint_loads_the_mapped_tensors_only(
     with pytest.raises(TrainingError, match="no node 'nope'"):
         trainer_module._model(_recipe(tmp_path, init={**cover, "cover": ["nope"]}), False)
     assert model.init_drawn == {"cls": 1}  # the bias, drawn from the seed
+    fetched = len(asked)
+    trainer_module._model(recipe, trust_code=False, pretrained=False)  # a resumed run
+    assert len(asked) == fetched  # its checkpoint has the weights: no fetch
+    saved = recipe.model_dump(mode="json")  # as recipe.json
+    assert "from" in saved["init"] and Recipe.model_validate(saved) == recipe
+    old = {**saved, "init": {**saved["init"], "from_": saved["init"]["from"]}}
+    del old["init"]["from"]
+    assert Recipe.model_validate(old) == recipe  # written before the alias was kept
+
+    renamed = json.loads(json.dumps(GRAPH).replace('"cls', '"training'))  # key training_node
+    (tmp_path / "renamed.json").write_text(json.dumps(renamed), encoding="utf-8")
+    to_key = [
+        {"drop": {"match": "classifier\\..*"}},
+        {"rename": {"match": "encoder\\.fc\\.(.*)", "to": "nodes.training_node.linear.\\1"}},
+    ]
+    for nodes in ([], ["training"]):
+        start = {"from": source, "map": {"rules": to_key}, "cover": nodes}
+        one = _recipe(tmp_path, init=start)
+        one = one.model_copy(update={"model": str(tmp_path / "renamed.json")})
+        one.loss.logits = "training:logits"
+        if nodes:
+            with pytest.raises(TrainingError, match="does not give 1 weights of 'training'"):
+                trainer_module._model(one, False)
+        else:
+            assert trainer_module._model(one, False)[0].init_drawn == {"training": 1}
     with pytest.raises(ValidationError, match="hub or url"):
         _recipe(tmp_path, init={"from": {"sha256": "a" * 64}, "map": {"rules": rules}})
     with pytest.raises(ValidationError, match="rules"):
@@ -471,7 +497,20 @@ def test_fetch_url_takes_https_and_checks_the_sha256(
         def __exit__(self, *exc: object) -> None:
             pass
 
-    monkeypatch.setattr(pinned.urllib.request, "urlopen", lambda url, timeout: Response(b"w"))
+    with pytest.raises(ValueError, match="no query"):
+        pinned.fetch_url("https://example.org/w.pth?token=secret", "a" * 64)
+    with pytest.raises(urllib.error.HTTPError, match="non-https"):  # a redirect to http
+        pinned._HttpsOnly().redirect_request(None, None, 302, "", {}, "http://example.org/w.pth")
+
+    class Opener:
+        def open(self, url: str, timeout: float) -> Response:
+            return Response(b"w")
+
+    monkeypatch.setattr(pinned.urllib.request, "build_opener", lambda *handlers: Opener())
+    monkeypatch.setattr(pinned, "_MAX_URL_BYTES", 0)
+    with pytest.raises(ValueError, match="larger than"):
+        pinned.fetch_url("https://example.org/w.pth", "a" * 64)
+    monkeypatch.setattr(pinned, "_MAX_URL_BYTES", 2**20)
     with pytest.raises(ValueError, match="does not match"):
         pinned.fetch_url("https://example.org/w.pth", "a" * 64)
     good = hashlib.sha256(b"w").hexdigest()
