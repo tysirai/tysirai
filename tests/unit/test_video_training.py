@@ -400,6 +400,47 @@ def test_an_undefined_score_is_written_as_null(tmp_path: Path, monkeypatch: Any)
     assert record["selected"]["epoch"] == 2
 
 
+def test_a_recipe_file_reads_its_graph_and_ids_files_next_to_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pack = tmp_path / "pack"
+    (pack / "graphs").mkdir(parents=True)
+    (pack / "splits").mkdir()
+    (pack / "graphs" / "g.json").write_text(json.dumps(GRAPH), encoding="utf-8")
+    (pack / "splits" / "val.txt").write_bytes(b"clip/1\n")
+    data = _recipe(tmp_path).model_dump(mode="json", exclude_none=True)
+    data["model"] = "./graphs/g.json"
+    data["data"]["id"] = "path"
+    data["data"]["val"] = [{"dataset": "toy/Clips@v1", "split": "train", "ids": "splits/val.txt"}]
+    (pack / "recipe.json").write_text(json.dumps(data), encoding="utf-8")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(tmp_path)
+    recipe = Recipe.load(Path("pack/recipe.json"))  # a relative path, then another folder
+    monkeypatch.chdir(elsewhere)  # the files are found next to the recipe, not here
+    pack = pack.resolve()
+    assert recipe.file("./graphs/g.json") == pack / "graphs" / "g.json"
+    assert recipe.file("graphs/g.json") == pack / "graphs" / "g.json"  # an ids-like name
+    (pack / "owner").mkdir()
+    (pack / "owner" / "m.json").write_text("{}", encoding="utf-8")
+    hosted = recipe.model_copy(update={"model": "owner/m.json"})  # may be a hosted name
+    assert hosted.file("owner/m.json") == Path("owner/m.json")
+    assert recipe.file("missing.json") == Path("missing.json")  # else as given
+    (pack / "x@v1.json").write_text("{}", encoding="utf-8")  # a hosted name is never a file
+    assert recipe.file("x@v1.json") == Path("x@v1.json")
+    (elsewhere / "splits").mkdir()  # a file of the current folder still comes first
+    (elsewhere / "splits" / "val.txt").write_bytes(b"clip/2\n")
+    assert recipe.file("splits/val.txt") == Path("splits/val.txt")
+    (elsewhere / "splits" / "val.txt").unlink()
+    one = recipe.model_copy(update={"seed": 43, "seeds": None})  # one run of `seeds`
+    assert one.file("splits/val.txt") == pack / "splits" / "val.txt"
+    _, blob = trainer_module._model(one, trust_code=False)
+    assert blob is not None  # built from the graph file next to the recipe
+    assert trainer_module._read_ids(one, data=object(), val_data=None) == {
+        "splits/val.txt": b"clip/1\n"
+    }
+
+
 def test_init_from_a_checkpoint_loads_the_mapped_tensors_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

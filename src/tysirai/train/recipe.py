@@ -3,7 +3,7 @@
 A recipe is a YAML or JSON file, schema `recipe/1`:
 
     recipe: recipe/1
-    model: tysirai/CRNN-STR@v1          # a model name, a file:// folder, or a graph file
+    model: tysirai/CRNN-STR@v1          # a model name, a file:// folder, or a graph file (*)
     init: scratch                       # scratch: new random weights; loaded: keep the weights;
                                         # or {from: {hub | url, sha256}, map: weight-map/1}
     data:
@@ -34,6 +34,11 @@ Video clips, augmentation and a validation split with checkpoint selection (all 
     select: {metric: f1, mode: max}     # the epoch whose model is kept
     seeds: [42, 43, 44]                 # one run per seed, in OUT/seed-<seed>/
 
+(*) A relative `ids` file, or graph file, is read from the current folder as before; when it
+is not there, from the folder of the recipe file (a recipe shipped in a pack with its graphs
+and split files). For the graph `model`, only a name that starts with `./` or `../` is looked
+up next to the recipe, so `owner/name.json` stays a hosted name.
+
 Built on: pydantic, PyYAML.
 """
 
@@ -43,7 +48,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
 
 
 class _Strict(BaseModel):
@@ -207,6 +212,8 @@ class Pretrained(_Strict):
 
 
 class Recipe(_Strict):
+    _folder: Path | None = PrivateAttr(default=None)
+
     recipe: Literal["recipe/1"]
     model: str
     init: Literal["scratch", "loaded"] | Pretrained = "scratch"
@@ -258,6 +265,23 @@ class Recipe(_Strict):
             raise ValueError(f"seeds: each seed once, got {self.seeds}")
         return self
 
+    def file(self, name: str) -> Path:
+        """A file the recipe names (a graph `model`, an `ids` file): as given, relative to the
+        current folder, when it is there (as before recipes read files next to them); else
+        relative to the folder of the recipe file, so a recipe can ship with its files in a
+        pack. For the `model`, only a name that starts with `./` or `../` is looked up next to
+        the recipe: another name may be a hosted model."""
+        path = Path(name)
+        if "://" in name or "@" in name:  # an address or a hosted name, never a recipe file
+            return path
+        if name == self.model and not name.startswith(("./", "../")):
+            return path
+        if path.exists() or self._folder is None or path.is_absolute():
+            return path
+        if (self._folder / path).is_file():
+            return self._folder / path
+        return path
+
     @classmethod
     def load(cls, path: str | Path) -> Recipe:
         """Read a recipe from a YAML or JSON file."""
@@ -266,4 +290,6 @@ class Recipe(_Strict):
             data: Any = yaml.safe_load(text)
         except yaml.YAMLError as exc:
             raise ValueError(f"{path}: not a valid YAML or JSON recipe: {exc}") from None
-        return cls.model_validate(data)
+        recipe = cls.model_validate(data)
+        recipe._folder = Path(path).resolve().parent
+        return recipe

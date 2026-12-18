@@ -132,6 +132,15 @@ def test_resume_refuses_a_changed_graph_file(tmp_path: Path) -> None:
         train(recipe, out, data=_data(), device="cpu", resume=True)
 
 
+def test_resume_refuses_a_hosted_run_that_now_resolves_to_a_graph_file(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
+    out = tmp_path / "run"
+    train(recipe, out, data=_data(), device="cpu", stop_after=5)
+    (out / "graph.blob").write_text(f"hosted:{recipe.model}\n", encoding="utf-8")
+    with pytest.raises(TrainingError, match="changed since the run started"):
+        train(recipe, out, data=_data(), device="cpu", resume=True)
+
+
 def test_a_run_started_without_graph_blob_records_none(tmp_path: Path) -> None:
     recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
     out = tmp_path / "run"
