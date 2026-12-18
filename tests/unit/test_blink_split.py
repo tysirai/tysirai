@@ -103,3 +103,21 @@ def test_the_paper_draw_uses_one_python_generator_and_keeps_the_file_order(tmp_p
     assert {"/".join(v.split("/")[1:3]) for v in val} == want
     rows = pq.read_table(tmp_path / "t13.parquet").column("path").to_pylist()
     assert val == [r for r in rows if r in set(val)]  # the order of the parquet file
+
+
+def test_each_blink_graph_has_a_recipe_on_the_split_of_its_span() -> None:
+    from tysirai.train.recipe import Pretrained, Recipe
+
+    pack = Path(__file__).parents[2] / "src" / "tysirai" / "packs" / "blink"
+    graphs = sorted(p.stem for p in (pack / "graphs").glob("*.json"))
+    assert sorted(p.stem for p in (pack / "recipes").glob("*.yaml")) == graphs
+    for name in graphs:
+        recipe = Recipe.load(pack / "recipes" / f"{name}.yaml")
+        graph = json.loads(recipe.file(recipe.model).read_bytes())
+        span = "10" if graph["nodes"]["sample"]["args"]["num_frames"] == 10 else "13"
+        files = [s.ids for s in recipe.data.train + recipe.data.val]
+        assert files == [f"../splits/{span}/train-sub.txt", f"../splits/{span}/val.txt"], name
+        assert all(recipe.file(f).is_file() for f in files if f)
+        assert isinstance(recipe.init, Pretrained) and recipe.seeds == [42, 43, 44, 45, 46]
+        # VideoMAE: every encoder weight from the checkpoint; R3D-18 keeps its fc in the same node
+        assert recipe.init.cover == ([] if name == "r3d18" else ["backbone"]), name

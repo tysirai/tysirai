@@ -1,0 +1,38 @@
+# BlinkVideoMAE: TDM, then a 2-layer temporal encoder, then the MLP head, trained on HUST-LBEW
+# (span 13) as in the BlinkVideoMAE paper: run `blinkvideomae` of src/run_experiments.py in
+# belkacem-hedadi/BlinkVideoMAE. The backbone starts from the Kinetics-400 checkpoint of
+# VideoMAE-Base (the encoder); the other weights are drawn from the seed, so each seed gets a new
+# head. The validation split is the paper's (#373).
+recipe: recipe/1
+model: ../graphs/blinkvideomae-tdm-enc.json
+init:
+  from:
+    hub:
+      repo: MCG-NJU/videomae-base-finetuned-kinetics
+      revision: 488eb9a0565f257b32866000305c8178965eb9f6
+      file: model.safetensors
+    sha256: 065cfde56f97671da4d196e1a3a6d3cf9304dcad92eb671e3632a6c6cdd04f73
+  map:
+    rules:
+      - drop: {match: 'classifier\..*'}
+      - drop: {match: 'fc_norm\..*'}
+      - rename: {match: '(.*)\.attention\.attention\.q_bias', to: '\1.attention.attention.query.bias'}
+      - rename: {match: '(.*)\.attention\.attention\.v_bias', to: '\1.attention.attention.value.bias'}
+      - rename: {match: 'videomae\.(.*)', to: 'nodes.backbone.net.\1'}
+  cover: [backbone]  # every encoder weight comes from the checkpoint
+data:
+  train: [{dataset: tysirai/HUST-LBEW-Blink@v1, split: train, ids: ../splits/13/train-sub.txt}]
+  val: [{dataset: tysirai/HUST-LBEW-Blink@v1, split: train, ids: ../splits/13/val.txt}]
+  id: path
+  media: video
+  target: label
+  augment: {hflip: 0.5, brightness: [0.8, 1.2], contrast: [0.8, 1.2], redraw: per_run}
+loss: {type: cross_entropy, logits: "head:logits"}
+optimizer: {name: adamw, lr: 5.0e-5, weight_decay: 0.0}
+schedule: {name: linear, warmup_steps: 0}
+epochs: 5
+batch_size: 4
+precision: bf16
+grad_clip: 1.0
+select: {metric: f1, mode: max}
+seeds: [42, 43, 44, 45, 46]

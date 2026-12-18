@@ -141,6 +141,15 @@ def test_resume_refuses_a_hosted_run_that_now_resolves_to_a_graph_file(tmp_path:
         train(recipe, out, data=_data(), device="cpu", resume=True)
 
 
+def test_a_fresh_start_drops_the_init_counts_of_a_failed_attempt(tmp_path: Path) -> None:
+    out = tmp_path / "run"
+    out.mkdir()
+    (out / "init_drawn.json").write_text('{"head": 2}\n', encoding="utf-8")  # no checkpoint
+    train(_recipe(tmp_path, steps=2), out, data=_data(), device="cpu", resume=True)
+    assert not (out / "init_drawn.json").exists()
+    assert "init_drawn" not in json.loads((out / "train.json").read_text(encoding="utf-8"))
+
+
 def test_a_run_started_without_graph_blob_records_none(tmp_path: Path) -> None:
     recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
     out = tmp_path / "run"
