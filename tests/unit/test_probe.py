@@ -184,9 +184,13 @@ def test_the_cache_and_two_classes(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     first = fit_probe(spec, tmp_path / "a", catalogs=[catalog])
     cached = list((tmp_path / "cache" / "features").glob("*.npz"))
     assert len(cached) == 1  # one split read, once
-    fit_probe(spec, tmp_path / "b", catalogs=[catalog])
-    assert list((tmp_path / "cache" / "features").glob("*.npz")) == cached
+    named = fit_probe(
+        recipe(tmp_path, classes=2, task="toy/colours"), tmp_path / "b", catalogs=[catalog]
+    )
+    assert list((tmp_path / "cache" / "features").glob("*.npz")) == cached  # task: same features
     model = GraphModel.from_pretrained(first)
+    assert GraphModel.from_pretrained(named).document.task == "toy/colours"
+    assert model.document.task != "toy/colours"  # without task, the task of the encoder
     weight = model.executor.node("probe").fc.weight
     assert tuple(weight.shape) == (2, 3)  # one row per class, as cls.LinearHead@1 takes them
     with pytest.raises(FileExistsError):
