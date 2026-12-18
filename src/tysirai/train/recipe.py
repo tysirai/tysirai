@@ -34,9 +34,10 @@ Video clips, augmentation and a validation split with checkpoint selection (all 
     select: {metric: f1, mode: max}     # the epoch whose model is kept
     seeds: [42, 43, 44]                 # one run per seed, in OUT/seed-<seed>/
 
-(*) A relative graph file or `ids` file is read from the folder of the recipe file when it is
-there (a recipe shipped in a pack with its graphs and split files), else from the current
-folder.
+(*) A relative `ids` file, and a graph file that starts with `./` or `../`, is read from the
+folder of the recipe file when it is there (a recipe shipped in a pack with its graphs and
+split files), else from the current folder. A graph `model` without that prefix is read only
+from the current folder, so `owner/name.json` stays a hosted name unless such a file is there.
 
 Built on: pydantic, PyYAML.
 """
@@ -267,9 +268,12 @@ class Recipe(_Strict):
     def file(self, name: str) -> Path:
         """A file the recipe names (a graph `model`, an `ids` file): relative to the folder of
         the recipe file when it is there, so a recipe can ship with its files in a pack; else
-        as given, relative to the current folder."""
+        as given, relative to the current folder. For the `model`, only a name that starts with
+        `./` or `../` is looked up next to the recipe: another name may be a hosted model."""
         path = Path(name)
         if "://" in name or "@" in name:  # an address or a hosted name, never a recipe file
+            return path
+        if name == self.model and not name.startswith(("./", "../")):
             return path
         if self._folder is not None and not path.is_absolute() and (self._folder / path).is_file():
             return self._folder / path
