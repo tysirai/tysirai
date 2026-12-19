@@ -340,3 +340,18 @@ def test_single_label_runs_must_have_read_the_same_data() -> None:
     other: Any = [same[0], ("b", None, {"p": run("r2", "w")})]
     (problem,) = build._different_data(other, parts)
     assert problem.startswith("b: run r2 read other data than run r1 of a")
+
+
+def test_a_single_label_board_refuses_labels_outside_the_classes() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard import BoardError, build
+
+    spec = Protocol.parse(protocol(["auroc"], {"classes": CLASSES}))
+    records = [
+        {"sample_id": "a", "prediction": [0.5, 0.25, 0.25], "label": 0},
+        {"sample_id": "b", "prediction": None, "label": 3},  # unscored, still checked
+    ]
+    run: Any = SimpleNamespace(id="r", predictions=lambda name: records)
+    with pytest.raises(BoardError, match="outside 0 to 2"):
+        build._multiclass_scores("m", run, spec, ["test"], "auroc", 0.5)

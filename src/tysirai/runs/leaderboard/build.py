@@ -614,6 +614,8 @@ def _multiclass_scores(
         )
         probs = np.array([p if ok else [0.0] * k for p, ok in zip(given, scored, strict=True)])
         labels = np.array([int(r["label"]) for r in records])
+        if labels.size and (labels.min() < 0 or labels.max() >= k):
+            raise BoardError([f"{name}: run {run.id} has labels outside 0 to {k - 1} in {dataset}"])
         parts.append((probs, labels, scored.astype(float), metric))
     ones = [_resampled_multiclass(p, np.ones((1, len(p[0]))))[0] for p in parts]
     again = sum(float(v) for v in ones) / len(parts)
