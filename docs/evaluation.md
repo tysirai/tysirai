@@ -61,7 +61,16 @@ made on another machine has the same id. When the store already has a run with t
                                        times, SHA-256 of every file
 <store>/<id>/metrics.json              scores per dataset and averages per group
 <store>/<id>/predictions/<name>.jsonl  sample_id, prediction, label
+<store>/<id>/models/<hash>.json        another model that reused the run: name, provenance
 ```
+
+The model name and its card are not part of the identity, so the same weights published under
+another name or version (a new card version, or a staging folder evaluated before publication)
+give the same run. When `evaluate` reuses a run for a model with a name that the run does not
+list yet, it adds that model to `models/`. A leaderboard finds the run under every model it
+lists, and still checks that the provenance files are the published files. `models/` is
+outside the files of `run.json`, so the run and its id do not change; `merge_runs` copies it
+too.
 
 The store is `TYSIRAI_RUNS`, or `runs` in the TysirAI folder (`TYSIRAI_HOME`, or `~/.tysirai`). A run is made in `<store>/.partial/<id>/`
 and moved in place when complete, under a lock per run id; an interrupted run resumes at the first dataset whose

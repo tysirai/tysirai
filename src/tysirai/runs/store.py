@@ -9,6 +9,13 @@ batch size are recorded in `run.json` but are not part of the hash.
     <store>/<id>/run.json                 identity, provenance, environment, files
     <store>/<id>/metrics.json             scores per dataset and averages
     <store>/<id>/predictions/<name>.jsonl sample_id, prediction, label
+    <store>/<id>/models/<hash>.json       another model that reused the run (`add_model`)
+
+The model name and card are not part of the identity: the same weights published under another
+name or version give the same run. When a run is reused under another model, the evaluator
+adds the name and provenance of that model to `models/`; `Run.models` lists the model of
+`run.json` first, then these. `models/` is outside the files that `run.json` lists, so adding a
+model changes neither the run nor its id.
 
 A run is written in `<store>/.partial/<id>/` and moved to `<store>/<id>/` when complete, so a
 folder at `<store>/<id>/` is always a complete run. `run.json` lists the SHA-256 of every other
@@ -49,6 +56,8 @@ __all__ = [
 ]
 
 RUN_FILE = "run.json"
+MODELS_DIR = "models"
+"""Folder of the models that reused a run, outside the files of `run.json`."""
 RUN_SCHEMA = "run/1"
 ID_LENGTH = 16
 """Hex characters of the identity hash used as folder name."""
@@ -79,6 +88,13 @@ class Run:
     metrics: dict[str, Any]
     reused: bool = False
     """`True` when the run existed before the call that returned it."""
+    extra_models: list[dict[str, Any]] = field(default_factory=list)
+    """The models that reused the run under another name or provenance (`models/`)."""
+
+    @property
+    def models(self) -> list[dict[str, Any]]:
+        """The `model` section of `run.json`, then those of the models that reused the run."""
+        return [self.record.get("model") or {}, *self.extra_models]
 
     def predictions(self, name: str) -> list[dict[str, Any]]:
         """The prediction records of one dataset of the protocol."""
@@ -96,10 +112,25 @@ def _files(folder: Path) -> dict[str, str]:
     if links:
         raise RunError(f"{folder.name}: symbolic links are not allowed in a run: {links}")
     return {
-        p.relative_to(folder).as_posix(): sha256_file(p)
+        rel: sha256_file(p)
         for p in sorted(folder.rglob("*"))
-        if p.is_file() and p.name != RUN_FILE
+        if p.is_file()
+        and (rel := p.relative_to(folder).as_posix()) != RUN_FILE
+        and not rel.startswith(f"{MODELS_DIR}/")
     }
+
+
+def _extra_models(folder: Path) -> list[dict[str, Any]]:
+    """The model sections of `models/`, in file order; an unreadable file is skipped."""
+    found = []
+    for path in sorted((folder / MODELS_DIR).glob("*.json")):
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if isinstance(value, dict) and isinstance(value.get("name"), str):
+            found.append(value)
+    return found
 
 
 def check_run(folder: Path) -> dict[str, Any]:
@@ -150,7 +181,17 @@ class RunStore:
             return None
         record = check_run(folder)
         metrics = json.loads((folder / "metrics.json").read_text(encoding="utf-8"))
-        return Run(rid, folder, record, metrics, reused=True)
+        return Run(rid, folder, record, metrics, reused=True, extra_models=_extra_models(folder))
+
+    def add_model(self, run: Run, model: dict[str, Any]) -> None:
+        """Record that `model` (a `model` section: name, provenance) reused `run`, unless the
+        run already lists it or the model has no name."""
+        if not isinstance(model.get("name"), str) or model in run.models:
+            return
+        folder = run.path / MODELS_DIR
+        folder.mkdir(exist_ok=True)
+        write_json(folder / f"{canonical_hash(model)[:ID_LENGTH]}.json", model)
+        run.extra_models.append(model)
 
     def ids(self) -> list[str]:
         """Ids of the run folders of the store (complete runs only)."""
@@ -237,6 +278,8 @@ def merge_runs(source: RunStore, target: RunStore) -> MergeReport:
                     continue
                 same = mine["files"] == record["files"]
                 (report.same if same else report.conflicts).append(rid)
+                if same:
+                    _copy_models(folder, existing)
                 continue
             tmp = target.root / ".partial" / f"merge-{uuid.uuid4().hex}"
             tmp.parent.mkdir(parents=True, exist_ok=True)
@@ -249,6 +292,14 @@ def merge_runs(source: RunStore, target: RunStore) -> MergeReport:
                 raise
         report.copied.append(rid)
     return report
+
+
+def _copy_models(source: Path, target: Path) -> None:
+    """Add the model records of a run copy that the target run does not have."""
+    for path in sorted((source / MODELS_DIR).glob("*.json")):
+        if not (target / MODELS_DIR / path.name).exists():
+            (target / MODELS_DIR).mkdir(exist_ok=True)
+            shutil.copyfile(path, target / MODELS_DIR / path.name)
 
 
 def check_run_files(folder: Path, record: dict[str, Any]) -> None:

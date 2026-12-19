@@ -206,6 +206,31 @@ def test_reuse_and_new_hash(env: dict[str, Any]) -> None:
     assert changed.id != first.id and not changed.reused
 
 
+def test_a_reuse_under_another_model_records_that_model(
+    env: dict[str, Any], tmp_path: Path
+) -> None:
+    from tysirai.runs.leaderboard.build import _collect
+
+    first = run(env)  # a local model: no name
+    env["model"].loaded_from = "lab/Toy@v2"
+    env["model"].provenance = {"name": "lab/Toy@v2", "files": {"a": "1"}}
+    again = run(env)
+    assert again.reused and again.id == first.id
+    assert [m["name"] for m in again.models] == [None, "lab/Toy@v2"]
+    run(env)  # the same model again: recorded once
+    stored = env["store"].get(first.id)  # check_run passes: models/ is outside run.json
+    assert stored is not None and [m["name"] for m in stored.models] == [None, "lab/Toy@v2"]
+    assert len(list((stored.path / "models").glob("*.json"))) == 1
+    names = [r.record["model"]["name"] for r in _collect([env["store"]])[0]]
+    assert names == [None, "lab/Toy@v2"]  # the board finds the run under both models
+    target = RunStore(tmp_path / "target")
+    target.root.mkdir()
+    shutil.copytree(stored.path, target.path(first.id), ignore=shutil.ignore_patterns("models"))
+    assert merge_runs(env["store"], target).same == [first.id]  # the model record is merged
+    merged = target.get(first.id)
+    assert merged is not None and [m["name"] for m in merged.models] == [None, "lab/Toy@v2"]
+
+
 def test_resume_keeps_finished_datasets(env: dict[str, Any], monkeypatch) -> None:
     from tysirai.eval import evaluator
 
