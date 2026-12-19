@@ -700,11 +700,12 @@ _BATCH = 100
 
 
 def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any]) -> list[str]:
-    """For each VQA protocol, the runs that read other data than the first run: the rows pair
-    the questions by their place in the files read, so every run must read the same files."""
+    """For each VQA or single-label protocol, the runs that read other data than the first run:
+    the rows pair the samples by their place in the files read (the sample ids of a parquet
+    variant are row positions), so every run must read the same files."""
     problems = []
     for part in parts:
-        if part.protocol.vqa is None or not chosen:
+        if (part.protocol.vqa is None and part.protocol.multiclass is None) or not chosen:
             continue
         first_name, _, first = chosen[0]
         want = first[part.ref].record["identity"].get("data")
@@ -823,7 +824,9 @@ def build_board(
                 of_model[part.ref] = run
         if len(of_model) == len(parts):
             chosen.append((name, model, of_model))
-    if spec.primary.metric in VQA_METRICS:  # only paired statistics need the same questions
+    if spec.primary.metric in VQA_METRICS or (  # paired statistics need the same samples
+        parts[0].protocol.multiclass is not None and spec.primary.metric in MULTICLASS_METRICS
+    ):
         problems += _different_data(chosen, parts)
     if problems:
         raise BoardError(problems, spec.name)

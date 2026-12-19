@@ -161,8 +161,12 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    per-sample values, so the samples are resampled as the images of item 9, with the same draws
    for every row, and the metric is computed again on each resample; accuracy takes the same
    path. A class without a drawn sample has no recall, as a class that is not a label of the
-   dataset. A sample without a prediction is left out of that model's resamples. `f1_macro` does
-   not rank a board yet. A single-label board has one protocol.
+   dataset. A sample without a prediction is left out of that model's resamples. A resample
+   that leaves the metric undefined (AUROC without a sample of a class) stops the build, as for
+   AP and multi-label AUROC: the dataset is too small for the bootstrap. As for VQA, every run
+   must have read the same data (card, variant and files), since the sample ids of a parquet
+   variant are row positions. `f1_macro` does not rank a board yet. A single-label board has one
+   protocol.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
 `scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is

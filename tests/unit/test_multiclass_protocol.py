@@ -321,3 +321,22 @@ def test_resampled_multiclass_weights_count_samples_and_skip_failures(k: int) ->
             drawn = np.repeat(np.arange(n), w.astype(int))  # the resample, sample by sample
             want = multiclass_scores(probs[drawn], labels[drawn], [metric])[metric]
             assert value == pytest.approx(want)
+
+
+def test_single_label_runs_must_have_read_the_same_data() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard import build
+
+    spec = Protocol.parse(protocol(["accuracy"], {"classes": CLASSES}))
+
+    def run(rid: str, variant: str) -> Any:
+        record = {"identity": {"data": [{"name": "test", "variant": variant, "files": []}]}}
+        return SimpleNamespace(id=rid, record=record)
+
+    parts: Any = [SimpleNamespace(ref="p", protocol=spec)]
+    same: Any = [("a", None, {"p": run("r1", "v")}), ("b", None, {"p": run("r2", "v")})]
+    assert build._different_data(same, parts) == []
+    other: Any = [same[0], ("b", None, {"p": run("r2", "w")})]
+    (problem,) = build._different_data(other, parts)
+    assert problem.startswith("b: run r2 read other data than run r1 of a")
