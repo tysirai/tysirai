@@ -35,6 +35,8 @@ protocol to its run, and `groups` maps each protocol name to the mean of its ave
 An error metric (MAE) ranks the rows lowest first; its per-sample value is the absolute error,
 and a sample without a prediction (no face found, no number given) has none.
 A multi-label board (AUROC) resamples the images and computes AUROC again on each resample.
+A single-label board (`accuracy`, `balanced_accuracy`, `auroc` of a protocol with a
+`multiclass` section) resamples the samples and computes its metric again on each resample.
 A VQA board (`exact_match`, `token_recall`, and their `_closed` and `_open` parts) takes the
 value of each question; a question outside the part of the metric has none. When the primary
 metric is a VQA metric, the runs must have read the same data (card, variant and files), so
@@ -75,6 +77,7 @@ from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
+from tysirai.eval.metrics.multiclass import MULTICLASS_METRICS
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
 from tysirai.eval.metrics.vqa import VQA_METRICS
 from tysirai.eval.protocol import DETECTION_METRIC, MULTILABEL_METRIC, Protocol, load_protocol
@@ -118,6 +121,12 @@ MULTILABEL_METHOD = (
     "percentile bootstrap, images resampled within each dataset and AUROC computed again on "
     "each resample; rank groups by paired bootstrap (the same resamples) of the difference with "
     "the first row of the group"
+)
+
+MULTICLASS_METHOD = (
+    "percentile bootstrap, samples resampled within each dataset and the metric computed again "
+    "on each resample; rank groups by paired bootstrap (the same resamples) of the difference "
+    "with the first row of the group"
 )
 
 
@@ -579,6 +588,76 @@ def _resampled_auroc(part: tuple[Any, ...], weights: Any) -> Any:
     return np.array(out)
 
 
+def _multiclass_scores(
+    name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
+) -> tuple[list[list[str]], list[tuple[Any, ...]]]:
+    """Sample ids and `(probs, labels, scored, metric)` on each averaged dataset, in sample id
+    order, scored again from the predictions; their mean must be the primary value. `scored`
+    marks the samples with a prediction."""
+    import numpy as np
+
+    assert protocol.multiclass is not None  # checked by the caller
+    k = len(protocol.multiclass.classes)
+    ids: list[list[str]] = []
+    parts: list[tuple[Any, ...]] = []
+    for dataset in averaged:
+        records = sorted(run.predictions(dataset), key=lambda r: str(r["sample_id"]))
+        ids.append([str(r["sample_id"]) for r in records])
+        if len(set(ids[-1])) != len(ids[-1]):
+            raise BoardError([f"{name}: run {run.id} repeats sample ids in {dataset}"])
+        given = [r["prediction"] for r in records]
+        scored = np.array(
+            [
+                p is not None and len(p) == k and np.isfinite(np.asarray(p, float)).all()
+                for p in given
+            ]
+        )
+        probs = np.array([p if ok else [0.0] * k for p, ok in zip(given, scored, strict=True)])
+        labels = np.array([int(r["label"]) for r in records])
+        parts.append((probs, labels, scored.astype(float), metric))
+    ones = [_resampled_multiclass(p, np.ones((1, len(p[0]))))[0] for p in parts]
+    again = sum(float(v) for v in ones) / len(parts)
+    if not abs(again - primary) <= 1e-9:
+        raise BoardError(
+            [f"{name}: run {run.id} scores {again} from its predictions, not {primary}"]
+        )
+    return ids, parts
+
+
+def _resampled_multiclass(part: tuple[Any, ...], weights: Any) -> Any:
+    """The single-label metric (`tysirai.eval.metrics.multiclass`) on each resample of
+    `weights`; a sample without a prediction has weight 0. A class without a drawn sample has
+    no recall, as a class that is not a label of the dataset."""
+    import numpy as np
+
+    probs, labels, scored, metric = part
+    w = np.asarray(weights, dtype=np.float64) * scored
+    if metric == "auroc":
+        onehot = np.eye(probs.shape[1])[labels]
+        out = []
+        for row in w:
+            aurocs = class_aurocs(probs, onehot, row)
+            if probs.shape[1] == 2:  # the column of class 1, as the protocol
+                out.append(aurocs[1])
+            else:
+                out.append(np.nan if np.isnan(aurocs).all() else float(np.nanmean(aurocs)))
+        return np.array(out)
+    correct = (probs.argmax(axis=1) == labels).astype(np.float64)
+    if metric == "accuracy":
+        return (w @ correct) / w.sum(axis=1)
+    recalls = []
+    for c in np.unique(labels):
+        member = (labels == c).astype(np.float64)
+        total = w @ member
+        hit = w @ (correct * member)
+        recalls.append(np.where(total > 0, hit / np.where(total > 0, total, 1.0), np.nan))
+    stacked = np.stack(recalls)
+    found = np.isfinite(stacked).any(axis=0)
+    values = np.full(len(w), np.nan)
+    values[found] = np.nanmean(stacked[:, found], axis=0)
+    return values
+
+
 def _resampled_ap(part: tuple[Any, ...], weights: Any) -> Any:
     return resampled_ap(part[0], part[1], weights)
 
@@ -759,10 +838,17 @@ def build_board(
     stats = spec.statistics
     detection = bool(DETECTION_METRIC.match(spec.primary.metric))
     multilabel = bool(MULTILABEL_METRIC.match(spec.primary.metric))
-    if (detection or multilabel) and len(parts) > 1:
-        raise BoardError(["a detection or multi-label board has one protocol"])
+    multiclass = parts[0].protocol.multiclass is not None and (
+        spec.primary.metric in MULTICLASS_METRICS
+    )
+    if multiclass and spec.primary.metric == "f1_macro":
+        # shortcut: no weighted F1 on resamples yet; add it when a board ranks by F1
+        raise BoardError(["a single-label board ranks by accuracy, balanced_accuracy or auroc"])
+    resampled_metric = detection or multilabel or multiclass
+    if resampled_metric and len(parts) > 1:
+        raise BoardError(["a detection, multi-label or single-label board has one protocol"])
     if (
-        not (detection or multilabel)
+        not resampled_metric
         and spec.primary.metric not in PER_SAMPLE
         and spec.primary.metric not in NUMERIC_PER_SAMPLE
         and spec.primary.metric not in VQA_METRICS
@@ -793,6 +879,18 @@ def build_board(
             )
             for (name, _, model_runs), row in zip(chosen, rows, strict=True)
         ]
+    elif multiclass:
+        scored = [
+            _multiclass_scores(
+                name,
+                model_runs[parts[0].ref],
+                parts[0].protocol,
+                averaged,
+                spec.primary.metric,
+                row["primary"],
+            )
+            for (name, _, model_runs), row in zip(chosen, rows, strict=True)
+        ]
     else:
         scored = [
             _per_sample(
@@ -814,8 +912,14 @@ def build_board(
     weighted = (
         None if spec.primary.aggregate == "mean_over_datasets" else [weights[d] for d in averaged]
     )
-    if detection or multilabel:  # AP, AUROC: not means of per-sample values; images resampled
-        score = _resampled_auroc if multilabel else _resampled_ap
+    if resampled_metric:  # AP, AUROC, balanced accuracy: not means of per-sample values
+        score = (
+            _resampled_auroc
+            if multilabel
+            else _resampled_multiclass
+            if multiclass
+            else _resampled_ap
+        )
         resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score)
         groups = resampled_rank_groups(resampled, confidence=stats.confidence)
         cis = [resampled_ci(r, confidence=stats.confidence) for r in resampled]
@@ -865,6 +969,8 @@ def build_board(
                     if detection
                     else MULTILABEL_METHOD
                     if multilabel
+                    else MULTICLASS_METHOD
+                    if multiclass
                     else STATISTICS_METHOD
                 ),
                 **settings,

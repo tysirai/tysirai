@@ -156,6 +156,13 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    every run must have read the same data (card, variant and files, as its record lists them),
    so the rows pair the same questions; set `data_variant` when copies of several variants
    exist.
+11. **Single-label metrics.** On a protocol with a `multiclass` section, a board ranks by
+   `accuracy`, `balanced_accuracy` or `auroc`. Balanced accuracy and AUROC are not means of
+   per-sample values, so the samples are resampled as the images of item 9, with the same draws
+   for every row, and the metric is computed again on each resample; accuracy takes the same
+   path. A class without a drawn sample has no recall, as a class that is not a label of the
+   dataset. A sample without a prediction is left out of that model's resamples. `f1_macro` does
+   not rank a board yet. A single-label board has one protocol.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
 `scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is
