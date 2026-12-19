@@ -113,3 +113,79 @@ def test_the_timm_encoder_pools_tokens_and_takes_only_listed_layers() -> None:
         TimmViT("vit_small_patch16_224", {**small, "checkpoint_path": "weights.pth"})
     with pytest.raises(ValueError, match="architecture name"):
         TimmViT("hf-hub:someone/model", small)
+
+
+def test_the_resnet_classifier_reorders_its_outputs() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("torchvision")
+    from tysirai.packs.histo.nodes import ResNetClassifier
+
+    torch.manual_seed(0)
+    plain = ResNetClassifier("resnet18", 3).eval()
+    moved = ResNetClassifier("resnet18", 3, order=[2, 0, 1]).eval()
+    moved.load_state_dict(plain.state_dict())
+    pixels = torch.rand(2, 3, 32, 32)
+    with torch.inference_mode():
+        a, b = plain(pixels=pixels), moved(pixels=pixels)
+    assert torch.equal(b["logits"], a["logits"][:, [2, 0, 1]])
+    assert torch.allclose(b["probs"].sum(-1), torch.ones(2))
+    assert torch.equal(b["label"], b["logits"].argmax(-1))
+    with pytest.raises(ValueError, match="arch"):
+        ResNetClassifier("vgg16", 3)
+    with pytest.raises(ValueError, match="order"):
+        ResNetClassifier("resnet18", 3, order=[0, 0, 1])
+
+
+def test_the_tiatoolbox_kather_order_maps_every_crc_class() -> None:
+    pytest.importorskip("torch")
+    spec = importlib.util.spec_from_file_location(
+        "histo_tiatoolbox", Path(__file__).parents[2] / "scripts" / "histo_tiatoolbox.py"
+    )
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    assert [script.TIA_KATHER[i] for i in script.order()] == list(NCT_CRC_CLASSES)
+
+
+def test_the_zero_shot_head_scores_against_the_class_embeddings() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("transformers")
+    from tysirai.packs.histo.nodes import CLIPVision, Preprocess, ZeroShot
+
+    head = ZeroShot(["a", "b", "c"], ["image of {c}"], embed_dim=4)
+    head.text.copy_(torch.eye(3, 4))
+    head.logit_scale.fill_(10.0)
+    embeddings = torch.tensor([[0.0, 1.0, 0.0, 0.0]])
+    out = head(embeddings=embeddings)
+    assert torch.equal(out["logits"], torch.tensor([[0.0, 10.0, 0.0]]))
+    assert out["label"].tolist() == [1] and torch.allclose(out["probs"].sum(-1), torch.ones(1))
+    with pytest.raises(ValueError, match="template"):
+        ZeroShot(["a"], ["no placeholder"])
+    config = {"hidden_size": 32, "intermediate_size": 64, "num_hidden_layers": 1,
+              "num_attention_heads": 2, "image_size": 32, "patch_size": 16}  # fmt: skip
+    pixels = Preprocess(32, interpolation="bicubic")(
+        images=torch.randint(0, 256, (2, 3, 40, 48), dtype=torch.uint8)
+    )["pixels"]
+    with torch.inference_mode():
+        found = CLIPVision(config, projection_dim=8).eval()(pixels=pixels)["embeddings"]
+    assert found.shape == (2, 8) and torch.allclose(found.norm(dim=-1), torch.ones(2))
+    with pytest.raises(ValueError, match="interpolation"):
+        Preprocess(32, interpolation="nearest")
+
+
+def test_the_quiltnet_snapshot_must_hold_only_the_scanned_checkpoint(tmp_path):
+    pytest.importorskip("torch")
+    spec = importlib.util.spec_from_file_location(
+        "histo_quiltnet", Path(__file__).parents[2] / "scripts" / "histo_quiltnet.py"
+    )
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    scanned = []
+    (tmp_path / "pytorch_model.bin").write_bytes(b"")
+    script.checked(tmp_path, scanned.append)
+    assert scanned == [tmp_path / "pytorch_model.bin"]
+    (tmp_path / "pytorch_model.bin.index.json").write_text("{}")
+    with pytest.raises(SystemExit, match="index"):
+        script.checked(tmp_path, scanned.append)
+    assert len(scanned) == 1
