@@ -241,3 +241,117 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     lines = (run.path / "predictions" / "test.jsonl").read_text(encoding="utf-8").splitlines()
     first = json.loads(lines[0])
     assert isinstance(first["label"], int) and len(first["prediction"]) == 3
+
+    # the board: the metric is computed again on sample resamples
+    from tysirai.models.cards import ModelCard
+    from tysirai.runs.leaderboard import BoardError, BoardSpec, PublishedModel, build_board
+
+    files = {"config.json": "a" * 64}
+    card_of_model = ModelCard.parse(
+        {
+            "name": "lab/tones",
+            "version": "v1",
+            "kind": "hosted",
+            "task": "toy/colours",
+            "interface": {"inputs": {"images": "image"}},
+            "lineage": {"paper": "[CITATION NEEDED]", "original_code": "https://example.org"},
+            "licenses": {"code": "MIT", "weights": "MIT", "training_data": "unknown"},
+        }
+    )
+    model.loaded_from = "lab/tones@v1"
+    model.provenance = {"name": "lab/tones@v1", "host": "fs", "revision": "r1", "files": files}
+    store = RunStore(tmp_path / "board-runs")
+    evaluate(model, spec, device="cpu", store=store, catalogs=[catalog])
+    for metric, want in (("balanced_accuracy", 2.5 / 3), ("accuracy", 0.8)):
+        board = BoardSpec.parse(
+            {
+                "name": "toy-colours",
+                "title": "Toy colours",
+                "protocol": "toy/colours@v1",
+                "primary": {"metric": metric},
+                "models": ["lab/tones@v1"],
+                "statistics": {"resamples": 200},
+            }
+        )
+        out = tmp_path / f"board-{metric}"
+        report = build_board(
+            board,
+            [store],
+            out,
+            models=lambda name: PublishedModel(card_of_model, dict(files), "r1"),
+            protocol=spec,
+            cards=lambda ref: card,
+        )
+        (row,) = report.rows
+        assert row["primary"] == pytest.approx(want) and row["rank_group"] == 1
+        low, high = row["ci"]
+        assert 0.0 <= low <= row["primary"] <= high <= 1.0
+        built = json.loads((out / "board.json").read_text(encoding="utf-8"))
+        assert "metric computed again" in built["statistics"]["method"]
+    board = board.model_copy(
+        update={"primary": board.primary.model_copy(update={"metric": "f1_macro"})}
+    )
+    with pytest.raises(BoardError, match="ranks by accuracy"):
+        build_board(
+            board,
+            [store],
+            tmp_path / "board-f1",
+            models=lambda name: PublishedModel(card_of_model, dict(files), "r1"),
+            protocol=spec,
+            cards=lambda ref: card,
+        )
+
+
+@pytest.mark.parametrize("k", [2, 3])
+def test_resampled_multiclass_weights_count_samples_and_skip_failures(k: int) -> None:
+    from tysirai.runs.leaderboard import build
+
+    rng = np.random.default_rng(2)
+    n = 40
+    labels = rng.integers(0, k, n)
+    probs = rng.dirichlet(np.ones(k), n)
+    probs[np.arange(n), labels] += 0.5  # better than chance
+    probs /= probs.sum(axis=1, keepdims=True)
+    counts = rng.multinomial(n, np.full(n, 1 / n), size=5).astype(float)
+    scored = np.ones(n)
+    scored[3] = 0  # a sample without a prediction
+    for metric in ("accuracy", "balanced_accuracy", "auroc"):
+        found = build._resampled_multiclass((probs, labels, scored, metric), counts)
+        for value, w in zip(found, counts * scored, strict=True):
+            drawn = np.repeat(np.arange(n), w.astype(int))  # the resample, sample by sample
+            want = multiclass_scores(probs[drawn], labels[drawn], [metric])[metric]
+            assert value == pytest.approx(want)
+
+
+def test_single_label_runs_must_have_read_the_same_data() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard import build
+
+    spec = Protocol.parse(protocol(["accuracy"], {"classes": CLASSES}))
+
+    def run(rid: str, variant: str) -> Any:
+        record = {"identity": {"data": [{"name": "test", "variant": variant, "files": []}]}}
+        return SimpleNamespace(id=rid, record=record)
+
+    parts: Any = [SimpleNamespace(ref="p", protocol=spec)]
+    same: Any = [("a", None, {"p": run("r1", "v")}), ("b", None, {"p": run("r2", "v")})]
+    assert build._different_data(same, parts) == []
+    other: Any = [same[0], ("b", None, {"p": run("r2", "w")})]
+    (problem,) = build._different_data(other, parts)
+    assert problem.startswith("b: run r2 read other data than run r1 of a")
+
+
+def test_a_single_label_board_refuses_labels_outside_the_classes() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard import BoardError, build
+
+    spec = Protocol.parse(protocol(["auroc"], {"classes": CLASSES}))
+    records = [
+        {"sample_id": "a", "prediction": [0.5, 0.25, 0.25], "label": 0},
+        {"sample_id": "b", "prediction": None, "label": 3},  # unscored, still checked
+    ]
+    run: Any = SimpleNamespace(id="r", predictions=lambda name: records)
+    with pytest.raises(BoardError, match="outside 0 to 2"):
+        build._multiclass_scores("m", run, spec, ["test"], "auroc", 0.5)

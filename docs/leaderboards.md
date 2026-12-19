@@ -156,6 +156,17 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    every run must have read the same data (card, variant and files, as its record lists them),
    so the rows pair the same questions; set `data_variant` when copies of several variants
    exist.
+11. **Single-label metrics.** On a protocol with a `multiclass` section, a board ranks by
+   `accuracy`, `balanced_accuracy` or `auroc`. Balanced accuracy and AUROC are not means of
+   per-sample values, so the samples are resampled as the images of item 9, with the same draws
+   for every row, and the metric is computed again on each resample; accuracy takes the same
+   path. A class without a drawn sample has no recall, as a class that is not a label of the
+   dataset. A sample without a prediction is left out of that model's resamples. A resample
+   that leaves the metric undefined (AUROC without a sample of a class) stops the build, as for
+   AP and multi-label AUROC: the dataset is too small for the bootstrap. As for VQA, every run
+   must have read the same data (card, variant and files), since the sample ids of a parquet
+   variant are row positions. `f1_macro` does not rank a board yet. A single-label board has one
+   protocol.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
 `scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is
@@ -257,6 +268,18 @@ with the results in
 
 ```bash
 python scripts/publish_space.py --folder boards/spaces/cxr --space tysirai/Chest-X-ray-Leaderboard
+```
+
+A Space can show several boards. Its `config.js` then sets `globalThis.SPACES`, a list of
+settings with a `title` each, and `globalThis.SPACE` to the first; the page shows a "Board"
+selector that swaps the settings and loads the editions of the chosen board. The histopathology
+Space, from [boards/spaces/histo/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/histo),
+shows the two single-label boards (Section 4, item 11): `histo-crc` on `histo/crc@v1`
+(CRC-VAL-HE-7K, ranked by balanced accuracy) and `histo-pcam` on `histo/pcam@v1`
+(PatchCamelyon, ranked by accuracy), each with its own results dataset. It is published with:
+
+```bash
+python scripts/publish_space.py --folder boards/spaces/histo --space tysirai/Histopathology-Leaderboard
 ```
 
 ## 6. Release check
