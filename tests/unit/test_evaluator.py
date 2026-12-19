@@ -522,8 +522,8 @@ def test_latency_command_checks_its_options() -> None:
 # Benchmarks (TYSIR.md 5.4.4): the training data of the model against the tested samples.
 
 
-def model_card(**item: Any) -> SimpleNamespace:
-    used = [TrainingData(dataset="lab/Toy-STR", **item)]
+def model_card(dataset: str = "lab/Toy-STR", **item: Any) -> SimpleNamespace:
+    used = [TrainingData(dataset=dataset, **item)]
     return SimpleNamespace(lineage=SimpleNamespace(training_data=used))
 
 
@@ -603,3 +603,11 @@ def test_a_training_split_outside_the_variant_is_no_leak(
     monkeypatch.setattr(benchmarks, "core_root", lambda: env["tmp"] / "core")
     env["model"].card = model_card(benchmark="toy/split@v1", part="train")
     assert run(env).metrics["datasets"]["B"]["n"] == 3
+
+
+def test_a_benchmark_missing_from_the_catalog(env: dict[str, Any]) -> None:
+    env["model"].card = model_card("lab/Other@v1", benchmark="other/split@v1", part="train")
+    assert run(env).metrics["datasets"]["A"]["n"] == 4  # another dataset: not looked up
+    env["model"].card = model_card("lab/Toy-STR@v1", benchmark="toy/none@v1", part="train")
+    with pytest.raises(EvaluationError, match=r"toy/none@v1, part train, .*catalog refresh"):
+        run(env)
