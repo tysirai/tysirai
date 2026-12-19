@@ -270,6 +270,18 @@ with the results in
 python scripts/publish_space.py --folder boards/spaces/cxr --space tysirai/Chest-X-ray-Leaderboard
 ```
 
+A Space can show several boards. Its `config.js` then sets `globalThis.SPACES`, a list of
+settings with a `title` each, and `globalThis.SPACE` to the first; the page shows a "Board"
+selector that swaps the settings and loads the editions of the chosen board. The histopathology
+Space, from [boards/spaces/histo/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/histo),
+shows the two single-label boards (Section 4, item 11): `histo-crc` on `histo/crc@v1`
+(CRC-VAL-HE-7K, ranked by balanced accuracy) and `histo-pcam` on `histo/pcam@v1`
+(PatchCamelyon, ranked by accuracy), each with its own results dataset. It is published with:
+
+```bash
+python scripts/publish_space.py --folder boards/spaces/histo --space tysirai/Histopathology-Leaderboard
+```
+
 ## 6. Release check
 
 Before a release, the board is built again with the new version, from the same runs, and

@@ -238,8 +238,8 @@ async function load(edition) {
   }
 }
 
-async function start() {
-  for (const name of Object.keys(B.X_AXES)) $("x-axis").appendChild(el("option", { value: name }, name));
+/** The editions of the board of the Space settings in use, then its live edition. */
+async function loadEditions() {
   try {
     const refs = await fetch(B.refsUrl()).then((r) => r.json());
     const names = B.editions((refs.tags || []).map((t) => t.name));
@@ -247,6 +247,26 @@ async function start() {
   } catch {
     $("edition").replaceChildren(el("option", { value: B.LIVE }, B.LIVE));
   }
+  await load(B.LIVE);
+}
+
+/** A Space with several boards (config.js sets globalThis.SPACES): the selector swaps the
+ * settings in use (globalThis.SPACE) and loads the chosen board. */
+function setBoards() {
+  const boards = globalThis.SPACES || [];
+  if (boards.length < 2) return;
+  $("board").replaceChildren(...boards.map((b, i) => el("option", { value: String(i) }, b.title)));
+  $("board-control").hidden = false;
+  $("board").addEventListener("change", async (e) => {
+    globalThis.SPACE = boards[Number(e.target.value)];
+    Object.assign(state, { type: B.ALL, family: B.ALL, sort: null });
+    await loadEditions();
+  });
+}
+
+async function start() {
+  for (const name of Object.keys(B.X_AXES)) $("x-axis").appendChild(el("option", { value: name }, name));
+  setBoards();
   $("edition").addEventListener("change", (e) => load(e.target.value));
   $("type").addEventListener("change", (e) => {
     state.type = e.target.value;
@@ -272,7 +292,7 @@ async function start() {
       }
     });
   }
-  await load(B.LIVE);
+  await loadEditions();
 }
 
 start();
