@@ -712,6 +712,7 @@ def evaluate(
         for entry, srcs in sources:  # the samples the stored run scored
             scored = _scored_ids(existing.predictions(entry.name))
             _check_training_data(model, entry, srcs, scored)
+        store.add_model(existing, _model_section(model))
         say(f"run {rid} exists; reused")
         return existing
     with store.lock(rid):  # one writer per run id; a second one waits, then reuses the run
@@ -720,6 +721,7 @@ def evaluate(
             for entry, srcs in sources:
                 scored = _scored_ids(existing.predictions(entry.name))
                 _check_training_data(model, entry, srcs, scored)
+            store.add_model(existing, _model_section(model))
             say(f"run {rid} was made meanwhile; reused")
             return existing
         if not oracle.oracles(model):
@@ -740,6 +742,15 @@ def evaluate(
 
 
 _ORACLE_RUN = threading.Lock()
+
+
+def _model_section(model: GraphModel) -> dict[str, Any]:
+    """The `model` section of a run record: the name, provenance and overrides of the model."""
+    return {
+        "name": _public_name(model),
+        "provenance": model.provenance,
+        **({"overrides": model.overrides} if model.overrides else {}),
+    }
 
 
 def _check_oracles(model: GraphModel) -> None:
@@ -1039,11 +1050,7 @@ def _make_run(
     record = {
         "run": RUN_SCHEMA,
         "identity": identity,
-        "model": {
-            "name": _public_name(model),
-            "provenance": model.provenance,
-            **({"overrides": model.overrides} if model.overrides else {}),
-        },
+        "model": _model_section(model),
         "taxonomy": place.model_dump(mode="json", exclude_none=True),
         "protocol": protocol.ref,
         "catalog": catalog,  # not hashed: the card hashes of the identity fix the data

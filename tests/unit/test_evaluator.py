@@ -206,6 +206,55 @@ def test_reuse_and_new_hash(env: dict[str, Any]) -> None:
     assert changed.id != first.id and not changed.reused
 
 
+def test_a_reuse_under_another_model_records_that_model(
+    env: dict[str, Any], tmp_path: Path
+) -> None:
+    from tysirai.runs.leaderboard.build import _collect
+
+    first = run(env)  # a local model: no name
+    env["model"].loaded_from = "lab/Toy@v2"
+    env["model"].provenance = {"name": "lab/Toy@v2", "files": {"a": "1"}}
+    again = run(env)
+    assert again.reused and again.id == first.id
+    assert [m["name"] for m in again.models] == [None, "lab/Toy@v2"]
+    run(env)  # the same model again: recorded once
+    stored = env["store"].get(first.id)  # check_run passes: models/ is outside run.json
+    assert stored is not None and [m["name"] for m in stored.models] == [None, "lab/Toy@v2"]
+    assert len(list((stored.path / "models").glob("*.json"))) == 1
+    names = [r.record["model"]["name"] for r in _collect([env["store"]])[0]]
+    assert names == [None, "lab/Toy@v2"]  # the board finds the run under both models
+    target = RunStore(tmp_path / "target")
+    target.root.mkdir()
+    shutil.copytree(stored.path, target.path(first.id), ignore=shutil.ignore_patterns("models"))
+    record_path = target.path(first.id) / "run.json"  # the target run made by another model
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record["model"] = {"name": "lab/Toy@v3", "provenance": None}
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    assert merge_runs(env["store"], target).same == [first.id]  # the model record is merged
+    merged = target.get(first.id)
+    assert merged is not None and [m["name"] for m in merged.models] == ["lab/Toy@v3", "lab/Toy@v2"]
+    merge_runs(target, env["store"])  # the primary model of the source is merged too
+    back = env["store"].get(first.id)
+    assert back is not None
+    assert [m["name"] for m in back.models] == [None, "lab/Toy@v2", "lab/Toy@v3"]
+
+
+def test_a_read_only_store_still_reuses_the_run(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.runs import store as store_module
+
+    first = run(env)
+    env["model"].loaded_from = "lab/Toy@v2"
+
+    def refuse(*args: Any) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(store_module, "write_json", refuse)
+    again = run(env)
+    assert again.reused and again.id == first.id and len(again.models) == 1
+
+
 def test_resume_keeps_finished_datasets(env: dict[str, Any], monkeypatch) -> None:
     from tysirai.eval import evaluator
 

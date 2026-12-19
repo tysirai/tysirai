@@ -63,7 +63,7 @@ import re
 import shutil
 import uuid
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -264,7 +264,8 @@ def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
 
     A run id found in several stores is kept once per store: two evaluations of the same
     identity have the same id but may differ (finish time, predictions on other hardware), so
-    `_choose` compares every copy.
+    `_choose` compares every copy. A run reused under another model (`Run.models`) is one
+    candidate per model, each with that model as its `model` section.
     """
     runs: list[Run] = []
     skipped: list[str] = []
@@ -275,8 +276,11 @@ def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
             except (RunError, OSError, ValueError) as exc:
                 skipped.append(f"{rid}: {exc}")
                 continue
-            if run is not None:
-                runs.append(run)
+            if run is not None:  # one candidate per model that made or reused the run
+                runs.extend(
+                    run if i == 0 else replace(run, record={**run.record, "model": model})
+                    for i, model in enumerate(run.models)
+                )
     return runs, skipped
 
 
