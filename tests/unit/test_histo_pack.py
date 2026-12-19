@@ -171,3 +171,21 @@ def test_the_zero_shot_head_scores_against_the_class_embeddings() -> None:
     assert found.shape == (2, 8) and torch.allclose(found.norm(dim=-1), torch.ones(2))
     with pytest.raises(ValueError, match="interpolation"):
         Preprocess(32, interpolation="nearest")
+
+
+def test_the_quiltnet_snapshot_must_hold_only_the_scanned_checkpoint(tmp_path):
+    pytest.importorskip("torch")
+    spec = importlib.util.spec_from_file_location(
+        "histo_quiltnet", Path(__file__).parents[2] / "scripts" / "histo_quiltnet.py"
+    )
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    scanned = []
+    (tmp_path / "pytorch_model.bin").write_bytes(b"")
+    script.checked(tmp_path, scanned.append)
+    assert scanned == [tmp_path / "pytorch_model.bin"]
+    (tmp_path / "pytorch_model.bin.index.json").write_text("{}")
+    with pytest.raises(SystemExit, match="index"):
+        script.checked(tmp_path, scanned.append)
+    assert len(scanned) == 1

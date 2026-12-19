@@ -97,11 +97,22 @@ def class_embeddings(model, tokenizer, classes: list[str]) -> torch.Tensor:
     return torch.stack(out)
 
 
+def checked(snapshot: Path, scan) -> None:
+    """Stops unless the one checkpoint `pytorch_model.bin` of the snapshot passes `scan`, or
+    when the snapshot holds a file transformers could load instead (an index or safetensors)."""
+    others = [
+        f.name for f in snapshot.iterdir() if f.suffix == ".safetensors" or ".index" in f.name
+    ]
+    if others:
+        raise SystemExit(f"expected only pytorch_model.bin, found {others}")
+    scan(snapshot / "pytorch_model.bin")  # raises when missing or unsafe
+
+
 def original(snapshot: Path, classes: list[str], images: torch.Tensor) -> torch.Tensor:
     """The probabilities of the original model, computed with its processor and text encoder."""
     from transformers import CLIPModel, CLIPProcessor
 
-    model = CLIPModel.from_pretrained(snapshot).eval()
+    model = CLIPModel.from_pretrained(snapshot, use_safetensors=False).eval()
     processor = CLIPProcessor.from_pretrained(snapshot)
     text = class_embeddings(model, processor.tokenizer, classes)
     pixels = processor(images=list(images.permute(0, 2, 3, 1).numpy()), return_tensors="pt")
@@ -133,12 +144,11 @@ def stage(snapshot: Path, staging: Path) -> None:
     from tysirai.models.safety import scan_checkpoint
     from tysirai.packs import histo  # noqa: F401  (registers the nodes)
 
-    for pickled in sorted(snapshot.glob("*.bin")):  # both loads below read these bytes
-        scan_checkpoint(pickled)
+    checked(snapshot, scan_checkpoint)
     config = json.loads((snapshot / "config.json").read_text(encoding="utf-8"))
     vision = {k: v for k, v in config["vision_config"].items() if k not in META}
     dim = int(config["projection_dim"])
-    clip = CLIPModel.from_pretrained(snapshot).eval()
+    clip = CLIPModel.from_pretrained(snapshot, use_safetensors=False).eval()
     tokenizer = CLIPTokenizer.from_pretrained(snapshot)
     tower = {
         **{f"vision_model.{k}": v for k, v in clip.vision_model.state_dict().items()},
