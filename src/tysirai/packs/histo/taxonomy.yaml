@@ -6,8 +6,8 @@ version: 1
 tasks:
   medical/classification/multiclass:
     roles:
-      backbone: [vit, cnn, vlm]
-      head: [linear]
+      backbone: [vit, cnn, resnet, vlm]  # resnet: the TIAToolbox classifiers
+      head: [linear, zero_shot]
   medical/histopathology/embedding:
     roles:
       backbone: [vit]
