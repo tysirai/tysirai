@@ -418,14 +418,22 @@ def _check_training_data(
     """Refuse a run whose scored samples `ids` are in the training data of the model, as its
     card names it by benchmark and part (`TYSIR.md` 5.4.4, item 6). Sample ids are unique within
     a card, so an official part is the set of the ids of its split."""
-    from tysirai.catalog.benchmarks import load_benchmark
+    from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 
     card = getattr(model, "card", None)
     used = [] if card is None else card.lineage.training_data
     for item in used if isinstance(used, list) else []:
         if item.benchmark is None or item.part is None:
             continue
-        benchmark = load_benchmark(item.benchmark)
+        if item.dataset.split("@")[0] != srcs[0].card.name:
+            continue  # another dataset: its benchmark is not needed
+        try:
+            benchmark = load_benchmark(item.benchmark)
+        except BenchmarkError as exc:
+            raise EvaluationError(
+                f"{entry.name}: the model was trained on {item.benchmark}, part {item.part}, "
+                f"which this catalog does not have; run `tysirai catalog refresh` ({exc})"
+            ) from exc
         if f"{srcs[0].card.name}@{srcs[0].card.version}" != benchmark.dataset:
             continue
         part = benchmark.part(item.part, item.fold or 0)
