@@ -191,7 +191,7 @@ def stage(weights: Path, staging: Path) -> None:
             make_card(
                 folder,
                 name=f"tysirai/{name}",
-                version="v1",
+                version="v1" if kather else "v2",  # v2: the PCam card names its benchmark part
                 licenses={
                     "code": "Apache-2.0",
                     "weights": "CC-BY-4.0" if kather else "CC0-1.0",
@@ -202,7 +202,13 @@ def stage(weights: Path, staging: Path) -> None:
                     "original_code": "https://github.com/TissueImageAnalytics/tiatoolbox",
                     "original_weights": f"https://huggingface.co/{REPO}/resolve/{COMMIT}/{file}",
                     "training_data": [
-                        {"dataset": "NCT-CRC-HE-100K-NONORM" if kather else "PatchCamelyon"}
+                        {"dataset": "NCT-CRC-HE-100K-NONORM"}
+                        if kather
+                        else {
+                            "dataset": "tysirai/PatchCamelyon-Cls@v1",
+                            "benchmark": "histo/pcam-official@v1",
+                            "part": "train",
+                        }
                     ],
                 },
                 fidelity={"set": "fidelity", "tolerances": TOLERANCES},
