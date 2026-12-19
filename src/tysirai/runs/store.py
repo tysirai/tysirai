@@ -185,12 +185,16 @@ class RunStore:
 
     def add_model(self, run: Run, model: dict[str, Any]) -> None:
         """Record that `model` (a `model` section: name, provenance) reused `run`, unless the
-        run already lists it or the model has no name."""
+        run already lists it or the model has no name. A store that cannot be written (read
+        only) keeps the run as it is: the result stays valid, without the record."""
         if not isinstance(model.get("name"), str) or model in run.models:
             return
         folder = run.path / MODELS_DIR
-        folder.mkdir(exist_ok=True)
-        write_json(folder / f"{canonical_hash(model)[:ID_LENGTH]}.json", model)
+        try:
+            folder.mkdir(exist_ok=True)
+            write_json(folder / f"{canonical_hash(model)[:ID_LENGTH]}.json", model)
+        except OSError:
+            return
         run.extra_models.append(model)
 
     def ids(self) -> list[str]:
@@ -278,8 +282,11 @@ def merge_runs(source: RunStore, target: RunStore) -> MergeReport:
                     continue
                 same = mine["files"] == record["files"]
                 (report.same if same else report.conflicts).append(rid)
-                if same:
-                    _copy_models(folder, existing)
+                if same:  # the models of the source run that the target run does not list
+                    run = target.get(rid)
+                    assert run is not None
+                    for model in [record.get("model") or {}, *_extra_models(folder)]:
+                        target.add_model(run, model)
                 continue
             tmp = target.root / ".partial" / f"merge-{uuid.uuid4().hex}"
             tmp.parent.mkdir(parents=True, exist_ok=True)
@@ -292,14 +299,6 @@ def merge_runs(source: RunStore, target: RunStore) -> MergeReport:
                 raise
         report.copied.append(rid)
     return report
-
-
-def _copy_models(source: Path, target: Path) -> None:
-    """Add the model records of a run copy that the target run does not have."""
-    for path in sorted((source / MODELS_DIR).glob("*.json")):
-        if not (target / MODELS_DIR / path.name).exists():
-            (target / MODELS_DIR).mkdir(exist_ok=True)
-            shutil.copyfile(path, target / MODELS_DIR / path.name)
 
 
 def check_run_files(folder: Path, record: dict[str, Any]) -> None:
