@@ -130,8 +130,11 @@ def stage(snapshot: Path, staging: Path) -> None:
     from tysirai.core.model import GraphModel
     from tysirai.models.cards import make_card
     from tysirai.models.fidelity import make_fidelity_set
+    from tysirai.models.safety import scan_checkpoint
     from tysirai.packs import histo  # noqa: F401  (registers the nodes)
 
+    for pickled in sorted(snapshot.glob("*.bin")):  # both loads below read these bytes
+        scan_checkpoint(pickled)
     config = json.loads((snapshot / "config.json").read_text(encoding="utf-8"))
     vision = {k: v for k, v in config["vision_config"].items() if k not in META}
     dim = int(config["projection_dim"])
@@ -142,6 +145,7 @@ def stage(snapshot: Path, staging: Path) -> None:
         **{f"visual_projection.{k}": v for k, v in clip.visual_projection.state_dict().items()},
     }
     images = synthetic_patches(size=224)
+    small = synthetic_patches(size=96)  # PCam patches: checks the resize to 224 as well
     staging.mkdir(parents=True, exist_ok=True)
     for name, (protocol, classes) in TASKS.items():
         model = GraphModel(graph(vision, dim, classes))
@@ -153,7 +157,9 @@ def stage(snapshot: Path, staging: Path) -> None:
             raise SystemExit(f"{name}: missing {missing}, unexpected {unexpected}")
         with torch.inference_mode():
             ours = model.eval()(images=images)["cls:probs"]
+            resized = model(images=small)["cls:probs"]
         diff = check_probs(ours, original(snapshot, classes, images))
+        diff = max(diff, check_probs(resized, original(snapshot, classes, small)))
         print(f"{name}: probabilities {tuple(ours.shape)}, max difference {diff:.2e}")
         with staged(staging / name) as partial:
             folder = model.save_pretrained(partial)
