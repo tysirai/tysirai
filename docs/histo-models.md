@@ -30,7 +30,7 @@ Patch classifiers of the `histo` pack, for the protocols `histo/crc@v1` (CRC-VAL
 3. `Midnight-12k-NCT-CRC` and `Midnight-12k-PCam` add a linear head to the frozen encoder, fitted by the recipe `probe/1` ([training](training.md), section 7) with `src/tysirai/packs/histo/recipes/midnight-crc-v1.yaml` and `src/tysirai/packs/histo/recipes/midnight-pcam-v1.yaml`: a scikit-learn logistic regression on standardized features, the standardization folded into the head.
    - NCT-CRC: trained on NCT-CRC-HE-100K (100,000 patches); C = 1.0, chosen by balanced accuracy on a 10% holdout of it.
    - PCam: trained on the train split (262,144 patches); C = 0.0001, chosen by accuracy on the official valid split.
-4. Versions. The `v2` cards of the two probes name their training part (`histo/nct-crc-official@v1` or `histo/pcam-official@v1`, part `train`), so the evaluator refuses a test on those patches and boards do not flag an overlap. The graph and the weights are those of `v1`, which stays published, unchanged.
+4. Versions. The `v2` cards of the two probes name their training part (`histo/nct-crc-official@v1` or `histo/pcam-official@v1`, part `train`), so the evaluator refuses a test on those patches and boards do not flag an overlap. The graph and the weights are those of `v1` of the same probe (the encoder and the linear head), which stays published, unchanged.
 
 ## 4. TIAToolbox ResNets
 
