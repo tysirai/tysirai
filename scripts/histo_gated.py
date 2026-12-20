@@ -640,7 +640,9 @@ def stage_probe(fit: Path, encoder: str, data: str, scores: Path, staging: Path)
                 f"{part['target']}, fitted by the TysirAI recipe probe/1: {recipe}.",
                 "Head: scikit-learn logistic regression on standardized features (the "
                 f"standardization folded into the head), C = {record['C']:g}, "
-                + part["train"].format(rows=record["train_rows"], metric=record["select"]["metric"])
+                + part["train"].format(
+                    rows=record["train_rows"], metric=METRIC_NAMES[record["select"]["metric"]]
+                )
                 + ". The encoder is frozen.",
                 scores_note(data, result),
                 f"The weights of the encoder are not hosted by TysirAI: the graph loads "
