@@ -564,9 +564,11 @@ def check_fit(record: dict[str, Any], graph: dict[str, Any], encoder: str, data:
         "val": [(part["dataset"], s) for s in part["val"]],
     }
     classes = 9 if data == "crc" else 2
-    if splits != want or recipe["classes"] != classes or recipe.get("holdout") != part["holdout"]:
+    # the probe uses the holdout only without val splits; with them it keeps its default
+    holdout = None if recipe["data"]["val"] else recipe.get("holdout")
+    if splits != want or recipe["classes"] != classes or holdout != part["holdout"]:
         raise SystemExit(
-            f"the fit was trained on {splits} with holdout {recipe.get('holdout')} "
+            f"the fit was trained on {splits} with holdout {holdout} "
             f"({recipe['classes']} classes), not as the {data} recipe"
         )
     repository = graph.get("nodes", {}).get("enc", {}).get("args", {}).get("model")
