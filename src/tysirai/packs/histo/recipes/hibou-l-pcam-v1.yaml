@@ -1,0 +1,17 @@
+# Linear probe of Hibou-L on PatchCamelyon (#362): C chosen on the official
+# validation split, scored on the test split with the protocol histo/pcam-v1.
+recipe: probe/1
+model: tysirai/Hibou-L@v1
+features: enc:features
+data:
+  train: [{dataset: tysirai/PatchCamelyon-Cls@v1, split: train}]
+  val: [{dataset: tysirai/PatchCamelyon-Cls@v1, split: valid}]
+  media: image
+  target: label
+classes: 2
+C: [0.00001, 0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]
+select: accuracy
+max_iter: 1000
+seed: 0
+task: medical/classification/multiclass  # the task of the protocol histo/pcam
+batch_size: 64

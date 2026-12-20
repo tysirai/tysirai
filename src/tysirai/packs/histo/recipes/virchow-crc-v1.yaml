@@ -1,0 +1,18 @@
+# Linear probe of Virchow on NCT-CRC-HE-100K (#362): C chosen on 10% of the training
+# rows, scored on CRC-VAL-HE-7K with the protocol histo/crc-v1.
+recipe: probe/1
+model: tysirai/Virchow@v1
+features: enc:features
+data:
+  train: [{dataset: tysirai/NCT-CRC-HE-Cls@v1, split: train}]
+  val: []
+  media: image
+  target: tissue
+classes: 9
+C: [0.001, 0.01, 0.1, 1.0, 10.0]
+select: balanced_accuracy
+holdout: 0.1
+max_iter: 1000
+seed: 0
+task: medical/classification/multiclass  # the task of the protocol histo/crc
+batch_size: 64
