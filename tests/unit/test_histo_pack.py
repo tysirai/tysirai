@@ -428,6 +428,7 @@ def test_a_probe_is_staged_only_with_the_fit_of_its_recipe() -> None:
         return {"nodes": {"enc": {"args": {"model": repository}}}}
 
     script.check_fit(fit(), graph(), "Hibou-B", "pcam")
+    script.check_fit(fit(holdout=0.1), graph(), "Hibou-B", "pcam")  # unused with val splits
     script.check_fit(fit(crc, 9, holdout=0.1), graph(), "Hibou-B", "crc")
     for record, repository, data in (
         (fit(), "histai/hibou-b", "crc"),  # another dataset
