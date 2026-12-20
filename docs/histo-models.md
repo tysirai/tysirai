@@ -64,9 +64,9 @@ The boards `histo-crc` and `histo-pcam` of the catalog ([leaderboards](leaderboa
 | Model | `histo/crc@v1`, balanced accuracy | `histo/pcam@v1`, accuracy |
 |---|---|---|
 | Midnight-12k probe | 95.20 (94.65 to 95.79) | 92.89 (92.63 to 93.17) |
-| TIAToolbox ResNet-18 | 76.80 (76.04 to 77.60) | 85.65 (85.33 to 86.04) |
-| TIAToolbox ResNet-50 | 75.74 (74.95 to 76.49) | 86.47 (86.12 to 86.84) |
-| QuiltNet-B-32, zero-shot | 50.74 (49.73 to 51.70) | 64.60 (64.11 to 65.10) |
+| TIAToolbox ResNet-18 | 76.80 (76.04 to 77.60) | 85.66 (85.33 to 86.05) |
+| TIAToolbox ResNet-50 | 75.73 (74.93 to 76.48) | 86.47 (86.12 to 86.84) |
+| QuiltNet-B-32, zero-shot | 50.74 (49.73 to 51.70) | 64.61 (64.12 to 65.10) |
 
 1. The Midnight README reports 0.967 on CRC and 0.931 on PCam, without stating the metric or the probe.
 2. On CRC the TIAToolbox models are tested on stain-normalized patches they were not trained on (section 4, item 3).
