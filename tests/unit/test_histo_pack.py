@@ -405,3 +405,31 @@ def test_the_probe_card_note_gives_the_primary_metric_and_its_interval() -> None
     assert note == (
         "PCam (protocol histo/pcam@v1): accuracy 0.900 (95% interval 0.880 to 0.920), AUROC 0.950."
     )
+
+
+def test_a_probe_is_staged_only_with_the_fit_of_its_recipe() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "histo_gated", Path(__file__).parents[2] / "scripts" / "histo_gated.py"
+    )
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    def fit(model: str, dataset: str, classes: int) -> dict:
+        return {
+            "recipe": {
+                "model": model,
+                "classes": classes,
+                "data": {"train": [{"dataset": dataset, "split": "train"}]},
+            }
+        }
+
+    pcam, crc = "tysirai/PatchCamelyon-Cls@v1", "tysirai/NCT-CRC-HE-Cls@v1"
+    script.check_fit(fit("tysirai/Hibou-B@v1", pcam, 2), "Hibou-B", "pcam")
+    for record, encoder, data in (
+        (fit("tysirai/Hibou-B@v1", pcam, 2), "Hibou-B", "crc"),  # another dataset
+        (fit("tysirai/Hibou-B@v1", crc, 2), "Hibou-B", "crc"),  # another class count
+        (fit("tysirai/Hibou-L@v1", pcam, 2), "Hibou-B", "pcam"),  # another encoder
+    ):
+        with pytest.raises(SystemExit):
+            script.check_fit(record, encoder, data)

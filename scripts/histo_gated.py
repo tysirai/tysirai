@@ -38,6 +38,7 @@ Built on: torch, torchvision, timm, transformers, safetensors, huggingface_hub, 
 from __future__ import annotations
 
 import argparse
+import json
 import math
 from pathlib import Path
 from typing import Any
@@ -371,7 +372,6 @@ def hibou_reference(state: dict[str, torch.Tensor], x: torch.Tensor, heads: int)
 
 def original_hibou(name: str, images: torch.Tensor) -> torch.Tensor:
     """`hibou_reference` on the pixels of the image processor of the repository."""
-    import json
 
     from huggingface_hub import hf_hub_download
     from safetensors.torch import load_file
@@ -546,28 +546,56 @@ def scores_note(data: str, result: dict[str, Any]) -> str:
     )
 
 
+def check_fit(record: dict[str, Any], encoder: str, data: str) -> None:
+    """Stop unless the fit (its `probe.json`) is of the recipe of `encoder` on `data`: the
+    training dataset, the classes and the repository of the encoder."""
+    recipe, part = record["recipe"], DATA[data]
+    trained = [split["dataset"] for split in recipe["data"]["train"]]
+    classes = 9 if data == "crc" else 2
+    model = recipe["model"]
+    repository = None
+    if Path(model).suffix == ".json" and Path(model).is_file():
+        repository = json.loads(Path(model).read_text(encoding="utf-8"))["nodes"]["enc"]["args"]
+        repository = repository.get("model")
+    elif model == f"tysirai/{encoder}@v1":
+        repository = MODELS[encoder]["repository"]
+    if trained != [part["dataset"]] or recipe["classes"] != classes:
+        raise SystemExit(
+            f"the fit was trained on {trained} ({recipe['classes']} classes), not {data}"
+        )
+    if repository != MODELS[encoder]["repository"]:
+        raise SystemExit(f"the fit is of the encoder {model}, not {encoder}")
+
+
 def stage_probe(fit: Path, encoder: str, data: str, scores: Path, staging: Path) -> None:
-    import json
     import shutil
 
     from cxr_models import staged
     from histo_midnight import synthetic_patches
 
     from tysirai.core.model import GraphModel
+    from tysirai.eval.evaluator import model_identity
     from tysirai.models.cards import check_card, make_card
     from tysirai.models.fidelity import make_fidelity_set
     from tysirai.packs import histo  # noqa: F401  (registers the nodes)
+    from tysirai.runs.store import RunStore
 
     spec, part = MODELS[encoder], DATA[data]
     record = json.loads((fit / "probe.json").read_text(encoding="utf-8"))
+    check_fit(record, encoder, data)
     result = json.loads(scores.read_text(encoding="utf-8"))
     if result.get("protocol") != part["protocol"]:
         raise SystemExit(f"{scores} is not a run of {part['protocol']}")
+    run = RunStore().get(str(result.get("id")))
+    if run is None:
+        raise SystemExit(f"the run {result.get('id')} of {scores} is not in the run store")
     name = f"{encoder}-{part['suffix']}"
     recipe = f"src/tysirai/packs/histo/recipes/{RECIPES[encoder]}-{data}-v1.yaml"
     with staged(Path(staging) / name) as partial:
         shutil.copytree(fit / "model", partial)
         model = GraphModel.from_pretrained(partial).eval()
+        if run.record["identity"]["model"] != model_identity(model):
+            raise SystemExit(f"the run {run.id} scored another model than {fit / 'model'}")
         make_fidelity_set(model, {"images": synthetic_patches(size=224)}, partial / FIDELITY)
         make_card(
             partial,

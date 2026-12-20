@@ -211,6 +211,7 @@ def _pooled(net: torch.nn.Module, pixels: torch.Tensor, pool: str) -> torch.Tens
 
 
 _DTYPES = ("float32", "float16", "bfloat16")
+_MAX_BIN = 5 << 30  # the pickle checkpoints of H-optimus-0 and Prov-GigaPath are 4.5 GB
 
 
 class _HubEncoder(Node):
@@ -244,16 +245,13 @@ class _HubEncoder(Node):
         raise NotImplementedError
 
     def weights(self) -> dict[str, torch.Tensor]:
-        """The state dict of the pinned file (`weights_only` for a `.bin` file)."""
+        """The state dict of the pinned file, read by the shared checkpoint loader (for a
+        `.bin` file: its torch version gate and its pickle scan)."""
         from tysirai.hosts.pinned import fetch_hub
+        from tysirai.models.safety import load_checkpoint
 
         path = fetch_hub(self.model_id, self.revision, self.file, self.sha256)
-        if self.file.endswith(".safetensors"):
-            from safetensors.torch import load_file
-
-            return load_file(path)
-        state: dict[str, torch.Tensor] = torch.load(path, map_location="cpu", weights_only=True)
-        return state
+        return load_checkpoint(path, max_bytes=_MAX_BIN)
 
     def load(self) -> torch.nn.Module:
         """The network with the pinned weights, built once, on the node's device."""
