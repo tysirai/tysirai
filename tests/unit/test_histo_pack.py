@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -415,21 +416,26 @@ def test_a_probe_is_staged_only_with_the_fit_of_its_recipe() -> None:
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
 
-    def fit(model: str, dataset: str, classes: int) -> dict:
-        return {
-            "recipe": {
-                "model": model,
-                "classes": classes,
-                "data": {"train": [{"dataset": dataset, "split": "train"}]},
-            }
-        }
-
     pcam, crc = "tysirai/PatchCamelyon-Cls@v1", "tysirai/NCT-CRC-HE-Cls@v1"
-    script.check_fit(fit("tysirai/Hibou-B@v1", pcam, 2), "Hibou-B", "pcam")
-    for record, encoder, data in (
-        (fit("tysirai/Hibou-B@v1", pcam, 2), "Hibou-B", "crc"),  # another dataset
-        (fit("tysirai/Hibou-B@v1", crc, 2), "Hibou-B", "crc"),  # another class count
-        (fit("tysirai/Hibou-L@v1", pcam, 2), "Hibou-B", "pcam"),  # another encoder
+
+    def fit(dataset: str = pcam, classes: int = 2, train: str = "train", **recipe: Any) -> dict:
+        val = [{"dataset": pcam, "split": "valid"}] if dataset == pcam else []
+        data = {"train": [{"dataset": dataset, "split": train}], "val": val}
+        data.update(recipe.pop("data", {}))
+        return {"recipe": {"classes": classes, "data": data, **recipe}}
+
+    def graph(repository: str = "histai/hibou-b") -> dict:
+        return {"nodes": {"enc": {"args": {"model": repository}}}}
+
+    script.check_fit(fit(), graph(), "Hibou-B", "pcam")
+    script.check_fit(fit(crc, 9, holdout=0.1), graph(), "Hibou-B", "crc")
+    for record, repository, data in (
+        (fit(), "histai/hibou-b", "crc"),  # another dataset
+        (fit(crc, 2, holdout=0.1), "histai/hibou-b", "crc"),  # another class count
+        (fit(crc, 9), "histai/hibou-b", "crc"),  # no holdout, unlike the note
+        (fit(train="valid"), "histai/hibou-b", "pcam"),  # trained on the valid split
+        (fit(data={"val": []}), "histai/hibou-b", "pcam"),  # C not chosen on valid
+        (fit(), "histai/hibou-L", "pcam"),  # another encoder
     ):
         with pytest.raises(SystemExit):
-            script.check_fit(record, encoder, data)
+            script.check_fit(record, graph(repository), "Hibou-B", data)

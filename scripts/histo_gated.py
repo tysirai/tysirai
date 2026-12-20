@@ -505,6 +505,8 @@ DATA: dict[str, dict[str, Any]] = {
         "license": "CC-BY-4.0",
         "test": "CRC-VAL-HE-7K",
         "protocol": "histo/crc@v1",
+        "val": [],
+        "holdout": 0.1,
         "target": "the nine tissue classes of NCT-CRC-HE",
         "train": "trained on NCT-CRC-HE-100K ({rows:,} patches); C chosen by {metric} on a 10% "
         "holdout of it",
@@ -517,6 +519,8 @@ DATA: dict[str, dict[str, Any]] = {
         "license": "CC0-1.0",
         "test": "PCam",
         "protocol": "histo/pcam@v1",
+        "val": ["valid"],
+        "holdout": None,
         "target": "the metastatic tissue in the center of a PCam patch (2 classes)",
         "train": "trained on the PCam train split ({rows:,} patches); C chosen by {metric} on the "
         "official valid split",
@@ -546,25 +550,28 @@ def scores_note(data: str, result: dict[str, Any]) -> str:
     )
 
 
-def check_fit(record: dict[str, Any], encoder: str, data: str) -> None:
-    """Stop unless the fit (its `probe.json`) is of the recipe of `encoder` on `data`: the
-    training dataset, the classes and the repository of the encoder."""
+def check_fit(record: dict[str, Any], graph: dict[str, Any], encoder: str, data: str) -> None:
+    """Stop unless the fit (its `probe.json` and its saved graph) is of the recipe of `encoder`
+    on `data`: the train and val splits and the holdout the card note states, the classes, and
+    the repository of the encoder in the graph."""
     recipe, part = record["recipe"], DATA[data]
-    trained = [split["dataset"] for split in recipe["data"]["train"]]
+    splits = {
+        side: [(s["dataset"], s["split"]) for s in recipe["data"][side]]
+        for side in ("train", "val")
+    }
+    want = {
+        "train": [(part["dataset"], "train")],
+        "val": [(part["dataset"], s) for s in part["val"]],
+    }
     classes = 9 if data == "crc" else 2
-    model = recipe["model"]
-    repository = None
-    if Path(model).suffix == ".json" and Path(model).is_file():
-        repository = json.loads(Path(model).read_text(encoding="utf-8"))["nodes"]["enc"]["args"]
-        repository = repository.get("model")
-    elif model == f"tysirai/{encoder}@v1":
-        repository = MODELS[encoder]["repository"]
-    if trained != [part["dataset"]] or recipe["classes"] != classes:
+    if splits != want or recipe["classes"] != classes or recipe.get("holdout") != part["holdout"]:
         raise SystemExit(
-            f"the fit was trained on {trained} ({recipe['classes']} classes), not {data}"
+            f"the fit was trained on {splits} with holdout {recipe.get('holdout')} "
+            f"({recipe['classes']} classes), not as the {data} recipe"
         )
+    repository = graph.get("nodes", {}).get("enc", {}).get("args", {}).get("model")
     if repository != MODELS[encoder]["repository"]:
-        raise SystemExit(f"the fit is of the encoder {model}, not {encoder}")
+        raise SystemExit(f"the fit is of the encoder {repository}, not {encoder}")
 
 
 def stage_probe(fit: Path, encoder: str, data: str, scores: Path, staging: Path) -> None:
@@ -582,13 +589,15 @@ def stage_probe(fit: Path, encoder: str, data: str, scores: Path, staging: Path)
 
     spec, part = MODELS[encoder], DATA[data]
     record = json.loads((fit / "probe.json").read_text(encoding="utf-8"))
-    check_fit(record, encoder, data)
+    check_fit(record, json.loads((fit / "model" / "config.json").read_text("utf-8")), encoder, data)
     result = json.loads(scores.read_text(encoding="utf-8"))
     if result.get("protocol") != part["protocol"]:
         raise SystemExit(f"{scores} is not a run of {part['protocol']}")
     run = RunStore().get(str(result.get("id")))
     if run is None:
         raise SystemExit(f"the run {result.get('id')} of {scores} is not in the run store")
+    if run.record["identity"].get("limit") is not None:
+        raise SystemExit(f"the run {run.id} scored only the first samples of each dataset")
     name = f"{encoder}-{part['suffix']}"
     recipe = f"src/tysirai/packs/histo/recipes/{RECIPES[encoder]}-{data}-v1.yaml"
     with staged(Path(staging) / name) as partial:
