@@ -13,13 +13,16 @@ Patch classifiers of the `histo` pack, for the protocols `histo/crc@v1` (CRC-VAL
 | Node | Role | Meaning |
 |---|---|---|
 | `histo.Preprocess@1` | preprocessing | images `(B, 3, H, W)` uint8 to the input of an encoder, as the torchvision transforms of the model cards: `Resize(size)` on the PIL image (bilinear, or bicubic for the CLIP models), `CenterCrop(size)`, `ToTensor`, `Normalize(mean, std)` |
+| `histo.Preprocess@2` | preprocessing | `histo.Preprocess@1` with the resize and the crop apart: `Resize(resize)`, then `CenterCrop(crop)`, as Prov-GigaPath (256, then 224) |
 | `histo.DINOv2@1` | backbone, family `vit` | a DINOv2 vision transformer of transformers (`Dinov2Model`), built from its configuration; the features are the class token of the last layer and the mean of its patch tokens, concatenated, `(B, 2 D)` |
 | `histo.TimmViT@1` | backbone, family `vit` | a timm vision transformer built from an architecture name and model arguments; the features are the class token, or the class token and the mean of the patch tokens. Its layer arguments name one of a fixed set of layers, so a graph cannot import other code through them |
 | `histo.ResNetClassifier@1` | backbone `resnet`, head `linear` | a torchvision ResNet whose global average pooling feeds a linear classifier, the `CNNModel` of TIAToolbox; `order` lists the outputs in the order of the classes of the graph |
 | `histo.CLIPVision@1` | backbone, family `vit` | the image encoder of a CLIP model of transformers (`CLIPVisionModelWithProjection`); normalized embeddings |
 | `histo.ZeroShot@1` | head, family `zero_shot` | the logits `logit_scale * embeddings @ text.T`, with one normalized text embedding per class stored as weights; the prompts are recorded |
+| `histo.HubTimmViT@1` | backbone, family `vit` | `histo.TimmViT@1` (`arch`, `args`, `pool`) with the weights of one file of a Hub repository (`model`) at a commit (`revision`), checked against its SHA-256 and kept out of the graph |
+| `histo.HubDINOv2@1` | backbone, family `vit` | a DINOv2 with register tokens of transformers (`Dinov2WithRegistersModel`), with the weights of one file of a Hub repository at a commit, checked against its SHA-256 and kept out of the graph; the features are the class token after the last layer norm (`pooler_output`) |
 
-`histo.TimmViT@1` is for the timm encoders of the Hub (H-optimus-0, Virchow, Prov-GigaPath); none of them is published yet, since their weights are gated.
+The two `Hub` nodes are `external` nodes: they load their weights themselves, on the first batch, so a model folder that uses them holds no copy of the weights (section 6). Their `dtype` is the dtype of `torch.autocast` around the forward pass (`float16` or `bfloat16`; `float32`, the default, for no autocast): matrix products in that dtype, norms and softmax in float32. The weights and the features stay float32.
 
 ## 3. Midnight-12k and its linear probes
 
@@ -57,7 +60,26 @@ Four patch classifiers of TIAToolbox (Pocock et al., Communications Medicine, 20
 3. `scripts/histo_quiltnet.py` checks the checkpoint before loading it (a single `pytorch_model.bin`, scanned by `scan_checkpoint`; no safetensors or index file), writes the model folders, the fidelity sets (8 synthetic patches) and the cards, then runs the original model (transformers `CLIPModel` and `CLIPProcessor`, with its text encoder) on the same patches, at 224 and at 96 px. The largest difference of the probabilities was 1.5e-6 for NCT-CRC and 1.4e-6 for PCam.
 4. The model card of the authors states that the model is for research only and that any deployed use is out of scope.
 
-## 6. Scores on the boards
+## 6. The gated encoders and their linear probes
+
+Five pathology encoders under Apache-2.0 whose Hub repositories are gated: each user accepts the terms of the repository on the Hub, and some ask for an institutional email. TysirAI does not host a copy of their weights, since that would remove the gate. Their graphs use `histo.HubTimmViT@1` or `histo.HubDINOv2@1`, which load the weights of the original repository at a pinned commit with the token of the user (`HF_TOKEN`). The model folders hold the graph, the fidelity set and the card; the probes add the linear head.
+
+| Model | Repository and commit | Network | Features |
+|---|---|---|---|
+| `H-optimus-0` | `bioptimus/H-optimus-0` at `c0891d98` | ViT-g/14, 4 register tokens | class token, 1,536 |
+| `Virchow` | `paige-ai/Virchow` at `19eebc84` | ViT-H/14, SwiGLU | class token and mean of the patch tokens, 2,560 |
+| `Prov-GigaPath` | `prov-gigapath/prov-gigapath` at `64f9e26c` (tile encoder) | ViT-g, 16 x 16 patches | class token, 1,536 |
+| `Hibou-B` | `histai/hibou-b` at `7fdc8cce` | ViT-B/14, 4 register tokens, SwiGLU | class token after the last norm, 768 |
+| `Hibou-L` | `histai/hibou-L` at `31a3b9fe` | ViT-L/14, 4 register tokens, SwiGLU | class token after the last norm, 1,024 |
+
+1. Preprocessing, as the README of each model: H-optimus-0 normalizes 224 x 224 patches with its own mean and std and gives no resize, so other sizes are resized (bilinear) and center cropped to 224; Virchow resizes (bicubic) and crops to 224 with the ImageNet mean and std; Prov-GigaPath resizes (bicubic) to 256 and crops 224 (`histo.Preprocess@2`), ImageNet mean and std; Hibou resizes (bicubic) and crops to 224 with the mean and std of its `preprocessor_config.json`.
+2. Hibou. The remote code of the two repositories needs transformers older than 5. The graph builds `Dinov2WithRegistersModel` of transformers instead, which loads the checkpoint of the repository with all its keys (transformers renames the keys of older releases).
+3. `scripts/histo_gated.py` writes the model folders, the fidelity sets (8 synthetic patches of 224 x 224) and the cards, after it compares the features of the graph, without autocast, with the original (tolerance 1e-3). For the three timm models the original is the timm Hub model (`timm.create_model("hf-hub:...")`) with the transforms of the README. For Hibou it is a forward pass written in the script after the `modeling_dinov2.py` of the repository, on the raw weights, with the image processor of the repository; a unit test checks that forward pass against transformers. The script needs a token whose account has accepted the five gates.
+4. Precision. The five graphs run the encoder under autocast in float16, as the README of H-optimus-0 recommends. On the GPU of the runs (AMD Radeon RX 7900 XTX) float32 was 11 to 17 times slower, and on 64 patches of CRC-VAL-HE-7K the features in float16 differ from those in float32 by at most 0.6% (relative to their norm; cosine similarity at least 0.99998). bfloat16 was as fast but 5 to 14 times less accurate. The fidelity sets are made in float16, with a tolerance of 0.05 on the features.
+5. The probes `<encoder>-NCT-CRC` and `<encoder>-PCam` are fitted by the recipes `src/tysirai/packs/histo/recipes/<name>-crc-v1.yaml` and `<name>-pcam-v1.yaml`, with the grids of C and the selection of the Midnight probes (section 3).
+6. The README of Prov-GigaPath states research use only: any deployed use, commercial or not, is out of scope. Virchow asks for attribution and no clinical use; H-optimus-0 states that it is not approved by any regulatory body.
+
+## 7. Scores on the boards
 
 The boards `histo-crc` and `histo-pcam` of the catalog ([leaderboards](leaderboards.md), section 5) rank these models, and the Space [tysirai/Histopathology-Leaderboard](https://huggingface.co/spaces/tysirai/Histopathology-Leaderboard) shows them. The table gives snapshot `2026.1`: the primary metric in percent, with its 95% bootstrap interval.
 

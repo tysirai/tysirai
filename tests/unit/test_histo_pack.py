@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -66,9 +67,11 @@ def test_the_probe_recipes_parse() -> None:
     from tysirai.train.probe import load_probe_recipe
 
     folder = files("tysirai.packs.histo") / "recipes"
-    for name, classes in (("midnight-crc-v1.yaml", 9), ("midnight-pcam-v1.yaml", 2)):
-        recipe = load_probe_recipe(Path(str(folder / name)))
-        assert recipe.classes == classes and recipe.features == "enc:features"
+    encoders = ("midnight", "hoptimus0", "virchow", "gigapath", "hibou-b", "hibou-l")
+    for encoder in encoders:
+        for data, classes in (("crc", 9), ("pcam", 2)):
+            recipe = load_probe_recipe(Path(str(folder / f"{encoder}-{data}-v1.yaml")))
+            assert recipe.classes == classes and recipe.features == "enc:features"
 
 
 def test_staging_refuses_features_that_differ_or_are_not_finite() -> None:
@@ -189,3 +192,250 @@ def test_the_quiltnet_snapshot_must_hold_only_the_scanned_checkpoint(tmp_path):
     with pytest.raises(SystemExit, match="index"):
         script.checked(tmp_path, scanned.append)
     assert len(scanned) == 1
+
+
+def _pinned_file(monkeypatch: pytest.MonkeyPatch, path: Path) -> list[tuple[str, ...]]:
+    """`fetch_hub` returns `path`; the calls are recorded."""
+    import tysirai.hosts.pinned
+
+    calls: list[tuple[str, ...]] = []
+
+    def fetch(repository: str, revision: str, file: str, sha256: str) -> Path:
+        calls.append((repository, revision, file, sha256))
+        return path
+
+    monkeypatch.setattr(tysirai.hosts.pinned, "fetch_hub", fetch)
+    return calls
+
+
+def test_the_hub_timm_encoder_loads_pinned_weights_and_saves_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("timm")
+    from safetensors.torch import save_file
+
+    from tysirai.packs.histo.nodes import HubTimmViT, TimmViT
+
+    small = {"img_size": 32, "patch_size": 16, "embed_dim": 32, "depth": 1, "num_heads": 2}
+    plain = TimmViT("vit_small_patch16_224", small, pool="token+mean").eval()
+    save_file(plain.net.state_dict(), str(tmp_path / "model.safetensors"))
+    calls = _pinned_file(monkeypatch, tmp_path / "model.safetensors")
+    commit, digest = "a" * 40, "b" * 64
+    node = HubTimmViT(
+        "someone/encoder",
+        commit,
+        "model.safetensors",
+        digest,
+        "vit_small_patch16_224",
+        small,
+        pool="token+mean",
+    ).eval()
+    assert calls == []  # nothing is fetched or built before the first batch
+    pixels = torch.rand(2, 3, 32, 32)
+    with torch.inference_mode():
+        want = plain(pixels=pixels)["features"]
+        got = node(pixels=pixels)["features"]
+        node(pixels=pixels)
+    assert torch.allclose(got, want)
+    assert calls == [("someone/encoder", commit, "model.safetensors", digest)]  # built once
+    assert node.state_dict() == {}  # the weights stay out of the model folder
+    assert HubTimmViT.kind == "external" and HubTimmViT.fetches
+    half = HubTimmViT(
+        "someone/encoder",
+        commit,
+        "model.safetensors",
+        digest,
+        "vit_small_patch16_224",
+        small,
+        dtype="bfloat16",
+    ).eval()
+    with torch.inference_mode():
+        autocast = half(pixels=pixels)["features"]
+    assert autocast.dtype == torch.float32  # the features; the products ran in bfloat16
+    assert all(p.dtype == torch.float32 for p in half.load().parameters())
+    assert torch.allclose(autocast, plain(pixels=pixels)["features"][:, :32], atol=0.1)
+    for bad, match in (
+        ({"dtype": "int8"}, "dtype"),
+        ({"file": "sub/model.bin"}, "file"),
+        ({"file": "model.pt"}, "file"),
+        ({"pool": "mean"}, "pool"),
+        ({"args": {**small, "checkpoint_path": "w.pth"}}, "checkpoint_path"),
+    ):
+        kwargs = {
+            "model": "someone/encoder",
+            "revision": commit,
+            "file": "model.safetensors",
+            "sha256": digest,
+            "arch": "vit_small_patch16_224",
+            "args": small,
+            **bad,
+        }
+        with pytest.raises(ValueError, match=match):
+            HubTimmViT(**kwargs)
+
+
+def test_the_hub_dinov2_encoder_gives_the_pooled_class_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    from tysirai.packs.histo.nodes import HubDINOv2
+
+    config = {
+        "hidden_size": 32,
+        "num_hidden_layers": 1,
+        "num_attention_heads": 2,
+        "intermediate_size": 64,
+        "image_size": 28,
+        "patch_size": 14,
+        "num_register_tokens": 4,
+        "use_swiglu_ffn": True,
+    }
+    torch.manual_seed(0)
+    reference = transformers.Dinov2WithRegistersModel(
+        transformers.Dinov2WithRegistersConfig(**config)
+    ).eval()
+    reference.save_pretrained(tmp_path / "snapshot")
+    _pinned_file(monkeypatch, tmp_path / "snapshot" / "model.safetensors")
+    node = HubDINOv2("someone/hibou", "a" * 40, "model.safetensors", "b" * 64, config).eval()
+    pixels = torch.rand(2, 3, 28, 28)
+    with torch.inference_mode():
+        got = node(pixels=pixels)["features"]
+        want = reference(pixel_values=pixels).pooler_output
+    assert got.shape == (2, 32) and torch.allclose(got, want, atol=1e-6)
+    assert node.state_dict() == {}
+    assert sorted(p.name for p in (tmp_path / "snapshot").iterdir()) == [
+        "config.json",
+        "model.safetensors",
+    ]  # the temporary folder next to the file is gone
+    with pytest.raises(ValueError, match="safetensors"):
+        HubDINOv2("someone/hibou", "a" * 40, "pytorch_model.bin", "b" * 64, config)
+    wrong = {**config, "hidden_size": 64}
+    with pytest.raises((ValueError, RuntimeError)):
+        HubDINOv2("someone/hibou", "a" * 40, "model.safetensors", "b" * 64, wrong)(pixels=pixels)
+
+
+def test_preprocess_2_resizes_and_crops_to_two_sizes() -> None:
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("torchvision")
+    from torchvision import transforms
+    from torchvision.transforms.functional import to_pil_image
+
+    from tysirai.packs.histo.nodes import Preprocess, PreprocessCrop
+
+    images = torch.randint(0, 256, (2, 3, 48, 64), dtype=torch.uint8)
+    mean, std = (0.485, 0.456, 0.406), (0.229, 0.224, 0.225)
+    node = PreprocessCrop(40, 32, mean, std, interpolation="bicubic")
+    got = node(images=images)["pixels"]
+    mode = transforms.InterpolationMode.BICUBIC
+    card = transforms.Compose(
+        [
+            transforms.Resize(40, interpolation=mode),
+            transforms.CenterCrop(32),
+            transforms.ToTensor(),
+            transforms.Normalize(mean, std),
+        ]
+    )
+    want = torch.stack([card(to_pil_image(image)) for image in images])
+    assert got.shape == (2, 3, 32, 32) and torch.allclose(got, want, atol=1e-6)
+    same = PreprocessCrop(32, 32)(images=images)["pixels"]
+    assert torch.equal(same, Preprocess(32)(images=images)["pixels"])
+    with pytest.raises(ValueError, match="resize"):
+        PreprocessCrop(24, 32)
+
+
+def test_the_hibou_reference_matches_transformers() -> None:
+    """The reference of the staging script, on a small random network: transformers with the
+    keys renamed to those of the Hibou checkpoints."""
+    torch = pytest.importorskip("torch")
+    transformers = pytest.importorskip("transformers")
+    spec = importlib.util.spec_from_file_location(
+        "histo_gated", Path(__file__).parents[2] / "scripts" / "histo_gated.py"
+    )
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    config = {
+        "hidden_size": 32,
+        "num_hidden_layers": 2,
+        "num_attention_heads": 2,
+        "mlp_ratio": 4,
+        "image_size": 28,
+        "patch_size": 14,
+        "num_register_tokens": 4,
+        "use_swiglu_ffn": True,
+        "layerscale_value": 0.5,
+    }
+    torch.manual_seed(0)
+    model = transformers.Dinov2WithRegistersModel(
+        transformers.Dinov2WithRegistersConfig(**config)
+    ).eval()
+    old: dict[str, torch.Tensor] = {}
+    for key, value in model.state_dict().items():
+        for new, was in (
+            (".attention.q_proj.", ".attention.attention.query."),
+            (".attention.k_proj.", ".attention.attention.key."),
+            (".attention.v_proj.", ".attention.attention.value."),
+            (".attention.o_proj.", ".attention.output.dense."),
+            (".mlp.down_proj.", ".mlp.weights_out."),
+        ):
+            key = key.replace(new, was)
+        old[key] = value
+    for i in range(config["num_hidden_layers"]):  # weights_in is [gate; up]
+        p = f"encoder.layer.{i}.mlp."
+        for part in ("weight", "bias"):
+            gate, up = old.pop(f"{p}gate_proj.{part}"), old.pop(f"{p}up_proj.{part}")
+            old[f"{p}weights_in.{part}"] = torch.cat([gate, up])
+    pixels = torch.rand(2, 3, 28, 28)
+    with torch.inference_mode():
+        want = model(pixel_values=pixels).pooler_output
+        got = script.hibou_reference(old, pixels, heads=2)
+    assert torch.allclose(got, want, atol=1e-5)
+
+
+def test_the_probe_card_note_gives_the_primary_metric_and_its_interval() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "histo_gated", Path(__file__).parents[2] / "scripts" / "histo_gated.py"
+    )
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    row = {"accuracy": 0.9, "accuracy_interval": [0.88, 0.92], "auroc": 0.95}
+    note = script.scores_note("pcam", {"datasets": {"PCam": row}})
+    assert note == (
+        "PCam (protocol histo/pcam@v1): accuracy 0.900 (95% interval 0.880 to 0.920), AUROC 0.950."
+    )
+
+
+def test_a_probe_is_staged_only_with_the_fit_of_its_recipe() -> None:
+    spec = importlib.util.spec_from_file_location(
+        "histo_gated", Path(__file__).parents[2] / "scripts" / "histo_gated.py"
+    )
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    pcam, crc = "tysirai/PatchCamelyon-Cls@v1", "tysirai/NCT-CRC-HE-Cls@v1"
+
+    def fit(dataset: str = pcam, classes: int = 2, train: str = "train", **recipe: Any) -> dict:
+        val = [{"dataset": pcam, "split": "valid"}] if dataset == pcam else []
+        data = {"train": [{"dataset": dataset, "split": train}], "val": val}
+        data.update(recipe.pop("data", {}))
+        return {"recipe": {"classes": classes, "data": data, **recipe}}
+
+    def graph(repository: str = "histai/hibou-b") -> dict:
+        return {"nodes": {"enc": {"args": {"model": repository}}}}
+
+    script.check_fit(fit(), graph(), "Hibou-B", "pcam")
+    script.check_fit(fit(crc, 9, holdout=0.1), graph(), "Hibou-B", "crc")
+    for record, repository, data in (
+        (fit(), "histai/hibou-b", "crc"),  # another dataset
+        (fit(crc, 2, holdout=0.1), "histai/hibou-b", "crc"),  # another class count
+        (fit(crc, 9), "histai/hibou-b", "crc"),  # no holdout, unlike the note
+        (fit(train="valid"), "histai/hibou-b", "pcam"),  # trained on the valid split
+        (fit(data={"val": []}), "histai/hibou-b", "pcam"),  # C not chosen on valid
+        (fit(), "histai/hibou-L", "pcam"),  # another encoder
+    ):
+        with pytest.raises(SystemExit):
+            script.check_fit(record, graph(repository), "Hibou-B", data)
