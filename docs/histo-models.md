@@ -59,7 +59,7 @@ Four patch classifiers of TIAToolbox (Pocock et al., Communications Medicine, 20
 
 ## 6. Scores on the boards
 
-The boards `histo-crc` and `histo-pcam` of the catalog ([leaderboards](leaderboards.md), section 5) rank these models; the primary metric is in percent, with its 95% bootstrap interval.
+The boards `histo-crc` and `histo-pcam` of the catalog ([leaderboards](leaderboards.md), section 5) rank these models, and the Space [tysirai/Histopathology-Leaderboard](https://huggingface.co/spaces/tysirai/Histopathology-Leaderboard) shows them. The table gives snapshot `2026.1`: the primary metric in percent, with its 95% bootstrap interval.
 
 | Model | `histo/crc@v1`, balanced accuracy | `histo/pcam@v1`, accuracy |
 |---|---|---|
