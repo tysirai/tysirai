@@ -276,7 +276,13 @@ selector that swaps the settings and loads the editions of the chosen board. The
 Space, from [boards/spaces/histo/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/histo),
 shows the two single-label boards (Section 4, item 11): `histo-crc` on `histo/crc@v1`
 (CRC-VAL-HE-7K, ranked by balanced accuracy) and `histo-pcam` on `histo/pcam@v1`
-(PatchCamelyon, ranked by accuracy), each with its own results dataset. It is published with:
+(PatchCamelyon, ranked by accuracy). The Space is
+[tysirai/Histopathology-Leaderboard](https://huggingface.co/spaces/tysirai/Histopathology-Leaderboard),
+with the results in
+[tysirai/Histopathology-CRC-Leaderboard-results](https://huggingface.co/datasets/tysirai/Histopathology-CRC-Leaderboard-results)
+and
+[tysirai/Histopathology-PCam-Leaderboard-results](https://huggingface.co/datasets/tysirai/Histopathology-PCam-Leaderboard-results)
+(CC BY 4.0; first snapshot `2026.1`: four models on each board). It is published with:
 
 ```bash
 python scripts/publish_space.py --folder boards/spaces/histo --space tysirai/Histopathology-Leaderboard
