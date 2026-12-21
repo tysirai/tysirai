@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import warnings
 from pathlib import Path, PurePosixPath
 
 from tysirai.core.model import IntegrityError
@@ -89,6 +90,11 @@ def commit_folder(tmp: Path, target: Path, expected: dict[str, str]) -> None:
             raise
         check_files(target, expected)  # raises IntegrityError if the other copy is damaged
         shutil.rmtree(tmp, ignore_errors=True)
+        if tmp.exists():
+            warnings.warn(
+                f"could not remove the extra download {tmp.name} in {target.parent.name}",
+                stacklevel=2,
+            )
 
 
 def check_relative(rel: str) -> None:
