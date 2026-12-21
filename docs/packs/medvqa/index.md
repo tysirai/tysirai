@@ -19,10 +19,10 @@ Each model is the VLM blueprint ([VLMs](../../guides/vlm.md)): `vlm.QuestionProm
 | Protocol | Dataset | Questions |
 |---|---|---|
 | `medvqa/vqa-rad@v1` | VQA-RAD (`VQA-RAD-VQA`), the official test split | 451 (251 closed, 200 open) |
-| `medvqa/slake@v1` | SLAKE (`SLAKE-VQA`), the English questions of the test split | see the card |
+| `medvqa/slake@v1` | SLAKE (`SLAKE-VQA`), the English questions of the test split | 1,061 (416 closed, 645 open) |
 
 The answers are scored by exact match and token recall after normalization, over all, closed and open questions ([protocols](../../reference/protocols.md), Section 14). SLAKE is read through the records reader `medvqa.slake`, which gives one row per question.
 
 ## Boards
 
-`boards/medvqa-vqa-rad.yaml` and `boards/medvqa-slake.yaml` in the catalog rank the five models by exact match. Their results, Space and Hub collection come with #409.
+`boards/medvqa-vqa-rad.yaml` and `boards/medvqa-slake.yaml` in the catalog rank the five models by exact match. The scores of snapshot `2026.1` are in [Medical VQA results](results.md); the Space is [tysirai/Medical-VQA-Leaderboard](https://huggingface.co/spaces/tysirai/Medical-VQA-Leaderboard).
