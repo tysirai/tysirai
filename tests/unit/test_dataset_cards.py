@@ -164,14 +164,24 @@ def test_load_catalog_reports_every_problem(tmp_path: Path) -> None:
     assert "does not match" in text and "Broken" in text
 
 
+HUB_VARIANTS = {
+    # our parquet copy of the official HDF5 files, every patch and label checked against them
+    "tysirai/PatchCamelyon-Cls",
+    # the eye clip packs exist only on the Hub: their lineage says they are derived from the
+    # original releases, which give no clips
+    "tysirai/HUST-LBEW-Blink",
+    "tysirai/Epan-EyeBlink2-Blink",
+}
+
+
 def test_catalog() -> None:
     """The cards of the catalog (STR, age, face detection, segmentation, kinship from voice,
-    medical classification and VQA) are valid and follow the rules."""
+    medical classification and VQA, eye blinks) are valid and follow the rules."""
     cards = load_catalog(ROOT / "catalog" / "datasets")
     assert sum(n.endswith("-STR") for n in cards) == 13
     assert sum(n.endswith("-Age") for n in cards) >= 7
     for name, card in cards.items():
-        suffixes = ("-STR", "-Age", "-Detection", "-Seg", "-Kinship", "-Cls", "-VQA")
+        suffixes = ("-STR", "-Age", "-Detection", "-Seg", "-Kinship", "-Cls", "-VQA", "-Blink")
         assert name.startswith("tysirai/") and name.endswith(suffixes), name
         if name.endswith("-STR"):
             assert card.tasks == ["str/recognition"], name
@@ -190,10 +200,14 @@ def test_catalog() -> None:
             else:
                 assert card.tasks == ["medical/vqa"], name
             assert "health" in card.governance.personal_data, name
+        elif name.endswith("-Blink"):
+            assert card.tasks == ["video/blink/classification"], name
+            assert "faces" in card.governance.personal_data, name
         else:
             assert all(t.startswith("face/age/") for t in card.tasks), name
             assert "faces" in card.governance.personal_data, name
-        for variant in card.variants.values():  # cards name only official sources
+        # cards name only official sources, but for the Hub copies of HUB_VARIANTS
+        for variant in card.variants.values() if name not in HUB_VARIANTS else ():
             assert variant.host is None and variant.repo is None, name
         if card.license.name != "unknown":
             assert card.license.url, f"{name}: the terms must have a source"
