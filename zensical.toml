@@ -73,6 +73,7 @@ nav = [
     ] },
     { "Medical VQA" = [
       "packs/medvqa/index.md",
+      "packs/medvqa/results.md",
     ] },
     { "Histopathology" = [
       "packs/histo/index.md",

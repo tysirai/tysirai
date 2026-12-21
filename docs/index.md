@@ -54,6 +54,7 @@ text recognition (STR), age estimation and face detection.
 - [Age results](packs/age/results.md): MiVOLO v2, five VLMs and the FairFace age-group model on the age protocols, with published values for comparison.
 - [Face detection results](packs/face/results.md): four face detectors on WIDER FACE val, with the published values and the test settings.
 - [Chest X-ray results](packs/cxr/results.md): the chest X-ray models on the NIH ChestX-ray14 board, snapshot `2026.2`.
+- [Medical VQA results](packs/medvqa/results.md): five VLMs zero-shot on VQA-RAD and SLAKE, snapshot `2026.1`.
 - [Histopathology results](packs/histo/results.md): the histopathology models on the CRC and PCam boards, snapshot `2026.2`.
 
 ## Dataset licenses
