@@ -7,6 +7,21 @@
 3. One pull request closes one issue (`Closes #<issue>` in the description) and contains nothing unrelated.
 4. `main` accepts pull requests only. A pull request is merged when CI is green and every review thread is resolved.
 5. Every pull request is reviewed by CodeRabbit and by the code owner.
+6. Every commit is signed off (`git commit -s`), see [Sign-off](#sign-off).
+
+## Sign-off
+
+Contributions are made under the [Developer Certificate of Origin](https://developercertificate.org/) (DCO), version 1.1. By adding the line
+
+```
+Signed-off-by: Your Name <your.email@example.com>
+```
+
+to a commit, which `git commit -s` does with the name and email of your git configuration, you certify that you wrote the change or have the right to submit it under the license of the project (Apache-2.0). CI fails when a commit of a pull request has no such line. To sign off the commits of a branch afterwards, run `git rebase --signoff main` and push again with `--force-with-lease`.
+
+## Code owners
+
+`.github/CODEOWNERS` names who reviews which files. The maintainer owns `src/tysirai/core/`, the schemas and everything without another owner. A pack can get its own owner: a contributor who maintains it is given write access to the repository and a line `/src/tysirai/packs/<pack>/ @<user>` in `CODEOWNERS`, and reviews the pull requests of that pack.
 
 ## Setup
 
@@ -66,6 +81,7 @@ Coding agents also read [AGENTS.md](AGENTS.md).
 | `type: feature`, `type: bug`, `type: chore`, `type: docs`, `type: release` | what kind of change an issue is |
 | `area: core`, `area: cli`, `area: ci`, `area: packaging` | which part of the code it touches |
 | `good first issue` | small and well defined |
+| `needs a user` | waits until a pack or a paper needs it |
 
 Every issue has one `type:` label and at least one `area:` label when it touches code. Issues of a release belong to its milestone.
 
