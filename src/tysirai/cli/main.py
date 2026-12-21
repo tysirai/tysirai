@@ -904,8 +904,9 @@ def runs_show(
     the FiftyOne app (images from the local copy of each dataset; nothing is uploaded)."""
     import os
 
+    from tysirai.eval.protocol import load_protocol
     from tysirai.runs.explore import ExploreError, build, dataset_name, samples
-    from tysirai.runs.store import RunError, RunStore
+    from tysirai.runs.store import RunError, RunStore, canonical_hash
 
     os.environ.setdefault("FIFTYONE_DO_NOT_TRACK", "true")  # FiftyOne sends usage data otherwise
     try:
@@ -924,6 +925,15 @@ def runs_show(
             fo.delete_dataset(name)
         console.print(f"deleted {name}")
         return
+    if fo.dataset_exists(name) and not rebuild:
+        dataset = fo.load_dataset(name)
+        try:  # values scored under another version of the protocol are built again
+            current = canonical_hash(load_protocol(dataset.info["protocol"]).identity())
+        except (KeyError, LookupError, ValueError):
+            current = None
+        if current != dataset.info.get("protocol_sha256"):
+            console.print(f"{name}: the protocol changed since it was built; building it again")
+            rebuild = True
     if rebuild or not fo.dataset_exists(name):
         store = RunStore()
         try:
@@ -931,19 +941,24 @@ def runs_show(
             absent = [i for i, r in zip(ids, runs, strict=True) if r is None]
             if absent:
                 raise ExploreError(f"no run {absent[0]} in the run store")
-            found = [samples(r) for r in runs if r is not None]
+            made = [r for r in runs if r is not None]
+            if (
+                len({json.dumps(r.record["identity"]["protocol"], sort_keys=True) for r in made})
+                > 1
+            ):
+                raise ExploreError("the two runs are not of the same protocol (ref and content)")
+            found = [samples(r) for r in made]
             protocol, items = found[0]
-            if len(found) > 1 and found[1][0].name != protocol.name:
-                raise ExploreError("the two runs are not of the same protocol")
-            first = runs[0]
-            assert first is not None
+            first = made[0]
             info = {
                 "run": first.id,
                 "model": first.models[0].get("name"),
                 "protocol": first.record["protocol"],
+                "protocol_sha256": canonical_hash(protocol.identity()),
+                "catalog": first.record.get("catalog"),
                 **(
-                    {"compare": compare, "model_b": runs[1].models[0].get("name")}
-                    if runs[1:] and runs[1]
+                    {"compare": made[1].id, "model_b": made[1].models[0].get("name")}
+                    if made[1:]
                     else {}
                 ),
             }
@@ -951,8 +966,6 @@ def runs_show(
         except (ExploreError, RunError, LookupError) as exc:
             errors.print(f"[bold red]error[/]: {escape(str(exc))}")
             raise typer.Exit(1) from None
-    else:
-        dataset = fo.load_dataset(name)
     session = fo.launch_app(dataset, port=port, remote=remote)
     console.print(f"{name}: {len(dataset)} samples on http://localhost:{port}")
     if remote:

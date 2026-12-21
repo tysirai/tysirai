@@ -30,8 +30,12 @@ def test_samples_join_predictions_media_and_scores(env: dict[str, Any]) -> None:
     for s in items:
         path = Path(s.filepath)
         assert path.is_file() and path.suffix == ".png" and env["tmp"] / "media" in path.parents
-    accuracy = sum(s.values["correct"] for s in items if s.dataset == "B") / 3
-    assert accuracy == pytest.approx(made.metrics["datasets"]["B"]["word_accuracy"])
+    # the reader reads CAT DOG OWL EMU, then YAK CAT DOG; B's third label is COW
+    correct = {(s.dataset, s.sample_id): s.values["correct"] for s in items}
+    assert correct == {
+        ("A", "a/0"): True, ("A", "a/1"): True, ("A", "a/2"): True, ("A", "a/3"): True,
+        ("B", "b/0"): True, ("B", "b/1"): True, ("B", "b/2"): False,
+    }  # fmt: skip
     before = {s.filepath: Path(s.filepath).stat().st_mtime_ns for s in items}
     _, again = explore(env, made)  # the images are written once
     assert {s.filepath: Path(s.filepath).stat().st_mtime_ns for s in again} == before
@@ -60,18 +64,52 @@ def test_runs_show_without_fiftyone_says_how_to_install(monkeypatch: pytest.Monk
     assert result.exit_code == 2 and "tysirai[ui]" in result.output
 
 
+def test_a_run_needs_its_own_copy_and_a_valid_card_hash(env: dict[str, Any]) -> None:  # noqa: F811
+    made = run(env)
+    data = made.record["identity"]["data"]
+    data[0]["files"][0][1] = "0" * 64  # another file than the local one
+    with pytest.raises(ExploreError, match="not the one of the run"):
+        explore(env, made)
+    data[0]["card_sha256"] = "../../outside"
+    with pytest.raises(ExploreError, match="no valid card_sha256"):
+        explore(env, made)
+
+
+def test_age_groups_show_classes() -> None:
+    pytest.importorskip("fiftyone")
+    from types import SimpleNamespace
+
+    from tysirai.runs.explore import Sample, _label, _score
+
+    protocol = SimpleNamespace(classes=[0, 3, 10, 20])
+    records = [{"prediction": 2, "label": 12.0}, {"prediction": 3, "label": 9.0}]
+    out = [Sample("D", str(i), "x.png", r["label"], r["prediction"]) for i, r in enumerate(records)]
+    _score(protocol, None, records, out, "groups")  # type: ignore[arg-type]
+    assert [(s.values["correct"], s.values["one_off"]) for s in out] == [
+        (True, True),
+        (False, False),
+    ]
+    assert _label(protocol, "groups", 12.0, None, truth=True).label == "10-19"  # type: ignore[arg-type]
+    assert _label(protocol, "groups", 3, None).label == "20+"  # type: ignore[arg-type]
+
+
 def test_the_fiftyone_dataset_of_two_runs(env: dict[str, Any]) -> None:  # noqa: F811
+    import copy
+
     fo = pytest.importorskip("fiftyone")
     made = run(env)
     protocol, items = explore(env, made)
-    _, other = explore(env, made)
+    other = copy.deepcopy(items)
+    other[0].prediction, other[0].values["correct"] = "DOG", False  # run b fails a/0
+    other[1].values["correct"] = None  # and has no value on a/1
     name = f"tysirai-test-{uuid.uuid4().hex}"
     dataset = build(protocol, items, name, {"run": made.id}, other)
     try:
         assert len(dataset) == 7 and dataset.info == {"run": made.id}
         first = dataset.first()
         assert first.ground_truth == "CAT" and first.prediction == "CAT" and first.correct
-        assert dataset.count_values("agree") == {True: 7}  # a run agrees with itself
+        assert dataset.count_values("agree") == {True: 5, False: 1, None: 1}
+        assert dataset.match({"sample_id": "a/0"}).first().agree is False
         assert set(dataset.distinct("dataset")) == {"A", "B"}
     finally:
         fo.delete_dataset(name)

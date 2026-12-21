@@ -13,8 +13,11 @@ Built on: fiftyone (extra `ui`).
 from __future__ import annotations
 
 import io
+import itertools
 import math
+import os
 import re
+import uuid
 import warnings
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +28,7 @@ from tysirai.hosts.config import home
 from tysirai.runs.store import Run, canonical_hash
 
 TEXT_METRICS = frozenset({"word_accuracy", "one_minus_ned"})
+GROUP_METRICS = frozenset({"class_accuracy", "one_off"})
 
 
 class ExploreError(RuntimeError):
@@ -53,7 +57,9 @@ def kind(protocol: Protocol) -> str:
     for name in ("detection", "multilabel", "multiclass", "binary", "vqa"):
         if getattr(protocol, name) is not None:
             return name
-    if "mae" in protocol.metrics:
+    if protocol.classes and set(protocol.metrics) <= GROUP_METRICS:
+        return "groups"  # an age as the label, a class number as the prediction
+    if any(m in ("mae", "epsilon_error") or m.startswith("cs@") for m in protocol.metrics):
         return "number"
     if set(protocol.metrics) <= TEXT_METRICS:
         return "text"
@@ -90,10 +96,21 @@ def samples(
         entry = entries.get(data["name"])
         if entry is None:
             raise ExploreError(f"run {run.id}: {data['name']} is not a dataset of the protocol")
+        sha = str(data.get("card_sha256", ""))
+        if not re.fullmatch(r"[0-9a-f]{64}", sha):  # it names a folder of the media cache
+            raise ExploreError(f"run {run.id}: {data['name']} has no valid card_sha256")
+        splits = [data["split"]] if isinstance(data["split"], str) else list(data["split"])
         srcs = [
             resolve_split(data["dataset"], split, registry=registry, catalogs=catalogs)
-            for split in entry.splits
+            for split in splits
         ]
+        files = [[rel, s] for src in srcs for rel, s in src.files.items()]
+        variant = data.get("variant", srcs[0].copy.variant)  # older runs record no variant
+        if srcs[0].copy.variant != variant or files != data["files"]:
+            raise ExploreError(
+                f"{entry.name}: the local copy of {data['dataset']} is not the one of the run "
+                f"(variant {data.get('variant')!r} and its files)"
+            )
         card = srcs[0].card
         image = next((f for f, k in card.samples.media.items() if k == "image"), None)
         if image is None:
@@ -102,6 +119,8 @@ def samples(
         table = parts[0] if len(parts) == 1 else datasets.concatenate_datasets(parts)
         table = table.cast_column(image, datasets.Image(decode=False))
         rows = {sid: i for i, sid in enumerate(table["sample_id"])}
+        if len(rows) != len(table):
+            raise ExploreError(f"{entry.name}: sample ids repeat in its splits")
         records = run.predictions(entry.name)
         missing = [r["sample_id"] for r in records if r["sample_id"] not in rows]
         if missing:
@@ -109,7 +128,7 @@ def samples(
                 f"{entry.name}: {len(missing)} samples of the run are not in the local copy, "
                 f"for example {missing[0]}"
             )
-        folder = media / data["card_sha256"][:16] / "+".join(entry.splits)
+        folder = media / sha[:16] / srcs[0].copy.variant / "+".join(splits)
         question = next((f for f in protocol.inputs.values() if f != image), None)
         images = table[image]  # each column read once: rows one by one are slow
         questions = table[question] if how == "vqa" and question else None
@@ -141,9 +160,9 @@ def _media(value: dict[str, Any], stem: Path, sized: bool) -> tuple[str, tuple[i
     target = stem.with_suffix(".jpg" if fmt == "jpeg" else f".{fmt}")
     if not target.is_file():
         target.parent.mkdir(parents=True, exist_ok=True)
-        tmp = target.with_name(f".{target.name}.tmp")
+        tmp = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
         tmp.write_bytes(data)
-        tmp.replace(target)  # another process may write the same bytes at the same time
+        tmp.replace(target)  # another process may write the same bytes: the same file
     return str(target), size if sized else None
 
 
@@ -158,6 +177,7 @@ def _score(
     if how == "text":
         scores = protocol.score(entry, preds, labels)
         for s, ok, ned in zip(out, scores.correct, scores.ned, strict=True):
+            s.label = entry.label_map.get(s.label, s.label)  # the label as scored
             s.values.update(correct=bool(ok), ned=float(ned))
     elif how == "vqa":
         kinds = (
@@ -188,6 +208,19 @@ def _score(
             if protocol.clip is not None:
                 p = min(max(p, protocol.clip[0]), protocol.clip[1])
             s.values["abs_error"] = abs(float(p) - float(r["label"]))
+    elif how == "groups":
+        from tysirai.eval.metrics.regression import class_of
+
+        for s, r in zip(out, records, strict=True):
+            found = r.get("found", True) is not False
+            s.values["found"] = found
+            if not found or s.prediction is None:
+                s.values.update(correct=None, one_off=None)
+                continue
+            truth = int(class_of(np.asarray([float(s.label)]), protocol.classes)[0])
+            s.values.update(
+                correct=int(s.prediction) == truth, one_off=abs(int(s.prediction) - truth) <= 1
+            )
     elif how in ("multiclass", "binary"):
         for s in out:
             p = s.prediction
@@ -210,9 +243,26 @@ def build(
     by_id = {(s.dataset, s.sample_id): s for s in other or []}
     if other is not None and set(by_id) != {(s.dataset, s.sample_id) for s in items}:
         raise ExploreError("the two runs do not have the same samples")
-    dataset = fo.Dataset(name, overwrite=True)
-    dataset.persistent = True
+    # built under another name, not persistent, so an interrupted build leaves nothing
+    dataset = fo.Dataset(f"{name}-building-{uuid.uuid4().hex[:8]}")
     dataset.info = info
+    try:
+        _fill(dataset, protocol, how, items, by_id)
+    except BaseException:
+        dataset.delete()
+        raise
+    if fo.dataset_exists(name):
+        fo.delete_dataset(name)
+    dataset.name = name
+    dataset.persistent = True
+    return dataset
+
+
+def _fill(
+    dataset: Any, protocol: Protocol, how: str, items: list[Sample], by_id: dict[Any, Sample]
+) -> None:
+    import fiftyone as fo
+
     out = []
     for s in items:
         sample = fo.Sample(filepath=s.filepath, tags=[s.dataset], sample_id=s.sample_id)
@@ -230,7 +280,6 @@ def build(
             sample["agree"] = _agree(protocol, how, s, b)
         out.append(sample)
     dataset.add_samples(out)
-    return dataset
 
 
 def _label(
@@ -238,6 +287,7 @@ def _label(
 ) -> Any:
     """The FiftyOne label of a label or a prediction."""
     import fiftyone as fo
+    import numpy as np
 
     if value is None:
         return None
@@ -245,6 +295,14 @@ def _label(
         return str(value)
     if how == "number":
         return fo.Regression(value=float(value))
+    if how == "groups":
+        from tysirai.eval.metrics.regression import class_of
+
+        edges = protocol.classes
+        names = [f"{lo}-{hi - 1}" for lo, hi in itertools.pairwise(edges)]
+        names.append(f"{edges[-1]}+")
+        group = int(class_of(np.asarray([float(value)]), edges)[0]) if truth else int(value)
+        return fo.Classification(label=names[group])
     if how == "binary":
         return fo.Classification(label=str(int(value)))
     if how == "multiclass":
@@ -287,14 +345,12 @@ def _label(
 def _agree(protocol: Protocol, how: str, a: Sample, b: Sample) -> bool | None:
     """Where the two runs agree: the same correctness, or the same per-sample value of the
     primary metric (VQA), when the protocol scores each sample; else the same prediction."""
-    if "correct" in a.values:
-        return a.values["correct"] == b.values.get("correct")
-    if protocol.primary in a.values:
-        return a.values[protocol.primary] == b.values.get(protocol.primary)
-    if how == "number":
-        return None  # numbers rarely match: compare abs_error and abs_error_b
-    if how == "multilabel":
-        return None
+    for key in ("correct", protocol.primary):
+        if key in a.values:
+            x, y = a.values[key], b.values.get(key)
+            return None if x is None or y is None else x == y  # a missing value agrees with none
+    if how in ("number", "multilabel", "detection"):
+        return None  # no right or wrong per sample: compare the values (`abs_error_b`, scores)
     return bool(a.prediction == b.prediction)
 
 
