@@ -76,6 +76,7 @@ dev = [
     "types-PyYAML",
 ]
 mcp = ["mcp>=2.3", "pillow>=10.1"]  # the official SDK; pillow reads the image files of run
+ui = ["fiftyone>=1.22", "datasets>=3.1"]  # tysirai runs show: the FiftyOne app (prediction explorer)
 
 [project.scripts]
 tysirai = "tysirai.cli.main:app"
@@ -109,6 +110,10 @@ include = ["src/tysirai", "catalog", "tests", "README.md", "server.json", "LICEN
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
+
+[tool.uv]
+# FiftyOne (ui) needs OpenCV < 5, the face nodes OpenCV >= 5: one environment has one of them
+conflicts = [[{ extra = "face" }, { extra = "ui" }]]
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu" }]

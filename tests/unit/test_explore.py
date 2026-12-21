@@ -1,0 +1,105 @@
+"""The prediction explorer (`tysirai runs show`): samples of a run joined with their media and
+per-sample values; the FiftyOne dataset when FiftyOne is installed."""
+
+from __future__ import annotations
+
+import json
+import sys
+import uuid
+from pathlib import Path
+from typing import Any
+
+import pytest
+from test_evaluator import env, run  # noqa: F401  (fixtures shared with the evaluator tests)
+from typer.testing import CliRunner
+
+from tysirai.cli.main import app
+from tysirai.runs.explore import ExploreError, build, dataset_name, kind, samples
+
+
+def explore(env: dict[str, Any], made: Any) -> tuple[Any, list[Any]]:  # noqa: F811
+    media = env["tmp"] / "media"
+    return samples(made, catalogs=env["catalogs"], media=media, protocol=env["protocol"])
+
+
+def test_samples_join_predictions_media_and_scores(env: dict[str, Any]) -> None:  # noqa: F811
+    made = run(env)
+    protocol, items = explore(env, made)
+    assert kind(protocol) == "text" and len(items) == 7
+    assert [s.dataset for s in items] == ["A"] * 4 + ["B"] * 3
+    for s in items:
+        path = Path(s.filepath)
+        assert path.is_file() and path.suffix == ".png" and env["tmp"] / "media" in path.parents
+    accuracy = sum(s.values["correct"] for s in items if s.dataset == "B") / 3
+    assert accuracy == pytest.approx(made.metrics["datasets"]["B"]["word_accuracy"])
+    before = {s.filepath: Path(s.filepath).stat().st_mtime_ns for s in items}
+    _, again = explore(env, made)  # the images are written once
+    assert {s.filepath: Path(s.filepath).stat().st_mtime_ns for s in again} == before
+
+
+def test_a_sample_missing_from_the_copy_is_refused(env: dict[str, Any]) -> None:  # noqa: F811
+    made = run(env)
+    path = made.path / "predictions" / "A.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    lines[0] = json.dumps({**json.loads(lines[0]), "sample_id": "a/99"})
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    with pytest.raises(ExploreError, match="not in the local copy"):
+        explore(env, made)
+
+
+def test_dataset_names_take_run_ids_only() -> None:
+    assert dataset_name("0123456789abcdef") == "tysirai-0123456789abcdef"
+    assert dataset_name("0" * 16, "f" * 16) == f"tysirai-{'0' * 16}-vs-{'f' * 16}"
+    with pytest.raises(ValueError):
+        dataset_name("../x")
+
+
+def test_runs_show_without_fiftyone_says_how_to_install(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "fiftyone", None)  # import fiftyone fails
+    result = CliRunner().invoke(app, ["runs", "show", "0123456789abcdef"])
+    assert result.exit_code == 2 and "tysirai[ui]" in result.output
+
+
+def test_the_fiftyone_dataset_of_two_runs(env: dict[str, Any]) -> None:  # noqa: F811
+    fo = pytest.importorskip("fiftyone")
+    made = run(env)
+    protocol, items = explore(env, made)
+    _, other = explore(env, made)
+    name = f"tysirai-test-{uuid.uuid4().hex}"
+    dataset = build(protocol, items, name, {"run": made.id}, other)
+    try:
+        assert len(dataset) == 7 and dataset.info == {"run": made.id}
+        first = dataset.first()
+        assert first.ground_truth == "CAT" and first.prediction == "CAT" and first.correct
+        assert dataset.count_values("agree") == {True: 7}  # a run agrees with itself
+        assert set(dataset.distinct("dataset")) == {"A", "B"}
+    finally:
+        fo.delete_dataset(name)
+
+
+def test_numbers_are_scored_as_the_protocol_clips() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.explore import Sample, _score
+
+    records: list[dict[str, Any]] = [
+        {"prediction": 120.0, "label": 90},
+        {"prediction": 30.0, "label": 33, "found": False},  # no face: not scored
+        {"prediction": None, "label": 20},
+    ]
+    out = [Sample("D", str(i), "x.png", r["label"], r["prediction"]) for i, r in enumerate(records)]
+    _score(SimpleNamespace(clip=(0, 100)), None, records, out, "number")  # type: ignore[arg-type]
+    assert [s.values["abs_error"] for s in out] == [10.0, None, None]
+    assert [s.values["found"] for s in out] == [True, False, True]
+
+
+def test_boxes_are_given_relative_to_the_image() -> None:
+    pytest.importorskip("fiftyone")
+    from tysirai.runs.explore import _label
+
+    truth = _label(None, "detection", [[10, 20, 30, 40]], (100, 200), truth=True)  # type: ignore[arg-type]
+    assert truth.detections[0].bounding_box == [0.1, 0.1, 0.3, 0.2]
+    found = _label(None, "detection", [[10, 20, 30, 40, 0.9]], (100, 200))  # type: ignore[arg-type]
+    assert found.detections[0].confidence == 0.9
+    flat = _label(None, "detection", [10, 20, 30, 40], (100, 200), truth=True)  # type: ignore[arg-type]
+    assert flat.detections[0].bounding_box == [0.1, 0.1, 0.3, 0.2]
