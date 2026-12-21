@@ -330,8 +330,8 @@ vqa: {}  # closed: the answer is yes or no
 
 With `vqa: {kind: answer_type, values: {CLOSED: closed, OPEN: open}}`, the kind comes from the
 card. Every question is scored: an empty answer is wrong. A VQA protocol takes no prefix, and
-its runs have no complexity report yet (the model has two inputs). Leaderboards do not rank
-VQA metrics yet. Tests: `tests/unit/test_vqa.py`.
+its runs have no complexity report yet (the model has two inputs). A board can rank by a VQA
+metric ([leaderboards](leaderboards.md), Section 4), as the medical VQA boards rank by exact match. Tests: `tests/unit/test_vqa.py`.
 
 The protocol `medvqa/vqa-rad@v1` scores the 451 questions of the official test split of
 VQA-RAD (`tysirai/VQA-RAD-VQA@v1`). Its mirror has no answer type, so a question is closed
