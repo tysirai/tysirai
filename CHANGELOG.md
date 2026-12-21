@@ -41,7 +41,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Chest X-ray: RAD-DINO and its linear probe on NIH ChestX-ray14 (#391,
   [chest X-ray models](docs/cxr-models.md), Section 8): the node `cxr.DINOv2@1`, the task
   `medical/chest_xray/embedding` and the recipe `rad-dino-nih14-v1`, with the validation images
-  drawn by patient. The Qwen2.5-VL-72B yes/no result is in Section 7 (#393).
+  drawn by patient. tysirai/RAD-DINO and tysirai/RAD-DINO-NIH-CXR are published (mean AUROC
+  0.809 on the official test split). The Qwen2.5-VL-72B yes/no result is in Section 7 (#393).
 - Recipe `init` from a pretrained checkpoint (#378, [training](docs/training.md)): a Hub file at
   a pinned revision or an https address, checked by its SHA-256, and a weight map; the other
   nodes are drawn from the seed, and `cover` refuses a map that misses a weight of the named
