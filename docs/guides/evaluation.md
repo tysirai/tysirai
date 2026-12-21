@@ -95,22 +95,24 @@ the command exits with 1.
 A board is spread over machines by model or by protocol, one evaluation per run:
 
 1. On every machine, the same TysirAI version and the same catalog version
-   (`tysirai catalog status`). Both are part of the run id (Section 1): a machine with another
-   version gives runs of its own, which do not match the runs of the other machines.
+   (`tysirai catalog status`). The TysirAI version is part of the run id (Section 1). The catalog
+   version is not, but the content of the protocol and the SHA-256 of the dataset cards are: a
+   catalog version that changes them gives runs of their own, which the board of the other
+   machines does not use.
 2. On every machine, its own data registry: `tysirai data scan` on its local copies (see
    [Datasets](data.md)). The SHA-256 of the files is in the run id, so a copy with other files
    gives another run.
 3. Each machine evaluates its share into its store. For a clean run, set `TYSIRAI_RUNS` to a new
    folder: `evaluate` reuses any run that the store already has.
 4. The stores are copied back (for example with `rsync`) and merged into one, or given to the
-   board build as they are:
+   board build as they are (`STORE_A` and `STORE_B` are the copied stores):
 
 ```bash
-tysirai runs merge /runs/from/machine-a
-tysirai runs merge /runs/from/machine-b
+tysirai runs merge STORE_A
+tysirai runs merge STORE_B
 tysirai leaderboard build medvqa-slake --out board/
 # or, without merging:
-tysirai leaderboard build medvqa-slake --out board/ --runs /runs/from/machine-a --runs /runs/from/machine-b
+tysirai leaderboard build medvqa-slake --out board/ --runs STORE_A --runs STORE_B
 ```
 
 5. Before a release, `scripts/release_check.py` builds the board again from the runs (it takes
