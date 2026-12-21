@@ -45,9 +45,13 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          set -euo pipefail
+          # a range that cannot be listed fails here, before the loop
+          commits=$(git rev-list "$BASE..$HEAD")
+          [ -n "$commits" ] || { echo "::error::no commits in $BASE..$HEAD"; exit 1; }
           missing=0
-          for c in $(git rev-list "$BASE..$HEAD"); do
-            if ! git log -1 --format='%B' "$c" | grep -Eq '^Signed-off-by: [^<>]+ <[^<>@ ]+@[^<>@ ]+>$'; then
+          for c in $commits; do
+            if ! git log -1 --format='%B' "$c" | grep -Eq '^Signed-off-by: [^<>[:space:]][^<>]* <[^<>@ ]+@[^<>@ ]+>$'; then
               echo "::error::$c has no Signed-off-by line (git commit -s, CONTRIBUTING.md)"
               missing=1
             fi
