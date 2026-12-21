@@ -8,6 +8,7 @@ Built on: typer, rich.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict
 from enum import StrEnum
 from pathlib import Path
@@ -482,6 +483,13 @@ def evaluate_command(
             "(true, 3, [1, 2]), else as text. Repeatable.",
         ),
     ] = None,
+    shard: Annotated[
+        str | None,
+        typer.Option(
+            help="Make shard I of N of the run, e.g. 2/4 (one per GPU); the shard that finishes "
+            "last completes the run."
+        ),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
@@ -497,6 +505,13 @@ def evaluate_command(
 
     say = None if as_json else (lambda message: console.print(escape(message)))
     overrides = _overrides(set_args)
+    part = None
+    if shard is not None:
+        given = re.fullmatch(r"([0-9]+)/([0-9]+)", shard)  # ASCII digits: int() takes them all
+        if given is None:
+            errors.print(f"[bold red]error[/]: --shard {escape(shard)}: expected I/N, e.g. 2/4")
+            raise typer.Exit(2)
+        part = (int(given[1]), int(given[2]))
     try:
         run = evaluate(
             name,
@@ -508,6 +523,7 @@ def evaluate_command(
             progress=say,
             datasets=[d.strip() for d in datasets.split(",") if d.strip()] if datasets else None,
             overrides=overrides or None,
+            shard=part,
         )
     except (RefError, ProtocolError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
@@ -518,6 +534,10 @@ def evaluate_command(
     ) as exc:  # fmt: skip
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
         raise typer.Exit(1) from None
+    if run is None:  # a shard, the run not complete yet
+        if as_json:
+            typer.echo(json.dumps({"shard": shard, "complete": False}, indent=2))
+        return
     if as_json:
         typer.echo(json.dumps({"id": run.id, "reused": run.reused, **run.metrics}, indent=2))
         return
