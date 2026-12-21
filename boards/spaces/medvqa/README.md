@@ -7,7 +7,7 @@ sdk: static
 app_file: index.html
 pinned: true
 license: apache-2.0
-short_description: Vision-language models on VQA-RAD and SLAKE medical questions
+short_description: Medical VQA models on VQA-RAD and SLAKE
 tags:
   - leaderboard
   - medical-imaging
