@@ -8,13 +8,13 @@
     "source": "github"
   },
   "websiteUrl": "https://tysirai.com/docs/mcp/",
-  "version": "0.1.2",
+  "version": "0.1.4",
   "packages": [
     {
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "tysirai",
-      "version": "0.1.2",
+      "version": "0.1.4",
       "runtimeHint": "uvx",
       "runtimeArguments": [
         {"type": "named", "name": "--with", "value": "mcp>=2.3"},
