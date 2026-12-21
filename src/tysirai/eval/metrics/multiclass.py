@@ -79,16 +79,16 @@ def quadratic_kappa(
     labels: np.ndarray, predicted: np.ndarray, k: int, weights: np.ndarray | None = None
 ) -> float:
     """Cohen's kappa with quadratic weights over the classes 0 to `k`-1, with optional sample
-    `weights` (the draws of a board); NaN when undefined."""
-    import warnings
-
+    `weights` (the draws of a board); NaN when undefined: with quadratic weights, only when
+    the labels and the predictions of the counted samples are one and the same class."""
     from sklearn.metrics import cohen_kappa_score
 
-    with warnings.catch_warnings(), np.errstate(divide="ignore", invalid="ignore"):
-        warnings.simplefilter("ignore")  # undefined kappa: NaN, as the docstring says
-        value = cohen_kappa_score(
-            labels, predicted, labels=list(range(k)), weights="quadratic", sample_weight=weights
-        )
+    counted = slice(None) if weights is None else np.asarray(weights) > 0
+    if np.unique(np.concatenate([labels[counted], predicted[counted]])).size < 2:
+        return float("nan")  # checked here: no warning filter is changed, for any thread
+    value = cohen_kappa_score(
+        labels, predicted, labels=list(range(k)), weights="quadratic", sample_weight=weights
+    )
     return float(value)
 
 

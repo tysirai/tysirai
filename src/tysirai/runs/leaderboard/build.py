@@ -35,8 +35,9 @@ protocol to its run, and `groups` maps each protocol name to the mean of its ave
 An error metric (MAE) ranks the rows lowest first; its per-sample value is the absolute error,
 and a sample without a prediction (no face found, no number given) has none.
 A multi-label board (AUROC) resamples the images and computes AUROC again on each resample.
-A single-label board (`accuracy`, `balanced_accuracy`, `auroc` of a protocol with a
-`multiclass` section) resamples the samples and computes its metric again on each resample.
+A single-label board (`accuracy`, `balanced_accuracy`, `auroc`, `quadratic_kappa` of a
+protocol with a `multiclass` section) resamples the samples and computes its metric again
+on each resample.
 A VQA board (`exact_match`, `token_recall`, and their `_closed` and `_open` parts) takes the
 value of each question; a question outside the part of the metric has none. When the primary
 metric is a VQA metric, the runs must have read the same data (card, variant and files), so
