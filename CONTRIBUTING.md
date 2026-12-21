@@ -17,11 +17,11 @@ Contributions are made under the [Developer Certificate of Origin](https://devel
 Signed-off-by: Your Name <your.email@example.com>
 ```
 
-to a commit, which `git commit -s` does with the name and email of your git configuration, you certify that you wrote the change or have the right to submit it under the license of the project (Apache-2.0). CI fails when a commit of a pull request has no such line. To sign off the commits of a branch afterwards, run `git rebase --signoff main` and push again with `--force-with-lease`.
+to a commit, which `git commit -s` does with the name and email of your git configuration, you certify that you wrote the change or have the right to submit it under the license of the project (Apache-2.0). CI fails when a commit of a pull request, merge commits included, has no such line with a name and an email. Bring a branch up to date by rebasing it on `main`, not by merging `main` into it. To sign off the commits of a branch afterwards, run `git rebase --signoff main` and push again with `--force-with-lease`.
 
 ## Code owners
 
-`.github/CODEOWNERS` names who reviews which files. The maintainer owns `src/tysirai/core/`, the schemas and everything without another owner. A pack can get its own owner: a contributor who maintains it is given write access to the repository and a line `/src/tysirai/packs/<pack>/ @<user>` in `CODEOWNERS`, and reviews the pull requests of that pack.
+`.github/CODEOWNERS` names who reviews which files. The maintainer owns `src/tysirai/core/`, the schemas and everything without another owner. A pack can get its own owner: a contributor who maintains it is given write access to the repository and a line `/src/tysirai/packs/<pack>/ @<user> @Bekhouche` in `CODEOWNERS`, and reviews the pull requests of that pack. The maintainer stays on every pack line, so a pull request by the pack owner is still reviewed by someone else.
 
 ## Setup
 

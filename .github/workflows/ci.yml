@@ -45,10 +45,8 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           missing=0
-          for c in $(git rev-list --no-merges "$BASE..$HEAD"); do
-            author=$(git log -1 --format='%an' "$c")
-            case "$author" in *'[bot]') continue ;; esac
-            if ! git log -1 --format='%B' "$c" | grep -q '^Signed-off-by: '; then
+          for c in $(git rev-list "$BASE..$HEAD"); do
+            if ! git log -1 --format='%B' "$c" | grep -Eq '^Signed-off-by: [^<>]+ <[^<>@ ]+@[^<>@ ]+>$'; then
               echo "::error::$c has no Signed-off-by line (git commit -s, CONTRIBUTING.md)"
               missing=1
             fi
