@@ -75,7 +75,7 @@ Five pathology encoders under Apache-2.0 whose Hub repositories are gated: each 
 1. Preprocessing, as the README of each model: H-optimus-0 normalizes 224 x 224 patches with its own mean and std and gives no resize, so other sizes are resized (bilinear) and center cropped to 224; Virchow resizes (bicubic) and crops to 224 with the ImageNet mean and std; Prov-GigaPath resizes (bicubic) to 256 and crops 224 (`histo.Preprocess@2`), ImageNet mean and std; Hibou resizes (bicubic) and crops to 224 with the mean and std of its `preprocessor_config.json`.
 2. Hibou. The remote code of the two repositories needs transformers older than 5. The graph builds `Dinov2WithRegistersModel` of transformers instead, which loads the checkpoint of the repository with all its keys (transformers renames the keys of older releases).
 3. `scripts/histo_gated.py` writes the model folders, the fidelity sets (8 synthetic patches of 224 x 224) and the cards, after it compares the features of the graph, without autocast, with the original (tolerance 1e-3). For the three timm models the original is the timm Hub model (`timm.create_model("hf-hub:...")`) with the transforms of the README. For Hibou it is a forward pass written in the script after the `modeling_dinov2.py` of the repository, on the raw weights, with the image processor of the repository; a unit test checks that forward pass against transformers. The script needs a token whose account has accepted the five gates.
-4. Precision. The five graphs run the encoder under autocast in float16, as the README of H-optimus-0 recommends. On the GPU of the runs (AMD Radeon RX 7900 XTX) float32 was 11 to 17 times slower, and on 64 patches of CRC-VAL-HE-7K the features in float16 differ from those in float32 by at most 0.6% (relative to their norm; cosine similarity at least 0.99998). bfloat16 was as fast but 5 to 14 times less accurate. The fidelity sets are made in float16, with a tolerance of 0.05 on the features.
+4. Precision. The five graphs run the encoder under autocast in float16, as the README of H-optimus-0 recommends. On the GPU of the runs (AMD Radeon RX 7900 XTX) float32 was 11 to 17 times slower, and on 64 patches of CRC-VAL-HE-7K the features in float16 differ from those in float32 by at most 0.6% (relative to their norm; cosine similarity at least 0.99998). bfloat16 was as fast but 5 to 14 times less accurate. The fidelity sets are made in float16, with a tolerance of 0.05 on the features. Nine probes were fitted on that GPU and Prov-GigaPath-PCam on an NVIDIA A100; the `probe.json` of each fit records its environment.
 5. The probes `<encoder>-NCT-CRC` and `<encoder>-PCam` are fitted by the recipes `src/tysirai/packs/histo/recipes/<name>-crc-v1.yaml` and `<name>-pcam-v1.yaml`, with the grids of C and the selection of the Midnight probes (section 3).
 6. The README of Prov-GigaPath states research use only: any deployed use, commercial or not, is out of scope. Virchow asks for attribution and no clinical use; H-optimus-0 states that it is not approved by any regulatory body.
 
@@ -92,3 +92,16 @@ The boards `histo-crc` and `histo-pcam` of the catalog ([leaderboards](leaderboa
 
 1. The Midnight README reports 0.967 on CRC and 0.931 on PCam, without stating the metric or the probe.
 2. On CRC the TIAToolbox models are tested on stain-normalized patches they were not trained on (section 4, item 3).
+
+The probes of the gated encoders (section 6) are not yet in a snapshot of the boards. With the same protocols and the same format:
+
+| Model | `histo/crc@v1`, balanced accuracy | `histo/pcam@v1`, accuracy |
+|---|---|---|
+| Virchow probe | 95.94 (95.41 to 96.46) | 93.02 (92.74 to 93.30) |
+| Prov-GigaPath probe | 95.75 (95.20 to 96.26) | 93.58 (93.30 to 93.84) |
+| H-optimus-0 probe | 95.01 (94.43 to 95.55) | 94.19 (93.93 to 94.43) |
+| Hibou-B probe | 93.69 (93.04 to 94.33) | 93.46 (93.19 to 93.73) |
+| Hibou-L probe | 92.69 (92.03 to 93.34) | 94.56 (94.32 to 94.82) |
+
+3. On CRC, the intervals of Virchow, Prov-GigaPath, H-optimus-0 and Midnight-12k overlap. On PCam, Hibou-L and H-optimus-0 score highest, and the point estimates of all five gated probes are above Midnight-12k (the interval of Virchow overlaps it).
+4. The notes of each probe card give the chosen C and the test scores.
