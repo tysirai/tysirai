@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 SCRIPT = Path(__file__).parents[2] / "scripts" / "publish_space.py"
 _spec = importlib.util.spec_from_file_location("publish_space", SCRIPT)
@@ -246,3 +247,12 @@ def test_a_failed_read_creates_no_space(monkeypatch: pytest.MonkeyPatch, folder:
     with pytest.raises(OSError):
         run(monkeypatch, api, folder, committed=broken)
     assert not api.created and not api.commits
+
+
+@pytest.mark.parametrize(
+    "readme", sorted((SCRIPT.parents[1] / "boards" / "spaces").glob("*/README.md"))
+)
+def test_space_card_fits_the_hub_limits(readme: Path) -> None:
+    # The Hub refuses the commit of a Space whose short_description is over 60 characters.
+    meta = yaml.safe_load(readme.read_text(encoding="utf-8").split("---")[1])
+    assert len(meta["short_description"]) <= 60
