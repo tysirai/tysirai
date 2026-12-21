@@ -17,10 +17,10 @@ jobs:
     name: Lint and types
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           submodules: true
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           enable-cache: true
           python-version: "3.13"
@@ -31,12 +31,42 @@ jobs:
       - name: pre-commit hooks
         run: uv run pre-commit run --all-files --show-diff-on-failure
 
+  dco:
+    name: Sign-off (DCO)
+    # Dependabot does not sign off; the PR author login is set by GitHub, not by the commits.
+    if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Every commit has a Signed-off-by line
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # a range that cannot be listed fails here, before the loop
+          commits=$(git rev-list "$BASE..$HEAD")
+          [ -n "$commits" ] || { echo "::error::no commits in $BASE..$HEAD"; exit 1; }
+          missing=0
+          for c in $commits; do
+            # the Signed-off-by trailers only (a line quoted in the body does not count), read
+            # whole before grep: grep -q on a pipe could stop git log early (pipefail)
+            signers=$(git log -1 --format='%(trailers:key=Signed-off-by,valueonly,separator=%x0A)' "$c")
+            if ! grep -Eq '^[^<>[:space:]][^<>]* <[^<>@[:space:]]+@[^<>@[:space:]]+>$' <<< "$signers"; then
+              echo "::error::$c has no Signed-off-by line (git commit -s, CONTRIBUTING.md)"
+              missing=1
+            fi
+          done
+          exit $missing
+
   docs:
     name: Documentation site
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           enable-cache: true
           python-version: "3.13"
@@ -52,10 +82,10 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.13"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           submodules: true
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           enable-cache: true
           python-version: ${{ matrix.python }}
@@ -70,15 +100,15 @@ jobs:
       TYSIRAI_ZOO: "1"
       TYSIRAI_CACHE: ${{ github.workspace }}/.zoo-cache
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           submodules: true
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           enable-cache: true
           python-version: "3.13"
       - run: uv sync --extra dev --extra vision --extra data --extra text --extra vlm --extra face --extra tracking --extra cxr --frozen
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: .zoo-cache
           key: zoo-${{ hashFiles('boards/*.yaml') }}
@@ -89,8 +119,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
       # the public mirror of the IIIT5K test split that the card checks (catalog: IIIT5K-STR)
       - run: uvx --from huggingface_hub hf download Bekhouche/IIIT_STR --repo-type dataset --include "data/test-*" --local-dir "$RUNNER_TEMP/iiit5k"
       - id: run

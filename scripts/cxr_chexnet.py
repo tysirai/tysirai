@@ -16,7 +16,7 @@ weights are the release the card names; they are then read with the shared loade
    the checkpoint lose the `module.densenet121.` prefix of `DataParallel`, the layer names of
    torchvision before 0.4 (`norm.1`) become the current ones (`norm1`, the rule of
    torchvision), and `classifier.0` (the linear layer before the sigmoid) becomes `classifier`.
-   The folder is a `rebuild` repository (docs/rebuild.md): `RULES` are these renames as a
+   The folder is a `rebuild` repository (docs/guides/rebuild.md): `RULES` are these renames as a
    weight map, the weights are not in it, and the script checks that `rebuild` on the
    checkpoint gives the staged weights, which it keeps in `<name>.rebuilt`.
 2. `check` runs the test pipeline of `model.py` of arnoweng/CheXNet on the images of the fidelity

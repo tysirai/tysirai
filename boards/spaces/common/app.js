@@ -3,10 +3,13 @@
 
 "use strict";
 
-const B = globalThis.Board;
+const B = globalThis.Board || require("./board.js");  // require: the tests run it in Node
 const state = {
-  edition: B.LIVE, board: null, rows: [], type: B.ALL, family: B.ALL, every: false, sort: null, request: 0,
+  edition: B.LIVE, board: null, rows: [], type: B.ALL, family: B.ALL, every: false, sort: null,
+  request: 0,  // the latest selection (a board or an edition); older replies are dropped
+  space: null,  // the Space settings of the board shown
 };
+const latest = (request) => request === state.request;
 /** The rows of the selected model type and prediction family. */
 const shown = () => B.filterRows(state.rows, state.type, state.family);
 const $ = (id) => document.getElementById(id);
@@ -93,11 +96,13 @@ function drawTable(container, data) {
 }
 
 function drawLeaderboard() {
+  if (!state.board) return;  // no board loaded: the controls change nothing
   $("caption").textContent = B.summary(state.board, shown(), state.edition);
   drawTable($("board-table"), B.table(state.board, shown(), state.every));
 }
 
 function drawDataset() {
+  if (!state.board) return;  // no board loaded: the controls change nothing
   const select = $("dataset");
   const names = B.datasetOrder(state.board, state.rows);
   const current = names.includes(select.value) ? select.value : names[0];
@@ -111,6 +116,7 @@ function drawDataset() {
 }
 
 function drawDatasets() {
+  if (!state.board) return;  // no board loaded: the controls change nothing
   const data = B.datasetsTable(state.board);
   if (!data.rows.length) {
     $("datasets-table").replaceChildren(el("p", {}, "This edition has no dataset details."));
@@ -121,6 +127,7 @@ function drawDatasets() {
 
 /** A scatter plot in SVG, with a label per point. */
 function drawPlot() {
+  if (!state.board) return;  // no board loaded: the controls change nothing
   const x = $("x-axis").value;
   const y = $("y-axis").value;
   const pts = B.points(shown(), x, y);
@@ -201,6 +208,7 @@ function setFamilies() {
 }
 
 function drawAll() {
+  if (!state.board) return;  // no board loaded: the controls change nothing
   setTypes();
   setFamilies();
   setYAxes();
@@ -210,44 +218,78 @@ function drawAll() {
   drawPlot();
 }
 
+const TIMEOUT_MS = 30000;
+
 async function fetchOk(url, read) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  return read(response);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { signal: controller.signal });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return await read(response);
+  } catch (error) {
+    throw controller.signal.aborted ? new Error(`no reply in ${TIMEOUT_MS / 1000} s`) : error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-/** Load an edition. Only the latest request changes the page; a failed load keeps the
- * edition shown before, and the selector goes back to it. */
-async function load(edition) {
-  const request = ++state.request;
+/** Load an edition of the board in use. Only the latest selection changes the page, and it is
+ * checked after every reply: the URLs read globalThis.SPACE, which a board change replaces. A
+ * failed edition of the board shown keeps the edition shown before; a failed new board shows
+ * no rows, with the selector left on it. */
+/** Take the rows, tables, dataset choices and card of the board shown off the page. */
+function clearBoard() {
+  Object.assign(state, { board: null, rows: [], space: null });
+  $("caption").textContent = "";
+  for (const id of ["board-table", "dataset-table", "datasets-table", "plot", "dataset"]) $(id).replaceChildren();
+  $("dataset-card").hidden = true;
+}
+
+async function load(edition, request = ++state.request, note = "") {
   $("status").textContent = "Loading...";
   try {
     const { sha } = await fetchOk(B.revisionUrl(edition), (r) => r.json());
+    if (!latest(request)) return;
     const [board, results] = await Promise.all([
       fetchOk(B.fileUrl(sha, "board.json"), (r) => r.json()),
       fetchOk(B.fileUrl(sha, "results.jsonl"), (r) => r.text()),
     ]);
-    if (request !== state.request) return;  // a later selection is being loaded
-    Object.assign(state, { edition, board, rows: B.parseJsonl(results) });
-    $("status").textContent = "";
+    if (!latest(request)) return;
+    Object.assign(state, { edition, board, rows: B.parseJsonl(results), space: B.space() });
+    $("status").textContent = note;
     drawAll();
   } catch (error) {
-    if (request !== state.request) return;
-    $("edition").value = state.edition;
-    $("status").textContent = `${edition} could not be loaded (${error.message}); showing ${state.edition}.`;
+    if (!latest(request)) return;
+    if (state.space === B.space()) {
+      $("edition").value = state.edition;
+      $("status").textContent = `${edition} could not be loaded (${error.message}); showing ${state.edition}.`;
+      return;
+    }
+    clearBoard();
+    $("status").textContent = `The board ${B.space().title} could not be loaded (${error.message}).`;
   }
 }
 
-/** The editions of the board of the Space settings in use, then its live edition. */
+/** The editions of the board of the Space settings in use, then its live edition. The edition
+ * selector is off until the list of this board is in, so no edition of another board is
+ * chosen; only a later board change replaces this request, and it turns the selector on. */
 async function loadEditions() {
+  const request = ++state.request;
+  let names = [B.LIVE];
+  let note = "";
+  $("edition").disabled = true;
+  $("status").textContent = "Loading...";
   try {
-    const refs = await fetch(B.refsUrl()).then((r) => r.json());
-    const names = B.editions((refs.tags || []).map((t) => t.name));
-    $("edition").replaceChildren(...names.map((n) => el("option", { value: n }, n)));
-  } catch {
-    $("edition").replaceChildren(el("option", { value: B.LIVE }, B.LIVE));
+    const refs = await fetchOk(B.refsUrl(), (r) => r.json());
+    names = B.editions((refs.tags || []).map((t) => t.name));
+  } catch (error) {
+    note = `The list of editions could not be loaded (${error.message}); showing ${B.LIVE} only.`;
   }
-  await load(B.LIVE);
+  if (!latest(request)) return;
+  $("edition").replaceChildren(...names.map((n) => el("option", { value: n }, n)));
+  $("edition").disabled = false;
+  await load(B.LIVE, request, note);
 }
 
 /** A Space with several boards (config.js sets globalThis.SPACES): the selector swaps the
@@ -259,6 +301,7 @@ function setBoards() {
   $("board-control").hidden = false;
   $("board").addEventListener("change", async (e) => {
     globalThis.SPACE = boards[Number(e.target.value)];
+    clearBoard();  // nothing of the earlier board stays under the new selection
     Object.assign(state, { type: B.ALL, family: B.ALL, sort: null });
     await loadEditions();
   });
@@ -267,7 +310,9 @@ function setBoards() {
 async function start() {
   for (const name of Object.keys(B.X_AXES)) $("x-axis").appendChild(el("option", { value: name }, name));
   setBoards();
-  $("edition").addEventListener("change", (e) => load(e.target.value));
+  $("edition").addEventListener("change", (e) => {
+    if (!$("edition").disabled) load(e.target.value);  // off while the list of a board loads
+  });
   $("type").addEventListener("change", (e) => {
     state.type = e.target.value;
     drawAll();
@@ -295,4 +340,5 @@ async function start() {
   await loadEditions();
 }
 
-start();
+if (typeof module !== "undefined") module.exports = { state, start };
+else start();

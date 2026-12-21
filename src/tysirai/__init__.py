@@ -3,12 +3,37 @@
 from __future__ import annotations
 
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Any
 
-try:
-    __version__ = version("tysirai")
-except PackageNotFoundError:  # running from a source tree without installation
-    __version__ = "0.0.0+unknown"
+
+def _version() -> str:
+    """The version of the code that runs. In a source checkout it is the one of its
+    `pyproject.toml`: the metadata of an editable install keeps the version of the day it was
+    installed, so runs would record an old version (#418)."""
+    import tomllib
+
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    if pyproject.is_file():  # else an installed package: no pyproject.toml next to it
+        try:
+            project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+            if project["name"] == "tysirai":
+                return str(project["version"])
+        except (OSError, UnicodeDecodeError, KeyError, TypeError, tomllib.TOMLDecodeError) as exc:
+            import warnings
+
+            warnings.warn(
+                f"pyproject.toml of the checkout cannot be read ({exc!r}); "
+                "the version comes from the installed metadata",
+                stacklevel=2,
+            )
+    try:
+        return version("tysirai")
+    except PackageNotFoundError:  # a source tree without pyproject.toml or installation
+        return "0.0.0+unknown"
+
+
+__version__ = _version()
 
 __all__ = ["__version__", "build", "evaluate", "fetch", "load", "load_dataset", "train"]
 

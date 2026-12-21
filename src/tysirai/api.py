@@ -12,7 +12,7 @@ Names are resolved through the configured hosts, in order (`~/.tysirai/config.ya
   (version tags and `manifest.json`), from any publisher, without the configured hosts;
 - `file:///path/to/folder`: a local folder, without any host.
 
-A `rebuild` model (docs/rebuild.md) publishes no weights: `rebuild_model` (`tysirai models
+A `rebuild` model (docs/guides/rebuild.md) publishes no weights: `rebuild_model` (`tysirai models
 rebuild`) makes them once from the original files, into the local cache, and `load` reads them
 from there, after checking that they belong to the published version.
 

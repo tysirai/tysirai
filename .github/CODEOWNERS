@@ -1,3 +1,6 @@
 # Code owners: requested as reviewers on every pull request.
 # Replace by an org team (for example @tysirai/maintainers) when one exists.
 *  @Bekhouche
+
+# A pack with its own owner gets a line here (CONTRIBUTING.md, Code owners), for example:
+# /src/tysirai/packs/<pack>/  @<user> @Bekhouche

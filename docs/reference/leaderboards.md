@@ -1,0 +1,333 @@
+# Leaderboards
+
+A board is built from runs by a versioned specification; it is never edited. Every row is a
+published model at a pinned version, evaluated by TysirAI on the board's protocol (see
+[Evaluation and runs](../guides/evaluation.md)).
+
+```bash
+tysirai leaderboard build str --out board/
+tysirai leaderboard build str --out board/ --runs /path/to/runs --runs /other/runs
+```
+
+## 1. Specification
+
+```yaml
+board: board/1
+name: str
+title: Scene text recognition
+protocol: str/benchmark@v1
+primary:
+  metric: word_accuracy
+  aggregate: mean_over_datasets
+statistics:                 # optional; these are the defaults
+  confidence: 0.95
+  resamples: 1000
+  seed: 0
+models:
+  - tysirai/CRNN-STR@v1
+  - tysirai/DAN-STR@v1
+```
+
+| Field | Content |
+|---|---|
+| `board` | Schema version, `board/1`. |
+| `name`, `title` | Short name (lowercase letters, digits, `-`, `_`) and title. |
+| `protocol` | The protocol with its version. |
+| `protocols` | In place of `protocol`, for a board on several protocols: a list of `{ref, average}`, in table order. `average: false` shows the datasets of a protocol without counting them in the primary value (default `true`). |
+| `primary` | The metric that ranks the rows, and its aggregation. `mean_over_datasets`: the unweighted mean over the datasets of the averaged groups of the averaged protocols. `mean_over_protocols`: the unweighted mean over the averaged protocols of the mean over their averaged datasets, so a protocol with five test sets weighs as one with one. The rows are ranked highest first, or lowest first for an error metric (`mae`, `epsilon_error`). |
+| `data_variant` | Optional: only runs that read every dataset from this variant of its card make rows (for example `release`, the official images). |
+| `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
+| `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). |
+
+The STR board is [catalog/boards/str.yaml](https://github.com/tysirai/catalog/blob/main/boards/str.yaml): the 22 STR models (3 of them trained by TysirAI, see [Training](../guides/training.md)) and the 8 VLMs on
+`str/benchmark@v1`, ranked by the mean word accuracy over the 17 averaged datasets
+(`incomplete-ori` is reported but not averaged).
+
+## 2. Which run makes a row
+
+For each model, the build reads the run stores (`--runs`, repeatable; default: the run store,
+`TYSIRAI_RUNS`) and takes a run that:
+
+1. was made with that model version: the run records the name and the SHA-256 of every file of
+   the model, which must be the files the host publishes for that version;
+2. follows the board's protocol: the same name, version and content (hash);
+3. covers every sample (no `--limit`), and is complete (its files match its record);
+4. when the board names a `data_variant`, read every dataset from that variant of its card.
+
+On a board with `protocols`, every model needs such a run on each protocol.
+
+When several runs qualify, the run made with the newest TysirAI version is taken, then the one
+finished last (a run found in several stores is compared copy by copy; the run id and its files
+break ties, so the choice does not depend on the order of `--runs`). When a model has no such
+run, the build fails and lists, for every model, why (no run, runs of other protocols, limited
+runs, runs of other files). A run folder that cannot
+be read is reported and skipped.
+
+## 3. Output
+
+```
+<out>/board.json                                    the specification, the protocol and
+                                                    its hash, the averaged datasets, the
+                                                    datasets with the details of their
+                                                    cards, and the statistics settings
+<out>/results.jsonl                                 one row per model, ranked
+<out>/predictions/<org>/<name>/<version>/<dataset>.jsonl   sample_id, prediction
+```
+
+`board.json` has the schema `board-results/2` (version 1 had no statistics). A row of
+`results.jsonl` holds: `rank`, `rank_group`, `ci` (Section 4), `model`, `version`, `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
+version that made the run), `revision` (the host revision of the model), `primary`, `average`
+(each metric over the averaged datasets, with the weights of the aggregation), `groups` (the group averages of the protocol; on a board with `protocols`, per protocol name the mean of its averaged datasets),
+`datasets` (per dataset: `n` and each metric), `complexity` (parameters, bytes of the weights,
+FLOPs and the counter that measured them), and from the model card: `task`, `type` (the model
+type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
+`year`, `code` and `licenses`. `arxiv` and `year` are read from the free-text `paper` of the
+card (`null` when absent). `training` lists the training datasets of the card (`null` when the
+card says `undisclosed`), and `test_overlap` is `true` when one of them is a test dataset of
+the board and the card names no benchmark part for it: the model may have been trained on test
+images (for example on a random split of all the images). A declared part, such as the
+`train` part of the official benchmark, is kept apart by the evaluator, so it is not flagged.
+
+`board.json` lists in `datasets` every dataset of the protocol, in table order, with the
+details of its dataset card: `name` (the column), `card` (the pinned card, for example
+`tysirai/IIIT5K-STR@v1`), `split`, `group`, `averaged`, and from the card `title`, `samples`
+(the size of the split), `paper`, `arxiv`, `year`, `source`, `license`, `redistribution` and
+`commercial` (`allowed`, `forbidden` or `unstated`). The build looks the cards up in the
+catalogs; a dataset without a card stops the build. Boards built before this list have none,
+and the Space then shows no dataset details.
+
+The predictions have no label: the labels belong to the datasets, and no STR dataset clearly
+allows their redistribution (see [STR dataset licenses](../packs/str/dataset-licenses.md)). Anyone with
+a local copy can score them against its labels.
+
+The files hold no time, path or machine name, and are written in a fixed order: building
+twice from the same runs gives the same files. `--out` must be a new folder, an empty one, or
+an earlier build, which is replaced under a lock (the earlier build is kept until the new one
+is in place); any other folder is left as it is.
+
+## 4. Confidence intervals and rank groups
+
+The statistics follow TYSIR.md 9.4.5 and are computed from the per-sample scores of the
+predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
+
+1. **Interval.** `ci` is the percentile bootstrap interval of the primary value: the samples of
+   each averaged dataset are resampled with replacement, separately, and the primary value is
+   computed again, `resamples` times: the unweighted mean over the datasets
+   (`mean_over_datasets`), or, for `mean_over_protocols`, the mean with each dataset weighted
+   by 1 over the number of averaged datasets of its protocol, so that every protocol has the
+   same weight (the five UTKFace splits count as much as FG-NET).
+2. **Rank groups.** Rows are taken in rank order. A row joins the group of the row before it
+   when the bootstrap interval of its paired difference (per sample, on the same samples) with
+   the first row of that group contains 0; otherwise it starts a new group. Comparing with the
+   first row of the group, not with the row just above, keeps a group from chaining rows that
+   differ.
+3. **Same files.** The resamples come from a generator seeded by `seed`: the same runs, settings
+   and library versions give the same intervals and groups.
+4. **Check.** The per-sample scores are recomputed from the predictions; when their mean differs
+   from the run's score, the build fails.
+
+5. **Paired by sample.** The per-sample scores of every row are put in sample id order, and the
+   build fails when two rows do not hold the same samples of a dataset.
+6. **Fixed datasets.** A dataset whose per-sample scores are all equal (one sample, for example)
+   has the same mean in every resample; it enters the mean as a fixed value.
+7. **Errors.** For MAE the per-sample value is the absolute error of the clipped prediction. A
+   sample without a prediction (no face found by the prefix, or no number in the answer) has
+   none: it is left out of its row and of the paired differences with it, so two rows are
+   compared on the samples both score. With `mean_over_protocols` each dataset enters the mean
+   with its weight.
+8. **Detection metrics.** AP (`ap`, `ap@<subset>`) is not a mean of per-sample values: it sums
+   counts over the images (`tysirai.eval.metrics.detection`). For these metrics the images of
+   each averaged dataset are resampled with replacement and AP is computed again from the
+   counts of the drawn images, `resamples` times, with the scores normalized once over the full
+   set. `ci` is the percentile interval of these values, and the rank groups use the rule of
+   item 2 on the differences over the same resamples. `board.json` names this method in
+   `statistics.method`.
+9. **Multi-label metrics.** AUROC (`auroc_mean`, `auroc_<class>`) is not a mean of per-sample
+   values either. The images are resampled in the same way, with the same draws for every row,
+   and the AUROCs are computed again on each resample (a drawn image counts as many times as it
+   is drawn). An image without a prediction from a model is left out of that model's
+   resamples. A multi-label board has one protocol.
+10. **VQA metrics.** `exact_match` and `token_recall` are means over the questions: the
+   per-sample value is the score of each question (1 or 0 for `exact_match`). For the `_closed`
+   and `_open` parts, a question of the other part has no value and is left out, as a sample
+   without a prediction is for MAE. The question kinds come from the predictions (`kind`) when
+   the protocol maps a layer of the card, otherwise from the labels (`yes` or `no` is closed).
+   Rows are paired by sample id, label and kind. When the primary metric is a VQA metric,
+   every run must have read the same data (card, variant and files, as its record lists them),
+   so the rows pair the same questions; set `data_variant` when copies of several variants
+   exist.
+11. **Single-label metrics.** On a protocol with a `multiclass` section, a board ranks by
+   `accuracy`, `balanced_accuracy` or `auroc`. Balanced accuracy and AUROC are not means of
+   per-sample values, so the samples are resampled as the images of item 9, with the same draws
+   for every row, and the metric is computed again on each resample; accuracy takes the same
+   path. A class without a drawn sample has no recall, as a class that is not a label of the
+   dataset. A sample without a prediction is left out of that model's resamples. With more than
+   two classes, the AUROC of a resample is the mean over the classes it can score (a class
+   without a drawn sample, or with only its own samples, has none); with two classes it is the
+   AUROC of class 1. A resample that leaves the metric undefined (no class scored, or no class 1
+   AUROC with two classes) stops the build, as for AP and multi-label AUROC: the dataset is too
+   small for the bootstrap. As for VQA, every run
+   must have read the same data (card, variant and files), since the sample ids of a parquet
+   variant are row positions. `f1_macro` does not rank a board yet. A single-label board has one
+   protocol.
+
+Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
+`scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is
+replaced.
+
+## 5. Publication and the Space
+
+The built STR board is published as the dataset
+[tysirai/STR-Leaderboard-results](https://huggingface.co/datasets/tysirai/STR-Leaderboard-results)
+(CC BY 4.0). Its main branch is the live board; a snapshot is a tag (`2026.1`, `2026.2`, ...)
+and is what should be cited.
+
+The Space [tysirai/STR-Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard) shows
+it. It is a static Space (Gradio and Docker Spaces of an organization need a paid plan; static
+ones do not): the browser reads the published results, and no model or server code runs. The
+code shared by the board Spaces is in [boards/spaces/common/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/common):
+`board.js` shapes the results (tested with Node from the test suite), `app.js` draws the page,
+`style.css` holds the layout. Each Space has its own folder, [boards/spaces/str/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/str)
+here, with its card (`README.md`), its page (`index.html`) and its settings (`config.js`: the
+results dataset, the metric, the column titles, the ranking text, and where the dataset cards
+are). Every value from the results is written as text, and no script comes from another
+host. Column headers sort the tables. When a page opens, it lists the live board and every
+snapshot tag, so a new snapshot appears without a change of code. Its tabs:
+
+1. **Leaderboard**: the ranked rows, with the rank group and the 95% interval of the average
+   (boards built with `board-results/2`), the model type (with a selector that shows one type
+   in every tab, when the board has more than one), the group averages, 1 - NED, parameters, FLOPs, size,
+   year, paper and license; "Show every test set" adds one column per dataset, whose header
+   links to the dataset card.
+2. **Per dataset**: the models ranked on one test set, with the sample count, the board rank
+   and a link to the dataset card.
+3. **Datasets**: the test sets of the protocol from `datasets` of `board.json`: name (a link
+   to the card on Hugging Face), title, group, split, samples, whether it is averaged, paper,
+   year, source, license, and whether the terms allow redistribution and commercial use.
+4. **Analysis**: accuracy against parameters, FLOPs, size or year.
+5. **About**: how the board is made, and how to request a model.
+
+The Space is published from the repository with `python scripts/publish_space.py` (the token
+is read from `HF_TOKEN`): the files of `--shared` (`boards/spaces/common` by default) and of
+`--folder`, where a file of the folder replaces the shared file of the same name. Both
+folders must be in one git repository, and every local file the page loads must be published.
+`--space` defaults to `tysirai/STR-Leaderboard` only for the STR folder; another folder must
+name its Space. A new Space is
+created public. Files of the Space that are not in the
+folder stop the publication; `--prune` deletes them, and `--dry-run` lists what would be
+uploaded and deleted. Only files tracked by git are uploaded, as they are in the last commit,
+and a file that differs from that commit stops the publication. To restore an earlier version of
+the page, check out the commit of the repository that held it and run the script again (a
+static Space needs no other tooling). A version from before `config.js` (the STR page before
+the face Space) has no such file, so that run lists `config.js` as a file to delete and needs
+`--prune`. New models are requested with the issue
+template "Request a model"; we port, check, publish and evaluate them ourselves.
+
+The face detection board has its own Space,
+[tysirai/Face-Detection-Leaderboard](https://huggingface.co/spaces/tysirai/Face-Detection-Leaderboard),
+from [boards/spaces/face-detection/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/face-detection), with the results in
+[tysirai/Face-Detection-Leaderboard-results](https://huggingface.co/datasets/tysirai/Face-Detection-Leaderboard-results):
+
+```bash
+python scripts/publish_space.py --folder boards/spaces/face-detection --space tysirai/Face-Detection-Leaderboard
+```
+
+Its board has one dataset and one group, so the group columns and "Show every test set" are
+hidden; the dataset name links to the card in the catalog, since WIDER FACE is not mirrored on
+the Hub. The detectors run in OpenCV, where parameters and FLOPs are not counted: the board
+writes an uncounted value (0) as unknown, and the page leaves the cell empty.
+
+The facial age estimation board, [catalog/boards/age.yaml](https://github.com/tysirai/catalog/blob/main/boards/age.yaml),
+is a board on four protocols: `age/fg-net@v1`, `age/utkface@v1` and `age/cacd@v1` (real age)
+rank the rows by their mean MAE (`mean_over_protocols`, lowest first), and
+`age/appa-real@v1` (apparent age) is shown but not averaged. It takes only runs on the official
+releases (`data_variant: release`). The `release` variants of the age cards, with their manifests,
+are kept in a private catalog ([#195](https://github.com/tysirai/tysirai/issues/195)): the public cards host no data and have no variant, so
+the runs of this board are made with that catalog added (`catalogs` in the configuration). Its
+Space is
+[tysirai/Facial-Age-Estimation-Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard),
+built from [boards/spaces/age/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/age),
+with the results in
+[tysirai/Facial-Age-Estimation-Leaderboard-results](https://huggingface.co/datasets/tysirai/Facial-Age-Estimation-Leaderboard-results)
+(CC BY 4.0; first snapshot `2026.1`: MiVOLO v2 and five VLMs). It is published with:
+
+```bash
+python scripts/publish_space.py --folder boards/spaces/age --space tysirai/Facial-Age-Estimation-Leaderboard
+```
+
+Its settings show the errors in years (`percent: false`), CS@5 in percent, the per-dataset tab
+lowest first (`lowerIsBetter`), and one group column per protocol. The predictions are
+published without labels, as for the other boards.
+
+The chest X-ray board ranks multi-label classifiers on `cxr/nih14@v1`, the official test split
+of NIH ChestX-ray14, by the mean AUROC over its 14 findings (Section 4, item 9). Its Space,
+from [boards/spaces/cxr/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/cxr), shows
+the AUROC of each finding next to the mean, and a "Training data" column from `training`; a
+row with `test_overlap` has a dagger after the model name. The Space is
+[tysirai/Chest-X-ray-Leaderboard](https://huggingface.co/spaces/tysirai/Chest-X-ray-Leaderboard),
+with the results in
+[tysirai/Chest-X-ray-Leaderboard-results](https://huggingface.co/datasets/tysirai/Chest-X-ray-Leaderboard-results)
+(CC BY 4.0; first snapshot `2026.1`: six models; `2026.2` adds `RAD-DINO-NIH-CXR@v2`, a
+linear probe on RAD-DINO, with `test_overlap`). It is published with:
+
+```bash
+python scripts/publish_space.py --folder boards/spaces/cxr --space tysirai/Chest-X-ray-Leaderboard
+```
+
+A Space can show several boards. Its `config.js` then sets `globalThis.SPACES`, a list of
+settings with a `title` each, and `globalThis.SPACE` to the first; the page shows a "Board"
+selector that swaps the settings and loads the editions of the chosen board. The histopathology
+Space, from [boards/spaces/histo/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/histo),
+shows the two single-label boards (Section 4, item 11): `histo-crc` on `histo/crc@v1`
+(CRC-VAL-HE-7K, ranked by balanced accuracy) and `histo-pcam` on `histo/pcam@v1`
+(PatchCamelyon, ranked by accuracy). The Space is
+[tysirai/Histopathology-Leaderboard](https://huggingface.co/spaces/tysirai/Histopathology-Leaderboard),
+with the results in
+[tysirai/Histopathology-CRC-Leaderboard-results](https://huggingface.co/datasets/tysirai/Histopathology-CRC-Leaderboard-results)
+and
+[tysirai/Histopathology-PCam-Leaderboard-results](https://huggingface.co/datasets/tysirai/Histopathology-PCam-Leaderboard-results)
+(CC BY 4.0; first snapshot `2026.1`: four models on each board; `2026.2` adds the probes of
+the five gated encoders). It is published with:
+
+```bash
+python scripts/publish_space.py --folder boards/spaces/histo --space tysirai/Histopathology-Leaderboard
+```
+
+## 6. Release check
+
+Before a release, the board is built again with the new version, from the same runs, and
+compared with the published board (TYSIR.md 5.10, item 4):
+
+```bash
+python scripts/release_check.py catalog/boards/str.yaml --runs RUNS [--revision main | --published DIR]
+```
+
+For every model, the run, the primary value, the averages, the group averages and the scores of
+every dataset must be the same, and so must the interval and the rank group, which every row has unless
+the published board is of schema `board-results/1`. The script lists
+every difference and exits with 1 when there is one. The published board is read from its
+results dataset (`--revision`, default `main`) or from a folder (`--published`).
+
+## 7. Results on the model cards
+
+After a snapshot is published, the scores of its rows are written into the `model-index` of
+the model cards on Hugging Face, so that the model pages show them:
+
+```bash
+python scripts/board_cards.py tysirai/STR-Leaderboard-results --snapshot 2026.2 [--apply]
+```
+
+The board is read from the results dataset at the snapshot tag. Each model gets one result per
+dataset and metric (2 decimals: an error metric such as MAE in its unit, any other metric in
+percent) and the board average, citing the snapshot and the run; a board on several protocols
+gives the results of every protocol, each citing its own run, and an average named after the
+board. The values come from `results.jsonl`, never from hand. Without `--apply` the script lists
+the READMEs that would change; every changed README passes the Hub's metadata check first. Only
+the README at the head of the model repository changes, in a commit whose parent is the head
+the script read: the tags, and so the published versions, stay the same, and a concurrent
+commit makes the upload fail. A model is skipped when its head is not the version on the
+board, when the manifest of its head differs from the one of the version tag, when that tag is
+not the revision the runs of its row read (`revision`), or when a file at the head does not
+have the SHA-256 its manifest records. A board built from another host, a
+filesystem mirror for example, records no revision; its results are written only after the
+board is built from Hugging Face.

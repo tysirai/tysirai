@@ -1,0 +1,104 @@
+# Installation
+
+TysirAI needs Python 3.11 or newer and PyTorch 2.4 or newer. It is tested on Linux and Windows.
+
+## 1. From PyPI
+
+```bash
+pip install tysirai
+tysirai --version
+```
+
+The base install validates, runs, saves and loads graphs, and downloads published models. The
+model families, the evaluation and the training need extras:
+
+```bash
+pip install "tysirai[vision,text]"    # STR models and str/benchmark@v1
+```
+
+| Extra | Installs | Needed for |
+|---|---|---|
+| `vision` | torchvision, Pillow, timm | image models: the STR nodes, the age nodes, image inputs |
+| `text` | rapidfuzz | the text metrics of the STR protocols |
+| `face` | OpenCV, SciPy | the face nodes (detection, alignment) and the WIDER FACE labels |
+| `seg` | medpy, Pillow | HD95 of the segmentation metrics and the ISIC label reader |
+| `tracking` | supervision | face tracking in the [face demo](../packs/face/demo.md) |
+| `vlm` | transformers, accelerate, torchvision, Pillow | vision-language models ([VLMs](../guides/vlm.md)) |
+| `data` | datasets | reading the parquet copies of the datasets ([Datasets](../guides/data.md)) |
+| `train` | accelerate, datasets, torchvision, Pillow | `tysirai train` ([Training](../guides/training.md)) |
+| `report` | SciPy, rapidfuzz | `tysirai leaderboard build` ([Leaderboards](../reference/leaderboards.md)) |
+| `mcp` | the MCP SDK, Pillow | `tysirai mcp` ([MCP server](../guides/mcp.md)) |
+| `dev` | pytest, ruff, mypy, pre-commit | working on TysirAI itself |
+
+Extras combine: `pip install "tysirai[vision,text,data]"` evaluates the STR models on local
+copies of the STR datasets. A command that needs a missing extra says which one to install.
+
+## 2. GPU
+
+`pip install tysirai` installs PyTorch from PyPI. On Linux, those wheels are built with CUDA; on
+Windows and macOS they are CPU builds. For a GPU on Windows, install PyTorch first from the CUDA
+index given by the install selector of [pytorch.org](https://pytorch.org/get-started/locally/),
+then TysirAI:
+
+```bash
+pip install torch torchvision --index-url <index from pytorch.org>
+pip install "tysirai[vision,text]"
+python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+```
+
+TysirAI names no GPU vendor in its code: `tysirai.devices` finds the device module of PyTorch
+for each device type. Without `--device`, a command uses the first available of `cuda`, `npu`,
+`xpu` and `mps`, else the CPU.
+
+| GPU | PyTorch build | Device | Checked |
+|---|---|---|---|
+| NVIDIA | CUDA build | `cuda` | yes (L4, CUDA 13.2, PyTorch 2.15) |
+| AMD | ROCm build from pytorch.org | `cuda` (ROCm keeps the name) | yes (Radeon RX 7900 XTX, ROCm 7.2, PyTorch 2.9) |
+| Huawei Ascend | PyTorch with `torch_npu` from Huawei | `npu` | no, not tested yet |
+| Intel | XPU build | `xpu` | no, not tested yet |
+| Apple | the macOS wheel | `mps` | no, not tested yet |
+
+The run record gives the device name and its runtime (`cuda`, `hip`, `xpu` or `torch_npu`), so a
+result says on which hardware it was measured. A checkpoint keeps the random state of every
+available device type, and a checkpoint written before 0.1.1 still resumes.
+
+## 3. From source
+
+For development, or for a change that is not released yet:
+
+```bash
+git clone --recurse-submodules https://github.com/tysirai/tysirai
+cd tysirai
+pip install -e ".[vision,text]"
+```
+
+`catalog/` is a submodule: the core catalog of dataset cards, protocols, boards and model
+configurations. With uv, `uv sync --extra vision --extra text` installs the CPU build of
+PyTorch; the
+[contributing guide](https://github.com/tysirai/tysirai/blob/main/CONTRIBUTING.md#setup)
+shows how to use a GPU build with uv.
+
+## 4. Where TysirAI keeps its files
+
+| What | Default | Change it with |
+|---|---|---|
+| Settings (`config.yaml`) and the local store | `~/.tysirai` | `TYSIRAI_HOME` |
+| Downloaded models and the core catalog | the user cache folder of the platform | `TYSIRAI_CACHE` |
+| Evaluation runs | `~/.tysirai/runs` | `TYSIRAI_RUNS` |
+| Local copies of datasets | where they are; `tysirai data scan` records them | `data_roots` in `config.yaml` |
+
+[Datasets](../guides/data.md), Section 3, lists every setting.
+
+## 5. Checking a downloaded release
+
+From the next release on, the wheel and the source archive of each release (on PyPI and on the [GitHub release](https://github.com/tysirai/tysirai/releases)) carry a signed build provenance attestation: a [Sigstore](https://www.sigstore.dev/) signature that ties the file to the release workflow of `tysirai/tysirai` and to the commit it was built from. To check a file you downloaded:
+
+```bash
+gh attestation verify tysirai-0.1.3-py3-none-any.whl --repo tysirai/tysirai \
+  --signer-workflow tysirai/tysirai/.github/workflows/release.yml
+```
+
+## Next
+
+- [Quickstart](quickstart.md): write, validate, run and save a graph.
+- [Using a published model](using-models.md): load a model by name, run it, evaluate it.

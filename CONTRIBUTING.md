@@ -7,6 +7,21 @@
 3. One pull request closes one issue (`Closes #<issue>` in the description) and contains nothing unrelated.
 4. `main` accepts pull requests only. A pull request is merged when CI is green and every review thread is resolved.
 5. Every pull request is reviewed by CodeRabbit and by the code owner.
+6. Every commit is signed off (`git commit -s`), see [Sign-off](#sign-off).
+
+## Sign-off
+
+Contributions are made under the [Developer Certificate of Origin](https://developercertificate.org/) (DCO), version 1.1. By adding the line
+
+```
+Signed-off-by: Your Name <your.email@example.com>
+```
+
+to a commit, which `git commit -s` does with the name and email of your git configuration, you certify that you wrote the change or have the right to submit it under the license of the project (Apache-2.0). CI fails when a commit of a pull request, merge commits included, has no such line with a name and an email. Pull requests opened by Dependabot are not checked. Bring a branch up to date by rebasing it on `main`, or by merging `main` into it with `git merge --signoff main`. To sign off the commits of a branch afterwards, run `git rebase --signoff main` and push again with `--force-with-lease`; this drops merge commits, so for a branch with merge commits, squash it into one signed commit instead: `git reset --soft $(git merge-base main HEAD)` then `git commit -s`.
+
+## Code owners
+
+`.github/CODEOWNERS` names who reviews which files. The maintainer owns `src/tysirai/core/`, the schemas and everything without another owner. A pack can get its own owner: a contributor who maintains it is given write access to the repository and a line `/src/tysirai/packs/<pack>/ @<user> @Bekhouche` in `CODEOWNERS`, and reviews the pull requests of that pack. The maintainer stays on every pack line, so a pull request by the pack owner is still reviewed by someone else.
 
 ## Setup
 
@@ -66,6 +81,7 @@ Coding agents also read [AGENTS.md](AGENTS.md).
 | `type: feature`, `type: bug`, `type: chore`, `type: docs`, `type: release` | what kind of change an issue is |
 | `area: core`, `area: cli`, `area: ci`, `area: packaging` | which part of the code it touches |
 | `good first issue` | small and well defined |
+| `needs a user` | waits until a pack or a paper needs it |
 
 Every issue has one `type:` label and at least one `area:` label when it touches code. Issues of a release belong to its milestone.
 

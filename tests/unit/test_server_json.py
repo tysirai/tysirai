@@ -1,4 +1,4 @@
-"""server.json, the entry of the MCP Registry (docs/mcp.md, Section 6)."""
+"""server.json, the entry of the MCP Registry (docs/guides/mcp.md, Section 6)."""
 
 import json
 import re

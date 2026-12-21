@@ -6,51 +6,61 @@ text recognition (STR), age estimation and face detection.
 
 ## Getting started
 
-- [Installation](installation.md): pip, the extras, GPU, from source, where the files are kept.
-- [Quickstart](quickstart.md): write a graph, validate, run, save and load it.
-- [Using a published model](using-models.md): load a model by name, run it, evaluate it.
+- [Installation](start/installation.md): pip, the extras, GPU, from source, where the files are kept.
+- [Quickstart](start/quickstart.md): write a graph, validate, run, save and load it.
+- [Using a published model](start/using-models.md): load a model by name, run it, evaluate it.
 
 ## Guides
 
-- [Datasets: local copies, scan and load](data.md): `tysirai data scan`, `tysirai data list`, `tysirai.load_dataset`.
-- [Evaluation and runs](evaluation.md): `tysirai evaluate`, run ids, run folders, `tysirai runs merge`.
-- [Training](training.md): `tysirai train`, recipes, the CTC and cross-entropy losses, checkpoints and exact resume.
-- [Adding a model](adding-a-model.md): port a model from its original code, with a worked example.
-- [Converting checkpoints](converting-checkpoints.md): reading pickle checkpoints safely, conversion to `safetensors`.
-- [Rebuild repositories](rebuild.md): weight maps that produce the weights of a model locally from its original checkpoint.
-- [DTR configurations](dtr.md): converting DTR `PipelineConfig` files and weights to TysirAI.
-- [VLMs](vlm.md): vision-language models as graphs: chat and question prompts, generation through `transformers`, and the parsers of the STR, age and medical VQA packs.
-- [MCP server](mcp.md): `tysirai mcp`, models and catalogs as tools for agent frameworks.
+- [Datasets: local copies, scan and load](guides/data.md): `tysirai data scan`, `tysirai data list`, `tysirai.load_dataset`.
+- [Evaluation and runs](guides/evaluation.md): `tysirai evaluate`, run ids, run folders, `tysirai runs merge`.
+- [Training](guides/training.md): `tysirai train`, recipes, the CTC and cross-entropy losses, checkpoints and exact resume.
+- [Adding a model](guides/adding-a-model.md): port a model from its original code, with a worked example.
+- [Converting checkpoints](guides/converting-checkpoints.md): reading pickle checkpoints safely, conversion to `safetensors`.
+- [Rebuild repositories](guides/rebuild.md): weight maps that produce the weights of a model locally from its original checkpoint.
+- [DTR configurations](guides/dtr.md): converting DTR `PipelineConfig` files and weights to TysirAI.
+- [VLMs](guides/vlm.md): vision-language models as graphs: chat and question prompts, generation through `transformers`, and the parsers of the STR, age and medical VQA packs.
+- [MCP server](guides/mcp.md): `tysirai mcp`, models and catalogs as tools for agent frameworks.
 
 ## Reference
 
-- [Command line](cli.md): every command, with the page that explains it.
-- [The graph format](graph-format.md): every field, input types, node kinds, ports, versions, stacks.
-- [Model cards](model-cards.md): `tysirai_card.yaml`, its fields and its checks.
-- [Dataset cards](dataset-cards.md): `card.yaml` of a dataset, its fields and its checks; the STR catalog.
-- [Protocols](protocols.md): `protocol/2`, prefix graphs, the text and numeric metrics, `str/benchmark@v1` and the age protocols.
-- [Taxonomy](taxonomy.md): `taxonomy.yaml` of a pack, node declarations and the taxonomy record of a model.
-- [Leaderboards](leaderboards.md): board specifications, `tysirai leaderboard build`, and the files of a built board.
-- [Fidelity sets](fidelity.md): published inputs and expected outputs, and `tysirai models check`.
-- [Stability](stability.md): the public API from v0.1.0, frozen node types, the zoo test, deprecation and the release checks.
+- [Command line](reference/cli.md): every command, with the page that explains it.
+- [The graph format](reference/graph-format.md): every field, input types, node kinds, ports, versions, stacks.
+- [Model cards](reference/model-cards.md): `tysirai_card.yaml`, its fields and its checks.
+- [Dataset cards](reference/dataset-cards.md): `card.yaml` of a dataset, its fields and its checks; the STR catalog.
+- [Protocols](reference/protocols.md): `protocol/2`, prefix graphs, the text and numeric metrics, `str/benchmark@v1` and the age protocols.
+- [Taxonomy](reference/taxonomy.md): `taxonomy.yaml` of a pack, node declarations and the taxonomy record of a model.
+- [Leaderboards](reference/leaderboards.md): board specifications, `tysirai leaderboard build`, and the files of a built board.
+- [Fidelity sets](reference/fidelity.md): published inputs and expected outputs, and `tysirai models check`.
+- [Stability](reference/stability.md): the public API from v0.1.0, frozen node types, the zoo test, deprecation and the release checks.
 - JSON Schema of [graph/1](schema/graph-1.json) and of [model-card/3](schema/model-card-3.json).
 
 ## Models and nodes
 
-- [STR nodes](str-nodes.md): the `str.*` node types, their ports, arguments, sources and licenses.
-- [Face nodes](face-nodes.md): YuNet detection and 5-point alignment, the prefix of the age protocols.
-- [Age models](age-models.md): MiVOLO v2 as an age node, with its weights loaded from their own repository.
+- [STR nodes](packs/str/index.md): the `str.*` node types, their ports, arguments, sources and licenses.
+- [Face nodes](packs/face/index.md): YuNet detection and 5-point alignment, the prefix of the age protocols.
+- [Age models](packs/age/index.md): MiVOLO v2 as an age node, with its weights loaded from their own repository.
+- [Voice](packs/voice/index.md): the `audio` input, speaker embeddings and the kinship heads.
+- [Chest X-ray](packs/cxr/index.md): the NIH ChestX-ray14 classifiers, the zero-shot models and RAD-DINO with a linear probe.
+- [Medical VQA](packs/medvqa/index.md): vision-language models on VQA-RAD and SLAKE.
+- [Histopathology](packs/histo/index.md): Midnight-12k, TIAToolbox, QuiltNet and the probes of the gated pathology encoders.
+- [Retina](packs/retina/index.md): FLAIR, RETFound and UrFound as encoders.
+- [Skin lesion segmentation](packs/seg/index.md): binary masks of skin lesions on the ISIC releases of 2016, 2017 and 2018.
+- [Eye blink detection](packs/blink/index.md): short video clips of one eye classified as blink or no blink.
 
 ## Results
 
-- [STR results](str-results.md): the STR models and the VLMs on `str/benchmark@v1`, complexity, and the differences with DTR.
-- [Age results](age-results.md): MiVOLO v2, five VLMs and the FairFace age-group model on the age protocols, with published values for comparison.
-- [Face detection results](face-detection-results.md): four face detectors on WIDER FACE val, with the published values and the test settings.
+- [STR results](packs/str/results.md): the STR models and the VLMs on `str/benchmark@v1`, complexity, and the differences with DTR.
+- [Age results](packs/age/results.md): MiVOLO v2, five VLMs and the FairFace age-group model on the age protocols, with published values for comparison.
+- [Face detection results](packs/face/results.md): four face detectors on WIDER FACE val, with the published values and the test settings.
+- [Chest X-ray results](packs/cxr/results.md): the chest X-ray models on the NIH ChestX-ray14 board, snapshot `2026.2`.
+- [Medical VQA results](packs/medvqa/results.md): five VLMs zero-shot on VQA-RAD and SLAKE, snapshot `2026.1`.
+- [Histopathology results](packs/histo/results.md): the histopathology models on the CRC and PCam boards, snapshot `2026.2`.
 
 ## Dataset licenses
 
-- [STR dataset licenses](str-dataset-licenses.md): the terms of the 13 STR datasets, from their official sources.
-- [Age dataset licenses](age-dataset-licenses.md): the terms of the age datasets, from their official sources.
+- [STR dataset licenses](packs/str/dataset-licenses.md): the terms of the 13 STR datasets, from their official sources.
+- [Age dataset licenses](packs/age/dataset-licenses.md): the terms of the age datasets, from their official sources.
 
 The [examples](https://github.com/tysirai/tysirai/tree/main/examples) folder has graphs that the
 test suite validates and runs.

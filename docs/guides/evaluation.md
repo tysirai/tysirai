@@ -1,0 +1,164 @@
+# Evaluation and runs
+
+An evaluation runs one model on one protocol with your local copies of the data, and writes one
+run: every prediction, the scores, and what was evaluated.
+
+```bash
+tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --device cuda
+tysirai runs list
+tysirai runs merge /path/to/runs/of/another/machine
+```
+
+```python
+import tysirai
+
+run = tysirai.evaluate("tysirai/CRNN-STR@v1", "str/benchmark@v1", device="cuda")
+run.metrics["averages"]["classic"]["word_accuracy"]
+run.predictions("IIIT5K")[0]  # {"sample_id": "test/0", "prediction": "private", "label": "PRIVATE"}
+```
+
+The datasets of the protocol must be scanned first (see [Datasets](data.md)). Options:
+`--device` (default `cuda` when available, else `cpu`), `--batch-size` (default 64), `--limit N`
+(the first N samples of each dataset), `--trust-code`, `--json`, and two options for ablations:
+
+1. `--datasets SVT,IC13`: only these datasets of the protocol (`datasets=[...]` in Python).
+   Groups left without a dataset are not averaged.
+2. `--set NODE.ARG=VALUE`, repeatable: the model with one node argument changed, and the same
+   weights (`overrides={...}` in Python). The value is read as JSON when it parses (`true`, `3`,
+   `[32, 128]`), else as text:
+
+```bash
+tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --set processing.keep_ratio=true
+tysirai evaluate tysirai/Qwen3-VL-2B-STR@v1 --protocol str/benchmark@v1 --datasets SVT,multi-words   --set "prompt.text=What text is written in this image? Reply with only the text, nothing else."
+```
+
+Both give runs of their own: a subset changes the content of the protocol, and an override the
+graph, so their runs are never taken for runs of the published model on the whole protocol (a
+board refuses them). The run record keeps the published name and lists the overrides
+(`model.overrides`).
+
+## 1. The run and its id
+
+A run is identified by a hash of:
+
+1. the model: the hash of its graph and of the bytes of its weights, so a changed weight gives a
+   new run, whatever name it was loaded under;
+2. the protocol: its name, version and content;
+3. the data: for each dataset of the protocol, the SHA-256 of its card, its version, its split,
+   the variant that was read (a derived copy such as `crops-2021` is named in the run), and the
+   SHA-256 of the files of the split;
+4. the limit, and the version of TysirAI.
+
+The device, the batch size and the machine are recorded but not hashed: the same evaluation
+made on another machine has the same id. When the store already has a run with that id,
+`evaluate` returns it without running the model again.
+
+## 2. The run folder
+
+```
+<store>/<id>/run.json                  identity, model name and provenance, taxonomy
+                                       record, settings, environment, complexity,
+                                       times, SHA-256 of every file
+<store>/<id>/metrics.json              scores per dataset and averages per group
+<store>/<id>/predictions/<name>.jsonl  sample_id, prediction, label
+<store>/<id>/models/<hash>.json        another model that reused the run: name, provenance
+```
+
+The model name and its card are not part of the identity, so the same weights published under
+another name or version (a new card version, or a staging folder evaluated before publication)
+give the same run. When `evaluate` reuses a run for a model with a name that the run does not
+list yet, it adds that model to `models/`. A leaderboard finds the run under every model it
+lists, and still checks that the provenance files are the published files. `models/` is
+outside the files of `run.json`, so the run and its id do not change; `merge_runs` copies it
+too.
+
+The store is `TYSIRAI_RUNS`, or `runs` in the TysirAI folder (`TYSIRAI_HOME`, or `~/.tysirai`). A run is made in `<store>/.partial/<id>/`
+and moved in place when complete, under a lock per run id; an interrupted run resumes at the first dataset whose
+predictions are not complete. Runs hold no local path or machine name: the environment lists
+the Python and library versions, the operating system, the processor and the GPU.
+
+Complexity is measured once per model and kept in `<store>/.complexity/`: parameters, bytes of
+the weights, and the FLOPs of one forward pass on the first sample of the protocol, kept per
+model and input shape (later runs with the same shape reuse it; the protocol is recorded), counted by
+`torch.utils.flop_counter` (operations outside PyTorch, such as Pillow resizing, are not
+counted). The count depends on the PyTorch version, which is recorded with it
+(`flops_counter`).
+
+## 3. Several machines
+
+Runs made on several machines (a local GPU, servers reached over SSH) are copied into one store
+with `tysirai runs merge SOURCE`. Each run is checked against the SHA-256 recorded in its
+`run.json` before it is copied. A run that the store already has with the same files is skipped;
+a run with the same id and other files is a conflict: it is reported and never overwritten, and
+the command exits with 1.
+
+A board is spread over machines by model or by protocol, one evaluation per run:
+
+1. On every machine, the same TysirAI version and the same catalog version
+   (`tysirai catalog status`). The TysirAI version is part of the run id (Section 1). The catalog
+   version is not, but the content of the protocol and the SHA-256 of the dataset cards are: a
+   catalog version that changes them gives runs of their own, which the board of the other
+   machines does not use.
+2. On every machine, its own data registry: `tysirai data scan` on its local copies (see
+   [Datasets](data.md)). The SHA-256 of the files is in the run id, so a copy with other files
+   gives another run.
+3. Each machine evaluates its share into its store. For a clean run, set `TYSIRAI_RUNS` to a new
+   folder: `evaluate` reuses any run that the store already has.
+4. The stores are copied back (for example with `rsync`) and merged into one, or given to the
+   board build as they are (`STORE_A` and `STORE_B` are the copied stores):
+
+```bash
+tysirai runs merge STORE_A
+tysirai runs merge STORE_B
+tysirai leaderboard build medvqa-slake --out board/
+# or, without merging:
+tysirai leaderboard build medvqa-slake --out board/ --runs STORE_A --runs STORE_B
+```
+
+5. Before a release, `scripts/release_check.py` builds the board again from the runs (it takes
+   several `--runs` too) and compares it with the published rows.
+
+A run made from a source checkout records the version of its `pyproject.toml`; before v0.1.5,
+an editable install that was not installed again after a version bump recorded its old version.
+
+## 4. Latency and peak memory
+
+```bash
+OMP_NUM_THREADS=4 CUDA_VISIBLE_DEVICES=0 tysirai benchmark-latency tysirai/CRNN-STR@v1 --device cuda
+```
+
+```python
+from tysirai.eval.latency import benchmark_latency
+
+result = benchmark_latency("tysirai/CRNN-STR@v1", device="cuda")
+```
+
+The setting is that of the STR study (DTR `scripts/latency.py`):
+
+1. Batch size 1, on the first 210 images of IIIT5K (`--protocol str/benchmark@v1 --dataset
+   IIIT5K`), read from the local copy as `evaluate` reads it.
+2. The first 10 images (`--warmup`) are run once and not timed; the next 200 (`-n`) are timed
+   2 times (`--repeats`).
+3. Each image is timed around the call that `evaluate` makes: the conversion to a tensor, the
+   copy to the device, and the model with its preprocessing and decoding (generation for a VLM).
+   Reading the dataset is not timed. On a GPU the time is taken after the device synchronizes (`tysirai.devices.synchronize`).
+4. Peak memory is the memory allocated by PyTorch on the device over the timed passes, weights
+   included (`max_memory_allocated` of the device module; `null` on the CPU or a device that does
+   not report it). The peak counter of the device is reset after the warm-up, for the whole
+   process.
+5. Energy is read from the energy counter of the device before and after the timed passes, with
+   xpustat (`pip install "tysirai[monitor]"`): `joules_per_crop` is the energy between the two
+   readings divided by the number of timed images, and `mean_power_w` that energy divided by
+   the time between the readings (each timed at the middle of its query). The interval also
+   holds part of the two queries, a small share of a run of hundreds of images (on NVIDIA a
+   reading takes well under a millisecond, as `xpustat.read` keeps NVML open). The counter
+   covers the whole device, so other work on it in the same time is counted too; the xpustat
+   device is found once, by its UUID. `null` on the CPU, without xpustat, or on a device
+   without a counter (xpustat 0.8 reads one for NVIDIA, AMD, Intel and Apple GPUs).
+
+The JSON gives the mean, median and 90th percentile in milliseconds per image, the peak memory in
+GiB, the energy per image and mean power, the word accuracy of the first timed pass (a check that
+the model works), the device name,
+the torch version and the number of torch threads. Measure on a GPU that runs nothing else. On a
+shared machine, set `OMP_NUM_THREADS`: with one thread per core, generation by a VLM can be much
+slower when other jobs use the CPU.

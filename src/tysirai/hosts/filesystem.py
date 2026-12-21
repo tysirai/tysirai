@@ -49,6 +49,7 @@ from tysirai.hosts.integrity import (
     check_bytes,
     check_files,
     check_relative,
+    commit_folder,
     manifest,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
@@ -141,7 +142,7 @@ class FilesystemHost:
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 self.fs.get_file(f"{src}/{rel}", str(dest))
             check_files(tmp, resolved.files)
-            os.replace(tmp, target)
+            commit_folder(tmp, target, resolved.files)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
