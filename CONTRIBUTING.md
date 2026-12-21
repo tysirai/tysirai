@@ -17,7 +17,7 @@ Contributions are made under the [Developer Certificate of Origin](https://devel
 Signed-off-by: Your Name <your.email@example.com>
 ```
 
-to a commit, which `git commit -s` does with the name and email of your git configuration, you certify that you wrote the change or have the right to submit it under the license of the project (Apache-2.0). CI fails when a commit of a pull request, merge commits included, has no such line with a name and an email. Bring a branch up to date by rebasing it on `main`, not by merging `main` into it. To sign off the commits of a branch afterwards, run `git rebase --signoff main` and push again with `--force-with-lease`.
+to a commit, which `git commit -s` does with the name and email of your git configuration, you certify that you wrote the change or have the right to submit it under the license of the project (Apache-2.0). CI fails when a commit of a pull request, merge commits included, has no such line with a name and an email. Pull requests opened by Dependabot are not checked. Bring a branch up to date by rebasing it on `main`, not by merging `main` into it. To sign off the commits of a branch afterwards, run `git rebase --signoff main` and push again with `--force-with-lease`.
 
 ## Code owners
 
