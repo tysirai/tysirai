@@ -92,6 +92,33 @@ with `tysirai runs merge SOURCE`. Each run is checked against the SHA-256 record
 a run with the same id and other files is a conflict: it is reported and never overwritten, and
 the command exits with 1.
 
+A board is spread over machines by model or by protocol, one evaluation per run:
+
+1. On every machine, the same TysirAI version and the same catalog version
+   (`tysirai catalog status`). Both are part of the run id (Section 1): a machine with another
+   version gives runs of its own, which do not match the runs of the other machines.
+2. On every machine, its own data registry: `tysirai data scan` on its local copies (see
+   [Datasets](data.md)). The SHA-256 of the files is in the run id, so a copy with other files
+   gives another run.
+3. Each machine evaluates its share into its store. For a clean run, set `TYSIRAI_RUNS` to a new
+   folder: `evaluate` reuses any run that the store already has.
+4. The stores are copied back (for example with `rsync`) and merged into one, or given to the
+   board build as they are:
+
+```bash
+tysirai runs merge /runs/from/machine-a
+tysirai runs merge /runs/from/machine-b
+tysirai leaderboard build medvqa-slake --out board/
+# or, without merging:
+tysirai leaderboard build medvqa-slake --out board/ --runs /runs/from/machine-a --runs /runs/from/machine-b
+```
+
+5. Before a release, `scripts/release_check.py` builds the board again from the runs (it takes
+   several `--runs` too) and compares it with the published rows.
+
+A run made from a source checkout records the version of its `pyproject.toml`; before v0.1.5,
+an editable install that was not installed again after a version bump recorded its old version.
+
 ## 4. Latency and peak memory
 
 ```bash
