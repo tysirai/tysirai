@@ -40,13 +40,13 @@ let t = B.table(radBoard, [row("tysirai/Qwen2.5-VL-7B-MedVQA", 0.539)], false);
 assert.ok(t.headers.includes("Exact match (%)") && t.headers.includes("Open (%)"));
 assert.strictEqual(t.headers.length, new Set(t.headers).size);
 assert.strictEqual(t.rows[0][t.headers.indexOf("Exact match (%)")].text, "53.90");
-const url = () => B.fileUrl("live", "board.json");
-assert.ok(url().includes("/tysirai/Medical-VQA-RAD-Leaderboard-results/"));
+const url = () => B.fileUrl("abc123", "board.json");  // a commit sha, as load() passes
+assert.strictEqual(url(), "https://huggingface.co/datasets/tysirai/Medical-VQA-RAD-Leaderboard-results/resolve/abc123/board.json");
 globalThis.SPACE = slake;  // what the Board selector does
 const slakeBoard = board("medvqa/slake@v1", "SLAKE");
 t = B.table(slakeBoard, [row("tysirai/InternVL3-8B-MedVQA", 0.662)], false);
 assert.strictEqual(t.rows[0][t.headers.indexOf("Exact match (%)")].text, "66.20");
-assert.ok(url().includes("/tysirai/Medical-VQA-SLAKE-Leaderboard-results/"));
+assert.strictEqual(url(), "https://huggingface.co/datasets/tysirai/Medical-VQA-SLAKE-Leaderboard-results/resolve/abc123/board.json");
 console.log("ok");
 """
 

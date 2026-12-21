@@ -217,7 +217,7 @@ async function fetchOk(url, read) {
 }
 
 /** Load an edition. Only the latest request changes the page; a failed load keeps the
- * edition shown before, and the selector goes back to it. */
+ * board and edition shown before, and both selectors go back to them. */
 async function load(edition) {
   const request = ++state.request;
   $("status").textContent = "Loading...";
@@ -228,26 +228,36 @@ async function load(edition) {
       fetchOk(B.fileUrl(sha, "results.jsonl"), (r) => r.text()),
     ]);
     if (request !== state.request) return;  // a later selection is being loaded
-    Object.assign(state, { edition, board, rows: B.parseJsonl(results) });
+    Object.assign(state, { edition, board, rows: B.parseJsonl(results), space: globalThis.SPACE });
     $("status").textContent = "";
     drawAll();
   } catch (error) {
     if (request !== state.request) return;
+    if (state.space && state.space !== globalThis.SPACE) {  // a new board failed: show the old one
+      globalThis.SPACE = state.space;
+      $("board").value = String((globalThis.SPACES || []).indexOf(state.space));
+      await loadEditions(state.edition);
+      return;
+    }
     $("edition").value = state.edition;
     $("status").textContent = `${edition} could not be loaded (${error.message}); showing ${state.edition}.`;
   }
 }
 
-/** The editions of the board of the Space settings in use, then its live edition. */
-async function loadEditions() {
+/** The editions of the board of the Space settings in use, then one of them (live by
+ * default). A reply that comes after the board was changed again is dropped. */
+async function loadEditions(edition = B.LIVE) {
+  const space = globalThis.SPACE;
+  state.request++;  // a load of the previous board, still running, no longer changes the page
+  let names = [B.LIVE];
   try {
     const refs = await fetch(B.refsUrl()).then((r) => r.json());
-    const names = B.editions((refs.tags || []).map((t) => t.name));
-    $("edition").replaceChildren(...names.map((n) => el("option", { value: n }, n)));
-  } catch {
-    $("edition").replaceChildren(el("option", { value: B.LIVE }, B.LIVE));
-  }
-  await load(B.LIVE);
+    names = B.editions((refs.tags || []).map((t) => t.name));
+  } catch {}
+  if (space !== globalThis.SPACE) return;
+  $("edition").replaceChildren(...names.map((n) => el("option", { value: n }, n)));
+  $("edition").value = edition;
+  await load(edition);
 }
 
 /** A Space with several boards (config.js sets globalThis.SPACES): the selector swaps the
