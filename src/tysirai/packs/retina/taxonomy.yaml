@@ -1,0 +1,12 @@
+# Taxonomy of the retina pack (#397). A model gives one grade or one class per color fundus
+# photograph: the task medical/classification/multiclass of the histopathology pack, whose roles
+# (vit, resnet; linear) cover the retina models. An encoder alone (FLAIR, Silva-Rodriguez et
+# al.; RETFound, Zhou et al.) gives one embedding per photograph; a linear probe (probe/1) adds
+# the classifier.
+schema: taxonomy/1
+version: 1
+tasks:
+  medical/retina/embedding:
+    roles:
+      backbone: [vit, resnet]
+methods: []

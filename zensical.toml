@@ -55,6 +55,7 @@ nav = [
     "voice-models.md",
     "cxr-models.md",
     "histo-models.md",
+    "retina-models.md",
     "video-nodes.md",
   ] },
   { "Results" = [

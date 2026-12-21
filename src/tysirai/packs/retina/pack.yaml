@@ -1,0 +1,3 @@
+name: retina
+task: medical/classification/multiclass
+requires: [vision, data, report]  # vision: timm and torchvision, the encoders; report: scikit-learn, the AUROC
