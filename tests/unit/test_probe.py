@@ -255,6 +255,23 @@ def test_a_multilabel_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert ((probs > 0.5) == found.targets.astype(bool)).mean() > 0.9
 
 
+def test_the_holdout_takes_whole_groups(tmp_path: Path) -> None:
+    from tysirai.train.probe import _holdout
+
+    ids = [f"images/{p:08d}_{k:03d}.png" for p in range(40) for k in range(p % 4 + 1)]
+    spec = recipe(tmp_path, holdout_group=r"(\d{8})_")
+    held, kept = _holdout(ids, spec)
+    assert len(held) + len(kept) == len(ids) and not set(held) & set(kept)
+    patient = [sid[7:15] for sid in ids]
+    assert not {patient[i] for i in held} & {patient[i] for i in kept}  # no patient on both
+    assert len(held) >= round(0.25 * len(ids))
+    assert _holdout(ids, spec)[0].tolist() == held.tolist()  # the seed fixes the draw
+    with pytest.raises(ValueError, match="does not match"):
+        _holdout(["other.png"], spec)
+    with pytest.raises(ValueError, match="one group"):
+        _holdout([f"images/00000001_{k:03d}.png" for k in range(8)], spec)
+
+
 def test_recipes_are_checked(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="node:port"):
         recipe(tmp_path, features="enc")
@@ -264,6 +281,10 @@ def test_recipes_are_checked(tmp_path: Path) -> None:
         recipe(tmp_path, labels="multilabel")  # select stays balanced_accuracy
     with pytest.raises(ValueError, match="auroc_mean"):
         recipe(tmp_path, select="auroc_mean")  # multiclass labels
+    with pytest.raises(ValueError, match="needs a group"):
+        recipe(tmp_path, holdout_group=r"\d+")
+    with pytest.raises(ValueError, match="holdout_group"):
+        recipe(tmp_path, holdout_group="(")
     path = tmp_path / "r.yaml"
     path.write_text("recipe: probe/1\n", encoding="utf-8")
     assert is_probe_recipe(path)

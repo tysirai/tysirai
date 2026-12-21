@@ -14,6 +14,7 @@ graph model (the encoder, then `cls.LinearHead@1`).
     C: [0.001, 0.01, 0.1, 1.0, 10.0]   # inverse regularization strengths tried
     select: balanced_accuracy          # or accuracy, f1_macro; auroc_mean for multilabel
     holdout: 0.1
+    holdout_group: null                # or a regex on the sample id: one group per match
     max_iter: 1000
     seed: 0
     task: medical/classification/multiclass  # of the saved graph; default: the encoder's
@@ -23,8 +24,10 @@ graph model (the encoder, then `cls.LinearHead@1`).
 2. The features are standardized (mean and standard deviation of the training rows), then
    scikit-learn `LogisticRegression` (L-BFGS, multinomial) is fitted for each `C` on the
    training rows, without the validation rows (the `val` splits, or `holdout` of the training
-   rows drawn with `seed`). The `C` with the best `select` on the validation rows is kept,
-   the first on ties, and the head is fitted again with it on all training rows.
+   rows drawn with `seed`; with `holdout_group`, whole groups of rows are drawn, the group of a
+   row being the first group of the regex in its sample id, for example the patient). The
+   `C` with the best `select` on the validation rows is kept, the first on ties, and the head
+   is fitted again with it on all training rows.
 3. The standardization is folded into the linear layer (`W / s`, `b - W m / s`), so the saved
    graph is the encoder and one `cls.LinearHead@1` reading the raw features; its outputs are
    `cls:logits`, `cls:probs` and `cls:label`. Its task is `task` when the recipe gives one
@@ -44,6 +47,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import tempfile
 from inspect import signature
@@ -84,6 +88,9 @@ class ProbeRecipe(_Strict):
     C: list[float] = Field(default=[1.0], min_length=1)
     select: Literal["balanced_accuracy", "accuracy", "f1_macro", "auroc_mean"] = "balanced_accuracy"
     holdout: float = Field(default=0.1, gt=0, lt=1)
+    holdout_group: str | None = None
+    """Regex on the sample id; its first group names the group of the row (for example the
+    patient), and the holdout takes whole groups."""
     max_iter: int = Field(default=1000, gt=0)
     seed: int = 0
     batch_size: int = Field(default=64, gt=0)
@@ -99,6 +106,13 @@ class ProbeRecipe(_Strict):
             raise ValueError("C: the values are positive")
         if any(s.ids for s in self.data.train + self.data.val):
             raise ValueError("data: ids lists are not read by probe recipes")
+        if self.holdout_group is not None:
+            try:
+                groups = re.compile(self.holdout_group).groups
+            except re.error as exc:
+                raise ValueError(f"holdout_group: {exc}") from exc
+            if groups < 1:
+                raise ValueError("holdout_group: the regex needs a group, for example '(\\d+)_'")
         if (self.labels == "multilabel") != (self.select == "auroc_mean"):
             raise ValueError("select: auroc_mean for multilabel labels, and only for them")
         return self
@@ -139,7 +153,7 @@ def fit_probe(
 
     def read(
         splits: list[TrainSplit],
-    ) -> tuple[np.ndarray, np.ndarray, list[str], set[tuple[str, str, str]]]:
+    ) -> tuple[np.ndarray, np.ndarray, list[str], set[tuple[str, str, str]], list[str]]:
         parts = [
             split_features(
                 encoder,
@@ -164,18 +178,16 @@ def fit_probe(
         ids = set(rows)  # by resolved card, so `name` and `name@v1` are one dataset
         if len(ids) != len(rows):
             raise ValueError(f"{len(rows) - len(ids)} rows are read twice")
-        return x, y, [p.key for p in parts], ids
+        return x, y, [p.key for p in parts], ids, [r[2] for r in rows]
 
-    x, y, keys, train_ids = read(recipe.data.train)
+    x, y, keys, train_ids, train_rows = read(recipe.data.train)
     if recipe.data.val:
-        vx, vy, val_keys, val_ids = read(recipe.data.val)
+        vx, vy, val_keys, val_ids, _ = read(recipe.data.val)
         if train_ids & val_ids:
             raise ValueError(f"{len(train_ids & val_ids)} validation rows are also training rows")
         fx, fy = x, y
     else:
-        order = np.random.default_rng(recipe.seed).permutation(len(x))
-        cut = max(1, round(recipe.holdout * len(x)))
-        held, kept = order[:cut], order[cut:]
+        held, kept = _holdout(train_rows, recipe)
         fx, fy, vx, vy, val_keys = x[kept], y[kept], x[held], y[held], []
     scores = []
     fit = _fit_multilabel if recipe.labels == "multilabel" else _fit
@@ -213,6 +225,35 @@ def fit_probe(
         shutil.rmtree(staging, ignore_errors=True)
         raise
     return target / "model"
+
+
+def _holdout(ids: list[str], recipe: ProbeRecipe) -> tuple[np.ndarray, np.ndarray]:
+    """Indices of the held-out rows and of the others: `holdout` of the rows drawn with `seed`,
+    or with `holdout_group`, whole groups drawn until they hold `holdout` of the rows."""
+    rng = np.random.default_rng(recipe.seed)
+    cut = max(1, round(recipe.holdout * len(ids)))
+    if recipe.holdout_group is None:
+        order = rng.permutation(len(ids))
+        return order[:cut], order[cut:]
+    pattern, groups = re.compile(recipe.holdout_group), []
+    for sid in ids:
+        match = pattern.search(sid)
+        if match is None:
+            raise ValueError(f"holdout_group {recipe.holdout_group!r} does not match {sid!r}")
+        groups.append(match.group(1))
+    names, index = np.unique(np.array(groups), return_inverse=True)
+    if len(names) < 2:
+        raise ValueError("holdout_group: the training rows form one group only")
+    sizes, chosen, count = np.bincount(index), [], 0
+    for g in rng.permutation(len(names)):
+        if count >= cut:
+            break
+        chosen.append(g)
+        count += int(sizes[g])
+    held = np.isin(index, chosen)
+    if held.all():
+        raise ValueError("holdout_group: the holdout takes every row")
+    return np.flatnonzero(held), np.flatnonzero(~held)
 
 
 def _encoder(name: str, trust_code: bool) -> Any:
