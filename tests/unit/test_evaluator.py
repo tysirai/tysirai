@@ -344,6 +344,10 @@ def test_cli_evaluate_reports_missing_data(env: dict[str, Any]) -> None:
     assert result.exit_code == 1
     result = CliRunner().invoke(app, ["evaluate", "x", "--protocol", "str/nothing@v1"])
     assert result.exit_code == 2
+    for bad in ("2", "a/3", "2/"):  # --shard is I/N
+        args = ["evaluate", "x", "--protocol", "str/benchmark@v1", "--shard", bad]
+        result = CliRunner().invoke(app, args)
+        assert result.exit_code == 2 and "expected I/N" in result.output
 
 
 def test_malformed_and_linked_runs_are_invalid(env: dict[str, Any], tmp_path: Path) -> None:
@@ -660,3 +664,26 @@ def test_a_benchmark_missing_from_the_catalog(env: dict[str, Any]) -> None:
     env["model"].card = model_card("lab/Toy-STR@v1", benchmark="toy/none@v1", part="train")
     with pytest.raises(EvaluationError, match=r"toy/none@v1, part train, .*catalog refresh"):
         run(env)
+
+
+def test_a_run_in_shards_is_the_run_in_one_piece(env: dict[str, Any], tmp_path: Path) -> None:
+    whole = run(env, store=RunStore(tmp_path / "one-piece"))
+    assert run(env, shard=(2, 3)) is None and run(env, shard=(3, 3)) is None
+    assert env["store"].get(whole.id) is None  # shard 1 is missing: no run yet
+    made = run(env, shard=(1, 3), batch_size=1)  # the last shard completes it
+    assert made is not None and made.id == whole.id and made.metrics == whole.metrics
+    for name in ("A", "B"):
+        assert made.predictions(name) == whole.predictions(name)
+    files = json.loads((made.path / "run.json").read_text(encoding="utf-8"))["files"]
+    assert files == json.loads((whole.path / "run.json").read_text(encoding="utf-8"))["files"]
+    assert not (made.path / "shards").exists()
+    again = run(env, shard=(2, 3))  # a shard of a complete run reuses it
+    assert again is not None and again.id == made.id and again.reused
+
+
+def test_shards_of_another_count_are_refused(env: dict[str, Any]) -> None:
+    assert run(env, shard=(1, 2)) is None
+    with pytest.raises(EvaluationError, match="shards of another count"):
+        run(env, shard=(1, 3))
+    with pytest.raises(ValueError, match="1 <= I <= N"):
+        run(env, shard=(0, 3))

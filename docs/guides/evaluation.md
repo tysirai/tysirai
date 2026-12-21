@@ -121,6 +121,28 @@ tysirai leaderboard build medvqa-slake --out board/ --runs STORE_A --runs STORE_
 A run made from a source checkout records the version of its `pyproject.toml`; before v0.1.5,
 an editable install that was not installed again after a version bump recorded its old version.
 
+One slow run, for example a VLM asked 14 questions on each of 25,596 chest X-rays, can be split
+over the GPUs of one machine with `--shard I/N`, one process per GPU:
+
+```bash
+for i in 1 2 3 4; do
+  CUDA_VISIBLE_DEVICES=$((i - 1)) tysirai evaluate MODEL --protocol cxr/nih14@v1 --shard $i/4 &
+done
+wait
+```
+
+1. Shard I predicts the samples at positions I-1, I-1+N, I-1+2N, ... of each dataset, in the
+   order of the protocol (the batch size does not change it), into
+   `<store>/.partial/<id>/shards/I-of-N/`, under a lock of its own, so the shards run side by
+   side. A shard makes no metrics and no `run.json`, so it is never a run and never a board row.
+2. The shard that finishes last finds all N, puts the predictions back in protocol order, removes
+   the shards and completes the run as a run made in one piece: the same id, predictions,
+   metrics and files. The other shards print that they are done and return no run.
+3. An interrupted shard resumes like a run: run it again. Shards of another N in the same work
+   folder are refused; remove them, or keep the same N.
+4. Not yet: verification protocols and oracle stacks, and shards on several machines
+   (`runs merge` copies complete runs only).
+
 ## 4. Latency and peak memory
 
 ```bash

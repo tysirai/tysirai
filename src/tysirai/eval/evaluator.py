@@ -26,6 +26,13 @@ framework version (`tysirai.runs.store`): when the store already has that
 run, it is returned without evaluating again. An interrupted run resumes at the first dataset
 whose predictions are not complete.
 
+A run can be made in shards (`shard=(I, N)`, for example on the GPUs of one machine): shard I
+predicts the samples at positions I-1, I-1+N, I-1+2N, ... of each dataset (the protocol order,
+whatever the batch size) into `.partial/<id>/shards/I-of-N/`, under its own lock, and makes no
+metrics. The shard that finishes last puts the predictions back in protocol order and completes
+the run as a run made in one piece: same id, same predictions, same metrics. Until then a shard
+returns `None`.
+
 Images are decoded as RGB, converted to `uint8` tensors `(C, H, W)` and batched by shape (the
 processor node of an STR model resizes each image on its own, so grouping does not change the
 outputs). When every node that reads the images accepts a list of images of different sizes
@@ -40,11 +47,12 @@ import functools
 import hashlib
 import json
 import math
+import shutil
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 import numpy as np
 import torch
@@ -613,6 +621,44 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
 
 
+@overload
+def evaluate(
+    model: GraphModel | str,
+    protocol: Protocol | str,
+    *,
+    device: str | None = ...,
+    batch_size: int = ...,
+    limit: int | None = ...,
+    store: RunStore | None = ...,
+    registry: Registry | None = ...,
+    catalogs: list[Path] | None = ...,
+    trust_code: bool = ...,
+    progress: Callable[[str], None] | None = ...,
+    datasets: Sequence[str] | None = ...,
+    overrides: Mapping[str, Any] | None = ...,
+    shard: None = ...,
+) -> Run: ...
+
+
+@overload
+def evaluate(
+    model: GraphModel | str,
+    protocol: Protocol | str,
+    *,
+    device: str | None = ...,
+    batch_size: int = ...,
+    limit: int | None = ...,
+    store: RunStore | None = ...,
+    registry: Registry | None = ...,
+    catalogs: list[Path] | None = ...,
+    trust_code: bool = ...,
+    progress: Callable[[str], None] | None = ...,
+    datasets: Sequence[str] | None = ...,
+    overrides: Mapping[str, Any] | None = ...,
+    shard: tuple[int, int] | None,
+) -> Run | None: ...
+
+
 def evaluate(
     model: GraphModel | str,
     protocol: Protocol | str,
@@ -627,7 +673,8 @@ def evaluate(
     progress: Callable[[str], None] | None = None,
     datasets: Sequence[str] | None = None,
     overrides: Mapping[str, Any] | None = None,
-) -> Run:
+    shard: tuple[int, int] | None = None,
+) -> Run | None:
     """Evaluate a model (a name or a `GraphModel`) on a protocol; return the run.
 
     `limit` evaluates only the first `limit` samples of each dataset (it is part of the run
@@ -635,6 +682,9 @@ def evaluate(
     only these datasets of the protocol (`Protocol.subset`; recorded in the run identity).
     `overrides` changes node arguments of a model given by name, as
     `{"processing.keep_ratio": True}`; the changed graph is part of the run identity.
+    `shard=(I, N)` makes shard I of N (1 <= I <= N) of the run; it returns `None` until the
+    last shard completes the run (see the module docstring). The shard is not part of the run
+    identity.
     """
     say = progress or (lambda message: None)
     if isinstance(protocol, str):
@@ -652,6 +702,13 @@ def evaluate(
         raise EvaluationError("the evaluation feeds exactly one model input (two for VQA)")
     if batch_size < 1 or (limit is not None and limit < 1):
         raise ValueError("batch_size and limit must be positive")
+    if shard is not None:
+        index, count = shard
+        if not 1 <= index <= count:
+            raise ValueError(f"shard {index}/{count}: expected 1 <= I <= N")
+        if protocol.is_verification or oracle.oracles(model):
+            # shortcut: trials and oracle stacks run in one piece; shard them when one is slow
+            raise EvaluationError("a verification protocol or an oracle stack is not sharded")
     device = device or default_device()
     as_device(device)  # registers torch_npu before the model is moved to an npu string
     registry = registry if registry is not None else Registry()
@@ -715,6 +772,25 @@ def evaluate(
         store.add_model(existing, _model_section(model))
         say(f"run {rid} exists; reused")
         return existing
+    if shard is not None:
+        index, count = shard
+        with store.lock(f"{rid}.shard-{index}-of-{count}"):  # shards of one run run side by side
+            _make_run(
+                rid, identity, model, protocol, sources, registry, store, device, batch_size,
+                limit, model_id, say, prefix_doc, shard,
+            )  # fmt: skip
+        with store.lock(rid):
+            existing = store.get(rid)
+            if existing is not None:  # completed by another shard, or made in one piece
+                return existing
+            if not _combine_shards(store.partial(rid), sources, limit, count):
+                say(f"shard {index}/{count} done; the run is complete when all {count} are")
+                return None
+            say(f"all {count} shards are in; completing run {rid}")
+            return _make_run(
+                rid, identity, model, protocol, sources, registry, store, device, batch_size,
+                limit, model_id, say, prefix_doc,
+            )  # fmt: skip
     with store.lock(rid):  # one writer per run id; a second one waits, then reuses the run
         existing = store.get(rid)
         if existing is not None:
@@ -779,8 +855,10 @@ def _make_run(
     model_id: dict[str, str],
     say: Callable[[str], None],
     prefix_doc: dict[str, Any] | None,
-) -> Run:
-    """Evaluate into the work folder of the run, then complete it (called under the lock)."""
+    shard: tuple[int, int] | None = None,
+) -> Run | None:
+    """Evaluate into the work folder of the run, then complete it (called under the lock). A
+    shard writes the predictions of its samples only, and returns `None`."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
     # the catalog that gave the protocol; else the one in use (before the long part), if any
     catalog = protocol.catalog
@@ -860,6 +938,12 @@ def _make_run(
             caches[entry.name] = cache.key
             if len(cache):
                 say(f"{entry.name}: prefix cache {cache.key[:12]} holds {len(cache)} samples")
+        if shard is not None:  # its samples only: a view of the data, in protocol order
+            index, count = shard
+            target = work / "shards" / f"{index}-of-{count}" / f"{entry.name}.jsonl"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            data = data.select(range(index - 1, n, count))
+            n = len(data)
         if target.is_file() and len(_read_jsonl(target)) == n:
             records = _read_jsonl(target)
             say(f"{entry.name}: {n} predictions kept from an earlier attempt")
@@ -943,6 +1027,9 @@ def _make_run(
                         record["found"] = found[i]
                     records.append(record)
             _write_jsonl(target, records)
+        if shard is not None:
+            say(f"{entry.name}: {n} predictions of shard {shard[0]}/{shard[1]}")
+            continue
         if sample_input is None and n and not protocol.is_vqa:  # kept from an earlier attempt
             first = _to_tensor(data[0][media_name]).to(torch_device)
             if prefix is None or protocol.prefix is None:
@@ -1028,6 +1115,8 @@ def _make_run(
         value = numbers.get(protocol.primary)
         shown = "none" if value is None else f"{value:.4g}"
         say(f"{entry.name}: {protocol.primary} {shown} ({numbers.n} of {numbers.total} scored)")
+    if shard is not None:
+        return None
     metrics = {
         "protocol": protocol.ref,
         "datasets": {
@@ -1064,6 +1153,45 @@ def _make_run(
         "finished": datetime.now(UTC).isoformat(timespec="seconds"),
     }
     return store.complete(rid, record)
+
+
+def _combine_shards(
+    work: Path, sources: list[tuple[Any, list[SplitSource]]], limit: int | None, count: int
+) -> bool:
+    """Put the predictions of the `count` shards of the run back in protocol order, into the
+    predictions of the work folder, then remove the shards; `False` while one is missing. Shards
+    of another count in the same folder are refused."""
+    root = work / "shards"
+    sizes = {}
+    for entry, srcs in sources:
+        size = sum(src.card.splits[src.split].size for src in srcs)  # checked when read
+        sizes[entry.name] = size if limit is None else min(limit, size)
+    full = [work / "predictions" / f"{name}.jsonl" for name in sizes]
+    if all(f.is_file() for f in full) and all(
+        len(_read_jsonl(f)) == n for f, n in zip(full, sizes.values(), strict=True)
+    ):
+        shutil.rmtree(root, ignore_errors=True)  # combined by an earlier attempt
+        return True
+    if not root.is_dir():
+        return False
+    others = sorted(p.name for p in root.iterdir() if not p.name.endswith(f"-of-{count}"))
+    if others:
+        raise EvaluationError(f"shards of another count in {work.name}: {others}; remove them")
+    combined = {}
+    for entry, _ in sources:
+        n = sizes[entry.name]
+        parts = []
+        for index in range(1, count + 1):
+            file = root / f"{index}-of-{count}" / f"{entry.name}.jsonl"
+            records = _read_jsonl(file) if file.is_file() else []
+            if len(records) != len(range(index - 1, n, count)):
+                return False
+            parts.append(records)
+        combined[entry.name] = [parts[p % count][p // count] for p in range(n)]
+    for name, records in combined.items():
+        _write_jsonl(work / "predictions" / f"{name}.jsonl", records)
+    shutil.rmtree(root)  # the run holds the files of a run made in one piece, no more
+    return True
 
 
 def _write_jsonl(target: Path, records: list[dict[str, Any]]) -> None:
