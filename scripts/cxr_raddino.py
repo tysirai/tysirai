@@ -8,8 +8,8 @@
 into `STAGING_DIR`: the graph (`cxr.CLIPPreprocess@1` at 518 with the mean and std of the
 image processor of RAD-DINO, `cxr.DINOv2@1`), the weights (MIT), a fidelity set of 8 synthetic
 chest X-ray images and the card. It first runs the original model (transformers
-`AutoImageProcessor` and `AutoModel`, the `pooler_output`, as the README of RAD-DINO) on the
-same images and stops if the features differ by more than the tolerance.
+`AutoImageProcessor`, with its PIL backend, and `AutoModel`, the `pooler_output`, as the README
+of RAD-DINO) on the same images and stops if the features differ by more than the tolerance.
 
 `probe`: `FIT_DIR` is the output of `tysirai train` with
 `src/tysirai/packs/cxr/recipes/rad-dino-nih14-v1.yaml` and `SCORES_JSON` the output of
@@ -100,7 +100,12 @@ def original(snapshot: Path, images: torch.Tensor) -> torch.Tensor:
     from torchvision.transforms.functional import to_pil_image
     from transformers import AutoImageProcessor, AutoModel
 
-    processor = AutoImageProcessor.from_pretrained(snapshot)
+    # the PIL image processor, as with the transformers of the README (4.x); transformers 5
+    # loads a torchvision one by default, whose bicubic resize differs by about 2 grey levels
+    try:
+        processor = AutoImageProcessor.from_pretrained(snapshot, backend="pil")
+    except TypeError:  # transformers 4: no backend argument, and PIL is the default
+        processor = AutoImageProcessor.from_pretrained(snapshot, use_fast=False)
     model = AutoModel.from_pretrained(snapshot).eval()
     batch = processor([to_pil_image(image) for image in images], return_tensors="pt")
     with torch.inference_mode():
