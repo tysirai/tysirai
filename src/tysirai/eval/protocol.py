@@ -96,7 +96,7 @@ Metric = Annotated[
             r"^(word_accuracy|one_minus_ned|mae|epsilon_error|cs@[1-9][0-9]?"
             r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?"
             r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95"
-            r"|f1|f1_macro_by|balanced_accuracy|f1_macro|auroc"
+            r"|f1|f1_macro_by|balanced_accuracy|f1_macro|auroc|quadratic_kappa"
             r"|eer|eer_roc|tar@far[1-9][0-9]?"
             r"|auroc_[a-z0-9_]+"
             r"|(exact_match|token_recall)(_closed|_open)?)$"
@@ -336,7 +336,8 @@ class Protocol(_Strict):
     multilabel: Multilabel | None = None
     """Multi-label metrics: `auroc_mean` and `auroc_<class>`."""
     multiclass: Multiclass | None = None
-    """Single-label metrics: `accuracy`, `balanced_accuracy`, `f1_macro`, `auroc` (`accuracy`
+    """Single-label metrics: `accuracy`, `balanced_accuracy`, `f1_macro`, `auroc`,
+    `quadratic_kappa` (`accuracy`
     is also a binary and a segmentation metric)."""
     vqa: Vqa | None = None
     """Visual question answering metrics: `exact_match` and `token_recall`; the only metrics
@@ -407,9 +408,10 @@ class Protocol(_Strict):
                 problems.append("multiclass: a protocol has `binary` or `multiclass`, not both")
             if len(set(self.multiclass.classes)) != len(self.multiclass.classes):
                 problems.append("multiclass: a class name is repeated")
-        elif set(self.metrics) & {"balanced_accuracy", "f1_macro", "auroc"}:
+        elif set(self.metrics) & {"balanced_accuracy", "f1_macro", "auroc", "quadratic_kappa"}:
             problems.append(
-                "multiclass: balanced_accuracy, f1_macro and auroc need the `multiclass` section"
+                "multiclass: balanced_accuracy, f1_macro, auroc and quadratic_kappa need the "
+                "`multiclass` section"
             )
         # the binary and multiclass sections take the names they share with the segmentation metrics
         by_mask = (

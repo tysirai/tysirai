@@ -86,6 +86,14 @@ def test_the_metrics_match_scikit_learn() -> None:
     assert found["auroc"] == pytest.approx(
         sklearn_metrics.roc_auc_score(labels, probs, multi_class="ovr", average="macro")
     )
+    assert found["quadratic_kappa"] == pytest.approx(
+        sklearn_metrics.cohen_kappa_score(labels, predicted, weights="quadratic")
+    )
+    # one class in the labels and the predictions: kappa is undefined, not an error
+    one = np.tile([0.9, 0.05, 0.05], (5, 1))
+    assert np.isnan(
+        multiclass_scores(one, np.zeros(5, int), ["quadratic_kappa"])["quadratic_kappa"]
+    )
     # two classes: the AUROC of the probability of class 1
     two = np.stack([1 - probs[:, 0], probs[:, 0]], axis=1)
     binary = (labels == 0).astype(int)
@@ -315,7 +323,7 @@ def test_resampled_multiclass_weights_count_samples_and_skip_failures(k: int) ->
     counts = rng.multinomial(n, np.full(n, 1 / n), size=5).astype(float)
     scored = np.ones(n)
     scored[3] = 0  # a sample without a prediction
-    for metric in ("accuracy", "balanced_accuracy", "auroc"):
+    for metric in ("accuracy", "balanced_accuracy", "auroc", "quadratic_kappa"):
         found = build._resampled_multiclass((probs, labels, scored, metric), counts)
         for value, w in zip(found, counts * scored, strict=True):
             drawn = np.repeat(np.arange(n), w.astype(int))  # the resample, sample by sample
