@@ -1,0 +1,274 @@
+# Training
+
+`tysirai train` trains a graph from a recipe: the model, the data, the loss, the optimizer and the schedule, in one file. Install the extras first: `pip install "tysirai[train,vision]"`; evaluation also needs the `text` extra (`pip install "tysirai[train,vision,text]"`), which scores the predictions.
+
+```bash
+tysirai train recipe.yaml --out runs/crnn              # CUDA when available
+tysirai train recipe.yaml --out runs/crnn --resume     # continue after an interruption
+```
+
+```python
+import tysirai
+
+folder = tysirai.train("recipe.yaml", "runs/crnn")  # returns runs/crnn/model
+model = tysirai.load("file://" + folder.as_posix())
+```
+
+## 1. Recipe
+
+```yaml
+recipe: recipe/1
+model: tysirai/CRNN-STR@v1          # a model name, a file:// folder, or a graph file (.json, .yaml)
+init: scratch                       # scratch: new random weights; loaded: start from the loaded weights
+data:
+  train:
+    - {dataset: tysirai/MJSynth-STR@v1, split: train}
+  media: image                      # the column fed to the graph input
+  target: text                      # the column the loss compares with
+  resize: [32, 100]                 # height and width of every image of a batch
+loss: {type: ctc, logits: <node>:<port>}
+optimizer: {name: adadelta, lr: 1.0}
+schedule: {name: constant}
+steps: 300000
+batch_size: 192                     # the global batch of a step, over every process
+device_batch_size: 48               # optional: the batch of one pass on one process
+seed: 0
+precision: "no"                     # no, fp16 or bf16
+grad_clip: 5.0
+checkpoint_every: 10000
+```
+
+1. `loss.logits` names the graph output that the loss reads, as `node:port`: an inner output, not a public one. For a CTC model it is the input of its `str.CTCTokenizer` node; list the nodes with `tysirai.load(name).graph.nodes` and their bindings.
+2. `ctc` encodes the labels with the alphabet of the CTC decoder that reads `loss.logits` (class 0 is the blank). As in DTR, a model without upper-case characters reads lower-case labels, and characters outside the alphabet are dropped.
+3. `cross_entropy` reads class scores `(B, K)` and integer targets; `l1` and `mse` read one number per sample, scores `(B,)` or `(B, 1)`, and numeric targets (an age, for example); `bce` reads one logit per class `(B, K)` and, per sample, a list of K labels (multi-label, as the findings of a chest X-ray): 1 positive, 0 negative, -1 uncertain, `null` missing. A missing label is skipped; an uncertain one is skipped, or counted as 0 or 1, as `loss.uncertain` says (`ignore`, the default, `zeros` or `ones`). The loss is the binary cross-entropy averaged over the labels that count in the whole step, however the step is split over processes or `device_batch_size`.
+4. `schedule`: `constant`, `cosine` or `linear` decay to zero at the last step, after `warmup_steps` of linear warmup.
+5. `resize` is applied when the batch is made. Without it, the images of a batch must have the same size, unless the graph input accepts images of different sizes.
+6. `data.filter_targets: true` keeps only the samples whose label the CTC decoder can read: every character in its alphabet (case folded as the loss does), at most its `max_length` characters, and no more frames than the model gives (one per character, plus a blank between two equal characters). With `resize` the frames are measured on the first sample; without it, on each image size, which decodes every image. The clova STR training code filters on the first two. Without the filter, a label that cannot be aligned to the frames of the model stops the training.
+7. `adadelta` takes `rho` and `eps` (torch's defaults 0.9 and 1e-6; the clova STR models used 0.95 and 1e-8).
+8. `batch_size` is the global batch of a step. `device_batch_size` is the batch of one forward pass on one process; the gradients of `batch_size / (processes × device_batch_size)` such passes are accumulated in each step, so a large batch fits on a small GPU. Without it, each process takes `batch_size / processes` rows at once. `batch_size` must be a multiple of `processes × device_batch_size`.
+9. `init` is `scratch` (new random weights from the seed), `loaded` (the weights of the model as loaded), or a checkpoint to start from:
+
+   ```yaml
+   init:
+     from:
+       hub: {repo: MCG-NJU/videomae-base-finetuned-kinetics, revision: <40-hex commit>, file: model.safetensors}
+       sha256: <64-hex>                # or url: https://... with its sha256
+     map:                              # a weight map (weight-map/1), as for rebuild repositories
+       rules:
+         - drop: {match: 'classifier\..*'}
+         - rename: {match: '(.*)\.attention\.attention\.q_bias', to: '\1.attention.attention.query.bias'}
+         - rename: {match: '(.*)\.attention\.attention\.v_bias', to: '\1.attention.attention.value.bias'}
+         - rename: {match: 'videomae\.(.*)', to: 'nodes.backbone.net.\1'}
+     cover: [backbone]                 # every backbone weight from the checkpoint
+   ```
+
+   The graph is drawn from the seed first; then the tensors that the map makes from the checkpoint replace those of the same name. Every tensor the map gives must be a weight of the graph, with its shape and dtype (drop the others with `drop` rules); the weights it does not give keep the draw of the seed, so each seed of `seeds` gets its own head. The file is fetched at its revision (`hub`) or address (`url`: https only, also after redirects, with no query, fragment or user part, since the recipe is published with the model), checked against its SHA-256, and read safely (a pickle checkpoint with `torch.load(weights_only=True)`). `cover` (optional) names nodes whose every weight must come from the map, for example `cover: [backbone]`: a weight of these nodes that the map misses is refused instead of being drawn from the seed. `train.json` records the `init` as given, and in `init_drawn` the number of weights of each node that the seed drew. A resumed run takes all its weights from its checkpoint and does not fetch the file again.
+
+### 1.1 Reference recipe: CRNN on MJSynth and SynthText
+
+`src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml` retrains `tysirai/CRNN-STR@v1` from scratch with the settings of the clova training code (Adadelta, batch 192, 300,000 iterations). It needs local copies of MJSynth and SynthText, recognized by `tysirai data scan`. The SynthText copy is described by the catalog from `tysirai/catalog@v4` on. With the default setting (`tysirai/catalog`, no version), `tysirai catalog refresh` moves to the latest version (it needs network access: with `HF_HUB_OFFLINE=1` it keeps the cached version); a setting that pins an older version (`@v3`) or names an older local folder (`TYSIRAI_CATALOG`) must name `tysirai/catalog@v4` or later. `tysirai catalog status` shows the version in use. The file lists where it differs from the clova code. The commands run from the root of a clone of tysirai/tysirai; in an installed package, the recipe is `recipes/crnn-mjst-v1.yaml` under the folder of `tysirai.packs.str` (`python -c "from importlib.resources import files; print(files('tysirai.packs.str') / 'recipes' / 'crnn-mjst-v1.yaml')"`).
+
+```bash
+tysirai data scan /path/to/MJSynth_STR /path/to/SynthText_STR
+tysirai train src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml --out runs/crnn-mjst
+tysirai evaluate file://runs/crnn-mjst/model --protocol str/benchmark@v1
+```
+
+### 1.2 Results of the STR recipes
+
+The three recipes of `src/tysirai/packs/str/recipes/` were run to 300,000 steps from scratch, each on one NVIDIA L4 (PyTorch 2.15.0, CUDA 13.2). The code was not a release: CRNN was trained at commit `d717441` (the branch of #205) and the two PBBN models at commit `f500e4a` (the branch of #210); the runs record 0.0.7, the version of the installed package metadata, and the final models were evaluated on `str/benchmark@v1`. Word accuracy (%):
+
+| Model | Parameters | IIIT5K | SVT | IC03 | IC13 | IC15 | SVTP | CUTE80 | SVHN | COCO-Text-V2 | TextZoom | classic | harder | u14m |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| CRNN-STR (published weights) | 8.3M | 80.2 | 82.1 | 83.6 | 81.8 | 59.8 | 66.7 | 59.4 | 30.7 | 41.5 | 72.2 | 73.4 | 48.1 | 22.2 |
+| CRNN, `crnn-mjst-v1` | 8.3M | 82.2 | 82.5 | 89.3 | 84.4 | 62.3 | 68.1 | 62.8 | 58.8 | 51.5 | 78.2 | 75.9 | 62.8 | 24.0 |
+| PBBN P4B2 + CTC, `pbbn-ctc-mjst-v1` | 2.1M | 63.9 | 55.6 | 70.9 | 68.9 | 34.0 | 34.3 | 33.7 | 26.6 | 26.2 | 59.5 | 51.6 | 37.5 | 17.3 |
+| PBBN P4B2 + BiLSTM + CTC, `pbbn-bilstm-mjst-v1` | 5.0M | 81.7 | 81.1 | 88.9 | 85.1 | 61.2 | 67.4 | 59.4 | 54.9 | 50.7 | 77.2 | 75.0 | 60.9 | 23.5 |
+
+1. The retrained CRNN is 2.5 points above the published CRNN-STR on the classic average and 14.7 points above it on the harder average, mostly on SVHN (58.8 against 30.7) and COCO-Text-V2. The published weights (crnn.pytorch) were trained on MJSynth only; the recipe adds SynthText, as the clova training code does. The two are therefore not the same training, and the retrained model is not expected to fall within the interval of the published one.
+2. PBBN with a linear CTC head stays far below CRNN (final training loss 0.40, against 0.07 for CRNN): without a sequence model, each frame sees only the receptive field of the network. With a BiLSTM it reaches CRNN within 1 point on the classic average with 60% of its parameters (final loss 0.09).
+3. All three are weak on the Union14M-Benchmark subsets (u14m), as the other CTC models of [STR results](../packs/str/results.md) (22.2 to 28.8).
+4. The three trained models are published on the Hub: `tysirai/CRNN-MJST-STR@v1`, `tysirai/PBBN-CTC-MJST-STR@v1` and `tysirai/PBBN-BiLSTM-MJST-STR@v1` (Apache-2.0 weights). Their training data, SynthText, is licensed for research only (VGG Terms of Access): check its terms before any commercial use. Each fidelity set holds the model's own outputs on 16 rendered words, so `tysirai models check` checks that a later release still gives the same outputs on these inputs.
+
+```bash
+tysirai evaluate tysirai/PBBN-BiLSTM-MJST-STR@v1 --protocol str/benchmark@v1
+```
+
+Speed on one L4, batches of 192 crops of 32 x 100, random inputs, without data loading (milliseconds per step, measured before training, #210):
+
+| Model | Parameters | Train | Inference |
+|---|---|---|---|
+| CRNN | 8.3M | 70.9 | 20.6 |
+| PBBN P3B3, as in the paper | 2.5M | 216.5 | 61.8 |
+| PBBN P3B3, `pool_stride` 2 | 2.5M | 93.0 | 24.6 |
+| PBBN P4B2, `pool_stride` 2, CTC head | 2.1M | 54.3 | 15.0 |
+| PBBN P4B2, `pool_stride` 2, BiLSTM and CTC head | 5.0M | 73.0 | 19.2 |
+
+Only the two P4B2 graphs were trained.
+
+### 1.3 Video clips, augmentation, validation and seeds
+
+```yaml
+data:
+  train: [{dataset: lab/Clips@v1, split: train, ids: splits/13/train-sub.txt}]
+  val: [{dataset: lab/Clips@v1, split: train, ids: splits/13/val.txt}]
+  id: path                          # the column matched against the ids files
+  media: video                      # a clip column
+  target: label
+  augment: {hflip: 0.5, brightness: [0.8, 1.2], contrast: [0.8, 1.2], redraw: per_run}
+loss: {type: cross_entropy, logits: head:logits}
+epochs: 5                           # instead of steps
+select: {metric: f1, mode: max}
+seeds: [42, 43, 44, 45, 46]
+```
+
+1. **Clips.** A clip read without decoding (a `video` column of a parquet card, or bytes) is decoded with `tysirai.data.video.decode_video` into uint8 frames `(T, 3, H, W)`. Clips of different lengths go to the graph as a list, so the graph starts with `video.SampleOrPad@1` ([video nodes](video.md)).
+2. **Sample ids.** `ids` names a file with one sample id per line, as written by `scripts/blink_validation_split.py`; only these rows of the split are used, in the order of the split. `data.id` is the column the ids are matched against. An id that no row has is refused. A relative `ids` file, like a relative graph file in `model`, is read from the folder of the recipe file when it is there (a recipe shipped in a pack with its graphs and split files), else from the current folder.
+3. **Augmentation**, training rows only, in this order: a horizontal flip with probability `hflip`, then a brightness factor and a contrast factor drawn uniformly in their ranges (`torchvision.transforms.v2.functional`). A row gets one draw, applied to all frames of a clip. The draw depends only on the seed, the row number in the training rows and, with `redraw: per_epoch`, the epoch; with `per_run` (the default) a row keeps its draw for the whole run. A resumed run therefore gets the same rows as a run that was never stopped. `transforms` adds a list of transforms of `torchvision.transforms.v2` (or `HorizontalFlipSwap` of `tysirai.data.transforms`), each `{name, args}`, applied after the contrast in that order; their random draws come from the same seed, row and epoch, so they are reproduced too. For example `transforms: [{name: RandomRotation, args: {degrees: 10}}]`. A name that is not a v2 transform (or `Lambda`), a transform that gives several images (`FiveCrop`, `TenCrop`), or arguments it refuses, stop the run before the data is read. A transform must give a tensor of the dtype, frames and channels of the image, only its height and width may change (not `ToPILImage` or `Grayscale`); one that does not stops the run at its first batch. With `filter_targets`, an image that a transform resized or cropped is resized back to its size before the transforms, the size the targets were filtered for.
+4. **Epochs.** `epochs` replaces `steps` (one of the two): `epochs` times the number of full batches of the training rows. The schedule decays to zero at the last step.
+5. **Validation.** After every epoch, the validation rows are run without augmentation, and the argmax of `loss.logits` is scored against `target` with the binary metrics of the protocols ([protocols](../reference/protocols.md), Section 11): `accuracy`, `precision`, `recall`, `f1`, `specificity`. With more than two classes, `accuracy` and `f1_macro` (the mean F1 over the classes that are a label or a prediction). With an `l1` or `mse` loss, the values are scored with `mae`. With a `bce` loss (install the `cxr` extra, which brings scikit-learn: `pip install "tysirai[train,vision,cxr]"`), each class is scored with its AUROC (`auroc_0`, `auroc_1`, ... by class index, on the labels 0 and 1), and `auroc_mean` is their mean. A `ctc` loss has no validation. `select.metric` must fit the loss: `mae` for `l1` and `mse` (minimized unless `mode` is given), `auroc_mean` for `bce`, a class metric for `cross_entropy`; a metric that the validation of the model does not give (`f1_macro` with two classes, `f1` with more) stops the run at the first epoch.
+6. **Selection.** With `select`, the model saved in `model/` is the one of the epoch with the best value of `metric` (`mode: max` or `min`); a tie keeps the earlier epoch, and an epoch whose metric is undefined is never chosen. `train.json` names the selected epoch and step.
+7. **Seeds.** With `seeds`, each seed runs as a recipe with that `seed` into its own folder `<out>/seed-<seed>/`. The seed fixes the order of the samples, the augmentation draws and the new weights.
+
+## 2. Output folder
+
+| File | Content |
+|---|---|
+| `recipe.json` | the recipe as it was run |
+| `log.jsonl` | one line per step: `step`, `loss`, `lr` |
+| `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several), read with `weights_only=True` |
+| `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
+| `train.json` | model source, steps, framework version, environment; for a graph file, its git blob id (`graph_blob`) |
+| `graph.blob` | the git blob id of the graph file when the run started; a resume after the file changed is refused |
+| `ids.json` | the sha256 of each `ids` file the run reads, when the run started; a resume after a list changed is refused. `train.json` gives them as `ids` |
+| `val.jsonl` | with validation splits, one line per epoch: `epoch`, `step`, `n` and the metrics of Section 1.3, item 5; a checkpoint is written after each of these epochs |
+
+## 3. Exact resume
+
+The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the random states, so a run stopped and resumed gives the same steps as a run that was never stopped. `--stop-after N` stops after N steps with a checkpoint, for jobs with a time limit; `--resume` continues from the last checkpoint and drops the log and validation lines written after it.
+
+### 3.1 Several GPUs
+
+The same command runs on several GPUs under `accelerate launch` (data parallel, DDP):
+
+```bash
+accelerate launch --multi_gpu --num_processes 4 -m tysirai train recipe.yaml --out runs/crnn
+```
+
+1. Each step takes the same `batch_size` rows of the permutation of the epoch as on one GPU. Each process takes its own slice of them, so no row is read twice in an epoch, and the gradients are averaged over the processes.
+2. The learning rate goes with the global batch: it is the same on one GPU and on several, and for a model without batch normalization or dropout the steps are the same up to floating-point rounding (item 5). A recipe tuned on one GPU runs unchanged when `batch_size` divides evenly over the processes (and over `device_batch_size` times the processes, when set); otherwise the trainer stops with an error before the first step. Use `device_batch_size` when the batch of one process does not fit on its GPU.
+3. The main process writes the log, the checkpoints and the model; every process scores the validation rows.
+4. Every process draws its own random numbers (dropout, for example), from the seed plus its process index. A checkpoint keeps the random states of every process, so a run on several processes resumes exactly when it resumes on the same number of processes, each seeing the same GPUs; on another number it continues with a warning, and its random draws differ from those of an uninterrupted run. A process that sees fewer GPUs than when the checkpoint was written restores the random states of the GPUs it has, with a warning.
+5. Batch normalization and dropout depend on how a step is split. Batch normalization computes its statistics on the rows of one forward pass: per process, and per pass with `device_batch_size`; they are not synchronized. Dropout draws its masks from the random numbers of the process that runs the pass, so the rows of a split step get other masks than in one pass. A model with either (CRNN has batch normalization, the `videomae-mlp` head has dropout) gives other steps on several GPUs or with `device_batch_size` than in one pass on one GPU; a model with neither gives the same steps.
+
+## 4. Limits of this version
+
+1. Several GPUs run data parallel (DDP) only: FSDP and the feature cache of frozen prefixes come later (#209).
+2. Augmentation in the recipe changes the image only: the transforms get no boxes, masks or keypoints, since the trainer reads none.
+3. Validation during training scores classes and single values only; evaluate other tasks (text, detection) with `tysirai evaluate file://<out>/model --protocol ...`.
+
+## 5. Training record on the Hub
+
+A model trained with `tysirai train` and published on Hugging Face can show how it was trained
+on its page:
+
+```bash
+python scripts/training_cards.py tysirai/CRNN-MJST-STR --version v1 --run <out> \
+    --recipe-file src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml --commit <full sha> [--apply]
+```
+
+1. The script checks that the head is the version given and that the run trained it (the
+   SHA-256 of `<out>/model/config.json` and `model.safetensors` are those of the manifest at
+   the head), and that the log reaches the steps of the recipe.
+2. It writes `training.json` (schema `training-record/1`: the recipe as it was run, the recipe
+   file, the code commit, the GPU, CUDA, PyTorch and Python versions, the final loss and the
+   mean of the last 1,000 steps) and the README generated again with a `## Training` section,
+   in one commit. The board results already in the README are kept, and
+   `scripts/board_cards.py` keeps the section.
+3. The hardware is given as versions only (GPU, CUDA, PyTorch, Python), with no host name. A
+   recipe whose model or datasets are not host names (`org/name@version`) is refused, as the
+   recipe is published as it was run; the model may also be a graph file of the repository
+   (`src/tysirai/...`), which the code commit publishes. The recipe file and such a graph must
+   be files of `tysirai/tysirai` at that commit on GitHub, so push the commit first. For such
+   a graph, the blob id that `tysirai train` recorded must equal the blob of the file at the
+   commit: a run that read an edited copy, or that did not record it, is refused. Without
+   `--apply` the script prints the section and writes nothing: read it before publishing. A version whose manifest lists a
+   `training.json` of its own is left unchanged.
+
+## 6. Heads on frozen embeddings (`pairs/1`)
+
+A `pairs/1` recipe trains the head of a verification model on the embeddings of a frozen
+speaker model, with training triplets: a parent, its child and the child of another family,
+with the gender and language codes of the parent and the child. The model is a graph (often a
+stack with the speaker model as a component) that gives `embedding` and the outputs `left` and
+`right` of a head of `tysirai.packs.voice.kinship` ([Voice models](../packs/voice/index.md)):
+
+```yaml
+recipe: pairs/1
+model: graphs/affine.json             # a graph file (relative to the recipe) or a model name
+slots: {speaker: tysirai/ECAPA-Speaker@v1}
+protocol: voice/kinship-matched@v1    # its dataset, key layer and clips name the clips
+split: train
+triplets:                             # in the folder of the protocol
+  file: train/kinshipvoice-matched-train-seed0.csv
+  sha256: ...
+head: head                            # the node trained by its `fit`
+seed: 0
+threads: 8                            # CPU threads of torch during `fit` (default 8)
+settings: {epochs: 15, lr: 0.001}     # passed to `fit`
+```
+
+```bash
+tysirai train recipe.yaml --out runs/affine          # CPU
+tysirai evaluate file://runs/affine/model --protocol voice/kinship-matched@v1
+```
+
+1. The triplets file has the columns `left`, `right`, `negative` (clip names `<key>/<role>`, as
+   in a trials file), `left_gender`, `right_gender`, `left_language` and `right_language`, and
+   is checked against the SHA-256 of the recipe.
+2. Every clip of the file is embedded once (output `embedding`); the head is then trained by
+   its `fit(triplets, seed=..., **settings)` alone, on CPU, from the seed of the recipe, with
+   `threads` torch threads. The thread count, the torch version and, for the null-space
+   projection, the number of BLAS threads (the head uses one) change the weights in the last
+   bits, and some heads move by up to 0.02 EER with them; embeddings that differ in the last
+   bits move them by up to 0.023 EER on KinshipVoice. With torch 2.7.1, 8 threads and the
+   embeddings of the paper, the heads give the KinshipVoice numbers exactly, except the
+   TripletNet, which standardizes test negatives differently ([Voice models](../packs/voice/index.md),
+   Section 4: up to 0.006 EER).
+3. The output folder holds `recipe.json`, `train.json` (the model, the slots, the seed, the
+   triplets file, the framework version, the environment and what `fit` returned) and
+   `model/`. There is no resume: a head trains in seconds to minutes.
+4. `tysirai.train.pairs.train_pairs` takes `seed` and `slots` to override the recipe, and
+   `embeddings` (clip name to embedding) to train on embeddings computed elsewhere.
+
+## 7. Linear probe (`probe/1`)
+
+A `probe/1` recipe fits a logistic regression on the features of a frozen encoder, the
+evaluation of pathology foundation models ([protocols](../reference/protocols.md), Section 15). It needs
+scikit-learn (`pip install "tysirai[train,report]"`) and runs with `tysirai train`:
+
+```yaml
+recipe: probe/1
+model: tysirai/<encoder>@v1          # a model name, a file:// folder, or a graph file
+features: encoder:features           # the node:port read as features, (B, D)
+data:
+  train: [{dataset: tysirai/NCT-CRC-HE-Cls@v1, split: train}]
+  val: []                            # empty: `holdout` of the training rows choose C
+  media: image
+  target: tissue
+classes: 9                           # the targets are the class numbers 0 to classes - 1
+labels: multiclass                   # or multilabel: each target is a list of classes 0/1
+C: [0.001, 0.01, 0.1, 1.0, 10.0]
+select: balanced_accuracy            # or accuracy, f1_macro; auroc_mean for multilabel
+holdout: 0.1
+holdout_group: null                  # or a regex on the sample id, for example '(\d{8})_'
+max_iter: 1000
+seed: 0
+task: medical/classification/multiclass  # of the saved graph; default: the encoder's
+```
+
+1. Features. The encoder runs once on each split, frozen, and its output is cached in `TYSIRAI_CACHE/features/<key>.npz` (`tysirai.train.features`). The key is the SHA-256 of the graph and weights of the encoder, its node types as resolved (with their versions), the output read, the card and files of the split, and the media and target read; a change of any of them gives a new file. The split is read on every call, so the copy is checked and the labels are those the reader gives now; only the features come from the cache, and only when their sample ids match. The output must come from nodes the model runs (the public graph); a node outside it would get state that was not loaded, and is refused.
+2. Fit. The features are standardized with the mean and standard deviation of the training rows, then scikit-learn `LogisticRegression` (L-BFGS) is fitted for each `C` on the training rows without the validation rows: the `val` splits, or `holdout` of the training rows drawn with `seed`. With `holdout_group`, a regex on the sample id, the holdout takes whole groups (the first group of the regex names the group of a row; `(\d{8})_` gives the patient of an NIH ChestX-ray14 image), drawn until they hold `holdout` of the rows, so no group is on both sides; a sample id without a match stops the fit. A `val` row that is also a training row (same card and version, split and sample id), or a row read twice, stops the fit. The `C` with the best `select` on the validation rows is kept (the first on ties), and the head is fitted again with it on all training rows.
+3. Model. The standardization is folded into the linear layer, so `OUT/model` is the encoder graph and one `cls.LinearHead@1` node (`probe`) reading the raw features, with the outputs `cls:logits`, `cls:probs` and `cls:label`, and the task `task` when the recipe gives one (an encoder graph usually has an embedding task); it is evaluated and published as any graph model. `OUT/probe.json` records the recipe, the score of each `C`, the `C` kept, the cache keys of the features and the environment. Both are written in a staging folder next to `OUT`, which is then renamed to `OUT`, so a stopped fit leaves no model without its record. An unreadable cache file is computed again.
+4. Multi-label targets (`labels: multilabel`, for example the 14 findings of NIH ChestX-ray14). Each target is a list of `classes` values 0 or 1. One binary `LogisticRegression` per class is fitted on the same standardized features (a class with one value in the training rows gets the constant logit of that value), `C` is chosen by `auroc_mean`, the mean of the per-class AUROCs on the validation rows (`select: auroc_mean` is required, and allowed only here), and the head is `cls.MultiLabelHead@1`, with the outputs `multilabel:logits` and `multilabel:probs` (the sigmoid of each logit).
+5. There is no augmentation and no resume: the features are those of the images as stored. Tests: `tests/unit/test_probe.py`.

@@ -3,7 +3,7 @@
 # DTR's (`identical`) and of samples right or wrong in both (`same_result`), over the 63,840
 # samples of str/benchmark@v1, as floors measured on 2026-12-07 and rounded down to 0.1 point.
 # A run below a floor fails tests/fidelity/test_str_dtr.py. `reason` says why the model is not
-# identical; the causes are those of docs/str-results.md, section 3.
+# identical; the causes are those of docs/packs/str/results.md, section 3.
 #
 # The models converted from their original releases (MGP-STR, PARSeq, CLIP4STR, MAERec, ABINet)
 # are not here: DTR used other weights or code for them, and they are checked against their
@@ -13,18 +13,18 @@ protocol: str/benchmark@v1
 reasons:
   input_range: &input_range >-
     Input range: trained on images in [-1, 1]; DTR fed [0, 1] and TysirAI uses
-    normalize [0.5, 0.5] (docs/str-results.md, section 3, item 1).
+    normalize [0.5, 0.5] (docs/packs/str/results.md, section 3, item 1).
   moran: &moran >-
     MORAN test mode: the rectification runs in its deterministic test mode; DTR ran the random
-    training mode (docs/str-results.md, section 3, item 2).
+    training mode (docs/packs/str/results.md, section 3, item 2).
   dtr_version: &dtr_version >-
     Same mean word accuracy as DTR within 0.01 point; the remaining differences, on hard
     samples (mostly SVHN and Union14M), most likely come from DTR's file: on 90 checked samples
     the current DTR code with the same weights gives our prediction on 86 and the file's on 4
-    (docs/str-results.md, Section 3).
+    (docs/packs/str/results.md, Section 3).
   bfloat16: &bfloat16 >-
     Generation in bfloat16 on other GPUs and software versions than DTR; the mean differs by
-    at most 0.07 point (docs/str-results.md, section 3).
+    at most 0.07 point (docs/packs/str/results.md, section 3).
 models:
   # file: the DTR prediction file (str_predictions.jsonl holds the STR models, by their name)
   VGG-CTC-STR: {file: str_predictions.jsonl, identical: 0.701, same_result: 0.927, reason: *input_range}

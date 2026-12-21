@@ -20,7 +20,7 @@
 
 **One framework from research to deployment.** TysirAI loads the major datasets of a field in a uniform way, runs old and new models (including vision-language models) under one protocol, trains new methods with little code, and reports results that are traceable to their predictions.
 
-> **Status:** early development. v0.1.4 adds a histopathology pack (24 models on NCT-CRC-HE and PatchCamelyon: Midnight-12k, TIAToolbox, QuiltNet and the linear probes of five gated pathology encoders, two boards and a Space), single-label protocols and boards, the linear probe recipe `probe/1` with a feature cache, RAD-DINO with a linear probe on NIH ChestX-ray14, recipes that start from a pretrained checkpoint through a weight map, and the blink recipes of the BlinkVideoMAE paper. v0.1.3 adds a chest X-ray pack (six classifiers checked against their original code, zero-shot VLMs, a board and a Space), visual question answering with the medical VQA pack (VQA-RAD and SLAKE boards), `tysirai export` to ONNX and TensorFlow Lite, a GitHub Action, multi-GPU training with DDP, and lists the MCP server in the MCP Registry. v0.1.2 trains the kinship heads of the voice pack on frozen speaker embeddings (`pairs/1` recipes, with the KinshipVoice card and protocols), adds binary classification metrics, video preprocessing and the blink pack, and trains on video clips with validation and checkpoint selection. v0.1.1 runs graphs as pipelines and services: `tysirai run` runs a graph file with a video or camera source and file or window sinks, serve mode answers many clients with one graph and batches their items, `tysirai doctor` checks a machine and a stack before a run, and nodes can be placed on several devices of any vendor. Stacks gain split and merge nodes and oracle components, and a voice pack adds audio input, speaker models and verification protocols. v0.1.0 added training and composition. `tysirai train` trains a graph from a recipe: CRNN and two PBBN models retrained on MJSynth and SynthText are published with their training records ([training](https://github.com/tysirai/tysirai/blob/main/docs/training.md)). `tysirai.build` composes stacks of published components, such as a face stack with detection, tracking, quality and age, and a prefix cache shares the steps that protocols have in common. The [Facial Age Estimation Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard) ranks the age models on the official releases of the datasets. Benchmarks name and cite the splits of a dataset, and segmentation metrics come with the ISIC lesion segmentation cards. [Stability](https://github.com/tysirai/tysirai/blob/main/docs/stability.md) says what users can rely on from this version. The earlier versions are in the [changelog](https://github.com/tysirai/tysirai/blob/main/CHANGELOG.md).
+> **Status:** early development. v0.1.4 adds a histopathology pack (24 models on NCT-CRC-HE and PatchCamelyon: Midnight-12k, TIAToolbox, QuiltNet and the linear probes of five gated pathology encoders, two boards and a Space), single-label protocols and boards, the linear probe recipe `probe/1` with a feature cache, RAD-DINO with a linear probe on NIH ChestX-ray14, recipes that start from a pretrained checkpoint through a weight map, and the blink recipes of the BlinkVideoMAE paper. v0.1.3 adds a chest X-ray pack (six classifiers checked against their original code, zero-shot VLMs, a board and a Space), visual question answering with the medical VQA pack (VQA-RAD and SLAKE boards), `tysirai export` to ONNX and TensorFlow Lite, a GitHub Action, multi-GPU training with DDP, and lists the MCP server in the MCP Registry. v0.1.2 trains the kinship heads of the voice pack on frozen speaker embeddings (`pairs/1` recipes, with the KinshipVoice card and protocols), adds binary classification metrics, video preprocessing and the blink pack, and trains on video clips with validation and checkpoint selection. v0.1.1 runs graphs as pipelines and services: `tysirai run` runs a graph file with a video or camera source and file or window sinks, serve mode answers many clients with one graph and batches their items, `tysirai doctor` checks a machine and a stack before a run, and nodes can be placed on several devices of any vendor. Stacks gain split and merge nodes and oracle components, and a voice pack adds audio input, speaker models and verification protocols. v0.1.0 added training and composition. `tysirai train` trains a graph from a recipe: CRNN and two PBBN models retrained on MJSynth and SynthText are published with their training records ([training](https://github.com/tysirai/tysirai/blob/main/docs/guides/training.md)). `tysirai.build` composes stacks of published components, such as a face stack with detection, tracking, quality and age, and a prefix cache shares the steps that protocols have in common. The [Facial Age Estimation Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard) ranks the age models on the official releases of the datasets. Benchmarks name and cite the splits of a dataset, and segmentation metrics come with the ISIC lesion segmentation cards. [Stability](https://github.com/tysirai/tysirai/blob/main/docs/reference/stability.md) says what users can rely on from this version. The earlier versions are in the [changelog](https://github.com/tysirai/tysirai/blob/main/CHANGELOG.md).
 
 ## Install
 
@@ -72,10 +72,10 @@ tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --device cuda
 ```
 
 TysirAI hosts no data: the dataset cards say where each dataset comes from and under which
-terms ([docs/data.md](docs/data.md)). A run keeps every prediction and is identified by what
-was evaluated ([docs/evaluation.md](docs/evaluation.md)). The results of the 30 models (22 STR models and 8 VLMs) are on
+terms ([docs/guides/data.md](docs/guides/data.md)). A run keeps every prediction and is identified by what
+was evaluated ([docs/guides/evaluation.md](docs/guides/evaluation.md)). The results of the 30 models (22 STR models and 8 VLMs) are on
 the [Scene Text Recognition Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard)
-([docs/str-results.md](docs/str-results.md)).
+([docs/packs/str/results.md](docs/packs/str/results.md)).
 
 ## Quickstart
 
@@ -111,7 +111,7 @@ model.save_pretrained("my-classifier")  # config.json, model.safetensors, tysira
 same = GraphModel.from_pretrained("my-classifier")
 ```
 
-More in [docs/quickstart.md](docs/quickstart.md) and [docs/graph-format.md](docs/graph-format.md).
+More in [docs/start/quickstart.md](docs/start/quickstart.md) and [docs/reference/graph-format.md](docs/reference/graph-format.md).
 
 ## What it will do
 
@@ -125,7 +125,7 @@ More in [docs/quickstart.md](docs/quickstart.md) and [docs/graph-format.md](docs
 ## First domains
 
 1. Scene text recognition: 22 STR models and 8 VLMs (zero-shot) on the 18 test sets of `str/benchmark@v1` ([Scene Text Recognition Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard)); 13 dataset cards.
-2. Age estimation: MiVOLO v2, 5 VLMs zero-shot and a FairFace age-group model on the real-age and age-group protocols of AgeDB, CACD, FG-NET and UTKFace ([results](https://github.com/tysirai/tysirai/blob/main/docs/age-results.md)); 7 dataset cards and 10 protocols.
+2. Age estimation: MiVOLO v2, 5 VLMs zero-shot and a FairFace age-group model on the real-age and age-group protocols of AgeDB, CACD, FG-NET and UTKFace ([results](https://github.com/tysirai/tysirai/blob/main/docs/packs/age/results.md)); 7 dataset cards and 10 protocols.
 3. Face detection: YuNet, RetinaFace MobileNet-0.25, CenterFace and Ultra-Light RFB-640 on `face/wider@v1`, the WIDER FACE validation set ([Face Detection Leaderboard](https://huggingface.co/spaces/tysirai/Face-Detection-Leaderboard)); 1 dataset card and 1 protocol.
 
 ## Contributing

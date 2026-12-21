@@ -15,7 +15,7 @@ tasks:
       prompt: [chat]
       generate: [vlm]
       parser: [word]
-# Methods, each with its paper (see docs/str-results.md):
+# Methods, each with its paper (see docs/packs/str/results.md):
 # crnn: Shi, Bai and Yao, TPAMI 2017. aster: Shi et al., TPAMI 2019. moran: Luo, Jin and Sun,
 # Pattern Recognition 2019. dan: Wang et al., AAAI 2020. srn: Yu et al., CVPR 2020.
 # abinet: Fang et al., CVPR 2021. parseq: Bautista and Atienza, ECCV 2022. mgp_str: Wang et al.,

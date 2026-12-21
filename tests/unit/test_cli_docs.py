@@ -1,4 +1,4 @@
-"""docs/cli.md lists every command of the command line."""
+"""docs/reference/cli.md lists every command of the command line."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import typer
 
 from tysirai.cli.main import app
 
-DOC = Path(__file__).resolve().parents[2] / "docs" / "cli.md"
+DOC = Path(__file__).resolve().parents[2] / "docs" / "reference" / "cli.md"
 
 
 def _commands(command: object, prefix: str = "") -> list[str]:
@@ -26,4 +26,4 @@ def test_every_command_is_in_the_cli_page() -> None:
     commands = _commands(typer.main.get_command(app))
     assert {"validate", "describe", "render", "models get"} <= set(commands)
     missing = [c for c in commands if f"`tysirai {c}" not in text]
-    assert not missing, f"docs/cli.md does not list {missing}"
+    assert not missing, f"docs/reference/cli.md does not list {missing}"

@@ -11,7 +11,7 @@ fidelity set of 8 synthetic grayscale images and the card. `scripts/cxr_xrv_orig
 then runs the original library on the same images.
 
 The weights of TorchXRayVision are under CC BY 4.0 (its LICENSE, since 2026-12-09), so they are
-published with the card (v3); v1 and v2 were `rebuild` repositories (docs/rebuild.md). Before
+published with the card (v3); v1 and v2 were `rebuild` repositories (docs/guides/rebuild.md). Before
 a folder is promoted, the staged weights must equal, tensor by tensor, the release file of
 TorchXRayVision in `ORIGINALS_DIR`, checked by its SHA-256 (`ORIGINALS`). The DenseNet files
 pickle the whole network: they are read with `module=True`, without running the classes of

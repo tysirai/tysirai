@@ -1,0 +1,187 @@
+# Dataset cards
+
+Every dataset of a catalog has a card, `card.yaml`. The project hosts no data: a card says
+where the data comes from, under which terms, what a sample and its labels are, which splits
+exist with their sizes, and which copies of the data are known (variants), with the SHA-256 of
+every file. The data scanner recognizes a local copy from its variant.
+
+A catalog is a folder with one sub-folder per dataset, named after the dataset:
+`catalog/datasets/IIIT5K-STR/card.yaml` holds `tysirai/IIIT5K-STR`.
+
+## 1. Fields
+
+| Field | Content |
+|---|---|
+| `card` | Card schema version, `dataset-card/2`. A `dataset-card/1` card (without manifests) is read as `/2`. |
+| `name`, `version` | Logical name `org/name` and frozen version `v1`, `v2`, ... |
+| `title` | Name of the dataset as its authors write it. |
+| `tasks` | Tasks the dataset serves, for example `str/recognition`. |
+| `lineage` | `paper`, `source` (official page) and `images` (origin of the images, when another collection provides them). `[CITATION NEEDED]` if not checked. |
+| `license` | The terms of the data as the official source states them: `name`, `url` (where they were read), `redistribution` and `commercial` (`allowed`, `forbidden` or `unstated`), and `checked` (date). |
+| `acquire` | How to obtain the data from its official source: `access` (`open`, `request_form`, `license_agreement`, `credentialed`), `source`, `instructions`. |
+| `governance` | `status` (`active`, `deprecated`, `withdrawn`, `restricted`), `access` (`public`, `licensed`, `credentialed`, `local_only`), `allowed_uses` (for example `research`, `no_redistribution`), `personal_data`. |
+| `samples` | `id`, the rule of the stable `sample_id` (for example `{split}/{row}`), and `media`, the media names and their data types. |
+| `layers` | One entry per kind of label: `level` (`sample`, `instance`, ...), semantic `type` (for example `text.labels`), `scheme` (what was annotated and how), `coverage` (share of samples with the label), `sensitive`. |
+| `splits` | One entry per split: `size` (number of samples), `official` (defined by the authors) and an optional `note`. |
+| `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format` (`parquet`, `image-folder`, `records`), `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file), or a `manifest` that lists them (Section 5). |
+| `notes` | Facts a user should know, such as a fix applied when reading, a quirk of a copy, or terms of the authors: one line each (optional). |
+
+The checks report every problem with its field path. Besides the types and the closed values
+above, they require that the name has no version, that each variant lists only splits of the
+card and files it hashes, that each file path stays inside the variant, and that the columns of
+each variant cover exactly the media and the layers.
+
+`license.redistribution` is what the terms say, not what the hosts of the copies do. A card of
+data whose terms do not allow redistribution says `no_redistribution` in
+`governance.allowed_uses`, and such data is never copied to the hosts of the project.
+
+## 2. Example
+
+```yaml
+card: dataset-card/2
+name: tysirai/Toy-STR
+version: v1
+title: Toy words
+tasks:
+- str/recognition
+lineage:
+  paper: '[CITATION NEEDED]'
+  source: https://example.org
+license:
+  name: CC-BY-4.0
+  url: https://example.org/terms
+  redistribution: allowed
+  commercial: allowed
+  checked: '2026-12-03'
+acquire:
+  access: open
+  source: https://example.org
+governance:
+  status: active
+  access: public
+  allowed_uses:
+  - research
+samples:
+  id: '{split}/{row}'
+  media:
+    image: image
+layers:
+  text:
+    level: sample
+    type: text.labels
+    scheme: word transcription, case as written in the source
+splits:
+  test:
+    size: 2
+variants:
+  hf-mirror:
+    host: huggingface
+    repo: org/toy
+    revision: 0123456789abcdef0123456789abcdef01234567
+    format: parquet
+    columns:
+      image: image
+      text: text
+    splits:
+      test:
+      - data/test-00000-of-00001.parquet
+    files:
+      data/test-00000-of-00001.parquet: '0000000000000000000000000000000000000000000000000000000000000000'
+```
+
+## 3. Python
+
+```python
+from tysirai.catalog.cards import DatasetCard, load_catalog
+
+card = DatasetCard.load("catalog/datasets/IIIT5K-STR")
+cards = load_catalog("catalog/datasets")  # every card, keyed by name; CardError lists all problems
+```
+
+## 4. The STR catalog
+
+The cards of `catalog/datasets/` are built by `scripts/str_datasets.py` from
+`catalog/configs/str/datasets.yaml` (the facts we checked: titles, papers, sources, terms) and from the
+Hugging Face mirrors (revision, SHA-256 of every file, rows of every split, counted from the
+parquet footers). The script compares each split size with the size the mirror declares and with
+the size stated in the configuration; `--check` compares the cards in the catalog with a new
+build.
+
+The terms of each dataset are listed in [STR dataset licenses](../packs/str/dataset-licenses.md).
+
+## 5. Manifests
+
+A variant with many files, such as a folder of images, lists them in a manifest next to the
+card instead of in the card:
+
+```yaml
+variants:
+  aligned:
+    format: image-folder
+    labels: age.utkface
+    columns: {image: path, age: age}
+    manifest:
+      path: manifests/aligned.tsv
+      sha256: <SHA-256 of the manifest>
+```
+
+The manifest is a TSV file with the header `split`, `path`, `sha256` and one row per file, in
+reading order. A file of no split, such as an annotation file, has an empty split.
+`DatasetCard.load` checks the manifest against its SHA-256 and reads it into the files and the
+splits of the variant, so the scanner and the loaders see the same variant as with files listed
+in the card. A manifest holds file names and SHA-256 only, never image content.
+
+`scripts/make_manifest.py` writes the manifest of a local copy and prints its SHA-256. It needs
+only the Python standard library, so it runs where the data is:
+
+```bash
+python scripts/make_manifest.py ROOT --out aligned.tsv --split all='UTKFace/*.jpg'
+```
+
+Run it on a copy of the official release. A copy cropped, resized or renamed by another pipeline
+is a variant only when the card states how it was derived, in a note that names the variant;
+results on such a variant are labelled with it and are not compared with results on the release.
+
+The labels of a folder of images come from the label reader that the variant names (`labels`),
+registered by a pack with `tysirai.data.loaders.register_labels`. The media column is `path`
+(the image file); the layer columns are the fields of the reader.
+
+A `records` variant is for data whose samples are not one per file, such as several questions
+about one image (SLAKE). The records reader that the variant names (`labels`), registered by a
+pack with `tysirai.data.loaders.register_records`, reads the files of a split and gives one row
+per sample; an image column holds the path of a file of the split, so every image is checked
+against the manifest like the other files. The number of rows must be the size of the split in
+the card, and `sample_id` is `{split}/{row}`. The medical VQA pack gives `medvqa.slake`.
+
+## 6. The age catalog
+
+The age cards (`*-Age`) were written from the official sources read on 2026-12-05; the terms are
+listed in [Age dataset licenses](../packs/age/dataset-licenses.md). Split sizes come from the authors or
+from the official split files; a count from another source is said in the note of the split.
+
+The age pack reads the labels and the splits from pinned public files (`tysirai.packs.age.labels`):
+the split files of Paplham and Franc (CVPR 2024) for AgeDB, CACD, APPA-REAL, FG-NET and UTKFace,
+and the CSV files of IMDB-Clean. AgeDB and UTKFace have their 10 folders as splits (`folder0` to
+`folder9`), CACD their `train`, `valid` and `test` folders.
+
+The split file of APPA-REAL has the apparent age only, rounded to a year, with the population
+standard deviation of the votes. The real age comes from the copy: the files `gt_avg_<split>.csv`
+of the release, and the extended annotations (gender, race, makeup, time, happiness) from the
+files `allcategories_<split>.csv` of their separate archive, anywhere under the root of the copy.
+Each file is checked against the SHA-256 of the official one. Without these files the real age is
+empty. The apparent age stays that of the split file, so the
+results of `age/appa-real@v1` do not change.
+
+The split of each image of a copy is written by the pack, then given to the manifest script:
+
+```bash
+python -m tysirai.packs.age.labels AgeDB > agedb-splits.tsv
+python scripts/make_manifest.py ROOT --out agedb.tsv --assign agedb-splits.tsv
+```
+
+A derived copy that only its owner holds is declared in a private catalog (a catalog folder of
+the configuration, read before the core catalog): a copy of the card with the variant, its
+manifest and its notes. The maintainer's results labelled `crops-2021` on AgeDB, CACD, FG-NET
+and UTKFace were made this way, on face crops following the protocol of Bekhouche et al. (Expert
+Systems with Applications 80, 297-310, 2017); the public cards say so in a note. The crops and
+their manifests are not distributed.
