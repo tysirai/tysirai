@@ -6,12 +6,14 @@ Built on: hashlib (standard library).
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import shutil
-import warnings
 from pathlib import Path, PurePosixPath
 
 from tysirai.core.model import IntegrityError
+
+logger = logging.getLogger(__name__)
 
 CHUNK = 1 << 20
 
@@ -91,9 +93,9 @@ def commit_folder(tmp: Path, target: Path, expected: dict[str, str]) -> None:
         check_files(target, expected)  # raises IntegrityError if the other copy is damaged
         shutil.rmtree(tmp, ignore_errors=True)
         if tmp.exists():
-            warnings.warn(
-                f"could not remove the extra download {tmp.name} in {target.parent.name}",
-                stacklevel=2,
+            # a log line, not a warning: warnings set to errors must not fail a good fetch
+            logger.warning(
+                "could not remove the extra download %s in %s", tmp.name, target.parent.name
             )
 
 
