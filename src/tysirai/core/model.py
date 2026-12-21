@@ -25,7 +25,6 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
@@ -286,11 +285,10 @@ def verify_folder(folder: Path) -> dict[str, Any]:
 
 
 def _framework_version() -> str:
-    """Installed version of the `tysirai` distribution, read from its metadata."""
-    try:
-        return version("tysirai")
-    except PackageNotFoundError:  # running from a source tree without installation
-        return "0.0.0+unknown"
+    """The version of the code that runs (that of the checkout in a source tree, #418)."""
+    from tysirai import __version__
+
+    return __version__
 
 
 def _sha256(path: Path) -> str:
