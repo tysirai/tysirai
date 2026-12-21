@@ -62,6 +62,11 @@ PRETRAINING = (
     "those of an encoder that never saw the test images."
 )
 RESEARCH = "RAD-DINO is shared for research purposes only (its README); not for clinical use."
+VERSION = "v2"  # v1: the same files; its card named the NIH pretraining images only in a note
+NIH = "tysirai/NIH-ChestXray14-Cls"  # no version: all releases hold the 112,120 images
+PRETRAIN = [  # the pretraining set of the README; NIH by its dataset name, so boards see it
+    {"dataset": d, "role": "pretrain"} for d in ("MIMIC-CXR", "CheXpert", NIH, "PadChest", "BRAX")
+]
 
 
 def graph(config: dict[str, Any]) -> dict[str, Any]:
@@ -154,17 +159,14 @@ def stage_encoder(snapshot: Path, staging: Path) -> None:
         make_card(
             folder,
             name=f"tysirai/{NAME}",
-            version="v1",
+            version=VERSION,
             licenses={"code": "Apache-2.0", "weights": "MIT", "training_data": "mixed"},
             lineage={
                 "paper": PAPER,
                 "original_code": f"https://huggingface.co/{REPO}",
                 "original_weights": f"https://huggingface.co/{REPO}/resolve/{COMMIT}/"
                 "model.safetensors",
-                "training_data": [
-                    {"dataset": d, "role": "pretrain"}
-                    for d in ("MIMIC-CXR", "CheXpert", "NIH ChestX-ray14", "PadChest", "BRAX")
-                ],
+                "training_data": PRETRAIN,
             },
             fidelity={"set": "fidelity", "tolerances": TOLERANCES},
             notes=[
@@ -261,7 +263,7 @@ def stage_probe(fit: Path, scores: Path, encoder: Path, staging: Path) -> None:
         make_card(
             partial,
             name=f"tysirai/{PROBE}",
-            version="v1",
+            version=VERSION,
             licenses={
                 "code": "Apache-2.0",
                 "weights": "MIT",
@@ -273,7 +275,7 @@ def stage_probe(fit: Path, scores: Path, encoder: Path, staging: Path) -> None:
                 "original_weights": f"https://huggingface.co/{REPO}/resolve/{COMMIT}/"
                 "model.safetensors",
                 "training_data": [
-                    {"dataset": "the pretraining set of microsoft/rad-dino", "role": "pretrain"},
+                    *PRETRAIN,
                     {
                         "dataset": DATASET,
                         "role": "train",
@@ -284,7 +286,7 @@ def stage_probe(fit: Path, scores: Path, encoder: Path, staging: Path) -> None:
             },
             fidelity={"set": "fidelity", "tolerances": PROBE_TOLERANCES},
             notes=[
-                f"The encoder tysirai/{NAME}@v1 (unchanged) and a linear head for the 14 "
+                f"The encoder tysirai/{NAME}@{VERSION} (unchanged) and a linear head for the 14 "
                 f"findings of NIH ChestX-ray14, fitted by the TysirAI recipe probe/1: {RECIPE}.",
                 "Head: one scikit-learn logistic regression per finding on standardized "
                 f"features (the standardization folded into the head), C = {record['C']:g}, "
