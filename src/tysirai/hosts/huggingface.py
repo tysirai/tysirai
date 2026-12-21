@@ -56,6 +56,7 @@ from tysirai.hosts.integrity import (
     check_bytes,
     check_files,
     check_relative,
+    commit_folder,
     manifest,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
@@ -210,7 +211,7 @@ class HuggingFaceHost:
             _write_manifest(tmp / MANIFEST, resolved.version, resolved.files, resolved.revision)
             for leftover in tmp.glob(".cache"):
                 shutil.rmtree(leftover, ignore_errors=True)
-            os.replace(tmp, target)
+            commit_folder(tmp, target, resolved.files)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise

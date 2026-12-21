@@ -6,6 +6,8 @@ Built on: hashlib (standard library).
 from __future__ import annotations
 
 import hashlib
+import os
+import shutil
 from pathlib import Path, PurePosixPath
 
 from tysirai.core.model import IntegrityError
@@ -74,6 +76,19 @@ def check_files(folder: str | Path, expected: dict[str, str]) -> None:
         actual = sha256_file(file)
         if actual != digest:
             raise IntegrityError(f"{rel} does not match its recorded SHA-256")
+
+
+def commit_folder(tmp: Path, target: Path, expected: dict[str, str]) -> None:
+    """Move a checked download `tmp` into place as `target`. When another process put a
+    complete copy there first (two runs fetching the same version at once), keep that copy,
+    after checking its files, and drop `tmp`."""
+    try:
+        os.replace(tmp, target)
+    except OSError:
+        if not target.is_dir():
+            raise
+        check_files(target, expected)  # raises IntegrityError if the other copy is damaged
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def check_relative(rel: str) -> None:

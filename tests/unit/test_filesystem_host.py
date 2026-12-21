@@ -198,3 +198,37 @@ def test_read_one_file(host: FilesystemHost, tmp_path: Path) -> None:
     assert not (tmp_path / "cache" / "tysirai").exists()  # nothing else fetched
     with pytest.raises(IntegrityError, match="not a file of the version"):
         host.read_file(v1, "other.bin")
+
+
+def test_two_processes_fetch_the_same_version(tmp_path: Path) -> None:
+    """A second fetch that finishes while the first still downloads: the first keeps the
+    finished copy, after checking it, instead of failing on the rename."""
+    host = FilesystemHost("test", str(tmp_path / "store"), cache=tmp_path / "cache")
+    host.publish(make_folder(tmp_path / "src"), "tysirai/toy", "v1")
+    resolved = host.resolve("tysirai/toy", "v1")
+    other = FilesystemHost("test", str(tmp_path / "store"), cache=tmp_path / "cache")
+    get_file = host.fs.get_file
+    raced: list[Path | None] = []
+
+    def slow_get_file(src: str, dest: str) -> None:
+        if not raced:  # the first call only; both hosts share one fsspec filesystem
+            raced.append(None)
+            raced[0] = other.fetch(resolved)  # finishes first
+        get_file(src, dest)
+
+    host.fs.get_file = slow_get_file
+    folder = host.fetch(resolved)
+    assert folder == raced[0]
+    assert (folder / "sub" / "model.bin").read_text(encoding="utf-8") == "weights"
+    assert not any((tmp_path / "cache").rglob(".tmp-*"))
+
+
+def test_a_damaged_copy_of_another_process_is_refused(tmp_path: Path) -> None:
+    from tysirai.hosts.integrity import commit_folder
+
+    tmp, target = tmp_path / ".tmp-x", tmp_path / "v1"
+    make_folder(tmp)
+    make_folder(target, "damaged")
+    expected = {"sub/model.bin": "0" * 64}
+    with pytest.raises(IntegrityError):
+        commit_folder(tmp, target, expected)
