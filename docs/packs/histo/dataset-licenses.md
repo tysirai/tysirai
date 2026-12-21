@@ -1,9 +1,10 @@
 # Histopathology dataset licenses
 
 The terms of the datasets of this pack, as the `license` of their catalog cards
-records them, with the date each was checked against its official source. TysirAI
-hosts none of this data; the published dataset cards hold no data. "Unstated" means
-that the source states nothing on the point: it does not mean that the use is allowed.
+records them, with the source the card links and the date it was checked. A card says
+when that source is not the official page (SLAKE, for example). TysirAI hosts none of
+this data; the published dataset cards hold no data. "Unstated" means that the source
+states nothing on the point: it does not mean that the use is allowed.
 
 | Dataset | Terms | Redistribution | Commercial use | Checked |
 |---|---|---|---|---|
