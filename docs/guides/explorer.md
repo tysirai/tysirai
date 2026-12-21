@@ -5,6 +5,10 @@ app: each image with its label, the prediction of the model and the per-sample m
 so the errors of a model can be sorted, filtered and looked at. It is a local tool: the images
 come from your own copy of each dataset, and nothing is uploaded.
 
+FiftyOne needs OpenCV 4 and the `face` extra OpenCV 5, so `ui` and `face` are installed in two
+environments. The explorer does not run models: it shows the runs of the face boards from an
+environment without `face`.
+
 ```bash
 pip install "tysirai[ui]"
 tysirai runs list                                     # the run ids
