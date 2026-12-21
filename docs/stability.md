@@ -33,3 +33,33 @@ Before v0.1.0, releases 0.0.x made no such promise.
 2. The release test (`TYSIR.md`, Section 5.11.5, item 4): the lab server evaluates every board model again on its reference datasets and compares the metrics with its card and with the current board snapshot. Board numbers come from CUDA runs.
 3. `CHANGELOG.md` lists every deprecation and removal of the release.
 4. The documentation site is built from the release commit (`uv run --group docs zensical build`) and published at [tysirai.com/docs](https://tysirai.com/docs/) by the pull request that updates the website for the release.
+
+## 5. Packs
+
+Every pack has a status. A **maintained** pack is checked again after every breaking change of the framework. An **archived** pack is frozen at its last version: it stays installable and gets no fixes. A **parked** pack waits on someone outside the project; its code on `main` is tested like the rest, and its missing parts (models, results, board) come when the blocker is cleared.
+
+| Pack | Status | Blocker |
+|---|---|---|
+| `str` | maintained | |
+| `age` | maintained | |
+| `face` | maintained | |
+| `cxr` | maintained | |
+| `medvqa` | maintained | |
+| `histo` | maintained | |
+| `retina` | maintained | |
+| `voice` | parked | the kinship results wait for the paper |
+| `seg` | parked | the ISIC segmentation models wait for their authors |
+| `blink` | parked | the dataset terms: HUST-LBEW is gated and for research only, Epan-EyeBlink2 is CC BY-NC 4.0 (#373) |
+
+A pack is archived only by a decision of the maintainer, listed in `CHANGELOG.md`.
+
+## 6. Version 1.0
+
+Version 1.0 freezes four contracts, under the rules of Sections 2 and 3:
+
+1. the graph format `graph/1`;
+2. the dataset card and the model card;
+3. the protocol and the run folder, so that the results of old runs stay comparable;
+4. the public API of Section 1, extended to `tysirai.build` and `tysirai.train`, and the command line.
+
+Packs, published models and boards have versions of their own and are not part of this promise. Neither are the deployment features (`tysirai export`, the `stream` and `serve` modes), which can change in any minor release until they have users who depend on them.
