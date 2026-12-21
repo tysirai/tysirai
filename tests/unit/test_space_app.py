@@ -76,6 +76,10 @@ async function serve(space, sha, models, edition = "main") {
 }
 const shown = () => state.rows.map((r) => r.model).join(",");  // RAD rows: a; SLAKE rows: b, c
 const options = () => els.edition.children.map((c) => c.textContent);
+const edition = (name) => {  // the Edition selector: its value changes, then the event
+  els.edition.value = name;
+  return els.edition.onchange({ target: { value: name } });
+};
 const choose = (i) => {  // the Board selector
   els.board.value = String(i);
   return els.board.onchange({ target: { value: String(i) } });
@@ -93,8 +97,9 @@ const { state, start } = require(process.argv[4]);
   assert.strictEqual(els.status.textContent, "");
 
   // 1. a late reply after a switch: an edition of RAD is loading when SLAKE is chosen
-  els.edition.onchange({ target: { value: "2026.1" } });
+  edition("2026.1");
   choose(1);
+  assert.strictEqual(shown(), "");  // the rows of RAD are off the page at once
   assert.strictEqual(els.edition.disabled, true);
   await answer(`${repo(slake)}/refs`, { tags: [{ name: "2026.2" }] });
   await serve(slake, "s1", ["b"]);
@@ -114,7 +119,7 @@ const { state, start } = require(process.argv[4]);
   assert.strictEqual(shown(), "b,c");
 
   // 3. a failed edition of the board shown keeps what is shown
-  els.edition.onchange({ target: { value: "2026.2" } });
+  edition("2026.2");
   await answer(`${repo(slake)}/revision/2026.2`, null, 500);
   assert.strictEqual(shown(), "b,c");
   assert.strictEqual(els.edition.value, "live");
@@ -129,17 +134,29 @@ const { state, start } = require(process.argv[4]);
   assert.deepStrictEqual(els["board-table"].children, []);
   assert.match(els.status.textContent, /The board VQA-RAD could not be loaded \(HTTP 503\)/);
 
-  // 5. a request with no reply ends with an error, not "Loading..." for ever
+  for (const id of ["type", "family", "every", "dataset", "x-axis", "y-axis"]) {
+    els[id].onchange({ target: { value: "", checked: true } });  // no board: nothing to draw
+  }
+
+  // 5. a failed list of editions: live only, with a note
+  choose(1);
+  await answer(`${repo(slake)}/refs`, null, 500);
+  await serve(slake, "s1", ["b"]);
+  assert.strictEqual(shown(), "b");
+  assert.deepStrictEqual(options(), ["live"]);
+  assert.match(els.status.textContent, /The list of editions could not be loaded \(HTTP 500\)/);
+
+  // 6. a request with no reply ends with an error, not "Loading..." for ever
   const wait = globalThis.setTimeout;
   globalThis.setTimeout = (f) => wait(f, 0);  // the timeout of fetchOk at once
-  choose(1);  // the list of editions times out (live only), then the revision of live
+  choose(0);  // the list of editions times out (live only), then the revision of live
   for (let i = 0; i < 100 && els.status.textContent === "Loading..."; i++) {
     await new Promise((r) => wait(r, 5));  // real time: a timer of 0 ms waits 1 ms in Node
   }
   globalThis.setTimeout = wait;
   pending.length = 0;
   assert.deepStrictEqual(options(), ["live"]);
-  const timeout = /The board SLAKE \(English\) could not be loaded \(no reply in 30 s\)/;
+  const timeout = /The board VQA-RAD could not be loaded \(no reply in 30 s\)/;
   assert.match(els.status.textContent, timeout);
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

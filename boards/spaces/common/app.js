@@ -96,11 +96,13 @@ function drawTable(container, data) {
 }
 
 function drawLeaderboard() {
+  if (!state.board) return;  // no board loaded: the controls change nothing
   $("caption").textContent = B.summary(state.board, shown(), state.edition);
   drawTable($("board-table"), B.table(state.board, shown(), state.every));
 }
 
 function drawDataset() {
+  if (!state.board) return;  // no board loaded: the controls change nothing
   const select = $("dataset");
   const names = B.datasetOrder(state.board, state.rows);
   const current = names.includes(select.value) ? select.value : names[0];
@@ -114,6 +116,7 @@ function drawDataset() {
 }
 
 function drawDatasets() {
+  if (!state.board) return;  // no board loaded: the controls change nothing
   const data = B.datasetsTable(state.board);
   if (!data.rows.length) {
     $("datasets-table").replaceChildren(el("p", {}, "This edition has no dataset details."));
@@ -124,6 +127,7 @@ function drawDatasets() {
 
 /** A scatter plot in SVG, with a label per point. */
 function drawPlot() {
+  if (!state.board) return;  // no board loaded: the controls change nothing
   const x = $("x-axis").value;
   const y = $("y-axis").value;
   const pts = B.points(shown(), x, y);
@@ -204,6 +208,7 @@ function setFamilies() {
 }
 
 function drawAll() {
+  if (!state.board) return;  // no board loaded: the controls change nothing
   setTypes();
   setFamilies();
   setYAxes();
@@ -233,7 +238,15 @@ async function fetchOk(url, read) {
  * checked after every reply: the URLs read globalThis.SPACE, which a board change replaces. A
  * failed edition of the board shown keeps the edition shown before; a failed new board shows
  * no rows, with the selector left on it. */
-async function load(edition, request = ++state.request) {
+/** Take the rows, tables, dataset choices and card of the board shown off the page. */
+function clearBoard() {
+  Object.assign(state, { board: null, rows: [], space: null });
+  $("caption").textContent = "";
+  for (const id of ["board-table", "dataset-table", "datasets-table", "plot", "dataset"]) $(id).replaceChildren();
+  $("dataset-card").hidden = true;
+}
+
+async function load(edition, request = ++state.request, note = "") {
   $("status").textContent = "Loading...";
   try {
     const { sha } = await fetchOk(B.revisionUrl(edition), (r) => r.json());
@@ -244,7 +257,7 @@ async function load(edition, request = ++state.request) {
     ]);
     if (!latest(request)) return;
     Object.assign(state, { edition, board, rows: B.parseJsonl(results), space: B.space() });
-    $("status").textContent = "";
+    $("status").textContent = note;
     drawAll();
   } catch (error) {
     if (!latest(request)) return;
@@ -253,9 +266,7 @@ async function load(edition, request = ++state.request) {
       $("status").textContent = `${edition} could not be loaded (${error.message}); showing ${state.edition}.`;
       return;
     }
-    Object.assign(state, { board: null, rows: [], space: null });
-    $("caption").textContent = "";
-    for (const id of ["board-table", "dataset-table", "datasets-table", "plot"]) $(id).replaceChildren();
+    clearBoard();
     $("status").textContent = `The board ${B.space().title} could not be loaded (${error.message}).`;
   }
 }
@@ -266,18 +277,19 @@ async function load(edition, request = ++state.request) {
 async function loadEditions() {
   const request = ++state.request;
   let names = [B.LIVE];
+  let note = "";
   $("edition").disabled = true;
   $("status").textContent = "Loading...";
   try {
     const refs = await fetchOk(B.refsUrl(), (r) => r.json());
     names = B.editions((refs.tags || []).map((t) => t.name));
-  } catch {
-    // no list of editions: the live edition only
+  } catch (error) {
+    note = `The list of editions could not be loaded (${error.message}); showing ${B.LIVE} only.`;
   }
   if (!latest(request)) return;
   $("edition").replaceChildren(...names.map((n) => el("option", { value: n }, n)));
   $("edition").disabled = false;
-  await load(B.LIVE, request);
+  await load(B.LIVE, request, note);
 }
 
 /** A Space with several boards (config.js sets globalThis.SPACES): the selector swaps the
@@ -289,6 +301,7 @@ function setBoards() {
   $("board-control").hidden = false;
   $("board").addEventListener("change", async (e) => {
     globalThis.SPACE = boards[Number(e.target.value)];
+    clearBoard();  // nothing of the earlier board stays under the new selection
     Object.assign(state, { type: B.ALL, family: B.ALL, sort: null });
     await loadEditions();
   });
