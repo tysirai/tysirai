@@ -14,12 +14,13 @@
 
 The original of each model is its own code, copied unchanged into ORIGINALS: `flair/model.py`
 (github.com/jusiro/FLAIR), `retfound/models_vit.py` and `retfound/pos_embed.py`
-(github.com/rmaphoh/RETFound), `urfound/models_vit.py` (github.com/yukkai/UrFound). FLAIR runs
-`VisionModel` and `FLAIRModel.preprocess_image` of `model.py`; RETFound and UrFound run their
+(github.com/rmaphoh/RETFound), `urfound/models_vit.py` (github.com/yukkai/UrFound). Each file is
+pinned to a commit and its SHA-256 (`UPSTREAM`), and refused before it runs when it differs. FLAIR
+runs `VisionModel` and `FLAIRModel.preprocess_image` of `model.py`; RETFound and UrFound run their
 `models_vit.py` with the loading of their `main_finetune.py` (key cleaning, `interpolate_pos_embed`,
-`load_state_dict(strict=False)`) and their evaluation transform (Resize 256 bicubic, CenterCrop
-224, ImageNet mean and std). The script computes the features of 8 synthetic images of 256 x 320
-with the graph and with the original, and stops if they differ by more than `PORT_ATOL`.
+`load_state_dict(strict=False)`) and their evaluation transform (Resize 256 bicubic, CenterCrop 224,
+ImageNet mean and std). The script computes the features of 8 synthetic images of 256 x 320 with the
+graph and with the original, and stops if they differ by more than `PORT_ATOL`.
 
 Built on: torch, torchvision, timm, safetensors, numpy, PIL, huggingface_hub, and the nodes of
 `tysirai.packs.retina`.
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import importlib.util
 import sys
 import types
@@ -38,6 +40,34 @@ from typing import Any
 import torch
 
 FIDELITY = "fidelity"
+# The upstream files the script runs, each at a pinned commit with its SHA-256: a file in
+# ORIGINALS whose hash differs is refused before it runs (#416).
+UPSTREAM = {
+    "flair/model.py": (
+        "jusiro/FLAIR",
+        "04c2fd5478bfb422d398744e2bcf559298b156b0",
+        "flair/modeling/model.py",
+        "f64121aeb3ecf65e7a76b5e5eb3e09006b13057b14684c9213c8351df6eb3d46",
+    ),
+    "retfound/models_vit.py": (
+        "rmaphoh/RETFound",
+        "409f7b6167c2febd3cde29f8d6338d9137e59b47",
+        "models_vit.py",
+        "f5a91312fcbac14141405d24a92ac3a95e2573e98260bbd3c5b044792edd2f75",
+    ),
+    "retfound/pos_embed.py": (
+        "rmaphoh/RETFound",
+        "f0425f5526f0aebb35bfbf2159aa35922a5c5c0b",
+        "util/pos_embed.py",
+        "313da4d9178b59c429907cde34ab584409f1e20d9fa8f9d113642610d9548c09",
+    ),
+    "urfound/models_vit.py": (
+        "yukkai/UrFound",
+        "c1039899652d9ecce9c7b3a9481c01f628847dfb",
+        "finetune/models_vit.py",
+        "aac8cc98fe3296cc63306182736a4bc17528e4b1d2c3727dd2330d45f8d049f9",
+    ),
+}
 PORT_ATOL = 1e-3
 TOLERANCES = {"features": {"atol": 1e-3}}  # float32: the device changes the last digits
 IMAGENET = ((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
@@ -193,7 +223,7 @@ def _flair_original(originals: Path) -> dict[str, Any]:
     import numpy as np
     import torchvision
 
-    tree = ast.parse((originals / "flair" / "model.py").read_text(encoding="utf-8"))
+    tree = ast.parse(_checked(originals, "flair/model.py").decode("utf-8"))
     namespace: dict[str, Any] = {"torch": torch, "torchvision": torchvision, "np": np}
     for node in tree.body:
         if isinstance(node, ast.ClassDef) and node.name in ("ProjectionLayer", "VisionModel"):
@@ -239,7 +269,7 @@ def original(name: str, images: torch.Tensor, originals: Path, device: str) -> t
     from torchvision import transforms
 
     folder = originals / ("urfound" if name == "UrFound" else "retfound")
-    vit = _module(folder / "models_vit.py", f"{name}_models_vit")
+    vit = _module(originals, f"{folder.name}/models_vit.py", f"{name}_models_vit")
     # the restricted loader of TysirAI: the training arguments of the MAE checkpoints
     # (argparse.Namespace) are read as empty stand-ins, never run
     checkpoint = load_checkpoint(_hub_file(name), key=spec["key"], module=True, max_bytes=5 << 30)
@@ -258,7 +288,7 @@ def original(name: str, images: torch.Tensor, originals: Path, device: str) -> t
     else:
         net = vit.RETFound_mae(img_size=224, num_classes=0, global_pool=True)
     # the fine-tuning code of UrFound calls the same function, a no-op for its 14 x 14 grid
-    pos_embed = _module(originals / "retfound" / "pos_embed.py", "retfound_pos_embed")
+    pos_embed = _module(originals, "retfound/pos_embed.py", "retfound_pos_embed")
     pos_embed.interpolate_pos_embed(net, checkpoint)
     missing = net.load_state_dict(checkpoint, strict=False).missing_keys
     if any(not k.startswith("fc_norm.") for k in missing):
@@ -281,8 +311,21 @@ def original(name: str, images: torch.Tensor, originals: Path, device: str) -> t
         return net.forward_features(pixels).reshape(len(images), -1).cpu()  # (B, 1, D) in RETFound
 
 
-def _module(path: Path, name: str) -> types.ModuleType:
-    spec = importlib.util.spec_from_file_location(name, path)
+def _checked(originals: Path, file: str) -> bytes:
+    """The bytes of an upstream file of ORIGINALS, refused unless they are the pinned version."""
+    repository, commit, path, sha256 = UPSTREAM[file]
+    data = (originals / file).read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        raise SystemExit(
+            f"{originals / file} is not the pinned upstream file; copy it unchanged from "
+            f"https://raw.githubusercontent.com/{repository}/{commit}/{path}"
+        )
+    return data
+
+
+def _module(originals: Path, file: str, name: str) -> types.ModuleType:
+    _checked(originals, file)
+    spec = importlib.util.spec_from_file_location(name, originals / file)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

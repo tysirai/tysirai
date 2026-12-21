@@ -409,6 +409,7 @@ def _onnx2tf(onnx_file: Path, folder: Path) -> tuple[Path, str]:
             "uv tool install onnx2tf, or install uv so that uvx runs it"
         )
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "NO_COLOR": "1"}
+    # an argument list without a shell: the program is onnx2tf or a pinned uvx, the rest are paths
     done = subprocess.run(
         [*command, "-i", str(onnx_file), "-o", str(folder), "-k", "input"],
         capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, check=False,

@@ -28,10 +28,10 @@ jobs:
       MODEL: ${{ inputs.model }}
       FORMAT: ${{ inputs.format }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
           submodules: true
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         with:
           enable-cache: true
           python-version: "3.13"
@@ -42,7 +42,7 @@ jobs:
           uv run --no-sync tysirai export "$MODEL" --to "$FORMAT" --out export
           # an artifact name has no / or @
           echo "name=$(printf '%s' "$MODEL" | tr -c 'A-Za-z0-9._-' '-')-$FORMAT" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: ${{ steps.export.outputs.name }}
           path: export/
