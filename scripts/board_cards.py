@@ -11,7 +11,8 @@ snapshot and the run. The values are never typed by hand.
 Several results datasets at the same snapshot tag can be given: a model on several boards (the
 medical VQA models on VQA-RAD and SLAKE) gets the results of all of them in one README, since
 each run of the script writes the whole README. Its rows must have the same version and
-revision on every board, or the model is skipped.
+revision on every board, or the model is skipped. Name every board of a model in one run: the
+README is generated again from the boards of that run only.
 
 Every model is read at one commit, the head of its repository: the version of that commit
 (its `manifest.json`), the card and the current README. A model is skipped when its head is
@@ -132,7 +133,7 @@ def main() -> None:
     api = HfApi()
     boards = []  # (repo, name, built protocols, loaded protocols) of each results dataset
     by_model: dict[str, list[tuple[int, dict[str, Any]]]] = {}  # model: (board index, row)
-    for repo in args.repo:
+    for repo in dict.fromkeys(args.repo):  # a dataset given twice counts once
         tags = {t.name for t in api.list_repo_refs(repo, repo_type="dataset").tags}
         if args.snapshot not in tags:
             sys.exit(f"{repo} has no tag {args.snapshot!r}; publish the snapshot first")

@@ -117,11 +117,11 @@ def test_a_model_on_two_boards_gets_both_in_one_readme(
 
     rows = {
         "org/rad": [
-            {"model": "org/a", "version": "v1", "revision": "r1"},
+            {"model": "org/a", "version": "v1", "revision": "r1", "score": 1},
             {"model": "org/b", "version": "v1", "revision": "r1"},
         ],
         "org/slake": [
-            {"model": "org/a", "version": "v1", "revision": "r1"},
+            {"model": "org/a", "version": "v1", "revision": "r1", "score": 2},
             {"model": "org/b", "version": "v2", "revision": "r2"},
         ],  # another version
     }
@@ -148,15 +148,17 @@ def test_a_model_on_two_boards_gets_both_in_one_readme(
     monkeypatch.setattr(board_cards, "load_protocol", lambda ref: SimpleNamespace(identity=dict))
     monkeypatch.setattr(board_cards, "canonical_hash", lambda doc: "h")
     monkeypatch.setattr(board_cards.ModelCard, "parse", lambda *a, **k: card)
-    monkeypatch.setattr(board_cards, "board_results", lambda row, p, **k: [k["repo"]])
+    monkeypatch.setattr(
+        board_cards, "board_results", lambda row, p, **k: [f"{k['repo']}={row['score']}"]
+    )
     monkeypatch.setattr(board_cards, "export_readme", lambda c, results, t: " ".join(results))
     monkeypatch.setattr(board_cards, "HubCard", lambda text: SimpleNamespace(validate=dict))
-    argv = ["board_cards.py", "org/rad", "org/slake", "--snapshot", "s1", "--apply"]
+    argv = ["board_cards.py", "org/rad", "org/slake", "org/rad", "--snapshot", "s1", "--apply"]
     monkeypatch.setattr("sys.argv", argv)
     board_cards.main()
     out = capsys.readouterr().out
     assert "skip org/b: the boards evaluated other versions or revisions of it" in out
     assert "2 models: 1 changed, 1 skipped, 0 failed" in out
     [upload] = uploads
-    assert upload["repo_id"] == "org/a" and upload["path_or_fileobj"] == b"org/rad org/slake"
+    assert upload["repo_id"] == "org/a" and upload["path_or_fileobj"] == b"org/rad=1 org/slake=2"
     assert upload["commit_message"] == "Results of the rad and slake boards s1"
