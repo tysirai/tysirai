@@ -344,7 +344,7 @@ def test_cli_evaluate_reports_missing_data(env: dict[str, Any]) -> None:
     assert result.exit_code == 1
     result = CliRunner().invoke(app, ["evaluate", "x", "--protocol", "str/nothing@v1"])
     assert result.exit_code == 2
-    for bad in ("2", "a/3", "2/"):  # --shard is I/N
+    for bad in ("2", "a/3", "2/", "\u00b2/3"):  # --shard is I/N, in ASCII digits
         args = ["evaluate", "x", "--protocol", "str/benchmark@v1", "--shard", bad]
         result = CliRunner().invoke(app, args)
         assert result.exit_code == 2 and "expected I/N" in result.output
@@ -670,6 +670,14 @@ def test_a_run_in_shards_is_the_run_in_one_piece(env: dict[str, Any], tmp_path: 
     whole = run(env, store=RunStore(tmp_path / "one-piece"))
     assert run(env, shard=(2, 3)) is None and run(env, shard=(3, 3)) is None
     assert env["store"].get(whole.id) is None  # shard 1 is missing: no run yet
+    root = env["store"].partial(whole.id) / "shards"
+    for index in (2, 3):  # each shard predicted its positions only: I-1, I-1+N, ...
+        for name in ("A", "B"):
+            lines = (root / f"{index}-of-3" / f"{name}.jsonl").read_text(encoding="utf-8")
+            records = [json.loads(line) for line in lines.splitlines()]
+            assert records == whole.predictions(name)[index - 1 :: 3]
+    with pytest.raises(EvaluationError, match="shards in progress"):
+        run(env)  # a run in one piece would take the shard files into the run
     made = run(env, shard=(1, 3), batch_size=1)  # the last shard completes it
     assert made is not None and made.id == whole.id and made.metrics == whole.metrics
     for name in ("A", "B"):
@@ -685,5 +693,9 @@ def test_shards_of_another_count_are_refused(env: dict[str, Any]) -> None:
     assert run(env, shard=(1, 2)) is None
     with pytest.raises(EvaluationError, match="shards of another count"):
         run(env, shard=(1, 3))
+    rid = next(p.name for p in (env["store"].root / ".partial").iterdir() if p.is_dir())
+    assert not (
+        env["store"].partial(rid) / "shards" / "1-of-3"
+    ).exists()  # refused before predicting
     with pytest.raises(ValueError, match="1 <= I <= N"):
         run(env, shard=(0, 3))

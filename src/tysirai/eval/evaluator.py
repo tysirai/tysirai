@@ -774,14 +774,20 @@ def evaluate(
         return existing
     if shard is not None:
         index, count = shard
-        with store.lock(f"{rid}.shard-{index}-of-{count}"):  # shards of one run run side by side
-            _make_run(
-                rid, identity, model, protocol, sources, registry, store, device, batch_size,
-                limit, model_id, say, prefix_doc, shard,
-            )  # fmt: skip
+        with store.lock(rid):  # the count is chosen once, before any shard predicts
+            done = store.get(rid) is not None
+            if not done:
+                _claim_count(store.partial(rid) / "shards", count)
+        if not done:
+            with store.lock(f"{rid}.shard-{index}-of-{count}"):  # shards run side by side
+                _make_run(
+                    rid, identity, model, protocol, sources, registry, store, device,
+                    batch_size, limit, model_id, say, prefix_doc, shard,
+                )  # fmt: skip
         with store.lock(rid):
             existing = store.get(rid)
             if existing is not None:  # completed by another shard, or made in one piece
+                store.add_model(existing, _model_section(model))
                 return existing
             if not _combine_shards(store.partial(rid), sources, limit, count):
                 say(f"shard {index}/{count} done; the run is complete when all {count} are")
@@ -800,6 +806,12 @@ def evaluate(
             store.add_model(existing, _model_section(model))
             say(f"run {rid} was made meanwhile; reused")
             return existing
+        shards = store.partial(rid) / "shards"
+        if shards.is_dir():  # their files would end in the run; the shards complete it
+            raise EvaluationError(
+                f"run {rid} has shards in progress; finish them with --shard I/N, or remove "
+                f"{shards}"
+            )
         if not oracle.oracles(model):
             return _make_run(
                 rid, identity, model, protocol, sources, registry, store, device, batch_size,
@@ -1174,24 +1186,36 @@ def _combine_shards(
         return True
     if not root.is_dir():
         return False
-    others = sorted(p.name for p in root.iterdir() if not p.name.endswith(f"-of-{count}"))
-    if others:
-        raise EvaluationError(f"shards of another count in {work.name}: {others}; remove them")
     combined = {}
     for entry, _ in sources:
         n = sizes[entry.name]
         parts = []
-        for index in range(1, count + 1):
+        for index in range(1, min(count, n) + 1):  # a shard past the n-th has no sample here
             file = root / f"{index}-of-{count}" / f"{entry.name}.jsonl"
             records = _read_jsonl(file) if file.is_file() else []
             if len(records) != len(range(index - 1, n, count)):
                 return False
             parts.append(records)
-        combined[entry.name] = [parts[p % count][p // count] for p in range(n)]
+        combined[entry.name] = [parts[p % count][p // count] for p in range(n)]  # p % count < n
     for name, records in combined.items():
         _write_jsonl(work / "predictions" / f"{name}.jsonl", records)
     shutil.rmtree(root)  # the run holds the files of a run made in one piece, no more
     return True
+
+
+def _claim_count(root: Path, count: int) -> None:
+    """Record the shard count of a run, or refuse another one (called under the run lock)."""
+    file = root / "count"
+    if file.is_file():
+        given = int(file.read_text(encoding="utf-8"))
+        if given != count:
+            raise EvaluationError(
+                f"the run has shards of another count ({given}): run them with --shard I/{given}, "
+                f"or remove {root}"
+            )
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    file.write_text(str(count), encoding="utf-8")
 
 
 def _write_jsonl(target: Path, records: list[dict[str, Any]]) -> None:

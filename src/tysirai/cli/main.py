@@ -8,6 +8,7 @@ Built on: typer, rich.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict
 from enum import StrEnum
 from pathlib import Path
@@ -506,11 +507,11 @@ def evaluate_command(
     overrides = _overrides(set_args)
     part = None
     if shard is not None:
-        index, sep, count = shard.partition("/")
-        if not (sep and index.isdigit() and count.isdigit()):
+        given = re.fullmatch(r"([0-9]+)/([0-9]+)", shard)  # ASCII digits: int() takes them all
+        if given is None:
             errors.print(f"[bold red]error[/]: --shard {escape(shard)}: expected I/N, e.g. 2/4")
             raise typer.Exit(2)
-        part = (int(index), int(count))
+        part = (int(given[1]), int(given[2]))
     try:
         run = evaluate(
             name,
