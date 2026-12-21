@@ -8,12 +8,20 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
+if not (ROOT / "zensical.toml").is_file():  # the source archive has tests/ but not docs/
+    pytest.skip("needs the repository checkout (docs/, zensical.toml)", allow_module_level=True)
 CONFIG = tomllib.loads((ROOT / "zensical.toml").read_text(encoding="utf-8"))["project"]
 LINK = re.compile(r"\]\((?!https?:|mailto:|#)([^)\s]+)\)")
-# docs/<path>.md or a site address https://tysirai.com/docs/<path>/
-REFERENCE = re.compile(r"(?<![\w/.-])docs/([\w./-]+?\.md)\b|tysirai\.com/docs/([\w/-]+)/")
+# docs/<path>.md, a GitHub address .../tysirai/tysirai/blob/<ref>/docs/<path>.md,
+# or a site address https://tysirai.com/docs/<path>/
+REFERENCE = re.compile(
+    r"(?:(?<![\w/.-])|github\.com/tysirai/tysirai/(?:blob|tree)/[^/\s]+/)docs/([\w./-]+?\.md)\b"
+    r"|tysirai\.com/docs/([\w/-]+)/"
+)
 
 
 def _nav_pages(node: Any) -> list[str]:
@@ -46,6 +54,19 @@ def test_links_between_pages_resolve() -> None:
             if path and not (page.parent / path).exists():
                 broken.append(f"{page.relative_to(ROOT).as_posix()}: {target}")
     assert not broken, "broken links:\n" + "\n".join(broken)
+
+
+def test_reference_pattern() -> None:
+    text = (
+        "see docs/guides/training.md and"
+        " https://github.com/tysirai/tysirai/blob/main/docs/reference/stability.md and"
+        " https://tysirai.com/docs/packs/age/ but not other/docs/x.md"
+    )
+    assert REFERENCE.findall(text) == [
+        ("guides/training.md", ""),
+        ("reference/stability.md", ""),
+        ("", "packs/age"),
+    ]
 
 
 def test_references_to_docs_resolve() -> None:
