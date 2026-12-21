@@ -257,4 +257,4 @@ def test_space_card_fits_the_hub_limits(readme: Path) -> None:
     lines = readme.read_text(encoding="utf-8").splitlines()
     end = lines.index("---", 1)  # the front matter is between the first two delimiter lines
     meta = yaml.safe_load("\n".join(lines[1:end]))
-    assert len(meta["short_description"]) <= 60
+    assert isinstance(meta["short_description"], str) and len(meta["short_description"]) <= 60
