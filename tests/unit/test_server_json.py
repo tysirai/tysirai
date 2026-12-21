@@ -2,6 +2,7 @@
 
 import json
 import re
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -17,6 +18,9 @@ def test_server_json_matches_the_readme_and_the_registry_rules() -> None:
     (package,) = entry["packages"]
     assert package["registryType"] == "pypi" and package["identifier"] == "tysirai"
     assert package["version"] == entry["version"]
+    # the release workflow sets the version only in its own checkout, so the file must follow
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert entry["version"] == project["project"]["version"]
     assert package["packageArguments"][0] == {"type": "positional", "value": "mcp"}
     root = package["packageArguments"][1]
     assert root["name"] == "--root" and root["isRequired"]  # tysirai mcp needs a root
