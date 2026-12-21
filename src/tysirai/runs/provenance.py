@@ -15,6 +15,10 @@ LIBRARIES = ("tysirai", "torch", "torchvision", "pillow", "timm", "datasets", "r
 
 
 def _version(name: str) -> str | None:
+    if name == "tysirai":  # the code that runs, not an old editable install (#418)
+        from tysirai import __version__
+
+        return __version__
     try:
         return version(name)
     except PackageNotFoundError:

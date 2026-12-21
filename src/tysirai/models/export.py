@@ -515,11 +515,17 @@ def _sha256(file: Path) -> str:
     return hashlib.sha256(file.read_bytes()).hexdigest()
 
 
+def _tysirai_version() -> str:
+    from tysirai import __version__
+
+    return __version__
+
+
 def _versions() -> dict[str, str]:
     out = {}
     for package in ("tysirai", "torch", "onnx", "onnxscript", "onnxruntime", "ai-edge-litert"):
         try:
-            out[package] = metadata.version(package)
+            out[package] = _tysirai_version() if package == "tysirai" else metadata.version(package)
         except metadata.PackageNotFoundError:
             continue
     return out

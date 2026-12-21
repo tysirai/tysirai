@@ -14,12 +14,19 @@ def _version() -> str:
     import tomllib
 
     pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
-    try:
-        project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
-        if project["name"] == "tysirai":
-            return str(project["version"])
-    except (OSError, KeyError, TypeError, tomllib.TOMLDecodeError):
-        pass  # an installed package: no pyproject.toml next to it
+    if pyproject.is_file():  # else an installed package: no pyproject.toml next to it
+        try:
+            project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+            if project["name"] == "tysirai":
+                return str(project["version"])
+        except (OSError, UnicodeDecodeError, KeyError, TypeError, tomllib.TOMLDecodeError) as exc:
+            import warnings
+
+            warnings.warn(
+                f"pyproject.toml of the checkout cannot be read ({exc!r}); "
+                "the version comes from the installed metadata",
+                stacklevel=2,
+            )
     try:
         return version("tysirai")
     except PackageNotFoundError:  # a source tree without pyproject.toml or installation
