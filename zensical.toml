@@ -69,6 +69,7 @@ nav = [
     ] },
     { "Chest X-ray" = [
       "packs/cxr/index.md",
+      "packs/cxr/results.md",
     ] },
     { "Medical VQA" = [
       "packs/medvqa/index.md",
