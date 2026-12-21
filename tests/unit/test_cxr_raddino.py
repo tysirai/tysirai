@@ -11,6 +11,7 @@ import pytest
 import torch
 
 from tysirai.core.model import GraphModel
+from tysirai.packs import cxr  # noqa: F401  (registers the nodes)
 from tysirai.train.probe import load_probe_recipe
 
 pytest.importorskip("transformers")
@@ -58,6 +59,8 @@ def test_a_probe_is_staged_only_with_the_fit_of_its_recipe() -> None:
     cxr_raddino.check_fit({"recipe": recipe}, graph)
     bad: list[tuple[dict[str, Any], dict[str, Any]]] = [
         ({**recipe, "holdout_group": None}, graph),  # holdout by image
+        ({**recipe, "holdout_group": "(.*)"}, graph),  # one group per image
+        ({**recipe, "holdout": 0.5}, graph),
         ({**recipe, "classes": 13}, graph),
         (
             {
@@ -74,6 +77,23 @@ def test_a_probe_is_staged_only_with_the_fit_of_its_recipe() -> None:
     for record, doc in bad:
         with pytest.raises(SystemExit):
             cxr_raddino.check_fit({"recipe": record}, doc)
+
+
+def test_the_probe_needs_the_staged_encoder() -> None:
+    from transformers import Dinov2Config, Dinov2Model
+
+    encoder = GraphModel(cxr_raddino.graph(SMALL))
+    same = GraphModel(cxr_raddino.graph(SMALL))
+    same.load_state_dict(encoder.state_dict())
+    cxr_raddino.check_encoder(same, encoder)
+    other = GraphModel(cxr_raddino.graph(SMALL))  # the same node, other weights
+    other.executor.node("enc").net = Dinov2Model(Dinov2Config(**SMALL))
+    with pytest.raises(SystemExit):
+        cxr_raddino.check_encoder(other, encoder)
+    with pytest.raises(SystemExit):  # another configuration
+        cxr_raddino.check_encoder(
+            GraphModel(cxr_raddino.graph({**SMALL, "hidden_size": 64})), encoder
+        )
 
 
 def test_the_scores_note() -> None:

@@ -1,7 +1,7 @@
 """Stage RAD-DINO, a chest X-ray encoder, and its linear probe on NIH ChestX-ray14 (#363).
 
     python scripts/cxr_raddino.py encoder SNAPSHOT_DIR STAGING_DIR
-    python scripts/cxr_raddino.py probe FIT_DIR SCORES_JSON STAGING_DIR
+    python scripts/cxr_raddino.py probe FIT_DIR SCORES_JSON ENCODER_DIR STAGING_DIR
 
 `encoder`: `SNAPSHOT_DIR` is the Hub snapshot of microsoft/rad-dino at `COMMIT` (`config.json`,
 `model.safetensors`, `preprocessor_config.json`). The script writes the model folder `RAD-DINO`
@@ -13,9 +13,11 @@ of RAD-DINO) on the same images and stops if the features differ by more than th
 
 `probe`: `FIT_DIR` is the output of `tysirai train` with
 `src/tysirai/packs/cxr/recipes/rad-dino-nih14-v1.yaml` and `SCORES_JSON` the output of
-`tysirai evaluate --protocol cxr/nih14@v1 --json` on `FIT_DIR/model`. The script checks that
-the fit is that of the recipe and that the run scored that model on the whole test split, then
-writes the model folder `RAD-DINO-NIH-CXR`.
+`tysirai evaluate --protocol cxr/nih14@v1 --json` on `FIT_DIR/model`, and `ENCODER_DIR` the
+staged `RAD-DINO` folder. The script checks that the fit is that of the recipe on the encoder
+of `ENCODER_DIR` (same node, same weights) and that the run scored that model with the
+protocol of the catalog on the whole test split, then writes the model folder
+`RAD-DINO-NIH-CXR` with the scores of the run.
 
 The pretraining set of RAD-DINO holds all 112,120 images of NIH ChestX-ray14 (the README, and
 `training_images.csv` of the repository), the official test images included, without their
@@ -44,6 +46,7 @@ PAPER = (
 )
 DATASET = "tysirai/NIH-ChestXray14-Cls@v1"
 PROTOCOL = "cxr/nih14@v1"
+PATIENT, HOLDOUT = r"(\d{8})_", 0.1  # the patient id of an NIH image name, and its share
 RECIPE = "src/tysirai/packs/cxr/recipes/rad-dino-nih14-v1.yaml"
 SIZE, MEAN, STD = 518, (0.5307,) * 3, (0.2583,) * 3
 TOLERANCES = {"features": {"atol": 1e-3}}
@@ -129,6 +132,8 @@ def stage_encoder(snapshot: Path, staging: Path) -> None:
     from tysirai.models.fidelity import make_fidelity_set
     from tysirai.packs import cxr  # noqa: F401  (registers the nodes)
 
+    if Path(snapshot).resolve().name != COMMIT:  # a Hub snapshot folder is named by its commit
+        raise SystemExit(f"{snapshot} is not the snapshot of {REPO} at {COMMIT}")
     check_processor(snapshot)
     images = synthetic_images()
     want = original(snapshot, images)
@@ -190,11 +195,22 @@ def check_fit(record: dict[str, Any], graph_doc: dict[str, Any]) -> None:
         raise SystemExit(f"the fit was trained on {train}, not on the train_val split of NIH")
     if recipe["labels"] != "multilabel" or recipe["classes"] != 14:
         raise SystemExit("the fit is not a probe of the 14 findings")
-    if recipe.get("holdout_group") is None:
-        raise SystemExit("the fit chose C on a holdout by image, not by patient")
+    if (recipe.get("holdout_group"), recipe.get("holdout")) != (PATIENT, HOLDOUT):
+        raise SystemExit(f"the fit did not choose C on {HOLDOUT:.0%} of the patients")
     enc = graph_doc.get("nodes", {}).get("enc", {})
     if enc.get("type") != "cxr.DINOv2@1":
         raise SystemExit(f"the fit is of the encoder {enc.get('type')}, not {NAME}")
+
+
+def check_encoder(fit: Any, encoder: Any) -> None:
+    """Stop unless the encoder of the fit is the staged RAD-DINO: same node, same weights."""
+    if fit.document.nodes["enc"] != encoder.document.nodes["enc"]:
+        raise SystemExit(f"the encoder of the fit is not the staged {NAME}")
+    prefix = "executor.nodes.enc."
+    ours = {k: v for k, v in fit.state_dict().items() if k.startswith(prefix)}
+    want = {k: v for k, v in encoder.state_dict().items() if k.startswith(prefix)}
+    if ours.keys() != want.keys() or any(not torch.equal(ours[k], want[k]) for k in want):
+        raise SystemExit(f"the encoder weights of the fit are not those of the staged {NAME}")
 
 
 def scores_note(result: dict[str, Any]) -> str:
@@ -209,15 +225,16 @@ def scores_note(result: dict[str, Any]) -> str:
     )
 
 
-def stage_probe(fit: Path, scores: Path, staging: Path) -> None:
+def stage_probe(fit: Path, scores: Path, encoder: Path, staging: Path) -> None:
     from cxr_models import staged, synthetic_images
 
     from tysirai.core.model import GraphModel
     from tysirai.eval.evaluator import model_identity
+    from tysirai.eval.protocol import load_protocol
     from tysirai.models.cards import check_card, make_card
     from tysirai.models.fidelity import make_fidelity_set
     from tysirai.packs import cxr  # noqa: F401  (registers the nodes)
-    from tysirai.runs.store import RunStore
+    from tysirai.runs.store import RunStore, canonical_hash
 
     record = json.loads((fit / "probe.json").read_text(encoding="utf-8"))
     check_fit(record, json.loads((fit / "model" / "config.json").read_text(encoding="utf-8")))
@@ -229,9 +246,15 @@ def stage_probe(fit: Path, scores: Path, staging: Path) -> None:
         raise SystemExit(f"the run {result.get('id')} of {scores} is not in the run store")
     if run.record["identity"].get("limit") is not None:
         raise SystemExit(f"the run {run.id} scored only the first samples of each dataset")
+    # the protocol of the catalog, whose datasets are the official test split
+    if run.record["identity"]["protocol"]["sha256"] != canonical_hash(
+        load_protocol(PROTOCOL).identity()
+    ):
+        raise SystemExit(f"the run {run.id} used another protocol than {PROTOCOL} of the catalog")
     with staged(Path(staging) / PROBE) as partial:
         shutil.copytree(fit / "model", partial)
         model = GraphModel.from_pretrained(partial).eval()
+        check_encoder(model, GraphModel.from_pretrained(encoder))
         if run.record["identity"]["model"] != model_identity(model):
             raise SystemExit(f"the run {run.id} scored another model than {fit / 'model'}")
         make_fidelity_set(model, {"images": synthetic_images()}, partial / "fidelity")
@@ -268,7 +291,7 @@ def stage_probe(fit: Path, scores: Path, staging: Path) -> None:
                 f"trained on the official train_val split ({record['train_rows']:,} images); "
                 "C chosen by the mean AUROC on 10% of the train_val patients. The encoder is "
                 "frozen.",
-                scores_note(result),
+                scores_note(run.metrics),  # the scores the run wrote, not those of the file
                 PRETRAINING,
                 RESEARCH,
             ],
@@ -282,6 +305,6 @@ if __name__ == "__main__":
     if command == "encoder":
         stage_encoder(Path(args[0]), Path(args[1]))
     elif command == "probe":
-        stage_probe(Path(args[0]), Path(args[1]), Path(args[2]))
+        stage_probe(Path(args[0]), Path(args[1]), Path(args[2]), Path(args[3]))
     else:
         raise SystemExit(__doc__)
