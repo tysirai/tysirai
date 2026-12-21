@@ -1,0 +1,21 @@
+# Linear probe of RAD-DINO on NIH ChestX-ray14 (#363): one logistic regression per finding on
+# the official train_val split, C chosen by the mean AUROC on 10% of its patients, scored on the
+# official test split with the protocol cxr/nih14-v1.
+recipe: probe/1
+model: tysirai/RAD-DINO@v1
+features: enc:features
+data:
+  train: [{dataset: tysirai/NIH-ChestXray14-Cls@v1, split: train_val}]
+  val: []
+  media: image
+  target: findings
+classes: 14
+labels: multilabel
+C: [0.001, 0.01, 0.1, 1.0, 10.0]
+select: auroc_mean
+holdout: 0.1
+holdout_group: '(\d{8})_'  # the patient: the first 8 digits of the image name
+max_iter: 1000
+seed: 0
+task: medical/classification/multilabel  # the task of the protocol cxr/nih14
+batch_size: 64
