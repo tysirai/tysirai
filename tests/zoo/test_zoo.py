@@ -43,10 +43,15 @@ pytestmark = [
 
 
 def _gated(repository: str) -> bool:
-    """Whether a Hub repository is gated; its metadata is public without a token."""
+    """Whether a Hub repository is gated; its metadata is public without a token. A repository
+    that is not on the Hub (the face detectors name their GitHub sources) is not gated."""
     from huggingface_hub import model_info
+    from huggingface_hub.errors import RepositoryNotFoundError
 
-    return bool(model_info(repository).gated)
+    try:
+        return bool(model_info(repository).gated)
+    except RepositoryNotFoundError:
+        return False
 
 
 def test_the_boards_have_models() -> None:
