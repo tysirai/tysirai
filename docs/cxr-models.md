@@ -98,6 +98,7 @@ General vision-language models score the 14 findings zero-shot with `vlm.YesNoSc
 | Qwen3-VL-32B | 0.647 | [0.641, 0.652] | 4.1 |
 | Qwen2.5-VL-32B | 0.574 | [0.567, 0.580] | 6.4 |
 | InternVL3-38B | 0.633 | [0.627, 0.639] | 7.0 |
+| Qwen2.5-VL-72B | 0.592 | [0.586, 0.599] | 10.2 |
 
 2. We can observe that every VLM is far below the trained classifiers of sections 3 and 4 and below CheXzero (section 6): a general VLM asked yes or no ranks the findings only a little better than chance. Size helps little: the best model is the 30B mixture of experts with 3B active parameters, and the Qwen2.5-VL models stay below the Qwen3-VL ones at every size.
 3. The hours are the wall time of the evaluation. The Qwen2.5-VL-32B run was paused for about 30 minutes, which is counted.
