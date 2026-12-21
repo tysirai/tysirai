@@ -49,8 +49,11 @@ def read_colours(root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
 register_labels("probetest.labels", read_colours)
 
 
-def dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, classes: int = 3) -> Path:
-    """60 patches per split; class k is brightest in channel k, with noise."""
+def dataset(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, classes: int = 3, multilabel: bool = False
+) -> Path:
+    """60 patches per split; class k is brightest in channel k, with noise. `multilabel`: the
+    label of a patch is the list of its channels made bright (one or two of them)."""
     image = pytest.importorskip("PIL.Image")
     monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
@@ -65,9 +68,14 @@ def dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, classes: int = 3) -
             k = i % classes
             colour = rng.integers(40, 120, 3)
             colour[k] += 100
+            bright = [k]
+            if multilabel and i % 2:
+                bright.append((k + 1) % classes)
+                colour[(k + 1) % classes] += 100
             rel = f"{split}/{i:03d}.png"
             image.new("RGB", (8, 8), color=tuple(int(c) for c in colour)).save(copy / rel)
-            labels[rel], splits[split] = k, [*splits[split], rel]
+            label: Any = [int(c in bright) for c in range(classes)] if multilabel else k
+            labels[rel], splits[split] = label, [*splits[split], rel]
     (copy / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
     card = DatasetCard.parse(
         {
@@ -84,7 +92,12 @@ def dataset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, classes: int = 3) -
             "acquire": {"access": "open", "source": "https://example.org"},
             "governance": {"access": "public", "allowed_uses": ["research"]},
             "samples": {"id": "{path}", "media": {"image": "image"}},
-            "layers": {"colour": {"type": "cls.label", "scheme": f"{classes} colours"}},
+            "layers": {
+                "colour": {
+                    "type": "multilabel.labels" if multilabel else "cls.label",
+                    "scheme": f"{classes} colours",
+                }
+            },
             "splits": {s: {"size": len(r)} for s, r in splits.items()},
             "variants": {
                 "folder": {
@@ -197,11 +210,81 @@ def test_the_cache_and_two_classes(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         fit_probe(spec, tmp_path / "a", catalogs=[catalog])
 
 
+def test_a_multilabel_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from sklearn.linear_model import LogisticRegression
+
+    catalog = dataset(tmp_path, monkeypatch, multilabel=True)
+    spec = recipe(tmp_path, labels="multilabel", select="auroc_mean")
+    folder = fit_probe(spec, tmp_path / "out", catalogs=[catalog])
+    record = json.loads((tmp_path / "out" / "probe.json").read_text(encoding="utf-8"))
+    assert record["select"]["metric"] == "auroc_mean" and record["C"] in spec.C
+    model = GraphModel.from_pretrained(folder)
+    assert set(model.document.outputs) == {"multilabel:logits", "multilabel:probs"}
+    assert model.document.nodes["probe"].type == "cls.MultiLabelHead@1"
+
+    # each class is the binary logistic regression of scikit-learn on standardized features
+    from tysirai.train.probe import _encoder
+
+    encoder = _encoder(spec.model, trust_code=False)
+    train = split_features(encoder, "enc:features", "lab/Colours@v1", "train", target="colour",
+                           catalogs=[catalog])  # fmt: skip
+    found = split_features(encoder, "enc:features", "lab/Colours@v1", "test", target="colour",
+                           catalogs=[catalog])  # fmt: skip
+    mean, std = train.features.mean(axis=0), train.features.std(axis=0)
+    want = np.stack(
+        [
+            LogisticRegression(C=record["C"], max_iter=1000, random_state=0)
+            .fit((train.features - mean) / std, train.targets[:, k])
+            .predict_proba((found.features - mean) / std)[:, 1]
+            for k in range(3)
+        ],
+        axis=1,
+    )
+    from PIL import Image
+
+    copy = tmp_path / "data" / "Colours"
+    images = torch.stack(
+        [
+            torch.from_numpy(np.array(Image.open(copy / sid).convert("RGB"))).permute(2, 0, 1)
+            for sid in found.ids
+        ]
+    )
+    with torch.inference_mode():
+        probs = model(images=images)["multilabel:probs"].numpy()
+    assert np.abs(probs - want).max() < 1e-4
+    assert ((probs > 0.5) == found.targets.astype(bool)).mean() > 0.9
+
+
+def test_the_holdout_takes_whole_groups(tmp_path: Path) -> None:
+    from tysirai.train.probe import _holdout
+
+    ids = [f"images/{p:08d}_{k:03d}.png" for p in range(40) for k in range(p % 4 + 1)]
+    spec = recipe(tmp_path, holdout_group=r"(\d{8})_")
+    held, kept = _holdout(ids, spec)
+    assert len(held) + len(kept) == len(ids) and not set(held) & set(kept)
+    patient = [sid[7:15] for sid in ids]
+    assert not {patient[i] for i in held} & {patient[i] for i in kept}  # no patient on both
+    assert len(held) >= round(0.25 * len(ids))
+    assert _holdout(ids, spec)[0].tolist() == held.tolist()  # the seed fixes the draw
+    with pytest.raises(ValueError, match="does not match"):
+        _holdout(["other.png"], spec)
+    with pytest.raises(ValueError, match="one group"):
+        _holdout([f"images/00000001_{k:03d}.png" for k in range(8)], spec)
+
+
 def test_recipes_are_checked(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="node:port"):
         recipe(tmp_path, features="enc")
     with pytest.raises(ValueError, match="positive"):
         recipe(tmp_path, C=[0.0])
+    with pytest.raises(ValueError, match="auroc_mean"):
+        recipe(tmp_path, labels="multilabel")  # select stays balanced_accuracy
+    with pytest.raises(ValueError, match="auroc_mean"):
+        recipe(tmp_path, select="auroc_mean")  # multiclass labels
+    with pytest.raises(ValueError, match="needs a group"):
+        recipe(tmp_path, holdout_group=r"\d+")
+    with pytest.raises(ValueError, match="holdout_group"):
+        recipe(tmp_path, holdout_group="(")
     path = tmp_path / "r.yaml"
     path.write_text("recipe: probe/1\n", encoding="utf-8")
     assert is_probe_recipe(path)

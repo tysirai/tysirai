@@ -74,3 +74,27 @@ class MLPHead(Node):
         if "label" in self.wanted:
             out["label"] = logits.argmax(dim=-1)
         return out
+
+
+@register_node("cls.MultiLabelHead@1", roles={"head": "multilabel"})
+class MultiLabelHead(Node):
+    """Linear multi-label head: one logit per class and its sigmoid, each class on its own
+    (the head of multi-label linear probes)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "logits": Tensor("B", "K", semantic="multilabel.logits"),
+        "probs": Tensor("B", "K", semantic="multilabel.probs", optional=True),
+    }
+    sizes: ClassVar[dict[str, str]] = {"D": "in_features", "K": "num_classes"}
+
+    def __init__(self, in_features: int, num_classes: int) -> None:
+        super().__init__()
+        self.fc = nn.Linear(in_features, num_classes)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        logits = self.fc(inputs["features"])
+        out: dict[str, Any] = {"logits": logits}
+        if "probs" in self.wanted:
+            out["probs"] = torch.sigmoid(logits)
+        return out
