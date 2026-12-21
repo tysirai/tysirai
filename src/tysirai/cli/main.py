@@ -832,7 +832,7 @@ def doctor_command(
     raise typer.Exit(1 if failed else 0)
 
 
-runs_app = typer.Typer(help="List and merge evaluation runs.", no_args_is_help=True)
+runs_app = typer.Typer(help="List, merge and show evaluation runs.", no_args_is_help=True)
 app.add_typer(runs_app, name="runs")
 
 
@@ -904,6 +904,93 @@ def runs_merge(
             errors.print(f"[yellow]invalid[/]: {rid}: not a complete run; skipped")
     if report.conflicts or report.invalid:
         raise typer.Exit(1)
+
+
+@runs_app.command("show")
+def runs_show(
+    run_id: Annotated[str, typer.Argument(help="Run id (see `tysirai runs list`).")],
+    compare: Annotated[
+        str | None, typer.Option(help="A second run of the same protocol, shown next to it.")
+    ] = None,
+    port: Annotated[int, typer.Option(help="Local port of the FiftyOne app.")] = 5151,
+    remote: Annotated[
+        bool,
+        typer.Option(help="Serve the app without opening a browser, to open over an SSH tunnel."),
+    ] = False,
+    rebuild: Annotated[bool, typer.Option(help="Build the FiftyOne dataset again.")] = False,
+    delete: Annotated[bool, typer.Option(help="Delete the FiftyOne dataset and exit.")] = False,
+) -> None:
+    """Open the samples of a run, with labels, predictions and per-sample metric values, in
+    the FiftyOne app (images from the local copy of each dataset; nothing is uploaded)."""
+    import os
+
+    from tysirai.eval.protocol import load_protocol
+    from tysirai.runs.explore import ExploreError, build, dataset_name, samples
+    from tysirai.runs.store import RunError, RunStore, canonical_hash
+
+    os.environ.setdefault("FIFTYONE_DO_NOT_TRACK", "true")  # FiftyOne sends usage data otherwise
+    try:
+        import fiftyone as fo
+    except ImportError:
+        errors.print("[bold red]error[/]: runs show needs FiftyOne: pip install 'tysirai\\[ui]'")
+        raise typer.Exit(2) from None
+    ids = [run_id] if compare is None else [run_id, compare]
+    try:
+        name = dataset_name(*ids)
+    except ValueError as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    if delete:
+        if fo.dataset_exists(name):
+            fo.delete_dataset(name)
+        console.print(f"deleted {name}")
+        return
+    if fo.dataset_exists(name) and not rebuild:
+        dataset = fo.load_dataset(name)
+        try:  # values scored under another version of the protocol are built again
+            current = canonical_hash(load_protocol(dataset.info["protocol"]).identity())
+        except (KeyError, LookupError, ValueError):
+            current = None
+        if current != dataset.info.get("protocol_sha256"):
+            console.print(f"{name}: the protocol changed since it was built; building it again")
+            rebuild = True
+    if rebuild or not fo.dataset_exists(name):
+        store = RunStore()
+        try:
+            runs = [store.get(i) for i in ids]
+            absent = [i for i, r in zip(ids, runs, strict=True) if r is None]
+            if absent:
+                raise ExploreError(f"no run {absent[0]} in the run store")
+            made = [r for r in runs if r is not None]
+            if (
+                len({json.dumps(r.record["identity"]["protocol"], sort_keys=True) for r in made})
+                > 1
+            ):
+                raise ExploreError("the two runs are not of the same protocol (ref and content)")
+            found = [samples(r) for r in made]
+            protocol, items = found[0]
+            first = made[0]
+            info = {
+                "run": first.id,
+                "model": first.models[0].get("name"),
+                "protocol": first.record["protocol"],
+                "protocol_sha256": canonical_hash(protocol.identity()),
+                "catalog": first.record.get("catalog"),
+                **(
+                    {"compare": made[1].id, "model_b": made[1].models[0].get("name")}
+                    if made[1:]
+                    else {}
+                ),
+            }
+            dataset = build(protocol, items, name, info, found[1][1] if len(found) > 1 else None)
+        except (ExploreError, RunError, LookupError) as exc:
+            errors.print(f"[bold red]error[/]: {escape(str(exc))}")
+            raise typer.Exit(1) from None
+    session = fo.launch_app(dataset, port=port, remote=remote)
+    console.print(f"{name}: {len(dataset)} samples on http://localhost:{port}")
+    if remote:
+        console.print(f"from your machine: ssh -N -L {port}:localhost:{port} USER@HOST")
+    session.wait(-1 if remote else 3)
 
 
 catalog_app = typer.Typer(

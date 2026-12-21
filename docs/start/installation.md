@@ -28,6 +28,7 @@ pip install "tysirai[vision,text]"    # STR models and str/benchmark@v1
 | `train` | accelerate, datasets, torchvision, Pillow | `tysirai train` ([Training](../guides/training.md)) |
 | `report` | SciPy, rapidfuzz | `tysirai leaderboard build` ([Leaderboards](../reference/leaderboards.md)) |
 | `mcp` | the MCP SDK, Pillow | `tysirai mcp` ([MCP server](../guides/mcp.md)) |
+| `ui` | FiftyOne, datasets, rapidfuzz | `tysirai runs show` ([Prediction explorer](../guides/explorer.md)); not with `face` (OpenCV 4 against 5) |
 | `dev` | pytest, ruff, mypy, pre-commit | working on TysirAI itself |
 
 Extras combine: `pip install "tysirai[vision,text,data]"` evaluates the STR models on local
