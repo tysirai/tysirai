@@ -5,7 +5,7 @@ answers.
 This module is the `str` entry point of the `tysirai.nodes` group: importing it registers the
 `str.*` node types. The node classes keep the names and the submodule attribute names of
 DTR, so that DTR weights (`pipeline_modules.<node>.*`) map one to one to ours
-(`nodes.<node>.*`). See docs/str-nodes.md.
+(`nodes.<node>.*`). See docs/packs/str/index.md.
 """
 
 from importlib.resources import files

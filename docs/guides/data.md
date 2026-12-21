@@ -1,0 +1,125 @@
+# Datasets: local copies, scan and load
+
+TysirAI hosts no data. You obtain each dataset from its official source (its card says where,
+under which terms), put it in a folder, and TysirAI recognizes your copy from the card.
+
+```bash
+pip install "tysirai[data]"
+```
+
+## 1. Scan
+
+```bash
+tysirai data scan /data/datasets        # or several folders
+tysirai data scan                       # the data_roots of the configuration
+tysirai data list                       # the catalog, the terms, the splits available locally
+```
+
+Every card lists the files of a known copy (a variant) with their relative paths
+(`data/test-00000-of-00001.parquet`) and SHA-256. A folder that holds files at those paths, of
+which at least one has the right SHA-256, is a copy. The scan reports, for each copy:
+
+| Column | Meaning |
+|---|---|
+| Complete splits | Splits whose files are all present and correct; only these can be loaded. |
+| Missing | Files of the card not found in the folder. |
+| Changed | Files found whose SHA-256 differs from the card; the scan exits with 1, unless the folder is a complete copy of another version of the same dataset that holds exactly those files (versions can share file paths). |
+| Extra | Files next to the files of the copy, with the same suffix, that the card does not list. |
+
+A copy recorded by an earlier scan of the same folders that is not found again (its files were
+removed, or none of them matches the card any more) is reported as no longer found, and the scan
+exits with 1. With `--json`, the output has `copies`, `damaged` (the copies that make the scan fail) and `lost`.
+
+The copies are recorded in the local registry `~/.tysirai/data.json` (`TYSIRAI_HOME` replaces
+`~/.tysirai`), with the size, time and SHA-256 of each file, so an unchanged file is not hashed
+again. The registry holds paths of your machine and is never published.
+
+## 2. Load
+
+```python
+import tysirai
+
+test = tysirai.load_dataset("tysirai/IIIT5K-STR@v1", split="test")
+test[0]  # {"sample_id": "test/0", "image": <PIL image>, "text": "PRIVATE"}
+```
+
+The result is a `datasets.Dataset` with `sample_id` and the media and layers of the card. Audio
+media (type `audio`) are given undecoded, `{"bytes", "path"}`; `tysirai.data.audio.decode_audio`
+reads one as a mono float32 waveform at 16 kHz (decoded with soundfile: WAV of any PCM width
+or float, FLAC and the other formats of libsndfile; resampled with torchaudio when needed).
+Video media (type `video`) are also given undecoded; `tysirai.data.video.decode_video` reads one
+as uint8 RGB frames `(T, 3, H, W)`, every frame of the first video stream, with PyAV (the
+`video` extra). The
+files of the split are checked again before they are read: a file whose size or time changed is
+hashed, and a mismatch raises `ScanError`; `rehash=True` hashes every file of the split. These
+checks detect changes of your own copy; they do not protect files that another party can modify
+while they are read. A name without a version gives a warning. Loading uses no network
+once the core catalog is in the cache, so it works offline.
+
+## 3. Configuration
+
+```yaml
+# ~/.tysirai/config.yaml
+catalog: tysirai/catalog          # the core catalog (default); @v3 pins a version
+catalogs: [~/my_catalog]          # searched before the core catalog
+data_roots: [/data/datasets, ~/datasets]
+```
+
+A catalog is a folder of cards (`<name>/card.yaml`, see [Dataset cards](../reference/dataset-cards.md)). The
+core catalog is not part of the package: it is the published item `tysirai/catalog` (dataset
+cards, protocols, boards and the graph configurations of the zoo), fetched through the hosts at
+the first use and kept in the cache. `catalog: file:///path/to/catalog` (or `TYSIRAI_CATALOG`)
+uses a local folder instead, for example a clone of
+[github.com/tysirai/catalog](https://github.com/tysirai/catalog). A file without `hosts` uses the
+default hosts (a local store, then Hugging Face); `hosts: []` uses none.
+
+```bash
+tysirai catalog status            # the setting, the version in use and the latest version
+tysirai catalog refresh           # move to the latest version
+```
+
+A run records the catalog version it used (`catalog` in `run.json`; `local folder` for a
+folder).
+
+## 4. STR datasets
+
+The cards of the STR catalog describe the parquet copies used in the DTR study: a folder with
+`data/<split>-00000-of-00001*.parquet` files. Their terms are in
+[STR dataset licenses](../packs/str/dataset-licenses.md); none clearly allows redistribution.
+SynthText describes a local copy only, in 43 train files (`data/train-000NN-of-00043.parquet`),
+and no copy is distributed (from `tysirai/catalog@v4` on).
+
+## 5. Cards on Hugging Face
+
+Every card of the catalog is also published as a dataset repository of the `tysirai`
+organization (for example
+[tysirai/IIIT5K-STR](https://huggingface.co/datasets/tysirai/IIIT5K-STR)), tagged with its
+version. The repository holds the card (`card.yaml`) and a README generated from it, never the
+data. The model cards cite these repositories in their results (`model-index`).
+
+```bash
+python scripts/publish_dataset_cards.py [catalog/datasets] [--apply]
+```
+
+Without `--apply` the script only lists what it would publish. A published version is frozen: if
+the card at the version tag differs from the catalog's card, the script stops, and the card
+needs a new version. Only the README on the main branch is written again when it changes.
+
+## 6. Joint transforms
+
+Augmentation for training uses the transforms of `torchvision.transforms.v2`. Each field of a sample is wrapped in its `tv_tensors` type (`Image`, `BoundingBoxes`, `Mask`, `KeyPoints`) and the fields are passed together, so one random draw flips, crops or resizes all of them the same way.
+
+`tysirai.data.transforms.HorizontalFlipSwap(pairs, p=0.5)` adds what a plain flip misses: after a horizontal flip the left eye lies where the right eye was, so the indices of each left and right pair are swapped. `FIVE_POINT_PAIRS` gives the pairs of the 5-point face landmarks (eyes and mouth corners). It needs torchvision 0.23 or later, the first version with `KeyPoints`.
+
+```python
+from torchvision import tv_tensors
+from torchvision.transforms import v2
+from tysirai.data.transforms import FIVE_POINT_PAIRS, HorizontalFlipSwap
+
+augment = v2.Compose([HorizontalFlipSwap(FIVE_POINT_PAIRS), v2.RandomResizedCrop(224)])
+image, boxes, landmarks = augment(
+    tv_tensors.Image(image),
+    tv_tensors.BoundingBoxes(boxes, format="XYXY", canvas_size=(h, w)),
+    tv_tensors.KeyPoints(landmarks, canvas_size=(h, w)),
+)
+```

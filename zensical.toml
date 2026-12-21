@@ -1,7 +1,7 @@
 # The documentation site, built from docs/ with Zensical (https://zensical.org):
 #   uv run --group docs zensical build    (into site/)
 #   uv run --group docs zensical serve    (preview at http://localhost:8000)
-# It is published at https://tysirai.com/docs/ with each release (docs/stability.md, Section 4).
+# It is published at https://tysirai.com/docs/ with each release (docs/reference/stability.md, Section 4).
 
 [project]
 site_name = "TysirAI"
@@ -17,60 +17,122 @@ site_dir = "site"
 nav = [
   { "Home" = "index.md" },
   { "Getting started" = [
-    "installation.md",
-    "quickstart.md",
-    "using-models.md",
+    "start/installation.md",
+    "start/quickstart.md",
+    "start/using-models.md",
   ] },
   { "Guides" = [
-    "data.md",
-    "evaluation.md",
-    "training.md",
-    "adding-a-model.md",
-    "converting-checkpoints.md",
-    "export.md",
-    "face-demo.md",
-    "pipelines.md",
-    "rebuild.md",
-    "dtr.md",
-    "vlm.md",
-    "mcp.md",
-    "github-action.md",
+    "guides/data.md",
+    "guides/evaluation.md",
+    "guides/training.md",
+    "guides/adding-a-model.md",
+    "guides/converting-checkpoints.md",
+    "guides/export.md",
+    "guides/pipelines.md",
+    "guides/rebuild.md",
+    "guides/dtr.md",
+    "guides/vlm.md",
+    "guides/video.md",
+    "guides/mcp.md",
+    "guides/github-action.md",
   ] },
   { "Reference" = [
-    "cli.md",
-    "graph-format.md",
-    "model-cards.md",
-    "dataset-cards.md",
-    "benchmarks.md",
-    "protocols.md",
-    "taxonomy.md",
-    "leaderboards.md",
-    "fidelity.md",
-    "stability.md",
+    "reference/cli.md",
+    "reference/graph-format.md",
+    "reference/model-cards.md",
+    "reference/dataset-cards.md",
+    "reference/benchmarks.md",
+    "reference/protocols.md",
+    "reference/taxonomy.md",
+    "reference/leaderboards.md",
+    "reference/fidelity.md",
+    "reference/stability.md",
   ] },
-  { "Models and nodes" = [
-    "str-nodes.md",
-    "face-nodes.md",
-    "age-models.md",
-    "voice-models.md",
-    "cxr-models.md",
-    "histo-models.md",
-    "retina-models.md",
-    "video-nodes.md",
-  ] },
-  { "Results" = [
-    "str-results.md",
-    "age-results.md",
-    "face-detection-results.md",
+  { "Packs" = [
+    { "Scene text recognition" = [
+      "packs/str/index.md",
+      "packs/str/results.md",
+      "packs/str/dataset-licenses.md",
+    ] },
+    { "Age estimation" = [
+      "packs/age/index.md",
+      "packs/age/results.md",
+      "packs/age/dataset-licenses.md",
+    ] },
+    { "Face" = [
+      "packs/face/index.md",
+      "packs/face/results.md",
+      "packs/face/demo.md",
+    ] },
+    { "Voice" = [
+      "packs/voice/index.md",
+    ] },
+    { "Chest X-ray" = [
+      "packs/cxr/index.md",
+    ] },
+    { "Medical VQA" = [
+      "packs/medvqa/index.md",
+    ] },
+    { "Histopathology" = [
+      "packs/histo/index.md",
+      "packs/histo/results.md",
+    ] },
+    { "Retina" = [
+      "packs/retina/index.md",
+    ] },
+    { "Skin lesion segmentation" = [
+      "packs/seg/index.md",
+    ] },
+    { "Blink" = [
+      "packs/blink/index.md",
+    ] },
   ] },
   { "Changelog" = [
     "changelog/0.0.md",
   ] },
-  { "Dataset licenses" = [
-    "str-dataset-licenses.md",
-    "age-dataset-licenses.md",
-  ] },
 ]
+
+# Old addresses of the pages moved in #404.
+[project.plugins.redirects.redirect_maps]
+"installation.md" = "start/installation.md"
+"quickstart.md" = "start/quickstart.md"
+"using-models.md" = "start/using-models.md"
+"data.md" = "guides/data.md"
+"evaluation.md" = "guides/evaluation.md"
+"training.md" = "guides/training.md"
+"adding-a-model.md" = "guides/adding-a-model.md"
+"converting-checkpoints.md" = "guides/converting-checkpoints.md"
+"export.md" = "guides/export.md"
+"pipelines.md" = "guides/pipelines.md"
+"rebuild.md" = "guides/rebuild.md"
+"dtr.md" = "guides/dtr.md"
+"vlm.md" = "guides/vlm.md"
+"mcp.md" = "guides/mcp.md"
+"github-action.md" = "guides/github-action.md"
+"video-nodes.md" = "guides/video.md"
+"cli.md" = "reference/cli.md"
+"graph-format.md" = "reference/graph-format.md"
+"model-cards.md" = "reference/model-cards.md"
+"dataset-cards.md" = "reference/dataset-cards.md"
+"benchmarks.md" = "reference/benchmarks.md"
+"protocols.md" = "reference/protocols.md"
+"taxonomy.md" = "reference/taxonomy.md"
+"leaderboards.md" = "reference/leaderboards.md"
+"fidelity.md" = "reference/fidelity.md"
+"stability.md" = "reference/stability.md"
+"str-nodes.md" = "packs/str/index.md"
+"str-results.md" = "packs/str/results.md"
+"str-dataset-licenses.md" = "packs/str/dataset-licenses.md"
+"age-models.md" = "packs/age/index.md"
+"age-results.md" = "packs/age/results.md"
+"age-dataset-licenses.md" = "packs/age/dataset-licenses.md"
+"face-nodes.md" = "packs/face/index.md"
+"face-detection-results.md" = "packs/face/results.md"
+"face-demo.md" = "packs/face/demo.md"
+"voice-models.md" = "packs/voice/index.md"
+"cxr-models.md" = "packs/cxr/index.md"
+"histo-models.md" = "packs/histo/index.md"
+"retina-models.md" = "packs/retina/index.md"
 
 [project.theme]
 language = "en"

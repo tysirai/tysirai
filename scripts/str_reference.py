@@ -20,7 +20,7 @@ arguments, runs DTR's modules one after the other on random images, runs our nod
 inputs, and prints the largest absolute difference per module.
 
 DTR is run as it computes, with four exceptions where the node is documented to differ
-(docs/str-nodes.md): MORN is run in MORAN's test mode (DTR ran its training mode, which is
+(docs/packs/str/index.md): MORN is run in MORAN's test mode (DTR ran its training mode, which is
 random); the SRN decoder is run on one image at a time (DTR mixed the images of a batch); the
 confidences of DAN are stacked into one tensor; the scores of ASRN keep the batch axis,
 `(B, steps, K)` (DTR packed them, `(B * steps, K)`, and its tokenizer takes them packed).
