@@ -147,3 +147,20 @@ def test_retfound_refuses_bad_arguments(bad: dict[str, object], match: str) -> N
     }
     with pytest.raises(ValueError, match=match):
         RETFound(**kwargs)  # type: ignore[arg-type]
+
+
+def test_the_staging_script_writes_valid_graphs() -> None:
+    import importlib.util
+
+    from tysirai.core.graph import Graph
+
+    path = Path(__file__).parents[2] / "scripts" / "retina_encoders.py"
+    spec = importlib.util.spec_from_file_location("retina_encoders", path)
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    for name in script.MODELS:
+        Graph.build(script.graph(name))  # raises GraphError on any problem
+    images = script.synthetic_images()
+    assert images.shape == (8, 3, 256, 320) and images.dtype == torch.uint8
+    assert torch.equal(images, script.synthetic_images())  # seeded
