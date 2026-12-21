@@ -49,6 +49,12 @@ FIDELITY = "fidelity"
 DTYPE = "float16"
 PORT_ATOL = 1e-3
 TOLERANCES = {"features": {"atol": 0.05}}  # float16 products: the device changes the last digits
+GPU_NOTE = (
+    "Meant for a GPU: on a CPU, autocast in float16 was about ten times slower than float32 "
+    "(timm ViT-B/16, torch 2.15), and the reduced-precision CPU kernels of torch have crashed "
+    "some CPUs with an illegal instruction (#403). On a CPU, set the `dtype` of the node `enc` "
+    "to float32."
+)
 PROBE_TOLERANCES = {"cls:logits": {"atol": 0.05}, "cls:probs": {"atol": 0.01}}
 IMAGENET = ((0.485, 0.456, 0.406), (0.229, 0.224, 0.225))
 HIBOU_NORM = ((0.7068, 0.5755, 0.722), (0.195, 0.2316, 0.1816))
@@ -479,6 +485,7 @@ def stage(name: str, staging: Path) -> None:
                 f"The encoder runs under torch.autocast in {DTYPE} (the weights stay float32), "
                 "as the README of H-optimus-0 recommends; set the `dtype` of the node `enc` to "
                 "float32 to run it without autocast.",
+                GPU_NOTE,
                 f"Fidelity: on 8 synthetic 224 x 224 patches the features match the original "
                 f"({reference}) within {diff:.1e} in float32 and {half_diff:.1e} in {DTYPE}. The "
                 f"fidelity set is made in {DTYPE}, with a tolerance of "
@@ -660,6 +667,7 @@ def stage_probe(fit: Path, encoder: str, data: str, scores: Path, staging: Path)
                 f"{spec['file']} of {spec['repository']} at {spec['revision'][:8]} and checks "
                 "its SHA-256. The repository is gated: accept its terms on the Hub and set a "
                 "Hugging Face token. The model folder holds the linear head only.",
+                GPU_NOTE,
                 RESEARCH,
             ],
         ).save(partial)
