@@ -282,7 +282,8 @@ with the results in
 [tysirai/Histopathology-CRC-Leaderboard-results](https://huggingface.co/datasets/tysirai/Histopathology-CRC-Leaderboard-results)
 and
 [tysirai/Histopathology-PCam-Leaderboard-results](https://huggingface.co/datasets/tysirai/Histopathology-PCam-Leaderboard-results)
-(CC BY 4.0; first snapshot `2026.1`: four models on each board). It is published with:
+(CC BY 4.0; first snapshot `2026.1`: four models on each board; `2026.2` adds the probes of
+the five gated encoders). It is published with:
 
 ```bash
 python scripts/publish_space.py --folder boards/spaces/histo --space tysirai/Histopathology-Leaderboard
