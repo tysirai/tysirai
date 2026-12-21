@@ -51,7 +51,9 @@ jobs:
           [ -n "$commits" ] || { echo "::error::no commits in $BASE..$HEAD"; exit 1; }
           missing=0
           for c in $commits; do
-            if ! git log -1 --format='%B' "$c" | grep -Eq '^Signed-off-by: [^<>[:space:]][^<>]* <[^<>@ ]+@[^<>@ ]+>$'; then
+            # the whole message first: grep -q on a pipe could stop git log early (pipefail)
+            message=$(git log -1 --format='%B' "$c")
+            if ! grep -Eq '^Signed-off-by: [^<>[:space:]][^<>]* <[^<>@[:space:]]+@[^<>@[:space:]]+>$' <<< "$message"; then
               echo "::error::$c has no Signed-off-by line (git commit -s, CONTRIBUTING.md)"
               missing=1
             fi
