@@ -4,6 +4,67 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-21
+
+### Added
+
+- Histopathology pack `tysirai.packs.histo` (#365, #368, #369, #380, #387,
+  [histopathology models](docs/histo-models.md)): the task `medical/classification/multiclass`,
+  the label reader `histo.nct_crc`, and the nodes `histo.Preprocess@1` and `@2`, `histo.DINOv2@1`,
+  `histo.TimmViT@1` (timm vision transformers, with a fixed set of MLP and activation layers),
+  `histo.ResNetClassifier@1` (the TIAToolbox ResNets), `histo.CLIPVision@1` and
+  `histo.ZeroShot@1` (QuiltNet-B-32), and `histo.HubTimmViT@1` and `histo.HubDINOv2@1`, which
+  load the weights of a gated encoder from its own Hub repository at a pinned commit, so the
+  model folder holds no copy of them.
+- Histopathology models on the Hub (#368, #380, #382, #387): Midnight-12k with its two linear
+  probes, four TIAToolbox ResNets, two QuiltNet-B-32 zero-shot models, and the linear probes of
+  five gated encoders (H-optimus-0, Virchow, Prov-GigaPath, Hibou-B, Hibou-L) on NCT-CRC-HE and
+  PatchCamelyon. The catalog adds the NCT-CRC-HE and PatchCamelyon cards, the benchmarks
+  `histo/nct-crc-official@v1` and `histo/pcam-official@v1`, the protocols `histo/crc@v1` and
+  `histo/pcam@v1`, and the boards `histo-crc` and `histo-pcam`, published as snapshot `2026.2`
+  with the model-index of every board model on its Hub page (#394).
+- Single-label protocols (#365, [protocols](docs/protocols.md), Section 15): a `multiclass`
+  section scores one probability per class with `accuracy`, `balanced_accuracy`, `f1_macro` and
+  `auroc`, and a bootstrap interval of the primary metric. Scores that are not probabilities are
+  refused.
+- Single-label boards and the histopathology Space (#381, #386,
+  [leaderboards](docs/leaderboards.md), Section 5): a board ranks by `accuracy`,
+  `balanced_accuracy` or `auroc`, resampling the samples. The Space
+  tysirai/Histopathology-Leaderboard shows both boards.
+- Linear probe `probe/1` and the feature cache (#366, #372, #390, [training](docs/training.md),
+  Section 7): a frozen model runs once per split and its features are kept in
+  `TYSIRAI_CACHE/features`; scikit-learn `LogisticRegression` is fitted for each `C`, chosen on
+  the `val` splits or on a holdout of the training rows (`holdout_group` keeps the rows of one
+  group, for example one patient, on the same side). `labels: multilabel` fits one binary
+  regression per class, chosen by `auroc_mean`, and saves a `cls.MultiLabelHead@1` head. An
+  optional `task` names the task of the saved graph.
+- Chest X-ray: RAD-DINO and its linear probe on NIH ChestX-ray14 (#391,
+  [chest X-ray models](docs/cxr-models.md), Section 8): the node `cxr.DINOv2@1`, the task
+  `medical/chest_xray/embedding` and the recipe `rad-dino-nih14-v1`, with the validation images
+  drawn by patient. The Qwen2.5-VL-72B yes/no result is in Section 7 (#393).
+- Recipe `init` from a pretrained checkpoint (#378, [training](docs/training.md)): a Hub file at
+  a pinned revision or an https address, checked by its SHA-256, and a weight map; the other
+  nodes are drawn from the seed, and `cover` refuses a map that misses a weight of the named
+  nodes.
+- Blink: the experiments of the BlinkVideoMAE paper (#374, #375, #377, #379,
+  [video nodes](docs/video-nodes.md)): every blink graph also gives `cls:probs`;
+  `scripts/blink_validation_split.py --draw paper` draws the paper's validation split, whose
+  files ship in the pack; one training recipe per graph with the settings of the paper, the
+  backbone starting from its Kinetics checkpoint. The catalog adds the HUST-LBEW and
+  Epan-EyeBlink2 cards and their F1 and AUC protocols.
+- Evaluation decodes video clips (#376).
+
+### Changed
+
+- A recipe reads a relative `ids` file or graph file from its own folder when the file is
+  there, else from the current folder as before (#377).
+- `probe/1` passes `alpha = 1 / C` to scikit-learn 1.10 and later; the recipe field stays `C`
+  (#370).
+- A run reused under another model records that model (#383).
+- The Midnight PCam probe uses a wider `C` grid (#371).
+- Docs: the `<finding>` placeholders of the chest X-ray prompts, and a recipe that splits over
+  four GPUs (#364); the chest X-ray board is published (#367).
+
 ## [0.1.3] - 2026-12-16
 
 ### Added
