@@ -254,5 +254,7 @@ def test_a_failed_read_creates_no_space(monkeypatch: pytest.MonkeyPatch, folder:
 )
 def test_space_card_fits_the_hub_limits(readme: Path) -> None:
     # The Hub refuses the commit of a Space whose short_description is over 60 characters.
-    meta = yaml.safe_load(readme.read_text(encoding="utf-8").split("---")[1])
+    lines = readme.read_text(encoding="utf-8").splitlines()
+    end = lines.index("---", 1)  # the front matter is between the first two delimiter lines
+    meta = yaml.safe_load("\n".join(lines[1:end]))
     assert len(meta["short_description"]) <= 60
