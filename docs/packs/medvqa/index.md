@@ -25,4 +25,4 @@ The answers are scored by exact match and token recall after normalization, over
 
 ## Boards
 
-`boards/medvqa-vqa-rad.yaml` and `boards/medvqa-slake.yaml` in the catalog rank the five models by exact match. The scores of snapshot `2026.1` are in [Medical VQA results](results.md); the Space is [tysirai/Medical-VQA-Leaderboard](https://huggingface.co/spaces/tysirai/Medical-VQA-Leaderboard). The Hub collection [TysirAI medical VQA](https://huggingface.co/collections/tysirai/tysirai-medical-vqa-6b2994c9432bf09c8ec2c391) holds the Space, the two results datasets and the five models.
+`boards/medvqa-vqa-rad.yaml` and `boards/medvqa-slake.yaml` in the catalog rank the five models by exact match. The scores of snapshot `2026.1` are in [Medical VQA results](results.md); the Space is [tysirai/Medical-VQA-Leaderboard](https://huggingface.co/spaces/tysirai/Medical-VQA-Leaderboard). The Hub collection [TysirAI medical VQA](https://huggingface.co/collections/tysirai/tysirai-medical-vqa-6b2994c9432bf09c8ec2c391) holds the Space, the two results datasets, the five models and the cards of VQA-RAD and SLAKE (cards only: the data is not redistributed).
