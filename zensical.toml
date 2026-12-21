@@ -70,23 +70,28 @@ nav = [
     { "Chest X-ray" = [
       "packs/cxr/index.md",
       "packs/cxr/results.md",
+      "packs/cxr/dataset-licenses.md",
     ] },
     { "Medical VQA" = [
       "packs/medvqa/index.md",
       "packs/medvqa/results.md",
+      "packs/medvqa/dataset-licenses.md",
     ] },
     { "Histopathology" = [
       "packs/histo/index.md",
       "packs/histo/results.md",
+      "packs/histo/dataset-licenses.md",
     ] },
     { "Retina" = [
       "packs/retina/index.md",
     ] },
     { "Skin lesion segmentation" = [
       "packs/seg/index.md",
+      "packs/seg/dataset-licenses.md",
     ] },
     { "Blink" = [
       "packs/blink/index.md",
+      "packs/blink/dataset-licenses.md",
     ] },
   ] },
   { "Changelog" = [
