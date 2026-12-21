@@ -40,9 +40,14 @@
    calibration of TorchXRayVision (`op_norm`): a probability below its threshold `t` becomes
    `p / (2 t)`, one above it `1 - (1 - p) / (2 (1 - t))`, so the threshold maps to 0.5. The
    calibration keeps the order of the probabilities of each class, so the AUROC is unchanged.
+7. `cxr.DINOv2@1`: a DINOv2 vision transformer of transformers (`Dinov2Model`) built from
+   `config`, the weights in the model folder; `features` is the class token after the last
+   layer norm (`pooler_output`), the image embedding that RAD-DINO (Perez-Garcia et al.)
+   recommends for a classifier. Its preprocessing is `cxr.CLIPPreprocess@1` (PIL bicubic
+   resize of the shorter side, centre crop, normalization), as the image processor of RAD-DINO.
 
 Built on: torchvision (DenseNet-121, ResNet-50, ten crops), scikit-image and PIL (resize),
-transformers (CLIP), numpy, torch.
+transformers (CLIP, DINOv2), numpy, torch.
 """
 
 from __future__ import annotations
@@ -63,6 +68,7 @@ __all__ = [
     "CLIPVision",
     "CheXzeroPreprocess",
     "CropMean",
+    "DINOv2",
     "DenseNet121",
     "DenseNet121Crops",
     "Findings",
@@ -454,3 +460,23 @@ class CLIPPairsEnsemble(Node):
             similarity = torch.einsum("bd,kpd->bkp", image, text)
             probs.append((self.scale * similarity).softmax(-1)[..., 0])
         return {"probs": torch.stack(probs).mean(0)}
+
+
+@register_node("cxr.DINOv2@1", roles={"backbone": "vit"})
+class DINOv2(Node):
+    """`Dinov2Model` of transformers; `features` is the class token after the last layer norm."""
+
+    inputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", 3, "H", "W")}
+    outputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", "F", semantic="features")}
+
+    def __init__(self, config: dict[str, Any]) -> None:
+        super().__init__()
+        try:
+            from transformers import Dinov2Config, Dinov2Model
+        except ImportError as exc:  # pragma: no cover - depends on the environment
+            raise ImportError("cxr.DINOv2@1 needs transformers: tysirai[vlm]") from exc
+
+        self.net = Dinov2Model(Dinov2Config(**config))
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"features": self.net(pixel_values=inputs["pixels"]).pooler_output}
