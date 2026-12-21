@@ -289,8 +289,8 @@ def stage_probe(fit: Path, scores: Path, encoder: Path, staging: Path) -> None:
                 "Head: one scikit-learn logistic regression per finding on standardized "
                 f"features (the standardization folded into the head), C = {record['C']:g}, "
                 f"trained on the official train_val split ({record['train_rows']:,} images); "
-                "C chosen by the mean AUROC on 10% of the train_val patients. The encoder is "
-                "frozen.",
+                "C chosen by the mean AUROC on a holdout of 10% of the train_val images, drawn "
+                "as whole patients. The encoder is frozen.",
                 scores_note(run.metrics),  # the scores the run wrote, not those of the file
                 PRETRAINING,
                 RESEARCH,
