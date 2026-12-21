@@ -96,3 +96,69 @@ def test_a_hub_error_stops_only_its_model(
     out = capsys.readouterr().out
     assert "failed org/a: 503" in out and "skip org/b: the row has no host revision" in out
     assert "2 models: 0 changed, 1 skipped, 1 failed" in out
+
+
+def test_a_model_on_two_boards_gets_both_in_one_readme(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from types import SimpleNamespace
+
+    uploads: list[dict[str, object]] = []
+
+    class FakeApi:
+        def list_repo_refs(self, repo: str, **_: object) -> SimpleNamespace:
+            return SimpleNamespace(tags=[SimpleNamespace(name="s1", target_commit="c")])
+
+        def model_info(self, model: str) -> SimpleNamespace:
+            return SimpleNamespace(sha="head")
+
+        def upload_file(self, **kwargs: object) -> None:
+            uploads.append(kwargs)
+
+    rows = {
+        "org/rad": [
+            {"model": "org/a", "version": "v1", "revision": "r1", "score": 1},
+            {"model": "org/b", "version": "v1", "revision": "r1"},
+        ],
+        "org/slake": [
+            {"model": "org/a", "version": "v1", "revision": "r1", "score": 2},
+            {"model": "org/b", "version": "v2", "revision": "r2"},
+        ],  # another version
+    }
+
+    def fake_board(repo: str, snapshot: str) -> tuple[dict[str, object], list[dict[str, str]]]:
+        board = {"spec": {"name": repo[4:]}, "protocol": {"ref": f"{repo}/p@v1", "sha256": "h"}}
+        return board, rows[repo]
+
+    def fake_text(
+        repo: str, filename: str, revision: str, repo_type: str | None = None
+    ) -> str | None:
+        texts = {"manifest.json": '{"version": "v1"}', "card.yaml": "{}", "README.md": "old"}
+        return texts.get(filename)  # no training record
+
+    card = SimpleNamespace(name="org/a", version="v1")
+    monkeypatch.setattr(board_cards, "HfApi", FakeApi)
+    monkeypatch.setattr(board_cards, "HOST_MANIFEST", "manifest.json")
+    monkeypatch.setattr(board_cards, "CARD_NAME", "card.yaml")
+    monkeypatch.setattr(board_cards, "README_NAME", "README.md")
+    monkeypatch.setattr(board_cards, "_board", fake_board)
+    monkeypatch.setattr(board_cards, "_text", fake_text)
+    monkeypatch.setattr(board_cards, "_tagged_matches", lambda *a: True)
+    monkeypatch.setattr(board_cards, "_head_holds", lambda *a: True)
+    monkeypatch.setattr(board_cards, "load_protocol", lambda ref: SimpleNamespace(identity=dict))
+    monkeypatch.setattr(board_cards, "canonical_hash", lambda doc: "h")
+    monkeypatch.setattr(board_cards.ModelCard, "parse", lambda *a, **k: card)
+    monkeypatch.setattr(
+        board_cards, "board_results", lambda row, p, **k: [f"{k['repo']}={row['score']}"]
+    )
+    monkeypatch.setattr(board_cards, "export_readme", lambda c, results, t: " ".join(results))
+    monkeypatch.setattr(board_cards, "HubCard", lambda text: SimpleNamespace(validate=dict))
+    argv = ["board_cards.py", "org/rad", "org/slake", "org/rad", "--snapshot", "s1", "--apply"]
+    monkeypatch.setattr("sys.argv", argv)
+    board_cards.main()
+    out = capsys.readouterr().out
+    assert "skip org/b: the boards evaluated other versions or revisions of it" in out
+    assert "2 models: 1 changed, 1 skipped, 0 failed" in out
+    [upload] = uploads
+    assert upload["repo_id"] == "org/a" and upload["path_or_fileobj"] == b"org/rad=1 org/slake=2"
+    assert upload["commit_message"] == "Results of the rad and slake boards s1"

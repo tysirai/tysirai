@@ -1,12 +1,18 @@
 """Board results on the model cards: the `model-index` of every model of a board snapshot.
 
-    python scripts/board_cards.py ORG/NAME-Leaderboard-results --snapshot 2026.2 [--apply]
+    python scripts/board_cards.py ORG/NAME-Leaderboard-results [...] --snapshot 2026.2 [--apply]
 
 The board is read from its results dataset at the snapshot tag (`board.json`,
 `results.jsonl`), so the results cite exactly what was published. For every row, the Hugging
 Face README of the model is generated again from its card with the scores of the row
 (`board_results`): one result per dataset and metric and the board average, citing the
 snapshot and the run. The values are never typed by hand.
+
+Several results datasets at the same snapshot tag can be given: a model on several boards (the
+medical VQA models on VQA-RAD and SLAKE) gets the results of all of them in one README, since
+each run of the script writes the whole README. Its rows must have the same version and
+revision on every board, or the model is skipped. Name every board of a model in one run: the
+README is generated again from the boards of that run only.
 
 Every model is read at one commit, the head of its repository: the version of that commit
 (its `manifest.json`), the card and the current README. A model is skipped when its head is
@@ -117,26 +123,40 @@ def _board(repo: str, snapshot: str) -> tuple[dict[str, Any], list[dict[str, Any
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("repo", help="results dataset, e.g. tysirai/STR-Leaderboard-results")
+    parser.add_argument(
+        "repo", nargs="+", help="results dataset, e.g. tysirai/STR-Leaderboard-results"
+    )
     parser.add_argument("--snapshot", required=True, help="tag of the published board")
     parser.add_argument("--apply", action="store_true", help="commit the changed READMEs")
     args = parser.parse_args()
 
     api = HfApi()
-    tags = {t.name for t in api.list_repo_refs(args.repo, repo_type="dataset").tags}
-    if args.snapshot not in tags:
-        sys.exit(f"{args.repo} has no tag {args.snapshot!r}; publish the snapshot first")
-    board, rows = _board(args.repo, args.snapshot)
-    name = board["spec"]["name"]
-    built = board["protocols"] if board.get("protocols") else [board["protocol"]]
-    protocols = [load_protocol(p["ref"]) for p in built]
-    for protocol, p in zip(protocols, built, strict=True):
-        if canonical_hash(protocol.identity()) != p["sha256"]:
-            sys.exit(f"the board was built with another {protocol.ref} than the installed one")
+    boards = []  # (repo, name, built protocols, loaded protocols) of each results dataset
+    by_model: dict[str, list[tuple[int, dict[str, Any]]]] = {}  # model: (board index, row)
+    for repo in dict.fromkeys(args.repo):  # a dataset given twice counts once
+        tags = {t.name for t in api.list_repo_refs(repo, repo_type="dataset").tags}
+        if args.snapshot not in tags:
+            sys.exit(f"{repo} has no tag {args.snapshot!r}; publish the snapshot first")
+        board, board_rows = _board(repo, args.snapshot)
+        built = board["protocols"] if board.get("protocols") else [board["protocol"]]
+        protocols = [load_protocol(p["ref"]) for p in built]
+        for protocol, p in zip(protocols, built, strict=True):
+            if canonical_hash(protocol.identity()) != p["sha256"]:
+                sys.exit(f"the board was built with another {protocol.ref} than the installed one")
+        for row in board_rows:
+            by_model.setdefault(row["model"], []).append((len(boards), row))
+        boards.append((repo, board["spec"]["name"], built, protocols))
+    names = " and ".join(b[1] for b in boards)
 
-    def one(row: dict[str, Any]) -> str:
-        """Check and write the README of one row; return skipped, same or changed."""
-        model = row["model"]
+    def one(model: str, entries: list[tuple[int, dict[str, Any]]]) -> str:
+        """Check and write the README of one model; return skipped, same or changed."""
+        row = entries[0][1]
+        if any(
+            (r["version"], r.get("revision")) != (row["version"], row.get("revision"))
+            for _, r in entries
+        ):
+            print(f"skip {model}: the boards evaluated other versions or revisions of it")
+            return "skipped"
         if not row.get("revision"):
             print(f"skip {model}: the row has no host revision; build the board from Hugging Face")
             return "skipped"
@@ -161,10 +181,13 @@ def main() -> None:
         card = ModelCard.parse(yaml.safe_load(card_text), source=f"{model}@{head}")
         if (card.name, card.version) != (model, row["version"]):
             sys.exit(f"{model}: the card at {head} is {card.name}@{card.version}")
-        averaged = [p["ref"] for p in built if p.get("average", True)]
-        results = board_results(
-            row, protocols, board=name, repo=args.repo, snapshot=args.snapshot, averaged=averaged
-        )
+        results = []
+        for index, entry in entries:
+            repo, name, built, protocols = boards[index]
+            averaged = [p["ref"] for p in built if p.get("average", True)]
+            results += board_results(
+                entry, protocols, board=name, repo=repo, snapshot=args.snapshot, averaged=averaged
+            )
         try:  # kept: the record of a trained model; a bad one skips this model only
             owned = TRAINING_NAME in record.get("files", {})  # a file of the version, not a record
             training_text = None if owned else _text(model, TRAINING_NAME, head)
@@ -185,20 +208,21 @@ def main() -> None:
                 path_or_fileobj=readme.encode("utf-8"),
                 path_in_repo=README_NAME,
                 repo_id=model,
-                commit_message=f"Results of the {name} board {args.snapshot}",
+                commit_message=f"Results of the {names} board{'s' if len(boards) > 1 else ''} "
+                f"{args.snapshot}",
                 parent_commit=head,  # fails if the head moved since it was read
             )
         return "changed"
 
     counts = {"skipped": 0, "same": 0, "changed": 0, "failed": 0}
-    for row in rows:
+    for model, entries in by_model.items():
         try:
-            counts[one(row)] += 1
+            counts[one(model, entries)] += 1
         except (OSError, _http.HTTPError) as exc:  # a Hub or network error stops only its model
-            print(f"failed {row['model']}: {exc}")
+            print(f"failed {model}: {exc}")
             counts["failed"] += 1
     changed, skipped, failed = counts["changed"], counts["skipped"], counts["failed"]
-    print(f"{len(rows)} models: {changed} changed, {skipped} skipped, {failed} failed")
+    print(f"{len(by_model)} models: {changed} changed, {skipped} skipped, {failed} failed")
     if failed:
         sys.exit(f"{failed} models failed; run the script again for them")
 
