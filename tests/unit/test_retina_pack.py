@@ -164,3 +164,24 @@ def test_the_staging_script_writes_valid_graphs() -> None:
     images = script.synthetic_images()
     assert images.shape == (8, 3, 256, 320) and images.dtype == torch.uint8
     assert torch.equal(images, script.synthetic_images())  # seeded
+
+
+def test_upstream_files_run_only_with_the_pinned_bytes(tmp_path: Path, monkeypatch) -> None:
+    import hashlib
+    import importlib.util
+
+    path = Path(__file__).parents[2] / "scripts" / "retina_encoders.py"
+    spec = importlib.util.spec_from_file_location("retina_encoders", path)
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+    source = b"VALUE = 41 + 1\n"
+    (tmp_path / "up").mkdir()
+    (tmp_path / "up" / "mod.py").write_bytes(source)
+    pin = ("owner/repo", "0" * 40, "mod.py", hashlib.sha256(source).hexdigest())
+    monkeypatch.setitem(script.UPSTREAM, "up/mod.py", pin)
+    assert script._module(tmp_path, "up/mod.py", "up_mod").VALUE == 42
+    (tmp_path / "up" / "mod.py").write_bytes(b"VALUE = 0\n")
+    with pytest.raises(SystemExit) as refused:
+        script._module(tmp_path, "up/mod.py", "up_mod")
+    assert "up/mod.py" in str(refused.value) and str(tmp_path) not in str(refused.value)

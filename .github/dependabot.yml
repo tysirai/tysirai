@@ -1,0 +1,13 @@
+# Keeps the actions of the workflows and of action.yml pinned to a full commit SHA (#416).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/workflows
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
