@@ -310,7 +310,9 @@ function setBoards() {
 async function start() {
   for (const name of Object.keys(B.X_AXES)) $("x-axis").appendChild(el("option", { value: name }, name));
   setBoards();
-  $("edition").addEventListener("change", (e) => load(e.target.value));
+  $("edition").addEventListener("change", (e) => {
+    if (!$("edition").disabled) load(e.target.value);  // off while the list of a board loads
+  });
   $("type").addEventListener("change", (e) => {
     state.type = e.target.value;
     drawAll();

@@ -108,7 +108,18 @@ const { state, start } = require(process.argv[4]);
   assert.strictEqual(shown(), "b");
   assert.ok(options().includes("2026.2") && !options().includes("2026.1"));
 
-  // 2. a switch and back before the replies: the late list of the other board is dropped
+  // 2. an edition change during a switch is ignored: the selector is off until the list is in
+  choose(0);
+  edition("2026.2");  // an edition of SLAKE, while the list of RAD loads
+  await answer(`${repo(rad)}/refs`, { tags: [{ name: "2026.1" }] });
+  await serve(rad, "r1", ["a"]);
+  assert.ok(!pending.some((p) => p.url.includes("2026.2")), "edition of the other board requested");
+  assert.strictEqual(shown(), "a");
+  choose(1);
+  await answer(`${repo(slake)}/refs`, { tags: [{ name: "2026.2" }] });
+  await serve(slake, "s1", ["b"]);
+
+  // 3. a switch and back before the replies: the late list of the other board is dropped
   choose(0);
   choose(1);
   await answer(`${repo(slake)}/refs`, { tags: [{ name: "2026.2" }] });
@@ -118,14 +129,14 @@ const { state, start } = require(process.argv[4]);
   assert.ok(!pending.length, `requests of the old board: ${pending.map((p) => p.url)}`);
   assert.strictEqual(shown(), "b,c");
 
-  // 3. a failed edition of the board shown keeps what is shown
+  // 4. a failed edition of the board shown keeps what is shown
   edition("2026.2");
   await answer(`${repo(slake)}/revision/2026.2`, null, 500);
   assert.strictEqual(shown(), "b,c");
   assert.strictEqual(els.edition.value, "live");
   assert.match(els.status.textContent, /2026\.2 could not be loaded \(HTTP 500\); showing live/);
 
-  // 4. a failed board shows no rows and stays selected
+  // 5. a failed board shows no rows and stays selected
   choose(0);
   await answer(`${repo(rad)}/refs`, { tags: [] });
   await answer(`${repo(rad)}/revision/main`, null, 503);
@@ -138,7 +149,7 @@ const { state, start } = require(process.argv[4]);
     els[id].onchange({ target: { value: "", checked: true } });  // no board: nothing to draw
   }
 
-  // 5. a failed list of editions: live only, with a note
+  // 6. a failed list of editions: live only, with a note
   choose(1);
   await answer(`${repo(slake)}/refs`, null, 500);
   await serve(slake, "s1", ["b"]);
@@ -146,7 +157,7 @@ const { state, start } = require(process.argv[4]);
   assert.deepStrictEqual(options(), ["live"]);
   assert.match(els.status.textContent, /The list of editions could not be loaded \(HTTP 500\)/);
 
-  // 6. a request with no reply ends with an error, not "Loading..." for ever
+  // 7. a request with no reply ends with an error, not "Loading..." for ever
   const wait = globalThis.setTimeout;
   globalThis.setTimeout = (f) => wait(f, 0);  // the timeout of fetchOk at once
   choose(0);  // the list of editions times out (live only), then the revision of live
