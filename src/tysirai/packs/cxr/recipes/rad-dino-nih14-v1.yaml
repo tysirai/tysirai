@@ -11,7 +11,7 @@ data:
   target: findings
 classes: 14
 labels: multilabel
-C: [0.001, 0.01, 0.1, 1.0, 10.0]
+C: [0.00001, 0.00003, 0.0001, 0.0003, 0.001, 0.01, 0.1, 1.0, 10.0]  # the first fit chose 0.001, the edge of 0.001 to 10
 select: auroc_mean
 holdout: 0.1
 holdout_group: '(\d{8})_'  # the patient: the first 8 digits of the image name
