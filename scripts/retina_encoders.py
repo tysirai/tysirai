@@ -31,7 +31,6 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
-import importlib.util
 import sys
 import types
 from pathlib import Path
@@ -317,18 +316,17 @@ def _checked(originals: Path, file: str) -> bytes:
     data = (originals / file).read_bytes()
     if hashlib.sha256(data).hexdigest() != sha256:
         raise SystemExit(
-            f"{originals / file} is not the pinned upstream file; copy it unchanged from "
+            f"{file} is not the pinned upstream file; copy it unchanged from "
             f"https://raw.githubusercontent.com/{repository}/{commit}/{path}"
         )
     return data
 
 
 def _module(originals: Path, file: str, name: str) -> types.ModuleType:
-    _checked(originals, file)
-    spec = importlib.util.spec_from_file_location(name, originals / file)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    """Run the checked bytes themselves: the import loader would reopen the file (or a .pyc)."""
+    code = compile(_checked(originals, file), file, "exec")
+    module = types.ModuleType(name)
+    exec(code, module.__dict__)
     return module
 
 
