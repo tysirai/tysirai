@@ -40,12 +40,20 @@ text recognition (STR), age estimation and face detection.
 - [STR nodes](packs/str/index.md): the `str.*` node types, their ports, arguments, sources and licenses.
 - [Face nodes](packs/face/index.md): YuNet detection and 5-point alignment, the prefix of the age protocols.
 - [Age models](packs/age/index.md): MiVOLO v2 as an age node, with its weights loaded from their own repository.
+- [Voice](packs/voice/index.md): the `audio` input, speaker embeddings and the kinship heads.
+- [Chest X-ray](packs/cxr/index.md): the NIH ChestX-ray14 classifiers, the zero-shot models and RAD-DINO with a linear probe.
+- [Medical VQA](packs/medvqa/index.md): vision-language models on VQA-RAD and SLAKE.
+- [Histopathology](packs/histo/index.md): Midnight-12k, TIAToolbox, QuiltNet and the probes of the gated pathology encoders.
+- [Retina](packs/retina/index.md): FLAIR, RETFound and UrFound as encoders.
+- [Skin lesion segmentation](packs/seg/index.md): binary masks of skin lesions on the ISIC releases of 2016, 2017 and 2018.
+- [Eye blink detection](packs/blink/index.md): short video clips of one eye classified as blink or no blink.
 
 ## Results
 
 - [STR results](packs/str/results.md): the STR models and the VLMs on `str/benchmark@v1`, complexity, and the differences with DTR.
 - [Age results](packs/age/results.md): MiVOLO v2, five VLMs and the FairFace age-group model on the age protocols, with published values for comparison.
 - [Face detection results](packs/face/results.md): four face detectors on WIDER FACE val, with the published values and the test settings.
+- [Histopathology results](packs/histo/results.md): the histopathology models on the CRC and PCam boards, snapshot `2026.2`.
 
 ## Dataset licenses
 

@@ -75,6 +75,7 @@ nav = [
     ] },
     { "Histopathology" = [
       "packs/histo/index.md",
+      "packs/histo/results.md",
     ] },
     { "Retina" = [
       "packs/retina/index.md",

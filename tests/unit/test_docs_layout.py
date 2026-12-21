@@ -70,6 +70,8 @@ def test_reference_pattern() -> None:
 
 
 def test_references_to_docs_resolve() -> None:
+    if not (ROOT / ".git").exists():  # a source archive: no git ls-files
+        pytest.skip("needs a git checkout")
     files = subprocess.run(
         ["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True
     ).stdout.split()
