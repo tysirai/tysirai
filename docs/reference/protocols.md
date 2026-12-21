@@ -355,8 +355,9 @@ first on ties (`tysirai.eval.metrics.multiclass`):
 | `balanced_accuracy` | The mean recall over the classes that are a label (scikit-learn `balanced_accuracy_score`). |
 | `f1_macro` | The mean F1 over the classes that are a label or a prediction (scikit-learn `f1_score(average="macro")`). |
 | `auroc` | The mean one-vs-rest AUROC of the probabilities of each class, over the classes with both label values (scikit-learn `roc_auc_score(multi_class="ovr")`); with two classes, the AUROC of the probability of class 1. |
+| `quadratic_kappa` | Cohen's kappa of the predicted classes with quadratic weights over the classes in their order, for ordered classes such as a disease grade (scikit-learn `cohen_kappa_score`); undefined when the labels and the predictions hold one class only. |
 
-Only the metrics of the protocol are computed; `auroc` needs scikit-learn (the `report` extra).
+Only the metrics of the protocol are computed; `auroc` and `quadratic_kappa` need scikit-learn (the `report` extra).
 The primary metric is reported with `<primary>_interval`, the 95% percentile bootstrap
 interval (2,000 resamples of the samples with replacement, NumPy `default_rng(0)`).
 
@@ -369,4 +370,4 @@ multiclass:
   classes: [ADI, BACK, DEB, LYM, MUC, MUS, NORM, STR, TUM]
 ```
 
-The scores must be probabilities: each in [0, 1], summing to 1 per sample (within 0.001). Logits are refused, never turned into probabilities, since the one-vs-rest AUROC of logits is not the AUROC of their softmax; a model that gives logits ends with a softmax node. A sample whose scores are not all finite is counted in `failures` and not scored. With the `multiclass` section, `accuracy` is a single-label metric, not the segmentation metric of the same name. A single-label protocol takes no prefix. A leaderboard ranks by `accuracy`, `balanced_accuracy` or `auroc` ([leaderboards](leaderboards.md), section 4, item 11). Tests: `tests/unit/test_multiclass_protocol.py`.
+The scores must be probabilities: each in [0, 1], summing to 1 per sample (within 0.001). Logits are refused, never turned into probabilities, since the one-vs-rest AUROC of logits is not the AUROC of their softmax; a model that gives logits ends with a softmax node. A sample whose scores are not all finite is counted in `failures` and not scored. With the `multiclass` section, `accuracy` is a single-label metric, not the segmentation metric of the same name. A single-label protocol takes no prefix. A leaderboard ranks by `accuracy`, `balanced_accuracy`, `auroc` or `quadratic_kappa` ([leaderboards](leaderboards.md), section 4, item 11). Tests: `tests/unit/test_multiclass_protocol.py`.

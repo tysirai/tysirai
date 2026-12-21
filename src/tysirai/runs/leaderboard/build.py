@@ -35,8 +35,9 @@ protocol to its run, and `groups` maps each protocol name to the mean of its ave
 An error metric (MAE) ranks the rows lowest first; its per-sample value is the absolute error,
 and a sample without a prediction (no face found, no number given) has none.
 A multi-label board (AUROC) resamples the images and computes AUROC again on each resample.
-A single-label board (`accuracy`, `balanced_accuracy`, `auroc` of a protocol with a
-`multiclass` section) resamples the samples and computes its metric again on each resample.
+A single-label board (`accuracy`, `balanced_accuracy`, `auroc`, `quadratic_kappa` of a
+protocol with a `multiclass` section) resamples the samples and computes its metric again
+on each resample.
 A VQA board (`exact_match`, `token_recall`, and their `_closed` and `_open` parts) takes the
 value of each question; a question outside the part of the metric has none. When the primary
 metric is a VQA metric, the runs must have read the same data (card, variant and files), so
@@ -77,7 +78,7 @@ from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
-from tysirai.eval.metrics.multiclass import MULTICLASS_METRICS
+from tysirai.eval.metrics.multiclass import MULTICLASS_METRICS, quadratic_kappa
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
 from tysirai.eval.metrics.vqa import VQA_METRICS
 from tysirai.eval.protocol import DETECTION_METRIC, MULTILABEL_METRIC, Protocol, load_protocol
@@ -648,6 +649,9 @@ def _resampled_multiclass(part: tuple[Any, ...], weights: Any) -> Any:
             else:
                 out.append(np.nan if np.isnan(aurocs).all() else float(np.nanmean(aurocs)))
         return np.array(out)
+    if metric == "quadratic_kappa":
+        predicted = probs.argmax(axis=1)
+        return np.array([quadratic_kappa(labels, predicted, probs.shape[1], row) for row in w])
     correct = (probs.argmax(axis=1) == labels).astype(np.float64)
     if metric == "accuracy":
         return (w @ correct) / w.sum(axis=1)
@@ -852,7 +856,9 @@ def build_board(
     )
     if multiclass and spec.primary.metric == "f1_macro":
         # shortcut: no weighted F1 on resamples yet; add it when a board ranks by F1
-        raise BoardError(["a single-label board ranks by accuracy, balanced_accuracy or auroc"])
+        raise BoardError(
+            ["a single-label board ranks by accuracy, balanced_accuracy, auroc or quadratic_kappa"]
+        )
     resampled_metric = detection or multilabel or multiclass
     if resampled_metric and len(parts) > 1:
         raise BoardError(["a detection, multi-label or single-label board has one protocol"])

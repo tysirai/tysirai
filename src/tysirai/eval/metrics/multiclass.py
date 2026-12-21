@@ -8,18 +8,21 @@ model gives one probability per class.
   `balanced_accuracy_score`).
 - `f1_macro`: the mean F1 over the classes that are a label or a prediction (scikit-learn
   `f1_score(average="macro")`).
+- `quadratic_kappa`: Cohen's kappa of the predicted classes with quadratic weights, for
+  ordered classes such as a disease grade (scikit-learn `cohen_kappa_score`); NaN when it is
+  undefined (one class only in both the labels and the predictions).
 - `auroc`: the mean one-vs-rest AUROC of the probabilities of each class, over the classes
   with both label values; with two classes, the AUROC of the probability of class 1 (the
   two columns may rank differently within the tolerance of the sum).
 
-Only the metrics asked for are computed: `auroc` alone needs scikit-learn.
+Only the metrics asked for are computed: `auroc` and `quadratic_kappa` need scikit-learn.
 
 `score_multiclass` scores one dataset of a protocol: the predictions (one probability per
 class, or `None` when the model gave none) and the labels (the class numbers 0 to K-1), with
 `<primary>_interval`, the 95% percentile bootstrap interval of the primary metric (2,000
 resamples of the samples, NumPy `default_rng(0)`).
 
-Built on: scikit-learn (`roc_auc_score`, through `class_aurocs`), numpy.
+Built on: scikit-learn (`roc_auc_score`, through `class_aurocs`, and `cohen_kappa_score`), numpy.
 """
 
 from __future__ import annotations
@@ -32,9 +35,15 @@ import numpy as np
 from tysirai.eval.metrics.classification import multiclass_metrics as _accuracy_f1
 from tysirai.eval.metrics.multilabel import class_aurocs
 
-__all__ = ["MULTICLASS_METRICS", "MulticlassScores", "multiclass_scores", "score_multiclass"]
+__all__ = [
+    "MULTICLASS_METRICS",
+    "MulticlassScores",
+    "multiclass_scores",
+    "quadratic_kappa",
+    "score_multiclass",
+]
 
-MULTICLASS_METRICS = ("accuracy", "balanced_accuracy", "f1_macro", "auroc")
+MULTICLASS_METRICS = ("accuracy", "balanced_accuracy", "f1_macro", "auroc", "quadratic_kappa")
 BOOTSTRAP = 2000
 TOLERANCE = 1e-3
 """Largest distance of the sum of the probabilities of a sample from 1."""
@@ -57,11 +66,30 @@ def _metric(name: str, p: np.ndarray, y: np.ndarray) -> float:
         defined = aurocs[~np.isnan(aurocs)]
         return float(defined.mean()) if defined.size else float("nan")
     predicted = p.argmax(axis=1)
+    if name == "quadratic_kappa":
+        return quadratic_kappa(y, predicted, p.shape[1])
     if name == "balanced_accuracy":
         return float(np.mean([(predicted[y == c] == c).mean() for c in np.unique(y)]))
     if name in ("accuracy", "f1_macro"):
         return _accuracy_f1(predicted, y)[name]
     raise ValueError(f"{name!r} is not a single-label metric")
+
+
+def quadratic_kappa(
+    labels: np.ndarray, predicted: np.ndarray, k: int, weights: np.ndarray | None = None
+) -> float:
+    """Cohen's kappa with quadratic weights over the classes 0 to `k`-1, with optional sample
+    `weights` (the draws of a board); NaN when undefined: with quadratic weights, only when
+    the labels and the predictions of the counted samples are one and the same class."""
+    from sklearn.metrics import cohen_kappa_score
+
+    counted = slice(None) if weights is None else np.asarray(weights) > 0
+    if np.unique(np.concatenate([labels[counted], predicted[counted]])).size < 2:
+        return float("nan")  # checked here: no warning filter is changed, for any thread
+    value = cohen_kappa_score(
+        labels, predicted, labels=list(range(k)), weights="quadratic", sample_weight=weights
+    )
+    return float(value)
 
 
 @dataclass
