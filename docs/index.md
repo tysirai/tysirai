@@ -61,6 +61,11 @@ text recognition (STR), age estimation and face detection.
 
 - [STR dataset licenses](packs/str/dataset-licenses.md): the terms of the 13 STR datasets, from their official sources.
 - [Age dataset licenses](packs/age/dataset-licenses.md): the terms of the age datasets, from their official sources.
+- [Chest X-ray dataset licenses](packs/cxr/dataset-licenses.md): the terms of the chest x-ray datasets, from their catalog cards.
+- [Medical VQA dataset licenses](packs/medvqa/dataset-licenses.md): the terms of the medical vqa datasets, from their catalog cards.
+- [Histopathology dataset licenses](packs/histo/dataset-licenses.md): the terms of the histopathology datasets, from their catalog cards.
+- [Skin lesion segmentation dataset licenses](packs/seg/dataset-licenses.md): the terms of the skin lesion segmentation datasets, from their catalog cards.
+- [Eye blink dataset licenses](packs/blink/dataset-licenses.md): the terms of the eye blink datasets, from their catalog cards.
 
 The [examples](https://github.com/tysirai/tysirai/tree/main/examples) folder has graphs that the
 test suite validates and runs.
