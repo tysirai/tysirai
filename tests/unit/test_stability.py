@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""The public API of docs/stability.md: removing or renaming a name, argument, command or option
+"""The public API of docs/reference/stability.md: removing or renaming a name, argument, command or option
 fails here. Additions are allowed."""
 
 from __future__ import annotations

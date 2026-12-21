@@ -1,4 +1,4 @@
-"""Worked example of docs/adding-a-model.md: port a small PyTorch classifier to TysirAI.
+"""Worked example of docs/guides/adding-a-model.md: port a small PyTorch classifier to TysirAI.
 
 Run it from a clean install (`pip install tysirai`, torch 2.6 or later) in an empty folder,
 by its path in a clone of the repository: `python /path/to/tysirai/examples/porting/
@@ -8,7 +8,7 @@ against its fidelity set as `tysirai models check` does.
 
 The node is registered in this process only, so `tysirai models check ./tiny-classifier` in a
 new process cannot load the saved graph. A real port puts the node in a pack or installs it as
-a plugin (docs/adding-a-model.md, section 1), and then the command works in any process.
+a plugin (docs/guides/adding-a-model.md, section 1), and then the command works in any process.
 """
 
 from __future__ import annotations

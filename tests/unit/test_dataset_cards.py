@@ -245,7 +245,7 @@ def test_catalog_keeps_one_entry_per_problem(tmp_path: Path) -> None:
 
 
 def test_documentation_example_loads() -> None:
-    text = (ROOT / "docs" / "dataset-cards.md").read_text(encoding="utf-8")
+    text = (ROOT / "docs" / "reference" / "dataset-cards.md").read_text(encoding="utf-8")
     example = text.split("## 2. Example", 1)[1].split("```yaml\n", 1)[1].split("```", 1)[0]
     card = DatasetCard.parse(yaml.safe_load(example))
     assert card.name == "tysirai/Toy-STR"

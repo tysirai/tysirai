@@ -1,4 +1,4 @@
-"""Tables of the age results, made from run directories, into `docs/age-results.md`.
+"""Tables of the age results, made from run directories, into `docs/packs/age/results.md`.
 
     python scripts/age_results.py --variant VARIANT --runs RUNS [--runs RUNS2] [--doc FILE]
 
@@ -140,7 +140,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--variant", required=True, help="dataset variant, e.g. release")
     parser.add_argument("--runs", action="append", required=True, help="a folder of runs")
-    parser.add_argument("--doc", default=str(ROOT / "docs" / "age-results.md"))
+    parser.add_argument("--doc", default=str(ROOT / "docs" / "packs" / "age" / "results.md"))
     args = parser.parse_args()
     found = latest_runs([Path(r) for r in args.runs], graph_names(), args.variant)
     if not found:

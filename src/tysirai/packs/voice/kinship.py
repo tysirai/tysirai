@@ -4,7 +4,7 @@ A head reads `embedding` `(B, D)`, the output of a frozen speaker model, and giv
 representation of each clip in the two roles of a parent-child trial: `left` (as the parent)
 and `right` (as the child). `score(left, right)` scores trials row by row, from the `left` of
 their left clips and the `right` of their right clips; the evaluator calls it for a model
-with the outputs `left` and `right` (`docs/protocols.md`, Section 10).
+with the outputs `left` and `right` (`docs/reference/protocols.md`, Section 10).
 
 `fit(triplets, seed=..., ...)` trains a head on training triplets (parent, child, negative
 child, with the gender and language codes of the parent and the child), with the loops,

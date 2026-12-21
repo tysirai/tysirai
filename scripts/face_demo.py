@@ -8,10 +8,10 @@ annotated video (face demo, steps D4 and D6; TYSIR.md decisions 40 to 43).
 
 The script wraps the stack (`--stack`, by default `examples/stacks/face_demo.json`) in a
 pipeline, as `examples/pipelines/face_demo_full.json` does for the default stack, and runs it
-with `tysirai.runtime.pipeline.run` (docs/pipelines.md): the video source `io.Video@1`, the
+with `tysirai.runtime.pipeline.run` (docs/guides/pipelines.md): the video source `io.Video@1`, the
 sinks `face.DemoLog@1` and `face.DemoVideo@1`, and `gallery DIR` before the start for
 `--gallery`. In `--stream` mode, type `threshold X`, `pause`, `resume` or `gallery DIR` and
-Enter while it runs. See docs/face-demo.md.
+Enter while it runs. See docs/packs/face/demo.md.
 
 Run with the extras `face`, `tracking` and `vision`. The default stack names registered node
 types only, so it needs no `--trust-code`; a stack that names other code does.

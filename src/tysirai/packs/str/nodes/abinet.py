@@ -8,7 +8,7 @@ release (baudm/parseq v1.0.0). The ABINet sources of that release are under the 
 FangShancheng/ABINet, which is for non-commercial purposes, so they are not ported: the
 remaining details were fixed by running the original model as a black box and comparing the
 outputs of its modules (`scripts/str_original.py`, runner `abinet`). Section 3 of
-docs/str-nodes.md describes the method.
+docs/packs/str/index.md describes the method.
 
 1. Vision model: a ResNet of 45 layers (stem and five stages of blocks of a 1x1 and a 3x3
    convolution), three Transformer encoder layers over its 8 x 32 features with a sinusoidal

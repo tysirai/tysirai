@@ -9,7 +9,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 
 - Histopathology pack `tysirai.packs.histo` (#365, #368, #369, #380, #387,
-  [histopathology models](docs/histo-models.md)): the task `medical/classification/multiclass`,
+  [histopathology models](docs/packs/histo/index.md)): the task `medical/classification/multiclass`,
   the label reader `histo.nct_crc`, and the nodes `histo.Preprocess@1` and `@2`, `histo.DINOv2@1`,
   `histo.TimmViT@1` (timm vision transformers, with a fixed set of MLP and activation layers),
   `histo.ResNetClassifier@1` (the TIAToolbox ResNets), `histo.CLIPVision@1` and
@@ -23,15 +23,15 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `histo/nct-crc-official@v1` and `histo/pcam-official@v1`, the protocols `histo/crc@v1` and
   `histo/pcam@v1`, and the boards `histo-crc` and `histo-pcam`, published as snapshot `2026.2`
   with the model-index of every board model on its Hub page (#394).
-- Single-label protocols (#365, [protocols](docs/protocols.md), Section 15): a `multiclass`
+- Single-label protocols (#365, [protocols](docs/reference/protocols.md), Section 15): a `multiclass`
   section scores one probability per class with `accuracy`, `balanced_accuracy`, `f1_macro` and
   `auroc`, and a bootstrap interval of the primary metric. Scores that are not probabilities are
   refused.
 - Single-label boards and the histopathology Space (#381, #386,
-  [leaderboards](docs/leaderboards.md), Section 5): a board ranks by `accuracy`,
+  [leaderboards](docs/reference/leaderboards.md), Section 5): a board ranks by `accuracy`,
   `balanced_accuracy` or `auroc`, resampling the samples. The Space
   tysirai/Histopathology-Leaderboard shows both boards.
-- Linear probe `probe/1` and the feature cache (#366, #372, #390, [training](docs/training.md),
+- Linear probe `probe/1` and the feature cache (#366, #372, #390, [training](docs/guides/training.md),
   Section 7): a frozen model runs once per split and its features are kept in
   `TYSIRAI_CACHE/features`; scikit-learn `LogisticRegression` is fitted for each `C`, chosen on
   the `val` splits or on a holdout of the training rows (`holdout_group` keeps the rows of one
@@ -39,16 +39,16 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   regression per class, chosen by `auroc_mean`, and saves a `cls.MultiLabelHead@1` head. An
   optional `task` names the task of the saved graph.
 - Chest X-ray: RAD-DINO and its linear probe on NIH ChestX-ray14 (#391,
-  [chest X-ray models](docs/cxr-models.md), Section 8): the node `cxr.DINOv2@1`, the task
+  [chest X-ray models](docs/packs/cxr/index.md), Section 8): the node `cxr.DINOv2@1`, the task
   `medical/chest_xray/embedding` and the recipe `rad-dino-nih14-v1`, with the validation images
   drawn by patient. tysirai/RAD-DINO and tysirai/RAD-DINO-NIH-CXR are published (mean AUROC
   0.809 on the official test split). The Qwen2.5-VL-72B yes/no result is in Section 7 (#393).
-- Recipe `init` from a pretrained checkpoint (#378, [training](docs/training.md)): a Hub file at
+- Recipe `init` from a pretrained checkpoint (#378, [training](docs/guides/training.md)): a Hub file at
   a pinned revision or an https address, checked by its SHA-256, and a weight map; the other
   nodes are drawn from the seed, and `cover` refuses a map that misses a weight of the named
   nodes.
 - Blink: the experiments of the BlinkVideoMAE paper (#374, #375, #377, #379,
-  [video nodes](docs/video-nodes.md)): every blink graph also gives `cls:probs`;
+  [video nodes](docs/guides/video.md)): every blink graph also gives `cls:probs`;
   `scripts/blink_validation_split.py --draw paper` draws the paper's validation split, whose
   files ship in the pack; one training recipe per graph with the settings of the paper, the
   backbone starting from its Kinetics checkpoint. The catalog adds the HUST-LBEW and
@@ -71,86 +71,86 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 ### Added
 
 - Chest X-ray pack `tysirai.packs.cxr` (#331, #334, #335, #336, #339, #337,
-  [chest X-ray models](docs/cxr-models.md)): the label reader `cxr.nih14` (the 14 findings of
+  [chest X-ray models](docs/packs/cxr/index.md)): the label reader `cxr.nih14` (the 14 findings of
   NIH ChestX-ray14 in the order of the protocol `cxr/nih14@v1`) and the split of every image
   from the official lists, and the nodes of six models, each checked against its original
   code on a fidelity set: the TorchXRayVision DenseNet-121 (NIH and All) and ResNet-50 at
   512 px, CheXNet with its ten-crop test, BiomedCLIP (zero-shot, prompt pairs) and CheXzero
   (an ensemble of 10 CLIP models, zero-shot). The `cxr` extra installs what they need, and
   `medical/classification/multilabel` maps to the Hub task `image-classification`.
-- Chest X-ray models on the Hub (#347, #349, #351, #353, [chest X-ray models](docs/cxr-models.md),
+- Chest X-ray models on the Hub (#347, #349, #351, #353, [chest X-ray models](docs/packs/cxr/index.md),
   Sections 3 to 6): the three TorchXRayVision models with their weights at `@v3` (CC BY 4.0,
   stated by TorchXRayVision), BiomedCLIP hosted at `@v2`, and CheXNet and CheXzero as `rebuild`
   repositories whose weights are made from the original files with `tysirai models rebuild`.
   The v2 and v3 cards give a tolerance for `multilabel:logits`. The catalog adds the chest X-ray
   board.
-- Multi-label classification (#321, #330, [training](docs/training.md),
-  [protocols](docs/protocols.md), Section 12): the semantic tags `multilabel.logits`,
+- Multi-label classification (#321, #330, [training](docs/guides/training.md),
+  [protocols](docs/reference/protocols.md), Section 12): the semantic tags `multilabel.logits`,
   `multilabel.probs` and `multilabel.labels`; the loss `bce`, with missing labels skipped and
   uncertain labels skipped or counted as 0 or 1 (`loss.uncertain`); validation and epoch
   selection by `auroc_mean`; protocols with a `multilabel` section and the metrics
   `auroc_mean` (with a bootstrap interval) and `auroc_<class>`.
-- Multi-label boards and the chest X-ray Space (#332, [leaderboards](docs/leaderboards.md),
+- Multi-label boards and the chest X-ray Space (#332, [leaderboards](docs/reference/leaderboards.md),
   Section 4): a board on AUROC resamples the images; each row gives the training data of its
   card, and a model whose training data includes a test dataset of the board is marked with a
   dagger (`test_overlap`).
-- `vlm.YesNoScore@1` (#342, #343, [VLM](docs/vlm.md)): a VLM scores each class of a multi-label
+- `vlm.YesNoScore@1` (#342, #343, [VLM](docs/guides/vlm.md)): a VLM scores each class of a multi-label
   task by a yes/no question, as `sigmoid(log P(yes) - log P(no))` at the first answer token,
   without generation. `scripts/cxr_vlms.py` writes and stages the chest X-ray VLMs with the
   prompt `cxr_yesno_v1`.
-- Rebuild from pickled networks (#339, #347, #349, [rebuild](docs/rebuild.md),
-  [converting checkpoints](docs/converting-checkpoints.md), Section 1.1):
+- Rebuild from pickled networks (#339, #347, #349, [rebuild](docs/guides/rebuild.md),
+  [converting checkpoints](docs/guides/converting-checkpoints.md), Section 1.1):
   `load_checkpoint(..., module=True)` reads a file that pickles a whole network without running
   any code of its classes, and a rebuild source of a model card takes `module: true`. The
   safety scan reads `.pth.tar` files, and `rebuild` fills a missing `num_batches_tracked`
   (checkpoints of torch before 0.4) and uses less memory.
-- Visual question answering (#344, #345, [protocols](docs/protocols.md), Section 14): a `vqa`
+- Visual question answering (#344, #345, [protocols](docs/reference/protocols.md), Section 14): a `vqa`
   protocol section feeds two model inputs (images and questions) and scores `exact_match` and
   `token_recall`, also over the closed and open questions. Nodes `vlm.QuestionPrompt@1` and, in
   the new pack `medvqa`, `medvqa.AnswerParser@1`. A card variant with `format: records` names a
   reader registered by a pack, for datasets with several samples per image; `medvqa.slake`
   reads SLAKE. The catalog adds the VQA-RAD and SLAKE cards and the protocols
   `medvqa/vqa-rad@v1` and `medvqa/slake@v1`.
-- Medical VQA models and boards (#346, #352, [VLM](docs/vlm.md), Section 5,
-  [fidelity](docs/fidelity.md)): fidelity sets take text inputs (`inputs.json`);
+- Medical VQA models and boards (#346, #352, [VLM](docs/guides/vlm.md), Section 5,
+  [fidelity](docs/reference/fidelity.md)): fidelity sets take text inputs (`inputs.json`);
   `scripts/medvqa_vlms.py` writes and stages the VLMs; boards rank VQA runs with a bootstrap
   interval. The catalog adds the VQA-RAD and SLAKE boards with five VLMs published as v1.
-- `tysirai export` (#327, #329, [export](docs/export.md)): writes the network of a published
+- `tysirai export` (#327, #329, [export](docs/guides/export.md)): writes the network of a published
   model to ONNX, or to TensorFlow Lite with `--to tflite`, with the existing converters, and
   checks it on the fidelity set of the model; a failed check writes nothing. A manual workflow
   (Actions > Export a model) exports a model on a GitHub runner. Extras `onnx` and `tflite`.
-- GitHub Action (#323, [GitHub Action](docs/github-action.md)): `uses: tysirai/tysirai@<tag>`
+- GitHub Action (#323, [GitHub Action](docs/guides/github-action.md)): `uses: tysirai/tysirai@<tag>`
   evaluates a model on a protocol and gives the run id, the results file and a summary table.
-- MCP server (#310, #313, #314, #329, #360, [MCP](docs/mcp.md)): `search` filters models by the
+- MCP server (#310, #313, #314, #329, #360, [MCP](docs/guides/mcp.md)): `search` filters models by the
   license of their weights; `compose` fills the slots of a stack with pinned models, and `run`
   runs it with the provenance of each component; with `--allow-stream`, stream sessions run a
   pipeline in the background (`stream_start`, `stream_read`, `stream_command`, `stream_stop`);
   with `--allow-export`, the `export` tool. The server is listed in the MCP Registry as
   `io.github.tysirai/tysirai` (`server.json`), published by the release workflow from this
   version on (Section 6).
-- Stream executor (#309, #311, #312, [graph format](docs/graph-format.md), Section 7.1): a
+- Stream executor (#309, #311, #312, [graph format](docs/reference/graph-format.md), Section 7.1): a
   batching executor reads `CONSTANT` keys and joins other streaming keys to the items of its
   batch, and an executor without a streaming input runs on its constants each time one changes.
-- Pipelines ([pipelines](docs/pipelines.md)): several sources in one file, read in lockstep
+- Pipelines ([pipelines](docs/guides/pipelines.md)): several sources in one file, read in lockstep
   (#307); the live command `cancel` and `swap KEY VALUE`, through
   `StreamExecutor.swap_constant` (#306); `io.Video@2`, which reads the frame rate of a camera
   (`io.Video@1` gives 30) (#302).
-- Trainer ([training](docs/training.md)): several GPUs with DDP under `accelerate launch`, with
+- Trainer ([training](docs/guides/training.md)): several GPUs with DDP under `accelerate launch`, with
   `device_batch_size` for gradient accumulation, and checkpoints with the random states of
   every process (#315, #316, Section 3.1); validation of more than two classes (`accuracy`,
   `f1_macro`) and the losses `l1` and `mse`, validated by `mae` (#300); the torchvision v2
   transforms in `data.augment.transforms`, seeded per row (#304); the SHA-256 of the ids files
   in `ids.json`, checked on resume (#297).
-- Energy in `tysirai benchmark-latency` (#338, #340, [evaluation](docs/evaluation.md),
+- Energy in `tysirai benchmark-latency` (#338, #340, [evaluation](docs/guides/evaluation.md),
   Section 4): `joules_per_crop` and `mean_power_w`, read through xpustat (`monitor` extra);
   `null` when the device has no counter.
 - `video.SampleOrPad@1` takes `size`, so clips of several frame sizes make one batch (#301,
-  [video nodes](docs/video-nodes.md), Section 1).
+  [video nodes](docs/guides/video.md), Section 1).
 - APPA-REAL: the label reader of the age pack reads the real age and the extended annotations
   (`gender`, `race`, `makeup`, `time`, `happiness`) when the copy has their files (#308,
-  [dataset cards](docs/dataset-cards.md)).
+  [dataset cards](docs/reference/dataset-cards.md)).
 - Release files carry build provenance attestations, checked with `gh attestation verify`
-  (#322, [installation](docs/installation.md), Section 5).
+  (#322, [installation](docs/start/installation.md), Section 5).
 - Issue forms: "Request a dataset", and the age and face detection boards in "Request a model"
   (#317, #320).
 
@@ -159,18 +159,18 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - `tysirai.data.audio.read_wav` decodes with soundfile, so 8 and 24-bit PCM and FLAC are read;
   the `audio` extra names `soundfile` (#299).
 - Prefix cache: padded prefixes (all-faces mode) are read from the cache instead of run again
-  (#305, [protocols](docs/protocols.md)).
+  (#305, [protocols](docs/reference/protocols.md)).
 - README: a row of badges and a contributors section (#319, #333).
-- Docs: age results on the official AgeDB release (#328, [age results](docs/age-results.md),
+- Docs: age results on the official AgeDB release (#328, [age results](docs/packs/age/results.md),
   Section 2.1); the STR comparison table renders and the reproduce section covers all 30 models
-  (#325, [STR results](docs/str-results.md)); medical VQA results of ten VLMs on VQA-RAD and
-  SLAKE (#355, #357, [VLM](docs/vlm.md), Section 5); chest X-ray results of the zero-shot VLMs
-  on `cxr/nih14@v1` (#359, [chest X-ray models](docs/cxr-models.md), Section 7).
+  (#325, [STR results](docs/packs/str/results.md)); medical VQA results of ten VLMs on VQA-RAD and
+  SLAKE (#355, #357, [VLM](docs/guides/vlm.md), Section 5); chest X-ray results of the zero-shot VLMs
+  on `cxr/nih14@v1` (#359, [chest X-ray models](docs/packs/cxr/index.md), Section 7).
 
 ### Fixed
 
 - Composition keeps the `runtime` section of a stack, with component outputs in `edges` and
-  `taps` mapped to their inlined producers (#303, [graph format](docs/graph-format.md),
+  `taps` mapped to their inlined producers (#303, [graph format](docs/reference/graph-format.md),
   Section 9).
 - Trainer: `data.filter_targets` counts the frames of the loss per image size when there is no
   `data.resize`; a target that did not fit a narrower image could stop the CTC training (#298).
@@ -183,30 +183,30 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
-- Trained kinship heads and the `pairs/1` recipe (#271, [training](docs/training.md), Section 6):
+- Trained kinship heads and the `pairs/1` recipe (#271, [training](docs/guides/training.md), Section 6):
   the voice pack heads `voice.ParentAffine@1`, `voice.KinshipTripletNet@1`,
   `voice.KinshipDisentangle@1` and `voice.KinshipHyperbolic@1` train on frozen speaker
   embeddings from a triplets file of the protocol folder (with its SHA-256), with `threads`
   CPU threads (default 8), and `tysirai train --seed` picks the seed. A model with `left` and
-  `right` outputs scores its own trials with its head's `score` ([protocols](docs/protocols.md),
+  `right` outputs scores its own trials with its head's `score` ([protocols](docs/reference/protocols.md),
   Section 10). Twenty KinshipVoice recipes in `tysirai/packs/voice/recipes`. The KinshipVoice
-  card and its two protocols come with the catalog ([protocols](docs/protocols.md), Section
+  card and its two protocols come with the catalog ([protocols](docs/reference/protocols.md), Section
   12), and `scripts/voice_models.py` builds the speaker models, their fidelity sets and cards.
-- Video preprocessing nodes (#264, [video nodes](docs/video-nodes.md)): `video.SampleOrPad@1`
+- Video preprocessing nodes (#264, [video nodes](docs/guides/video.md)): `video.SampleOrPad@1`
   (a fixed number of frames per clip, sampled or padded with the last frame) and
   `video.VideoMAEProcessor@1` (the `transformers` VideoMAE processor with the settings of the
   Kinetics checkpoint).
-- Binary classification metrics (#266, [protocols](docs/protocols.md), Section 11): a protocol
+- Binary classification metrics (#266, [protocols](docs/reference/protocols.md), Section 11): a protocol
   with a `binary` section scores predictions of class 0 or 1 with `accuracy`, `precision`,
   `recall`, `f1` (with a bootstrap interval), `specificity` and the counts, per value of a
   layer with `binary.by`, and `f1_macro_by`.
-- Blink pack (#269, [video nodes](docs/video-nodes.md), Sections 3 to 8): `video.VideoMAE@1`,
+- Blink pack (#269, [video nodes](docs/guides/video.md), Sections 3 to 8): `video.VideoMAE@1`,
   `video.TemporalTokens@1`, `video.VideoMAEClassifierHead@1`, `video.R3D18@1`,
   `cls.MLPHead@1` and `glue.Mean@1`; the pack `tysirai.packs.blink` with its taxonomy,
   blueprint, `blink.TDM@1`, `blink.TemporalEncoder@1` and eight graphs.
-- `blink.TDM@2` (#281, [video nodes](docs/video-nodes.md), Section 8): the nonlinear temporal
+- `blink.TDM@2` (#281, [video nodes](docs/guides/video.md), Section 8): the nonlinear temporal
   difference module, and the graph `blinkvideomae-tdm2`.
-- Trainer (#278, [training](docs/training.md)): video clips, sample id files for the `train`
+- Trainer (#278, [training](docs/guides/training.md)): video clips, sample id files for the `train`
   and `val` splits, augmentation of the training rows, `epochs` instead of `steps`, a
   validation after each epoch scored with the binary metrics, selection of the best epoch
   (`select`) and one run per seed (`seeds`). A recipe without these fields trains as before.
@@ -225,10 +225,10 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ### Added
 
-- Video media (#261, [data](docs/data.md)): a `video` media of a parquet card is read
+- Video media (#261, [data](docs/guides/data.md)): a `video` media of a parquet card is read
   undecoded, and `tysirai.data.video.decode_video` gives every frame of a clip as uint8 RGB
   `(T, 3, H, W)` with PyAV. The `video` extra installs PyAV.
-- Serve mode (#241, [graph format](docs/graph-format.md), Section 7.3):
+- Serve mode (#241, [graph format](docs/reference/graph-format.md), Section 7.3):
   `tysirai.runtime.serve.Server` runs one graph for many clients. `submit` gives a future per
   request, and a `BATCH` link runs the items of several requests at once, for example the
   faces of all clients before the age model. Limits: `max_pending` requests (`Busy` when
@@ -236,16 +236,16 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   node error fails only the requests in the stream at that time. `age.MiVOLO@1` is declared
   rowwise. `scripts/serve_benchmark.py` measures a stack with N clients against one client in
   eager.
-- `tysirai doctor STACK` (#242, [pipelines](docs/pipelines.md), Section 5): checks the machine
+- `tysirai doctor STACK` (#242, [pipelines](docs/guides/pipelines.md), Section 5): checks the machine
   and a stack before a run (the device, the packages with the extra that gives each, the size
   of the weights, a dry run with the time per node and, with `--fps`, the frame rate the stack
   can follow, the input and the MP4 output), prints a fix for each problem and exits with 1
   when a check fails. It changes nothing on the machine, except downloads into the caches.
-- Oracle components (#207, [graph format](docs/graph-format.md), Section 9.1): a stack slot
+- Oracle components (#207, [graph format](docs/reference/graph-format.md), Section 9.1): a stack slot
   filled with `oracle:<public output>=<field>` becomes `eval.Oracle@1`, which gives the fields
   of the evaluation samples (for example the true boxes) with the port types of the default
   component, so the error a component causes can be measured.
-- Split and merge nodes (#207, [graph format](docs/graph-format.md), Sections 4 and 5): the
+- Split and merge nodes (#207, [graph format](docs/reference/graph-format.md), Sections 4 and 5): the
   reference and stream executors run `split` and `merge` nodes, and the graph checks units on
   every binding, so a per-face value cannot feed a per-image input. `face.EveryFace@2` is
   `face.EveryFace@1` as a `split` node (unit `face`); the face stacks use it. A node that
@@ -254,18 +254,18 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   back in the padded per-image layout. A `LIFO` or `CONSTANT` link cannot carry the rows of a
   split or an input of a merge. `Node.outputs_for(args)` gives output ports that depend on
   the arguments.
-- `BATCH` links in the stream executor (#240, [graph format](docs/graph-format.md), Section
+- `BATCH` links in the stream executor (#240, [graph format](docs/reference/graph-format.md), Section
   7.1): the executor that reads a `BATCH` key takes up to `max` items, or fewer after
   `timeout_ms`, runs its nodes once on their concatenated values and splits the outputs back
   per item, with their own numbers. Its nodes must declare `Node.rowwise` (row i of each output
   from row i of the inputs only). `StreamExecutor.batched()` gives the batch sizes and the
   waiting time.
-- Placement (#239, [graph format](docs/graph-format.md), Section 7.2): `runtime.placement` puts
+- Placement (#239, [graph format](docs/reference/graph-format.md), Section 7.2): `runtime.placement` puts
   a node, or every inlined node of a component, on a device, and `Executor.place` moves each
   placed node's inputs to its device before it runs, in eager and stream mode. `tysirai run`
   applies it and takes `--place NAME=DEVICE`, as `scripts/face_demo.py` does; a model built
   with `tysirai.build` needs an explicit `Executor.place` call.
-- Pipelines and `tysirai run` ([pipelines](docs/pipelines.md), #244): one graph file with a source
+- Pipelines and `tysirai run` ([pipelines](docs/guides/pipelines.md), #244): one graph file with a source
   node (`io.Video@1`, a file or a camera) and sink nodes (`io.JSONL@1`, `io.VideoWriter@1` with
   boxes and labels, `io.Window@1`), run in eager or `--stream` mode, with `--set NODE.ARG=VALUE`
   and the live commands `pause`, `resume` and `set`. The runner takes the source and the sinks
@@ -276,8 +276,8 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `voice.WavLMXVector@1`, `voice.UniSpeechSatXVector@1`); audio media of parquet copies, read
   by `tysirai.data.audio.decode_audio`; verification protocols (`verification`, per-dataset
   `trials` files with their SHA-256) scored by cosine similarity with `eer`, its bootstrap
-  interval, `eer_roc` and `tar@far<x>` ([Voice models](docs/voice-models.md),
-  [Protocols](docs/protocols.md), Section 10).
+  interval, `eer_roc` and `tar@far<x>` ([Voice models](docs/packs/voice/index.md),
+  [Protocols](docs/reference/protocols.md), Section 10).
 - The face demo as a pipeline (#244): `examples/pipelines/face_demo_full.json` with the sinks
   `face.DemoLog@1` and `face.DemoVideo@1` (the rows and labels of the demo), the face pack
   commands `gallery DIR` and `threshold X`, and `tysirai run --do "COMMAND"` (once, before any
@@ -287,18 +287,18 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - `tysirai.devices`: the default device, synchronization, peak memory, device name, runtime and
   random states for any accelerator type (`cuda`, `npu`, `xpu`, `mps`). Latency, evaluation, run
   provenance, checkpoints and the face demo use it and name no vendor; checked on NVIDIA and AMD
-  (ROCm), not yet on Ascend ([installation](docs/installation.md), Section 2). Checkpoints store
+  (ROCm), not yet on Ascend ([installation](docs/start/installation.md), Section 2). Checkpoints store
   `device_rng`; older ones with `cuda_rng` still load.
 - `tysirai train` records the git blob id of the graph file it trains (`graph_blob` in
   `train.json`), and `scripts/training_cards.py` refuses a run whose graph is not the file at
-  the cited commit ([Training](docs/training.md), Section 5). A resume after the graph file
+  the cited commit ([Training](docs/guides/training.md), Section 5). A resume after the graph file
   changed is refused.
 - `scripts/blink_validation_split.py` (#259): a validation split of the HUST-LBEW training
   clips, grouped by shot (both eyes and both spans of a shot on the same side) and stratified
   by class, with a fixed seed. It writes one sample id per line and a `summary.json` with the
   counts and the SHA-256 of each file. The split is not subject-disjoint: the packs have no
   movie identity.
-- Face demo ([face demo](docs/face-demo.md)): `--min-quality` gives no age to a face of low
+- Face demo ([face demo](docs/packs/face/demo.md)): `--min-quality` gives no age to a face of low
   quality; in `--stream`, the `pause`, `resume` and `gallery DIR` commands; the log header gives
   the host, revision and file SHA-256 of each published component (`GraphModel.component_provenance`,
   kept by `compose`). The gallery photos are
@@ -333,7 +333,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Training records on the Hub: `scripts/training_cards.py` writes a `training.json` record
   (recipe, code commit, hardware, final loss) to a model trained by TysirAI, after checking that
   the run trained the published weights, and `export_readme` adds a `## Training` section from
-  it; `scripts/board_cards.py` keeps the section ([Training](docs/training.md), Section 5).
+  it; `scripts/board_cards.py` keeps the section ([Training](docs/guides/training.md), Section 5).
 - The facial age estimation board (#164): boards on several protocols (`protocols`, with `average`
   per protocol, and the aggregate `mean_over_protocols`), error metrics ranked lowest first
   with per-sample absolute errors for the intervals and rank groups (samples without a
@@ -345,7 +345,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `precision`, `recall`, `specificity`, `pooled_dice`, `pooled_iou` and `hd95`, computed from
   the pixel counts and the HD95 of each image, which the run records instead of the masks
   (`tysirai.eval.metrics.segmentation`); the label reader `seg.isic` for the ISIC lesion
-  segmentation releases; the extra `seg` (medpy) ([Protocols](docs/protocols.md), Section 9).
+  segmentation releases; the extra `seg` (medpy) ([Protocols](docs/reference/protocols.md), Section 9).
 - `scripts/board_cards.py` and `board_results` accept a board on several protocols (the age
   board): the results of every protocol, each citing its own run, error metrics (MAE) in their
   unit instead of percent, and an average named after the board.
@@ -353,21 +353,21 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   `benchmarks/<domain>/<name>-<version>.yaml`, with folds and parts that are official splits of
   the card or files of sample ids (`tysirai.catalog.benchmarks`). A protocol entry can name its
   benchmark, a model card names the benchmark and part it was trained on, and the evaluator
-  refuses a run whose tested samples are in that part ([Benchmarks](docs/benchmarks.md)).
+  refuses a run whose tested samples are in that part ([Benchmarks](docs/reference/benchmarks.md)).
 - The three STR models trained from the recipes, published on the Hub: `tysirai/CRNN-MJST-STR@v1`,
   `tysirai/PBBN-CTC-MJST-STR@v1` and `tysirai/PBBN-BiLSTM-MJST-STR@v1`
-  ([Training](docs/training.md), Section 1.2).
+  ([Training](docs/guides/training.md), Section 1.2).
 - Age results on the official releases of FG-NET, UTKFace, CACD and APPA-REAL (MiVOLO v2, five
-  VLMs, the FairFace age groups) next to the `crops-2021` results ([age results](docs/age-results.md));
+  VLMs, the FairFace age groups) next to the `crops-2021` results ([age results](docs/packs/age/results.md));
   `scripts/age_results.py --variant` writes the tables of one dataset variant.
 - Results of the three STR recipes (CRNN, PBBN with CTC, PBBN with BiLSTM and CTC) trained
   on MJSynth and SynthText and evaluated on `str/benchmark@v1`
-  ([Training](docs/training.md), Section 1.2).
+  ([Training](docs/guides/training.md), Section 1.2).
 - `scripts/face_demo.py --stream`: the face demo on the stream executor, with the newest frame
   only (LIFO input) and the detection threshold changed live from the keyboard;
   `StreamExecutor` accepts a built executor and `edges` overrides, and `run_indexed` gives
   the input number of each output.
-- The face demo ([face demo](docs/face-demo.md), step D6): `face.EDifFIQA@1` (face quality,
+- The face demo ([face demo](docs/packs/face/demo.md), step D6): `face.EDifFIQA@1` (face quality,
   eDifFIQA(T) of the OpenCV Zoo), `face.AdaFace@1` (AdaFace IR-101 of CVLface, ported, from
   `model.safetensors` only), `face.Gallery@1` (identity only with a gallery given at run time),
   `examples/stacks/face_demo.json`, and in `scripts/face_demo.py` a gallery of consenting
@@ -395,7 +395,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
   Installation (the extras, GPU, from source, where the files are kept), Using a published
   model, and Command line, which a unit test keeps in step with the commands. CI builds the
   site in strict mode, so a broken link fails the pull request (#193).
-- `docs/adding-a-model.md`: how to port a model (nodes, graph, weights, card, fidelity set,
+- `docs/guides/adding-a-model.md`: how to port a model (nodes, graph, weights, card, fidelity set,
   zoo test), with `examples/porting/port_tiny_classifier.py`, which a unit test runs (#193).
 - Recipes: `data.filter_targets` keeps the samples whose label the CTC decoder can read, and
   `adadelta` takes `rho` and `eps`. `src/tysirai/packs/str/recipes/crnn-mjst-v1.yaml` retrains CRNN on
@@ -429,7 +429,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 - Joint transforms (`tysirai.data.transforms`): `HorizontalFlipSwap` flips images, boxes,
   masks and keypoints with `torchvision.transforms.v2` and swaps the left and right keypoints
   of each pair; `FIVE_POINT_PAIRS` for the 5-point face landmarks (#194).
-- `docs/stability.md`: what users can rely on from v0.1.0 (the public Python names and
+- `docs/reference/stability.md`: what users can rely on from v0.1.0 (the public Python names and
   commands, frozen node types, the zoo test), the deprecation policy and the checks before a
   release. `tests/unit/test_stability.py` fails when a public name, argument, command or option
   is removed (#192).
