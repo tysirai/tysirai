@@ -917,6 +917,10 @@ def api_command(
     host: Annotated[
         str, typer.Option(help="Address to listen on; another than 127.0.0.1 opens it to others.")
     ] = "127.0.0.1",
+    max_jobs: Annotated[
+        int,
+        typer.Option(min=1, help="Jobs that run at once (one GPU job at a time by default)."),
+    ] = 1,
 ) -> None:
     """Serve the HTTP API: every call needs the token written to <home>/api-PORT.token (needs
     the api extra)."""
@@ -931,7 +935,7 @@ def api_command(
             "API over plain HTTP, where the token can be read on the way; prefer an SSH tunnel"
         )
     console.print(f"TysirAI API on http://{escape(host)}:{port} (docs at /docs); Ctrl+C stops it")
-    serve(port=port, host=host)
+    serve(port=port, host=host, max_jobs=max_jobs)
 
 
 def _api_answers(port: int) -> bool | None:
