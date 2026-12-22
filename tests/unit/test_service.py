@@ -1,0 +1,118 @@
+"""Service functions (TYSIR.md decision 62): plain values, and the two kinds of errors.
+
+The commands that print these values are tested through the CLI in the other test files; these
+tests call the functions without the CLI.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from tysirai import service
+from tysirai.service import ServiceError, UsageError
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    folder = tmp_path / "home"
+    monkeypatch.setenv("TYSIRAI_HOME", str(folder))
+    return folder
+
+
+def graph_file(tmp_path: Path, doc: dict) -> Path:
+    path = tmp_path / "g.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return path
+
+
+def test_validate_gives_the_document_or_the_errors(tmp_path: Path, classifier_doc: dict) -> None:
+    good = service.validate(graph_file(tmp_path, classifier_doc))
+    assert good["valid"] and good["errors"] == [] and good["document"]["nodes"]
+    broken = dict(classifier_doc, nodes=[{"id": "x", "type": "no.Such@1"}])
+    bad = service.validate(graph_file(tmp_path, broken))
+    assert not bad["valid"] and bad["errors"] and bad["document"] is None
+
+
+def test_describe_lists_the_slots(tmp_path: Path, classifier_doc: dict) -> None:
+    result = service.describe(graph_file(tmp_path, classifier_doc))
+    assert result["slots"] and {"kind", "name", "type", "semantic"} <= set(result["slots"][0])
+    with pytest.raises(ServiceError) as caught:
+        service.describe(tmp_path / "absent.json")
+    assert not isinstance(caught.value, UsageError)
+
+
+def test_render_text_and_wrong_format(tmp_path: Path, classifier_doc: dict) -> None:
+    file = graph_file(tmp_path, classifier_doc)
+    assert service.render(file, "mermaid")["text"].startswith("flowchart")
+    out = tmp_path / "g.dot"
+    assert service.render(file, "dot", out)["written"] == str(out) and out.is_file()
+    with pytest.raises(UsageError):
+        service.render(file, "pdf")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: service.models_get("not a name"),
+        lambda: service.models_rebuild("not a name", []),
+        lambda: service.models_check("not a name"),
+        lambda: service.evaluate("not a name", "str/benchmark@v1"),
+        lambda: service.benchmark_latency("not a name"),
+        lambda: service.export("not a name"),
+    ],
+    ids=["models_get", "models_rebuild", "models_check", "evaluate", "latency", "export"],
+)
+def test_a_malformed_model_name_is_a_usage_error(call) -> None:
+    with pytest.raises(UsageError):
+        call()
+
+
+def test_data_functions(tmp_path: Path) -> None:
+    rows = service.data_list()
+    assert rows and {"name", "splits", "license", "allowed_uses", "local"} <= set(rows[0])
+    assert all(row["local"] == [] for row in rows)  # nothing scanned in this home
+    found = service.data_scan([tmp_path])
+    assert found["copies"] == [] and found["registry"].endswith(".json")
+    with pytest.raises(UsageError, match="not a folder"):
+        service.data_scan([tmp_path / "absent"])
+
+
+def test_train_and_run_refuse_a_wrong_file(tmp_path: Path) -> None:
+    recipe = tmp_path / "recipe.yaml"
+    recipe.write_text("schema: no-such-recipe/1\n", encoding="utf-8")
+    with pytest.raises(ServiceError):
+        service.train(recipe, tmp_path / "out")
+    pipeline = tmp_path / "p.yaml"
+    pipeline.write_text("not: a pipeline\n", encoding="utf-8")
+    with pytest.raises(UsageError):
+        service.run(pipeline)
+
+
+def test_doctor_gives_checks(tmp_path: Path, classifier_doc: dict) -> None:
+    checks = service.doctor(graph_file(tmp_path, classifier_doc), device="cpu")
+    assert checks and all(c["status"] in ("ok", "warn", "fail") for c in checks)
+
+
+def test_runs_and_boards(tmp_path: Path) -> None:
+    assert service.runs_list() == []
+    report = service.runs_merge(tmp_path)  # an empty store: nothing to copy
+    assert report["copied"] == [] and report["conflicts"] == []
+    with pytest.raises(UsageError):
+        service.runs_merge(tmp_path / "absent")
+    with pytest.raises(UsageError):
+        service.leaderboard_build("no-such-board", tmp_path / "out")
+    assert service.board_file("str").name == "str.yaml"
+
+
+def test_catalog_functions() -> None:
+    report = service.catalog_status(latest=False)
+    assert "setting" in report and "latest" not in report
+    assert service.catalog_refresh()
+
+
+def test_problems_are_kept() -> None:
+    error = ServiceError("2 problems", ["a", "b"])
+    assert error.problems == ["a", "b"] and str(error) == "2 problems"
