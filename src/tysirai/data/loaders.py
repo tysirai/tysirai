@@ -43,6 +43,7 @@ __all__ = [
     "UnpinnedDatasetWarning",
     "WithdrawnDatasetError",
     "allowing_withdrawn",
+    "check_withdrawn",
     "load_dataset",
     "read_split",
     "register_labels",
@@ -109,6 +110,21 @@ class DeprecatedDatasetWarning(UserWarning):
 _ALLOW_WITHDRAWN: ContextVar[bool] = ContextVar("allow_withdrawn", default=False)
 
 
+def _refuse_withdrawn(card: Any) -> None:
+    if card.governance.status == "withdrawn" and not _ALLOW_WITHDRAWN.get():
+        raise WithdrawnDatasetError(
+            f"{card.name}@{card.version} is withdrawn (its card, governance.status); to read it "
+            "anyway, for an old result: --allow-withdrawn, or tysirai.data.loaders."
+            "allowing_withdrawn()"
+        )
+
+
+def check_withdrawn(name: str, catalogs: list[Path] | None = None) -> None:
+    """Raise `WithdrawnDatasetError` for a withdrawn dataset, as `resolve_split` does, before
+    anything is written (a training run checks it first)."""
+    _refuse_withdrawn(find_card(name, catalogs).card)
+
+
 @contextlib.contextmanager
 def allowing_withdrawn(allow: bool = True) -> Iterator[None]:
     """Within the block, a withdrawn dataset is read (with a warning) instead of refused: for
@@ -157,13 +173,8 @@ def resolve_split(
             UnpinnedDatasetWarning,
             stacklevel=stacklevel + 1,
         )
+    _refuse_withdrawn(card)
     status = card.governance.status
-    if status == "withdrawn" and not _ALLOW_WITHDRAWN.get():
-        raise WithdrawnDatasetError(
-            f"{card.name}@{card.version} is withdrawn (its card, governance.status); to read it "
-            "anyway, for an old result: --allow-withdrawn, or tysirai.data.loaders."
-            "allowing_withdrawn()"
-        )
     if status in ("withdrawn", "deprecated"):
         warnings.warn(
             f"{card.name}@{card.version} is {status} (its card, governance.status)",

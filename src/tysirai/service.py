@@ -41,6 +41,12 @@ class NotFoundError(UsageError):
     """A request for a run, a board or an item that does not exist."""
 
 
+def _check_bool(name: str, value: Any) -> None:
+    """A flag of a front end that sends JSON ("false" is a true string) must be a bool."""
+    if not isinstance(value, bool):
+        raise UsageError(f"{name} must be true or false, got {value!r}")
+
+
 @contextmanager
 def _raised(
     usage: tuple[type[BaseException], ...] = (), failed: tuple[type[BaseException], ...] = ()
@@ -302,6 +308,7 @@ def evaluate(
         CardError, CatalogError, DataNotFoundError, EvaluationError, HostError,
         IntegrityError, RunError, ScanError, OSError, RuntimeError, ValueError,
     )  # fmt: skip
+    _check_bool("allow_withdrawn", allow_withdrawn)
     with (
         _raised(usage=(RefError, ProtocolError), failed=failed),
         allowing_withdrawn(allow_withdrawn),
@@ -410,6 +417,7 @@ def train(
     from tysirai.train.trainer import TrainingError
     from tysirai.train.trainer import train as train_model
 
+    _check_bool("allow_withdrawn", allow_withdrawn)
     try:
         with (
             _raised(
