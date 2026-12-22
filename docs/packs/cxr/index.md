@@ -87,13 +87,14 @@ Three classifiers of TorchXRayVision (Cohen et al., arXiv:2111.00595 and arXiv:2
 
 General vision-language models score the 14 findings zero-shot with `vlm.YesNoScore@1` (`catalog/configs/cxr/vlms.yaml`, built with `scripts/cxr_vlms.py`): each image, resized to 448 x 448, is asked one question per finding with the prompt `cxr_yesno_v1`, and the score of a finding is the probability of "yes" against "no" at the first answer token ([VLMs](../../guides/vlm.md), item 6). The weights stay in their own repositories at a pinned commit.
 
-1. Results on the official test split (`cxr/nih14@v1`, 25,596 images), mean AUROC over the 14 findings with its 95% bootstrap interval, one run per model on an AMD Instinct MI300X (`bfloat16`, 112 conversations at once); no image failed.
+1. Results on the official test split (`cxr/nih14@v1`, 25,596 images), mean AUROC over the 14 findings with its 95% bootstrap interval, one run per model on an AMD Instinct MI300X (`bfloat16`, 112 conversations at once), except LLaVA-NeXT-Mistral-7B, run on one NVIDIA A100 40 GB with 8 conversations at once; no image failed.
 
 | Model | Mean AUROC | 95% interval | Hours |
 |---|---|---|---|
 | Qwen3-VL-2B | 0.623 | [0.617, 0.629] | 1.0 |
 | Qwen3-VL-8B | 0.631 | [0.626, 0.637] | 1.8 |
 | Qwen2.5-VL-7B | 0.562 | [0.555, 0.568] | 2.9 |
+| LLaVA-NeXT-Mistral-7B | 0.540 | [0.533, 0.546] | 30.2 |
 | InternVL3-8B | 0.642 | [0.637, 0.647] | 1.4 |
 | Qwen3-VL-30B-A3B | **0.675** | [0.670, 0.680] | 1.7 |
 | Qwen3-VL-32B | 0.647 | [0.641, 0.652] | 4.1 |
@@ -101,8 +102,8 @@ General vision-language models score the 14 findings zero-shot with `vlm.YesNoSc
 | InternVL3-38B | 0.633 | [0.627, 0.639] | 7.0 |
 | Qwen2.5-VL-72B | 0.592 | [0.586, 0.599] | 10.2 |
 
-2. We can observe that every VLM is far below the trained classifiers of sections 3 and 4 and below CheXzero (section 6): a general VLM asked yes or no ranks the findings only a little better than chance. Size helps little: the best model is the 30B mixture of experts with 3B active parameters, and the Qwen2.5-VL models stay below the Qwen3-VL ones at every size.
-3. The hours are the wall time of the evaluation. The Qwen2.5-VL-32B run was paused for about 30 minutes, which is counted.
+2. We can observe that every VLM is far below the trained classifiers of sections 3 and 4 and below CheXzero (section 6): a general VLM asked yes or no ranks the findings only a little better than chance. Size helps little: the best model is the 30B mixture of experts with 3B active parameters, and the Qwen2.5-VL models stay below the Qwen3-VL ones at every size. LLaVA-NeXT-Mistral-7B is the lowest, close to chance, and is below 0.5 on four findings (consolidation, edema, hernia, atelectasis).
+3. The hours are the wall time of the evaluation. The Qwen2.5-VL-32B run was paused for about 30 minutes, which is counted. The LLaVA-NeXT hours are on a different GPU and with smaller batches, so they do not compare with the others.
 
 ## 8. RAD-DINO with a linear probe
 
