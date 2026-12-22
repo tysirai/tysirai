@@ -20,3 +20,7 @@ updates:
       python:
         patterns:
           - "*"
+      python-security:  # a group covers version updates unless it says otherwise
+        applies-to: security-updates
+        patterns:
+          - "*"
