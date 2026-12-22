@@ -1,0 +1,572 @@
+"""Service functions: the logic of each command, shared by the entry points (TYSIR.md decision 62).
+
+The Python API, the CLI, the MCP server and the HTTP API call these functions. Each takes plain
+arguments and returns a plain value (dict, list, string), and prints nothing. A failure is a
+`ServiceError` with the message the CLI prints: `UsageError` for a wrong request (exit code 2 of
+the CLI), `ServiceError` for a request that failed (exit code 1). The governance of the MCP
+server (roots, trusted graphs, licenses) stays in the MCP server: these functions are not
+limited.
+
+Imports are made in the functions, so `import tysirai.service` stays light.
+"""
+
+from __future__ import annotations
+
+import threading
+import warnings
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+Say = Callable[[str], None] | None
+
+
+class ServiceError(Exception):
+    """A request that failed. `problems` lists the errors when there are several."""
+
+    def __init__(self, message: str, problems: Sequence[str] = ()) -> None:
+        super().__init__(message)
+        self.problems = list(problems)
+
+
+class UsageError(ServiceError):
+    """A wrong request: a malformed name or option, a missing folder."""
+
+
+@contextmanager
+def _raised(
+    usage: tuple[type[BaseException], ...] = (), failed: tuple[type[BaseException], ...] = ()
+) -> Iterator[None]:
+    """Turn the errors of a library call into service errors; `usage` is tested first."""
+    try:
+        yield
+    except usage as exc:
+        raise UsageError(str(exc) or type(exc).__name__) from exc
+    except failed as exc:
+        raise ServiceError(str(exc) or type(exc).__name__) from exc
+
+
+_WARNINGS = threading.Lock()
+
+
+@contextmanager
+def _warnings(into: list[str]) -> Iterator[None]:
+    """Collect the warnings of a call as messages, so an entry point shows them after it.
+    `catch_warnings` changes the warning state of the whole process, so the calls that collect
+    warnings run one at a time."""
+    with _WARNINGS, warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            yield
+        finally:
+            into.extend(str(w.message) for w in caught)
+
+
+# --- graphs -------------------------------------------------------------------------------
+
+
+def validate(file: Path) -> dict[str, Any]:
+    """Check a graph file without loading any weight: `valid`, `errors`, and `document`, the
+    document migrated to the current schema when it is valid."""
+    from tysirai.core.graph import Graph, GraphError
+    from tysirai.core.schema import SchemaError, parse_document, read_raw
+    from tysirai.core.schema.migrate import migrate
+
+    try:
+        migrated, _ = migrate(read_raw(file), source=str(file))
+        doc = parse_document(migrated, source=str(file))
+        Graph.build(doc)
+    except (SchemaError, GraphError) as exc:
+        return {"file": str(file), "valid": False, "errors": list(exc.errors), "document": None}
+    except OSError as exc:
+        raise ServiceError(f"cannot read {file}: {exc}") from exc
+    return {"file": str(file), "valid": True, "errors": [], "document": doc.to_dict()}
+
+
+def describe(path: Path) -> dict[str, Any]:
+    """The public inputs, outputs and parameters of a saved model folder or a graph file:
+    `config`, the graph file read, and `slots`."""
+    from tysirai.core.graph import Graph, GraphError
+    from tysirai.core.model import CONFIG_NAME, IntegrityError, graph_slots, verify_folder
+    from tysirai.core.schema import SchemaError
+
+    config = path / CONFIG_NAME if path.is_dir() else path
+    with _raised(failed=(SchemaError, GraphError, IntegrityError, OSError)):
+        if path.is_dir():
+            verify_folder(path)  # checksums only; no node is built and no weight is read
+        graph = Graph.build(config)
+    return {"config": str(config), "slots": [asdict(s) for s in graph_slots(graph)]}
+
+
+def render(file: Path, fmt: str = "dot", output: Path | None = None) -> dict[str, Any]:
+    """Render a graph: `dot` and `mermaid` give `text` (and write it to `output` when given);
+    `png` and `svg` need graphviz and give `written`, the image file."""
+    from tysirai.core.graph import Graph, GraphError
+    from tysirai.core.schema import SchemaError
+
+    if fmt not in ("dot", "mermaid", "png", "svg"):
+        raise UsageError(f"format: expected dot, mermaid, png or svg, got {fmt!r}")
+    with _raised(failed=(SchemaError, GraphError)):
+        graph = Graph.build(file)
+    if fmt in ("dot", "mermaid"):
+        text = graph.to_dot() if fmt == "dot" else graph.to_mermaid()
+        if output is not None:
+            try:
+                output.write_text(text, encoding="utf-8", newline="\n")
+            except OSError as exc:
+                raise ServiceError(f"cannot write {output}: {exc}") from exc
+        return {"text": text, "written": None if output is None else str(output)}
+    with _raised(failed=(RuntimeError, OSError)):
+        written = graph.render(output or file.with_suffix(f".{fmt}"), fmt=fmt)
+    return {"text": None, "written": str(written)}
+
+
+# --- models -------------------------------------------------------------------------------
+
+
+def models_get(name: str) -> dict[str, Any]:
+    """Download a model into the local cache and check its files: `folder`, `name` (resolved
+    version), `host`, `revision`, and `warnings`."""
+    from tysirai.api import _is_rebuild, check_model_files, fetch
+    from tysirai.core.model import WEIGHTS_NAME, verify_folder
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+
+    caught: list[str] = []
+    with (
+        _raised(usage=(RefError,), failed=(HostError, IntegrityError, OSError, ValueError)),
+        _warnings(caught),
+    ):
+        folder, resolved = fetch(name)
+        rebuilt = (
+            resolved is not None and WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)
+        )
+        if resolved is not None:
+            check_model_files(resolved, rebuild=rebuilt)
+        if not rebuilt:  # a rebuild model has no weights here (tysirai models rebuild)
+            verify_folder(folder)  # the model checksums, without building the model
+    record: dict[str, Any] = {"folder": str(folder), "name": None, "host": None, "revision": None}
+    if resolved is not None:
+        record.update(
+            name=f"{resolved.repo}@{resolved.version}",
+            host=resolved.host,
+            revision=resolved.revision,
+        )
+    return {**record, "warnings": caught}
+
+
+def models_rebuild(name: str, originals: Sequence[Path], *, trust_code: bool = False) -> str:
+    """Make the weights of a rebuild model from its original files, into the local cache;
+    returns the folder."""
+    from tysirai.api import rebuild_model
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+    from tysirai.models.cards import CardError
+    from tysirai.models.remap import RemapError
+    from tysirai.models.safety import UnsafeCheckpointError
+
+    failed = (
+        CardError, HostError, IntegrityError, RemapError, UnsafeCheckpointError, OSError,
+        ValueError, KeyError,
+    )  # fmt: skip
+    with _raised(usage=(RefError,), failed=failed):
+        return str(rebuild_model(name, list(originals), trust_code=trust_code))
+
+
+def models_check(
+    name: str, *, weights: Path | None = None, trust_code: bool = False
+) -> dict[str, Any]:
+    """Run a model on its fidelity set: `name`, `ok`, `results` (one per output) and
+    `warnings`."""
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+    from tysirai.models.cards import CardError
+    from tysirai.models.fidelity import FidelityError, check_model
+
+    caught: list[str] = []
+    failed = (CardError, FidelityError, HostError, IntegrityError, OSError, RuntimeError)
+    with _raised(usage=(RefError,), failed=failed), _warnings(caught):
+        card, report = check_model(name, trust_code=trust_code, weights=weights)
+    return {"name": f"{card.name}@{card.version}", **report.to_dict(), "warnings": caught}
+
+
+# --- data ---------------------------------------------------------------------------------
+
+
+def data_scan(paths: Sequence[Path] = ()) -> dict[str, Any]:
+    """Recognize copies of the catalog datasets under `paths` (default: `data_roots` of the
+    configuration), check their files and record them: `copies`, `damaged` (files changed),
+    `lost` (recorded copies no longer found) and `registry`, the file written."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import Registry, ScanError, damaged, scan
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import all_cards
+    from tysirai.hosts.config import ConfigError, load_config
+
+    with _raised(
+        failed=(CardError, CatalogUnavailableError, ConfigError, ScanError, OSError, ValueError)
+    ):
+        roots = list(paths) or [Path(p) for p in load_config().data_roots]
+        if not roots:
+            raise UsageError("give a folder, or set data_roots in the configuration")
+        absent = [str(r) for r in roots if not r.is_dir()]
+        if absent:
+            raise UsageError(f"not a folder: {', '.join(absent)}")
+        cards = all_cards()
+        with Registry.locked() as registry:
+            copies = scan(roots, cards, registry)
+            lost = registry.update(copies, roots)
+            registry.save()
+    return {
+        "copies": [c.summary() for c in copies],
+        "damaged": [c.summary() for c in damaged(copies)],
+        "lost": [c.summary() for c in lost],
+        "registry": str(registry.path),
+    }
+
+
+def data_list() -> list[dict[str, Any]]:
+    """The datasets of the catalogs, their terms, and the splits available locally."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import Registry, ScanError
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import list_cards
+    from tysirai.hosts.names import RefError
+
+    failed = (CardError, CatalogUnavailableError, ScanError, OSError, ValueError)
+    with _raised(usage=(RefError,), failed=failed):
+        found = list_cards()
+        registry = Registry()
+    rows: list[dict[str, Any]] = []
+    for name, item in sorted(found.items()):
+        card = item.card
+        copies = [
+            c for c in registry.copies.values() if (c.name, c.version) == (name, card.version)
+        ]
+        rows.append(
+            {
+                "name": f"{name}@{card.version}",
+                "splits": {k: v.size for k, v in card.splits.items()},
+                "license": card.license.name,
+                "allowed_uses": card.governance.allowed_uses,
+                "local": sorted({s for c in copies for s in c.splits_ok}),
+            }
+        )
+    return rows
+
+
+# --- evaluation and training --------------------------------------------------------------
+
+
+def evaluate(
+    name: str,
+    protocol: str,
+    *,
+    device: str | None = None,
+    batch_size: int = 64,
+    limit: int | None = None,
+    trust_code: bool = False,
+    datasets: Sequence[str] | None = None,
+    overrides: dict[str, Any] | None = None,
+    shard: tuple[int, int] | None = None,
+    progress: Say = None,
+) -> dict[str, Any]:
+    """Evaluate a model on a protocol; the run is written to the run store (or reused). Gives
+    `id`, `reused`, `path` and `metrics`, or `complete: false` for a shard of a run not complete
+    yet."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.eval.evaluator import EvaluationError
+    from tysirai.eval.evaluator import evaluate as run_evaluation
+    from tysirai.eval.protocol import ProtocolError
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+    from tysirai.runs.store import RunError
+
+    failed = (
+        CardError, CatalogError, DataNotFoundError, EvaluationError, HostError,
+        IntegrityError, RunError, ScanError, OSError, RuntimeError, ValueError,
+    )  # fmt: skip
+    with _raised(usage=(RefError, ProtocolError), failed=failed):
+        run = run_evaluation(
+            name, protocol, device=device, batch_size=batch_size, limit=limit,
+            trust_code=trust_code, progress=progress,
+            datasets=list(datasets) if datasets else None, overrides=overrides or None,
+            shard=shard,
+        )  # fmt: skip
+    if run is None:  # a shard, the run not complete yet
+        return {"complete": False}
+    return {
+        "complete": True, "id": run.id, "reused": run.reused, "path": str(run.path),
+        "metrics": run.metrics,
+    }  # fmt: skip
+
+
+def benchmark_latency(
+    name: str,
+    protocol: str = "str/benchmark@v1",
+    dataset: str = "IIIT5K",
+    *,
+    n: int = 200,
+    warmup: int = 10,
+    repeats: int = 2,
+    device: str | None = None,
+    trust_code: bool = False,
+) -> dict[str, Any]:
+    """Time a model one image at a time: latency and peak memory."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.eval.evaluator import EvaluationError
+    from tysirai.eval.latency import benchmark_latency as time_model
+    from tysirai.eval.protocol import ProtocolError
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+
+    failed = (
+        CardError, CatalogError, DataNotFoundError, EvaluationError, HostError,
+        IntegrityError, ScanError, OSError, RuntimeError,
+    )  # fmt: skip
+    with _raised(usage=(RefError, ProtocolError, ValueError), failed=failed):
+        result: dict[str, Any] = time_model(
+            name, protocol, dataset, n=n, warmup=warmup, repeats=repeats, device=device,
+            trust_code=trust_code,
+        )  # fmt: skip
+    return result
+
+
+def export(
+    name: str,
+    out: Path | None = None,
+    *,
+    to: str = "onnx",
+    start: str | None = None,
+    ends: Sequence[str] = (),
+    atol: float = 1e-4,
+    rtol: float = 1e-4,
+    trust_code: bool = False,
+    progress: Say = None,
+) -> dict[str, Any]:
+    """Export the network of a model (ONNX, TensorFlow Lite), checked on its fidelity set:
+    `file`, the exported file, and `manifest`."""
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+    from tysirai.models.cards import CardError
+    from tysirai.models.export import ExportError
+    from tysirai.models.export import export as export_model
+    from tysirai.models.fidelity import FidelityError
+
+    failed = (
+        CardError, ExportError, FidelityError, HostError, ImportError, IntegrityError, OSError,
+        RuntimeError,
+    )  # fmt: skip
+    with _raised(usage=(RefError,), failed=failed):
+        result = export_model(
+            name, out, to=to, start=start, ends=tuple(ends), atol=atol, rtol=rtol,
+            trust_code=trust_code, say=progress,
+        )  # fmt: skip
+    return {"file": str(result.file), "manifest": result.manifest}
+
+
+def train(
+    recipe: Path,
+    out: Path,
+    *,
+    resume: bool = False,
+    stop_after: int | None = None,
+    device: str | None = None,
+    trust_code: bool = False,
+    seed: int | None = None,
+    track: str | None = None,
+    progress: Say = None,
+) -> str:
+    """Train the model of a recipe (the train extra); returns the folder of the model."""
+    from pydantic import ValidationError
+
+    from tysirai.core.model import UntrustedCodeError
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.train.losses import LossError
+    from tysirai.train.trainer import TrainingError
+    from tysirai.train.trainer import train as train_model
+
+    try:
+        with _raised(
+            usage=(ValidationError, LossError, TrainingError, ValueError),
+            failed=(DataNotFoundError, UntrustedCodeError, OSError, RuntimeError),
+        ):
+            folder = train_model(
+                recipe, out, resume=resume, device=device, stop_after=stop_after,
+                trust_code=trust_code, progress=progress, seed=seed, track=track,
+            )  # fmt: skip
+    except ImportError as exc:
+        extra = "mlflow" if "mlflow" in str(exc) else "train"
+        raise UsageError(f"{exc}; install 'tysirai[{extra}]'") from exc
+    return str(folder)
+
+
+# --- pipelines ----------------------------------------------------------------------------
+
+
+def run(
+    pipeline: Path,
+    *,
+    stream: bool = False,
+    device: str | None = None,
+    overrides: dict[str, Any] | None = None,
+    slots: dict[str, str] | None = None,
+    trust_code: bool = False,
+    commands: Iterable[str] | None = None,
+    do: Sequence[str] = (),
+    place: dict[str, str] | None = None,
+    stop: threading.Event | None = None,
+) -> dict[str, int]:
+    """Run a pipeline file: its source, its graph and its sinks. In `stream` mode, `commands`
+    gives the live commands (`pause`, `resume`, `set NODE.ARG VALUE`, pack commands). Returns the
+    counts of items read, processed, skipped and paused. `stop`, when set, ends the run."""
+    from pydantic import ValidationError
+
+    from tysirai.core.model import UntrustedCodeError
+    from tysirai.core.schema import SchemaError
+    from tysirai.runtime.pipeline import run as run_pipeline
+
+    if isinstance(do, str):  # one command, not its characters
+        do = [do]
+    with _raised(
+        usage=(SchemaError, ValidationError, ValueError),
+        failed=(UntrustedCodeError, OSError, RuntimeError, ImportError),
+    ):
+        counts: dict[str, int] = run_pipeline(
+            pipeline, stream=stream, device=device, overrides=overrides or {},
+            slots=slots or {}, trust_code=trust_code, commands=commands, do=list(do),
+            place=place or {}, stop=stop,
+        )  # fmt: skip
+    return counts
+
+
+def doctor(
+    stack: Path,
+    *,
+    device: str | None = None,
+    slots: dict[str, str] | None = None,
+    trust_code: bool = False,
+    source: str | None = None,
+    fps: float | None = None,
+    place: dict[str, str] | None = None,
+) -> list[dict[str, Any]]:
+    """Check this machine and a stack before a run: one check per area, with its `status`
+    (ok, warn, fail) and a fix. Nothing changes, except downloads into the caches."""
+    from tysirai.doctor import diagnose
+
+    checks = diagnose(
+        stack, device=device, slots=slots or {}, trust_code=trust_code, source=source, fps=fps,
+        place=place or {},
+    )  # fmt: skip
+    return [asdict(c) for c in checks]
+
+
+# --- runs and boards ----------------------------------------------------------------------
+
+
+def runs_list() -> list[dict[str, Any]]:
+    """The runs of the run store; a run that cannot be read has its `error`."""
+    from tysirai.runs.store import RunError, RunStore
+
+    store = RunStore()
+    rows: list[dict[str, Any]] = []
+    with _raised(failed=(OSError,)):
+        ids = store.ids()
+    for rid in ids:
+        try:
+            found = store.get(rid)
+        except RunError as exc:
+            rows.append({"id": rid, "error": str(exc)})
+            continue
+        assert found is not None
+        rows.append(
+            {
+                "id": rid,
+                "model": found.record["model"]["name"],
+                "protocol": found.record["protocol"],
+                "limit": found.record["identity"]["limit"],
+                "device": found.record["settings"]["device"],
+                "finished": found.record["finished"],
+            }
+        )
+    return rows
+
+
+def runs_merge(source: Path) -> dict[str, Any]:
+    """Copy the complete runs of another store into the run store, and the finished shard files
+    of the runs it makes in shards: `copied`, `same`, `conflicts`, `invalid`, `shards`."""
+    from tysirai.runs.store import RunStore, merge_runs
+
+    if not source.is_dir():
+        raise UsageError(f"not a folder: {source}")
+    with _raised(failed=(OSError, RuntimeError)):
+        return asdict(merge_runs(RunStore(source), RunStore()))
+
+
+def board_file(spec: str) -> Path:
+    """A board name of the catalog (`str` gives `<catalog>/boards/str.yaml`), or a file."""
+    path = Path(spec)
+    if path.suffix in (".yaml", ".yml") or path.is_file():
+        return path
+    from tysirai.catalog.source import core_root
+
+    return core_root() / "boards" / f"{spec}.yaml"
+
+
+def leaderboard_build(spec: str, out: Path, runs: Sequence[Path] = ()) -> dict[str, Any]:
+    """Build a board from the runs of `runs` (default: the run store): one checked run per
+    model. Gives `out`, `rows`, `skipped` and `lower_is_better` of the primary metric."""
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.eval.protocol import ProtocolError
+    from tysirai.hosts.names import RefError
+    from tysirai.runs.leaderboard import BoardError, build_board, load_board
+    from tysirai.runs.store import RunStore
+
+    with _raised(usage=(BoardError, CatalogUnavailableError, RefError)):
+        board = load_board(board_file(spec))
+    stores = [RunStore(p) for p in runs] if runs else [RunStore()]
+    try:
+        report = build_board(board, stores, out)
+    except BoardError as exc:  # a ValueError: caught first, with its list of problems
+        raise ServiceError(str(exc), exc.errors) from exc
+    except (CatalogUnavailableError, ProtocolError, OSError, RuntimeError, ValueError) as exc:
+        raise ServiceError(str(exc) or type(exc).__name__) from exc
+    return {
+        "out": str(report.out),
+        "rows": report.rows,
+        "skipped": list(report.skipped),
+        "lower_is_better": board.primary.lower_is_better,
+    }
+
+
+# --- catalog ------------------------------------------------------------------------------
+
+
+def catalog_status(*, latest: bool = True) -> dict[str, Any]:
+    """The catalog setting, the version in use and, with `latest`, the latest version (or
+    `latest_error`)."""
+    from tysirai.catalog.source import status
+    from tysirai.hosts.names import RefError
+
+    with _raised(usage=(RefError,)):
+        report: dict[str, Any] = status(latest=latest)
+    return report
+
+
+def catalog_refresh() -> str:
+    """Fetch the latest version of the catalog (or the pinned one) and use it from now on;
+    returns the version in use."""
+    from tysirai.catalog.source import CatalogUnavailableError, core_root, in_use
+    from tysirai.hosts.names import RefError
+
+    with _raised(usage=(RefError,), failed=(CatalogUnavailableError,)):
+        core_root(refresh=True)
+    return str(in_use())

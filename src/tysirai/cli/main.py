@@ -9,17 +9,17 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import asdict
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Column, Table
 
-from tysirai import __version__
+from tysirai import __version__, service
+from tysirai.service import ServiceError, UsageError
 
 app = typer.Typer(
     name="tysirai",
@@ -53,19 +53,16 @@ def main(
     """TysirAI command line interface."""
 
 
-def _problems(file: Path) -> tuple[list[str], dict[str, Any] | None]:
-    """Validation problems of a graph file, and the migrated document when it is valid."""
-    from tysirai.core.graph import Graph, GraphError
-    from tysirai.core.schema import SchemaError, parse_document, read_raw
-    from tysirai.core.schema.migrate import migrate
+def _fail(exc: ServiceError, label: str = "error") -> NoReturn:
+    """Print the error of a service function; exit with 2 for a wrong request, else 1."""
+    for problem in exc.problems or [str(exc)]:
+        errors.print(f"[bold red]{label}[/]: {escape(problem)}")
+    raise typer.Exit(2 if isinstance(exc, UsageError) else 1) from None
 
-    try:
-        migrated, _ = migrate(read_raw(file), source=str(file))
-        doc = parse_document(migrated, source=str(file))
-        Graph.build(doc)
-    except (SchemaError, GraphError) as exc:
-        return list(exc.errors), None
-    return [], doc.to_dict()
+
+def _warn(messages: list[str]) -> None:
+    for message in messages:
+        errors.print(f"[yellow]warning[/]: {escape(message)}")
 
 
 @app.command()
@@ -79,7 +76,8 @@ def validate(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Validate a graph file without loading any weights."""
-    problems, doc = _problems(file)
+    result = service.validate(file)
+    problems, doc = result["errors"], result["document"]
     if as_json:
         typer.echo(json.dumps({"file": str(file), "valid": not problems, "errors": problems}))
     elif problems:
@@ -99,28 +97,18 @@ def describe(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """List the public inputs, outputs and parameters of a model or graph."""
-    from tysirai.core.graph import Graph, GraphError
-    from tysirai.core.model import CONFIG_NAME, IntegrityError, graph_slots, verify_folder
-    from tysirai.core.schema import SchemaError
-
     try:
-        if path.is_dir():
-            verify_folder(path)  # checksums only; no node is built and no weight is read
-            graph = Graph.build(path / CONFIG_NAME)
-        else:
-            graph = Graph.build(path)
-    except (SchemaError, GraphError, IntegrityError, OSError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    slots = graph_slots(graph)
+        result = service.describe(path)
+    except ServiceError as exc:
+        _fail(exc)
     if as_json:
-        typer.echo(json.dumps([asdict(s) for s in slots], indent=2))
+        typer.echo(json.dumps(result["slots"], indent=2))
         return
-    table = Table(title=escape(str(path if not path.is_dir() else path / CONFIG_NAME)))
+    table = Table(title=escape(result["config"]))
     for col in ("Slot", "Name", "Type", "Tag"):
         table.add_column(col)
-    for s in slots:
-        table.add_row(*(escape(v) for v in (s.kind, s.name, s.type, s.semantic or "")))
+    for s in result["slots"]:
+        table.add_row(*(escape(s[k] or "") for k in ("kind", "name", "type", "semantic")))
     console.print(table)
 
 
@@ -147,34 +135,18 @@ def render(
     ] = None,
 ) -> None:
     """Render a graph as Graphviz DOT, Mermaid, or an image (needs graphviz)."""
-    from tysirai.core.graph import Graph, GraphError
+    from tysirai.core.graph import GraphError
     from tysirai.core.schema import SchemaError
 
     try:
-        graph = Graph.build(file)
-    except (SchemaError, GraphError) as exc:
-        errors.print(f"[bold red]invalid[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    if fmt in (RenderFormat.dot, RenderFormat.mermaid):
-        text = graph.to_dot() if fmt is RenderFormat.dot else graph.to_mermaid()
+        result = service.render(file, fmt.value, output)
+    except ServiceError as exc:  # an invalid graph is labelled as validate labels it
+        _fail(exc, "invalid" if isinstance(exc.__cause__, (SchemaError, GraphError)) else "error")
+    if result["text"] is not None:
         if output is None:
-            typer.echo(text, nl=False)
-            return
-        try:
-            output.write_text(text, encoding="utf-8", newline="\n")
-        except OSError as exc:
-            errors.print(
-                f"[bold red]error[/]: cannot write {escape(str(output))}: {escape(str(exc))}"
-            )
-            raise typer.Exit(1) from None
+            typer.echo(result["text"], nl=False)
         return
-    target = output or file.with_suffix(f".{fmt.value}")
-    try:
-        written = graph.render(target, fmt=fmt.value)
-    except (RuntimeError, OSError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    console.print(f"written: {escape(str(written))}")
+    console.print(f"written: {escape(result['written'])}")
 
 
 models_app = typer.Typer(help="Find, download and check published models.", no_args_is_help=True)
@@ -189,46 +161,18 @@ def models_get(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Download a model into the local cache; print its folder and resolved version."""
-    import warnings
-
-    from tysirai.api import _is_rebuild, check_model_files, fetch
-    from tysirai.core.model import WEIGHTS_NAME, verify_folder
-    from tysirai.hosts import HostError, IntegrityError
-    from tysirai.hosts.names import RefError
-
     try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            folder, resolved = fetch(name)
-        rebuilt = (
-            resolved is not None and WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)
-        )
-        if resolved is not None:
-            check_model_files(resolved, rebuild=rebuilt)
-        if not rebuilt:  # a rebuild model has no weights here (tysirai models rebuild)
-            verify_folder(folder)  # the model checksums, without building the model
-    except RefError as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(2) from None
-    except (HostError, IntegrityError, OSError, ValueError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    for warning in caught:  # printed after the download, so they are not lost in its output
-        errors.print(f"[yellow]warning[/]: {escape(str(warning.message))}")
+        result = service.models_get(name)
+    except ServiceError as exc:
+        _fail(exc)
+    _warn(result.pop("warnings"))  # printed after the download, so they are not lost in its output
     if as_json:
-        record = {"folder": str(folder), "name": None, "host": None, "revision": None}
-        if resolved is not None:
-            record.update(
-                name=f"{resolved.repo}@{resolved.version}",
-                host=resolved.host,
-                revision=resolved.revision,
-            )
-        typer.echo(json.dumps(record, indent=2))
+        typer.echo(json.dumps(result, indent=2))
         return
-    if resolved is not None:
-        console.print(f"name: {escape(resolved.repo)}@{escape(resolved.version)}")
-        console.print(f"host: {escape(resolved.host)}")
-    console.print(f"folder: {escape(str(folder))}")
+    if result["name"] is not None:
+        console.print(f"name: {escape(result['name'])}")
+        console.print(f"host: {escape(result['host'])}")
+    console.print(f"folder: {escape(result['folder'])}")
 
 
 @models_app.command("rebuild")
@@ -244,25 +188,11 @@ def models_rebuild(
 ) -> None:
     """Make the weights of a rebuild model from its original files, into the local cache, so
     that it loads by name."""
-    from tysirai.api import rebuild_model
-    from tysirai.hosts import HostError, IntegrityError
-    from tysirai.hosts.names import RefError
-    from tysirai.models.cards import CardError
-    from tysirai.models.remap import RemapError
-    from tysirai.models.safety import UnsafeCheckpointError
-
     try:
-        out = rebuild_model(name, original, trust_code=trust_code)
-    except RefError as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(2) from None
-    except (
-        CardError, HostError, IntegrityError, RemapError, UnsafeCheckpointError, OSError,
-        ValueError, KeyError,
-    ) as exc:  # fmt: skip
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    console.print(f"rebuilt: {escape(str(out))}")
+        out = service.models_rebuild(name, original, trust_code=trust_code)
+    except ServiceError as exc:
+        _fail(exc)
+    console.print(f"rebuilt: {escape(out)}")
 
 
 @models_app.command("check")
@@ -278,40 +208,24 @@ def models_check(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Run a model on its fidelity set; exit with 1 and list the outputs that differ."""
-    import warnings
-
-    from tysirai.hosts import HostError, IntegrityError
-    from tysirai.hosts.names import RefError
-    from tysirai.models.cards import CardError
-    from tysirai.models.fidelity import FidelityError, check_model
-
     try:
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            card, report = check_model(name, trust_code=trust_code, weights=weights)
-    except RefError as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(2) from None
-    except (CardError, FidelityError, HostError, IntegrityError, OSError, RuntimeError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    for warning in caught:
-        errors.print(f"[yellow]warning[/]: {escape(str(warning.message))}")
+        result = service.models_check(name, trust_code=trust_code, weights=weights)
+    except ServiceError as exc:
+        _fail(exc)
+    _warn(result.pop("warnings"))
     if as_json:
-        typer.echo(
-            json.dumps({"name": f"{card.name}@{card.version}", **report.to_dict()}, indent=2)
-        )
-        raise typer.Exit(0 if report.ok else 1)
+        typer.echo(json.dumps(result, indent=2))
+        raise typer.Exit(0 if result["ok"] else 1)
     table = Table("Output", "Result", "Max |diff|", "Detail")
-    for r in report.results:
-        diff = "" if r.max_abs_diff is None else f"{r.max_abs_diff:.3g}"
-        result = "[green]ok[/]" if r.ok else "[bold red]differs[/]"
-        table.add_row(escape(r.name), result, diff, escape(r.detail))
+    for r in result["results"]:
+        diff = "" if r["max_abs_diff"] is None else f"{r['max_abs_diff']:.3g}"
+        shown = "[green]ok[/]" if r["ok"] else "[bold red]differs[/]"
+        table.add_row(escape(r["name"]), shown, diff, escape(r["detail"]))
     console.print(table)
-    if report.ok:
-        console.print(f"{escape(card.name)}@{escape(card.version)}: fidelity set passed")
+    if result["ok"]:
+        console.print(f"{escape(result['name'])}: fidelity set passed")
         return
-    failing = ", ".join(r.name for r in report.failures)
+    failing = ", ".join(r["name"] for r in result["results"] if not r["ok"])
     errors.print(f"[bold red]fidelity check failed[/]: {escape(failing)}")
     raise typer.Exit(1)
 
@@ -329,68 +243,39 @@ def data_scan(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Recognize copies of the catalog datasets, check their files, record them locally."""
-    from tysirai.catalog.cards import CardError
-    from tysirai.catalog.scanner import Registry, ScanError, damaged, scan
-    from tysirai.catalog.tiers import all_cards
-    from tysirai.hosts.config import ConfigError, load_config
-
     try:
-        roots = list(paths) if paths else [Path(p) for p in load_config().data_roots]
-        if not roots:
-            errors.print(
-                "[bold red]error[/]: give a folder, or set data_roots in the configuration"
-            )
-            raise typer.Exit(2)
-        absent = [str(r) for r in roots if not r.is_dir()]
-        if absent:
-            errors.print(f"[bold red]error[/]: not a folder: {escape(', '.join(absent))}")
-            raise typer.Exit(2)
-        cards = all_cards()
-        with Registry.locked() as registry:
-            copies = scan(roots, cards, registry)
-            lost = registry.update(copies, roots)
-            registry.save()
-    except (CardError, ConfigError, ScanError, OSError, ValueError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    broken = damaged(copies)
+        result = service.data_scan(paths or ())
+    except ServiceError as exc:
+        _fail(exc)
+    copies, broken, lost = result["copies"], result["damaged"], result["lost"]
     bad = bool(broken) or bool(lost)
     if as_json:
-        typer.echo(
-            json.dumps(
-                {
-                    "copies": [c.summary() for c in copies],
-                    "damaged": [c.summary() for c in broken],
-                    "lost": [c.summary() for c in lost],
-                },
-                indent=2,
-            )
-        )
+        typer.echo(json.dumps({k: result[k] for k in ("copies", "damaged", "lost")}, indent=2))
         raise typer.Exit(1 if bad else 0)
     table = Table(
         Column("Dataset", no_wrap=True), "Folder", "Complete splits", "Missing", "Changed", "Extra"
     )
-    for c in sorted(copies, key=lambda c: c.key):
-        changed = f"[bold red]{len(c.changed)}[/]" if c.changed else "0"
+    for c in sorted(copies, key=lambda c: (c["name"], c["version"], c["variant"], c["root"])):
+        changed = f"[bold red]{len(c['changed'])}[/]" if c["changed"] else "0"
         table.add_row(
-            escape(f"{c.name}@{c.version}"),
-            escape(c.root),
-            escape(", ".join(c.splits_ok) or "-"),
-            str(len(c.missing)),
+            escape(f"{c['name']}@{c['version']}"),
+            escape(c["root"]),
+            escape(", ".join(c["splits_ok"]) or "-"),
+            str(len(c["missing"])),
             changed,
-            str(len(c.extra)),
+            str(len(c["extra"])),
         )
     console.print(table)
-    console.print(f"{len(copies)} copies found; recorded in {escape(str(registry.path))}")
+    console.print(f"{len(copies)} copies found; recorded in {escape(result['registry'])}")
     for c in broken:
-        for rel in c.changed:
+        for rel in c["changed"]:
             errors.print(
-                f"[bold red]changed[/]: {escape(c.name)}@{escape(c.version)}: {escape(rel)}"
+                f"[bold red]changed[/]: {escape(c['name'])}@{escape(c['version'])}: {escape(rel)}"
             )
     for c in lost:
         errors.print(
-            f"[bold red]no longer found[/]: {escape(c.name)}@{escape(c.version)} in "
-            f"{escape(c.root)}; its files were removed or changed"
+            f"[bold red]no longer found[/]: {escape(c['name'])}@{escape(c['version'])} in "
+            f"{escape(c['root'])}; its files were removed or changed"
         )
     if bad:
         raise typer.Exit(1)
@@ -401,32 +286,10 @@ def data_list(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """List the datasets of the catalogs, their terms, and the splits available locally."""
-    from tysirai.catalog.cards import CardError
-    from tysirai.catalog.scanner import Registry, ScanError
-    from tysirai.catalog.tiers import list_cards
-
     try:
-        found = list_cards()
-        registry = Registry()
-    except (CardError, ScanError, OSError, ValueError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    rows: list[dict[str, Any]] = []
-    for name, item in sorted(found.items()):
-        card = item.card
-        copies = [
-            c for c in registry.copies.values() if (c.name, c.version) == (name, card.version)
-        ]
-        local = sorted({s for c in copies for s in c.splits_ok})
-        rows.append(
-            {
-                "name": f"{name}@{card.version}",
-                "splits": {k: v.size for k, v in card.splits.items()},
-                "license": card.license.name,
-                "allowed_uses": card.governance.allowed_uses,
-                "local": local,
-            }
-        )
+        rows = service.data_list()
+    except ServiceError as exc:
+        _fail(exc)
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
         return
@@ -493,16 +356,6 @@ def evaluate_command(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
-    from tysirai.catalog.cards import CardError
-    from tysirai.catalog.scanner import ScanError
-    from tysirai.catalog.tiers import CatalogError
-    from tysirai.data.loaders import DataNotFoundError
-    from tysirai.eval.evaluator import EvaluationError, evaluate
-    from tysirai.eval.protocol import ProtocolError
-    from tysirai.hosts import HostError, IntegrityError
-    from tysirai.hosts.names import RefError
-    from tysirai.runs.store import RunError
-
     say = None if as_json else (lambda message: console.print(escape(message)))
     overrides = _overrides(set_args)
     part = None
@@ -513,37 +366,28 @@ def evaluate_command(
             raise typer.Exit(2)
         part = (int(given[1]), int(given[2]))
     try:
-        run = evaluate(
-            name,
-            protocol,
-            device=device,
-            batch_size=batch_size,
-            limit=limit,
-            trust_code=trust_code,
-            progress=say,
+        result = service.evaluate(
+            name, protocol, device=device, batch_size=batch_size, limit=limit,
+            trust_code=trust_code, progress=say,
             datasets=[d.strip() for d in datasets.split(",") if d.strip()] if datasets else None,
-            overrides=overrides or None,
-            shard=part,
-        )
-    except (RefError, ProtocolError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(2) from None
-    except (
-        CardError, CatalogError, DataNotFoundError, EvaluationError, HostError,
-        IntegrityError, RunError, ScanError, OSError, RuntimeError, ValueError,
-    ) as exc:  # fmt: skip
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    if run is None:  # a shard, the run not complete yet
+            overrides=overrides or None, shard=part,
+        )  # fmt: skip
+    except ServiceError as exc:
+        _fail(exc)
+    if not result["complete"]:  # a shard, the run not complete yet
         if as_json:
             typer.echo(json.dumps({"shard": shard, "complete": False}, indent=2))
         return
     if as_json:
-        typer.echo(json.dumps({"id": run.id, "reused": run.reused, **run.metrics}, indent=2))
+        typer.echo(
+            json.dumps(
+                {"id": result["id"], "reused": result["reused"], **result["metrics"]}, indent=2
+            )
+        )
         return
     titles = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED", "mae": "MAE"}
     titles |= {"epsilon_error": "Epsilon-error", "class_accuracy": "Accuracy", "one_off": "One-off"}
-    averages = run.metrics["averages"]
+    averages = result["metrics"]["averages"]
     shown = sorted(
         {m for v in averages.values() for m in v if not m.endswith("_weighted")},
         key=lambda m: (list(titles).index(m) if m in titles else len(titles), m),
@@ -560,7 +404,8 @@ def evaluate_command(
     for group, values in averages.items():
         table.add_row(escape(group), *(cell(m, values[m]) if m in values else "" for m in shown))
     console.print(table)
-    console.print(f"run {run.id}{' (reused)' if run.reused else ''}: {escape(str(run.path))}")
+    reused = " (reused)" if result["reused"] else ""
+    console.print(f"run {result['id']}{reused}: {escape(result['path'])}")
 
 
 @app.command("benchmark-latency")
@@ -577,30 +422,13 @@ def benchmark_latency_command(
     ] = False,
 ) -> None:
     """Time a model one image at a time and print its latency and peak memory as JSON."""
-    from tysirai.catalog.cards import CardError
-    from tysirai.catalog.scanner import ScanError
-    from tysirai.catalog.tiers import CatalogError
-    from tysirai.data.loaders import DataNotFoundError
-    from tysirai.eval.evaluator import EvaluationError
-    from tysirai.eval.latency import benchmark_latency
-    from tysirai.eval.protocol import ProtocolError
-    from tysirai.hosts import HostError, IntegrityError
-    from tysirai.hosts.names import RefError
-
     try:
-        result = benchmark_latency(
+        result = service.benchmark_latency(
             name, protocol, dataset, n=n, warmup=warmup, repeats=repeats, device=device,
             trust_code=trust_code,
         )  # fmt: skip
-    except (RefError, ProtocolError, ValueError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(2) from None
-    except (
-        CardError, CatalogError, DataNotFoundError, EvaluationError, HostError,
-        IntegrityError, ScanError, OSError, RuntimeError,
-    ) as exc:  # fmt: skip
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
+    except ServiceError as exc:
+        _fail(exc)
     typer.echo(json.dumps(result, indent=2))
 
 
@@ -625,36 +453,24 @@ def export_command(
     as_json: Annotated[bool, typer.Option("--json", help="Print the manifest as JSON.")] = False,
 ) -> None:
     """Export the network of a model (ONNX, TensorFlow Lite) and check it on its fidelity set."""
-    from tysirai.hosts import HostError, IntegrityError
-    from tysirai.hosts.names import RefError
-    from tysirai.models.cards import CardError
-    from tysirai.models.export import ExportError, export
-    from tysirai.models.fidelity import FidelityError
-
     say = None if as_json else (lambda message: console.print(escape(message)))
     try:
-        result = export(
+        result = service.export(
             name, out, to=to, start=start, ends=end or (), atol=atol, rtol=rtol,
-            trust_code=trust_code, say=say,
+            trust_code=trust_code, progress=say,
         )  # fmt: skip
-    except RefError as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(2) from None
-    except (
-        CardError, ExportError, FidelityError, HostError, ImportError, IntegrityError, OSError,
-        RuntimeError,
-    ) as exc:  # fmt: skip
-        errors.print(f"[bold red]error[/]: {escape(str(exc) or type(exc).__name__)}")
-        raise typer.Exit(1) from None
+    except ServiceError as exc:
+        _fail(exc)
+    manifest = result["manifest"]
     if as_json:
-        typer.echo(json.dumps(result.manifest, indent=2))
+        typer.echo(json.dumps(manifest, indent=2))
         return
-    check, python = result.manifest["check"], result.manifest["python"]
+    check, python = manifest["check"], manifest["python"]
     diffs = ", ".join(f"{k} {v:.3g}" for k, v in check["max_abs_diff"].items())
     console.print(f"same outputs on the {check['samples']} samples of the fidelity set")
     console.print(f"network outputs, max |diff|: {escape(diffs)}")
     console.print(f"left in Python: before {python['before']}, after {python['after']}")
-    console.print(f"written: {escape(str(result.file))}")
+    console.print(f"written: {escape(result['file'])}")
 
 
 @app.command("train")
@@ -685,33 +501,15 @@ def train_command(
     ] = None,
 ) -> None:
     """Train the model of a recipe (needs the train extra); the model is written to OUT/model."""
-    from pydantic import ValidationError
-
-    from tysirai.core.model import UntrustedCodeError
-    from tysirai.data.loaders import DataNotFoundError
-    from tysirai.train.losses import LossError
-    from tysirai.train.trainer import TrainingError, train
-
     try:
-        folder = train(
+        folder = service.train(
             recipe, out, resume=resume, device=device, stop_after=stop_after,
             trust_code=trust_code, progress=lambda m: errors.print(escape(m)), seed=seed,
             track=track,
         )  # fmt: skip
-    except ImportError as exc:
-        extra = "mlflow" if "mlflow" in str(exc) else "train"
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai\\[{extra}]'")
-        raise typer.Exit(2) from None
-    except (ValidationError, LossError, TrainingError, ValueError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(2) from None
-    except (DataNotFoundError, UntrustedCodeError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    except (OSError, RuntimeError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    typer.echo(str(folder))
+    except ServiceError as exc:
+        _fail(exc)
+    typer.echo(folder)
 
 
 def _pairs(items: list[str] | None, option: str, form: str) -> dict[str, str]:
@@ -770,26 +568,16 @@ def run_command(
     `resume`, `set NODE.ARG VALUE` or a command of a pack and Enter while it runs."""
     import sys
 
-    from pydantic import ValidationError
-
-    from tysirai.core.model import UntrustedCodeError
-    from tysirai.core.schema import SchemaError
-    from tysirai.runtime.pipeline import run
-
     slots = _pairs(slot, "--slot", "NAME=MODEL")
     placement = _pairs(place, "--place", "NAME=DEVICE")
     try:
-        counts = run(
+        counts = service.run(
             pipeline, stream=stream, device=device, overrides=_overrides(set_args),
             slots=slots, trust_code=trust_code, commands=sys.stdin if stream else None,
             do=do or [], place=placement,
         )  # fmt: skip
-    except (SchemaError, ValidationError, ValueError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(2) from None
-    except (UntrustedCodeError, OSError, RuntimeError, ImportError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
+    except ServiceError as exc:
+        _fail(exc)
     errors.print(
         f"read {counts['read']}, processed {counts['processed']}, skipped {counts['skipped']}, "
         f"paused {counts['paused']}"
@@ -820,24 +608,23 @@ def doctor_command(
 ) -> None:
     """Check this machine and a stack before a run, and suggest a fix for each problem; the
     doctor changes nothing, except downloads into the caches. Exit code 1 when a check fails."""
-    from tysirai.doctor import diagnose
-
-    checks = diagnose(
+    checks = service.doctor(
         stack, device=device, slots=_pairs(slot, "--slot", "NAME=MODEL"),
         trust_code=trust_code, source=source, fps=fps,
         place=_pairs(place, "--place", "NAME=DEVICE"),
     )  # fmt: skip
-    failed = any(c.status == "fail" for c in checks)
+    failed = any(c["status"] == "fail" for c in checks)
     if as_json:
-        typer.echo(json.dumps([asdict(c) for c in checks], indent=2))
+        typer.echo(json.dumps(checks, indent=2))
         raise typer.Exit(1 if failed else 0)
     color = {"ok": "green", "warn": "yellow", "fail": "red"}
     for c in checks:
+        status = c["status"]
         console.print(
-            f"[bold {color[c.status]}]{c.status:4}[/] {escape(c.area)}: {escape(c.detail)}"
+            f"[bold {color[status]}]{status:4}[/] {escape(c['area'])}: {escape(c['detail'])}"
         )
-        if c.fix:
-            console.print(f"     fix: {escape(c.fix)}")
+        if c["fix"]:
+            console.print(f"     fix: {escape(c['fix'])}")
     raise typer.Exit(1 if failed else 0)
 
 
@@ -850,27 +637,10 @@ def runs_list(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """List the runs of the run store."""
-    from tysirai.runs.store import RunError, RunStore
-
-    store = RunStore()
-    rows = []
-    for rid in store.ids():
-        try:
-            run = store.get(rid)
-        except RunError as exc:
-            rows.append({"id": rid, "error": str(exc)})
-            continue
-        assert run is not None
-        rows.append(
-            {
-                "id": rid,
-                "model": run.record["model"]["name"],
-                "protocol": run.record["protocol"],
-                "limit": run.record["identity"]["limit"],
-                "device": run.record["settings"]["device"],
-                "finished": run.record["finished"],
-            }
-        )
+    try:
+        rows = service.runs_list()
+    except ServiceError as exc:
+        _fail(exc)
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
         return
@@ -893,27 +663,23 @@ def runs_merge(
 ) -> None:
     """Copy the complete runs of another store into this one, and the finished shard files of
     the runs it makes in shards; report conflicts."""
-    from dataclasses import asdict
-
-    from tysirai.runs.store import RunStore, merge_runs
-
-    if not source.is_dir():
-        errors.print(f"[bold red]error[/]: not a folder: {escape(str(source))}")
-        raise typer.Exit(2)
-    report = merge_runs(RunStore(source), RunStore())
+    try:
+        report = service.runs_merge(source)
+    except ServiceError as exc:
+        _fail(exc)
     if as_json:
-        typer.echo(json.dumps(asdict(report), indent=2))
+        typer.echo(json.dumps(report, indent=2))
     else:
         console.print(
-            f"copied {len(report.copied)}, already present {len(report.same)}, "
-            f"conflicts {len(report.conflicts)}, invalid {len(report.invalid)}"
-            + (f", shard files {len(report.shards)}" if report.shards else "")
+            f"copied {len(report['copied'])}, already present {len(report['same'])}, "
+            f"conflicts {len(report['conflicts'])}, invalid {len(report['invalid'])}"
+            + (f", shard files {len(report['shards'])}" if report["shards"] else "")
         )
-        for rid in report.conflicts:
+        for rid in report["conflicts"]:
             errors.print(f"[bold red]conflict[/]: {rid}: same id, other files; not overwritten")
-        for rid in report.invalid:
+        for rid in report["invalid"]:
             errors.print(f"[yellow]invalid[/]: {rid}: not a complete run; skipped")
-    if report.conflicts or report.invalid:
+    if report["conflicts"] or report["invalid"]:
         raise typer.Exit(1)
 
 
@@ -1016,9 +782,10 @@ def catalog_status(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Show the catalog setting, the version in use and the latest version."""
-    from tysirai.catalog.source import status
-
-    report = status(latest=not offline)
+    try:
+        report = service.catalog_status(latest=not offline)
+    except ServiceError as exc:
+        _fail(exc)
     if as_json:
         typer.echo(json.dumps(report, indent=2))
         return
@@ -1033,24 +800,11 @@ def catalog_status(
 @catalog_app.command("refresh")
 def catalog_refresh() -> None:
     """Fetch the latest version of the catalog (or the pinned one) and use it from now on."""
-    from tysirai.catalog.source import CatalogUnavailableError, core_root, in_use
-
     try:
-        core_root(refresh=True)
-    except CatalogUnavailableError as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    console.print(f"catalog in use: {escape(in_use())}")
-
-
-def _board_file(spec: str) -> Path:
-    """A board name of the catalog (`str` gives `<catalog>/boards/str.yaml`), or a file."""
-    path = Path(spec)
-    if path.suffix in (".yaml", ".yml") or path.is_file():
-        return path
-    from tysirai.catalog.source import core_root
-
-    return core_root() / "boards" / f"{spec}.yaml"
+        version = service.catalog_refresh()
+    except ServiceError as exc:
+        _fail(exc)
+    console.print(f"catalog in use: {escape(version)}")
 
 
 leaderboard_app = typer.Typer(help="Build leaderboards from runs.", no_args_is_help=True)
@@ -1070,37 +824,21 @@ def leaderboard_build(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Build a board: check one run per model, write results.jsonl and the predictions."""
-    from tysirai.catalog.source import CatalogUnavailableError
-    from tysirai.eval.protocol import ProtocolError
-    from tysirai.runs.leaderboard import BoardError, build_board, load_board
-    from tysirai.runs.store import RunStore
-
     try:
-        board = load_board(_board_file(spec))
-    except (BoardError, CatalogUnavailableError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(2) from None
-    stores = [RunStore(p) for p in runs] if runs else [RunStore()]
-    try:
-        report = build_board(board, stores, out)
-    except BoardError as exc:
-        for problem in exc.errors:
-            errors.print(f"[bold red]error[/]: {escape(problem)}")
-        raise typer.Exit(1) from None
-    except (CatalogUnavailableError, ProtocolError, OSError, RuntimeError, ValueError) as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}")
-        raise typer.Exit(1) from None
-    for problem in report.skipped:
+        report = service.leaderboard_build(spec, out, runs or ())
+    except ServiceError as exc:
+        _fail(exc)
+    for problem in report["skipped"]:
         errors.print(f"[yellow]skipped[/]: {escape(problem)}")
     if as_json:
-        typer.echo(json.dumps({"out": str(report.out), "rows": report.rows}, indent=2))
+        typer.echo(json.dumps({"out": report["out"], "rows": report["rows"]}, indent=2))
         return
     table = Table(
         "Rank", "Group", "Model", Column("Primary", justify="right"),
         Column("Interval", justify="right"), "Run",
     )  # fmt: skip
-    scale = 1 if board.primary.lower_is_better else 100  # errors in their unit, else percent
-    for row in report.rows:
+    scale = 1 if report["lower_is_better"] else 100  # errors in their unit, else percent
+    for row in report["rows"]:
         low, high = row["ci"]
         run = row["run"] if isinstance(row["run"], str) else ", ".join(row["run"].values())
         table.add_row(
@@ -1108,7 +846,7 @@ def leaderboard_build(
             f"{scale * row['primary']:.2f}", f"{scale * low:.2f} to {scale * high:.2f}", run,
         )  # fmt: skip
     console.print(table)
-    console.print(f"{len(report.rows)} rows written to {escape(str(report.out))}")
+    console.print(f"{len(report['rows'])} rows written to {escape(report['out'])}")
 
 
 @app.command("mcp")

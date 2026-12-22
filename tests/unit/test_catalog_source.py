@@ -106,7 +106,7 @@ def test_cli_status_and_refresh(lab: FilesystemHost) -> None:
 def test_a_folder_does_not_shadow_a_board_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from tysirai.cli.main import _board_file
+    from tysirai.service import board_file as _board_file
 
     folder = _catalog(tmp_path / "mine")
     monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + folder.as_posix())
