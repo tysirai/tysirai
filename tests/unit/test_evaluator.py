@@ -727,6 +727,12 @@ def test_merged_shards_of_another_count_or_bytes_conflict(
     (zero.partial(rid) / "shards").mkdir()
     (zero.partial(rid) / "shards" / "count").write_text("0", encoding="utf-8")
     assert merge_runs(zero, env["store"]).invalid == [f"{rid}/count"]
+    empty = RunStore(tmp_path / "empty")
+    (empty.partial(rid) / "shards").mkdir()
+    (empty.partial(rid) / "shards" / "count").write_text("2", encoding="utf-8")
+    fresh = RunStore(tmp_path / "fresh")
+    assert merge_runs(empty, fresh).shards == []
+    assert not (fresh.root / ".partial" / rid / "shards").exists()  # no unused claim is left
 
 
 def test_shards_of_another_count_are_refused(env: dict[str, Any]) -> None:

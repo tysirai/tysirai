@@ -324,47 +324,58 @@ def _merge_shards(source: RunStore, target: RunStore, report: MergeReport) -> No
             report.invalid.append(f"{rid}/count")
             continue
         root = target.root / ".partial" / rid / "shards"
-        with target.lock(rid):  # the lock under which a shard claims the count
+        # the run lock all along: a shard claims the count and completes the run under it, so
+        # no file is copied into a run being completed
+        with target.lock(rid):
             if target.path(rid).exists():
                 continue
             mine = root / "count"
-            if mine.is_file():
-                if mine.read_text(encoding="utf-8").strip() != str(count):
-                    report.conflicts.append(f"{rid}/count")
-                    continue
-            else:  # claimed first, so an interrupted merge still guards the count
+            claimed = not mine.is_file()
+            if claimed:  # claimed first, so an interrupted merge still guards the count
                 root.mkdir(parents=True, exist_ok=True)
                 _write_text(mine, str(count))
-        for folder in sorted(shards.glob(f"*-of-{count}")):
-            index = folder.name.split("-of-")[0]
-            lock = target.lock(f"{rid}.shard-{index}-of-{count}")
-            try:  # never copied under a shard that runs on the target: skipped, merge again
-                lock.acquire(timeout=0)
-            except Timeout:
+            elif mine.read_text(encoding="utf-8").strip() != str(count):
+                report.conflicts.append(f"{rid}/count")
                 continue
-            try:
-                for file in sorted(folder.glob("*.jsonl")):
-                    if file.is_symlink() or not file.is_file():
-                        continue  # a link would copy a file from outside the store
-                    name = f"{folder.name}/{file.name}"
-                    there = root / name
+            _copy_shards(rid, shards, root, count, target, report)
+            if claimed and not any(root.glob(f"*-of-{count}/*.jsonl")):
+                shutil.rmtree(root)  # nothing copied: no shards in progress on the target
+
+
+def _copy_shards(
+    rid: str, shards: Path, root: Path, count: int, target: RunStore, report: MergeReport
+) -> None:
+    """Copy the shard files of `shards` absent from `root` (called under the run lock)."""
+    for folder in sorted(shards.glob(f"*-of-{count}")):
+        index = folder.name.split("-of-")[0]
+        lock = target.lock(f"{rid}.shard-{index}-of-{count}")
+        try:  # never copied under a shard that runs on the target: skipped, merge again
+            lock.acquire(timeout=0)
+        except Timeout:
+            continue
+        try:
+            for file in sorted(folder.glob("*.jsonl")):
+                if file.is_symlink() or not file.is_file():
+                    continue  # a link would copy a file from outside the store
+                name = f"{folder.name}/{file.name}"
+                there = root / name
+                try:
+                    if there.is_file():
+                        if sha256_file(there) != sha256_file(file):
+                            report.conflicts.append(f"{rid}/{name}")
+                        continue
+                    there.parent.mkdir(parents=True, exist_ok=True)
+                    tmp = there.with_name(f".{there.name}.{uuid.uuid4().hex}.tmp")
                     try:
-                        if there.is_file():
-                            if sha256_file(there) != sha256_file(file):
-                                report.conflicts.append(f"{rid}/{name}")
-                            continue
-                        there.parent.mkdir(parents=True, exist_ok=True)
-                        tmp = there.with_name(f".{there.name}.{uuid.uuid4().hex}.tmp")
-                        try:
-                            shutil.copyfile(file, tmp)
-                            os.replace(tmp, there)
-                        finally:
-                            tmp.unlink(missing_ok=True)
-                    except FileNotFoundError:
-                        continue  # the source completed the run meanwhile: merge again
-                    report.shards.append(f"{rid}/{name}")
-            finally:
-                lock.release()
+                        shutil.copyfile(file, tmp)
+                        os.replace(tmp, there)
+                    finally:
+                        tmp.unlink(missing_ok=True)
+                except FileNotFoundError:
+                    continue  # the source completed the run meanwhile: merge again
+                report.shards.append(f"{rid}/{name}")
+        finally:
+            lock.release()
 
 
 def _write_text(path: Path, text: str) -> None:
