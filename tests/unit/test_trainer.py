@@ -378,3 +378,28 @@ def test_a_checkpoint_saves_weights_that_share_storage(tmp_path: Path) -> None:
         other.a.zero_()
     assert checkpoint.load(folder, other, opt, sched) == 1
     assert torch.equal(other.a, torch.tensor([0.0, 1.0, 2.0]))
+
+
+def test_the_curves_go_to_mlflow_and_a_resume_logs_into_the_same_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("mlflow")
+    from mlflow.tracking import MlflowClient
+
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", f"sqlite:///{(tmp_path / 'mlflow.db').as_posix()}")
+    recipe = _recipe(tmp_path, steps=6)
+    out = tmp_path / "run"
+    train(recipe, out, data=_data(), device="cpu", stop_after=3, track="mlflow")
+    run_id = json.loads((out / "mlflow.json").read_text(encoding="utf-8"))["run_id"]
+    train(recipe, out, data=_data(), device="cpu", resume=True, track="mlflow")
+    assert json.loads((out / "mlflow.json").read_text(encoding="utf-8"))["run_id"] == run_id
+    client = MlflowClient()
+    run = client.get_run(run_id)
+    assert run.info.status == "FINISHED" and run.info.run_name == "run"
+    assert run.data.params["optimizer.lr"] == "0.1" and run.data.params["steps"] == "6"
+    losses = client.get_metric_history(run_id, "loss")
+    assert sorted({m.step for m in losses}) == [1, 2, 3, 4, 5, 6]
+    logged = {m.step: m.value for m in losses}
+    assert [logged[s] for s in range(1, 7)] == _losses(out)
+    with pytest.raises(TrainingError, match="expected mlflow"):
+        train(recipe, tmp_path / "other", data=_data(), device="cpu", track="tensorboard")

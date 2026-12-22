@@ -30,7 +30,7 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | `tysirai runs list` | List the runs of the run store. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs merge STORE` | Copy the complete runs of another store into this one; report conflicts. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs show RUN` | Open the samples of a run, with labels, predictions and per-sample values, in the FiftyOne app; `--compare RUN2`, `--remote`. | [Prediction explorer](../guides/explorer.md) |
-| `tysirai train RECIPE --out DIR` | Train the model of a recipe (needs the `train` extra). | [Training](../guides/training.md) |
+| `tysirai train RECIPE --out DIR` | Train the model of a recipe (needs the `train` extra). `--track mlflow` also logs the curves to MLflow (the `mlflow` extra). | [Training](../guides/training.md) |
 | `tysirai leaderboard build SPEC` | Build a board: check one run per model, write the results and the predictions. | [Leaderboards](leaderboards.md) |
 
 ## 3. Agents

@@ -77,6 +77,7 @@ dev = [
 ]
 mcp = ["mcp>=2.3", "pillow>=10.1"]  # the official SDK; pillow reads the image files of run
 ui = ["fiftyone>=1.22", "datasets>=3.1", "rapidfuzz>=3.0"]  # tysirai runs show: the FiftyOne app; rapidfuzz: the text predictions are scored again
+mlflow = ["mlflow>=3.1"]  # tysirai train --track mlflow: the curves, and their UI (mlflow ui); its server (graphene) keeps python-dateutil below 3
 
 [project.scripts]
 tysirai = "tysirai.cli.main:app"
