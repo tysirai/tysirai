@@ -676,6 +676,13 @@ def train_command(
     seed: Annotated[
         int | None, typer.Option(help="The seed of a pairs/1 recipe (its triplets file too).")
     ] = None,
+    track: Annotated[
+        str | None,
+        typer.Option(
+            help="mlflow: also log the curves to MLflow (MLFLOW_TRACKING_URI, or its local "
+            "default; the mlflow extra)."
+        ),
+    ] = None,
 ) -> None:
     """Train the model of a recipe (needs the train extra); the model is written to OUT/model."""
     from pydantic import ValidationError
@@ -689,9 +696,11 @@ def train_command(
         folder = train(
             recipe, out, resume=resume, device=device, stop_after=stop_after,
             trust_code=trust_code, progress=lambda m: errors.print(escape(m)), seed=seed,
+            track=track,
         )  # fmt: skip
     except ImportError as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai[train]'")
+        extra = "mlflow" if "mlflow" in str(exc) else "train"
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai\\[{extra}]'")
         raise typer.Exit(2) from None
     except (ValidationError, LossError, TrainingError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
