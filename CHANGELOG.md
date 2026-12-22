@@ -58,6 +58,9 @@ the documentation is grouped per pack, and the decisions on stability and contri
 
 - The upstream files that `scripts/retina_encoders.py` runs are pinned to a commit and a SHA-256,
   every third-party action is pinned to a commit, and Dependabot updates the pins (#419).
+- The workflows and the GitHub Action use checkout 7, setup-uv 10, cache 6, upload-artifact 7 and
+  download-artifact 8 (#432). These run on Node.js 24: a self-hosted runner of the TysirAI action
+  needs Actions Runner 2.327.1 or later.
 - `server.json` keeps the version of `pyproject.toml`, checked by a test (#422).
 - The face nodes run on OpenCV 4.14 or 5 (#447, #453): RetinaFace through onnxruntime, since
   OpenCV 4 does not load its file, and CenterFace with a new network per input size on OpenCV 4.
