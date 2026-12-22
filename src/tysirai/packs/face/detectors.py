@@ -114,7 +114,7 @@ class _OnnxDetector(Node):
         return fetch(self.model_id, self.revision, self.file, self.sha256)
 
     def load(self) -> Any:
-        """The OpenCV network, created once."""
+        """The network (OpenCV or onnxruntime, by `runtime`), created once."""
         if self._net is None:
             if self.runtime == "onnxruntime":
                 self._net = _OrtNet(self.weights())
