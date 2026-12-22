@@ -42,3 +42,12 @@ env -u UV_NO_SYNC uv run --isolated --only-group docs zensical build --strict   
 4. Never write local paths, host names or credentials into code, tests, logs or docs.
 5. Do not edit `CHANGELOG.md` in a feature pull request: the release pull request writes it.
 6. Stage files by name. The `catalog` submodule pointer must not be committed by accident.
+7. Keep the [TysirAI roadmap](https://github.com/orgs/tysirai/projects/1) project aligned with
+   the issues (maintainers and their agents; the project is edited with an org account). Every
+   issue of this repository is an item of the project, added when it is opened. Its Status
+   follows the work: Todo, In progress (a branch or a running job), In review (a pull request
+   is open), On hold (`needs a user`, or parked), Done (closed); when several apply, the later
+   one in this list wins. Change the Status in the step that changes the work, for example
+   `gh project item-add 1 --owner tysirai --url ISSUE_URL` when opening an issue. Before a
+   status report or a release, compare the project with the issues and their pull requests,
+   and fix what differs: issues opened by others that are missing, and stale statuses.
