@@ -34,8 +34,13 @@ the documentation is grouped per pack, and the decisions on stability and contri
   RUN [--compare RUN2]` opens the samples of a run in the FiftyOne app, with labels, predictions and
   per-sample metric values, from the local copy of each dataset; `--remote` serves it on a GPU server
   for an SSH tunnel. Extra `ui`, not installable with `face` (OpenCV 4 against 5).
-- Sharded evaluation on one machine (#431, #443): `tysirai evaluate ... --shard I/N`, one process per
-  GPU; the last shard completes the run, the same run as one made in one piece.
+- Sharded evaluation (#431, #443, #446): `tysirai evaluate ... --shard I/N`, one process per GPU;
+  the last shard completes the run, the same run as one made in one piece. On several machines,
+  `tysirai runs merge` also copies the finished shard files of another store.
+- Training curves in MLflow (#427, #448, [training](docs/guides/training.md), Section 3.2):
+  `tysirai train --track mlflow` logs the recipe, the loss and learning rate per step and the
+  validation scores per epoch, to a tracking server or to a local database; a resume goes on in
+  the same MLflow run. Extra `mlflow`; with it, the lock keeps `python-dateutil` below 3.
 - Single-label metric `quadratic_kappa`, for ordered classes (#399, #442).
 - `scripts/board_cards.py` takes several results datasets, for models on more than one board (#435).
 
