@@ -50,7 +50,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [speechbrain](https://speechbrain.github.io/) | Apache Software License; Apache-2.0 | audio |
 | [supervision](https://github.com/roboflow/supervision) | MIT | tracking |
 | [timm](https://github.com/huggingface/pytorch-image-models) | Apache Software License; Apache-2.0 | vision, cxr |
-| [torch](https://pytorch.org) | BSD-3-Clause | core, video, onnx, tflite |
+| [torch](https://pytorch.org) | Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib | core, video, onnx, tflite |
 | [torchaudio](https://github.com/pytorch/audio) | BSD License | audio |
 | [torchvision](https://github.com/pytorch/vision) | BSD | vision, cxr, video, vlm, train |
 | [transformers](https://github.com/huggingface/transformers) | Apache 2.0 License | cxr, audio, video, vlm |
