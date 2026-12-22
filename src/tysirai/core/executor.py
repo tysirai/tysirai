@@ -73,6 +73,24 @@ class Executor(nn.Module):
                 module = bound.node_type.build(bound.args, bound.build)  # type: ignore[arg-type]
                 module.wanted = wanted[name]
                 self.nodes[self.keys[name]] = module
+        self.release = self._release()
+        """Node to the values `run` drops after it: those it reads last, and its outputs
+        that nothing reads."""
+
+    def _release(self) -> dict[str, list[str]]:
+        kept = {*self.graph.document.outputs.values(), *self.extra_outputs}
+        last: dict[str, str] = {}
+        for name in self.order:
+            bound = self.graph.nodes[name]
+            for port in bound.outputs:
+                last[f"{name}:{port}"] = name
+            for ref in bound.inputs.values():
+                last[ref] = name
+        release: dict[str, list[str]] = {name: [] for name in self.order}
+        for ref, name in last.items():
+            if ref not in kept:
+                release[name].append(ref)
+        return release
 
     def node(self, name: str) -> Node:
         """The built module of a graph node, by its name in the graph."""
@@ -136,6 +154,8 @@ class Executor(nn.Module):
         values: dict[str, Any] = dict(inputs)
         for name in self.order:
             self.step(name, values)
+            for ref in self.release[name]:
+                values.pop(ref, None)
         outputs = {public: values[ref] for public, ref in self.graph.document.outputs.items()}
         extra = {key: values[key] for key in self.extra_outputs}
         return {"outputs": outputs, "values": extra}

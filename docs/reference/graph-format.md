@@ -220,6 +220,9 @@ with Server(model, device="cuda", edges=batch) as server:
    up to the numerics of a larger batch.
 2. Placement: `runtime.placement` of the graph, with `place` on top, as `tysirai run` does
    (Section 7.2); without a placement, `device` moves the whole model.
+   The server puts the model in evaluation mode (`eval`), as `tysirai run` does: dropout is
+   off and batch normalization uses its running statistics, so a request does not change
+   the answer to the others in its batch.
 3. Limits: at most `max_pending` requests are in the server, queued or running (a cancelled
    request holds its place until it leaves the queue); `submit` waits for a place up to
    `wait` seconds, then raises `Busy`. `timeout` bounds the whole request, the wait for a
@@ -228,10 +231,15 @@ with Server(model, device="cuda", edges=batch) as server:
 4. Every request gets its own answer: `LIFO` links (they drop items) and `CONSTANT` links
    (they give one request's value to the next ones) are refused, and result tensors are
    copied per request. These checks run before the placement moves the model.
-5. A node error fails the requests in the stream at that time, each with its own
-   `ExecutionError` that names no other request (the error goes to the log of
-   `tysirai.runtime.serve.server`); the server waits for the threads of that stream to stop
-   and starts a new stream for the next ones. A result that cannot be copied fails its request
+5. `submit` checks each input against its input port (a tensor, or a list of tensors where
+   the graph accepts ragged items; its number of dimensions, its fixed sizes and its dtype;
+   text as a list of strings) and refuses a malformed request with `ValueError`, so it never
+   enters the stream. A node error fails every request in the stream at that time, the
+   valid requests batched with it included, each with its own `ExecutionError` that names no
+   other request (the error goes to the log of `tysirai.runtime.serve.server`); the server
+   waits for the threads of that stream to stop and starts a new stream for the next ones.
+   The items of a failed batch are not retried one by one, since a retry would run a
+   stateful node twice on the same items. A result that cannot be copied fails its request
    only. `close` answers the queued requests, then stops; a `submit` that races with `close`
    is either queued before it or refused.
 6. `server.batched()` gives the batches of the `BATCH` links, as in `stream`.

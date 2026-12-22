@@ -15,12 +15,19 @@ back per request, so a GPU node runs batches across clients.
 3. Every request gets its own answer: `LIFO` links, which drop items, and `CONSTANT` links,
    which give the value of one request to the next ones, are refused. Result tensors are
    copied per request, so a result shares no memory with another request's.
-4. A node error fails the requests in the stream at that time, each with its own
-   `ExecutionError` that names no other request (the error itself goes to the log of this
-   module); the server waits for the threads of that stream to stop, then starts a new
-   stream for the next requests. A result that cannot be copied fails its request only. If
+4. `submit` checks each input against its input port (a tensor, or a list of tensors where
+   the graph accepts ragged items; its number of dimensions, its fixed sizes and its dtype;
+   text as a list of strings) and refuses a malformed request with `ValueError`, before it
+   enters the stream. A node error fails the requests in the stream at that time, each with
+   its own `ExecutionError` that names no other request (the error itself goes to the log of
+   this module); the server waits for the threads of that stream to stop, then starts a new
+   stream for the next requests. The items of a failed batch are not retried one by one: a
+   retry would run a stateful node twice on the same items, and the node threads of the
+   stream have stopped by then. A result that cannot be copied fails its request only. If
    the server thread stops on another error, the server closes and fails every request left.
-5. The graph runs in inference mode: a server computes no gradients.
+5. The graph runs in inference mode and the model is put in evaluation mode (`eval`): a
+   server computes no gradients, dropout is off and batch normalization uses its running
+   statistics, so the answer to one request does not depend on the others in its batch.
 6. The serving configuration is checked before the placement changes the model.
 7. The callbacks of a future run on the server thread, after the place of the request is
    freed (a callback may submit again, without waiting: at capacity it gets `Busy`): keep
@@ -57,6 +64,7 @@ import torch
 
 from tysirai.core.executor import ExecutionError
 from tysirai.core.schema.runtime import EdgeSpec
+from tysirai.core.types import ELLIPSIS, Port, Tensor, Text
 from tysirai.runtime.stream import StreamExecutor
 
 __all__ = ["Busy", "Server"]
@@ -94,6 +102,38 @@ def _owned(value: Any) -> Any:
     if isinstance(value, list | tuple):
         return type(value)(_owned(v) for v in value)
     return value
+
+
+def _check_input(name: str, port: Port, ragged: bool, value: Any) -> None:
+    """Raise `ValueError` if `value` does not fit the graph input `name` of type `port`."""
+    if isinstance(port, Text):
+        if not isinstance(value, list | tuple) or not all(isinstance(v, str) for v in value):
+            raise ValueError(f"input {name!r}: expected a list of strings")
+        return
+    if not isinstance(port, Tensor):
+        return  # other kinds (chat) are checked by their nodes
+    if ragged and isinstance(value, list):
+        for item in value:  # each item without the batch dimension
+            _check_tensor(name, port, port.dims[1:], item)
+    else:
+        _check_tensor(name, port, port.dims, value)
+
+
+def _check_tensor(name: str, port: Tensor, dims: tuple[Any, ...], value: Any) -> None:
+    if not isinstance(value, torch.Tensor):
+        raise ValueError(f"input {name!r}: expected a tensor, got {type(value).__name__}")
+    if ELLIPSIS in dims:
+        fits = value.dim() >= len(dims) - 1
+    else:  # a fixed size (an int) must match; a named one may be any size
+        fits = value.dim() == len(dims) and all(
+            not isinstance(d, int) or n == d for n, d in zip(value.shape, dims, strict=True)
+        )
+    if not fits:
+        raise ValueError(
+            f"input {name!r}: expected {port.describe()}, got shape {tuple(value.shape)}"
+        )
+    if port.dtype is not None and value.dtype != getattr(torch, port.dtype):
+        raise ValueError(f"input {name!r}: expected dtype {port.dtype}, got {value.dtype}")
 
 
 _STOP = object()
@@ -134,7 +174,12 @@ class Server:
             model.executor.place({k: as_device(v) for k, v in placement.items()}, default=device)
         elif device is not None:
             model.to(device)
+        model.eval()  # dropout and batch normalization would mix the requests of a batch
         self.names = set(model.document.inputs)
+        self.ports = {
+            name: (model.graph.input_port(name)[0], model.graph.accepts_ragged(name))
+            for name in self.names
+        }
         self._queue: queue.Queue[Any] = queue.Queue()
         self._places = threading.BoundedSemaphore(max_pending)  # requests not answered yet
         self.max_pending = max_pending
@@ -161,6 +206,8 @@ class Server:
         if set(inputs) != self.names:  # refused here, so it never fails other requests
             missing, unknown = sorted(self.names - set(inputs)), sorted(set(inputs) - self.names)
             raise ValueError(f"inputs: missing {missing}, unknown {unknown}")
+        for name, value in inputs.items():
+            _check_input(name, *self.ports[name], value)
         request = _Request(dict(inputs), None if timeout is None else time.monotonic() + timeout)
         if threading.current_thread() in (self._thread, *self.stream.threads):
             wait = 0  # a callback: waiting would block the thread that frees the places

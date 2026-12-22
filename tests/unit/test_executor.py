@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import weakref
 from typing import Any, ClassVar
 
 import pytest
@@ -41,6 +42,25 @@ class FakeLoop(Node):
     kind: ClassVar[str] = "loop"
     inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
     outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+
+ALIVE: list[list[bool]] = []
+"""For each call of `test.Watch@1`, which outputs of the earlier calls are still referenced."""
+REFS: list[weakref.ref[torch.Tensor]] = []
+
+
+@register_node("test.Watch@1")
+class Watch(Node):
+    """`y = x + 1`; records which earlier outputs are still alive when it runs."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        ALIVE.append([ref() is not None for ref in REFS])
+        y = inputs["x"] + 1
+        REFS.append(weakref.ref(y))
+        return {"y": y}
 
 
 def doc(outputs: dict[str, str], nodes: dict | None = None) -> dict:
@@ -178,3 +198,19 @@ def test_a_placed_node_follows_its_weights_after_a_move(classifier_doc: dict) ->
     ex.place({"proj": "cpu"})
     ex.to("meta")  # the weights move: the inputs follow them, not the recorded device
     assert ex(x=torch.randn(2, 16))["cls:logits"].device.type == "meta"
+
+
+@pytest.mark.parametrize("extra", [[], ["a:y"]])
+def test_a_value_is_released_after_its_last_reader(extra: list[str]) -> None:
+    nodes = {
+        "a": {"type": "test.Watch@1", "inputs": {"x": "x"}},
+        "b": {"type": "test.Watch@1", "inputs": {"x": "a:y"}},
+        "c": {"type": "test.Watch@1", "inputs": {"x": "b:y"}},
+    }
+    ex = Executor(Graph.build(doc({"y": "c:y"}, nodes)), extra_outputs=extra)
+    ALIVE.clear(), REFS.clear()
+    out = ex.run({"x": torch.zeros(2, 3)})
+    # when `c` runs, `b` has read `a:y` last: it is gone unless it is an extra output
+    assert [[], [True], [bool(extra), True]] == ALIVE
+    assert torch.equal(out["outputs"]["y"], torch.full((2, 3), 3.0))
+    assert list(out["values"]) == extra

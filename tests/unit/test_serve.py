@@ -240,3 +240,62 @@ def test_the_device_is_normalized_before_the_model_moves(monkeypatch: pytest.Mon
     with Server(model(), device="alias") as server:
         assert server.infer({"x": torch.ones(1, 2)})["y"].shape == (1, 2)
     assert seen == ["alias"]
+
+
+def test_the_server_puts_the_model_in_eval_mode() -> None:
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {
+            "drop": {"type": "torch.nn.Dropout", "args": {"p": 0.5}, "inputs": {"x": "x"}},
+            "head": {
+                "type": "cls.LinearHead@1",
+                "args": {"in_features": 64, "num_classes": 3},
+                "inputs": {"features": "drop:out"},
+            },
+        },
+        "outputs": {"y": "head:logits"},
+    }
+    m = GraphModel(doc).train()  # as `tysirai.build` gives it
+    x = torch.ones(1, 64)
+    expected = m.executor.node("head").fc(x)  # without dropout
+    with Server(m) as server:
+        first, second = (server.infer({"x": x}, timeout=30)["y"] for _ in range(2))
+    assert not m.training and torch.equal(first, second)
+    torch.testing.assert_close(first, expected)
+
+
+def test_a_malformed_request_is_refused_alone() -> None:
+    m = model({"edges": {"x": {"policy": "BATCH", "max": 4, "timeout_ms": 200}}})
+    with Server(m) as server:
+        for bad, why in (
+            ([1.0, 2.0], "expected a tensor"),
+            (torch.ones(2), "expected Tensor"),
+            (torch.ones(1, 2, 3), "expected Tensor"),
+        ):
+            with pytest.raises(ValueError, match=why):
+                server.submit({"x": bad})
+        assert torch.equal(
+            server.infer({"x": torch.zeros(1, 2)}, timeout=30)["y"], torch.ones(1, 2)
+        )
+
+
+def test_check_input_of_text_ragged_and_dtype() -> None:
+    from tysirai.core.types import ELLIPSIS, Text
+    from tysirai.runtime.serve.server import _check_input
+
+    _check_input("q", Text("B"), False, ["a", "b"])
+    with pytest.raises(ValueError, match="list of strings"):
+        _check_input("q", Text("B"), False, "ab")
+    image = Tensor("B", "C", "H", "W")
+    _check_input("i", image, True, [torch.ones(3, 4, 5), torch.ones(3, 6, 7)])
+    with pytest.raises(ValueError, match="expected Tensor"):
+        _check_input("i", image, True, [torch.ones(4, 5)])
+    with pytest.raises(ValueError, match="expected a tensor"):
+        _check_input("i", image, False, [torch.ones(3, 4, 5)])  # not ragged: one tensor
+    tokens = Tensor("B", "T", dtype="int64")
+    with pytest.raises(ValueError, match="dtype int64"):
+        _check_input("t", tokens, False, torch.ones(1, 3))
+    _check_input("t", Tensor("B", ELLIPSIS), False, torch.ones(1, 2, 3, 4))
+    with pytest.raises(ValueError, match="expected Tensor"):
+        _check_input("f", Tensor("B", 3), False, torch.ones(1, 4))
