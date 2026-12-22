@@ -80,15 +80,30 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+def _retried(action: Callable[[], Any]) -> Any:
+    """Run `action`, again for up to a second on `PermissionError`: on Windows a file cannot be
+    opened while another process replaces it, nor replaced while another process reads it."""
+    for attempt in range(50):
+        try:
+            return action()
+        except PermissionError:
+            if attempt == 49:
+                raise
+            time.sleep(0.02)
+    raise AssertionError("unreachable")
+
+
 def _read(folder: Path) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads((folder / "job.json").read_text(encoding="utf-8"))
+    data: dict[str, Any] = json.loads(
+        _retried(lambda: (folder / "job.json").read_text(encoding="utf-8"))
+    )
     return data
 
 
 def _write(folder: Path, job: dict[str, Any]) -> None:
     part = folder / "job.json.part"
     part.write_text(json.dumps(job, indent=2, default=str), encoding="utf-8")
-    part.replace(folder / "job.json")  # a reader never sees half a file
+    _retried(lambda: part.replace(folder / "job.json"))  # a reader never sees half a file
 
 
 def _update(
