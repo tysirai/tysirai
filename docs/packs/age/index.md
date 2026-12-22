@@ -33,8 +33,8 @@ Existing age estimators, ported as nodes of the age pack, with their weights loa
 | `labels` | `0-2`, `3-9`, ..., `60-69`, `more than 70` | the class names of the model, in index order, checked when it loads |
 | `dtype` | `float32` | `float32`, `bfloat16` or `float16` |
 
-1. Input `faces` (B, 3, H, W) uint8 RGB: the aligned face crops of the protocol prefix. Output `group` (B) [age.group]: ../../the class index, 0 to 8.
-2. The processor and the weights are loaded with `transformers` from `model` at `revision` on the first call and are not part of the graph's state dict, so the model folder holds no copy of them.
+1. Input `faces` (B, 3, H, W) uint8 RGB: the aligned face crops of the protocol prefix. Output `group` (B) [age.group]: the class index, 0 to 8.
+2. The processor and the weights are loaded with `transformers`, which the `vlm` extra installs (`pip install "tysirai[vision,face,vlm]"` for the age stack), from `model` at `revision` on the first call and are not part of the graph's state dict, so the model folder holds no copy of them.
 3. Preprocessing is the processor of the repository: resize to 224 x 224, scale to [-1, 1].
 4. Its classes are the 9 classes of the age-group protocols (`age/<dataset>-groups@v1`, [protocols](../../reference/protocols.md), section 6).
 5. The README of the repository reports an accuracy of 58.92% on 10,000 FairFace images without saying which ones, so that value is not compared with ours.
