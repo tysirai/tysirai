@@ -1,0 +1,20 @@
+metric: metric/1
+name: hd95
+version: 1
+title: 95th percentile Hausdorff distance
+definition: 95th percentile Hausdorff distance between the binary masks of each image, in pixels at the
+  size of the label; 0 when both masks are empty and the diagonal of the image when one is; then the mean
+  over the images.
+families:
+- segmentation
+direction: lower
+unit: pixels
+range:
+- 0
+- null
+aggregate: mean
+missing: scored
+built_on: medpy
+reference: medpy.metric.binary.hd95
+aliases:
+- HD95

@@ -1,0 +1,15 @@
+metric: metric/1
+name: specificity
+version: 1
+title: Specificity
+definition: TN / (TN + FP) of the positive class 1; 0 for a zero denominator.
+families:
+- binary
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: pooled
+missing: excluded
+built_on: numpy

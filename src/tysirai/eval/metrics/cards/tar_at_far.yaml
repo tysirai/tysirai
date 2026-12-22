@@ -1,0 +1,20 @@
+metric: metric/1
+name: tar_at_far
+version: 1
+title: True acceptance rate at a false acceptance rate
+definition: Share of positive trials at or above the negative of rank floor(x% * n) from the top, x the
+  false acceptance rate in percent.
+families:
+- verification
+pattern: tar@far([1-9][0-9]?)
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: curve
+missing: excluded
+built_on: numpy
+reference: a speaker verification evaluation code (see NOTICE)
+aliases:
+- TAR@FAR
