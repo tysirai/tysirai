@@ -489,14 +489,15 @@ def runs_list() -> list[dict[str, Any]]:
     for rid in ids:
         try:
             found = store.get(rid)
-        except RunError as exc:
-            rows.append({"id": rid, "error": str(exc)})
+        except (RunError, OSError, ValueError) as exc:  # ValueError: a file that is not JSON
+            rows.append({"id": rid, "error": str(exc) or type(exc).__name__})
             continue
         assert found is not None
         rows.append(
             {
                 "id": rid,
                 "model": found.record["model"]["name"],
+                "models": [m.get("name") for m in found.models],  # with the models that reuse it
                 "protocol": found.record["protocol"],
                 "limit": found.record["identity"]["limit"],
                 "device": found.record["settings"]["device"],
@@ -582,8 +583,13 @@ def run_details(run_id: str) -> dict[str, Any]:
     """One run of the run store: `id`, `path`, its `record` and its `metrics`."""
     from tysirai.runs.store import RunError, RunStore
 
-    with _raised(failed=(RunError,)):
-        found = RunStore().get(run_id)
+    store = RunStore()
+    with _raised(failed=(OSError,)):
+        known = run_id in store.ids()  # a plain id of the store: no path reaches outside it
+    if not known:
+        raise NotFoundError(f"no run {run_id} in the run store")
+    with _raised(failed=(RunError, OSError, ValueError)):
+        found = store.get(run_id)
     if found is None:
         raise NotFoundError(f"no run {run_id} in the run store")
     return {
@@ -602,18 +608,22 @@ def board(spec: str) -> dict[str, Any]:
     from tysirai.hosts.names import RefError
     from tysirai.runs.leaderboard import BoardError, load_board
 
-    with _raised(usage=(CatalogUnavailableError, RefError)):
+    with _raised(usage=(RefError,), failed=(CatalogUnavailableError,)):
         path = board_file(spec)
     if not path.is_file():
         raise NotFoundError(f"no board {spec}")
     with _raised(usage=(BoardError,)):
         found = load_board(path)
     refs = [e.ref for e in found.entries]
+    rows = runs_list()
     runs = [
         r
-        for r in runs_list()
-        if "error" not in r and r["model"] in found.models and r["protocol"] in refs
+        for r in rows
+        if "error" not in r
+        and r["protocol"] in refs
+        and any(m in found.models for m in r.get("models") or [r["model"]])
     ]
+    covered = {m for r in runs for m in r.get("models") or [r["model"]]}
     return {
         "name": found.name,
         "title": found.title,
@@ -622,7 +632,8 @@ def board(spec: str) -> dict[str, Any]:
         "lower_is_better": found.primary.lower_is_better,
         "models": list(found.models),
         "runs": runs,
-        "missing": [m for m in found.models if m not in {r["model"] for r in runs}],
+        "missing": [m for m in found.models if m not in covered],
+        "unreadable": [r for r in rows if "error" in r],  # runs that may be of this board
     }
 
 
@@ -753,7 +764,7 @@ def search(
         raise UsageError(f"kind: expected one of {', '.join(KINDS)}, got {kind!r}")
     words = query.lower().split()
     found = []
-    for item in _items():
+    for item in _catalog_items():
         if kind is not None and item["kind"] != kind:
             continue
         if not all(w in json.dumps(item).lower() for w in words):
@@ -774,10 +785,23 @@ def search(
 def catalog_item(name: str) -> dict[str, Any] | None:
     """The record of a dataset, protocol or board of the catalogs, with its `details`; `None`
     when no such item is in the catalogs (a model is read with `describe` or the hosts)."""
-    for item in _items():
+    for item in _catalog_items():
         if item["kind"] != "model" and item["name"] == name:
             return {**item, "details": _details(item)}
     return None
+
+
+def _catalog_items() -> list[dict[str, Any]]:
+    """`_items`, with a catalog that cannot be fetched or read as a service error."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.eval.protocol import ProtocolError
+    from tysirai.hosts.names import RefError
+    from tysirai.runs.leaderboard import BoardError
+
+    failed = (CatalogUnavailableError, CardError, ProtocolError, BoardError, OSError)
+    with _raised(usage=(RefError,), failed=failed):
+        return _items()
 
 
 def _literature_file(

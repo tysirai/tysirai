@@ -150,8 +150,22 @@ def test_a_board_lists_its_local_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     found = service.board("str")
     model = found["models"][0]
     assert found["runs"] == [] and found["missing"] == found["models"]
+    second = found["models"][1]
     row = {"id": "r1", "model": model, "protocol": found["protocols"][0], "limit": None}
     other = {"id": "r2", "model": model, "protocol": "other/x@v1", "limit": None}
-    monkeypatch.setattr(service, "runs_list", lambda: [row, other, {"id": "r3", "error": "x"}])
+    reused = {"id": "r4", "model": "x/y@v1", "models": ["x/y@v1", second]}
+    reused["protocol"] = found["protocols"][0]
+    broken = {"id": "r3", "error": "x"}
+    monkeypatch.setattr(service, "runs_list", lambda: [row, other, broken, reused])
     found = service.board("str")
-    assert found["runs"] == [row] and model not in found["missing"]
+    assert found["runs"] == [row, reused] and found["unreadable"] == [broken]
+    assert model not in found["missing"] and second not in found["missing"]
+
+
+def test_a_run_id_is_a_name_of_the_store(home: Path) -> None:
+    outside = home.parent / "elsewhere"
+    outside.mkdir()
+    with pytest.raises(service.NotFoundError):
+        service.run_details(str(outside))
+    with pytest.raises(service.NotFoundError):
+        service.run_details("../elsewhere")
