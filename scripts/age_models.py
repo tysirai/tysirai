@@ -81,6 +81,8 @@ MODELS: dict[str, dict[str, Any]] = {
             "processor of the repository (resize to 224 x 224, scaled to [-1, 1]).",
             "The README of the repository reports an accuracy of 58.92% on 10,000 FairFace "
             "images; it does not say which images, so that value is not compared here.",
+            'It needs transformers, which the vlm extra installs: pip install "tysirai[vision,'
+            'face,vlm]" for the face and age stack.',
         ],
     },
 }
