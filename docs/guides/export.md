@@ -75,7 +75,11 @@ The text decoders stay in Python, so the differences of the logits do not change
 1. **GitHub workflow.** In the repository, open Actions, then "Export a model", then "Run workflow". Give the pinned model name and the format. The workflow runs `tysirai export` on a GitHub runner (CPU) and keeps the folder (the files and `tysirai-export.json`) as an artifact of the run, named after the model and the format. An export that fails the check fails the run and keeps nothing.
 2. **MCP tool.** `tysirai mcp --root FOLDER --allow-export` offers an `export` tool to agents ([MCP server](mcp.md)): `model` (pinned) and `to` (`onnx` or `tflite`). It runs the same export in the background and writes the folder to `exports/<job>/` under the first root; `run_status` gives its progress and, when done, the manifest.
 
-## 7. Limits of this version
+## 7. A demo in the browser
+
+The folder `str/` of [tysirai/examples](https://github.com/tysirai/examples/tree/main/str) is a static page that reads a word with the ONNX file of `tysirai/CRNN-STR@v1` in the browser, with ONNX Runtime Web; the image is not uploaded. The steps that stay in Python (Section 4, `python`) are written again in JavaScript: the image processing before the network and the CTC decoding after it. Its notebook exports the network with a pinned release, checks that the JavaScript gives the network input of Python value for value, and reads a word with both.
+
+## 8. Limits of this version
 
 1. TensorFlow SavedModel is not written: onnx2tf writes TensorFlow Lite directly.
 2. VLMs are not exported: they run in `transformers` and their size is several GB.
