@@ -114,6 +114,7 @@ same = GraphModel.from_pretrained("my-classifier")
 ```
 
 More in [docs/start/quickstart.md](docs/start/quickstart.md) and [docs/reference/graph-format.md](docs/reference/graph-format.md).
+Runnable notebooks are in [tysirai/examples](https://github.com/tysirai/examples).
 
 ## What it will do
 
@@ -136,6 +137,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Every change is a pull request that clos
 
 ## Links
 
+- Examples: [tysirai/examples](https://github.com/tysirai/examples), notebooks pinned to a release and run by CI
 - Hugging Face: [huggingface.co/tysirai](https://huggingface.co/tysirai)
 - Website: [tysirai.com](https://tysirai.com)
 
