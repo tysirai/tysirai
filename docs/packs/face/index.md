@@ -6,6 +6,8 @@ detects the face, aligns it and crops it, so every age model is evaluated on the
 Version 2 keeps every face of an image (Section 3). The nodes need the `face` extra:
 `pip install 'tysirai[face]'` (OpenCV).
 
+**Example.** The [face folder of tysirai/examples](https://github.com/tysirai/examples/tree/main/face) runs four published face detectors on one image with faces at five sizes and five rotations, and compares what they find. It installs a pinned release and opens in Colab.
+
 ## 1. `face.YuNetDetector@1`
 
 Detects faces with YuNet through OpenCV's `FaceDetectorYN` and keeps one face per image.

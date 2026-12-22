@@ -10,6 +10,8 @@ pip install "tysirai[vision]"
 
 Each node keeps the class name and the submodule names of its DTR module, so DTR weights `pipeline_modules.<node>.*` map one to one to `nodes.<node>.*`; for the 12 checkpoints `Bekhouche/<Model>-STR`, every key maps to a weight of the converted graph with the same shape. In eval mode, every node gives the same outputs as its DTR module, except where Section 2 says otherwise (checked against DTR at full size; the test fixtures are written by `scripts/str_reference.py`). All nodes port inference only.
 
+**Example.** The [str folder of tysirai/examples](https://github.com/tysirai/examples/tree/main/str) runs five published models on rendered words, and one model in the browser. It installs a pinned release and opens in Colab.
+
 ## 1. Node types
 
 Ports are listed in the order of DTR's positional routing. `B` is the batch.
