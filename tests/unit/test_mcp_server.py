@@ -24,6 +24,7 @@ from tysirai.core.types import Port, Tensor
 pytest.importorskip("mcp")
 PIL = pytest.importorskip("PIL.Image")
 
+from tysirai import service  # noqa: E402
 from tysirai.mcp_server import ToolError, Tools, build_server  # noqa: E402
 
 
@@ -575,7 +576,6 @@ def test_search_models_by_the_license_of_their_weights(
     root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, classifier_doc: dict
 ) -> None:
     import tysirai.hosts.resolver
-    import tysirai.mcp_server as server
     from tysirai.hosts.filesystem import FilesystemHost
     from tysirai.models.cards import make_card
 
@@ -596,7 +596,7 @@ def test_search_models_by_the_license_of_their_weights(
             next((tmp_path / "store").rglob("lost/v1/tysirai_card.yaml")).unlink()
     names = ("open", "closed", "nocard", "missing", "broken", "lost")  # missing: on no host
     models = [{"kind": "model", "name": f"tysirai/{n}@v1"} for n in names]
-    monkeypatch.setattr(server, "_items", lambda: models)
+    monkeypatch.setattr(service, "_items", lambda: models)
     monkeypatch.setattr(tysirai.hosts.resolver, "open_hosts", lambda: [host])
     found = Tools([root]).search(kind="model", license="mit")
     names = [m["name"] for m in found]
@@ -614,7 +614,7 @@ def test_a_license_lookup_never_gives_a_path_of_the_host(monkeypatch: pytest.Mon
     import tysirai.hosts.resolver
     from tysirai.core.model import IntegrityError
     from tysirai.hosts.base import HostError
-    from tysirai.mcp_server import _model_licenses
+    from tysirai.service import model_licenses as _model_licenses
 
     for error, reason in [
         (IntegrityError("manifest of v1 cannot be read: /cache/secret"), "do not match"),
@@ -638,7 +638,7 @@ def test_a_hub_that_cannot_be_reached_gives_a_host_error(
     import tysirai.hosts.resolver
     from tysirai.hosts import huggingface
     from tysirai.hosts.base import HostError
-    from tysirai.mcp_server import _model_licenses
+    from tysirai.service import model_licenses as _model_licenses
 
     class Unreachable:
         def list_repo_refs(self, repo: str) -> Any:

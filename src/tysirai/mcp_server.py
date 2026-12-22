@@ -29,8 +29,8 @@ Tools of the first version:
 Rules (7.7, items 5 and 6): `trust_code` is always false; a model name must be pinned
 (`org/name@v1`, `hf://org/name@v1`) or a `file://` folder under a root; files are read only
 under the `--root` folders and no URL of the agent is fetched (the literature tables are read
-from one fixed address, `LITERATURE`); nothing is trained or published, and nothing
-is written except the run folders of `evaluate`, the session folders of the stream
+from one fixed address, `tysirai.service.LITERATURE`); nothing is trained or published, and
+nothing is written except the run folders of `evaluate`, the session folders of the stream
 sessions (`streams/<session>/` under the first root) and the export folders
 (`exports/<job>/` under the first root) when they are allowed. Over HTTP the
 server binds to the local machine only, since it has no authentication.
@@ -38,27 +38,26 @@ server binds to the local machine only, since it has no authentication.
 The tools are plain methods of `Tools`, so they are tested without a transport; `build_server`
 registers them on the `MCPServer` of the official SDK.
 
-Built on: mcp (MCPServer), tysirai.api (fetch, load), the catalogs, pillow, urllib.
+Built on: mcp (MCPServer), tysirai.service (search, catalog items, literature), tysirai.api
+(fetch, load), pillow.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
-import os
 import queue
 import re
 import threading
-import urllib.request
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from tysirai import service
 from tysirai.core.model import CONFIG_NAME, GraphModel, graph_slots
 
-KINDS = ("model", "dataset", "protocol", "board")
 MAX_VALUES = 4096
 """A tensor output with more values is returned as its shape and type only (7.7, item 5.2)."""
 
@@ -73,20 +72,21 @@ MAX_COMMANDS = 64
 """Live commands that may wait for the pipeline of a session; a later one is refused."""
 """Evaluations queued or running at once; `evaluate` refuses more."""
 
-LITERATURE = "https://tysirai.com/literature"
-"""Where the literature tables are published (the build of `tysirai/literature`); the setting
-`TYSIRAI_LITERATURE` names another address or a local build (`file:///path/to/build`)."""
-STATUSES = ("reproduced", "differs", "not_comparable", "not_on_board", "no_board", "not_covered")
-"""The statuses of a reported result after the join with the boards (`literature-table/1`)."""
-MAX_REPORTED = 200
-"""Reported results in one answer of `literature`; the answer gives the total."""
-
 MAX_STACKS = 8
 """Stacks built by `compose` and kept for `run`; the oldest is dropped past this number."""
 
 
 class ToolError(ValueError):
     """A refused or failed request; the message is returned to the agent."""
+
+
+@contextlib.contextmanager
+def _tool_errors() -> Iterator[None]:
+    """The errors of a service function as tool errors, with their message."""
+    try:
+        yield
+    except service.ServiceError as exc:
+        raise ToolError(str(exc)) from exc
 
 
 class Tools:
@@ -125,34 +125,17 @@ class Tools:
         self, query: str = "", kind: str | None = None, license: str | None = None
     ) -> list[dict[str, Any]]:
         """Items whose record contains every word of `query`, of one `kind`, under `license`."""
-        if kind is not None and kind not in KINDS:
-            raise ToolError(f"kind: expected one of {', '.join(KINDS)}, got {kind!r}")
-        words = query.lower().split()
-        found = []
-        for item in _items():
-            if kind is not None and item["kind"] != kind:
-                continue
-            if not all(w in json.dumps(item).lower() for w in words):
-                continue
-            if license is not None and item["kind"] == "model":
-                licenses, unknown = _model_licenses(item["name"])
-                if unknown is not None:  # not checked: listed with the reason, not dropped
-                    found.append({**item, "licenses": None, "licenses_unknown": unknown})
-                elif licenses is not None and licenses["weights"].lower() == license.lower():
-                    found.append({**item, "licenses": licenses})
-                continue
-            if license is not None and str(item.get("license", "")).lower() != license.lower():
-                continue
-            found.append(item)
-        return found
+        with _tool_errors():
+            return service.search(query, kind, license)
 
     def describe(self, name: str) -> dict[str, Any]:
         """The record of a dataset, protocol or board of the catalogs, or the card and ports of
         a pinned model."""
         local = name.startswith("file://")  # a local model needs no catalog
-        for item in [] if local else _items():
-            if item["kind"] != "model" and item["name"] == name:
-                return {**item, "details": _details(item)}
+        with _tool_errors():
+            item = None if local else service.catalog_item(name)
+        if item is not None:
+            return item
         folder, pinned = self._model_folder(name)
         from tysirai.core.schema.graph import load_document
         from tysirai.models.cards import CARD_NAME, ModelCard
@@ -180,48 +163,8 @@ class Tools:
     ) -> dict[str, Any]:
         """The topics of the literature tables, or the reported results of one topic that pass
         every filter, with their papers."""
-        if topic is None:
-            return _literature("index.json", "literature-index/1")
-        if not re.fullmatch(r"[a-z0-9-]+", topic):  # the name goes into the address
-            raise ToolError(f"topic: expected a name like 'age', got {topic!r}")
-        if status is not None and status not in STATUSES:
-            raise ToolError(f"status: expected one of {', '.join(STATUSES)}, got {status!r}")
-        table = _literature(f"{topic}.json", "literature-table/1", ("papers", "results"))
-        try:
-            return self._reported(topic, table, dataset, metric, year, status, query, limit)
-        except (KeyError, TypeError) as exc:  # a row without its paper, a paper without its year
-            raise ToolError(f"the literature table of {topic} misses a field: {exc}") from exc
-
-    @staticmethod
-    def _reported(
-        topic: str,
-        table: dict[str, Any],
-        dataset: str | None,
-        metric: str | None,
-        year: int | None,
-        status: str | None,
-        query: str,
-        limit: int,
-    ) -> dict[str, Any]:
-        papers = {p["id"]: p for p in table["papers"]}
-        words = query.lower().split()
-        found = [
-            r
-            for r in table["results"]
-            if (dataset is None or r["dataset"] == dataset)
-            and (metric is None or r["metric"] == metric)
-            and (year is None or papers[r["paper"]]["year"] == year)
-            and (status is None or r["status"] == status)
-            and all(w in json.dumps([r, papers[r["paper"]]]).lower() for w in words)
-        ]
-        shown = found[: max(0, min(limit, MAX_REPORTED))]
-        return {
-            "topic": topic,
-            "coverage": table.get("coverage"),
-            "total": len(found),
-            "results": shown,
-            "papers": {i: papers[i] for i in dict.fromkeys(r["paper"] for r in shown)},
-        }
+        with _tool_errors():
+            return service.literature(topic, dataset, metric, year, status, query, limit)
 
     # --- run -------------------------------------------------------------------------------
 
@@ -948,128 +891,6 @@ def _no_links_out(folder: Path, name: str) -> None:
     for child in folder.rglob("*"):
         if not child.resolve().is_relative_to(folder):
             raise ToolError(f"{name}: {child.name} points outside the model folder")
-
-
-def _model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
-    """The licenses of the card of a published model, read alone through the current hosts
-    (not the weights), and `None`; or `None` and why they could not be read. A model without
-    a card has no licenses: it matches no license."""
-    import yaml
-
-    from tysirai.api import resolve_ref
-    from tysirai.core.model import IntegrityError
-    from tysirai.hosts.base import FileReader, HostError, NotFoundError
-    from tysirai.hosts.names import RefError, parse_ref
-    from tysirai.models.cards import CARD_NAME, CardError, ModelCard
-
-    try:
-        ref = parse_ref(name)
-        store, resolved = resolve_ref(ref)
-        if CARD_NAME not in resolved.files:
-            return None, None
-        if not isinstance(store, FileReader):
-            return None, f"host {store.name!r} reads whole versions only"
-        data = store.read_file(resolved, CARD_NAME)
-        card = ModelCard.parse(yaml.safe_load(data), name)
-    except yaml.YAMLError:
-        return None, "the card is not valid YAML"
-    # only the errors that name the model keep their text; the others can hold a path of the
-    # host or of its cache, never given to the agent
-    except (RefError, NotFoundError, CardError) as exc:
-        return None, str(exc)
-    except OSError:
-        return None, "the card cannot be read"
-    except IntegrityError:
-        return None, "the files of the model do not match their record"
-    except HostError:
-        return None, "the host cannot be read"
-    return card.licenses.model_dump(mode="json"), None
-
-
-def _literature(name: str, schema: str, lists: tuple[str, ...] = ("topics",)) -> dict[str, Any]:
-    """A file of the published literature tables, checked for its schema and its `lists`."""
-    base = (os.environ.get("TYSIRAI_LITERATURE") or LITERATURE).rstrip("/")
-    try:
-        with urllib.request.urlopen(f"{base}/{name}", timeout=30) as response:
-            doc = json.load(response)
-    except (OSError, ValueError) as exc:
-        # the address is a setting of the host: it may hold a path or a token, so it is not given
-        raise ToolError(f"the literature table {name} cannot be read") from exc
-    if (
-        not isinstance(doc, dict)
-        or doc.get("schema") != schema
-        or not all(isinstance(doc.get(key), list) for key in lists)
-    ):
-        raise ToolError(f"the literature table {name} is not a {schema} document")
-    return doc
-
-
-def _items() -> list[dict[str, Any]]:
-    """The searchable records of the catalogs: datasets, protocols, boards and board models."""
-    from tysirai.catalog.source import core_root
-    from tysirai.catalog.tiers import list_cards
-    from tysirai.eval.protocol import Protocol, protocol_path
-    from tysirai.runs.leaderboard import load_board
-
-    root = core_root()
-    items: list[dict[str, Any]] = []
-    for found in list_cards().values():
-        card = found.card
-        items.append(
-            {
-                "kind": "dataset",
-                "name": f"{card.name}@{card.version}",
-                "title": card.title,
-                "tasks": list(card.tasks),
-                "license": card.license.name,
-            }
-        )
-    tasks = {}
-    for path in sorted((root / "protocols").glob("*/*.yaml")):
-        protocol = Protocol.load(path)
-        tasks[protocol.ref] = protocol.task
-        items.append(
-            {
-                "kind": "protocol",
-                "name": protocol.ref,
-                "title": protocol.title,
-                "task": protocol.task,
-            }
-        )
-    for path in sorted((root / "boards").glob("*.yaml")):
-        board = load_board(path)
-        refs = [e.ref for e in board.entries]
-        task = tasks.get(refs[0])
-        if task is None and protocol_path(refs[0], root).is_file():
-            task = Protocol.load(protocol_path(refs[0], root)).task
-        items.append(
-            {
-                "kind": "board",
-                "name": board.name,
-                "title": board.title,
-                "protocol": board.protocol or refs,
-                "task": task,
-                "models": list(board.models),
-            }
-        )
-        for model in board.models:  # the models of the boards; `search` adds their licenses
-            items.append({"kind": "model", "name": model, "board": board.name, "task": task})
-    return items
-
-
-def _details(item: dict[str, Any]) -> dict[str, Any]:
-    """The full record of a catalog item for `describe`."""
-    from tysirai.catalog.source import core_root
-    from tysirai.catalog.tiers import list_cards
-    from tysirai.eval.protocol import Protocol, protocol_path
-
-    if item["kind"] == "dataset":
-        name = item["name"].rsplit("@", 1)[0]
-        card = list_cards()[name].card
-        return card.model_dump(mode="json", exclude={"variants"})
-    if item["kind"] == "protocol":
-        return Protocol.load(protocol_path(item["name"], core_root())).model_dump(mode="json")
-    return {}
 
 
 def build_server(

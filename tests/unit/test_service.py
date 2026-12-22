@@ -120,3 +120,80 @@ def test_catalog_functions() -> None:
 def test_problems_are_kept() -> None:
     error = ServiceError("2 problems", ["a", "b"])
     assert error.problems == ["a", "b"] and str(error) == "2 problems"
+
+
+def test_search_and_catalog_items() -> None:
+    boards = service.search(kind="board")
+    assert boards and all(b["kind"] == "board" for b in boards)
+    item = service.catalog_item(boards[0]["name"])
+    assert item is not None and item["kind"] == "board" and "details" in item
+    assert service.catalog_item("no/such@v1") is None
+    with pytest.raises(UsageError, match="kind"):
+        service.search(kind="paper")
+
+
+def test_literature_refuses_a_wrong_topic_or_status() -> None:
+    with pytest.raises(UsageError, match="topic"):
+        service.literature("../age")
+    with pytest.raises(UsageError, match="status"):
+        service.literature("age", status="reproduce")
+
+
+def test_a_run_and_a_board_that_do_not_exist() -> None:
+    with pytest.raises(service.NotFoundError):
+        service.run_details("0123456789abcdef")
+    with pytest.raises(service.NotFoundError):
+        service.board("no-such-board")
+
+
+def test_a_board_lists_its_local_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = service.board("str")
+    model = found["models"][0]
+    assert found["runs"] == [] and found["missing"] == found["models"]
+    second = found["models"][1]
+    row = {"id": "r1", "model": model, "protocol": found["protocols"][0], "limit": None}
+    other = {"id": "r2", "model": model, "protocol": "other/x@v1", "limit": None}
+    reused = {"id": "r4", "model": "x/y@v1", "models": ["x/y@v1", second]}
+    reused["protocol"] = found["protocols"][0]
+    broken = {"id": "r3", "error": "x"}
+    monkeypatch.setattr(service, "runs_list", lambda: [row, other, broken, reused])
+    found = service.board("str")
+    assert [r["id"] for r in found["runs"]] == ["r1", "r4"] and found["unreadable"] == [broken]
+    assert found["runs"][0]["primary"] == {}  # not in the store: no value
+    assert model not in found["missing"] and second not in found["missing"]
+
+
+def test_a_run_id_is_a_name_of_the_store(home: Path) -> None:
+    outside = home.parent / "elsewhere"
+    outside.mkdir()
+    with pytest.raises(service.NotFoundError):
+        service.run_details(str(outside))
+    with pytest.raises(service.NotFoundError):
+        service.run_details("../elsewhere")
+
+
+def test_a_run_folder_linked_from_outside_the_store_is_refused(tmp_path, monkeypatch) -> None:
+    from tysirai.runs.store import RunError, RunStore
+
+    outside = tmp_path / "outside" / "abc"
+    outside.mkdir(parents=True)
+    store = RunStore(tmp_path / "runs")
+    store.root.mkdir()
+    try:
+        (store.root / "abc").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    with pytest.raises(RunError, match="outside the run store"):
+        store.get("abc")
+
+
+def test_a_catalog_record_that_cannot_be_read_is_a_service_error(monkeypatch) -> None:
+    item = {"kind": "dataset", "name": "gone@1"}
+    monkeypatch.setattr(service, "_catalog_items", lambda: [item])
+
+    def gone(_item):
+        raise KeyError("gone")
+
+    monkeypatch.setattr(service, "_details", gone)
+    with pytest.raises(service.ServiceError, match="KeyError"):
+        service.catalog_item("gone@1")
