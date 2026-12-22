@@ -51,6 +51,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, overload
@@ -399,6 +400,108 @@ def _score_masks(
             label = _read_mask(labels[i])
             out[i] = image_counts(mask.numpy() > 0.5, label)
     return out
+
+
+@dataclass(frozen=True)
+class _Batch:
+    """One batch of a dataset, as the record makers of `_RECORDS` read it."""
+
+    model: GraphModel
+    prefix: GraphModel | None
+    protocol: Protocol
+    device: torch.device
+    rows: dict[str, list[Any]]
+    media: list[Any]
+    card: Any
+    """The card of the dataset."""
+    cache: PrefixCache | None
+
+
+_Made = tuple[list[dict[str, Any]], torch.Tensor | None]
+"""The prediction records of a batch, and a model input (for the complexity) or `None`."""
+
+
+def _records_segmentation(b: _Batch) -> _Made:
+    target = b.rows[b.protocol.target]
+    found = _score_masks(b.model, b.protocol, b.media, target, b.device)
+    return [{"sample_id": sid, **found[i]} for i, sid in enumerate(b.rows["sample_id"])], None
+
+
+def _records_detection(b: _Batch) -> _Made:
+    found = _predict_detections(b.model, b.protocol, b.media, b.device)
+    records = []
+    for i, sid in enumerate(b.rows["sample_id"]):
+        record = {"sample_id": sid, "prediction": found[i]}
+        record["label"] = b.rows[b.protocol.target][i]
+        record["subsets"] = {s: b.rows[s][i] for s in b.protocol.subsets}
+        records.append(record)
+    return records, None
+
+
+def _records_scores(b: _Batch) -> _Made:
+    found, batch = _predict_scores(b.model, b.protocol, b.media, b.device)
+    labels = b.rows[b.protocol.target]
+    records = [
+        # a class number as given: the scorer refuses fractions
+        {"sample_id": sid, "prediction": p, "label": y if b.protocol.is_multiclass else list(y)}
+        for sid, p, y in zip(b.rows["sample_id"], found, labels, strict=True)
+    ]
+    return records, batch
+
+
+def _records_vqa(b: _Batch) -> _Made:
+    texts = _predict_answers(b.model, b.protocol, b.card, b.rows, b.device)
+    kind = None if b.protocol.vqa is None else b.protocol.vqa.kind
+    records = []
+    for i, sid in enumerate(b.rows["sample_id"]):
+        record = {"sample_id": sid, "prediction": texts[i]}
+        record["label"] = b.rows[b.protocol.target][i]
+        if kind is not None:
+            record["kind"] = b.rows[kind][i]
+        records.append(record)
+    return records, None
+
+
+def _records_text(b: _Batch) -> _Made:
+    texts = _predict(b.model, b.protocol, b.media, b.device)
+    labels = b.rows[b.protocol.target]
+    return [
+        {"sample_id": sid, "prediction": text, "label": label}
+        for sid, text, label in zip(b.rows["sample_id"], texts, labels, strict=True)
+    ], None
+
+
+def _records_numbers(b: _Batch) -> _Made:
+    protocol = b.protocol
+    values, found, batch = _predict_numbers(
+        b.model, b.prefix, protocol, b.media, b.device, list(b.rows["sample_id"]), b.cache
+    )
+    records = []
+    for i, sid in enumerate(b.rows["sample_id"]):
+        record = {"sample_id": sid, "prediction": values[i]}
+        record["label"] = b.rows[protocol.target][i]
+        if protocol.target_std is not None:
+            record["label_std"] = b.rows[protocol.target_std][i]
+        if protocol.binary is not None and protocol.binary.by is not None:
+            record["by"] = b.rows[protocol.binary.by][i]
+        if found is not None:
+            record["found"] = found[i]
+        records.append(record)
+    return records, batch
+
+
+_RECORDS: dict[str, Callable[[_Batch], _Made]] = {
+    "segmentation": _records_segmentation,
+    "detection": _records_detection,
+    "multilabel": _records_scores,
+    "multiclass": _records_scores,
+    "vqa": _records_vqa,
+    "text": _records_text,
+    "number": _records_numbers,
+    "binary": _records_numbers,
+}
+"""Per family of metrics (`Protocol.family`): the prediction records of a batch, made from the
+outputs of the model. A verification protocol is scored by trials (`_score_trials`)."""
 
 
 def _check_masks(entry: Any, srcs: list[SplitSource], masks: list[Any], registry: Registry) -> None:
@@ -968,90 +1071,23 @@ def _make_run(
                     rows = data[start : min(start + batch_size, n)]
                     media = rows[media_name]
                     oracle.feed(model, rows)  # the fields the oracles give, if any
-                    if protocol.is_segmentation:
-                        with torch.inference_mode():
-                            found_masks = _score_masks(
-                                model, protocol, media, rows[protocol.target], torch_device
-                            )
-                        records += [
-                            {"sample_id": sid, **found_masks[i]}
-                            for i, sid in enumerate(rows["sample_id"])
-                        ]
-                        continue
-                    if protocol.is_detection:
-                        with torch.inference_mode():
-                            found_boxes = _predict_detections(model, protocol, media, torch_device)
-                        for i, sid in enumerate(rows["sample_id"]):
-                            record = {"sample_id": sid, "prediction": found_boxes[i]}
-                            record["label"] = rows[protocol.target][i]
-                            record["subsets"] = {s: rows[s][i] for s in protocol.subsets}
-                            records.append(record)
-                        continue
-                    if protocol.is_multilabel or protocol.is_multiclass:
-                        with torch.inference_mode():
-                            found_scores, batch = _predict_scores(
-                                model, protocol, media, torch_device
-                            )
-                        if sample_input is None and start == 0 and batch is not None and len(batch):
-                            sample_input = {input_name: batch[:1].clone()}
-                        records += [
-                            {
-                                "sample_id": sid,
-                                "prediction": p,
-                                # a class number as given: the scorer refuses fractions
-                                "label": label if protocol.is_multiclass else list(label),
-                            }
-                            for sid, p, label in zip(
-                                rows["sample_id"], found_scores, rows[protocol.target], strict=True
-                            )
-                        ]
-                        continue
-                    if protocol.is_vqa:
-                        with torch.inference_mode():
-                            texts = _predict_answers(
-                                model, protocol, srcs[0].card, rows, torch_device
-                            )
-                        kind = None if protocol.vqa is None else protocol.vqa.kind
-                        for i, sid in enumerate(rows["sample_id"]):
-                            record = {"sample_id": sid, "prediction": texts[i]}
-                            record["label"] = rows[protocol.target][i]
-                            if kind is not None:
-                                record["kind"] = rows[kind][i]
-                            records.append(record)
-                        continue
-                    if protocol.text:
-                        with torch.inference_mode():
-                            texts = _predict(model, protocol, media, torch_device)
-                        records += [
-                            {"sample_id": sid, "prediction": text, "label": label}
-                            for sid, text, label in zip(
-                                rows["sample_id"], texts, rows[protocol.target], strict=True
-                            )
-                        ]
-                        continue
                     with torch.inference_mode():
-                        values, found, batch = _predict_numbers(
-                            model,
-                            prefix,
-                            protocol,
-                            media,
-                            torch_device,
-                            list(rows["sample_id"]),
-                            cache,
+                        made, batch = _RECORDS[protocol.family](
+                            _Batch(
+                                model,
+                                prefix,
+                                protocol,
+                                torch_device,
+                                rows,
+                                media,
+                                srcs[0].card,
+                                cache,
+                            )
                         )
+                    records += made
                     if sample_input is None and start == 0 and batch is not None and len(batch):
                         sample_input = {input_name: batch[:1].clone()}
-                    for i, sid in enumerate(rows["sample_id"]):
-                        record = {"sample_id": sid, "prediction": values[i]}
-                        record["label"] = rows[protocol.target][i]
-                        if protocol.target_std is not None:
-                            record["label_std"] = rows[protocol.target_std][i]
-                        if protocol.binary is not None and protocol.binary.by is not None:
-                            record["by"] = rows[protocol.binary.by][i]
-                        if found is not None:
-                            record["found"] = found[i]
-                        records.append(record)
-                finally:  # also after `continue`: the batch made is saved at once
+                finally:  # the batch made is saved at once, also when the next one fails
                     _append_part(part, records, progress.saved)
                     progress.update(len(records))
             # the part file holds every record now: it becomes the file of the dataset
