@@ -981,7 +981,8 @@ def ui_command(
         raise typer.Exit(2)
     if not state:
         # a fixed argument list, no shell: the port is an int of the option
-        started = subprocess.Popen([sys.executable, "-m", "tysirai", "api", "--port", str(port)])
+        command = [sys.executable, "-m", "tysirai", "api", "--port", str(port)]
+        started = subprocess.Popen(command)  # nosemgrep
     try:
         deadline = time.monotonic() + 60  # the first start imports torch
         while started is not None and not _api_answers(port):
