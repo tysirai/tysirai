@@ -350,7 +350,7 @@ def original(name: str, images: torch.Tensor, originals: Path, device: str) -> t
         net = timm.create_model(
             spec["arch"],
             pretrained=True,
-            pretrained_cfg_overlay={"file": str(_hub_file(name))},
+            pretrained_cfg_overlay={"file": str(_hub_file(name)), "custom_load": False},
             num_classes=0,
             **spec["args"],
         )

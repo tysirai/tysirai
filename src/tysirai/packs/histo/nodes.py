@@ -24,7 +24,8 @@
    tokens of transformers, with the weights of a file of a Hub repository at a commit, checked
    against its SHA-256 and kept out of the graph. They serve the gated encoders (H-optimus-0,
    Virchow, Prov-GigaPath, Hibou-B, Hibou-L): TysirAI never hosts a copy of their weights, and
-   each user accepts the terms of the repository on the Hub.
+   each user accepts the terms of the repository on the Hub. `histo.HubTimmViT@1` also loads
+   public timm checkpoints, such as the retina baselines, with no gate to accept.
 
 Built on: transformers (DINOv2, CLIPVision, HubDINOv2), timm (TimmViT, HubTimmViT), torchvision
 (ResNetClassifier; PIL for the resize), safetensors, huggingface_hub (through
