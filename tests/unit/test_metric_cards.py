@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from tysirai.eval.metrics.card import card_for, in_family, metric_cards, per_sample_of
@@ -49,8 +51,32 @@ def test_the_boards_read_direction_and_per_sample_from_the_cards() -> None:
 def test_a_pack_registers_its_cards_by_entry_point() -> None:
     from importlib.metadata import entry_points
 
-    assert "age" in entry_points(group="tysirai.metrics").names
+    points = {p.name: p.value for p in entry_points(group="tysirai.metrics")}
+    assert points["age"] == "tysirai.packs.age.metrics"
     assert in_family("number", "epsilon_error")
+
+
+def test_cards_of_an_outside_package_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from importlib.metadata import EntryPoint
+
+    from tysirai.eval.metrics import card
+
+    text = (Path(card.__file__).parent / "cards" / "mae.yaml").read_text(encoding="utf-8")
+    (tmp_path / "outside_cards").mkdir()
+    (tmp_path / "outside_cards" / "rmse.yaml").write_text(
+        text.replace("name: mae", "name: rmse"), encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    point = EntryPoint(name="outside", value="outside_cards", group="tysirai.metrics")
+    monkeypatch.setattr(card, "entry_points", lambda group: [point])
+    card.metric_cards.cache_clear()
+    try:
+        assert "rmse" in card.metric_cards()
+        assert "epsilon_error" not in card.metric_cards()  # read from the entry points only
+    finally:
+        card.metric_cards.cache_clear()
 
 
 def test_a_segmentation_protocol_gets_the_pixel_card() -> None:
@@ -61,7 +87,5 @@ def test_a_segmentation_protocol_gets_the_pixel_card() -> None:
 
 
 def test_the_reference_page_lists_every_card() -> None:
-    from pathlib import Path
-
     page = (Path(__file__).parents[2] / "docs/reference/metrics.md").read_text(encoding="utf-8")
     assert all(f"| `{name}` |" in page for name in metric_cards())

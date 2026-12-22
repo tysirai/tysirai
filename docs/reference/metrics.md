@@ -28,6 +28,11 @@ A pack, or a package outside TysirAI, adds its cards through the entry-point gro
 age = "tysirai.packs.age.metrics"
 ```
 
+A card does not compute anything. A metric is scored only when the code of its kind of
+protocol computes it: a card registered for a name that this code does not know passes the
+check of the protocol and is not scored. The scorer that is registered with its card is the
+next step of [#485](https://github.com/tysirai/tysirai/issues/485).
+
 ## 1. A card describes the computation only
 
 1. A card is independent of the domain. `mae` is one card for ages, depths or counts.

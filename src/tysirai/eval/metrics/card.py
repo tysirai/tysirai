@@ -28,7 +28,8 @@ import re
 from collections.abc import Mapping
 from functools import cache
 from importlib.metadata import entry_points
-from importlib.resources import files
+from importlib.util import find_spec
+from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Literal
 
@@ -95,11 +96,22 @@ class MetricCard(BaseModel):
         return name == (self.protocol_name or self.name)
 
 
+def _folder(package: str) -> Path:
+    """The folder of `package`, found without importing it: reading the cards of a pack must
+    not need the libraries of its models."""
+    top, *rest = package.split(".")
+    spec = find_spec(top)
+    if spec is None or not spec.submodule_search_locations:
+        raise ValueError(f"tysirai.metrics: the package {package!r} is not installed")
+    # shortcut: a package on disk only; use importlib.resources if a zipped one registers cards
+    return Path(spec.submodule_search_locations[0]).joinpath(*rest)
+
+
 @cache
 def metric_cards() -> Mapping[str, MetricCard]:
     """Every card, by name: the core cards and those of the group `tysirai.metrics`."""
-    folders = [files("tysirai") / "eval" / "metrics" / "cards"]
-    folders += [files(point.value) for point in entry_points(group="tysirai.metrics")]
+    folders = [Path(__file__).parent / "cards"]
+    folders += [_folder(point.value) for point in entry_points(group="tysirai.metrics")]
     cards: dict[str, MetricCard] = {}
     for folder in folders:
         for file in sorted(folder.iterdir(), key=lambda f: f.name):
