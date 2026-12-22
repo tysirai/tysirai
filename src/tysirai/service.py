@@ -73,22 +73,26 @@ def _warnings(into: list[str]) -> Iterator[None]:
 # --- graphs -------------------------------------------------------------------------------
 
 
-def validate(file: Path) -> dict[str, Any]:
-    """Check a graph file without loading any weight: `valid`, `errors`, and `document`, the
-    document migrated to the current schema when it is valid."""
+def validate(file: Path | dict[str, Any]) -> dict[str, Any]:
+    """Check a graph without loading any weight, given by its file or as the document:
+    `valid`, `errors`, and `document`, the document migrated to the current schema when it is
+    valid."""
     from tysirai.core.graph import Graph, GraphError
     from tysirai.core.schema import SchemaError, parse_document, read_raw
     from tysirai.core.schema.migrate import migrate
 
+    given = isinstance(file, dict)
+    source = "document" if given else str(file)
     try:
-        migrated, _ = migrate(read_raw(file), source=str(file))
-        doc = parse_document(migrated, source=str(file))
+        raw = dict(file) if isinstance(file, dict) else read_raw(file)
+        migrated, _ = migrate(raw, source=source)
+        doc = parse_document(migrated, source=source)
         Graph.build(doc)
     except (SchemaError, GraphError) as exc:
-        return {"file": str(file), "valid": False, "errors": list(exc.errors), "document": None}
+        return {"file": source, "valid": False, "errors": list(exc.errors), "document": None}
     except OSError as exc:
         raise ServiceError(f"cannot read {file}: {exc}") from exc
-    return {"file": str(file), "valid": True, "errors": [], "document": doc.to_dict()}
+    return {"file": source, "valid": True, "errors": [], "document": doc.to_dict()}
 
 
 def describe(path: Path) -> dict[str, Any]:

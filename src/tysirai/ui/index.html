@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TysirAI</title>
+<style>
+  :root { --blue: #2b59c3; --line: #d8dde6; --muted: #5b6475; --bg: #f6f8fb; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1c2330; background: var(--bg); }
+  header { background: var(--blue); color: #fff; padding: 10px 20px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+  header h1 { font-size: 18px; margin: 0; letter-spacing: .3px; }
+  header .meta { font-size: 12px; opacity: .85; margin-left: auto; }
+  nav { display: flex; gap: 4px; flex-wrap: wrap; }
+  nav a { color: #fff; text-decoration: none; padding: 5px 10px; border-radius: 4px; }
+  nav a.on, nav a:hover { background: rgba(255,255,255,.18); }
+  main { padding: 16px 20px; max-width: 1300px; }
+  .bar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
+  input, select, button { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+  button { cursor: pointer; }
+  table { border-collapse: collapse; width: 100%; background: #fff; border: 1px solid var(--line); }
+  th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: #eef1f6; font-weight: 600; position: sticky; top: 0; }
+  tr.link { cursor: pointer; } tr.link:hover td { background: #f0f4fc; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); } .error { color: #b3261e; white-space: pre-wrap; }
+  .panel { background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; margin-top: 14px; }
+  .panel h2 { font-size: 16px; margin: 0 0 8px; }
+  pre { background: #f3f5f9; padding: 10px; overflow: auto; max-height: 420px; font-size: 12px; margin: 6px 0 0; }
+  code { background: #eef1f6; padding: 1px 4px; border-radius: 3px; }
+  .tag { display: inline-block; padding: 0 6px; border-radius: 3px; background: #eef1f6; font-size: 12px; }
+  .ok { background: #e3f4e6; } .no { background: #fbe9e7; }
+  a { color: var(--blue); }
+</style>
+</head>
+<body>
+<header>
+  <h1>TysirAI</h1>
+  <nav id="nav">
+    <a href="#catalog">Catalog</a><a href="#boards">Boards</a><a href="#runs">Runs</a>
+    <a href="#datasets">Datasets</a><a href="#literature">Literature</a><a href="#links">Links</a>
+  </nav>
+  <span class="meta" id="meta"></span>
+</header>
+<main id="main"></main>
+<script>
+"use strict";
+// Every value from the API is shown as text (textContent), never as HTML.
+const main = document.getElementById("main");
+
+function el(tag, attrs, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k === "on") for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
+    else if (k === "class") node.className = v;
+    else node.setAttribute(k, v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined)
+    node.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return node;
+}
+
+async function api(path, options) {
+  const answer = await fetch("/api/" + path, Object.assign({credentials: "same-origin"}, options));
+  const body = await answer.json().catch(() => ({error: answer.statusText}));
+  if (!answer.ok) throw new Error((body.error || body.detail || answer.statusText) +
+    (body.problems && body.problems.length ? "\n" + body.problems.join("\n") : ""));
+  return body;
+}
+
+function show(...nodes) { main.replaceChildren(...nodes); }
+function failed(error) { return el("p", {class: "error"}, String(error.message || error)); }
+function loading() { return el("p", {class: "muted"}, "loading..."); }
+
+function table(columns, rows, onClick) {
+  const head = el("tr", {}, columns.map(c => el("th", {class: c.num ? "num" : ""}, c.title)));
+  const body = rows.map(r => el("tr", onClick ? {class: "link", on: {click: () => onClick(r)}} : {},
+    columns.map(c => { const v = c.value(r); return el("td", {class: c.num ? "num" : ""}, v instanceof Node ? v : (v ?? "")); })));
+  return rows.length ? el("table", {}, el("thead", {}, head), el("tbody", {}, body))
+                     : el("p", {class: "muted"}, "nothing to show");
+}
+
+function json(value) { return el("pre", {}, JSON.stringify(value, null, 2)); }
+function fmt(v) { return typeof v === "number" ? (Math.abs(v) < 1 && v !== 0 ? v.toFixed(4) : String(+v.toFixed(3))) : (v ?? ""); }
+
+// --- catalog ---------------------------------------------------------------------------
+async function catalog() {
+  const q = el("input", {placeholder: "words, e.g. age or chest", size: 30});
+  const kind = el("select", {}, ["", "model", "dataset", "protocol", "board"].map(k => el("option", {value: k}, k || "every kind")));
+  const out = el("div", {}), detail = el("div", {});
+  async function run() {
+    out.replaceChildren(loading()); detail.replaceChildren();
+    try {
+      const params = new URLSearchParams({q: q.value}); if (kind.value) params.set("kind", kind.value);
+      const items = await api("search?" + params);
+      out.replaceChildren(el("p", {class: "muted"}, items.length + " items"), table([
+        {title: "Kind", value: r => el("span", {class: "tag"}, r.kind)},
+        {title: "Name", value: r => r.name},
+        {title: "Title", value: r => r.title || (r.board ? "on board " + r.board : "")},
+        {title: "Task", value: r => r.task || (r.tasks || []).join(", ")},
+        {title: "License", value: r => r.license || ""},
+      ], items, async r => {
+        if (r.kind === "model") { detail.replaceChildren(el("div", {class: "panel"}, el("h2", {}, r.name),
+          el("p", {}, "A model of the board ", el("a", {href: "#boards/" + r.board}, r.board), ". Its card: ",
+          el("code", {}, "tysirai models get " + r.name)))); return; }
+        if (r.kind === "board") { location.hash = "boards/" + r.name; return; }
+        detail.replaceChildren(loading());
+        try { const item = await api("items/" + r.name); detail.replaceChildren(el("div", {class: "panel"}, el("h2", {}, item.name), json(item.details))); }
+        catch (e) { detail.replaceChildren(failed(e)); }
+      }));
+    } catch (e) { out.replaceChildren(failed(e)); }
+  }
+  q.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
+  kind.addEventListener("change", run);
+  show(el("div", {class: "bar"}, q, kind, el("button", {on: {click: run}}, "Search")), out, detail);
+  run();
+}
+
+// --- boards ----------------------------------------------------------------------------
+async function boards(name) {
+  if (name) return board(name);
+  show(loading());
+  try {
+    const items = await api("search?kind=board");
+    show(table([
+      {title: "Board", value: r => r.name}, {title: "Title", value: r => r.title},
+      {title: "Task", value: r => r.task}, {title: "Models", value: r => r.models.length, num: true},
+    ], items, r => { location.hash = "boards/" + r.name; }));
+  } catch (e) { show(failed(e)); }
+}
+
+async function board(name) {
+  show(loading());
+  try {
+    const b = await api("boards/" + encodeURIComponent(name));
+    const byModel = {}; for (const r of b.runs) (byModel[r.model] = byModel[r.model] || []).push(r);
+    show(el("p", {}, el("a", {href: "#boards"}, "boards"), " / ", name),
+      el("div", {class: "panel"}, el("h2", {}, b.title),
+        el("p", {class: "muted"}, "Protocols: " + b.protocols.join(", ") + ". Primary metric: " + b.primary +
+          (b.lower_is_better ? " (lower is better)" : "") + ". " + b.runs.length + " local runs, " + b.missing.length + " models without one."),
+        table([
+          {title: "Model", value: r => r.model},
+          {title: "Local runs", value: r => (byModel[r.model] || []).length
+            ? el("span", {}, (byModel[r.model]).map(x => el("a", {href: "#runs/" + x.id, style: "margin-right:8px"}, x.id + (x.limit ? " (limit " + x.limit + ")" : ""))))
+            : el("span", {class: "tag no"}, "none")},
+        ], b.models.map(m => ({model: m})))),
+      el("p", {class: "muted"}, "The published board, with ranks and intervals, is on the Hub (Links). Make a local run with ",
+        el("code", {}, "tysirai evaluate MODEL --protocol " + b.protocols[0]), "."));
+  } catch (e) { show(failed(e)); }
+}
+
+// --- runs ------------------------------------------------------------------------------
+async function runs(id) {
+  if (id) return runDetail(id);
+  show(loading());
+  try {
+    const rows = await api("runs");
+    show(el("p", {class: "muted"}, rows.length + " runs in the run store"), table([
+      {title: "Run", value: r => r.id}, {title: "Model", value: r => r.model || el("span", {class: "error"}, r.error)},
+      {title: "Protocol", value: r => r.protocol}, {title: "Limit", value: r => r.limit, num: true},
+      {title: "Device", value: r => r.device}, {title: "Finished", value: r => r.finished},
+    ], rows, r => { location.hash = "runs/" + r.id; }));
+  } catch (e) { show(failed(e)); }
+}
+
+async function runDetail(id) {
+  show(loading());
+  try {
+    const run = await api("runs/" + encodeURIComponent(id));
+    const averages = (run.metrics || {}).averages || {};
+    const metrics = [...new Set(Object.values(averages).flatMap(Object.keys))].filter(m => !m.endsWith("_weighted"));
+    show(el("p", {}, el("a", {href: "#runs"}, "runs"), " / ", id),
+      el("div", {class: "panel"}, el("h2", {}, run.record.model.name + " on " + run.record.protocol),
+        table([{title: "Group", value: r => r.group}, ...metrics.map(m => ({title: m, value: r => fmt(r.values[m]), num: true}))],
+          Object.entries(averages).map(([group, values]) => ({group, values}))),
+        el("p", {class: "muted"}, "Samples with their predictions: ", el("code", {}, "tysirai runs show " + id), " (FiftyOne).")),
+      el("div", {class: "panel"}, el("h2", {}, "Record"), json(run.record)));
+  } catch (e) { show(failed(e)); }
+}
+
+// --- datasets --------------------------------------------------------------------------
+async function datasets() {
+  show(loading());
+  try {
+    const rows = await api("datasets");
+    show(el("p", {class: "muted"}, "Local splits come from ", el("code", {}, "tysirai data scan FOLDER"), "."), table([
+      {title: "Dataset", value: r => r.name},
+      {title: "Splits", value: r => Object.entries(r.splits).map(([k, v]) => k + " (" + v + ")").join(", ")},
+      {title: "License", value: r => r.license},
+      {title: "Local", value: r => r.local.length ? el("span", {class: "tag ok"}, r.local.join(", ")) : el("span", {class: "muted"}, "-")},
+    ], rows));
+  } catch (e) { show(failed(e)); }
+}
+
+// --- literature ------------------------------------------------------------------------
+async function literature() {
+  show(loading());
+  let index;
+  try { index = await api("literature"); } catch (e) { return show(failed(e)); }
+  const topic = el("select", {}, index.topics.map(t => el("option", {value: t.topic}, t.topic)));
+  const dataset = el("input", {placeholder: "dataset", size: 16}), metric = el("input", {placeholder: "metric", size: 10});
+  const status = el("select", {}, ["", "reproduced", "differs", "not_comparable", "not_on_board", "no_board", "not_covered"].map(s => el("option", {value: s}, s || "every status")));
+  const q = el("input", {placeholder: "words", size: 18}), out = el("div", {});
+  async function run() {
+    out.replaceChildren(loading());
+    const params = new URLSearchParams({topic: topic.value, limit: "200"});
+    for (const [k, v] of [["dataset", dataset.value], ["metric", metric.value], ["status", status.value], ["q", q.value]]) if (v) params.set(k, v);
+    try {
+      const t = await api("literature?" + params);
+      out.replaceChildren(el("p", {class: "muted"}, t.total + " reported results" + (t.total > t.results.length ? ", first " + t.results.length + " shown" : "") +
+        ". Values are copied from the papers, not run here; checked: a person compared the value with the paper."),
+        table([
+          {title: "Paper", value: r => (t.papers[r.paper] || {}).title || r.paper},
+          {title: "Year", value: r => (t.papers[r.paper] || {}).year, num: true},
+          {title: "Dataset", value: r => r.dataset}, {title: "Metric", value: r => r.metric},
+          {title: "Value", value: r => fmt(r.value), num: true},
+          {title: "Ours", value: r => r.ours ? fmt(r.ours.value ?? r.ours) : "", num: true},
+          {title: "Status", value: r => el("span", {class: "tag" + (r.status === "reproduced" ? " ok" : r.status === "differs" ? " no" : "")}, r.status)},
+          {title: "Source", value: r => r.source}, {title: "Checked", value: r => r.checked ? "yes" : "no"},
+        ], t.results));
+    } catch (e) { out.replaceChildren(failed(e)); }
+  }
+  for (const input of [dataset, metric, q]) input.addEventListener("keydown", e => { if (e.key === "Enter") run(); });
+  topic.addEventListener("change", run); status.addEventListener("change", run);
+  show(el("div", {class: "bar"}, topic, dataset, metric, status, q, el("button", {on: {click: run}}, "Filter")), out);
+  run();
+}
+
+// --- links -----------------------------------------------------------------------------
+function links() {
+  const link = (href, text) => el("li", {}, el("a", {href, target: "_blank", rel: "noopener"}, text));
+  show(el("div", {class: "panel"}, el("h2", {}, "Published"), el("ul", {},
+      link("https://tysirai.com/docs/", "Documentation"),
+      link("https://huggingface.co/tysirai", "Models, datasets, boards and Spaces on the Hub (one collection per topic)"),
+      link("https://tysirai.com/literature/", "Literature tables"),
+      link("https://github.com/tysirai/tysirai", "Source code"))),
+    el("div", {class: "panel"}, el("h2", {}, "This server"), el("ul", {},
+      el("li", {}, el("a", {href: "/docs", target: "_blank"}, "API reference (OpenAPI)"), ": every endpoint needs the token of ", el("code", {}, "<home>/api.token"), "."),
+      el("li", {}, "Samples of a run: ", el("code", {}, "tysirai runs show RUN"), " (FiftyOne, port 5151)."),
+      el("li", {}, "Training curves: ", el("code", {}, "mlflow ui"), " after ", el("code", {}, "tysirai train --track mlflow"), "."))));
+}
+
+// --- routing ---------------------------------------------------------------------------
+const views = {catalog, boards, runs, datasets, literature, links};
+function route() {
+  const [view, ...rest] = (location.hash.slice(1) || "catalog").split("/");
+  for (const a of document.querySelectorAll("nav a")) a.classList.toggle("on", a.getAttribute("href") === "#" + view);
+  (views[view] || catalog)(rest.map(decodeURIComponent).join("/"));
+}
+window.addEventListener("hashchange", route);
+Promise.all([api("health"), api("catalog").catch(() => null)]).then(([h, c]) => {
+  document.getElementById("meta").textContent = "tysirai " + h.version + (c && c.in_use ? " | catalog " + c.in_use : "");
+});
+route();
+</script>
+</body>
+</html>
