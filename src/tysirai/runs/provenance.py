@@ -1,15 +1,20 @@
-"""The environment of a run: library versions and hardware, without any local path or name.
+"""The environment of a run: library versions and hardware, without any local path or name,
+and the code: the git commit of a checkout, and whether its source was changed (#469).
 
-Built on: importlib.metadata, platform, torch.
+Built on: importlib.metadata, platform, subprocess (git), torch.
 """
 
 from __future__ import annotations
 
+import functools
 import platform
+import shutil
+import subprocess
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Any
 
-__all__ = ["environment"]
+__all__ = ["code", "environment"]
 
 LIBRARIES = ("tysirai", "torch", "torchvision", "pillow", "timm", "datasets", "rapidfuzz", "numpy")
 
@@ -43,3 +48,26 @@ def environment(device: str) -> dict[str, Any]:
         record["gpu"] = device_name(device)  # any accelerator: NVIDIA, AMD, Ascend, ...
         record.update(runtime(device))  # cuda, hip, xpu or torch_npu
     return record
+
+
+@functools.cache
+def code() -> dict[str, Any]:
+    """The code that runs: `commit` and `dirty` (a changed source of the package) when it runs
+    from a git checkout, both `None` for an installed wheel."""
+    package = Path(__file__).resolve().parents[1]
+    git = shutil.which("git")
+    if git is None or not any((p / ".git").exists() for p in package.parents):
+        return {"commit": None, "dirty": None}
+
+    def ask(*args: str) -> str | None:
+        try:
+            done = subprocess.run(  # nosemgrep: a fixed argument list, no shell
+                [git, "-C", str(package), *args], capture_output=True, text=True, timeout=10
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    commit = ask("rev-parse", "HEAD")
+    changes = ask("status", "--porcelain", "--untracked-files=no", "--", ".")
+    return {"commit": commit, "dirty": None if changes is None else bool(changes)}

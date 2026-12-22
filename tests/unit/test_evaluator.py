@@ -829,3 +829,30 @@ def test_shards_of_another_count_are_refused(env: dict[str, Any]) -> None:
     ).exists()  # refused before predicting
     with pytest.raises(ValueError, match="1 <= I <= N"):
         run(env, shard=(0, 3))
+
+
+def test_a_protocol_that_does_not_match_its_datasets_is_refused(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Protocol, "check_datasets", lambda self, catalogs=None: ["A: wrong part"])
+    with pytest.raises(EvaluationError, match="does not match its datasets: A: wrong part"):
+        run(env)
+
+
+def test_a_run_records_its_code_and_a_reuse_by_other_code_warns(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = run(env)
+    assert first.record["code"] == {"commit": None, "dirty": None}
+    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: {"commit": "def", "dirty": True})
+    said: list[str] = []
+    assert run(env, progress=said.append).id == first.id
+    assert any("the code now is def with changes" in line for line in said), said
+
+
+def test_the_code_of_a_checkout() -> None:
+    from tysirai.runs.provenance import code
+
+    found = code()
+    assert set(found) == {"commit", "dirty"}
+    assert found["commit"] is None or len(found["commit"]) == 40

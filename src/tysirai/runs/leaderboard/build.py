@@ -314,6 +314,8 @@ def _choose(
             why.append(f"{r.id} gave {name} the ground truth {r.record['oracles']} (an oracle)")
         elif identity.get("limit"):
             why.append(f"{r.id} is limited to {identity['limit']} samples")
+        elif (r.record.get("code") or {}).get("dirty"):  # code that no commit holds (#469)
+            why.append(f"{r.id} was made by a checkout with changed source files")
         elif overrides:
             why.append(f"{r.id} changed node arguments of {name}: {sorted(overrides)}")
         elif (identity.get("protocol") or {}).get("sha256") != protocol_sha:

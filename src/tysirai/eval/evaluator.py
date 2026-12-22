@@ -72,7 +72,7 @@ from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import score_records
 from tysirai.nodes import oracle
-from tysirai.runs.provenance import environment
+from tysirai.runs.provenance import code, environment
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
 __all__ = ["EvaluationError", "evaluate", "model_identity"]
@@ -796,6 +796,11 @@ def evaluate(
         protocol = load_protocol(protocol)
     if datasets is not None:
         protocol = protocol.subset(datasets)
+    problems = protocol.check_datasets(catalogs)  # before a model or a sample is read (#471)
+    if problems:
+        raise EvaluationError(
+            f"protocol {protocol.name} does not match its datasets: " + "; ".join(problems)
+        )
     if isinstance(model, str):
         from tysirai.api import load
 
@@ -876,6 +881,13 @@ def evaluate(
             _check_training_data(model, entry, srcs, scored)
         store.add_model(existing, _model_section(model))
         say(f"run {rid} exists; reused")
+        before, now = existing.record.get("code") or {}, code()
+        if now.get("dirty") or (now.get("commit") and before.get("commit") != now.get("commit")):
+            say(  # the identity has no code: a changed node gives the stored scores (#469)
+                f"warning: run {rid} was made by commit {before.get('commit')}; the code now is "
+                f"{now.get('commit')}{' with changes' if now.get('dirty') else ''}; remove the "
+                "run from the store to evaluate the new code"
+            )
         return existing
     if shard is not None:
         index, count = shard
@@ -1135,6 +1147,7 @@ def _make_run(
         "settings": {"device": device, "batch_size": batch_size},
         **({"prefix_cache": caches} if caches else {}),  # not hashed: it gives the same outputs
         "environment": environment(device),
+        "code": code(),  # not hashed: the ids of the published runs stay (#469)
         "complexity": measured,
         # the fields given as ground truth: such a run never ranks on a leaderboard
         **({"oracles": sorted(oracle.fields(model))} if oracle.oracles(model) else {}),
