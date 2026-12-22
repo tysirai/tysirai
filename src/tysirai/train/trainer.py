@@ -369,7 +369,8 @@ def train(
                         f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
                     ))  # fmt: skip
                 if step % recipe.checkpoint_every == 0 or step == end or scored:
-                    _check_finite(inner, step)  # gradients that overflowed leave a finite loss
+                    # gradients that overflowed leave a finite loss; every process checks
+                    _check_finite(inner, step, accelerator)
                     states = checkpoint.process_rng(accelerator.device)
                     if world > 1:  # every process takes part: the main one writes them all
                         from accelerate.utils import gather_object
@@ -393,6 +394,7 @@ def train(
         if step < total:
             say(f"stopped at step {step} of {total}; resume to continue")
             return out
+        _check_finite(inner, step, accelerator)  # every process, before any of them waits
         if not main:
             accelerator.wait_for_everyone()  # the main process writes the model
             return out / "model"
@@ -403,7 +405,6 @@ def train(
             inner.load_state_dict(load_file(str(weights)))
             say(f"selected epoch {selected['epoch']} ({recipe.select.metric} "
                 f"{selected[recipe.select.metric]})")  # fmt: skip
-        _check_finite(inner, step)
         folder = _finish(out, inner, recipe, accelerator.device, blob, total, selected)
         accelerator.wait_for_everyone()
         return folder
@@ -427,10 +428,17 @@ class _Scores(torch.nn.Module):
         return self.model.executor.run({self.input_name: images})["values"][self.logits]
 
 
-def _check_finite(model: torch.nn.Module, step: int) -> None:
-    """Raise when a parameter of the model is NaN or infinite: such weights are never saved."""
-    params = [p.detach() for p in model.parameters()]
-    if params and not torch.stack([torch.isfinite(p).all() for p in params]).all():
+def _check_finite(model: torch.nn.Module, step: int, accelerator: Any) -> None:
+    """Raise when a parameter or a persistent buffer of the model is NaN or infinite: such
+    weights are never saved. The flags of the processes are summed, so all of them raise
+    together and none waits for another at a barrier."""
+    saved = [t for t in model.state_dict().values() if t.is_floating_point()]
+    bad = torch.zeros((), device=accelerator.device)
+    if saved:
+        bad = (~torch.stack([torch.isfinite(t).all() for t in saved])).sum().float().to(bad)
+    if accelerator.num_processes > 1:
+        bad = accelerator.reduce(bad, reduction="sum")
+    if bad.item():
         raise TrainingError(f"step {step}: some weights are not finite (NaN or infinite)")
 
 

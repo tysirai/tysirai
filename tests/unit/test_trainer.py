@@ -225,6 +225,25 @@ def test_weights_that_are_not_finite_are_never_saved(tmp_path: Path) -> None:
     assert not (out / "model").exists() and not (out / "checkpoints").exists()
 
 
+def test_the_finite_check_reads_buffers_and_every_process() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.train.trainer import _check_finite
+
+    one = SimpleNamespace(device=torch.device("cpu"), num_processes=1)
+    model = torch.nn.BatchNorm1d(2)
+    _check_finite(model, 1, one)
+    model.running_var.fill_(float("nan"))  # a persistent buffer, not a parameter
+    with pytest.raises(TrainingError, match="step 1: some weights are not finite"):
+        _check_finite(model, 1, one)
+    model.running_var.fill_(1.0)
+    # another process found NaN weights: this one, with finite weights, raises as well
+    other = SimpleNamespace(device=torch.device("cpu"), num_processes=2,
+                            reduce=lambda flag, reduction: flag + 1)  # fmt: skip
+    with pytest.raises(TrainingError, match="step 3"):
+        _check_finite(model, 3, other)
+
+
 def test_the_command_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from typer.testing import CliRunner
 
