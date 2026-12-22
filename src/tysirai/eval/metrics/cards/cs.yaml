@@ -1,0 +1,19 @@
+metric: metric/1
+name: cs
+version: 1
+title: Cumulative score
+definition: Share of samples with an absolute error of at most k, in the unit of the target.
+families:
+- number
+pattern: cs@([1-9][0-9]?)
+direction: higher
+unit: share
+range:
+- 0
+- 1
+paper_scale: 100
+aggregate: mean
+missing: excluded
+built_on: numpy
+aliases:
+- CS@k

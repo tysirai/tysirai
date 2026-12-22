@@ -1,0 +1,19 @@
+metric: metric/1
+name: mae
+version: 1
+title: Mean absolute error
+definition: Mean of |prediction - target| over the samples with a prediction.
+families:
+- number
+direction: lower
+unit: target
+range:
+- 0
+- null
+paper_scale: 1
+per_sample: absolute_error
+aggregate: mean
+missing: excluded
+built_on: numpy
+aliases:
+- MAE

@@ -1,0 +1,18 @@
+metric: metric/1
+name: exact_match
+version: 1
+title: Exact match of an answer
+definition: Share of questions whose answer equals the label after lower case, collapsed spaces and removed
+  punctuation at both ends; `_closed` and `_open` over the closed and the open questions.
+families:
+- vqa
+pattern: exact_match(_closed|_open)?
+direction: higher
+unit: share
+range:
+- 0
+- 1
+per_sample: samples
+aggregate: mean
+missing: scored
+built_on: the standard library

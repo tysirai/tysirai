@@ -1,0 +1,18 @@
+metric: metric/1
+name: epsilon_error
+version: 1
+title: Epsilon-error of apparent age
+definition: Mean of 1 - exp(-(x - mu)^2 / (2 sigma^2)), mu and sigma the mean and standard deviation of
+  the votes of the annotators of a sample; with sigma = 0, 0 when x = mu and 1 otherwise.
+families:
+- number
+direction: lower
+unit: score
+range:
+- 0
+- 1
+paper_scale: 1
+aggregate: mean
+missing: excluded
+built_on: numpy
+reference: ChaLearn Looking at People 2015, apparent age estimation

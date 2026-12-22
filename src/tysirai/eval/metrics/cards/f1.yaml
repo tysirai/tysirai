@@ -1,0 +1,15 @@
+metric: metric/1
+name: f1
+version: 1
+title: F1 of the positive class
+definition: Harmonic mean of precision and recall of the positive class 1; 0 for a zero denominator.
+families:
+- binary
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: pooled
+missing: excluded
+built_on: numpy

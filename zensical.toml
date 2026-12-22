@@ -44,6 +44,7 @@ nav = [
     "reference/dataset-cards.md",
     "reference/benchmarks.md",
     "reference/protocols.md",
+    "reference/metrics.md",
     "reference/taxonomy.md",
     "reference/leaderboards.md",
     "reference/fidelity.md",

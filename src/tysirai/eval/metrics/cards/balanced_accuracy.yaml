@@ -1,0 +1,16 @@
+metric: metric/1
+name: balanced_accuracy
+version: 1
+title: Balanced accuracy
+definition: Mean recall over the classes that are a label.
+families:
+- multiclass
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: pooled
+missing: excluded
+built_on: numpy
+reference: scikit-learn balanced_accuracy_score

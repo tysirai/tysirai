@@ -1,0 +1,19 @@
+metric: metric/1
+name: one_off
+version: 1
+title: One-off accuracy
+definition: As class_accuracy, with a predicted class at most one class away from the class of the target
+  counted as right.
+families:
+- number
+direction: higher
+unit: share
+range:
+- 0
+- 1
+paper_scale: 100
+aggregate: mean
+missing: excluded
+built_on: numpy
+aliases:
+- 1-off accuracy

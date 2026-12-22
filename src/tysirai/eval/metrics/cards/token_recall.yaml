@@ -1,0 +1,18 @@
+metric: metric/1
+name: token_recall
+version: 1
+title: Token recall of an answer
+definition: Mean share of the words of the label found in the answer, both normalized as for exact_match;
+  `_closed` and `_open` over the closed and the open questions.
+families:
+- vqa
+pattern: token_recall(_closed|_open)?
+direction: higher
+unit: share
+range:
+- 0
+- 1
+per_sample: samples
+aggregate: mean
+missing: scored
+built_on: the standard library

@@ -1,0 +1,15 @@
+metric: metric/1
+name: pooled_dice
+version: 1
+title: Dice, pooled over the images
+definition: Dice from the sums of the pixel counts of all images.
+families:
+- segmentation
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: pooled
+missing: scored
+built_on: numpy
