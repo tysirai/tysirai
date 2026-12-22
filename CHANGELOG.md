@@ -77,6 +77,8 @@ the documentation is grouped per pack, and the decisions on stability and contri
   `pyproject.toml`, not of an old editable install (#437). Published rows that record an old
   version: the histopathology boards, snapshot `2026.2` (`0.0.5`), and the six rows of chest X-ray
   snapshot `2026.1` and the four retina encoders (`0.1.2`). Their values are right.
+- The age pack requires the `vlm` extra, which installs `transformers` for the FairFace age
+  classifier: `pip install "tysirai[vision,face,vlm]"` runs the face and age stack (#459, #461).
 - The Space card of medical VQA fits the 60 characters of the Hub (#434).
 - Documentation: the probe holdout counts images; when a single-label AUROC resample stops a
   build (#398); the gated histopathology encoders are meant for a GPU (#406).
