@@ -80,6 +80,34 @@ def test_centerface_decodes_one_face() -> None:
     np.testing.assert_allclose(out["landmarks"][0, 0], np.tile((10.0, 18.0), (5, 1)), atol=1e-4)
 
 
+@pytest.mark.parametrize(("version", "loads"), [("4.14.0", 2), ("5.1.0", 1)])
+def test_centerface_new_network_per_input_size_on_opencv_4(
+    version: str, loads: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenCV 4 keeps the shapes of the first input of a network (#447)."""
+    import cv2
+
+    monkeypatch.setattr(cv2, "__version__", version)
+    made = []
+
+    def load(self: CenterFace) -> FakeNet:
+        if self._net is None:
+            made.append(1)
+            n = 16
+            self._net = FakeNet(
+                {
+                    k: np.zeros((1, c, n, n), np.float32)
+                    for k, c in (("537", 1), ("538", 2), ("539", 2), ("540", 10))
+                }
+            )
+        return self._net
+
+    monkeypatch.setattr(CenterFace, "load", load)
+    node = CenterFace()
+    node(images=[_image(64, 64), _image(64, 64), _image(96, 64)])
+    assert len(made) == loads
+
+
 def test_centerface_rescales_to_input_pixels() -> None:
     heat = np.zeros((1, 1, 16, 8), np.float32)
     heat[0, 0, 5, 3] = 0.9
