@@ -229,7 +229,7 @@ def test_only_the_caller_chooses_an_oracle_and_no_truth_is_left_after_a_failure(
     def broken(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("scoring failed")
 
-    monkeypatch.setattr(evaluator, "_write_jsonl", broken)
+    monkeypatch.setattr(evaluator, "_append_part", broken)
     with pytest.raises(RuntimeError, match="scoring failed"):
         run(env, model)
     with pytest.raises(Exception, match="ground truth of an evaluation"):

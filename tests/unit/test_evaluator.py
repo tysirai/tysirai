@@ -332,7 +332,7 @@ def test_a_part_file_left_next_to_a_finished_dataset_is_removed(
     monkeypatch.setattr(evaluator, "_predict", failing)
     with pytest.raises(RuntimeError, match="interrupted"):
         run(env)
-    work = next((env["store"].root / ".partial").iterdir()) / "predictions"
+    work = next(p for p in (env["store"].root / ".partial").iterdir() if p.is_dir()) / "predictions"
     (work / "A.jsonl.part").write_text("", encoding="utf-8")  # stopped before its removal
     monkeypatch.setattr(evaluator, "_predict", real)
     result = run(env)
