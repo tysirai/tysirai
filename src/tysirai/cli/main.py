@@ -882,7 +882,8 @@ def runs_merge(
     source: Annotated[Path, typer.Argument(help="Run store to copy from (another machine's).")],
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
-    """Copy the complete runs of another store into this one; report conflicts."""
+    """Copy the complete runs of another store into this one, and the finished shard files of
+    the runs it makes in shards; report conflicts."""
     from dataclasses import asdict
 
     from tysirai.runs.store import RunStore, merge_runs
@@ -897,6 +898,7 @@ def runs_merge(
         console.print(
             f"copied {len(report.copied)}, already present {len(report.same)}, "
             f"conflicts {len(report.conflicts)}, invalid {len(report.invalid)}"
+            + (f", shard files {len(report.shards)}" if report.shards else "")
         )
         for rid in report.conflicts:
             errors.print(f"[bold red]conflict[/]: {rid}: same id, other files; not overwritten")

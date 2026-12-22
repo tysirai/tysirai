@@ -689,6 +689,39 @@ def test_a_run_in_shards_is_the_run_in_one_piece(env: dict[str, Any], tmp_path: 
     assert again is not None and again.id == made.id and again.reused
 
 
+def test_shards_on_two_machines_are_merged(env: dict[str, Any], tmp_path: Path) -> None:
+    whole = run(env, store=RunStore(tmp_path / "one-piece"))
+    other = RunStore(tmp_path / "other-machine")
+    assert run(env, shard=(1, 3)) is None
+    assert (
+        run(env, store=other, shard=(2, 3)) is None and run(env, store=other, shard=(3, 3)) is None
+    )
+    report = merge_runs(other, env["store"])
+    assert len(report.shards) == 4 and not report.conflicts  # shards 2 and 3, datasets A and B
+    assert len(merge_runs(other, env["store"]).shards) == 0  # already there
+    made = run(env, shard=(1, 3))  # any shard run again on the target finds all three
+    assert made is not None and made.id == whole.id and made.metrics == whole.metrics
+    for name in ("A", "B"):
+        assert made.predictions(name) == whole.predictions(name)
+    assert merge_runs(other, env["store"]).shards == []  # the target run is complete
+
+
+def test_merged_shards_of_another_count_or_bytes_conflict(
+    env: dict[str, Any], tmp_path: Path
+) -> None:
+    other = RunStore(tmp_path / "other-machine")
+    assert run(env, shard=(1, 2)) is None
+    assert run(env, store=other, shard=(1, 3)) is None
+    rid = next(p.name for p in (other.root / ".partial").iterdir() if p.is_dir())
+    assert merge_runs(other, env["store"]).conflicts == [f"{rid}/count"]
+    third = RunStore(tmp_path / "third-machine")
+    assert run(env, store=third, shard=(1, 2)) is None
+    file = third.partial(rid) / "shards" / "1-of-2" / "A.jsonl"
+    file.write_text(file.read_text(encoding="utf-8").replace("CAT", "BAT"), encoding="utf-8")
+    report = merge_runs(third, env["store"])
+    assert report.conflicts == [f"{rid}/1-of-2/A.jsonl"] and report.shards == []
+
+
 def test_shards_of_another_count_are_refused(env: dict[str, Any]) -> None:
     assert run(env, shard=(1, 2)) is None
     with pytest.raises(EvaluationError, match="shards of another count"):

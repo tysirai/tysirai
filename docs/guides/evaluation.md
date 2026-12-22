@@ -140,8 +140,19 @@ wait
    metrics and files. The other shards print that they are done and return no run.
 3. An interrupted shard resumes like a run: run it again. Shards of another N in the same work
    folder are refused; remove them, or keep the same N.
-4. Not yet: verification protocols and oracle stacks, and shards on several machines
-   (`runs merge` copies complete runs only).
+4. On several machines, each one runs its shards into its own store, with the same model,
+   catalog and data files (they are in the run id). `runs merge STORE` copies the finished
+   shard files of the copied store, then any shard run again on the target finds all N and
+   completes the run (its own predictions are kept, so it does not predict again):
+
+```bash
+tysirai runs merge STORE_B                                     # shards 3 and 4, from machine B
+tysirai evaluate MODEL --protocol cxr/nih14@v1 --shard 1/4     # completes the run
+```
+
+   A shard file that the target has with other bytes, or shards of another N, is a conflict and
+   is not copied. A shard still running gives the files of the datasets it has finished.
+5. Not yet: verification protocols and oracle stacks.
 
 ## 4. Latency and peak memory
 

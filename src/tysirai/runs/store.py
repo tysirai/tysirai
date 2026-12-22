@@ -259,6 +259,8 @@ class MergeReport:
     """Runs the target has with the same id but other files: reported, never overwritten."""
     invalid: list[str] = field(default_factory=list)
     """Source folders that are not complete runs matching their record."""
+    shards: list[str] = field(default_factory=list)
+    """Shard files of runs in progress copied, as `id/I-of-N/file`."""
 
 
 def merge_runs(source: RunStore, target: RunStore) -> MergeReport:
@@ -298,7 +300,54 @@ def merge_runs(source: RunStore, target: RunStore) -> MergeReport:
                 shutil.rmtree(tmp, ignore_errors=True)
                 raise
         report.copied.append(rid)
+    _merge_shards(source, target, report)
     return report
+
+
+def _merge_shards(source: RunStore, target: RunStore, report: MergeReport) -> None:
+    """Copy the finished shard files of the runs that `source` makes in shards (`--shard I/N`
+    on another machine). A file the target has with other bytes, or another shard count, is a
+    conflict; a run the target has complete needs none. Each file is written whole by its shard,
+    so a shard still running gives the files of the datasets it has finished."""
+    partial = source.root / ".partial"
+    if not partial.is_dir():
+        return
+    for shards in sorted(partial.glob("*/shards")):
+        rid = shards.parent.name
+        count_file = shards / "count"
+        if not count_file.is_file() or target.get(rid) is not None:
+            continue
+        count = count_file.read_text(encoding="utf-8").strip()
+        if not count.isdigit():
+            report.invalid.append(f"{rid}/count")
+            continue
+        root = target.root / ".partial" / rid / "shards"
+        with target.lock(rid):  # the lock under which a shard claims the count
+            if target.get(rid) is not None:  # completed meanwhile
+                continue
+            mine = root / "count"
+            if mine.is_file() and mine.read_text(encoding="utf-8").strip() != count:
+                report.conflicts.append(f"{rid}/count")
+                continue
+            for file in sorted(shards.glob(f"*-of-{count}/*.jsonl")):
+                name = f"{file.parent.name}/{file.name}"
+                there = root / name
+                if there.is_file():
+                    if sha256_file(there) != sha256_file(file):
+                        report.conflicts.append(f"{rid}/{name}")
+                    continue
+                there.parent.mkdir(parents=True, exist_ok=True)
+                tmp = there.with_name(f".{there.name}.{uuid.uuid4().hex}.tmp")
+                try:
+                    shutil.copyfile(file, tmp)
+                    os.replace(tmp, there)
+                except BaseException:
+                    tmp.unlink(missing_ok=True)
+                    raise
+                report.shards.append(f"{rid}/{name}")
+            if not mine.is_file():
+                mine.parent.mkdir(parents=True, exist_ok=True)
+                mine.write_text(count, encoding="utf-8")
 
 
 def check_run_files(folder: Path, record: dict[str, Any]) -> None:
