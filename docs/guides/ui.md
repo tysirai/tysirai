@@ -58,7 +58,8 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
    ```
 
    The body has the arguments of the command, by their names in the API reference. A job runs
-   in its own process, one at a time, and its folder `<home>/jobs/ID/` keeps its state and its
+   in its own process, one at a time (`tysirai api --max-jobs N` runs N at
+   once), and its folder `<home>/jobs/ID/` keeps its state and its
    log, so a job outlives a restart of the API. A cancelled evaluation keeps its saved batches
    and resumes from them when it is started again.
 6. A `run` with `"stream": true` is a stream session: it does not wait for the other jobs, and
