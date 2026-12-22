@@ -51,8 +51,6 @@ def test_a_wrong_job_is_refused_before_it_starts() -> None:
         jobs.start("delete_everything")
     with pytest.raises(UsageError, match="models_get"):
         jobs.start("models_get", {"nmae": "x"})
-    with pytest.raises(UsageError, match="stream"):
-        jobs.start("run", {"pipeline": "p.yaml", "stream": True})
     with pytest.raises(UsageError, match="progress"):
         jobs.start("evaluate", {"name": "a", "protocol": "b", "progress": "x"})
     with pytest.raises(NotFoundError):
@@ -72,3 +70,54 @@ def test_one_job_at_a_time_and_cancel(home: Path) -> None:
     assert jobs.get(job["id"])["state"] == "cancelled"  # the process did not run it after all
     with pytest.raises(UsageError, match="nothing to cancel"):
         jobs.cancel(job["id"])
+
+
+def test_a_stream_session_takes_live_commands(monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
+    import threading
+
+    from tysirai import service
+
+    heard: list[str] = []
+
+    def fake_run(pipeline: Path, *, stream: bool = False, commands=None, **_: object) -> dict:
+        for line in commands:  # as the pipeline reads them
+            heard.append(line.strip())
+            if line.strip() == "cancel":
+                break
+        return {"read": 0, "processed": 0, "skipped": 0, "paused": 0}
+
+    monkeypatch.setattr(service, "run", fake_run)
+    folder = home / "jobs" / "s1"
+    folder.mkdir(parents=True)
+    job = {"id": "s1", "kind": "run", "args": {"pipeline": "p.yaml", "stream": True}}
+    jobs._write(folder, {**job, "state": "queued", "created": jobs._now()})
+    (home / "jobs").joinpath("queue.lock").touch()
+    with FileLock(str(home / "jobs" / "queue.lock")):  # another job runs: a session does not wait
+        worker = threading.Thread(target=jobs.work, args=(folder,))
+        worker.start()
+        deadline = time.monotonic() + 10
+        while jobs._read(folder)["state"] != "running" and time.monotonic() < deadline:
+            time.sleep(0.05)
+        jobs.command("s1", "pause")
+        jobs.command("s1", "set video.camera 1")
+        jobs.command("s1", "cancel")
+        worker.join(10)
+    assert heard == ["pause", "set video.camera 1", "cancel"]
+    assert jobs._read(folder)["state"] == "done"
+    with pytest.raises(UsageError, match="takes no command"):
+        jobs.command("s1", "resume")
+
+
+def test_commands_go_only_to_stream_sessions(home: Path) -> None:
+    folder = home / "jobs" / "e1"
+    folder.mkdir(parents=True)
+    job = {"id": "e1", "kind": "evaluate", "args": {}, "state": "running", "created": jobs._now()}
+    jobs._write(folder, job)
+    with pytest.raises(UsageError, match="not a stream session"):
+        jobs.command("e1", "pause")
+    folder = home / "jobs" / "s2"
+    folder.mkdir(parents=True)
+    job = {"id": "s2", "kind": "run", "args": {"stream": True}, "state": "running"}
+    jobs._write(folder, {**job, "created": jobs._now()})
+    with pytest.raises(UsageError, match="one command line"):
+        jobs.command("s2", "pause\nresume")

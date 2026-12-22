@@ -12,6 +12,10 @@
    its end (killed, out of memory) is read as `failed`.
 4. `cancel` ends the process of a job that is queued or running; an evaluation keeps the
    batches it saved and resumes from them when it is started again (#460).
+5. A `run` with `stream: true` is a stream session: it does not wait for the other jobs (it
+   may run for hours, from a camera), `command` gives it the live commands of `tysirai run
+   --stream` (`pause`, `resume`, `cancel`, `set NODE.ARG VALUE`, pack commands) through
+   `commands.txt` in its folder, and their answers go to its log.
 
 Built on: filelock, subprocess, the service functions.
 """
@@ -28,6 +32,7 @@ import sys
 import time
 import traceback
 import uuid
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -98,8 +103,6 @@ def _alive(folder: Path) -> bool:
 def _check(kind: str, args: dict[str, Any]) -> None:
     if kind not in KINDS:
         raise UsageError(f"kind: expected one of {', '.join(KINDS)}, got {kind!r}")
-    if kind == "run" and args.get("stream"):
-        raise UsageError("a run in stream mode is a stream session, not a job")
     if "progress" in args or "commands" in args or "stop" in args:
         raise UsageError("progress, commands and stop are given by the job, not as arguments")
     try:
@@ -199,6 +202,41 @@ def cancel(job_id: str) -> dict[str, Any]:
     return get(job_id)
 
 
+def _streaming(job: dict[str, Any]) -> bool:
+    return job["kind"] == "run" and bool(job["args"].get("stream"))
+
+
+def command(job_id: str, line: str) -> dict[str, Any]:
+    """Give a live command to a running stream session; its answer comes in the log."""
+    folder = _folder(job_id)
+    job = _read(folder)
+    if not _streaming(job):
+        raise UsageError(f"job {job_id} is not a stream session (run with stream: true)")
+    if job["state"] != "running":
+        raise UsageError(f"job {job_id} is {job['state']}: it takes no command")
+    if not line.strip() or "\n" in line.strip() or "\r" in line:
+        raise UsageError("give one command line")
+    with open(folder / "commands.txt", "a", encoding="utf-8") as commands:
+        commands.write(line.strip() + "\n")
+    return {"id": job_id, "sent": line.strip()}
+
+
+def _follow(path: Path) -> Iterator[str]:
+    """The lines added to a file, as they come; it never ends (the run ends the reader)."""
+    path.touch()
+    with open(path, encoding="utf-8") as lines:
+        part = ""
+        while True:
+            chunk = lines.readline()
+            if not chunk:
+                time.sleep(0.2)
+                continue
+            part += chunk
+            if part.endswith("\n"):  # a line written in two pieces is given whole
+                yield part
+                part = ""
+
+
 def _paths(value: Any) -> Any:
     if isinstance(value, list):
         return [Path(v) for v in value]
@@ -209,7 +247,13 @@ def work(folder: Path) -> None:
     """The process of one job: wait for the turn, run the function, write the end."""
     with FileLock(str(folder / "alive.lock")):
         job = _read(folder)
-        with FileLock(str(folder.parent / "queue.lock")):  # one job at a time
+        # a stream session does not wait for the other jobs, nor do they for it
+        turn = (
+            contextlib.nullcontext()
+            if _streaming(job)
+            else FileLock(str(folder.parent / "queue.lock"))
+        )
+        with turn:  # one job at a time
             if _read(folder)["state"] != "queued":
                 return  # cancelled while it waited
             _write(folder, {**_read(folder), "state": "running", "started": _now()})
@@ -219,6 +263,8 @@ def work(folder: Path) -> None:
                     args[name] = _paths(args[name])
             if kind in PROGRESS:
                 args["progress"] = lambda line: print(line, flush=True)
+            if _streaming(job):
+                args["commands"] = _follow(folder / "commands.txt")
             if kind == "evaluate" and isinstance(args.get("shard"), list):
                 args["shard"] = tuple(args["shard"])
             try:
