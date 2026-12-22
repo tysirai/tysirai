@@ -38,3 +38,5 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | Command | What it does | Page |
 |---|---|---|
 | `tysirai mcp` | Start the MCP server: catalogs, models and literature as tools (needs the `mcp` extra). | [MCP server](../guides/mcp.md) |
+| `tysirai api` | Serve the HTTP API of the service functions; every call needs the token of `<home>/api-PORT.token` (needs the `api` extra). `--port`, `--host`. | [Page and HTTP API](../guides/ui.md) |
+| `tysirai ui` | Open the page of the catalogs, boards, runs, datasets and literature in the browser; starts the API when it does not run. `--port`, `--remote`. | [Page and HTTP API](../guides/ui.md) |

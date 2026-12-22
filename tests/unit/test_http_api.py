@@ -1,0 +1,171 @@
+"""HTTP API (TYSIR.md decision 62): the token, the errors, the endpoints, and the parity with
+the command line."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+import typer
+
+pytest.importorskip("fastapi")
+pytest.importorskip("httpx")
+
+from fastapi.testclient import TestClient
+
+from tysirai import service
+from tysirai.cli.main import app as cli
+from tysirai.http_api import COOKIE, create_app, token_path, write_token
+
+TOKEN = "test-token"
+
+# Every command of the CLI, and where the HTTP API has it: an endpoint, a job of #495, or a
+# launcher of a tool that is not an endpoint.
+ENDPOINTS = {
+    "validate": "POST /api/validate",
+    "describe": "POST /api/describe",
+    "render": "POST /api/render",
+    "data list": "GET /api/datasets",
+    "runs list": "GET /api/runs",
+    "catalog status": "GET /api/catalog",
+}
+JOBS = {  # long commands: jobs of #495
+    "evaluate", "benchmark-latency", "export", "train", "run", "doctor", "models get",
+    "models rebuild", "models check", "data scan", "runs merge", "catalog refresh",
+    "leaderboard build",
+}  # fmt: skip
+LAUNCHERS = {"mcp", "runs show", "api", "ui"}
+
+
+@pytest.fixture
+def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    return TestClient(create_app(TOKEN), headers={"Authorization": f"Bearer {TOKEN}"})
+
+
+def commands(group: typer.Typer, prefix: str = "") -> set[str]:
+    found = {f"{prefix}{c.name or c.callback.__name__}".strip() for c in group.registered_commands}
+    for sub in group.registered_groups:
+        found |= commands(sub.typer_instance, f"{prefix}{sub.name} ")
+    return found
+
+
+def test_every_command_has_its_place() -> None:
+    every = commands(cli)
+    placed = set(ENDPOINTS) | JOBS | LAUNCHERS
+    assert every - placed == set(), "a command without an endpoint, a job or a launcher"
+    assert placed - every == set(), "a place for a command that is gone"
+
+
+def test_every_endpoint_of_the_table_exists(client: TestClient) -> None:
+    routes = {(m, r.path) for r in client.app.routes for m in getattr(r, "methods", ())}
+    for where in ENDPOINTS.values():
+        method, path = where.split()
+        assert (method, path) in routes, where
+
+
+def test_a_call_needs_the_token(client: TestClient) -> None:
+    bare = TestClient(client.app)
+    health = bare.get("/api/health").json()  # the health check is open
+    assert health["status"] == "ok" and health["service"] == "tysirai"
+    refused = bare.get("/api/runs")
+    assert refused.status_code == 401 and refused.json()["error"].startswith("a token")
+    assert bare.get("/ui", params={"token": "t\u00e9st"}).status_code == 401  # not a 500
+    assert bare.get("/api/runs", headers={"Authorization": "Bearer wrong"}).status_code == 401
+    assert bare.get("/ui").status_code == 401
+    assert bare.get("/ui?token=wrong").status_code == 401
+
+
+def test_the_page_link_sets_a_cookie(client: TestClient) -> None:
+    bare = TestClient(client.app)
+    answer = bare.get(f"/ui?token={TOKEN}", follow_redirects=False)
+    assert answer.status_code == 303 and answer.headers["location"] == "/ui"
+    assert bare.cookies.get(COOKIE) == TOKEN
+    cookie = answer.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie
+    page = bare.get("/ui")
+    assert page.status_code == 200 and "<title>TysirAI</title>" in page.text
+    assert bare.get("/api/runs").status_code == 200  # the cookie stands for the header
+
+
+def test_answers_equal_the_service_functions(client: TestClient) -> None:
+    assert client.get("/api/runs").json() == service.runs_list()
+    assert client.get("/api/datasets").json() == service.data_list()
+    assert client.get("/api/search", params={"kind": "board"}).json() == service.search(
+        kind="board"
+    )
+    name = service.search(kind="board")[0]["name"]
+    assert client.get(f"/api/boards/{name}").json() == service.board(name)
+    protocol = service.search(kind="protocol")[0]["name"]
+    assert client.get(f"/api/items/{protocol}").json() == service.catalog_item(protocol)
+
+
+def test_errors_have_their_status(client: TestClient) -> None:
+    wrong = client.get("/api/search", params={"kind": "paper"})
+    assert wrong.status_code == 400 and "kind" in wrong.json()["error"]
+    assert client.get("/api/runs/0123456789abcdef").status_code == 404
+    assert client.get("/api/boards/no-such-board").status_code == 404
+    assert client.get("/api/items/no/such@v1").status_code == 404
+    assert client.get("/api/boards/..%2Fsecret.yaml").status_code in (400, 404)
+
+
+def test_graphs_by_file_or_document(
+    client: TestClient, tmp_path: Path, classifier_doc: dict
+) -> None:
+    file = tmp_path / "g.json"
+    file.write_text(json.dumps(classifier_doc), encoding="utf-8")
+    assert client.post("/api/validate", json={"path": str(file)}).json()["valid"]
+    assert client.post("/api/validate", json={"document": classifier_doc}).json()["valid"]
+    assert client.post("/api/validate", json={}).status_code == 400
+    assert client.post("/api/describe", json={"path": str(file)}).json()["slots"]
+    text = client.post("/api/render", json={"path": str(file)}).json()["text"]
+    assert text.startswith("flowchart")
+    assert all(node in text for node in classifier_doc["nodes"])
+    assert client.post("/api/render", json={"path": str(file), "format": "png"}).status_code == 400
+
+
+def test_wrong_requests_have_the_error_shape(client: TestClient) -> None:
+    wrong = client.get("/api/literature", params={"year": "soon"})
+    assert wrong.status_code == 400 and wrong.json()["error"] == "invalid request"
+    assert any("year" in p for p in wrong.json()["problems"])
+    big = client.post("/api/validate", content=b"{}", headers={"Content-Length": "999999999"})
+    assert big.status_code == 413
+
+
+def test_the_token_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    path = write_token("abc", 8000)
+    assert path == token_path(8000) and path.read_text(encoding="utf-8") == "abc"
+    assert token_path(8001) != path  # one file per port
+
+
+def test_the_launcher_knows_a_free_port() -> None:
+    import socket
+
+    from tysirai.cli.main import _api_answers
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    assert _api_answers(port) is False  # nothing answers there
+
+
+def test_the_other_answers_equal_the_service_functions(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = Path(__file__).resolve().parents[2] / "examples" / "classifier.json"
+    body = {"path": str(graph)}
+    assert client.post("/api/validate", json=body).json() == service.validate(graph)
+    document = json.loads(graph.read_text(encoding="utf-8"))
+    assert client.post("/api/validate", json={"document": document}).json() == service.validate(
+        document
+    )
+    assert client.post("/api/describe", json=body).json() == service.describe(graph)
+    assert client.post("/api/render", json={**body, "format": "mermaid"}).json() == (
+        service.render(graph, "mermaid")
+    )
+    assert client.get("/api/catalog").json() == service.catalog_status()
+    monkeypatch.setattr(service, "literature", lambda *a: {"args": list(a)})  # no network
+    answer = client.get("/api/literature", params={"topic": "age", "year": 2020}).json()
+    assert answer == {"args": ["age", None, None, 2020, None, "", 50]}

@@ -25,6 +25,7 @@ nav = [
     "guides/data.md",
     "guides/evaluation.md",
     "guides/explorer.md",
+    "guides/ui.md",
     "guides/training.md",
     "guides/adding-a-model.md",
     "guides/converting-checkpoints.md",

@@ -15,6 +15,7 @@ text recognition (STR), age estimation and face detection.
 - [Datasets: local copies, scan and load](guides/data.md): `tysirai data scan`, `tysirai data list`, `tysirai.load_dataset`.
 - [Evaluation and runs](guides/evaluation.md): `tysirai evaluate`, run ids, run folders, `tysirai runs merge`.
 - [Prediction explorer](guides/explorer.md): `tysirai runs show`, the samples of a run with labels, predictions and per-sample values in the FiftyOne app.
+- [Page and HTTP API](guides/ui.md): `tysirai ui` and `tysirai api`, the catalogs, boards with your local runs, runs, datasets and literature in the browser.
 - [Training](guides/training.md): `tysirai train`, recipes, the CTC and cross-entropy losses, checkpoints and exact resume.
 - [Adding a model](guides/adding-a-model.md): port a model from its original code, with a worked example.
 - [Converting checkpoints](guides/converting-checkpoints.md): reading pickle checkpoints safely, conversion to `safetensors`.

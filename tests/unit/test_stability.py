@@ -50,6 +50,29 @@ def _keeps(function: object, names: list[str]) -> None:
     assert not missing, f"{function}: arguments removed {missing}"
 
 
+SERVICE = {
+    "validate": ["file"],
+    "describe": ["path"],
+    "search": ["query", "kind", "license"],
+    "catalog_item": ["name"],
+    "literature": ["topic", "dataset", "metric", "year", "status", "query", "limit"],
+    "run_details": ["run_id"],
+    "board": ["spec"],
+    "evaluate": ["name", "protocol", "device", "batch_size", "limit", "trust_code", "datasets"],
+    "export": ["name", "out", "to"],
+    "train": ["recipe", "out"],
+}
+
+
+def test_the_service_functions_stay() -> None:
+    from tysirai import service
+
+    for name, args in SERVICE.items():
+        _keeps(getattr(service, name), args)
+    assert issubclass(service.NotFoundError, service.UsageError)
+    assert issubclass(service.UsageError, service.ServiceError)
+
+
 def test_the_python_api_stays() -> None:
     assert {"__version__", *PYTHON} <= set(tysirai.__all__)
     for name, args in PYTHON.items():

@@ -909,3 +909,106 @@ def mcp_command(
         server.run("streamable-http", host="127.0.0.1", port=port)
     else:
         server.run("stdio")
+
+
+@app.command("api")
+def api_command(
+    port: Annotated[int, typer.Option(help="Port of the HTTP API.")] = 8000,
+    host: Annotated[
+        str, typer.Option(help="Address to listen on; another than 127.0.0.1 opens it to others.")
+    ] = "127.0.0.1",
+) -> None:
+    """Serve the HTTP API: every call needs the token written to <home>/api-PORT.token (needs
+    the api extra)."""
+    try:
+        from tysirai.http_api import serve
+    except ImportError as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai\\[api]'")
+        raise typer.Exit(2) from None
+    if host not in ("127.0.0.1", "localhost", "::1"):
+        errors.print(
+            f"[yellow]warning[/]: listening on {escape(host)}: other machines can reach the "
+            "API over plain HTTP, where the token can be read on the way; prefer an SSH tunnel"
+        )
+    console.print(f"TysirAI API on http://{escape(host)}:{port} (docs at /docs); Ctrl+C stops it")
+    serve(port=port, host=host)
+
+
+def _api_answers(port: int) -> bool | None:
+    """True when the TysirAI API answers on the port, False when nothing does, None when
+    another program does (an HTTP error or another answer: the token is never sent to it)."""
+    import urllib.error
+    import urllib.request
+
+    from tysirai.http_api import SERVICE
+
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2) as answer:
+            body = json.load(answer)
+    except urllib.error.HTTPError:  # a server that is not ours
+        return None
+    except ValueError:  # an answer that is not JSON
+        return None
+    except OSError:  # no server
+        return False
+    ours = isinstance(body, dict) and body.get("service") == SERVICE
+    return True if ours else None
+
+
+@app.command("ui")
+def ui_command(
+    port: Annotated[int, typer.Option(help="Port of the HTTP API.")] = 8000,
+    remote: Annotated[
+        bool, typer.Option(help="Open no browser; print the address and the SSH tunnel.")
+    ] = False,
+) -> None:
+    """Open the page of TysirAI in a browser; start the HTTP API in the background when it
+    does not run on the port, and stop it on exit (needs the api extra)."""
+    import subprocess
+    import sys
+    import time
+    import webbrowser
+
+    try:
+        from tysirai.http_api import token_path
+    except ImportError as exc:
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai\\[api]'")
+        raise typer.Exit(2) from None
+    started = None
+    state = _api_answers(port)
+    if state is None:
+        errors.print(f"[bold red]error[/]: another program uses port {port}; give --port")
+        raise typer.Exit(2)
+    if not state:
+        # a fixed argument list, no shell: the port is an int of the option
+        command = [sys.executable, "-m", "tysirai", "api", "--port", str(port)]
+        started = subprocess.Popen(command)  # nosemgrep
+    try:
+        deadline = time.monotonic() + 60  # the first start imports torch
+        while started is not None and not _api_answers(port):
+            if started.poll() is not None or time.monotonic() > deadline:
+                errors.print("[bold red]error[/]: the API did not start")
+                raise typer.Exit(1)
+            time.sleep(0.2)
+        try:
+            token = token_path(port).read_text(encoding="utf-8").strip()
+        except OSError:
+            errors.print(f"[bold red]error[/]: no token in {escape(str(token_path(port)))}")
+            raise typer.Exit(1) from None
+        url = f"http://localhost:{port}/ui?token={token}"
+        # typer.echo: a console would wrap the long link, which then cannot be copied
+        if remote:
+            typer.echo(f"from your machine: ssh -N -L {port}:localhost:{port} USER@HOST")
+            typer.echo(f"then open {url}")
+        else:
+            webbrowser.open(url)
+            typer.echo(f"opened {url}")
+        if started is not None:
+            console.print("the API runs until Ctrl+C")
+            started.wait()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if started is not None and started.poll() is None:  # the API this command started
+            started.terminate()
+            started.wait()
