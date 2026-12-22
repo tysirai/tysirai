@@ -79,4 +79,4 @@ tysirai runs show 32a32f926e4e2cac --remote
 ssh -N -L 5151:localhost:5151 USER@HOST
 ```
 
-The images stay on the server; only the pages of the app go through the tunnel.
+The images stay on the server: the app sends each image through the tunnel when a page shows it, and the dataset is not copied to your machine.
