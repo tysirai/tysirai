@@ -1,4 +1,5 @@
-"""More face detectors, all through OpenCV's DNN module and all with the `DETECTIONS` output.
+"""More face detectors, all with the `DETECTIONS` output: CenterFace and Ultra-Light through OpenCV's
+DNN module, RetinaFace through onnxruntime, since OpenCV 4 does not load its file (#447).
 
 1. `face.RetinaFace@1`: RetinaFace with a MobileNet-0.25 backbone (Deng et al., arXiv:1905.00641),
    5 landmarks. The file of the UniFace release `weights` (MIT), mirrored unchanged on the Hub
@@ -13,7 +14,7 @@ code (UniFace `retinaface.py` and `common.py`, CenterFace `prj-python/centerface
 Ultra-Light `detect_imgs_onnx.py`), including the non-maximum suppression of each.
 Each file is checked against its SHA-256 before it is used.
 
-Built on: OpenCV (opencv-python-headless), numpy.
+Built on: OpenCV (opencv-python-headless), onnxruntime, numpy.
 """
 
 from __future__ import annotations
@@ -45,8 +46,34 @@ __all__ = ["CenterFace", "RetinaFace", "UltraLight"]
 HOSTS = ("github", "hub")
 
 
+class _OrtNet:
+    """An onnxruntime session with the three methods of a `cv2.dnn` network that the detectors
+    use, so their code is the same with either."""
+
+    def __init__(self, path: Path) -> None:
+        import onnxruntime
+
+        # on the CPU, as cv2.dnn ran it
+        self.session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        self.input = self.session.get_inputs()[0].name
+        self.blob: np.ndarray | None = None
+
+    def setInput(self, blob: np.ndarray) -> None:  # noqa: N802  (the cv2.dnn name)
+        self.blob = blob
+
+    def getUnconnectedOutLayersNames(self) -> tuple[str, ...]:  # noqa: N802
+        return tuple(o.name for o in self.session.get_outputs())
+
+    def forward(self, names: list[str] | tuple[str, ...]) -> list[np.ndarray]:
+        blob = np.ascontiguousarray(self.blob, dtype=np.float32)  # cv2.dnn takes float32 too
+        return self.session.run(list(names), {self.input: blob})
+
+
 class _OnnxDetector(Node):
-    """An ONNX face detector run with `cv2.dnn`; subclasses give `detect`."""
+    """An ONNX face detector run with `cv2.dnn` (or onnxruntime, `runtime = "onnxruntime"`);
+    subclasses give `detect`."""
+
+    runtime: ClassVar[str] = "opencv"
 
     kind: ClassVar[str] = "external"
     fetches: ClassVar[bool] = True  # loads files of a repository by itself
@@ -89,7 +116,10 @@ class _OnnxDetector(Node):
     def load(self) -> Any:
         """The OpenCV network, created once."""
         if self._net is None:
-            self._net = _cv2().dnn.readNetFromONNX(str(self.weights()))
+            if self.runtime == "onnxruntime":
+                self._net = _OrtNet(self.weights())
+            else:
+                self._net = _cv2().dnn.readNetFromONNX(str(self.weights()))
         return self._net
 
     def external_size(self) -> dict[str, int]:
@@ -171,6 +201,8 @@ class RetinaFace(_OnnxDetector):
     """RetinaFace with a MobileNet-0.25 backbone, on the image at its own size (or downscaled
     so that its longer side is at most `max_size`). `top_k` boxes enter the suppression, at
     most `keep_top_k` leave it."""
+
+    runtime: ClassVar[str] = "onnxruntime"  # OpenCV before 5 does not load the file
 
     def __init__(
         self,
