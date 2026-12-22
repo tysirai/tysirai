@@ -22,6 +22,8 @@ tysirai ui --port 8010          # another port
    `tysirai data scan`.
 5. **Literature**: the results that papers report on a topic, filtered by dataset, metric,
    status or words ([literature tables](https://tysirai.com/literature/)).
+6. **Jobs**: start an evaluation (a board links each model without a local run to it) or any
+   other long command, follow its log, see its result, cancel it.
 
 The page shows no dataset image. The samples of a run are shown by the
 [prediction explorer](explorer.md) (`tysirai runs show RUN`).
@@ -43,8 +45,22 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
 3. A wrong request gives 400, an unknown run, board or item 404, and a failure 500; the
    answer has `error`, the message of the command line, and `problems`.
 4. Paths in a request (`validate`, `describe`, `render`) are paths on the machine of the server.
-5. This version has the functions that answer at once. The long commands (evaluate, train,
-   export, downloads, scans) come as jobs ([#495](https://github.com/tysirai/tysirai/issues/495)).
+5. The long commands (evaluate, benchmark-latency, export, train, run, doctor, the `models`
+   commands, data scan, runs merge, catalog refresh, leaderboard build) are jobs:
+
+   ```bash
+   T=$(cat ~/.tysirai/api-8000.token)
+   curl -X POST -H "Authorization: Bearer $T" -H "Content-Type: application/json" \
+     -d '{"name": "tysirai/CRNN-STR@v1", "protocol": "str/benchmark@v1", "limit": 100}' \
+     http://localhost:8000/api/jobs/evaluate        # gives the job, with its id
+   curl -H "Authorization: Bearer $T" http://localhost:8000/api/jobs/ID   # state, log, result
+   curl -X DELETE -H "Authorization: Bearer $T" http://localhost:8000/api/jobs/ID
+   ```
+
+   The body has the arguments of the command, by their names in the API reference. A job runs
+   in its own process, one at a time, and its folder `<home>/jobs/ID/` keeps its state and its
+   log, so a job outlives a restart of the API. A cancelled evaluation keeps its saved batches
+   and resumes from them when it is started again. `run` in stream mode is not a job.
 
 ## 3. Another machine
 

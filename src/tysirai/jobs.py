@@ -1,0 +1,239 @@
+"""Jobs: the long service functions, each in its own process (TYSIR.md decision 62, #495).
+
+1. A job is a folder `<home>/jobs/<id>/` (`TYSIRAI_HOME`) with `job.json` (kind, arguments,
+   state, result or error) and `log.txt` (the progress lines and everything the function
+   prints). `start` writes the folder and starts `python -m tysirai.jobs FOLDER`.
+2. A job runs in its own process: training, fidelity checks and evaluations change the state of
+   the whole process (torch seeds and deterministic mode, Accelerate, warnings), so two jobs
+   never share one. The jobs run one at a time (a lock in `<home>/jobs/`); the others wait as
+   `queued`.
+3. States: `queued`, `running`, `done`, `failed`, `cancelled`. The state is read from the
+   folder, so it survives a restart of the HTTP API. A job whose process ended without writing
+   its end (killed, out of memory) is read as `failed`.
+4. `cancel` ends the process of a job that is queued or running; an evaluation keeps the
+   batches it saved and resumes from them when it is started again (#460).
+
+Built on: filelock, subprocess, the service functions.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import inspect
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+import traceback
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from filelock import FileLock, Timeout
+
+from tysirai import service
+from tysirai.service import NotFoundError, UsageError
+
+KINDS: dict[str, tuple[str, ...]] = {
+    "evaluate": (),
+    "benchmark_latency": (),
+    "export": ("out",),
+    "train": ("recipe", "out"),
+    "run": ("pipeline",),
+    "doctor": ("stack",),
+    "models_get": (),
+    "models_rebuild": ("originals",),
+    "models_check": ("weights",),
+    "data_scan": ("paths",),
+    "runs_merge": ("source",),
+    "catalog_refresh": (),
+    "leaderboard_build": ("out", "runs"),
+}
+"""The service functions run as jobs, with the arguments that are paths (a path or a list)."""
+PROGRESS = ("evaluate", "export", "train")
+"""The functions that take a `progress` callback; their lines go to the log."""
+MAX_WAITING = 16
+"""Jobs queued or running at once; `start` refuses more."""
+LOG_TAIL = 200
+"""Lines of the log given by `get`."""
+START_GRACE = 120
+"""Seconds a queued job may take to start its process (imports) before it is read as failed."""
+ACTIVE = ("queued", "running")
+
+
+def root() -> Path:
+    from tysirai.hosts.config import home
+
+    return home() / "jobs"
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _read(folder: Path) -> dict[str, Any]:
+    data: dict[str, Any] = json.loads((folder / "job.json").read_text(encoding="utf-8"))
+    return data
+
+
+def _write(folder: Path, job: dict[str, Any]) -> None:
+    part = folder / "job.json.part"
+    part.write_text(json.dumps(job, indent=2, default=str), encoding="utf-8")
+    part.replace(folder / "job.json")  # a reader never sees half a file
+
+
+def _alive(folder: Path) -> bool:
+    """Whether the process of a job runs: it holds the lock of its folder while it lives, and
+    the system frees the lock when the process ends."""
+    try:
+        with FileLock(str(folder / "alive.lock"), timeout=0):
+            return False
+    except Timeout:
+        return True
+
+
+def _check(kind: str, args: dict[str, Any]) -> None:
+    if kind not in KINDS:
+        raise UsageError(f"kind: expected one of {', '.join(KINDS)}, got {kind!r}")
+    if kind == "run" and args.get("stream"):
+        raise UsageError("a run in stream mode is a stream session, not a job")
+    if "progress" in args or "commands" in args or "stop" in args:
+        raise UsageError("progress, commands and stop are given by the job, not as arguments")
+    try:
+        inspect.signature(getattr(service, kind)).bind(**args)
+    except TypeError as exc:
+        raise UsageError(f"{kind}: {exc}") from exc
+
+
+def start(kind: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Start a job of `kind` with the keyword arguments of its service function; returns the
+    job as `get` gives it."""
+    args = dict(args or {})
+    _check(kind, args)
+    base = root()
+    base.mkdir(parents=True, exist_ok=True)
+    with FileLock(str(base / "start.lock")):
+        waiting = [j for j in list_jobs() if j["state"] in ACTIVE]
+        if len(waiting) >= MAX_WAITING:
+            raise UsageError(f"{len(waiting)} jobs wait or run already; at most {MAX_WAITING}")
+        job_id = f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
+        folder = base / job_id
+        folder.mkdir()
+        job = {"id": job_id, "kind": kind, "args": args, "state": "queued", "created": _now()}
+        _write(folder, job)
+    with open(folder / "log.txt", "ab") as log:
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+        process = subprocess.Popen(  # nosemgrep: a fixed argument list, no shell
+            [sys.executable, "-m", "tysirai.jobs", str(folder)],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            creationflags=flags,
+            start_new_session=sys.platform != "win32",  # a job outlives the API that started it
+        )
+    # its own file: job.json is written by the process of the job from now on
+    (folder / "pid").write_text(str(process.pid), encoding="ascii")
+    return get(job_id)
+
+
+def _folder(job_id: str) -> Path:
+    base = root()
+    if not base.is_dir() or job_id not in {p.name for p in base.iterdir() if p.is_dir()}:
+        raise NotFoundError(f"no job {job_id}")  # a plain name of the folder: no path reaches out
+    return base / job_id
+
+
+def get(job_id: str) -> dict[str, Any]:
+    """A job: its record, its state, and the last lines of its log."""
+    folder = _folder(job_id)
+    job = _read(folder)
+    if job["state"] in ACTIVE and not _alive(folder):
+        time.sleep(0.2)  # the end of a job is written just before its process ends
+        job = _read(folder)
+        created = datetime.fromisoformat(job["created"])
+        late = (datetime.now(UTC) - created).total_seconds() > START_GRACE
+        ended = job["state"] == "running" or (job["state"] == "queued" and late)
+        if ended and not _alive(folder):
+            job = {**job, "state": "failed", "error": "the process of the job ended"}
+    log = folder / "log.txt"
+    lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else []
+    return {**job, "log": lines[-LOG_TAIL:], "log_lines": len(lines)}
+
+
+def list_jobs() -> list[dict[str, Any]]:
+    """The jobs, newest first, without their logs."""
+    base = root()
+    if not base.is_dir():
+        return []
+    found = []
+    for folder in sorted((p for p in base.iterdir() if p.is_dir()), reverse=True):
+        try:
+            job = get(folder.name)
+        except (OSError, ValueError, KeyError):
+            continue  # a folder being written
+        found.append({k: v for k, v in job.items() if k != "log"})
+    return found
+
+
+def cancel(job_id: str) -> dict[str, Any]:
+    """End the process of a job that is queued or running."""
+    folder = _folder(job_id)
+    job = _read(folder)
+    if job["state"] not in ACTIVE:
+        raise UsageError(f"job {job_id} is {job['state']}: nothing to cancel")
+    pid_file = folder / "pid"
+    if pid_file.is_file():
+        with contextlib.suppress(OSError, ValueError):  # it ended meanwhile
+            # Windows: TerminateProcess; elsewhere SIGTERM, which ends the process here
+            os.kill(int(pid_file.read_text(encoding="ascii")), signal.SIGTERM)
+    for _ in range(50):  # the process frees its lock when it ends
+        if not _alive(folder):
+            break
+        time.sleep(0.1)
+    current = _read(folder)
+    if current["state"] in ACTIVE:  # not ended on its own meanwhile
+        _write(folder, {**current, "state": "cancelled", "finished": _now()})
+    return get(job_id)
+
+
+def _paths(value: Any) -> Any:
+    if isinstance(value, list):
+        return [Path(v) for v in value]
+    return None if value is None else Path(value)
+
+
+def work(folder: Path) -> None:
+    """The process of one job: wait for the turn, run the function, write the end."""
+    with FileLock(str(folder / "alive.lock")):
+        job = _read(folder)
+        with FileLock(str(folder.parent / "queue.lock")):  # one job at a time
+            if _read(folder)["state"] != "queued":
+                return  # cancelled while it waited
+            _write(folder, {**_read(folder), "state": "running", "started": _now()})
+            kind, args = job["kind"], dict(job["args"])
+            for name in KINDS[kind]:
+                if name in args:
+                    args[name] = _paths(args[name])
+            if kind in PROGRESS:
+                args["progress"] = lambda line: print(line, flush=True)
+            if kind == "evaluate" and isinstance(args.get("shard"), list):
+                args["shard"] = tuple(args["shard"])
+            try:
+                result = getattr(service, kind)(**args)
+            except service.ServiceError as exc:
+                end = {"state": "failed", "error": str(exc), "problems": exc.problems}
+            except Exception as exc:  # every failure ends the job with its message
+                traceback.print_exc()
+                end = {"state": "failed", "error": f"{type(exc).__name__}: {exc}"}
+            else:
+                end = {"state": "done", "result": result}
+            current = _read(folder)
+            if current["state"] == "running":  # not cancelled meanwhile
+                _write(folder, {**current, **end, "finished": _now()})
+
+
+if __name__ == "__main__":
+    work(Path(sys.argv[1]))

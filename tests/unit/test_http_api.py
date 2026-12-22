@@ -30,10 +30,12 @@ ENDPOINTS = {
     "runs list": "GET /api/runs",
     "catalog status": "GET /api/catalog",
 }
-JOBS = {  # long commands: jobs of #495
-    "evaluate", "benchmark-latency", "export", "train", "run", "doctor", "models get",
-    "models rebuild", "models check", "data scan", "runs merge", "catalog refresh",
-    "leaderboard build",
+JOBS = {  # long commands: jobs (POST /api/jobs/{kind})
+    "evaluate": "evaluate", "benchmark-latency": "benchmark_latency", "export": "export",
+    "train": "train", "run": "run", "doctor": "doctor", "models get": "models_get",
+    "models rebuild": "models_rebuild", "models check": "models_check", "data scan": "data_scan",
+    "runs merge": "runs_merge", "catalog refresh": "catalog_refresh",
+    "leaderboard build": "leaderboard_build",
 }  # fmt: skip
 LAUNCHERS = {"mcp", "runs show", "api", "ui"}
 
@@ -53,9 +55,16 @@ def commands(group: typer.Typer, prefix: str = "") -> set[str]:
 
 def test_every_command_has_its_place() -> None:
     every = commands(cli)
-    placed = set(ENDPOINTS) | JOBS | LAUNCHERS
+    placed = set(ENDPOINTS) | set(JOBS) | LAUNCHERS
     assert every - placed == set(), "a command without an endpoint, a job or a launcher"
     assert placed - every == set(), "a place for a command that is gone"
+
+
+def test_every_job_kind_is_a_job() -> None:
+    from tysirai import jobs
+
+    assert set(JOBS.values()) == set(jobs.KINDS)
+    assert all(callable(getattr(service, kind)) for kind in jobs.KINDS)
 
 
 def test_every_endpoint_of_the_table_exists(client: TestClient) -> None:

@@ -272,6 +272,6 @@ This product includes icon artwork from the following project:
 - Rune Icons (https://runeicons.com, https://github.com/Runeicons/runeicons)
   Copyright (c) 2026 Rune Icons Team
   The icons are licensed under the Apache License, Version 2.0.
-  Used in src/tysirai/ui/index.html (eight outline icons of public/normal/: layout-grid,
-  chart-bar, activity, folder, book-bookmark, link, link-2, search), with the stroke color
-  set to the color of the text and the size to 16 pixels.
+  Used in src/tysirai/ui/index.html (nine outline icons of public/normal/: layout-grid,
+  chart-bar, activity, folder, book-bookmark, link, link-2, search, play), with the stroke
+  color set to the color of the text and the size to 16 pixels.

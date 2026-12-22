@@ -12,8 +12,9 @@
    token is checked before the body of a request is read, and a body is at most `MAX_BODY`.
 3. The server listens on 127.0.0.1 unless another host is given; it speaks plain HTTP, so
    another machine reaches it through an SSH tunnel. It sends no dataset image.
-4. This version has the read functions; the long commands (evaluate, train, export, downloads,
-   scans) come as jobs (#495).
+4. The long commands (evaluate, train, export, downloads, scans) are jobs (`tysirai.jobs`):
+   `POST /api/jobs/{kind}` starts one with the arguments of its service function, `GET
+   /api/jobs/{id}` gives its state, log and result, `DELETE /api/jobs/{id}` cancels it.
 
 Built on: FastAPI, uvicorn (the `api` extra).
 """
@@ -192,6 +193,30 @@ def create_app(token: str) -> FastAPI:
         if body.format not in ("dot", "mermaid"):
             raise UsageError("format: dot or mermaid (images are written by the command line)")
         return service.render(Path(body.path), body.format)
+
+    @app.post("/api/jobs/{kind}", status_code=202)
+    def start_job(kind: str, args: dict[str, Any] | None = None) -> Any:
+        from tysirai import jobs
+
+        return jobs.start(kind, args or {})
+
+    @app.get("/api/jobs")
+    def list_jobs() -> Any:
+        from tysirai import jobs
+
+        return jobs.list_jobs()
+
+    @app.get("/api/jobs/{job_id}")
+    def job(job_id: str) -> Any:
+        from tysirai import jobs
+
+        return jobs.get(job_id)
+
+    @app.delete("/api/jobs/{job_id}")
+    def cancel_job(job_id: str) -> Any:
+        from tysirai import jobs
+
+        return jobs.cancel(job_id)
 
     @app.get("/ui", include_in_schema=False)
     def page(request: Request) -> Any:
