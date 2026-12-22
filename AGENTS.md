@@ -46,6 +46,8 @@ env -u UV_NO_SYNC uv run --isolated --only-group docs zensical build --strict   
    the issues (maintainers and their agents; the project is edited with an org account). Every
    issue of this repository is an item of the project, added when it is opened. Its Status
    follows the work: Todo, In progress (a branch or a running job), In review (a pull request
-   is open), On hold (`needs a user`, or parked), Done (closed). Change the Status in the step
-   that changes the work, for example `gh project item-add 1 --owner tysirai --url ISSUE_URL`
-   when opening an issue, and check the project before a status report or a release.
+   is open), On hold (`needs a user`, or parked), Done (closed); when several apply, the later
+   one in this list wins. Change the Status in the step that changes the work, for example
+   `gh project item-add 1 --owner tysirai --url ISSUE_URL` when opening an issue. Before a
+   status report or a release, compare the project with the issues and their pull requests,
+   and fix what differs: issues opened by others that are missing, and stale statuses.
