@@ -1,0 +1,16 @@
+# Environment variables
+
+TysirAI reads six environment variables. Each one replaces a default or a setting of
+`config.yaml`; none is needed for a normal use.
+
+| Variable | What it sets | Default | Page |
+|---|---|---|---|
+| `TYSIRAI_HOME` | The TysirAI folder: `config.yaml`, the run store and the other local state. | `~/.tysirai` | [Datasets](../guides/data.md) |
+| `TYSIRAI_CACHE` | The folder for fetched items: models, datasets, cached prefixes and features. | The user cache folder of the platform | [Using a published model](../start/using-models.md) |
+| `TYSIRAI_RUNS` | The run store. | `<TYSIRAI_HOME>/runs` | [Evaluation](../guides/evaluation.md) |
+| `TYSIRAI_CATALOG` | The catalog in use; it replaces `catalog` of `config.yaml`. A Hub repository (`tysirai/catalog@v4`) or a local folder (`file:///path/to/catalog`). | `tysirai/catalog` | [Datasets](../guides/data.md) |
+| `TYSIRAI_LITERATURE` | The address of the literature tables, or a local build (`file:///path/to/build`). | `https://tysirai.com/literature` | [MCP server](../guides/mcp.md) |
+| `TYSIRAI_MLFLOW_EXPERIMENT` | The MLflow experiment of training runs. | `tysirai` | [Training](../guides/training.md) |
+
+The variables of the libraries below TysirAI keep their meaning, for example `HF_TOKEN`,
+`HF_HOME` and `HF_HUB_OFFLINE` for the Hugging Face Hub, and `MLFLOW_TRACKING_URI` for MLflow.

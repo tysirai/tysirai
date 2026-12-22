@@ -39,6 +39,7 @@ nav = [
   ] },
   { "Reference" = [
     "reference/cli.md",
+    "reference/environment.md",
     "reference/graph-format.md",
     "reference/model-cards.md",
     "reference/dataset-cards.md",
