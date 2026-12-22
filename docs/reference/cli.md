@@ -37,4 +37,4 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 
 | Command | What it does | Page |
 |---|---|---|
-| `tysirai mcp` | Start the MCP server: search, describe, run and validate as tools (needs the `mcp` extra). | [MCP server](../guides/mcp.md) |
+| `tysirai mcp` | Start the MCP server: catalogs, models and literature tables as tools (needs the `mcp` extra). | [MCP server](../guides/mcp.md) |

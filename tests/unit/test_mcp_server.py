@@ -135,7 +135,7 @@ def test_the_server_through_the_sdk_client(root: Path) -> None:
             return {t.name for t in listed.tools}, (result, refused)
 
     names, (result, refused) = asyncio.run(call())
-    assert names == {"search", "describe", "run", "validate", "compose"}
+    assert names == {"search", "describe", "run", "validate", "compose", "literature"}
     assert not result.is_error
     answer = json.loads(result.content[0].text)
     assert answer["results"][0]["outputs"]["score"] == pytest.approx([10.0])
@@ -651,3 +651,48 @@ def test_a_hub_that_cannot_be_reached_gives_a_host_error(
     monkeypatch.setattr(tysirai.hosts.resolver, "open_hosts", lambda: [host])
     licenses, unknown = _model_licenses("tysirai/x@v1")  # one model fails, the search goes on
     assert licenses is None and unknown == "the host cannot be read"
+
+
+def test_literature_reads_the_published_tables(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    build = tmp_path / "build"
+    build.mkdir()
+    index = {"schema": "literature-index/1", "topics": [{"topic": "age", "file": "age.json"}]}
+    (build / "index.json").write_text(json.dumps(index), encoding="utf-8")
+    row = {"dataset": "A-Age", "metric": "mae", "status": "not_covered", "checked": False}
+    table = {
+        "schema": "literature-table/1",
+        "coverage": {"papers": 3},
+        "papers": [
+            {"id": "age/p1", "year": 2018, "title": "Deep expectation"},
+            {"id": "age/p2", "year": 2020, "title": "Rank consistent"},
+            {"id": "age/p3", "year": 2021, "title": "A survey"},  # a review: no result
+        ],
+        "results": [
+            {**row, "paper": "age/p1", "value": 3.0, "source": "Table 2"},
+            {**row, "paper": "age/p2", "value": 2.5, "source": "Table 1", "dataset": "B-Age"},
+            {**row, "paper": "age/p2", "value": 80.0, "source": "Table 1", "metric": "cs@5"},
+        ],
+    }
+    (build / "age.json").write_text(json.dumps(table), encoding="utf-8")
+    (build / "old.json").write_text(json.dumps({"schema": "other/1"}), encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_LITERATURE", build.as_uri())
+    tools = Tools([root])
+    assert tools.literature() == index
+    everything = tools.literature("age")
+    assert everything["total"] == 3 and set(everything["papers"]) == {"age/p1", "age/p2"}
+    assert everything["coverage"] == {"papers": 3}
+    assert [r["value"] for r in tools.literature("age", dataset="A-Age")["results"]] == [3.0, 80.0]
+    assert [r["value"] for r in tools.literature("age", metric="cs@5")["results"]] == [80.0]
+    assert [r["value"] for r in tools.literature("age", year=2018)["results"]] == [3.0]
+    assert tools.literature("age", status="reproduced")["total"] == 0
+    assert tools.literature("age", query="rank table")["total"] == 2  # words of the paper too
+    cut = tools.literature("age", limit=1)
+    assert cut["total"] == 3 and len(cut["results"]) == 1 and set(cut["papers"]) == {"age/p1"}
+    with pytest.raises(ToolError, match="topic"):
+        tools.literature("../age")  # a topic never shapes the address
+    with pytest.raises(ToolError, match="cannot be read"):
+        tools.literature("missing")
+    with pytest.raises(ToolError, match="not a literature-table/1"):
+        tools.literature("old")

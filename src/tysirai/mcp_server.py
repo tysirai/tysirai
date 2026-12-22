@@ -22,9 +22,14 @@ Tools of the first version:
    TensorFlow Lite in the background, checked on its fidelity set, into `exports/<job>/` under
    the first root; `run_status` reads its progress and its manifest.
 
+9. `literature`: the results that papers report on a topic (TYSIR.md 9.5), by dataset, metric,
+   year, status or words, each with its paper, its source, its `checked` flag and, when a
+   board has the model, our value. The values are copied from papers, not run here.
+
 Rules (7.7, items 5 and 6): `trust_code` is always false; a model name must be pinned
 (`org/name@v1`, `hf://org/name@v1`) or a `file://` folder under a root; files are read only
-under the `--root` folders and no URL is fetched; nothing is trained or published, and nothing
+under the `--root` folders and no URL of the agent is fetched (the literature tables are read
+from one fixed address, `LITERATURE`); nothing is trained or published, and nothing
 is written except the run folders of `evaluate`, the session folders of the stream
 sessions (`streams/<session>/` under the first root) and the export folders
 (`exports/<job>/` under the first root) when they are allowed. Over HTTP the
@@ -33,16 +38,18 @@ server binds to the local machine only, since it has no authentication.
 The tools are plain methods of `Tools`, so they are tested without a transport; `build_server`
 registers them on the `MCPServer` of the official SDK.
 
-Built on: mcp (MCPServer), tysirai.api (fetch, load), the catalogs, pillow.
+Built on: mcp (MCPServer), tysirai.api (fetch, load), the catalogs, pillow, urllib.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import os
 import queue
 import re
 import threading
+import urllib.request
 import uuid
 from collections.abc import Callable
 from dataclasses import asdict
@@ -65,6 +72,12 @@ MAX_LINES = 1000
 MAX_COMMANDS = 64
 """Live commands that may wait for the pipeline of a session; a later one is refused."""
 """Evaluations queued or running at once; `evaluate` refuses more."""
+
+LITERATURE = "https://tysirai.com/literature"
+"""Where the literature tables are published (the build of `tysirai/literature`); the setting
+`TYSIRAI_LITERATURE` names another address or a local build (`file:///path/to/build`)."""
+MAX_REPORTED = 200
+"""Reported results in one answer of `literature`; the answer gives the total."""
 
 MAX_STACKS = 8
 """Stacks built by `compose` and kept for `run`; the oldest is dropped past this number."""
@@ -151,6 +164,43 @@ class Tools:
             if card is None
             else card.model_dump(mode="json", exclude={"files", "fidelity"}),
             "ports": [asdict(s) for s in slots],
+        }
+
+    def literature(
+        self,
+        topic: str | None = None,
+        dataset: str | None = None,
+        metric: str | None = None,
+        year: int | None = None,
+        status: str | None = None,
+        query: str = "",
+        limit: int = 50,
+    ) -> dict[str, Any]:
+        """The topics of the literature tables, or the reported results of one topic that pass
+        every filter, with their papers."""
+        if topic is None:
+            return _literature("index.json", "literature-index/1")
+        if not re.fullmatch(r"[a-z0-9-]+", topic):  # the name goes into the address
+            raise ToolError(f"topic: expected a name like 'age', got {topic!r}")
+        table = _literature(f"{topic}.json", "literature-table/1")
+        papers = {p["id"]: p for p in table["papers"]}
+        words = query.lower().split()
+        found = [
+            r
+            for r in table["results"]
+            if (dataset is None or r["dataset"] == dataset)
+            and (metric is None or r["metric"] == metric)
+            and (year is None or papers[r["paper"]]["year"] == year)
+            and (status is None or r["status"] == status)
+            and all(w in json.dumps([r, papers[r["paper"]]]).lower() for w in words)
+        ]
+        shown = found[: max(1, min(limit, MAX_REPORTED))]
+        return {
+            "topic": topic,
+            "coverage": table["coverage"],
+            "total": len(found),
+            "results": shown,
+            "papers": {i: papers[i] for i in dict.fromkeys(r["paper"] for r in shown)},
         }
 
     # --- run -------------------------------------------------------------------------------
@@ -916,6 +966,19 @@ def _model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
     return card.licenses.model_dump(mode="json"), None
 
 
+def _literature(name: str, schema: str) -> dict[str, Any]:
+    """A file of the published literature tables, checked for its schema."""
+    base = (os.environ.get("TYSIRAI_LITERATURE") or LITERATURE).rstrip("/")
+    try:
+        with urllib.request.urlopen(f"{base}/{name}", timeout=30) as response:
+            doc = json.load(response)
+    except (OSError, ValueError) as exc:
+        raise ToolError(f"the literature table {name} cannot be read from {base}") from exc
+    if not isinstance(doc, dict) or doc.get("schema") != schema:
+        raise ToolError(f"the literature table {name} is not a {schema} document")
+    return doc
+
+
 def _items() -> list[dict[str, Any]]:
     """The searchable records of the catalogs: datasets, protocols, boards and board models."""
     from tysirai.catalog.source import core_root
@@ -992,7 +1055,7 @@ def build_server(
     allow_stream: bool = False,
     allow_export: bool = False,
 ) -> Any:
-    """The `MCPServer` with the five tools, for the files under `roots`, one tool for each
+    """The `MCPServer` with the six base tools, for the files under `roots`, one tool for each
     pinned model of `expose` (loaded now, so a wrong name stops the start), and `evaluate` and
     `run_status` when `allow_evaluate` is set, the stream session tools when `allow_stream`
     is set, and `export` (with `run_status`) when `allow_export` is set."""
@@ -1021,6 +1084,8 @@ def build_server(
             "boards, describe to read a card and the ports of a model, run to apply a pinned "
             "model to image files under the server's roots, validate to check a graph, and "
             "compose to build a stack of components that run then takes. "
+            "Use literature for the results that papers report on a topic: they are copied "
+            "from papers, not run here, and checked says whether a person compared the value. "
             "Every run result carries the licenses of the model: some are non-commercial."
         ),
     )
@@ -1060,7 +1125,27 @@ def build_server(
         component; else the errors."""
         return answer(lambda: tools.compose(path, document, slots))
 
-    taken = {"search", "describe", "run", "validate", "compose"}
+    @server.tool()
+    def literature(
+        topic: str | None = None,
+        dataset: str | None = None,
+        metric: str | None = None,
+        year: int | None = None,
+        status: str | None = None,
+        query: str = "",
+        limit: int = 50,
+    ) -> dict:
+        """Results that papers report, copied from the papers and not run here. Without `topic`:
+        the topics. With `topic` (age): the results filtered by `dataset` (MORPH-II-Age), `metric`
+        (mae, cs@5, accuracy), `year` of the paper, `status` (reproduced, differs,
+        not_comparable, not_on_board, no_board, not_covered) and `query` (words that must all
+        appear), up to `limit`; `total` counts all that match and `papers` describes the papers
+        of the results. Each result has its `source`, the protocol the paper states, `checked`
+        (false: no person compared it with the paper yet) and `ours` when a board has the model.
+        Values under different stated protocols are not comparable."""
+        return answer(lambda: tools.literature(topic, dataset, metric, year, status, query, limit))
+
+    taken = {"search", "describe", "run", "validate", "compose", "literature"}
     if allow_evaluate or allow_export:
         taken.add("run_status")
 

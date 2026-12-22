@@ -1149,7 +1149,7 @@ def mcp_command(
         ),
     ] = False,
 ) -> None:
-    """Start the MCP server: search, describe, run and validate as tools (needs the mcp extra)."""
+    """Start the MCP server: catalogs, models and literature tables as tools (needs the mcp extra)."""
     from tysirai.mcp_server import ToolError, build_server
 
     try:
