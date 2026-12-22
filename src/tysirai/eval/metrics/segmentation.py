@@ -47,7 +47,8 @@ def hd95(prediction: np.ndarray, label: np.ndarray) -> float:
         from scipy.ndimage import binary_erosion, distance_transform_edt
     except ImportError as exc:  # pragma: no cover - depends on the environment
         raise ImportError("HD95 needs scipy: pip install 'tysirai[seg]'") from exc
-    borders = [mask & ~binary_erosion(mask) for mask in (prediction, label)]
+    masks = [np.asarray(mask, dtype=bool) for mask in (prediction, label)]  # 0/255 too
+    borders = [mask & ~binary_erosion(mask) for mask in masks]
     distances = [  # from each pixel of one border to the nearest pixel of the other border
         distance_transform_edt(~other)[border] for border, other in (borders, reversed(borders))
     ]

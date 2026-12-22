@@ -67,6 +67,7 @@ def test_hd95_has_the_values_of_medpy() -> None:
     assert hd95(a, c) == pytest.approx(10.059126028197399)
     assert hd95(b, c) == pytest.approx(14.244100608297504)
     assert hd95(c, b) == pytest.approx(14.244100608297504)
+    assert hd95(a.astype(np.uint8) * 255, c.astype(np.uint8)) == pytest.approx(10.059126028197399)
 
 
 def test_empty_masks_and_pooled_values() -> None:
