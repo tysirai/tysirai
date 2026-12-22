@@ -4,6 +4,99 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-22
+
+A finishing release (TYSIR decision 58): no new topic. Chest X-ray and medical VQA are finished,
+the documentation is grouped per pack, and the decisions on stability and contributions are public.
+
+### Added
+
+- Medical VQA board and Space (#421, #433, #435, #440, [medical VQA results](docs/packs/medvqa/results.md)):
+  the boards `medvqa-vqa-rad` and `medvqa-slake`, snapshot `2026.1`, with the five VLMs zero-shot;
+  the Space tysirai/Medical-VQA-Leaderboard shows both boards. The model-index of the five models
+  holds the scores of both boards, and the Hub collection "TysirAI medical VQA" holds the Space,
+  the results, the models and the cards of VQA-RAD and SLAKE.
+- Chest X-ray board snapshot `2026.2` (#407, #408, [chest X-ray results](docs/packs/cxr/results.md)):
+  `RAD-DINO-NIH-CXR@v2`, whose v2 cards list NIH ChestX-ray14 among the pretraining data, so its
+  row marks the training overlap. The zero-shot VLM table of the chest X-ray page has the
+  LLaVA-NeXT-Mistral-7B row, mean AUROC 0.540, run on an NVIDIA A100 (#392, #466).
+- Retina pack, encoder nodes (#405): `retina.FLAIRPreprocess@1`, `retina.FLAIRVision@1` and
+  `retina.RETFound@1`, and the task `medical/retina/embedding`. The probes follow with the datasets
+  (#399, v0.1.6).
+- Documentation grouped by section and by pack, with redirects from the old addresses (#417,
+  #439, #441): every pack has its page, its results page where it has a board, and its dataset
+  licenses page; the licenses pages of the medical and blink packs are written from the cards by
+  `scripts/dataset_licenses.py`, checked in CI.
+- Stability of the packs and what 1.0 freezes (#413, [stability](docs/reference/stability.md), Sections 5
+  and 6); the README states the common format and when a model is reimplemented (#415).
+- Contributions under the DCO, checked in CI, and owners per pack in CODEOWNERS (#414).
+- A board spread over several machines ([evaluation](docs/guides/evaluation.md), Section 3, #438).
+- Prediction explorer (#424, #444, [prediction explorer](docs/guides/explorer.md)): `tysirai runs show
+  RUN [--compare RUN2]` opens the samples of a run in the FiftyOne app, with labels, predictions and
+  per-sample metric values, from the local copy of each dataset; `--remote` serves it on a GPU server
+  for an SSH tunnel. Extra `ui`; with `face`, pip installs OpenCV 4 (#447, #453).
+- Sharded evaluation (#431, #443, #446): `tysirai evaluate ... --shard I/N`, one process per GPU;
+  the last shard completes the run, the same run as one made in one piece. On several machines,
+  `tysirai runs merge` also copies the finished shard files of another store.
+- Training curves in MLflow (#427, #448, [training](docs/guides/training.md), Section 3.2):
+  `tysirai train --track mlflow` logs the recipe, the loss and learning rate per step and the
+  validation scores per epoch, to a tracking server or to a local database; a resume goes on in
+  the same MLflow run. Extra `mlflow`; with it, the lock keeps `python-dateutil` below 3.
+- Samples tab on the STR board Space (#423, #451): how many of the 30 ranked models read each
+  sample, the samples that no model reads with each model's reading, and the errors of each model
+  by type, from `samples.json` of the results dataset (`scripts/sample_views.py`); no label and no
+  image is shown.
+- STR demo in the browser (#423, #456, [export](docs/guides/export.md), Section 7): the Space
+  tysirai/STR-Demo reads a word with the ONNX file of `tysirai/CRNN-STR@v1` (tysirai/CRNN-STR-ONNX)
+  in ONNX Runtime Web; its code and the notebook that checks it against the Python steps are in
+  tysirai/examples, `str/`.
+- Mermaid diagrams of graph files in the docs (#423, #449), written by `scripts/graph_diagrams.py`
+  and checked in CI: the quickstart, the STR and blink pack pages.
+- Single-label metric `quadratic_kappa`, for ordered classes (#399, #442).
+- `scripts/board_cards.py` takes several results datasets, for models on more than one board (#435).
+- MCP tool `literature` (#465, part of #462, [MCP](docs/guides/mcp.md)): the results that papers report
+  for a topic, read from the tables of tysirai/literature and filtered by dataset, metric, year,
+  status and text; `TYSIRAI_LITERATURE` names another address or a local build.
+- The TysirAI logo in the README, the documentation site and the board Spaces (#457, #458).
+- The README links the examples repository tysirai/examples (#454); releasing moves the pins of its
+  notebooks to the new version (#455).
+
+### Changed
+
+- The upstream files that `scripts/retina_encoders.py` runs are pinned to a commit and a SHA-256,
+  every third-party action is pinned to a commit, and Dependabot updates the pins (#419).
+- The workflows and the GitHub Action use checkout 7, setup-uv 10, cache 6, upload-artifact 7 and
+  download-artifact 8 (#432). These run on Node.js 24: a self-hosted runner of the TysirAI action
+  needs Actions Runner 2.327.1 or later.
+- `server.json` keeps the version of `pyproject.toml`, checked by a test (#422).
+- AGENTS.md: the roadmap project follows every issue and pull request (#463).
+- The face nodes run on OpenCV 4.14 or 5 (#447, #453): RetinaFace through onnxruntime, since
+  OpenCV 4 does not load its file, and CenterFace with a new network per input size on OpenCV 4.
+  The four detectors give the published WIDER FACE scores on both. The `face` extra adds
+  onnxruntime; the lock keeps it on OpenCV 5.
+
+### Fixed
+
+- Two processes fetching the same model version share the finished copy instead of failing on
+  the rename (#430).
+- Board Spaces drop the replies of a board that is no longer selected, clear it on a switch, and
+  stop a request after 30 s (#436).
+- In a source checkout, the version recorded by runs, model folders and exports is that of
+  `pyproject.toml`, not of an old editable install (#437). Published rows that record an old
+  version: the histopathology boards, snapshot `2026.2` (`0.0.5`), and the six rows of chest X-ray
+  snapshot `2026.1` and the four retina encoders (`0.1.2`). Their values are right.
+- The age pack requires the `vlm` extra, which installs `transformers` for the FairFace age
+  classifier: `pip install "tysirai[vision,face,vlm]"` runs the face and age stack (#459, #461).
+- The Space card of medical VQA fits the 60 characters of the Hub (#434).
+- Documentation: the probe holdout counts images; when a single-label AUROC resample stops a
+  build (#398); the gated histopathology encoders are meant for a GPU (#406).
+
+### Release test
+
+All 25 board models (chest X-ray 7, histopathology CRC 9 and PCam 9) were run again in a fresh
+run store on a GPU server: every row matches the published rows, the largest difference is
+1.39e-04, and no rank changes.
+
 ## [0.1.4] - 2026-12-21
 
 ### Added
