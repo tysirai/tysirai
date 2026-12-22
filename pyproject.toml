@@ -153,3 +153,7 @@ ignore_errors = true  # the authors' code, kept as written
 testpaths = ["tests"]
 addopts = "-ra"
 markers = ["network: needs the network and a Hugging Face token (TYSIRAI_HF_TEST=1)"]
+
+[tool.coverage.report]
+# 89% on main at the time it was set (Linux, Python 3.13); raise it as tests are added (#487)
+fail_under = 88

@@ -37,7 +37,7 @@ jobs:
     if: github.event_name == 'pull_request' && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           fetch-depth: 0
       - name: Every commit has a Signed-off-by line
@@ -81,6 +81,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
         python: ["3.11", "3.13"]
+        include:  # the middle version on Linux only, to keep the Windows minutes
+          - os: ubuntu-latest
+            python: "3.12"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -111,7 +114,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: .zoo-cache
-          key: zoo-${{ hashFiles('boards/*.yaml') }}
+          key: zoo-${{ hashFiles('catalog/boards/*.yaml', 'tests/zoo/**') }}  # the models of the boards
       - run: uv run pytest tests/zoo -p no:cacheprovider
 
   action:
