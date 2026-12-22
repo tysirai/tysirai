@@ -51,6 +51,7 @@ nav = [
     "reference/leaderboards.md",
     "reference/fidelity.md",
     "reference/stability.md",
+    "reference/dependencies.md",
   ] },
   { "Packs" = [
     { "Scene text recognition" = [
