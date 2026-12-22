@@ -45,6 +45,10 @@ the documentation is grouped per pack, and the decisions on stability and contri
   sample, the samples that no model reads with each model's reading, and the errors of each model
   by type, from `samples.json` of the results dataset (`scripts/sample_views.py`); no label and no
   image is shown.
+- STR demo in the browser (#423, #456, [export](docs/guides/export.md), Section 7): the Space
+  tysirai/STR-Demo reads a word with the ONNX file of `tysirai/CRNN-STR@v1` (tysirai/CRNN-STR-ONNX)
+  in ONNX Runtime Web; its code and the notebook that checks it against the Python steps are in
+  tysirai/examples, `str/`.
 - Mermaid diagrams of graph files in the docs (#423, #449), written by `scripts/graph_diagrams.py`
   and checked in CI: the quickstart, the STR and blink pack pages.
 - Single-label metric `quadratic_kappa`, for ordered classes (#399, #442).
