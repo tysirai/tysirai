@@ -32,12 +32,13 @@ The page shows no dataset image. The samples of a run are shown by the
 
 ```bash
 tysirai api --port 8000
-curl -H "Authorization: Bearer $(cat ~/.tysirai/api.token)" http://localhost:8000/api/runs
+curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhost:8000/api/runs
 ```
 
 1. Every call needs the token of the server, except `GET /api/health`. The token is made at
-   start and written to `<home>/api.token` (`TYSIRAI_HOME`, default `~/.tysirai`); it is
-   removed when the server stops. The page gets it from the link that `tysirai ui` opens.
+   start and written to `<home>/api-PORT.token` (`TYSIRAI_HOME`, default `~/.tysirai`), one
+   file per port; it is removed when the server stops. The token is checked before a request
+   body is read, and a body is at most 10 MB. The page gets it from the link that `tysirai ui` opens.
 2. The endpoints and their arguments are listed at `/docs` (OpenAPI).
 3. A wrong request gives 400, an unknown run, board or item 404, and a failure 500; the
    answer has `error`, the message of the command line, and `problems`.
@@ -58,4 +59,4 @@ ssh -N -L 8000:localhost:8000 USER@HOST
 ```
 
 `tysirai api --host 0.0.0.0` opens the API to other machines of the network, with a warning:
-anyone who has the token can then call it.
+the API speaks plain HTTP, so the token can be read on the network: prefer the SSH tunnel.

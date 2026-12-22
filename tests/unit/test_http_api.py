@@ -67,8 +67,11 @@ def test_every_endpoint_of_the_table_exists(client: TestClient) -> None:
 
 def test_a_call_needs_the_token(client: TestClient) -> None:
     bare = TestClient(client.app)
-    assert bare.get("/api/health").json()["status"] == "ok"  # the health check is open
-    assert bare.get("/api/runs").status_code == 401
+    health = bare.get("/api/health").json()  # the health check is open
+    assert health["status"] == "ok" and health["service"] == "tysirai"
+    refused = bare.get("/api/runs")
+    assert refused.status_code == 401 and refused.json()["error"].startswith("a token")
+    assert bare.get("/ui", params={"token": "t\u00e9st"}).status_code == 401  # not a 500
     assert bare.get("/api/runs", headers={"Authorization": "Bearer wrong"}).status_code == 401
     assert bare.get("/ui").status_code == 401
     assert bare.get("/ui?token=wrong").status_code == 401
@@ -79,6 +82,8 @@ def test_the_page_link_sets_a_cookie(client: TestClient) -> None:
     answer = bare.get(f"/ui?token={TOKEN}", follow_redirects=False)
     assert answer.status_code == 303 and answer.headers["location"] == "/ui"
     assert bare.cookies.get(COOKIE) == TOKEN
+    cookie = answer.headers["set-cookie"].lower()
+    assert "httponly" in cookie and "samesite=strict" in cookie
     page = bare.get("/ui")
     assert page.status_code == 200 and "<title>TysirAI</title>" in page.text
     assert bare.get("/api/runs").status_code == 200  # the cookie stands for the header
@@ -116,10 +121,31 @@ def test_graphs_by_file_or_document(
     assert client.post("/api/describe", json={"path": str(file)}).json()["slots"]
     text = client.post("/api/render", json={"path": str(file)}).json()["text"]
     assert text.startswith("flowchart")
+    assert all(node in text for node in classifier_doc["nodes"])
     assert client.post("/api/render", json={"path": str(file), "format": "png"}).status_code == 400
+
+
+def test_wrong_requests_have_the_error_shape(client: TestClient) -> None:
+    wrong = client.get("/api/literature", params={"year": "soon"})
+    assert wrong.status_code == 400 and wrong.json()["error"] == "invalid request"
+    assert any("year" in p for p in wrong.json()["problems"])
+    big = client.post("/api/validate", content=b"{}", headers={"Content-Length": "999999999"})
+    assert big.status_code == 413
 
 
 def test_the_token_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
-    path = write_token("abc")
-    assert path == token_path() and path.read_text(encoding="utf-8") == "abc"
+    path = write_token("abc", 8000)
+    assert path == token_path(8000) and path.read_text(encoding="utf-8") == "abc"
+    assert token_path(8001) != path  # one file per port
+
+
+def test_the_launcher_knows_a_free_port() -> None:
+    import socket
+
+    from tysirai.cli.main import _api_answers
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    assert _api_answers(port) is False  # nothing answers there

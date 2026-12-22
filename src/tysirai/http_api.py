@@ -8,8 +8,10 @@
    (the message) and `problems`.
 2. Every call needs the token of the server, except `GET /api/health`: the header
    `Authorization: Bearer TOKEN`, or the cookie that `GET /ui?token=TOKEN` sets for the page.
-   The token is made at start and written to `<home>/api.token` (`TYSIRAI_HOME`).
-3. The server listens on 127.0.0.1 unless another host is given. It sends no dataset image.
+   The token is made at start and written to `<home>/api-PORT.token` (`TYSIRAI_HOME`); the
+   token is checked before the body of a request is read, and a body is at most `MAX_BODY`.
+3. The server listens on 127.0.0.1 unless another host is given; it speaks plain HTTP, so
+   another machine reaches it through an SSH tunnel. It sends no dataset image.
 4. This version has the read functions; the long commands (evaluate, train, export, downloads,
    scans) come as jobs (#495).
 
@@ -23,28 +25,34 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from tysirai import __version__, service
 from tysirai.service import NotFoundError, ServiceError, UsageError
 
-TOKEN_FILE = "api.token"
 COOKIE = "tysirai_token"
+MAX_BODY = 10 * 1024 * 1024
+"""Bytes of a request body; a graph document is far smaller."""
+SERVICE = "tysirai"
+"""The name in the health answer, so `tysirai ui` knows the server is ours."""
 PAGE = Path(__file__).parent / "ui" / "index.html"
 
 
-def token_path() -> Path:
-    """Where the running server keeps its token, read by `tysirai ui` and by scripts."""
+def token_path(port: int) -> Path:
+    """Where the server on `port` keeps its token, read by `tysirai ui` and by scripts; one
+    file per port, so two servers of one home do not take each other's token."""
     from tysirai.hosts.config import home
 
-    return home() / TOKEN_FILE
+    return home() / f"api-{port}.token"
 
 
-def write_token(token: str) -> Path:
+def write_token(token: str, port: int) -> Path:
     """Write the token, readable by the user only (where the system has such rights)."""
-    path = token_path()
+    path = token_path(port)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(token, encoding="utf-8")
     os.chmod(path, 0o600)
@@ -74,13 +82,42 @@ def create_app(token: str) -> FastAPI:
         description="The service functions of TysirAI (TYSIR.md decision 62).",
     )
 
-    def check(request: Request) -> None:
-        given = request.cookies.get(COOKIE)
+    def allowed(given: str | None) -> bool:
+        # bytes: compare_digest refuses str with characters outside ASCII
+        return given is not None and secrets.compare_digest(given.encode(), token.encode())
+
+    def given_token(request: Request) -> str | None:
         header = request.headers.get("authorization", "")
         if header.lower().startswith("bearer "):
-            given = header[7:].strip()
-        if not given or not secrets.compare_digest(given, token):
-            raise HTTPException(401, "a token is needed: Authorization: Bearer TOKEN")
+            return header[7:].strip()
+        return request.cookies.get(COOKIE)
+
+    def refused(status: int, message: str) -> JSONResponse:
+        return JSONResponse({"error": message, "problems": []}, status_code=status)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next: Any) -> Response:
+        """The token and the size of the body, before the body is read."""
+        path = request.url.path
+        if path.startswith("/api/") and path != "/api/health":
+            if not allowed(given_token(request)):
+                return refused(401, "a token is needed: Authorization: Bearer TOKEN")
+            size = request.headers.get("content-length", "0")
+            if not size.isdigit() or int(size) > MAX_BODY:
+                return refused(413, f"a request body is at most {MAX_BODY} bytes")
+        answer: Response = await call_next(request)
+        return answer
+
+    @app.exception_handler(RequestValidationError)
+    def invalid(request: Request, exc: RequestValidationError) -> JSONResponse:
+        problems = [
+            f"{'.'.join(str(p) for p in e.get('loc', ()))}: {e.get('msg')}" for e in exc.errors()
+        ]
+        return JSONResponse({"error": "invalid request", "problems": problems}, status_code=400)
+
+    @app.exception_handler(StarletteHTTPException)
+    def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        return JSONResponse({"error": str(exc.detail), "problems": []}, status_code=exc.status_code)
 
     @app.exception_handler(ServiceError)
     def service_error(request: Request, exc: ServiceError) -> JSONResponse:
@@ -91,44 +128,42 @@ def create_app(token: str) -> FastAPI:
 
     @app.get("/api/health")
     def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+        return {"service": SERVICE, "status": "ok", "version": __version__}
 
-    api = [Depends(check)]
-
-    @app.get("/api/search", dependencies=api)
+    @app.get("/api/search")
     def search(q: str = "", kind: str | None = None, license: str | None = None) -> Any:
         return service.search(q, kind, license)
 
-    @app.get("/api/items/{name:path}", dependencies=api)
+    @app.get("/api/items/{name:path}")
     def item(name: str) -> Any:
         found = service.catalog_item(name)
         if found is None:
             raise NotFoundError(f"no item {name} in the catalogs")
         return found
 
-    @app.get("/api/catalog", dependencies=api)
+    @app.get("/api/catalog")
     def catalog(latest: bool = False) -> Any:
         return service.catalog_status(latest=latest)
 
-    @app.get("/api/datasets", dependencies=api)
+    @app.get("/api/datasets")
     def datasets() -> Any:
         return service.data_list()
 
-    @app.get("/api/runs", dependencies=api)
+    @app.get("/api/runs")
     def runs() -> Any:
         return service.runs_list()
 
-    @app.get("/api/runs/{run_id}", dependencies=api)
+    @app.get("/api/runs/{run_id}")
     def run(run_id: str) -> Any:
         return service.run_details(run_id)
 
-    @app.get("/api/boards/{name}", dependencies=api)
+    @app.get("/api/boards/{name}")
     def board(name: str) -> Any:
         if "/" in name or "\\" in name or name.endswith((".yaml", ".yml")):
             raise UsageError("a board is named by its catalog name, not a file")
         return service.board(name)
 
-    @app.get("/api/literature", dependencies=api)
+    @app.get("/api/literature")
     def literature(
         topic: str | None = None,
         dataset: str | None = None,
@@ -140,7 +175,7 @@ def create_app(token: str) -> FastAPI:
     ) -> Any:
         return service.literature(topic, dataset, metric, year, status, q, limit)
 
-    @app.post("/api/validate", dependencies=api)
+    @app.post("/api/validate")
     def validate(body: Document) -> Any:
         if body.path is not None and body.document is None:
             return service.validate(Path(body.path))
@@ -148,11 +183,11 @@ def create_app(token: str) -> FastAPI:
             return service.validate(body.document)
         raise UsageError("give either path or document")
 
-    @app.post("/api/describe", dependencies=api)
+    @app.post("/api/describe")
     def describe(body: GraphFile) -> Any:
         return service.describe(Path(body.path))
 
-    @app.post("/api/render", dependencies=api)
+    @app.post("/api/render")
     def render(body: Rendered) -> Any:
         if body.format not in ("dot", "mermaid"):
             raise UsageError("format: dot or mermaid (images are written by the command line)")
@@ -162,12 +197,13 @@ def create_app(token: str) -> FastAPI:
     def page(request: Request) -> Any:
         given = request.query_params.get("token")
         if given is not None:  # the link of `tysirai ui`: keep the token in a cookie, drop it
-            if not secrets.compare_digest(given, token):
+            if not allowed(given):
                 raise HTTPException(401, "wrong token")
             answer = RedirectResponse("/ui", status_code=303)
             answer.set_cookie(COOKIE, token, httponly=True, samesite="strict")
             return answer
-        check(request)
+        if not allowed(given_token(request)):
+            raise HTTPException(401, "open the link that tysirai ui prints")
         return FileResponse(PAGE, media_type="text/html")
 
     return app
@@ -178,7 +214,7 @@ def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
     import uvicorn
 
     token = secrets.token_urlsafe(32)
-    path = write_token(token)
+    path = write_token(token, port)
     try:
         uvicorn.run(create_app(token), host=host, port=port, log_level="warning")
     finally:

@@ -79,7 +79,11 @@ async function api(path, options) {
   return body;
 }
 
-function show(...nodes) { main.replaceChildren(...nodes); }
+// A view paints only while it is the current one: an answer that comes after the user moved on
+// is dropped.
+let shown = 0;
+function painter() { const mine = shown; return (...nodes) => { if (mine === shown) main.replaceChildren(...nodes); }; }
+function latest() { let asked = 0; return () => { const mine = ++asked; return () => mine === asked; }; }
 function failed(error) { return el("p", {class: "error"}, String(error.message || error)); }
 function loading() { return el("p", {class: "muted"}, "loading..."); }
 
@@ -96,14 +100,17 @@ function fmt(v) { return typeof v === "number" ? (Math.abs(v) < 1 && v !== 0 ? v
 
 // --- catalog ---------------------------------------------------------------------------
 async function catalog() {
+  const show = painter();
   const q = el("input", {placeholder: "words, e.g. age or chest", size: 30});
   const kind = el("select", {}, ["", "model", "dataset", "protocol", "board"].map(k => el("option", {value: k}, k || "every kind")));
-  const out = el("div", {}), detail = el("div", {});
+  const out = el("div", {}), detail = el("div", {}), ask = latest();
   async function run() {
+    const current = ask();
     out.replaceChildren(loading()); detail.replaceChildren();
     try {
       const params = new URLSearchParams({q: q.value}); if (kind.value) params.set("kind", kind.value);
       const items = await api("search?" + params);
+      if (!current()) return;
       out.replaceChildren(el("p", {class: "muted"}, items.length + " items"), table([
         {title: "Kind", value: r => el("span", {class: "tag"}, r.kind)},
         {title: "Name", value: r => r.name},
@@ -129,6 +136,7 @@ async function catalog() {
 
 // --- boards ----------------------------------------------------------------------------
 async function boards(name) {
+  const show = painter();
   if (name) return board(name);
   show(loading());
   try {
@@ -141,6 +149,7 @@ async function boards(name) {
 }
 
 async function board(name) {
+  const show = painter();
   show(loading());
   try {
     const b = await api("boards/" + encodeURIComponent(name));
@@ -162,6 +171,7 @@ async function board(name) {
 
 // --- runs ------------------------------------------------------------------------------
 async function runs(id) {
+  const show = painter();
   if (id) return runDetail(id);
   show(loading());
   try {
@@ -175,6 +185,7 @@ async function runs(id) {
 }
 
 async function runDetail(id) {
+  const show = painter();
   show(loading());
   try {
     const run = await api("runs/" + encodeURIComponent(id));
@@ -191,6 +202,7 @@ async function runDetail(id) {
 
 // --- datasets --------------------------------------------------------------------------
 async function datasets() {
+  const show = painter();
   show(loading());
   try {
     const rows = await api("datasets");
@@ -205,19 +217,22 @@ async function datasets() {
 
 // --- literature ------------------------------------------------------------------------
 async function literature() {
+  const show = painter();
   show(loading());
   let index;
   try { index = await api("literature"); } catch (e) { return show(failed(e)); }
   const topic = el("select", {}, index.topics.map(t => el("option", {value: t.topic}, t.topic)));
   const dataset = el("input", {placeholder: "dataset", size: 16}), metric = el("input", {placeholder: "metric", size: 10});
   const status = el("select", {}, ["", "reproduced", "differs", "not_comparable", "not_on_board", "no_board", "not_covered"].map(s => el("option", {value: s}, s || "every status")));
-  const q = el("input", {placeholder: "words", size: 18}), out = el("div", {});
+  const q = el("input", {placeholder: "words", size: 18}), out = el("div", {}), ask = latest();
   async function run() {
+    const current = ask();
     out.replaceChildren(loading());
     const params = new URLSearchParams({topic: topic.value, limit: "200"});
     for (const [k, v] of [["dataset", dataset.value], ["metric", metric.value], ["status", status.value], ["q", q.value]]) if (v) params.set(k, v);
     try {
       const t = await api("literature?" + params);
+      if (!current()) return;
       out.replaceChildren(el("p", {class: "muted"}, t.total + " reported results" + (t.total > t.results.length ? ", first " + t.results.length + " shown" : "") +
         ". Values are copied from the papers, not run here; checked: a person compared the value with the paper."),
         table([
@@ -239,6 +254,7 @@ async function literature() {
 
 // --- links -----------------------------------------------------------------------------
 function links() {
+  const show = painter();
   const link = (href, text) => el("li", {}, el("a", {href, target: "_blank", rel: "noopener"}, icon("link-2"), text));
   show(el("div", {class: "panel"}, el("h2", {}, "Published"), el("ul", {},
       link("https://tysirai.com/docs/", "Documentation"),
@@ -246,7 +262,7 @@ function links() {
       link("https://tysirai.com/literature/", "Literature tables"),
       link("https://github.com/tysirai/tysirai", "Source code"))),
     el("div", {class: "panel"}, el("h2", {}, "This server"), el("ul", {},
-      el("li", {}, el("a", {href: "/docs", target: "_blank"}, "API reference (OpenAPI)"), ": every endpoint needs the token of ", el("code", {}, "<home>/api.token"), "."),
+      el("li", {}, el("a", {href: "/docs", target: "_blank"}, "API reference (OpenAPI)"), ": every endpoint needs the token of ", el("code", {}, "<home>/api-PORT.token"), "."),
       el("li", {}, "Samples of a run: ", el("code", {}, "tysirai runs show RUN"), " (FiftyOne, port 5151)."),
       el("li", {}, "Training curves: ", el("code", {}, "mlflow ui"), " after ", el("code", {}, "tysirai train --track mlflow"), "."))));
 }
@@ -254,6 +270,7 @@ function links() {
 // --- routing ---------------------------------------------------------------------------
 const views = {catalog, boards, runs, datasets, literature, links};
 function route() {
+  shown++;
   const [view, ...rest] = (location.hash.slice(1) || "catalog").split("/");
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("on", a.getAttribute("href") === "#" + view);
   (views[view] || catalog)(rest.map(decodeURIComponent).join("/"));
