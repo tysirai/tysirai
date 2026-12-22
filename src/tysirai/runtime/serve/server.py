@@ -232,9 +232,10 @@ class Server:
         for name, value in inputs.items():
             for port, ragged in self.ports[name]:
                 _check_input(name, port, ragged, value)
-        # lists are copied, so a list changed after `submit` is not the one checked; tensors
-        # are not (memory): see item 9
-        inputs = {k: list(v) if isinstance(v, list) else v for k, v in inputs.items()}
+        # lists are copied, so a list changed after `submit` is not the one checked, and a
+        # tuple of strings becomes a list, the only sequence a `BATCH` link merges; tensors
+        # are not copied (memory): see item 9
+        inputs = {k: list(v) if isinstance(v, list | tuple) else v for k, v in inputs.items()}
         request = _Request(inputs, None if timeout is None else time.monotonic() + timeout)
         if threading.current_thread() in (self._thread, *self.stream.threads):
             wait = 0  # a callback: waiting would block the thread that frees the places

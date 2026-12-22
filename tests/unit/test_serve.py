@@ -14,7 +14,7 @@ from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.schema.runtime import EdgeSpec
-from tysirai.core.types import Port, Tensor
+from tysirai.core.types import Port, Tensor, Text
 from tysirai.runtime.serve import Busy, Server
 
 
@@ -54,6 +54,33 @@ class Bytes(Node):
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         return {"y": inputs["x"].float()}
+
+
+@register_node("servetest.Length@1")
+class Length(Node):
+    """The length of each string."""
+
+    inputs: ClassVar[dict[str, Port]] = {"q": Text("B")}
+    outputs: ClassVar[dict[str, Port]] = {"n": Tensor("B", semantic="features")}
+    rowwise: ClassVar[bool] = True
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"n": torch.tensor([float(len(q)) for q in inputs["q"]])}
+
+
+def test_a_tuple_of_strings_is_batched_as_a_list() -> None:
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"q": "text"},
+        "nodes": {"f": {"type": "servetest.Length@1", "inputs": {"q": "q"}}},
+        "outputs": {"n": "f:n"},
+        "runtime": {"edges": {"q": {"policy": "BATCH", "max": 4, "timeout_ms": 200}}},
+    }
+    words = ("a", "bb")
+    with Server(GraphModel(doc)) as server:
+        futures = [server.submit({"q": words}), server.submit({"q": ["ccc"]})]
+        answers = [f.result(30)["n"].tolist() for f in futures]
+    assert answers == [[1.0, 2.0], [3.0]]
 
 
 def model(runtime: dict[str, Any] | None = None) -> GraphModel:
@@ -292,7 +319,7 @@ def test_a_malformed_request_is_refused_alone() -> None:
 
 
 def test_check_input_of_text_ragged_and_dtype() -> None:
-    from tysirai.core.types import ELLIPSIS, Chat, Text
+    from tysirai.core.types import ELLIPSIS, Chat
     from tysirai.runtime.serve.server import _check_input
 
     _check_input("q", Text("B"), False, ["a", "b"])
