@@ -6,7 +6,6 @@ Built on: importlib.metadata, platform, subprocess (git), torch.
 
 from __future__ import annotations
 
-import functools
 import platform
 import shutil
 import subprocess
@@ -50,10 +49,10 @@ def environment(device: str) -> dict[str, Any]:
     return record
 
 
-@functools.cache
 def code() -> dict[str, Any]:
     """The code that runs: `commit` and `dirty` (a changed source of the package) when it runs
-    from a git checkout, both `None` for an installed wheel."""
+    from a git checkout, both `None` for an installed wheel. Read at each call: a long process
+    can see its checkout change."""
     package = Path(__file__).resolve().parents[1]
     git = shutil.which("git")
     if git is None or not any((p / ".git").exists() for p in package.parents):
@@ -62,12 +61,18 @@ def code() -> dict[str, Any]:
     def ask(*args: str) -> str | None:
         try:
             done = subprocess.run(  # nosemgrep: a fixed argument list, no shell
-                [git, "-C", str(package), *args], capture_output=True, text=True, timeout=10
+                # no fsmonitor: a command set in the config of the checkout would run
+                [git, "-C", str(package), "-c", "core.fsmonitor=false", *args],
+                capture_output=True,
+                text=True,
+                timeout=10,
             )
         except (OSError, subprocess.SubprocessError):
             return None
         return done.stdout.strip() if done.returncode == 0 else None
 
+    if ask("ls-files", "--error-unmatch", "__init__.py") is None:
+        return {"commit": None, "dirty": None}  # a wheel installed inside another checkout
     commit = ask("rev-parse", "HEAD")
     changes = ask("status", "--porcelain", "--untracked-files=no", "--", ".")
     return {"commit": commit, "dirty": None if changes is None else bool(changes)}

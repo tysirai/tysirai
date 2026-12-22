@@ -698,6 +698,8 @@ def test_protocol_benchmark_field(
     assert changed.identity()["datasets"][1]["benchmark"] == "toy/split@v1"
     problems = changed.check_datasets(env["catalogs"])
     assert problems == ["A: the test part of toy/split@v1 is not the official split a"]
+    with pytest.raises(EvaluationError, match="does not match its datasets: A: the test part"):
+        evaluate(env["model"], changed, device="cpu", catalogs=env["catalogs"], store=env["store"])
 
 
 def test_a_split_of_another_size_than_its_card_is_refused(env: dict[str, Any]) -> None:
@@ -844,10 +846,14 @@ def test_a_run_records_its_code_and_a_reuse_by_other_code_warns(
 ) -> None:
     first = run(env)
     assert first.record["code"] == {"commit": None, "dirty": None}
-    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: {"commit": "def", "dirty": True})
+    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: {"commit": "def", "dirty": False})
     said: list[str] = []
-    assert run(env, progress=said.append).id == first.id
-    assert any("the code now is def with changes" in line for line in said), said
+    assert run(env, progress=said.append).id == first.id  # another commit, no changes
+    assert any("the code now is def;" in line for line in said), said
+    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: {"commit": None, "dirty": True})
+    said.clear()
+    run(env, progress=said.append)
+    assert any("the code now is None with changes" in line for line in said), said
 
 
 def test_the_code_of_a_checkout() -> None:
@@ -855,4 +861,9 @@ def test_the_code_of_a_checkout() -> None:
 
     found = code()
     assert set(found) == {"commit", "dirty"}
-    assert found["commit"] is None or len(found["commit"]) == 40
+    root = Path(__file__).resolve().parents[2]
+    if shutil.which("git") and (root / ".git").exists():  # this test runs from a checkout
+        assert len(found["commit"]) in (40, 64)  # SHA-1 or SHA-256 object names
+        assert isinstance(found["dirty"], bool)
+    else:
+        assert found == {"commit": None, "dirty": None}

@@ -881,13 +881,7 @@ def evaluate(
             _check_training_data(model, entry, srcs, scored)
         store.add_model(existing, _model_section(model))
         say(f"run {rid} exists; reused")
-        before, now = existing.record.get("code") or {}, code()
-        if now.get("dirty") or (now.get("commit") and before.get("commit") != now.get("commit")):
-            say(  # the identity has no code: a changed node gives the stored scores (#469)
-                f"warning: run {rid} was made by commit {before.get('commit')}; the code now is "
-                f"{now.get('commit')}{' with changes' if now.get('dirty') else ''}; remove the "
-                "run from the store to evaluate the new code"
-            )
+        _warn_code(rid, existing, say)
         return existing
     if shard is not None:
         index, count = shard
@@ -905,6 +899,7 @@ def evaluate(
             existing = store.get(rid)
             if existing is not None:  # completed by another shard, or made in one piece
                 store.add_model(existing, _model_section(model))
+                _warn_code(rid, existing, say)
                 return existing
             if not _combine_shards(store.partial(rid), sources, limit, count):
                 say(f"shard {index}/{count} done; the run is complete when all {count} are")
@@ -922,6 +917,7 @@ def evaluate(
                 _check_training_data(model, entry, srcs, scored)
             store.add_model(existing, _model_section(model))
             say(f"run {rid} was made meanwhile; reused")
+            _warn_code(rid, existing, say)
             return existing
         shards = store.partial(rid) / "shards"
         if shards.is_dir():  # their files would end in the run; the shards complete it
@@ -967,6 +963,20 @@ def _check_oracles(model: GraphModel) -> None:
         raise EvaluationError(
             f"the oracle nodes {sorted(found - chosen)} were not chosen by a slot of this call: "
             "fill a slot with oracle:<output>=<field> (tysirai.build or compose) to run one"
+        )
+
+
+def _warn_code(rid: str, existing: Run, say: Callable[[str], None]) -> None:
+    """The identity has no code, so a changed node gives the stored scores (#469): say so when
+    the stored run or the code now is from a changed checkout, or from another commit."""
+    before, now = existing.record.get("code") or {}, code()
+    other = now.get("commit") and before.get("commit") != now.get("commit")
+    if now.get("dirty") or before.get("dirty") or other:
+        made = f"commit {before.get('commit')}{' with changes' if before.get('dirty') else ''}"
+        said = f"{now.get('commit')}{' with changes' if now.get('dirty') else ''}"
+        say(
+            f"warning: run {rid} was made by {made}; the code now is {said}; remove the run "
+            "from the store to evaluate the new code"
         )
 
 

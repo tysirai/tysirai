@@ -604,7 +604,8 @@ class Protocol(_Strict):
                 problems.extend(f"{entry.name}: {p}" for p in _benchmark_problems(entry))
             key = None if self.verification is None else self.verification.key
             kind = None if self.vqa is None else self.vqa.kind
-            for layer in (self.target, self.target_std, *self.subsets, key, kind):
+            by = None if self.binary is None else self.binary.by
+            for layer in (self.target, self.target_std, *self.subsets, key, kind, by):
                 if layer is not None and layer not in card.layers:
                     problems.append(f"{entry.name}: {card.name} has no layer {layer!r}")
             media = (
