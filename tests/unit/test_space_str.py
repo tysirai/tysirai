@@ -179,6 +179,9 @@ def test_page_loads_its_scripts_and_no_remote_code() -> None:
     assert '<script src="http' not in page  # no script from another host
     app = (COMMON / "app.js").read_text(encoding="utf-8")
     assert "innerHTML" not in app  # values from the results are set as text only
+    parts = set(re.findall(r'part\("([\w-]+)"\)', app)) - {"tab"}  # the Samples tab
+    assert parts and 'id="tab-samples"' in page
+    assert not {n for n in parts if f'id="samples-{n}"' not in page}
     assert json.dumps("tysirai/STR-Leaderboard-results")[1:-1] in (SPACE / "config.js").read_text(
         encoding="utf-8"
     )

@@ -107,7 +107,7 @@ for p, faces, valid in zip(paths, out["faces"], out["valid"]):
 ## 4. Other detectors
 
 Three more detectors give the output of `face.YuNetDetector@2` (Section 3). They run through
-OpenCV's DNN module; each downloads its ONNX file at a pinned commit and checks its SHA-256. All
+OpenCV's DNN module, RetinaFace through onnxruntime (OpenCV 4 does not load its file); each downloads its ONNX file at a pinned commit and checks its SHA-256. All
 were trained on WIDER FACE train (CC BY-NC-ND 4.0).
 
 | Node | Model | Input | Landmarks | Defaults |

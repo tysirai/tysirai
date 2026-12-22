@@ -33,7 +33,8 @@ const node = () => ({
   focus() {},
 });
 globalThis.document = {
-  getElementById: (id) => (els[id] ||= node()),
+  // the medical VQA page has no Samples tab
+  getElementById: (id) => (id === "tab-samples" ? null : (els[id] ||= node())),
   createElement: node, createElementNS: node, querySelectorAll: () => [],
 };
 

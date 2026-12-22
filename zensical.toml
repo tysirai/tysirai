@@ -177,5 +177,5 @@ tables = {}
 toc.permalink = true
 pymdownx.highlight.anchor_linenums = true
 pymdownx.inlinehilite = {}
-pymdownx.superfences = {}
+pymdownx.superfences.custom_fences = [{ name = "mermaid", class = "mermaid", format = "pymdownx.superfences.fence_code_format" }]  # graph diagrams (scripts/graph_diagrams.py)
 pymdownx.details = {}

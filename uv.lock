@@ -7418,6 +7418,7 @@ dev = [
     { name = "types-pyyaml" },
 ]
 face = [
+    { name = "onnxruntime" },
     { name = "opencv-python-headless", version = "5.1.0.95", source = { registry = "https://pypi.org/simple" } },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'extra-7-tysirai-face') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-face') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
@@ -7525,11 +7526,12 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26" },
     { name = "onnx", marker = "extra == 'onnx'", specifier = ">=1.20" },
     { name = "onnx", marker = "extra == 'tflite'", specifier = ">=1.20" },
+    { name = "onnxruntime", marker = "extra == 'face'", specifier = ">=1.26" },
     { name = "onnxruntime", marker = "extra == 'onnx'", specifier = ">=1.26" },
     { name = "onnxruntime", marker = "extra == 'tflite'", specifier = ">=1.26" },
     { name = "onnxscript", marker = "extra == 'onnx'", specifier = ">=0.6" },
     { name = "onnxscript", marker = "extra == 'tflite'", specifier = ">=0.6" },
-    { name = "opencv-python-headless", marker = "extra == 'face'", specifier = ">=5.0" },
+    { name = "opencv-python-headless", marker = "extra == 'face'", specifier = ">=4.14" },
     { name = "packaging", specifier = ">=24.0" },
     { name = "picklescan", specifier = ">=1.0.4" },
     { name = "pillow", marker = "extra == 'cxr'", specifier = ">=10.1" },

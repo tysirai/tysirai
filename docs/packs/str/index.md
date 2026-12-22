@@ -135,6 +135,33 @@ pip install "tysirai[vision,vlm]"
 3. Not in the paper: the convolutions have no bias, since batch norm follows each of them.
 4. `src/tysirai/packs/str/graphs/pbbn-p4b2-ctc.json` and `pbbn-p4b2-bilstm.json` are P4B2 with `pool_stride` 2 and strides `[2, 1]`, which gives 512 channels, height 1 and 50 frames for 32 x 100 crops, with the processing and tokenizer of the VGG CTC models: a linear CTC head (2.1M parameters), or a BiLSTM and a CTC head (5.0M). Their recipes, `src/tysirai/packs/str/recipes/pbbn-ctc-mjst-v1.yaml` and `pbbn-bilstm-mjst-v1.yaml`, train them as `crnn-mjst-v1.yaml` trains CRNN.
 
+The graph `pbbn-p4b2-bilstm.json` (written from the file by `scripts/graph_diagrams.py`):
+
+<!-- graph: src/tysirai/packs/str/graphs/pbbn-p4b2-bilstm.json -->
+```mermaid
+flowchart LR
+  i0(["images: image"])
+  n0["processing<br/>str.ImageProcessor@1"]
+  n1["feature_extraction<br/>str.PBBN@1"]
+  n2["permute<br/>str.PermuteModule@1"]
+  n3["avg_pool<br/>str.AdaptiveAvgPoolModule@1"]
+  n4["squeeze<br/>str.SqueezeModule@1"]
+  n5["sequence_modeling<br/>str.BiLSTMModel@1"]
+  n6["prediction<br/>torch.nn.Linear"]
+  n7["tokenizer<br/>str.CTCTokenizer@1"]
+  i0 -- "images" --> n0
+  n0 -- "pixels -> images" --> n1
+  n1 -- "features -> x" --> n2
+  n2 -- "out -> x" --> n3
+  n3 -- "out -> x" --> n4
+  n4 -- "out -> features" --> n5
+  n5 -- "features -> x" --> n6
+  n6 -- "out -> logits" --> n7
+  o0(["text:labels"])
+  n7 -- "labels" --> o0
+```
+<!-- /graph -->
+
 ## 2. Differences from DTR
 
 1. **MORN.** DTR's `CustomMORNModel` called MORN in its training mode at evaluation: with probability 1/2 it returned the input resized to the target size, otherwise one rectification pass without refinement. Its output was random. `str.CustomMORNModel@1` runs MORAN's test mode with `enhance` refinement passes. The default, `enhance=0`, computes exactly the rectifying branch of DTR, the deterministic part of what DTR computed; `enhance=1` is MORAN's own default. The accuracy that DTR measured for MORAN-STR mixed the two branches, so the converted graph cannot reproduce it exactly.

@@ -1,4 +1,5 @@
-"""More face detectors, all through OpenCV's DNN module and all with the `DETECTIONS` output.
+"""More face detectors, all with the `DETECTIONS` output: CenterFace and Ultra-Light through
+OpenCV's DNN module, RetinaFace through onnxruntime, since OpenCV 4 does not load its file (#447).
 
 1. `face.RetinaFace@1`: RetinaFace with a MobileNet-0.25 backbone (Deng et al., arXiv:1905.00641),
    5 landmarks. The file of the UniFace release `weights` (MIT), mirrored unchanged on the Hub
@@ -13,7 +14,7 @@ code (UniFace `retinaface.py` and `common.py`, CenterFace `prj-python/centerface
 Ultra-Light `detect_imgs_onnx.py`), including the non-maximum suppression of each.
 Each file is checked against its SHA-256 before it is used.
 
-Built on: OpenCV (opencv-python-headless), numpy.
+Built on: OpenCV (opencv-python-headless), onnxruntime, numpy.
 """
 
 from __future__ import annotations
@@ -45,8 +46,34 @@ __all__ = ["CenterFace", "RetinaFace", "UltraLight"]
 HOSTS = ("github", "hub")
 
 
+class _OrtNet:
+    """An onnxruntime session with the three methods of a `cv2.dnn` network that the detectors
+    use, so their code is the same with either."""
+
+    def __init__(self, path: Path) -> None:
+        import onnxruntime
+
+        # on the CPU, as cv2.dnn ran it
+        self.session = onnxruntime.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        self.input = self.session.get_inputs()[0].name
+        self.blob: np.ndarray | None = None
+
+    def setInput(self, blob: np.ndarray) -> None:
+        self.blob = blob
+
+    def getUnconnectedOutLayersNames(self) -> tuple[str, ...]:
+        return tuple(o.name for o in self.session.get_outputs())
+
+    def forward(self, names: list[str] | tuple[str, ...]) -> list[np.ndarray]:
+        blob = np.ascontiguousarray(self.blob, dtype=np.float32)  # cv2.dnn takes float32 too
+        return self.session.run(list(names), {self.input: blob})
+
+
 class _OnnxDetector(Node):
-    """An ONNX face detector run with `cv2.dnn`; subclasses give `detect`."""
+    """An ONNX face detector run with `cv2.dnn` (or onnxruntime, `runtime = "onnxruntime"`);
+    subclasses give `detect`."""
+
+    runtime: ClassVar[str] = "opencv"
 
     kind: ClassVar[str] = "external"
     fetches: ClassVar[bool] = True  # loads files of a repository by itself
@@ -87,9 +114,12 @@ class _OnnxDetector(Node):
         return fetch(self.model_id, self.revision, self.file, self.sha256)
 
     def load(self) -> Any:
-        """The OpenCV network, created once."""
+        """The network (OpenCV or onnxruntime, by `runtime`), created once."""
         if self._net is None:
-            self._net = _cv2().dnn.readNetFromONNX(str(self.weights()))
+            if self.runtime == "onnxruntime":
+                self._net = _OrtNet(self.weights())
+            else:
+                self._net = _cv2().dnn.readNetFromONNX(str(self.weights()))
         return self._net
 
     def external_size(self) -> dict[str, int]:
@@ -172,6 +202,8 @@ class RetinaFace(_OnnxDetector):
     so that its longer side is at most `max_size`). `top_k` boxes enter the suppression, at
     most `keep_top_k` leave it."""
 
+    runtime: ClassVar[str] = "onnxruntime"  # OpenCV before 5 does not load the file
+
     def __init__(
         self,
         score_threshold: float = 0.5,
@@ -247,6 +279,7 @@ class CenterFace(_OnnxDetector):
         if max_size < 32:
             raise ValueError("max_size must be at least 32")
         self.max_size = max_size
+        self._shape: tuple[int, ...] | None = None  # the input size of the network loaded
 
     def detect(self, image: torch.Tensor) -> np.ndarray:
         cv2 = _cv2()
@@ -255,6 +288,14 @@ class CenterFace(_OnnxDetector):
         scale = min(1.0, self.max_size / max(h, w))
         height, width = (math.ceil(d * scale / 32) * 32 for d in (h, w))
         blob = cv2.dnn.blobFromImage(array, 1.0, (width, height), (0, 0, 0), swapRB=True)
+        # OpenCV 4 keeps the shapes of the first input: a new size needs a new network (#447)
+        if (
+            int(cv2.__version__.split(".")[0]) < 5
+            and self._shape is not None
+            and blob.shape != self._shape
+        ):
+            self._net = None
+        self._shape = blob.shape
         net = self.load()
         net.setInput(blob)
         heatmap, size, offset, marks = net.forward(["537", "538", "539", "540"])
