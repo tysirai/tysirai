@@ -1254,12 +1254,12 @@ class _Progress:
     def __init__(self, name: str, total: int, done: int, say: Callable[[str], None]) -> None:
         self.name, self.total, self.start_done, self.saved = name, total, done, done
         self.say = say
-        self.started = self.last = time.monotonic()
+        self.started = self.last = time.perf_counter()
         self.shown = False
 
     def update(self, done: int, *, final: bool = False) -> None:
         self.saved = done
-        now = time.monotonic()
+        now = time.perf_counter()
         if self.shown and not final and now - self.last < PROGRESS_SECONDS:
             return
         self.shown, self.last = True, now
