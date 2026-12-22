@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Scene Text Recognition Demo</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    #preview { max-width: 100%; max-height: 12rem; display: block; margin: 1rem 0; }
+    #result { font-size: 2rem; font-family: ui-monospace, monospace; min-height: 2.5rem; }
+    #status { color: #555; }
+    canvas { image-rendering: pixelated; width: 300px; height: 96px; border: 1px solid #ccc; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Scene Text Recognition Demo</h1>
+  <p>
+    Reads the word in a cropped image with <code>tysirai/CRNN-STR@v1</code>, run in your browser
+    with <a href="https://onnxruntime.ai/" target="_blank" rel="noopener">ONNX Runtime Web</a>.
+    Your image is not uploaded: it is read and recognized on this page only. The model reads
+    one word of digits and lowercase letters; crop the image to the word.
+  </p>
+  <p>
+    <label>Image of a word <input type="file" id="file" accept="image/*"></label>
+  </p>
+  <img id="preview" alt="The chosen image">
+  <p>Network input (100 x 32, gray): <br><canvas id="input" width="100" height="32"></canvas></p>
+  <p>Text: <span id="result"></span></p>
+  <p id="status" role="status">Loading the model...</p>
+  <p>
+    The steps before and after the network are those of the model graph, written again for the
+    browser: gray conversion and resize as Pillow does them, then greedy CTC decoding. The
+    network is the ONNX export of
+    <a href="https://huggingface.co/tysirai/CRNN-STR" target="_blank" rel="noopener">tysirai/CRNN-STR</a>,
+    checked against its SHA-256 before it runs. Made with
+    <a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">TysirAI</a>.
+  </p>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.min.js"
+        integrity="sha384-Gcu8U60SCeoyIiwfPwFy+eRexUuRRE9UYEXcm6vLDFVkGxcB1kk/gTv9FKTgoA6h"
+        crossorigin="anonymous"></script>
+<script src="config.js"></script>
+<script src="recognize.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -75,7 +75,11 @@ The text decoders stay in Python, so the differences of the logits do not change
 1. **GitHub workflow.** In the repository, open Actions, then "Export a model", then "Run workflow". Give the pinned model name and the format. The workflow runs `tysirai export` on a GitHub runner (CPU) and keeps the folder (the files and `tysirai-export.json`) as an artifact of the run, named after the model and the format. An export that fails the check fails the run and keeps nothing.
 2. **MCP tool.** `tysirai mcp --root FOLDER --allow-export` offers an `export` tool to agents ([MCP server](mcp.md)): `model` (pinned) and `to` (`onnx` or `tflite`). It runs the same export in the background and writes the folder to `exports/<job>/` under the first root; `run_status` gives its progress and, when done, the manifest.
 
-## 7. Limits of this version
+## 7. A demo in the browser
+
+`demos/str` is a static page that reads a word with the ONNX file of `tysirai/CRNN-STR@v1` in the browser, with ONNX Runtime Web; the image is not uploaded. It checks the file against its SHA-256 before it runs it. The steps before and after the network (Section 4, `python`) are written again in `demos/str/recognize.js`: torchvision's float to 8-bit conversion, Pillow's gray conversion and bilinear resize (with the pass order of Pillow 13), and greedy CTC decoding. `tests/unit/test_demo_str.py` checks with Node that it gives the network input of Python value for value. Serve the folder with the exported file next to it and open `index.html?model=model.onnx`.
+
+## 8. Limits of this version
 
 1. TensorFlow SavedModel is not written: onnx2tf writes TensorFlow Lite directly.
 2. VLMs are not exported: they run in `transformers` and their size is several GB.
