@@ -75,7 +75,7 @@ def render(pythons: list[str]) -> str:
     for python in pythons:  # the first environment that has a package gives its row
         # a list of arguments and no shell: the names come from pyproject.toml
         command = [sys.executable, "-m", "piplicenses", "--python", python, "--format=json"]
-        out = subprocess.run(
+        out = subprocess.run(  # nosemgrep
             [*command, "--with-urls", "--packages", *users],
             capture_output=True,
             text=True,
