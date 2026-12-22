@@ -48,7 +48,9 @@ def test_render_text_and_wrong_format(tmp_path: Path, classifier_doc: dict) -> N
     file = graph_file(tmp_path, classifier_doc)
     assert service.render(file, "mermaid")["text"].startswith("flowchart")
     out = tmp_path / "g.dot"
-    assert service.render(file, "dot", out)["written"] == str(out) and out.is_file()
+    result = service.render(file, "dot", out)
+    assert result["written"] == str(out) and out.read_text(encoding="utf-8") == result["text"]
+    assert result["text"].startswith("digraph")
     with pytest.raises(UsageError):
         service.render(file, "pdf")
 
@@ -75,7 +77,8 @@ def test_data_functions(tmp_path: Path) -> None:
     assert rows and {"name", "splits", "license", "allowed_uses", "local"} <= set(rows[0])
     assert all(row["local"] == [] for row in rows)  # nothing scanned in this home
     found = service.data_scan([tmp_path])
-    assert found["copies"] == [] and found["registry"].endswith(".json")
+    assert found["copies"] == []
+    assert json.loads(Path(found["registry"]).read_text(encoding="utf-8"))["copies"] == []
     with pytest.raises(UsageError, match="not a folder"):
         service.data_scan([tmp_path / "absent"])
 
@@ -83,12 +86,13 @@ def test_data_functions(tmp_path: Path) -> None:
 def test_train_and_run_refuse_a_wrong_file(tmp_path: Path) -> None:
     recipe = tmp_path / "recipe.yaml"
     recipe.write_text("schema: no-such-recipe/1\n", encoding="utf-8")
-    with pytest.raises(ServiceError):
+    with pytest.raises(UsageError):
         service.train(recipe, tmp_path / "out")
     pipeline = tmp_path / "p.yaml"
     pipeline.write_text("not: a pipeline\n", encoding="utf-8")
     with pytest.raises(UsageError):
         service.run(pipeline)
+    assert not service.validate(tmp_path / "absent.json")["valid"]  # an error, not an exception
 
 
 def test_doctor_gives_checks(tmp_path: Path, classifier_doc: dict) -> None:
@@ -102,7 +106,7 @@ def test_runs_and_boards(tmp_path: Path) -> None:
     assert report["copied"] == [] and report["conflicts"] == []
     with pytest.raises(UsageError):
         service.runs_merge(tmp_path / "absent")
-    with pytest.raises(UsageError):
+    with pytest.raises(UsageError, match="no-such-board"):
         service.leaderboard_build("no-such-board", tmp_path / "out")
     assert service.board_file("str").name == "str.yaml"
 

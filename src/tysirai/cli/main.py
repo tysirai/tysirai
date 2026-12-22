@@ -637,7 +637,10 @@ def runs_list(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """List the runs of the run store."""
-    rows = service.runs_list()
+    try:
+        rows = service.runs_list()
+    except ServiceError as exc:
+        _fail(exc)
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
         return
@@ -779,7 +782,10 @@ def catalog_status(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Show the catalog setting, the version in use and the latest version."""
-    report = service.catalog_status(latest=not offline)
+    try:
+        report = service.catalog_status(latest=not offline)
+    except ServiceError as exc:
+        _fail(exc)
     if as_json:
         typer.echo(json.dumps(report, indent=2))
         return
