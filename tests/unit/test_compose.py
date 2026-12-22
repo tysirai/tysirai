@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -540,3 +541,30 @@ def test_the_all_faces_stack_runs_on_frames_without_a_face(tmp_path: Path) -> No
                                     "age": "file://" + (tmp_path / "age").as_posix()})  # fmt: skip
     out = stack(images=torch.full((2, 3, 64, 48), 200, dtype=torch.uint8))
     assert out["age:years"].shape == (0,) and out["image"].tolist() == []
+
+
+def test_local_folders_refuse_unregistered_code_unless_trusted(
+    tmp_path: Path, classifier_doc: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.core.registry as registry
+
+    path = "torch.nn.modules.activation.ReLU"  # not a plain torch.nn class: untrusted
+    classifier_doc["nodes"]["act"]["type"] = path
+    folder = GraphModel(classifier_doc).save_pretrained(tmp_path / "m")
+    stack = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {"c": {"type": "graph", "source": "file://" + folder.as_posix(),
+                        "inputs": {"x": "x"}}},
+        "outputs": {"probs": "c:cls:probs"},
+    }  # fmt: skip
+    imported: list[str] = []
+    real = registry.import_string
+    monkeypatch.setattr(registry, "import_string", lambda p: imported.append(p) or real(p))
+    for open_folder in (lambda: GraphModel.from_pretrained(folder), lambda: compose(stack)):
+        with pytest.raises(UntrustedCodeError, match=re.escape(path)):
+            open_folder()
+    assert imported == []  # refused before anything is imported
+    GraphModel.from_pretrained(folder, trust_code=True)
+    compose(stack, trust_code=True)
+    assert path in imported

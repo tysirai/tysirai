@@ -129,7 +129,12 @@ def build(
                 f"the graph names code that building it would run: {risky}; "
                 "build with trust_code=True if you trust it"
             )
-    return compose(doc, lambda name: load(name, hosts=hosts, trust_code=trust_code), slots=slots)
+    return compose(
+        doc,
+        lambda name: load(name, hosts=hosts, trust_code=trust_code),
+        slots=slots,
+        trust_code=trust_code,
+    )
 
 
 def rebuilt_folder(resolved: Resolved) -> Path:

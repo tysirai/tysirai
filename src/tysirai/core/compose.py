@@ -20,6 +20,7 @@ Built on: the graph builder and `GraphModel`.
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
@@ -37,23 +38,27 @@ SEP = "__"
 """Between the name of a component node and the names of its inlined nodes (`det__yunet`)."""
 
 
-def open_local(source: str) -> GraphModel:
+def open_local(source: str, *, trust_code: bool = False) -> GraphModel:
     """A component from a local folder (`file://...` or a path), loaded with its weights."""
     path = source.removeprefix("file://")
-    return GraphModel.from_pretrained(Path(path).expanduser())
+    return GraphModel.from_pretrained(Path(path).expanduser(), trust_code=trust_code)
 
 
 def compose(
     source: GraphDocument | str | Path | Mapping[str, Any],
-    open_model: Callable[[str], GraphModel] = open_local,
+    open_model: Callable[[str], GraphModel] | None = None,
     *,
     slots: Mapping[str, str] | None = None,
+    trust_code: bool = False,
 ) -> GraphModel:
     """Build a stack: open each component with `open_model`, inline it, copy its weights.
 
     `slots` fills or replaces the slots of the document. A document without sub-graph nodes
-    gives the same model as `GraphModel(source)`.
+    gives the same model as `GraphModel(source)`. Without `open_model`, components are local
+    folders opened by `open_local` with `trust_code`.
     """
+    if open_model is None:
+        open_model = functools.partial(open_local, trust_code=trust_code)
     doc = source if isinstance(source, GraphDocument) else load_document(source)
     filled = {**doc.slots, **(slots or {})}
     unknown = set(slots or {}) - set(doc.slots)
