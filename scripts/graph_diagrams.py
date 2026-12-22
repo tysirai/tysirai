@@ -40,6 +40,9 @@ def render(page: str) -> str:
         text = Graph.build(file).to_mermaid()
         return f"{match[1]}```mermaid\n{text.rstrip()}\n```\n{match[4]}"
 
+    # an opening marker without its closing one (or a path with a space) would be left as it is
+    if page.count("<!-- graph: ") != len(BLOCK.findall(page)):
+        raise SystemExit("graph: a marker is not closed by <!-- /graph --> or its path has a space")
     return BLOCK.sub(diagram, page)
 
 

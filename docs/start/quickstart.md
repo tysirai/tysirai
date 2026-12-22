@@ -44,7 +44,7 @@ tysirai render classifier.json --format mermaid
 
 The Mermaid output of `render` is drawn by the docs (and by GitHub); for `classifier.json`:
 
-<!-- graph: examples/classifier.json -->
+<!-- graph: examples/quickstart.json -->
 ```mermaid
 flowchart LR
   i0(["x: features"])
@@ -54,10 +54,10 @@ flowchart LR
   i0 -- "x" --> n0
   n0 -- "out -> x" --> n1
   n1 -- "out -> features" --> n2
-  o0(["cls:logits"])
-  n2 -- "logits" --> o0
-  o1(["cls:probs"])
-  n2 -- "probs" --> o1
+  o0(["cls:probs"])
+  n2 -- "probs" --> o0
+  o1(["cls:label"])
+  n2 -- "label" --> o1
 ```
 <!-- /graph -->
 
