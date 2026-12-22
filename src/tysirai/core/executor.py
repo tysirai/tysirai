@@ -76,6 +76,10 @@ class Executor(nn.Module):
         self.release = self._release()
         """Node to the values `run` drops after it: those it reads last, and its outputs
         that nothing reads."""
+        read = {ref for name in self.order for ref in self.graph.nodes[name].inputs.values()}
+        self.unread = [n for n in self.graph.document.inputs if n not in read]
+        """Graph inputs that no built node reads (a public output names a `node:port`, never
+        an input): `run` drops them before the first node."""
 
     def _release(self) -> dict[str, list[str]]:
         kept = {*self.graph.document.outputs.values(), *self.extra_outputs}
@@ -152,6 +156,8 @@ class Executor(nn.Module):
         if missing or unknown:
             raise ExecutionError(f"inputs: missing {sorted(missing)}, unknown {sorted(unknown)}")
         values: dict[str, Any] = dict(inputs)
+        for ref in self.unread:
+            del values[ref]
         for name in self.order:
             self.step(name, values)
             for ref in self.release[name]:

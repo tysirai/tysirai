@@ -45,6 +45,17 @@ class Affine(Node):
         return {"y": 2 * x + 1}
 
 
+@register_node("servetest.Bytes@1")
+class Bytes(Node):
+    """Reads three bytes per row: stricter than the graph input `features`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", 3, dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": inputs["x"].float()}
+
+
 def model(runtime: dict[str, Any] | None = None) -> GraphModel:
     doc: dict[str, Any] = {
         "schema": "graph/1",
@@ -281,7 +292,7 @@ def test_a_malformed_request_is_refused_alone() -> None:
 
 
 def test_check_input_of_text_ragged_and_dtype() -> None:
-    from tysirai.core.types import ELLIPSIS, Text
+    from tysirai.core.types import ELLIPSIS, Chat, Text
     from tysirai.runtime.serve.server import _check_input
 
     _check_input("q", Text("B"), False, ["a", "b"])
@@ -299,3 +310,30 @@ def test_check_input_of_text_ragged_and_dtype() -> None:
     _check_input("t", Tensor("B", ELLIPSIS), False, torch.ones(1, 2, 3, 4))
     with pytest.raises(ValueError, match="expected Tensor"):
         _check_input("f", Tensor("B", 3), False, torch.ones(1, 4))
+    last = Tensor("B", ELLIPSIS, 3)  # fixed sizes after `...` are checked too
+    _check_input("e", last, False, torch.ones(1, 5, 3))
+    with pytest.raises(ValueError, match="expected Tensor"):
+        _check_input("e", last, False, torch.ones(1, 5, 4))
+    with pytest.raises(ValueError, match="expected Tensor"):
+        _check_input("e", Tensor("B", 2, ELLIPSIS), False, torch.ones(1, 3, 4))
+    chat = [[{"role": "user", "content": [{"type": "text", "text": "hi"}]}]]
+    _check_input("c", Chat("B"), False, chat)
+    for bad in ("hi", ["hi"], [[{"content": "hi"}]]):
+        with pytest.raises(ValueError, match="list of chats"):
+            _check_input("c", Chat("B"), False, bad)
+
+
+def test_the_ports_of_the_reading_nodes_are_checked_too() -> None:
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {"f": {"type": "servetest.Bytes@1", "inputs": {"x": "x"}}},
+        "outputs": {"y": "f:y"},
+    }
+    with Server(GraphModel(doc)) as server:
+        with pytest.raises(ValueError, match="dtype uint8"):
+            server.submit({"x": torch.ones(1, 3)})
+        with pytest.raises(ValueError, match="expected Tensor"):
+            server.submit({"x": torch.ones(1, 4, dtype=torch.uint8)})
+        y = server.infer({"x": torch.ones(1, 3, dtype=torch.uint8)}, timeout=30)["y"]
+    assert torch.equal(y, torch.ones(1, 3))

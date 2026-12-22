@@ -15,16 +15,18 @@ back per request, so a GPU node runs batches across clients.
 3. Every request gets its own answer: `LIFO` links, which drop items, and `CONSTANT` links,
    which give the value of one request to the next ones, are refused. Result tensors are
    copied per request, so a result shares no memory with another request's.
-4. `submit` checks each input against its input port (a tensor, or a list of tensors where
-   the graph accepts ragged items; its number of dimensions, its fixed sizes and its dtype;
-   text as a list of strings) and refuses a malformed request with `ValueError`, before it
-   enters the stream. A node error fails the requests in the stream at that time, each with
-   its own `ExecutionError` that names no other request (the error itself goes to the log of
-   this module); the server waits for the threads of that stream to stop, then starts a new
-   stream for the next requests. The items of a failed batch are not retried one by one: a
-   retry would run a stateful node twice on the same items, and the node threads of the
-   stream have stopped by then. A result that cannot be copied fails its request only. If
-   the server thread stops on another error, the server closes and fails every request left.
+4. `submit` checks each input against its input port and the input ports of the nodes that
+   read it (a tensor, or a list of tensors where the graph accepts ragged items; its number
+   of dimensions, its fixed sizes and its dtype; text as a list of strings; a chat as a list
+   of conversations, each a list of messages with a `role`) and refuses a malformed request
+   with `ValueError`, before it enters the stream. A node error fails the requests in the
+   stream at that time, each with its own `ExecutionError` that names no other request (the
+   error itself goes to the log of this module); the server waits for the threads of that
+   stream to stop, then starts a new stream for the next requests. The items of a failed
+   batch are not retried one by one: a retry would run a stateful node twice on the same
+   items, and the node threads of the stream have stopped by then. A result that cannot be
+   copied fails its request only. If the server thread stops on another error, the server
+   closes and fails every request left.
 5. The graph runs in inference mode and the model is put in evaluation mode (`eval`): a
    server computes no gradients, dropout is off and batch normalization uses its running
    statistics, so the answer to one request does not depend on the others in its batch.
@@ -38,9 +40,11 @@ back per request, so a GPU node runs batches across clients.
    `ExecutionError`, its state may or may not include the failed request: to retry a request
    on a clean state, build the model again and serve the new model (a new server on the same
    model keeps the state of its nodes).
-9. Input tensors are not copied: the graph may read them until the future of the request is
-   done, even after a `TimeoutError`. Do not refill an input buffer before then; `infer` does
-   not give that future, so use `submit` when a buffer is reused. On a GPU, a done future
+9. Input lists are copied at `submit` (shallow); input tensors are not: the graph may read
+   them until the future of the request is done, even after a `TimeoutError`, and a tensor
+   changed before then is not the one `submit` checked. Do not change or refill an input
+   buffer before then; `infer` does not give that future, so use `submit` when a buffer is
+   reused. On a GPU, a done future
    means the work was queued on the stream of the server: before a read of an output or a
    write of an input on another CUDA stream, synchronize (`tysirai.devices.synchronize`).
    An input made on another CUDA stream must be ready (synchronized) before `submit`. A
@@ -64,7 +68,7 @@ import torch
 
 from tysirai.core.executor import ExecutionError
 from tysirai.core.schema.runtime import EdgeSpec
-from tysirai.core.types import ELLIPSIS, Port, Tensor, Text
+from tysirai.core.types import ELLIPSIS, Chat, Port, Tensor, Text
 from tysirai.runtime.stream import StreamExecutor
 
 __all__ = ["Busy", "Server"]
@@ -110,8 +114,16 @@ def _check_input(name: str, port: Port, ragged: bool, value: Any) -> None:
         if not isinstance(value, list | tuple) or not all(isinstance(v, str) for v in value):
             raise ValueError(f"input {name!r}: expected a list of strings")
         return
+    if isinstance(port, Chat):
+        if not isinstance(value, list) or not all(
+            isinstance(chat, list)
+            and all(isinstance(m, dict) and isinstance(m.get("role"), str) for m in chat)
+            for chat in value
+        ):
+            raise ValueError(f"input {name!r}: expected a list of chats (lists of messages)")
+        return
     if not isinstance(port, Tensor):
-        return  # other kinds (chat) are checked by their nodes
+        return  # a port kind that a plugin adds: its nodes check it
     if ragged and isinstance(value, list):
         for item in value:  # each item without the batch dimension
             _check_tensor(name, port, port.dims[1:], item)
@@ -122,12 +134,16 @@ def _check_input(name: str, port: Port, ragged: bool, value: Any) -> None:
 def _check_tensor(name: str, port: Tensor, dims: tuple[Any, ...], value: Any) -> None:
     if not isinstance(value, torch.Tensor):
         raise ValueError(f"input {name!r}: expected a tensor, got {type(value).__name__}")
-    if ELLIPSIS in dims:
-        fits = value.dim() >= len(dims) - 1
-    else:  # a fixed size (an int) must match; a named one may be any size
-        fits = value.dim() == len(dims) and all(
-            not isinstance(d, int) or n == d for n, d in zip(value.shape, dims, strict=True)
-        )
+    # a fixed size (an int) must match, a named one may be any size; `...` takes the rest
+    cut = dims.index(ELLIPSIS) if ELLIPSIS in dims else len(dims)
+    head, tail = dims[:cut], dims[cut + 1 :]
+    shape = tuple(value.shape)
+    rank = len(head) + len(tail)
+    fits = len(shape) >= rank if cut < len(dims) else len(shape) == rank
+    sizes = (*shape[: len(head)], *(shape[len(shape) - len(tail) :] if tail else ()))
+    fits = fits and all(
+        not isinstance(d, int) or n == d for n, d in zip(sizes, (*head, *tail), strict=True)
+    )
     if not fits:
         raise ValueError(
             f"input {name!r}: expected {port.describe()}, got shape {tuple(value.shape)}"
@@ -176,10 +192,17 @@ class Server:
             model.to(device)
         model.eval()  # dropout and batch normalization would mix the requests of a batch
         self.names = set(model.document.inputs)
-        self.ports = {
-            name: (model.graph.input_port(name)[0], model.graph.accepts_ragged(name))
-            for name in self.names
-        }
+        graph, built = model.graph, set(model.executor.order)
+        self.ports: dict[str, list[tuple[Port, bool]]] = {}
+        """Each graph input to its port and the input ports of the nodes that read it, with
+        whether each takes a list of ragged items."""
+        for name in self.names:
+            self.ports[name] = [(graph.input_port(name)[0], graph.accepts_ragged(name))]
+            for reader in sorted(graph.consumers.get(name, ())):
+                node, _, port = reader.partition(".")
+                if node in built:
+                    cls = graph.nodes[node].cls
+                    self.ports[name].append((cls.inputs[port], port in cls.ragged))
         self._queue: queue.Queue[Any] = queue.Queue()
         self._places = threading.BoundedSemaphore(max_pending)  # requests not answered yet
         self.max_pending = max_pending
@@ -207,8 +230,12 @@ class Server:
             missing, unknown = sorted(self.names - set(inputs)), sorted(set(inputs) - self.names)
             raise ValueError(f"inputs: missing {missing}, unknown {unknown}")
         for name, value in inputs.items():
-            _check_input(name, *self.ports[name], value)
-        request = _Request(dict(inputs), None if timeout is None else time.monotonic() + timeout)
+            for port, ragged in self.ports[name]:
+                _check_input(name, port, ragged, value)
+        # lists are copied, so a list changed after `submit` is not the one checked; tensors
+        # are not (memory): see item 9
+        inputs = {k: list(v) if isinstance(v, list) else v for k, v in inputs.items()}
+        request = _Request(inputs, None if timeout is None else time.monotonic() + timeout)
         if threading.current_thread() in (self._thread, *self.stream.threads):
             wait = 0  # a callback: waiting would block the thread that frees the places
         left = request.left()

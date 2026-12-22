@@ -231,12 +231,13 @@ with Server(model, device="cuda", edges=batch) as server:
 4. Every request gets its own answer: `LIFO` links (they drop items) and `CONSTANT` links
    (they give one request's value to the next ones) are refused, and result tensors are
    copied per request. These checks run before the placement moves the model.
-5. `submit` checks each input against its input port (a tensor, or a list of tensors where
-   the graph accepts ragged items; its number of dimensions, its fixed sizes and its dtype;
-   text as a list of strings) and refuses a malformed request with `ValueError`, so it never
-   enters the stream. A node error fails every request in the stream at that time, the
-   valid requests batched with it included, each with its own `ExecutionError` that names no
-   other request (the error goes to the log of `tysirai.runtime.serve.server`); the server
+5. `submit` checks each input against its input port and the input ports of the nodes that
+   read it (a tensor, or a list of tensors where the graph accepts ragged items; its number
+   of dimensions, its fixed sizes and its dtype; text as a list of strings; a chat as a list
+   of conversations, each a list of messages with a `role`) and refuses a malformed request
+   with `ValueError`, so it never enters the stream. A node error fails every request in the
+   stream at that time, the valid requests batched with it included, each with its own
+   `ExecutionError` that names no other request (the error goes to the log of `tysirai.runtime.serve.server`); the server
    waits for the threads of that stream to stop and starts a new stream for the next ones.
    The items of a failed batch are not retried one by one, since a retry would run a
    stateful node twice on the same items. A result that cannot be copied fails its request
@@ -252,8 +253,10 @@ with Server(model, device="cuda", edges=batch) as server:
    `ExecutionError`, its state may or may not include the failed request: to retry a request
    on a clean state, build the model again and serve the new model (a new server on the same
    model keeps the state of its nodes).
-8. Input tensors are not copied: the graph may read them until the future of the request is
-   done, even after a `TimeoutError`. Do not refill an input buffer before then; `infer` does
+8. Input lists are copied at `submit` (shallow); input tensors are not: the graph may read
+   them until the future of the request is done, even after a `TimeoutError`, and a tensor
+   changed before then is not the one `submit` checked. Do not change or refill an input
+   buffer before then; `infer` does
    not give that future, so use `submit` when a buffer is reused. On a GPU, a done future
    means the work was queued on the stream of the server: before a read of an output or a
    write of an input on another CUDA stream, synchronize (`tysirai.devices.synchronize`).

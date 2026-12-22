@@ -200,6 +200,18 @@ def test_a_placed_node_follows_its_weights_after_a_move(classifier_doc: dict) ->
     assert ex(x=torch.randn(2, 16))["cls:logits"].device.type == "meta"
 
 
+def test_graph_inputs_that_no_built_node_reads_are_dropped() -> None:
+    nodes = {
+        "s": {"type": "test.Scale@1", "inputs": {"x": "x"}},
+        "unused": {"type": "test.Scale@1", "inputs": {"x": "z"}},
+    }
+    two = {**doc({"y": "s:double"}, nodes), "inputs": {"x": "features", "z": "features"}}
+    ex = Executor(Graph.build(two))
+    assert ex.unread == ["z"] and list(ex.nodes) == ["s"]
+    out = ex.run({"x": torch.ones(2, 3), "z": torch.ones(2, 3)})["outputs"]
+    assert torch.equal(out["y"], torch.full((2, 3), 2.0))
+
+
 @pytest.mark.parametrize("extra", [[], ["a:y"]])
 def test_a_value_is_released_after_its_last_reader(extra: list[str]) -> None:
     nodes = {
