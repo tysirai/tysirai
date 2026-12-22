@@ -1,21 +1,22 @@
-"""The metric cards agree with the metric names and the constants of the code."""
+"""The metric cards agree with the metric names of the code, and the boards read them."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from tysirai.eval.metrics.card import card_for, metric_cards
+from tysirai.eval.metrics.card import card_for, in_family, metric_cards, per_sample_of
 from tysirai.eval.metrics.classification import BINARY_METRICS
 from tysirai.eval.metrics.multiclass import MULTICLASS_METRICS
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS
 from tysirai.eval.metrics.vqa import VQA_METRICS
-from tysirai.eval.protocol import CLASS_METRICS, NUMBER_METRICS, TEXT_METRICS
-from tysirai.runs.leaderboard.build import NUMERIC_PER_SAMPLE, PER_SAMPLE
-from tysirai.runs.leaderboard.spec import LOWER_IS_BETTER
+from tysirai.eval.protocol import CLASS_METRICS
+from tysirai.runs.leaderboard.spec import Primary
 
 NAMES = {
-    "text": TEXT_METRICS,
-    "number": (*NUMBER_METRICS, *CLASS_METRICS, "cs@5"),
+    "text": ("word_accuracy", "one_minus_ned"),
+    "number": ("mae", "epsilon_error", *CLASS_METRICS, "cs@5"),
     "binary": BINARY_METRICS,
     "multiclass": MULTICLASS_METRICS,
     "multilabel": ("auroc_mean", "auroc_edema"),
@@ -36,20 +37,46 @@ def test_every_card_is_used() -> None:
     assert {card_for(*pair).name for pair in PAIRS} == set(metric_cards())
 
 
-def test_direction_agrees_with_the_boards() -> None:
-    # hd95 is lower too; the boards do not know it yet (no segmentation board)
-    lower = {c.name for c in metric_cards().values() if c.direction == "lower"}
-    assert lower >= LOWER_IS_BETTER
-    assert lower - LOWER_IS_BETTER == {"eer", "eer_roc", "hd95"}
+def test_the_boards_read_direction_and_per_sample_from_the_cards() -> None:
+    assert [Primary(metric=m).lower_is_better for m in ("mae", "eer", "hd95", "cs@5", "ap")] == [
+        True, True, True, False, False,
+    ]  # fmt: skip
+    assert not Primary(metric="unknown").lower_is_better
+    assert per_sample_of("word_accuracy") == "correct"  # a field of TextScores
+    assert per_sample_of("mae") == "absolute_error"
+    assert per_sample_of("exact_match_closed") == "samples"
+    assert per_sample_of("accuracy") is None and per_sample_of("ap@hard") is None
 
 
-def test_per_sample_agrees_with_the_boards() -> None:
-    cards = metric_cards()
-    for name, column in PER_SAMPLE.items():
-        assert cards[name].per_sample == column
-    for name in NUMERIC_PER_SAMPLE:
-        assert cards[name].per_sample is not None
-    assert all(c.aggregate == "mean" for c in cards.values() if c.per_sample)
+def test_a_pack_registers_its_cards_by_entry_point() -> None:
+    from importlib.metadata import entry_points
+
+    points = {p.name: p.value for p in entry_points(group="tysirai.metrics")}
+    assert points["age"] == "tysirai.packs.age.metrics"
+    assert in_family("number", "epsilon_error")
+
+
+def test_cards_of_an_outside_package_are_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from importlib.metadata import EntryPoint
+
+    from tysirai.eval.metrics import card
+
+    text = (Path(card.__file__).parent / "cards" / "mae.yaml").read_text(encoding="utf-8")
+    (tmp_path / "outside_cards").mkdir()
+    (tmp_path / "outside_cards" / "rmse.yaml").write_text(
+        text.replace("name: mae", "name: rmse"), encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    point = EntryPoint(name="outside", value="outside_cards", group="tysirai.metrics")
+    monkeypatch.setattr(card, "entry_points", lambda group: [point])
+    card.metric_cards.cache_clear()
+    try:
+        assert "rmse" in card.metric_cards()
+        assert "epsilon_error" not in card.metric_cards()  # read from the entry points only
+    finally:
+        card.metric_cards.cache_clear()
 
 
 def test_a_segmentation_protocol_gets_the_pixel_card() -> None:
@@ -60,7 +87,5 @@ def test_a_segmentation_protocol_gets_the_pixel_card() -> None:
 
 
 def test_the_reference_page_lists_every_card() -> None:
-    from pathlib import Path
-
     page = (Path(__file__).parents[2] / "docs/reference/metrics.md").read_text(encoding="utf-8")
     assert all(f"| `{name}` |" in page for name in metric_cards())

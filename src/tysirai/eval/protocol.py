@@ -53,15 +53,16 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError,
 
 from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
-from tysirai.eval.metrics.classification import BINARY_METRICS, BinaryScores
+from tysirai.eval.metrics.card import in_family
+from tysirai.eval.metrics.classification import BinaryScores
 from tysirai.eval.metrics.detection import DetectionScores
-from tysirai.eval.metrics.multiclass import MULTICLASS_METRICS, MulticlassScores
+from tysirai.eval.metrics.multiclass import MulticlassScores
 from tysirai.eval.metrics.multilabel import RESERVED, MultilabelScores, metric_name
 from tysirai.eval.metrics.regression import NumberScores
-from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS, SegmentationScores
+from tysirai.eval.metrics.segmentation import SegmentationScores
 from tysirai.eval.metrics.text import TextScores
 from tysirai.eval.metrics.verification import VerificationScores
-from tysirai.eval.metrics.vqa import VQA_METRICS, VqaScores
+from tysirai.eval.metrics.vqa import VqaScores
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 
 __all__ = [
@@ -85,9 +86,6 @@ __all__ = [
 PROTOCOL_SCHEMA: Literal["protocol/2"] = "protocol/2"
 NonEmpty = Annotated[str, Field(min_length=1)]
 Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
-TEXT_METRICS = ("word_accuracy", "one_minus_ned")
-NUMBER_METRICS = ("mae", "epsilon_error")
-DETECTION_METRIC = re.compile(r"^ap(@[a-z][a-z0-9_]*)?$")
 CLASS_METRICS = ("class_accuracy", "one_off")
 Metric = Annotated[
     str,
@@ -110,7 +108,6 @@ ADDED_FIELDS = (
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
 _NAME = re.compile(r"[a-z0-9_]+/[a-z0-9_-]+")
-VERIFICATION_METRIC = re.compile(r"^(eer|eer_roc|tar@far[1-9][0-9]?)$")
 MULTILABEL_METRIC = re.compile(r"^auroc_[a-z0-9_]+$")
 
 
@@ -357,7 +354,7 @@ class Protocol(_Strict):
             problems.append(f"version: {exc}")
         if self.primary not in self.metrics:
             problems.append(f"primary: {self.primary!r} is not in metrics")
-        if len({m in TEXT_METRICS for m in self.metrics}) > 1:
+        if len({in_family("text", m) for m in self.metrics}) > 1:
             problems.append("metrics: text and numeric metrics are not mixed")
         if self.protocol == "protocol/1" and (
             self.prefix or self.clip or self.age_groups or self.target_std or not self.text
@@ -365,7 +362,7 @@ class Protocol(_Strict):
             problems.append("protocol: prefix, clip, numeric metrics need protocol/2")
         if "epsilon_error" in self.metrics and self.target_std is None:
             problems.append("target_std: epsilon_error needs the layer of the label deviation")
-        kinds = {bool(DETECTION_METRIC.match(m)) for m in self.metrics}
+        kinds = {in_family("detection", m) for m in self.metrics}
         if any(m.endswith("_weighted") for m in self.metrics):  # the name of the averages
             problems.append("metrics: a metric name does not end in `_weighted`")
         if len(kinds) > 1:
@@ -387,7 +384,7 @@ class Protocol(_Strict):
         if self.classes != sorted(set(self.classes)):
             problems.append("classes: the edges must increase")
         if self.binary is not None:
-            other = sorted(set(self.metrics) - set(BINARY_METRICS))
+            other = sorted(m for m in set(self.metrics) if not in_family("binary", m))
             if other:
                 problems.append(f"binary: {other} are not binary metrics")
             if self.prefix or self.clip or self.age_groups or self.target_std or self.classes:
@@ -399,7 +396,7 @@ class Protocol(_Strict):
         elif set(self.metrics) & {"f1", "f1_macro_by"}:
             problems.append("binary: f1 and f1_macro_by need the `binary` section")
         if self.multiclass is not None:
-            other = sorted(set(self.metrics) - set(MULTICLASS_METRICS))
+            other = sorted(m for m in set(self.metrics) if not in_family("multiclass", m))
             if other:
                 problems.append(f"multiclass: {other} are not single-label metrics")
             if self.prefix or self.clip or self.age_groups or self.target_std or self.classes:
@@ -417,7 +414,7 @@ class Protocol(_Strict):
         by_mask = (
             set()
             if self.binary or self.multiclass
-            else {m in SEGMENTATION_METRICS for m in self.metrics}
+            else {in_family("segmentation", m) for m in self.metrics}
         )
         if len(by_mask) > 1:
             problems.append("metrics: segmentation metrics are not mixed with other metrics")
@@ -432,7 +429,7 @@ class Protocol(_Strict):
             )
         elif by_class == {False} and self.classes:
             problems.append("classes: only for class_accuracy and one_off")
-        by_trial = {bool(VERIFICATION_METRIC.match(m)) for m in self.metrics}
+        by_trial = {in_family("verification", m) for m in self.metrics}
         if len(by_trial) > 1:
             problems.append("metrics: verification metrics are not mixed with other metrics")
         elif by_trial == {True}:
@@ -466,7 +463,7 @@ class Protocol(_Strict):
                 problems.append("multilabel: multi-label metrics take no prefix, clip or edges")
         elif self.multilabel is not None:
             problems.append("multilabel: only for the multi-label metrics (auroc)")
-        by_answer = {m in VQA_METRICS for m in self.metrics}
+        by_answer = {in_family("vqa", m) for m in self.metrics}
         if len(by_answer) > 1:
             problems.append("metrics: VQA metrics are not mixed with other metrics")
         elif by_answer == {True}:
@@ -503,12 +500,12 @@ class Protocol(_Strict):
     @property
     def text(self) -> bool:
         """Text metrics (else numeric)."""
-        return self.metrics[0] in TEXT_METRICS
+        return in_family("text", self.metrics[0])
 
     @property
     def is_detection(self) -> bool:
         """Detection metrics (`ap`, `ap@<subset>`)."""
-        return bool(DETECTION_METRIC.match(self.metrics[0]))
+        return in_family("detection", self.metrics[0])
 
     @property
     def is_segmentation(self) -> bool:
@@ -516,7 +513,7 @@ class Protocol(_Strict):
         return (
             self.binary is None
             and self.multiclass is None
-            and self.metrics[0] in SEGMENTATION_METRICS
+            and in_family("segmentation", self.metrics[0])
         )
 
     @property
@@ -542,7 +539,7 @@ class Protocol(_Strict):
     @property
     def is_verification(self) -> bool:
         """Verification metrics (`eer`, `tar@far<x>`)."""
-        return bool(VERIFICATION_METRIC.match(self.metrics[0]))
+        return in_family("verification", self.metrics[0])
 
     @property
     def subsets(self) -> list[str]:

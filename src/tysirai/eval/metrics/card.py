@@ -7,6 +7,11 @@ data of one benchmark has its card in its pack (`packs/<pack>/metrics/`). Two co
 that differ have two cards, even under one protocol name: `accuracy` of a segmentation
 protocol is the card `pixel_accuracy`.
 
+The registry is `metric_cards()`: the cards of this package, then those of every package
+named in the entry-point group `tysirai.metrics` (a pack, or a package outside TysirAI), whose
+value is the package that holds the YAML files. The protocol and the boards read the names,
+the families, the direction and the per-sample value from it.
+
 A card names its families, the kinds of protocol that can ask for the metric, and the name it
 has there (`protocol_name`, or a `pattern` for a name with a parameter such as `cs@5`).
 
@@ -22,14 +27,24 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from functools import cache
-from importlib.resources import files
+from importlib.metadata import entry_points
+from importlib.util import find_spec
+from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-__all__ = ["FAMILIES", "MetricCard", "card_for", "metric_cards"]
+__all__ = [
+    "FAMILIES",
+    "MetricCard",
+    "card_for",
+    "cards_named",
+    "in_family",
+    "metric_cards",
+    "per_sample_of",
+]
 
 FAMILIES = (
     "text", "number", "binary", "multiclass", "multilabel",
@@ -81,17 +96,24 @@ class MetricCard(BaseModel):
         return name == (self.protocol_name or self.name)
 
 
+def _folder(package: str) -> Path:
+    """The folder of `package`, found without importing it: reading the cards of a pack must
+    not need the libraries of its models."""
+    top, *rest = package.split(".")
+    spec = find_spec(top)
+    if spec is None or not spec.submodule_search_locations:
+        raise ValueError(f"tysirai.metrics: the package {package!r} is not installed")
+    # shortcut: a package on disk only; use importlib.resources if a zipped one registers cards
+    return Path(spec.submodule_search_locations[0]).joinpath(*rest)
+
+
 @cache
 def metric_cards() -> Mapping[str, MetricCard]:
-    """Every card of the package, by name: the core cards and those of the packs."""
-    root = files("tysirai")
-    folders = [root / "eval" / "metrics" / "cards"]
-    # shortcut: pack cards are found by folder; an entry point comes with the registry (#485)
-    folders += [pack / "metrics" for pack in (root / "packs").iterdir() if pack.is_dir()]
+    """Every card, by name: the core cards and those of the group `tysirai.metrics`."""
+    folders = [Path(__file__).parent / "cards"]
+    folders += [_folder(point.value) for point in entry_points(group="tysirai.metrics")]
     cards: dict[str, MetricCard] = {}
     for folder in folders:
-        if not folder.is_dir():
-            continue
         for file in sorted(folder.iterdir(), key=lambda f: f.name):
             if not file.name.endswith(".yaml"):
                 continue
@@ -108,3 +130,21 @@ def card_for(family: str, name: str) -> MetricCard:
     if len(found) != 1:
         raise KeyError(f"{family}: {len(found)} metric cards for {name!r}")
     return found[0]
+
+
+def in_family(family: str, name: str) -> bool:
+    """True if a protocol of `family` can ask for the metric `name`."""
+    return any(c.matches(family, name) for c in metric_cards().values())
+
+
+def cards_named(name: str) -> list[MetricCard]:
+    """The cards of the protocol name `name`, in any family: more than one for a name that
+    two computations share (`accuracy` of a classification and of a segmentation protocol)."""
+    return [c for c in metric_cards().values() if any(c.matches(f, name) for f in c.families)]
+
+
+def per_sample_of(name: str) -> str | None:
+    """The per-sample value of the metric `name`, `None` when it is not a mean of such values
+    or when the cards of the name do not agree."""
+    found = {c.per_sample for c in cards_named(name)}
+    return found.pop() if len(found) == 1 else None

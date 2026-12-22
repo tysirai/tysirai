@@ -13,8 +13,25 @@ card_for("segmentation", "accuracy").name  # 'pixel_accuracy'
 len(metric_cards())  # 34
 ```
 
-The cards describe the metrics as they are computed today. They do not change any number, and
-the protocols, the evaluator and the boards do not read them yet.
+The cards describe the metrics as they are computed today and change no number. They are read
+by:
+
+1. the protocol, for the metric names of each kind of protocol;
+2. the boards, for the direction of the ranking and for the per-sample value of the statistics;
+3. the export of a row to a model card, which prints a share in percent.
+
+A pack, or a package outside TysirAI, adds its cards through the entry-point group
+`tysirai.metrics`, whose value is the package that holds the YAML files:
+
+```toml
+[project.entry-points."tysirai.metrics"]
+age = "tysirai.packs.age.metrics"
+```
+
+A card does not compute anything. A metric is scored only when the code of its kind of
+protocol computes it: a card registered for a name that this code does not know passes the
+check of the protocol and is not scored. The scorer that is registered with its card is the
+next step of [#485](https://github.com/tysirai/tysirai/issues/485).
 
 ## 1. A card describes the computation only
 
