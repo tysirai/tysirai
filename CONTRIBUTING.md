@@ -91,4 +91,12 @@ Every issue has one `type:` label and at least one `area:` label when it touches
 2. At a new minor version during 0.x (0.1 to 0.2) or a new major version after 1.0, move the sections of the previous series from `CHANGELOG.md`, unchanged, into `docs/changelog/<series>.md` (for example `0.0.md`), add the page to the `Changelog` section of `zensical.toml`, and list it under "Older versions" in `CHANGELOG.md`. The section of the version being released stays in `CHANGELOG.md`: the release workflow reads it.
 3. After the merge, push the tag `v<version>`: `.github/workflows/release.yml` builds the package, publishes it to PyPI and makes the GitHub release with the section of the version as its notes. Run the workflow by hand first to publish to TestPyPI only.
 4. Update the website (`tysirai.github.io`) in a pull request of its own.
-5. Once the release is on PyPI, move the pins of [tysirai/examples](https://github.com/tysirai/examples) to it in a pull request of that repository: `git grep -lE 'tysirai(\[[a-z,]+\])?==[0-9]' | xargs sed -i -E 's/(tysirai(\[[a-z,]+\])?)==[0-9][0-9.]*/\1==<version>/g'`. Its CI runs every notebook with the new pin.
+5. Once the release is on PyPI, move the pins of [tysirai/examples](https://github.com/tysirai/examples) to it in a pull request of that repository. In a clone of it, with GNU sed (Linux, Git Bash):
+
+   ```bash
+   V=0.1.5   # the version just released
+   git grep -lzE 'tysirai(\[[a-z,]+\])?==[0-9]' \
+     | xargs -0 sed -i -E "s/(tysirai(\[[a-z,]+\])?)==[0-9][0-9.]*/\1==$V/g" --
+   ```
+
+   Its CI runs every notebook with the new pin.
