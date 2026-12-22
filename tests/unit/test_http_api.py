@@ -173,3 +173,23 @@ def test_a_command_reaches_its_job(client: TestClient, monkeypatch: pytest.Monke
     monkeypatch.setattr(jobs, "command", lambda job_id, line: sent.append((job_id, line)) or {})
     assert client.post("/api/jobs/j1/commands", json={"line": "pause"}).status_code == 200
     assert sent == [("j1", "pause")]
+
+
+def test_the_other_answers_equal_the_service_functions(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = Path(__file__).resolve().parents[2] / "examples" / "classifier.json"
+    body = {"path": str(graph)}
+    assert client.post("/api/validate", json=body).json() == service.validate(graph)
+    document = json.loads(graph.read_text(encoding="utf-8"))
+    assert client.post("/api/validate", json={"document": document}).json() == service.validate(
+        document
+    )
+    assert client.post("/api/describe", json=body).json() == service.describe(graph)
+    assert client.post("/api/render", json={**body, "format": "mermaid"}).json() == (
+        service.render(graph, "mermaid")
+    )
+    assert client.get("/api/catalog").json() == service.catalog_status()
+    monkeypatch.setattr(service, "literature", lambda *a: {"args": list(a)})  # no network
+    answer = client.get("/api/literature", params={"topic": "age", "year": 2020}).json()
+    assert answer == {"args": ["age", None, None, 2020, None, "", 50]}
