@@ -11,6 +11,11 @@
    Face token whose account has accepted the two gates.
 3. `UrFound` (MIT): its checkpoint has the RETFound format and uses `retina.RETFound@1`, loaded
    from its repository in the same way.
+4. `DINOv2-ViT-L` and `ViT-L-IN21k`: baselines that saw no retina image (Apache-2.0), the timm
+   checkpoints of DINOv2 ViT-L/14 (LVD-142M) and of a supervised ViT-L/16 (ImageNet-21k, then
+   ImageNet-1k). Loaded from their timm repositories at a pinned commit (`histo.HubTimmViT@1`; the
+   ImageNet classifier is left out), as UrFound. Their original is timm itself, loading the same
+   file with `pretrained=True`.
 
 The original of each model is its own code, copied unchanged into ORIGINALS: `flair/model.py`
 (github.com/jusiro/FLAIR), `retfound/models_vit.py` and `retfound/pos_embed.py`
@@ -20,7 +25,8 @@ runs `VisionModel` and `FLAIRModel.preprocess_image` of `model.py`; RETFound and
 `models_vit.py` with the loading of their `main_finetune.py` (key cleaning, `interpolate_pos_embed`,
 `load_state_dict(strict=False)`) and their evaluation transform (Resize 256 bicubic, CenterCrop 224,
 ImageNet mean and std). The script computes the features of 8 synthetic images of 256 x 320 with the
-graph and with the original, and stops if they differ by more than `PORT_ATOL`.
+graph and with the original, and stops if they differ by more than `PORT_ATOL`. Every encoder
+but FLAIR takes the same input: Resize 256 bicubic, CenterCrop 224, ImageNet mean and std.
 
 Built on: torch, torchvision, timm, safetensors, numpy, PIL, huggingface_hub, and the nodes of
 `tysirai.packs.retina`.
@@ -167,6 +173,53 @@ MODELS: dict[str, dict[str, Any]] = {
 }
 
 
+BASELINE = (
+    "A baseline that saw no retina image: it shows what the retina pretraining of the other "
+    "encoders adds."
+)
+MODELS["DINOv2-ViT-L"] = {
+    "repository": "timm/vit_large_patch14_dinov2.lvd142m",
+    "revision": "4741e1cafbf45415e77074bb0cb42dba76c8684a",
+    "file": "model.safetensors",
+    "sha256": "0424a5d1b515278cba3c6640ccbeaacc41de59d3a93df0dd5e494285eea2b355",
+    "arch": "vit_large_patch14_dinov2",
+    "args": {"dynamic_img_size": True},
+    "license": "Apache-2.0",
+    "paper": "Oquab et al., DINOv2: Learning Robust Visual Features without Supervision, TMLR 2024",
+    "code": "https://github.com/facebookresearch/dinov2",
+    "training_data": "LVD-142M (natural images)",
+    "data_license": "not public",
+    "notes": [
+        "DINOv2 ViT-L/14 (timm checkpoint of LVD-142M): the position embedding of 518 x 518 is "
+        "interpolated by timm to the 224 x 224 input at each call (dynamic_img_size); the "
+        "features are the class token after the last norm, 1,024.",
+        BASELINE,
+    ],
+}
+MODELS["ViT-L-IN21k"] = {
+    "repository": "timm/vit_large_patch16_224.augreg_in21k_ft_in1k",
+    "revision": "0930ab3308b84cb2ae091a4a80703c459412a4c7",
+    "file": "model.safetensors",
+    "sha256": "109390825a5bada2864f1b74445a63d29c51ef079c349644bc98996c452f6cf1",
+    "arch": "vit_large_patch16_224",
+    "args": {},
+    "drop_head": True,
+    "license": "Apache-2.0",
+    "paper": "Steiner et al., How to train your ViT? Data, Augmentation, and Regularization in "
+    "Vision Transformers, TMLR 2022",
+    "code": "https://github.com/google-research/vision_transformer",
+    "training_data": "ImageNet-21k, then ImageNet-1k (natural images)",
+    "data_license": "ImageNet terms of access",
+    "notes": [
+        "A supervised ViT-L/16 (timm checkpoint, AugReg, ImageNet-21k then ImageNet-1k): the "
+        "ImageNet classifier is left out; the features are the class token after the last "
+        "norm, 1,024.",
+        BASELINE,
+    ],
+}
+TIMM_BASELINES = ("DINOv2-ViT-L", "ViT-L-IN21k")
+
+
 def graph(name: str) -> dict[str, Any]:
     spec = MODELS[name]
     if name == "FLAIR":
@@ -183,10 +236,19 @@ def graph(name: str) -> dict[str, Any]:
                 "interpolation": "bicubic",
             },
         }
-        args = {k: spec[k] for k in ("file", "sha256", "arch", "key", "args")}
+        keys: tuple[str, ...] = ("file", "sha256", "arch", "args")
+        if name in TIMM_BASELINES:
+            enc_type = "histo.HubTimmViT@1"
+            keys += ("drop_head",) if spec.get("drop_head") else ()
+        else:
+            enc_type, keys = "retina.RETFound@1", (*keys, "key")
         enc = {
-            "type": "retina.RETFound@1",
-            "args": {"model": spec["repository"], "revision": spec["revision"], **args},
+            "type": enc_type,
+            "args": {
+                "model": spec["repository"],
+                "revision": spec["revision"],
+                **{k: spec[k] for k in keys},
+            },
         }
     return {
         "schema": "graph/1",
@@ -267,6 +329,34 @@ def original(name: str, images: torch.Tensor, originals: Path, device: str) -> t
     from PIL import Image
     from torchvision import transforms
 
+    transform = transforms.Compose(
+        [
+            transforms.Resize(256, interpolation=transforms.InterpolationMode.BICUBIC),
+            transforms.CenterCrop(224),
+            transforms.ToTensor(),
+            transforms.Normalize(*IMAGENET),
+        ]
+    )
+
+    def pixels() -> torch.Tensor:
+        return torch.stack(
+            [transform(Image.fromarray(image.permute(1, 2, 0).numpy())) for image in images]
+        ).to(device)
+
+    if name in TIMM_BASELINES:
+        import timm
+
+        # timm loads its own checkpoint (pretrained=True) and drops the classifier (num_classes=0)
+        net = timm.create_model(
+            spec["arch"],
+            pretrained=True,
+            pretrained_cfg_overlay={"file": str(_hub_file(name))},
+            num_classes=0,
+            **spec["args"],
+        )
+        with torch.inference_mode():
+            return net.to(device).eval()(pixels()).cpu()
+
     folder = originals / ("urfound" if name == "UrFound" else "retfound")
     vit = _module(originals, f"{folder.name}/models_vit.py", f"{name}_models_vit")
     # the restricted loader of TysirAI: the training arguments of the MAE checkpoints
@@ -293,21 +383,12 @@ def original(name: str, images: torch.Tensor, originals: Path, device: str) -> t
     if any(not k.startswith("fc_norm.") for k in missing):
         raise SystemExit(f"{name}: the original loading misses {missing}")
     net = net.to(device).eval()
-    transform = transforms.Compose(
-        [
-            transforms.Resize(256, interpolation=transforms.InterpolationMode.BICUBIC),
-            transforms.CenterCrop(224),
-            transforms.ToTensor(),
-            transforms.Normalize(*IMAGENET),
-        ]
-    )
     with torch.inference_mode():
-        pixels = torch.stack(
-            [transform(Image.fromarray(image.permute(1, 2, 0).numpy())) for image in images]
-        ).to(device)
         if name == "RETFound-DINOv2-MEH":
-            return net(pixels).cpu()
-        return net.forward_features(pixels).reshape(len(images), -1).cpu()  # (B, 1, D) in RETFound
+            return net(pixels()).cpu()
+        return (
+            net.forward_features(pixels()).reshape(len(images), -1).cpu()
+        )  # (B, 1, D) in RETFound
 
 
 def _checked(originals: Path, file: str) -> bytes:
@@ -373,6 +454,8 @@ def stage(name: str, staging: Path, originals: Path, device: str) -> None:
     reference = (
         "VisionModel and FLAIRModel.preprocess_image of the model.py of FLAIR"
         if hosted
+        else "timm, loading the same file with pretrained=True, with the same transform"
+        if name in TIMM_BASELINES
         else "the models_vit.py and the checkpoint loading of the fine-tuning code of "
         + ("UrFound" if name == "UrFound" else "RETFound")
         + ", with its evaluation transform"
