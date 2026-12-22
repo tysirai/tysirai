@@ -277,6 +277,61 @@ def test_resume_keeps_finished_datasets(env: dict[str, Any], monkeypatch) -> Non
     assert result.metrics["datasets"]["A"]["n"] == 4
 
 
+def test_an_interrupted_test_set_resumes_from_its_saved_batches(
+    env: dict[str, Any], tmp_path: Path, monkeypatch
+) -> None:
+    """#460: the batches made before an interruption are kept, and the run is the same."""
+    from tysirai.eval import evaluator
+
+    whole = run(env, store=RunStore(tmp_path / "whole"))
+    calls = {"n": 0}
+    real = evaluator._predict
+
+    def counting(*args: Any) -> list[str]:
+        calls["n"] += 1
+        if calls["n"] == 2:  # the second batch of A: its first batch is saved
+            raise RuntimeError("interrupted")
+        return real(*args)
+
+    monkeypatch.setattr(evaluator, "_predict", counting)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        run(env)
+    part = env["store"].partial(whole.id) / "predictions" / "A.jsonl.part"
+    assert [json.loads(line)["sample_id"] for line in part.read_text().splitlines()] == [
+        "a/0",
+        "a/1",
+    ]
+    calls["n"] = 10  # no more failures
+    seen: list[str] = []
+    result = run(env, progress=seen.append)
+    assert calls["n"] == 10 + 1 + 2  # A: its second batch only; B: two batches
+    assert "A: 2 predictions kept from an interrupted attempt" in seen
+    assert any(m.startswith("A: 2 of 4 samples") for m in seen)
+    assert any(m.startswith("A: 4 of 4 samples") for m in seen)
+    assert result.id == whole.id
+    for name in ("A", "B"):
+        assert result.predictions(name) == whole.predictions(name)
+    assert not list(result.path.rglob("*.part"))  # the run holds its finished files only
+    check_run(result.path)
+
+
+def test_saved_batches_of_other_samples_or_a_cut_line(tmp_path: Path) -> None:
+    from tysirai.eval.evaluator import _resume_part
+
+    part = tmp_path / "A.jsonl.part"
+    seen: list[str] = []
+    part.write_text('{"sample_id": "a/0"}\n{"sample_id": "a/1"}\n{"sample_', encoding="utf-8")
+    assert [
+        r["sample_id"] for r in _resume_part(part, ["a/0", "a/1", "a/2"], "A", seen.append)
+    ] == [
+        "a/0",
+        "a/1",
+    ]
+    assert part.read_text(encoding="utf-8").endswith("}\n")  # the cut line is gone
+    assert _resume_part(part, ["b/0", "b/1"], "A", seen.append) == []
+    assert not part.exists() and "other samples" in seen[-1]
+
+
 def test_wrong_output(env: dict[str, Any]) -> None:
     env["protocol"] = env["protocol"].model_copy(update={"prediction": "text:other"})
     with pytest.raises(EvaluationError, match="no output"):

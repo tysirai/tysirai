@@ -49,6 +49,7 @@ import json
 import math
 import shutil
 import threading
+import time
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -960,8 +961,13 @@ def _make_run(
             records = _read_jsonl(target)
             say(f"{entry.name}: {n} predictions kept from an earlier attempt")
         else:
-            records = []
-            for start in range(0, n, batch_size):
+            # every batch is appended to `part`, so an interrupted attempt resumes from it
+            part = target.with_name(f"{target.name}.part")
+            records = _resume_part(part, list(data["sample_id"][:n]), entry.name, say)
+            progress = _Progress(entry.name, n, len(records), say)
+            for start in range(len(records), n, batch_size):
+                _append_part(part, records, progress.saved)
+                progress.update(len(records))
                 rows = data[start : min(start + batch_size, n)]
                 media = rows[media_name]
                 oracle.feed(model, rows)  # the fields the oracles give, if any
@@ -1039,6 +1045,8 @@ def _make_run(
                         record["found"] = found[i]
                     records.append(record)
             _write_jsonl(target, records)
+            part.unlink(missing_ok=True)  # a run folder holds its finished files only
+            progress.update(len(records), final=True)
         if shard is not None:
             say(f"{entry.name}: {n} predictions of shard {shard[0]}/{shard[1]}")
             continue
@@ -1216,6 +1224,78 @@ def _claim_count(root: Path, count: int) -> None:
         return
     root.mkdir(parents=True, exist_ok=True)
     file.write_text(str(count), encoding="utf-8")
+
+
+PROGRESS_SECONDS = 60.0  # at most one progress line a minute per test set (#460)
+
+
+class _Progress:
+    """Progress lines of one test set: at the first batch, then at most every
+    `PROGRESS_SECONDS`, and at the end. `saved` counts the records already in the part file."""
+
+    def __init__(self, name: str, total: int, done: int, say: Callable[[str], None]) -> None:
+        self.name, self.total, self.start_done, self.saved = name, total, done, done
+        self.say = say
+        self.started = self.last = time.monotonic()
+        self.shown = False
+
+    def update(self, done: int, *, final: bool = False) -> None:
+        self.saved = done
+        now = time.monotonic()
+        if self.shown and not final and now - self.last < PROGRESS_SECONDS:
+            return
+        self.shown, self.last = True, now
+        made, elapsed = done - self.start_done, now - self.started
+        line = f"{self.name}: {done} of {self.total} samples"
+        if made > 0 and elapsed > 0:
+            rate = made / elapsed
+            left = (self.total - done) / rate
+            line += f", {rate:.2f}/s" + ("" if final else f", about {_duration(left)} left")
+        self.say(line)
+
+
+def _duration(seconds: float) -> str:
+    """`1 h 05 min`, `12 min` or `40 s`."""
+    s = int(seconds)
+    if s >= 3600:
+        return f"{s // 3600} h {s % 3600 // 60:02d} min"
+    return f"{s // 60} min" if s >= 60 else f"{s} s"
+
+
+def _append_part(part: Path, records: list[dict[str, Any]], saved: int) -> None:
+    """Append the records not yet in `part` (the batches made since the last call)."""
+    if len(records) > saved:
+        with part.open("a", encoding="utf-8", newline="\n") as f:
+            f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records[saved:]))
+
+
+def _resume_part(
+    part: Path, ids: list[Any], name: str, say: Callable[[str], None]
+) -> list[dict[str, Any]]:
+    """The records of an interrupted attempt, if they are the first samples of the set in
+    order; else none (the file is then removed). A line cut by the interruption is dropped."""
+    if not part.is_file():
+        return []
+    records: list[dict[str, Any]] = []
+    for line in part.read_text(encoding="utf-8").splitlines():
+        try:
+            records.append(json.loads(line))
+        except json.JSONDecodeError:
+            break
+    if [r.get("sample_id") for r in records] != ids[: len(records)]:
+        say(f"{name}: the saved predictions are of other samples; starting again")
+        part.unlink()
+        return []
+    tmp = part.with_name(f"{part.name}.tmp")  # written again without a cut line
+    tmp.write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records),
+        encoding="utf-8",
+        newline="\n",
+    )
+    tmp.replace(part)
+    if records:
+        say(f"{name}: {len(records)} predictions kept from an interrupted attempt")
+    return records
 
 
 def _write_jsonl(target: Path, records: list[dict[str, Any]]) -> None:
