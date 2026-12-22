@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 from tysirai.hosts.config import home
 from tysirai.hosts.integrity import sha256_file
@@ -307,47 +307,74 @@ def merge_runs(source: RunStore, target: RunStore) -> MergeReport:
 def _merge_shards(source: RunStore, target: RunStore, report: MergeReport) -> None:
     """Copy the finished shard files of the runs that `source` makes in shards (`--shard I/N`
     on another machine). A file the target has with other bytes, or another shard count, is a
-    conflict; a run the target has complete needs none. Each file is written whole by its shard,
-    so a shard still running gives the files of the datasets it has finished."""
+    conflict; a run the target has as a folder (complete, or a conflict of its own) needs none.
+    Each file is written whole by its shard, so a shard still running gives the files of the
+    datasets it has finished. Like complete runs, the source is trusted for what it predicted:
+    only the count of records is checked, when the run is completed."""
     partial = source.root / ".partial"
     if not partial.is_dir():
         return
     for shards in sorted(partial.glob("*/shards")):
         rid = shards.parent.name
-        count_file = shards / "count"
-        if not count_file.is_file() or target.get(rid) is not None:
-            continue
-        count = count_file.read_text(encoding="utf-8").strip()
-        if not count.isdigit():
+        try:
+            count = int((shards / "count").read_text(encoding="utf-8").strip())
+        except (FileNotFoundError, ValueError):
+            continue  # no count yet, or the source completed the run meanwhile: merge again
+        if count < 1:
             report.invalid.append(f"{rid}/count")
             continue
         root = target.root / ".partial" / rid / "shards"
         with target.lock(rid):  # the lock under which a shard claims the count
-            if target.get(rid) is not None:  # completed meanwhile
+            if target.path(rid).exists():
                 continue
             mine = root / "count"
-            if mine.is_file() and mine.read_text(encoding="utf-8").strip() != count:
-                report.conflicts.append(f"{rid}/count")
-                continue
-            for file in sorted(shards.glob(f"*-of-{count}/*.jsonl")):
-                name = f"{file.parent.name}/{file.name}"
-                there = root / name
-                if there.is_file():
-                    if sha256_file(there) != sha256_file(file):
-                        report.conflicts.append(f"{rid}/{name}")
+            if mine.is_file():
+                if mine.read_text(encoding="utf-8").strip() != str(count):
+                    report.conflicts.append(f"{rid}/count")
                     continue
-                there.parent.mkdir(parents=True, exist_ok=True)
-                tmp = there.with_name(f".{there.name}.{uuid.uuid4().hex}.tmp")
-                try:
-                    shutil.copyfile(file, tmp)
-                    os.replace(tmp, there)
-                except BaseException:
-                    tmp.unlink(missing_ok=True)
-                    raise
-                report.shards.append(f"{rid}/{name}")
-            if not mine.is_file():
-                mine.parent.mkdir(parents=True, exist_ok=True)
-                mine.write_text(count, encoding="utf-8")
+            else:  # claimed first, so an interrupted merge still guards the count
+                root.mkdir(parents=True, exist_ok=True)
+                _write_text(mine, str(count))
+        for folder in sorted(shards.glob(f"*-of-{count}")):
+            index = folder.name.split("-of-")[0]
+            lock = target.lock(f"{rid}.shard-{index}-of-{count}")
+            try:  # never copied under a shard that runs on the target: skipped, merge again
+                lock.acquire(timeout=0)
+            except Timeout:
+                continue
+            try:
+                for file in sorted(folder.glob("*.jsonl")):
+                    if file.is_symlink() or not file.is_file():
+                        continue  # a link would copy a file from outside the store
+                    name = f"{folder.name}/{file.name}"
+                    there = root / name
+                    try:
+                        if there.is_file():
+                            if sha256_file(there) != sha256_file(file):
+                                report.conflicts.append(f"{rid}/{name}")
+                            continue
+                        there.parent.mkdir(parents=True, exist_ok=True)
+                        tmp = there.with_name(f".{there.name}.{uuid.uuid4().hex}.tmp")
+                        try:
+                            shutil.copyfile(file, tmp)
+                            os.replace(tmp, there)
+                        finally:
+                            tmp.unlink(missing_ok=True)
+                    except FileNotFoundError:
+                        continue  # the source completed the run meanwhile: merge again
+                    report.shards.append(f"{rid}/{name}")
+            finally:
+                lock.release()
+
+
+def _write_text(path: Path, text: str) -> None:
+    """Write a small file through a temporary file: a stop leaves the old file or none."""
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def check_run_files(folder: Path, record: dict[str, Any]) -> None:

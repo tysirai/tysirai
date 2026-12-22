@@ -720,6 +720,13 @@ def test_merged_shards_of_another_count_or_bytes_conflict(
     file.write_text(file.read_text(encoding="utf-8").replace("CAT", "BAT"), encoding="utf-8")
     report = merge_runs(third, env["store"])
     assert report.conflicts == [f"{rid}/1-of-2/A.jsonl"] and report.shards == []
+    (third.partial(rid) / "shards" / "1-of-2" / "B.jsonl").unlink()
+    with env["store"].lock(f"{rid}.shard-1-of-2"):  # a shard running on the target: skipped
+        assert merge_runs(third, env["store"]).conflicts == []
+    zero = RunStore(tmp_path / "zero")
+    (zero.partial(rid) / "shards").mkdir()
+    (zero.partial(rid) / "shards" / "count").write_text("0", encoding="utf-8")
+    assert merge_runs(zero, env["store"]).invalid == [f"{rid}/count"]
 
 
 def test_shards_of_another_count_are_refused(env: dict[str, Any]) -> None:

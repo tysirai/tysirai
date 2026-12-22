@@ -151,7 +151,8 @@ tysirai evaluate MODEL --protocol cxr/nih14@v1 --shard 1/4     # completes the r
 ```
 
    A shard file that the target has with other bytes, or shards of another N, is a conflict and
-   is not copied. A shard still running gives the files of the datasets it has finished.
+   is not copied. A shard still running gives the files of the datasets it has finished, and a
+   shard running on the target is skipped: merge again when it is done.
 5. Not yet: verification protocols and oracle stacks.
 
 ## 4. Latency and peak memory
