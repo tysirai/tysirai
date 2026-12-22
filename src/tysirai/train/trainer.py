@@ -330,14 +330,14 @@ def train(
                 loss = accelerator.reduce(total_loss, reduction="mean")
                 if recipe.grad_clip is not None:
                     accelerator.clip_grad_norm_(model.parameters(), recipe.grad_clip)
+                value = float(loss.detach())
+                if not math.isfinite(value):  # raised before the step: the weights are kept
+                    raise TrainingError(f"step {step + 1}: the loss is {value}")
                 lr = optimizer.param_groups[0]["lr"]
                 optimizer.step()
                 schedule.step()
                 optimizer.zero_grad()
                 step += 1
-                value = float(loss.detach())
-                if not math.isfinite(value):
-                    raise TrainingError(f"step {step}: the loss is {value}")
                 if lines is not None:
                     lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
                     lines.flush()
@@ -369,6 +369,7 @@ def train(
                         f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
                     ))  # fmt: skip
                 if step % recipe.checkpoint_every == 0 or step == end or scored:
+                    _check_finite(inner, step)  # gradients that overflowed leave a finite loss
                     states = checkpoint.process_rng(accelerator.device)
                     if world > 1:  # every process takes part: the main one writes them all
                         from accelerate.utils import gather_object
@@ -402,6 +403,7 @@ def train(
             inner.load_state_dict(load_file(str(weights)))
             say(f"selected epoch {selected['epoch']} ({recipe.select.metric} "
                 f"{selected[recipe.select.metric]})")  # fmt: skip
+        _check_finite(inner, step)
         folder = _finish(out, inner, recipe, accelerator.device, blob, total, selected)
         accelerator.wait_for_everyone()
         return folder
@@ -423,6 +425,13 @@ class _Scores(torch.nn.Module):
 
     def forward(self, images: Any) -> Any:
         return self.model.executor.run({self.input_name: images})["values"][self.logits]
+
+
+def _check_finite(model: torch.nn.Module, step: int) -> None:
+    """Raise when a parameter of the model is NaN or infinite: such weights are never saved."""
+    params = [p.detach() for p in model.parameters()]
+    if params and not torch.stack([torch.isfinite(p).all() for p in params]).all():
+        raise TrainingError(f"step {step}: some weights are not finite (NaN or infinite)")
 
 
 def git_blob(data: bytes) -> str:

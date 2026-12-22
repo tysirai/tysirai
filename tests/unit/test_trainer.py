@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -41,6 +42,27 @@ class Columns(Node):
         b, c, h, w = x.shape
         columns = x.permute(0, 3, 1, 2).reshape(b, w, c * h)
         return {"logits": self.linear(self.dropout(columns))}
+
+
+class _InfiniteGrad(torch.autograd.Function):
+    """The identity forward, infinite gradients backward: an overflow in the backward pass."""
+
+    @staticmethod
+    def forward(ctx: Any, x: torch.Tensor) -> torch.Tensor:
+        return x.clone()
+
+    @staticmethod
+    def backward(ctx: Any, grad: torch.Tensor) -> torch.Tensor:
+        return torch.full_like(grad, float("inf"))
+
+
+@register_node("traintest.InfiniteGrad@1")
+class InfiniteGrad(Columns):
+    """Columns whose weights get infinite gradients while the loss stays finite."""
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        logits = super().forward(**inputs)["logits"]
+        return {"logits": _InfiniteGrad.apply(logits)}
 
 
 GRAPH = {
@@ -170,6 +192,37 @@ def test_recipes_that_do_not_fit_are_refused(tmp_path: Path) -> None:
         train(_recipe(tmp_path, steps=1), tmp_path / "c", data=_data(), device="cpu")
     with pytest.raises(ValueError, match="node:port"):
         _recipe(tmp_path, loss={"type": "ctc", "logits": "cols"})
+
+
+def test_a_loss_that_is_not_finite_stops_before_the_step(tmp_path: Path) -> None:
+    from tysirai.train import trainer
+
+    real = trainer.make_loss
+
+    def nan_loss(*args: Any, **kwargs: Any) -> Any:
+        loss = real(*args, **kwargs)
+        return lambda *a: loss(*a) * float("nan")
+
+    def no_step(*a: Any, **k: Any) -> None:
+        raise AssertionError("the optimizer stepped on a NaN loss")
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(trainer, "make_loss", nan_loss)
+        mp.setattr(torch.optim.Adam, "step", no_step)
+        with pytest.raises(TrainingError, match="step 1: the loss is nan"):
+            train(_recipe(tmp_path, steps=3), tmp_path / "run", data=_data(), device="cpu")
+
+
+def test_weights_that_are_not_finite_are_never_saved(tmp_path: Path) -> None:
+    graph = json.loads(json.dumps(GRAPH))
+    graph["nodes"]["cols"]["type"] = "traintest.InfiniteGrad@1"
+    out = tmp_path / "run"
+    recipe = _recipe(tmp_path, steps=1, checkpoint_every=100)
+    (tmp_path / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+    with pytest.raises(TrainingError, match="step 1: some weights are not finite"):
+        train(recipe, out, data=_data(), device="cpu")
+    assert math.isfinite(_losses(out)[0])  # the loss gave no sign of it
+    assert not (out / "model").exists() and not (out / "checkpoints").exists()
 
 
 def test_the_command_line(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
