@@ -23,7 +23,8 @@ the metric that ranks the rows and how it is aggregated: `mean_over_datasets` is
 unweighted mean over the datasets of the averaged groups of the averaged protocols;
 `mean_over_protocols` is the unweighted mean over the averaged protocols of the mean over the
 datasets of their averaged groups (one protocol with five datasets weighs as one with one).
-The rows are ranked highest first, or lowest first for an error metric (`LOWER_IS_BETTER`).
+The rows are ranked highest first, or lowest first for an error metric (`direction: lower` on
+its metric card).
 `statistics` sets the bootstrap of the confidence intervals and rank groups
 (`tysirai.eval.stats`).
 
@@ -45,11 +46,11 @@ from pydantic import (
     model_validator,
 )
 
+from tysirai.eval.metrics.card import cards_named
 from tysirai.hosts.names import RefError, check_version, parse_ref
 
 __all__ = [
     "BOARD_SCHEMA",
-    "LOWER_IS_BETTER",
     "BoardError",
     "BoardProtocol",
     "BoardSpec",
@@ -59,8 +60,6 @@ __all__ = [
 ]
 
 BOARD_SCHEMA: Literal["board/1"] = "board/1"
-LOWER_IS_BETTER = frozenset({"mae", "epsilon_error"})
-"""Metrics whose rows are ranked lowest first."""
 
 
 class BoardError(ValueError):
@@ -84,7 +83,8 @@ class Primary(_Strict):
 
     @property
     def lower_is_better(self) -> bool:
-        return self.metric in LOWER_IS_BETTER
+        """From the metric card (`direction: lower`); a name without a card ranks highest first."""
+        return any(c.direction == "lower" for c in cards_named(self.metric))
 
 
 class Statistics(_Strict):

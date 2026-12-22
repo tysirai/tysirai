@@ -13,8 +13,20 @@ card_for("segmentation", "accuracy").name  # 'pixel_accuracy'
 len(metric_cards())  # 34
 ```
 
-The cards describe the metrics as they are computed today. They do not change any number, and
-the protocols, the evaluator and the boards do not read them yet.
+The cards describe the metrics as they are computed today and change no number. They are read
+by:
+
+1. the protocol, for the metric names of each kind of protocol;
+2. the boards, for the direction of the ranking and for the per-sample value of the statistics;
+3. the export of a row to a model card, which prints a share in percent.
+
+A pack, or a package outside TysirAI, adds its cards through the entry-point group
+`tysirai.metrics`, whose value is the package that holds the YAML files:
+
+```toml
+[project.entry-points."tysirai.metrics"]
+age = "tysirai.packs.age.metrics"
+```
 
 ## 1. A card describes the computation only
 

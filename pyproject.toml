@@ -83,6 +83,9 @@ mlflow = ["mlflow>=3.1"]  # tysirai train --track mlflow: the curves, and their 
 tysirai = "tysirai.cli.main:app"
 
 # Node plugins: each entry point names a module that registers its nodes when imported.
+[project.entry-points."tysirai.metrics"]
+age = "tysirai.packs.age.metrics"
+
 [project.entry-points."tysirai.nodes"]
 builtin = "tysirai.nodes"
 str = "tysirai.packs.str.nodes"
