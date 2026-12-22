@@ -125,7 +125,7 @@ def start(kind: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
         job = {"id": job_id, "kind": kind, "args": args, "state": "queued", "created": _now()}
         _write(folder, job)
     with open(folder / "log.txt", "ab") as log:
-        flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)  # Windows only
         process = subprocess.Popen(  # nosemgrep: a fixed argument list, no shell
             [sys.executable, "-m", "tysirai.jobs", str(folder)],
             stdout=log,
