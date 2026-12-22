@@ -10,10 +10,16 @@ numbers, not the masks, and every metric is computed from them:
   `recall` = TP / (TP + FN) and `specificity` = TN / (TN + FP), each with `s = 1e-7` in the
   numerator and the denominator, so an image where both masks are empty has a Dice of 1.
 - Pooled over the images: `pooled_dice` and `pooled_iou`, from the sums of the counts.
-- `hd95`: the 95th percentile Hausdorff distance in pixels (`medpy.metric.binary.hd95`), 0 when
-  both masks are empty and the diagonal of the image when only one is, then averaged.
+- `hd95`: the 95th percentile Hausdorff distance in pixels, 0 when both masks are empty and
+  the diagonal of the image when only one is, then averaged. The border of a mask is the
+  pixels that a 4-connected erosion removes; the distances from each border to the other one
+  are pooled, and the value is their 95th percentile. This is the definition of
+  `medpy.metric.binary.hd95`, which the reference code of the ISIC models uses, and the test
+  holds values computed with it. MONAI and surface-distance take the larger of the two
+  directed percentiles instead, which gives other numbers, so the two scipy calls are used
+  directly.
 
-Built on: numpy, medpy.
+Built on: numpy, scipy.
 """
 
 from __future__ import annotations
@@ -38,10 +44,15 @@ def hd95(prediction: np.ndarray, label: np.ndarray) -> float:
     if not prediction.any() or not label.any():
         return math.hypot(*label.shape)
     try:
-        from medpy.metric.binary import hd95 as medpy_hd95
+        from scipy.ndimage import binary_erosion, distance_transform_edt
     except ImportError as exc:  # pragma: no cover - depends on the environment
-        raise ImportError("HD95 needs medpy: pip install 'tysirai[seg]'") from exc
-    return float(medpy_hd95(prediction, label))
+        raise ImportError("HD95 needs scipy: pip install 'tysirai[seg]'") from exc
+    masks = [np.asarray(mask, dtype=bool) for mask in (prediction, label)]  # 0/255 too
+    borders = [mask & ~binary_erosion(mask) for mask in masks]
+    distances = [  # from each pixel of one border to the nearest pixel of the other border
+        distance_transform_edt(~other)[border] for border, other in (borders, reversed(borders))
+    ]
+    return float(np.percentile(np.concatenate(distances), 95))
 
 
 def image_counts(prediction: np.ndarray, label: np.ndarray) -> dict[str, Any]:

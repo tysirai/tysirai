@@ -22,7 +22,6 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [httpx](https://github.com/encode/httpx) | BSD-3-Clause | dev |
 | [huggingface_hub](https://github.com/huggingface/huggingface_hub) | Apache Software License; Apache-2.0 | core |
 | [mcp](https://modelcontextprotocol.io) | MIT; MIT License | mcp |
-| [MedPy](https://github.com/loli/medpy) | GNU General Public License (GPL); LICENSE.txt | seg |
 | [mlflow](https://mlflow.org) | Apache Software License | mlflow |
 | [mypy](https://www.mypy-lang.org/) | MIT | dev |
 | [numpy](https://numpy.org) | BSD-3-Clause AND 0BSD AND MIT AND Zlib AND CC0-1.0 | core |
@@ -45,7 +44,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [safetensors](https://github.com/huggingface/safetensors) | Apache Software License | core |
 | [scikit-image](https://scikit-image.org) | BSD License | cxr |
 | [scikit-learn](https://scikit-learn.org) | BSD-3-Clause | cxr, audio, report |
-| [scipy](https://scipy.org/) | BSD License | face, report |
+| [scipy](https://scipy.org/) | BSD License | face, seg, report |
 | [soundfile](https://github.com/bastibe/python-soundfile) | BSD 3-Clause License; BSD License | audio, dev |
 | [speechbrain](https://speechbrain.github.io/) | Apache Software License; Apache-2.0 | audio |
 | [supervision](https://github.com/roboflow/supervision) | MIT | tracking |

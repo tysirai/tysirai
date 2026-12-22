@@ -14,7 +14,7 @@ range:
 - null
 aggregate: mean
 missing: scored
-built_on: medpy
-reference: medpy.metric.binary.hd95
+built_on: scipy
+reference: medpy.metric.binary.hd95 (the same definition and values)
 aliases:
 - HD95
