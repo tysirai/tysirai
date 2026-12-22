@@ -207,10 +207,13 @@ def data_scan(paths: Sequence[Path] = ()) -> dict[str, Any]:
     `lost` (recorded copies no longer found) and `registry`, the file written."""
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import Registry, ScanError, damaged, scan
+    from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.catalog.tiers import all_cards
     from tysirai.hosts.config import ConfigError, load_config
 
-    with _raised(failed=(CardError, ConfigError, ScanError, OSError, ValueError)):
+    with _raised(
+        failed=(CardError, CatalogUnavailableError, ConfigError, ScanError, OSError, ValueError)
+    ):
         roots = list(paths) or [Path(p) for p in load_config().data_roots]
         if not roots:
             raise UsageError("give a folder, or set data_roots in the configuration")
@@ -234,10 +237,12 @@ def data_list() -> list[dict[str, Any]]:
     """The datasets of the catalogs, their terms, and the splits available locally."""
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import Registry, ScanError
+    from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.catalog.tiers import list_cards
     from tysirai.hosts.names import RefError
 
-    with _raised(usage=(RefError,), failed=(CardError, ScanError, OSError, ValueError)):
+    failed = (CardError, CatalogUnavailableError, ScanError, OSError, ValueError)
+    with _raised(usage=(RefError,), failed=failed):
         found = list_cards()
         registry = Registry()
     rows: list[dict[str, Any]] = []
@@ -428,8 +433,7 @@ def run(
 ) -> dict[str, int]:
     """Run a pipeline file: its source, its graph and its sinks. In `stream` mode, `commands`
     gives the live commands (`pause`, `resume`, `set NODE.ARG VALUE`, pack commands). Returns the
-    counts of items read, processed, skipped and paused. `stop`, when set, ends a run in
-    `stream` mode."""
+    counts of items read, processed, skipped and paused. `stop`, when set, ends the run."""
     from pydantic import ValidationError
 
     from tysirai.core.model import UntrustedCodeError
