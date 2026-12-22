@@ -801,9 +801,18 @@ def search(
 def catalog_item(name: str) -> dict[str, Any] | None:
     """The record of a dataset, protocol or board of the catalogs, with its `details`; `None`
     when no such item is in the catalogs (a model is read with `describe` or the hosts)."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.eval.protocol import ProtocolError
+
     for item in _catalog_items():
         if item["kind"] != "model" and item["name"] == name:
-            return {**item, "details": _details(item)}
+            try:
+                return {**item, "details": _details(item)}
+            except (KeyError, CardError, ProtocolError, OSError) as exc:  # the catalog changed
+                # the type only: the message of a protocol error names a local file
+                raise ServiceError(
+                    f"{name}: its record cannot be read ({type(exc).__name__})"
+                ) from exc
     return None
 
 
