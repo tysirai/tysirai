@@ -680,7 +680,9 @@ def test_evaluator_refuses_a_test_on_training_samples(
     write_benchmark(root, ["a/3"])
     assert run(env, limit=1).metrics["datasets"]["A"]["n"] == 1  # a/3 is not read
     write_benchmark(root, ["c/0"])  # samples of no tested split
-    assert run(env).metrics["datasets"]["A"]["n"] == 4
+    made = run(env)
+    assert made.metrics["datasets"]["A"]["n"] == 4
+    assert made.record["leak_check"] == {"A": {"status": "checked"}, "B": {"status": "checked"}}
 
 
 def test_protocol_benchmark_field(
@@ -713,7 +715,12 @@ def test_a_split_of_another_size_than_its_card_is_refused(env: dict[str, Any]) -
 def test_a_reused_run_is_checked_against_the_training_data(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, write_benchmark: Any
 ) -> None:
-    first = run(env)  # no card: the run is made
+    said: list[str] = []
+    first = run(env, progress=said.append)  # no card: the run is made, its check unknown
+    assert first.record["leak_check"]["A"] == {
+        "status": "unknown", "reasons": ["the model has no card"]
+    }  # fmt: skip
+    assert "A: test samples not compared with the training data: the model has no card" in said
     root = env["tmp"] / "core"
     write_benchmark(root, ["a/2"])
     monkeypatch.setattr(benchmarks, "core_root", lambda: root)
@@ -741,12 +748,17 @@ def test_a_training_split_outside_the_variant_is_no_leak(
     (root / "split-v1.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
     monkeypatch.setattr(benchmarks, "core_root", lambda: env["tmp"] / "core")
     env["model"].card = model_card(benchmark="toy/split@v1", part="train")
-    assert run(env).metrics["datasets"]["B"]["n"] == 3
+    made = run(env)
+    assert made.metrics["datasets"]["B"]["n"] == 3
+    (reason,) = made.record["leak_check"]["B"]["reasons"]
+    assert "has no file of split c" in reason
 
 
 def test_a_benchmark_missing_from_the_catalog(env: dict[str, Any]) -> None:
     env["model"].card = model_card("lab/Other@v1", benchmark="other/split@v1", part="train")
-    assert run(env).metrics["datasets"]["A"]["n"] == 4  # another dataset: not looked up
+    made = run(env)
+    assert made.metrics["datasets"]["A"]["n"] == 4  # another dataset: not looked up
+    assert "lab/Other@v1, another dataset" in made.record["leak_check"]["A"]["reasons"][0]
     env["model"].card = model_card("lab/Toy-STR@v1", benchmark="toy/none@v1", part="train")
     with pytest.raises(EvaluationError, match=r"toy/none@v1, part train, .*catalog refresh"):
         run(env)
@@ -867,3 +879,43 @@ def test_the_code_of_a_checkout() -> None:
         assert isinstance(found["dirty"], bool)
     else:
         assert found == {"commit": None, "dirty": None}
+
+
+def test_a_run_in_shards_records_the_settings_of_each_shard(env: dict[str, Any]) -> None:
+    assert run(env, shard=(1, 2), batch_size=1) is None
+    made = run(env, shard=(2, 2), batch_size=3)
+    shards = made.record["shards"]
+    assert [s["shard"] for s in shards] == [1, 2]
+    assert [s["settings"]["batch_size"] for s in shards] == [1, 3]
+    assert all("environment" in s and "code" in s for s in shards)
+    assert not (made.path / "shards.json").exists()  # in the record, not a file of the run
+
+
+def test_a_reuse_with_other_settings_says_so(env: dict[str, Any]) -> None:
+    run(env, batch_size=2)
+    said: list[str] = []
+    run(env, batch_size=4, progress=said.append)
+    assert any("batch size 2; this call asked for cpu and 4" in line for line in said), said
+
+
+def test_the_cases_the_leak_check_cannot_decide_are_unknown(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, write_benchmark: Any
+) -> None:
+    from tysirai.eval.evaluator import _leak_check
+
+    root = env["tmp"] / "core"
+    write_benchmark(root, ["c/0"])
+    monkeypatch.setattr(benchmarks, "core_root", lambda: root)
+    srcs = [SimpleNamespace(card=SimpleNamespace(name="lab/Toy-STR", version="v2"))]
+    srcs[0].copy = SimpleNamespace(variant="default")
+    card = SimpleNamespace(lineage=SimpleNamespace(training_data="undisclosed"))
+    model: Any = SimpleNamespace(card=card)
+    assert _leak_check(model, srcs)["reasons"] == ["the card says its training data is undisclosed"]
+    model.card = model_card()  # no benchmark part
+    assert "without a benchmark part" in _leak_check(model, srcs)["reasons"][0]
+    model.card = model_card(benchmark="toy/split@v1", part="train")  # a part of v1, v2 is read
+    assert _leak_check(model, srcs)["reasons"] == [
+        "part train of toy/split@v1 is on lab/Toy-STR@v1"
+    ]
+    model.card = SimpleNamespace(lineage=SimpleNamespace(training_data=[]))  # trained on nothing
+    assert _leak_check(model, srcs) == {"status": "checked"}

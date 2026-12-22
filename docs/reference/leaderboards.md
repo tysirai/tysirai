@@ -84,9 +84,12 @@ type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
 `year`, `code` and `licenses`. `arxiv` and `year` are read from the free-text `paper` of the
 card (`null` when absent). `training` lists the training datasets of the card (`null` when the
 card says `undisclosed`), and `test_overlap` is `true` when one of them is a test dataset of
-the board and the card names no benchmark part for it: the model may have been trained on test
-images (for example on a random split of all the images). A declared part, such as the
-`train` part of the official benchmark, is kept apart by the evaluator, so it is not flagged.
+the board and the card names no benchmark part of that version for it: the model may have been
+trained on test images (for example on a random split of all the images). It is `false` only
+when every training dataset is a declared part, such as the `train` part of the official
+benchmark, which the evaluator keeps apart by sample ids. It is `null` (unknown) otherwise: the
+card is undisclosed, a training dataset has another name and may hold the test images, or the
+`leak_check` of a run is `unknown` ([evaluation](../guides/evaluation.md), section 1).
 
 `board.json` lists in `datasets` every dataset of the protocol, in table order, with the
 details of its dataset card: `name` (the column), `card` (the pinned card, for example

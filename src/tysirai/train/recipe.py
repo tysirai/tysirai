@@ -63,6 +63,20 @@ class TrainSplit(_Strict):
     matched against the column `data.id`."""
 
 
+def val_on_test(val: list[TrainSplit], allowed: bool) -> str | None:
+    """Why the validation splits `val` may not be used: one is the test part of a benchmark
+    (#472). None: they may."""
+    from tysirai.catalog.benchmarks import test_parts
+
+    for s in [] if allowed else val:
+        if refs := test_parts(s.dataset, s.split):
+            return (
+                f"data.val {s.dataset} {s.split} is the test part of {', '.join(refs)}; "
+                "set data.val_on_test: true to choose on it anyway"
+            )
+    return None
+
+
 class Transform(_Strict):
     """A transform of `torchvision.transforms.v2` (or `HorizontalFlipSwap` of
     `tysirai.data.transforms`), by its class name, with its arguments."""
@@ -119,6 +133,9 @@ class Data(_Strict):
     media: str = "image"
     target: str = "text"
     resize: tuple[int, int] | None = None
+    val_on_test: bool = False
+    """Allow a `val` split that is the test part of a benchmark of the catalog; the recipe,
+    recorded with the model, marks the run."""
     val: list[TrainSplit] = Field(default_factory=list)
     """Validation splits, scored after every epoch: the argmax of the loss logits with the
     binary metrics (two classes) or `accuracy` and `f1_macro` (more), and the MAE of the

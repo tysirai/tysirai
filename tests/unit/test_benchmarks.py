@@ -42,3 +42,52 @@ def test_rules_of_the_file(tmp_path: Path, write_benchmark: Any) -> None:
         Benchmark.load(path)
     with pytest.raises(ValueError, match="benchmark and part together"):
         TrainingData(dataset="lab/Toy-STR", benchmark="toy/split@v1")
+
+
+def test_a_validation_split_on_a_test_part_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_benchmark: Any
+) -> None:
+    from tysirai.catalog import benchmarks
+    from tysirai.train.recipe import TrainSplit, val_on_test
+
+    write_benchmark(tmp_path, ["a/0"])
+    monkeypatch.setattr(benchmarks, "core_root", lambda: tmp_path)
+    assert benchmarks.test_parts("lab/Toy-STR@v1", "b") == ["toy/split@v1"]
+    assert benchmarks.test_parts("lab/Toy-STR", "b") == ["toy/split@v1"]  # any version
+    assert benchmarks.test_parts("lab/Toy-STR@v2", "b") == []
+    assert benchmarks.test_parts("lab/Toy-STR@v1", "a") == []
+    val = [TrainSplit(dataset="lab/Toy-STR@v1", split="b")]
+    assert "is the test part of toy/split@v1" in (val_on_test(val, allowed=False) or "")
+    assert val_on_test(val, allowed=True) is None
+
+
+def test_the_trainer_and_the_probe_refuse_a_validation_on_a_test_part(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write_benchmark: Any
+) -> None:
+    from tysirai.catalog import benchmarks
+    from tysirai.train.probe import ProbeRecipe, fit_probe
+    from tysirai.train.recipe import Recipe
+    from tysirai.train.trainer import TrainingError, train
+
+    write_benchmark(tmp_path, ["a/0"])
+    monkeypatch.setattr(benchmarks, "core_root", lambda: tmp_path)
+    split = {"dataset": "lab/Toy-STR@v1", "split": "b"}
+    recipe = {
+        "recipe": "recipe/1", "model": "lab/Some@v1",
+        "data": {"train": [{"dataset": "lab/Toy-STR@v1", "split": "a"}], "val": [split]},
+        "loss": {"type": "l1", "logits": "head:out"}, "optimizer": {"name": "adam", "lr": 0.1},
+        "steps": 1, "batch_size": 1,
+    }  # fmt: skip
+    with pytest.raises(TrainingError, match="is the test part of toy/split@v1"):
+        train(Recipe.model_validate(recipe), tmp_path / "out")
+    probe = ProbeRecipe.model_validate(
+        {
+            "recipe": "probe/1",
+            "model": "lab/Some@v1",
+            "features": "enc:out",
+            "data": {"train": [{"dataset": "lab/Toy-STR@v1", "split": "a"}], "val": [split]},
+            "classes": 2,
+        }
+    )
+    with pytest.raises(ValueError, match=r"set data\.val_on_test: true"):
+        fit_probe(probe, tmp_path / "probe")
