@@ -7,9 +7,9 @@ come from your own copy of each dataset, and no sample is downloaded or uploaded
 evaluation, the protocol comes from the catalog in use (fetched once when it is not cached), and
 a card whose label reader needs label files (WIDER FACE) reads them from their pinned source.
 
-FiftyOne needs OpenCV 4 and the `face` extra OpenCV 5, so `ui` and `face` are installed in two
-environments. The explorer does not run models: it shows the runs of the face boards from an
-environment without `face`.
+FiftyOne needs OpenCV 4. The face nodes run on OpenCV 4.14 or 5, so `pip install
+"tysirai[face,ui]"` gives one environment with OpenCV 4; the four detectors give the published
+WIDER FACE scores on OpenCV 4.14 too (#447). The lock of the repository keeps `face` on OpenCV 5.
 
 ```bash
 pip install "tysirai[ui]"

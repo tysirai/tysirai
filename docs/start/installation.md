@@ -20,7 +20,7 @@ pip install "tysirai[vision,text]"    # STR models and str/benchmark@v1
 |---|---|---|
 | `vision` | torchvision, Pillow, timm | image models: the STR nodes, the age nodes, image inputs |
 | `text` | rapidfuzz | the text metrics of the STR protocols |
-| `face` | OpenCV, SciPy | the face nodes (detection, alignment) and the WIDER FACE labels |
+| `face` | OpenCV (4.14 or 5), onnxruntime, SciPy | the face nodes (detection, alignment) and the WIDER FACE labels |
 | `seg` | medpy, Pillow | HD95 of the segmentation metrics and the ISIC label reader |
 | `tracking` | supervision | face tracking in the [face demo](../packs/face/demo.md) |
 | `vlm` | transformers, accelerate, torchvision, Pillow | vision-language models ([VLMs](../guides/vlm.md)) |
@@ -28,7 +28,7 @@ pip install "tysirai[vision,text]"    # STR models and str/benchmark@v1
 | `train` | accelerate, datasets, torchvision, Pillow | `tysirai train` ([Training](../guides/training.md)) |
 | `report` | SciPy, rapidfuzz | `tysirai leaderboard build` ([Leaderboards](../reference/leaderboards.md)) |
 | `mcp` | the MCP SDK, Pillow | `tysirai mcp` ([MCP server](../guides/mcp.md)) |
-| `ui` | FiftyOne, datasets, rapidfuzz | `tysirai runs show` ([Prediction explorer](../guides/explorer.md)); not with `face` (OpenCV 4 against 5) |
+| `ui` | FiftyOne, datasets, rapidfuzz | `tysirai runs show` ([Prediction explorer](../guides/explorer.md)); with `face`, OpenCV 4 |
 | `mlflow` | MLflow | `tysirai train --track mlflow`: training curves in the MLflow UI ([Training](../guides/training.md), Section 3.2) |
 | `dev` | pytest, ruff, mypy, pre-commit | working on TysirAI itself |
 

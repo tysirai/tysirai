@@ -58,10 +58,10 @@ class _OrtNet:
         self.input = self.session.get_inputs()[0].name
         self.blob: np.ndarray | None = None
 
-    def setInput(self, blob: np.ndarray) -> None:  # noqa: N802  (the cv2.dnn name)
+    def setInput(self, blob: np.ndarray) -> None:
         self.blob = blob
 
-    def getUnconnectedOutLayersNames(self) -> tuple[str, ...]:  # noqa: N802
+    def getUnconnectedOutLayersNames(self) -> tuple[str, ...]:
         return tuple(o.name for o in self.session.get_outputs())
 
     def forward(self, names: list[str] | tuple[str, ...]) -> list[np.ndarray]:
@@ -279,6 +279,7 @@ class CenterFace(_OnnxDetector):
         if max_size < 32:
             raise ValueError("max_size must be at least 32")
         self.max_size = max_size
+        self._shape: tuple[int, ...] | None = None  # the input size of the network loaded
 
     def detect(self, image: torch.Tensor) -> np.ndarray:
         cv2 = _cv2()
@@ -287,6 +288,14 @@ class CenterFace(_OnnxDetector):
         scale = min(1.0, self.max_size / max(h, w))
         height, width = (math.ceil(d * scale / 32) * 32 for d in (h, w))
         blob = cv2.dnn.blobFromImage(array, 1.0, (width, height), (0, 0, 0), swapRB=True)
+        # OpenCV 4 keeps the shapes of the first input: a new size needs a new network (#447)
+        if (
+            int(cv2.__version__.split(".")[0]) < 5
+            and self._shape is not None
+            and blob.shape != self._shape
+        ):
+            self._net = None
+        self._shape = blob.shape
         net = self.load()
         net.setInput(blob)
         heatmap, size, offset, marks = net.forward(["537", "538", "539", "540"])
