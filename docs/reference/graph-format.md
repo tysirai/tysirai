@@ -264,7 +264,8 @@ with Server(model, device="cuda", edges=batch) as server:
 | `tysirai.json` | framework version, schema version, node types used, SHA-256 of `config.json` and `model.safetensors` |
 
 `GraphModel.from_pretrained(folder)` checks every checksum before reading, and never loads
-pickle files.
+pickle files. Like `tysirai.load`, it allows only registered node types and plain `torch.nn`
+classes unless `trust_code=True`.
 
 ## 9. Stacks
 

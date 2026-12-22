@@ -870,7 +870,10 @@ def _provenance(model: GraphModel, card: Any) -> dict[str, Any]:
         record["training_data"] = "not stated: the model has no card"
     else:
         record["licenses"] = card.licenses.model_dump(mode="json")
-        record["training_data"] = [d.model_dump(mode="json") for d in card.lineage.training_data]
+        data = card.lineage.training_data  # a list of entries, or the string "undisclosed"
+        record["training_data"] = (
+            data if isinstance(data, str) else [d.model_dump(mode="json") for d in data]
+        )
     return record
 
 

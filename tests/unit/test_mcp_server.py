@@ -176,6 +176,18 @@ def test_a_model_without_a_card_says_so(root: Path) -> None:
     assert provenance["training_data"].startswith("not stated")
 
 
+def test_a_model_with_undisclosed_training_data_says_so(root: Path) -> None:
+    from tysirai.models.cards import make_card
+
+    licenses = {"code": "Apache-2.0", "weights": "MIT", "training_data": "unknown"}
+    folder = GraphModel({**GRAPH, "task": "toy/score"}).save_pretrained(root / "carded")
+    card = make_card(folder, name="tysirai/carded", version="v1", licenses=licenses)
+    assert card.lineage.training_data == "undisclosed"  # the default of a card
+    card.save(folder)
+    result = Tools([root]).run("file://" + folder.as_posix(), ["a.png"])
+    assert result["provenance"]["training_data"] == "undisclosed"
+
+
 def test_describe_a_model_without_a_card(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TYSIRAI_CATALOG", "tysirai/no-such-catalog@v1")  # no catalog needed
     record = Tools([root]).describe(model_name(root))
