@@ -33,7 +33,7 @@ the documentation is grouped per pack, and the decisions on stability and contri
 - Prediction explorer (#424, #444, [prediction explorer](docs/guides/explorer.md)): `tysirai runs show
   RUN [--compare RUN2]` opens the samples of a run in the FiftyOne app, with labels, predictions and
   per-sample metric values, from the local copy of each dataset; `--remote` serves it on a GPU server
-  for an SSH tunnel. Extra `ui`, not installable with `face` (OpenCV 4 against 5).
+  for an SSH tunnel. Extra `ui`; with `face`, pip installs OpenCV 4 (#447, #453).
 - Sharded evaluation (#431, #443, #446): `tysirai evaluate ... --shard I/N`, one process per GPU;
   the last shard completes the run, the same run as one made in one piece. On several machines,
   `tysirai runs merge` also copies the finished shard files of another store.
@@ -41,6 +41,12 @@ the documentation is grouped per pack, and the decisions on stability and contri
   `tysirai train --track mlflow` logs the recipe, the loss and learning rate per step and the
   validation scores per epoch, to a tracking server or to a local database; a resume goes on in
   the same MLflow run. Extra `mlflow`; with it, the lock keeps `python-dateutil` below 3.
+- Samples tab on the STR board Space (#423, #451): how many of the 30 ranked models read each
+  sample, the samples that no model reads with each model's reading, and the errors of each model
+  by type, from `samples.json` of the results dataset (`scripts/sample_views.py`); no label and no
+  image is shown.
+- Mermaid diagrams of graph files in the docs (#423, #449), written by `scripts/graph_diagrams.py`
+  and checked in CI: the quickstart, the STR and blink pack pages.
 - Single-label metric `quadratic_kappa`, for ordered classes (#399, #442).
 - `scripts/board_cards.py` takes several results datasets, for models on more than one board (#435).
 
@@ -49,6 +55,10 @@ the documentation is grouped per pack, and the decisions on stability and contri
 - The upstream files that `scripts/retina_encoders.py` runs are pinned to a commit and a SHA-256,
   every third-party action is pinned to a commit, and Dependabot updates the pins (#419).
 - `server.json` keeps the version of `pyproject.toml`, checked by a test (#422).
+- The face nodes run on OpenCV 4.14 or 5 (#447, #453): RetinaFace through onnxruntime, since
+  OpenCV 4 does not load its file, and CenterFace with a new network per input size on OpenCV 4.
+  The four detectors give the published WIDER FACE scores on both. The `face` extra adds
+  onnxruntime; the lock keeps it on OpenCV 5.
 
 ### Fixed
 
