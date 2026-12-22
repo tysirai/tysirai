@@ -1,0 +1,16 @@
+metric: metric/1
+name: pixel_recall
+version: 1
+title: Pixel recall, per image
+definition: (TP + s) / (TP + FN + s) over the pixels of each image, s = 1e-7, then the mean over the images.
+families:
+- segmentation
+protocol_name: recall
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: mean
+missing: scored
+built_on: numpy

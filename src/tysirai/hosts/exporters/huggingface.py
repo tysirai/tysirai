@@ -209,18 +209,20 @@ def board_results(
 
     One result per dataset of each protocol and metric, then the board average (the mean over
     the averaged datasets) with the results dataset `repo` at the tag `snapshot` as dataset.
-    Values are rounded to 2 decimals, as on the board page: an error metric (MAE) in its unit,
-    any other metric in percent. `board` names the board (`str`); every result cites the
+    Values are rounded to 2 decimals, as on the board page: a share (`unit: share` on the metric
+    card) in percent, any other metric (MAE) in its unit. `board` names the board (`str`); every
+    result cites the
     snapshot and the run of its protocol (a board on several protocols has one run each); the
     average cites the runs of the `averaged` protocol refs (default: all). A score the row does
     not have (a test set where the model scored no sample) is left out, not invented.
     """
-    from tysirai.runs.leaderboard.spec import LOWER_IS_BETTER
+    from tysirai.eval.metrics.card import cards_named
 
     protocols = protocols if isinstance(protocols, list) else [protocols]
 
     def value(metric: str, x: float) -> float:
-        return round(x if metric in LOWER_IS_BETTER else 100 * x, 2)
+        share = all(c.unit == "share" for c in cards_named(metric))  # true without a card
+        return round(100 * x if share else x, 2)
 
     def common(run: str) -> dict[str, Any]:
         return {

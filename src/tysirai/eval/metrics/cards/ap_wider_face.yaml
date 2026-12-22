@@ -1,0 +1,21 @@
+metric: metric/1
+name: ap_wider_face
+version: 1
+title: Average precision, as the evaluation of WIDER FACE
+definition: Area under the precision envelope over 1,000 score thresholds, a prediction matching a face
+  at an IoU of at least 0.5 with pixels counted inclusively, scores normalized over the set; `ap@<subset>`
+  counts the faces of a subset and ignores the others.
+families:
+- detection
+pattern: ap(@[a-z][a-z0-9_]*)?
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: curve
+missing: scored
+built_on: numpy
+reference: WIDER FACE evaluation, wondervictor/WiderFace-Evaluation at commit 53474e0d35ecdd019052d4fff0813ea4037bd0cd
+aliases:
+- AP

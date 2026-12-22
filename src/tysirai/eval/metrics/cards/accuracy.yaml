@@ -1,0 +1,17 @@
+metric: metric/1
+name: accuracy
+version: 1
+title: Accuracy
+definition: Share of samples whose predicted class is the label; for one probability per class, the predicted
+  class is the one of the highest probability.
+families:
+- binary
+- multiclass
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: mean
+missing: excluded
+built_on: numpy

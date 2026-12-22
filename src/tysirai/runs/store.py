@@ -179,6 +179,8 @@ class RunStore:
         folder = self.path(rid)
         if not folder.is_dir():
             return None
+        if not folder.resolve().is_relative_to(self.root.resolve()):  # a link to a folder outside
+            raise RunError(f"{rid}: the run folder is outside the run store")
         record = check_run(folder)
         metrics = json.loads((folder / "metrics.json").read_text(encoding="utf-8"))
         return Run(rid, folder, record, metrics, reused=True, extra_models=_extra_models(folder))
