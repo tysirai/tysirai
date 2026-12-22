@@ -73,8 +73,13 @@ outside the files of `run.json`, so the run and its id do not change; `merge_run
 too.
 
 The store is `TYSIRAI_RUNS`, or `runs` in the TysirAI folder (`TYSIRAI_HOME`, or `~/.tysirai`). A run is made in `<store>/.partial/<id>/`
-and moved in place when complete, under a lock per run id; an interrupted run resumes at the first dataset whose
-predictions are not complete. Runs hold no local path or machine name: the environment lists
+and moved in place when complete, under a lock per run id. Each batch of predictions is appended to
+`predictions/<dataset>.jsonl.part` as it is made, so an interrupted run, run again with the same command,
+resumes after the last saved batch (the saved samples must be the first ones of the dataset, in order;
+else the dataset starts again). A line cut by the interruption is dropped. While it runs, the command prints
+`<dataset>: <done> of <total> samples, <rate>/s, about <time> left` at the first batch, then at most once a
+minute, and at the end of the dataset. Verification protocols (trials) keep the older rule: a dataset is
+kept only when it is complete. Runs hold no local path or machine name: the environment lists
 the Python and library versions, the operating system, the processor and the GPU.
 
 Complexity is measured once per model and kept in `<store>/.complexity/`: parameters, bytes of
