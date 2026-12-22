@@ -42,6 +42,25 @@ tysirai describe classifier.json
 tysirai render classifier.json --format mermaid
 ```
 
+The Mermaid output of `render` is drawn by the docs (and by GitHub); for `classifier.json`:
+
+<!-- graph: examples/classifier.json -->
+```mermaid
+flowchart LR
+  i0(["x: features"])
+  n0["proj<br/>torch.nn.Linear"]
+  n1["act<br/>torch.nn.ReLU"]
+  n2["head<br/>cls.LinearHead@1"]
+  i0 -- "x" --> n0
+  n0 -- "out -> x" --> n1
+  n1 -- "out -> features" --> n2
+  o0(["cls:logits"])
+  n2 -- "logits" --> o0
+  o1(["cls:probs"])
+  n2 -- "probs" --> o1
+```
+<!-- /graph -->
+
 Validation loads no weights. Errors name the node and the field, for example
 `nodes.head.inputs.features: required input is not bound`.
 
