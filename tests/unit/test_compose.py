@@ -568,3 +568,5 @@ def test_local_folders_refuse_unregistered_code_unless_trusted(
     GraphModel.from_pretrained(folder, trust_code=True)
     compose(stack, trust_code=True)
     assert path in imported
+    with pytest.raises(UntrustedCodeError, match=re.escape(path)):  # in the stack itself
+        compose(classifier_doc)

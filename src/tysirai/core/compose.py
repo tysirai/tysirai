@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.core.graph import GraphError
-from tysirai.core.model import GraphModel
+from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema import GraphDocument, load_document
 from tysirai.core.schema.nodes import NodeSpec
 from tysirai.core.types import PortTypeError, Tensor, check_compatible
@@ -54,12 +54,20 @@ def compose(
     """Build a stack: open each component with `open_model`, inline it, copy its weights.
 
     `slots` fills or replaces the slots of the document. A document without sub-graph nodes
-    gives the same model as `GraphModel(source)`. Without `open_model`, components are local
-    folders opened by `open_local` with `trust_code`.
+    gives the same model as `GraphModel(source)`. Unless `trust_code=True`, the document may
+    name only registered node types and plain `torch.nn` classes (`UntrustedCodeError`,
+    before any component is opened). Without `open_model`, components are local folders
+    opened by `open_local` with the same `trust_code`.
     """
     if open_model is None:
         open_model = functools.partial(open_local, trust_code=trust_code)
     doc = source if isinstance(source, GraphDocument) else load_document(source)
+    risky = [] if trust_code else untrusted_types(doc)
+    if risky:
+        raise UntrustedCodeError(
+            f"the graph names code that building it would run: {risky}; "
+            "build with trust_code=True if you trust it"
+        )
     filled = {**doc.slots, **(slots or {})}
     unknown = set(slots or {}) - set(doc.slots)
     if unknown:

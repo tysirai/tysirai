@@ -118,17 +118,9 @@ def build(
     types and plain `torch.nn` classes (`UntrustedCodeError` otherwise).
     """
     from tysirai.core.compose import compose
-    from tysirai.core.model import UntrustedCodeError, untrusted_types
     from tysirai.core.schema import load_document
 
     doc = load_document(source if not isinstance(source, Mapping) else dict(source))
-    if not trust_code:
-        risky = untrusted_types(doc)
-        if risky:
-            raise UntrustedCodeError(
-                f"the graph names code that building it would run: {risky}; "
-                "build with trust_code=True if you trust it"
-            )
     return compose(
         doc,
         lambda name: load(name, hosts=hosts, trust_code=trust_code),
