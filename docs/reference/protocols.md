@@ -192,7 +192,7 @@ the pixel counts `[TP, FP, FN, TN]` and the HD95, not the masks
 | `dice`, `iou` | Per image, `(2 TP + s) / (2 TP + FP + FN + s)` and `(TP + s) / (TP + FP + FN + s)`, then averaged over the images. |
 | `accuracy`, `precision`, `recall`, `specificity` | Per image, from the same counts, then averaged. |
 | `pooled_dice`, `pooled_iou` | From the counts summed over the images. |
-| `hd95` | 95th percentile Hausdorff distance in pixels (`medpy.metric.binary.hd95`); 0 when both masks are empty, the image diagonal when one is; averaged. |
+| `hd95` | 95th percentile Hausdorff distance in pixels (the definition of `medpy.metric.binary.hd95`, computed with scipy); 0 when both masks are empty, the image diagonal when one is; averaged. |
 
 The smoothing term is `s = 1e-7`, as the reference code of the ISIC models, so an image whose
 masks are both empty has a Dice of 1. Segmentation metrics take no prefix, clip or age groups,

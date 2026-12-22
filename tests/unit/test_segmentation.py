@@ -19,13 +19,13 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.eval.evaluator import EvaluationError, evaluate
-from tysirai.eval.metrics.segmentation import image_counts, score_images
+from tysirai.eval.metrics.segmentation import hd95, image_counts, score_images
 from tysirai.eval.protocol import Protocol, ProtocolError
 from tysirai.hosts.integrity import sha256_file
 from tysirai.packs.seg import read_isic
 from tysirai.runs.store import RunStore
 
-pytest.importorskip("medpy")
+pytest.importorskip("scipy")
 pytest.importorskip("datasets")
 PIL = pytest.importorskip("PIL.Image")
 
@@ -51,6 +51,22 @@ def test_counts_and_per_image_metrics() -> None:
     assert scores.get("specificity") == pytest.approx(76 / 84)
     assert scores.get("hd95") == pytest.approx(2.0)
     assert image_counts(label, label)["hd95"] == 0.0
+
+
+def test_hd95_has_the_values_of_medpy() -> None:
+    # expected: medpy.metric.binary.hd95 of medpy 0.5.2 on the same masks; the distances of
+    # the two borders are pooled before the percentile, which is not the larger of the two
+    a = np.zeros((12, 16), dtype=bool)
+    a[2:9, 3:11] = True
+    a[5, 13] = True
+    b = np.zeros((12, 16), dtype=bool)
+    b[4:12, 0:8] = True
+    c = np.zeros((12, 16), dtype=bool)
+    c[0:3, 12:16] = True
+    assert hd95(a, b) == pytest.approx(3.605551275463989)
+    assert hd95(a, c) == pytest.approx(10.059126028197399)
+    assert hd95(b, c) == pytest.approx(14.244100608297504)
+    assert hd95(c, b) == pytest.approx(14.244100608297504)
 
 
 def test_empty_masks_and_pooled_values() -> None:

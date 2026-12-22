@@ -93,7 +93,7 @@ next step of [#485](https://github.com/tysirai/tysirai/issues/485).
 | `eer_roc` | `eer_roc` | verification | lower | share | no | excluded | numpy |
 | `tar_at_far` | `tar@far([1-9][0-9]?)` | verification | higher | share | no | excluded | numpy |
 | `dice` | `dice` | segmentation | higher | share | no | scored | numpy |
-| `hd95` | `hd95` | segmentation | lower | pixels | no | scored | medpy |
+| `hd95` | `hd95` | segmentation | lower | pixels | no | scored | scipy |
 | `iou` | `iou` | segmentation | higher | share | no | scored | numpy |
 | `pixel_accuracy` | `accuracy` | segmentation | higher | share | no | scored | numpy |
 | `pixel_precision` | `precision` | segmentation | higher | share | no | scored | numpy |
