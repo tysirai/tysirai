@@ -14,7 +14,7 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient
 
-from tysirai import service
+from tysirai import jobs, service
 from tysirai.cli.main import app as cli
 from tysirai.http_api import COOKIE, create_app, token_path, write_token
 
@@ -158,6 +158,21 @@ def test_the_launcher_knows_a_free_port() -> None:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     assert _api_answers(port) is False  # nothing answers there
+
+
+def test_job_endpoints_refuse_what_is_not_there(client: TestClient) -> None:
+    assert client.get("/api/jobs").json() == []
+    assert client.get("/api/jobs/nope").status_code == 404
+    assert client.delete("/api/jobs/nope").status_code == 404
+    assert client.post("/api/jobs/nope/commands", json={"line": "pause"}).status_code == 404
+    assert client.post("/api/jobs/delete_all", json={}).status_code == 400
+
+
+def test_a_command_reaches_its_job(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    sent = []
+    monkeypatch.setattr(jobs, "command", lambda job_id, line: sent.append((job_id, line)) or {})
+    assert client.post("/api/jobs/j1/commands", json={"line": "pause"}).status_code == 200
+    assert sent == [("j1", "pause")]
 
 
 def test_the_other_answers_equal_the_service_functions(

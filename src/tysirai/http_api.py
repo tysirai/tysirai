@@ -14,7 +14,8 @@
    another machine reaches it through an SSH tunnel. It sends no dataset image.
 4. The long commands (evaluate, train, export, downloads, scans) are jobs (`tysirai.jobs`):
    `POST /api/jobs/{kind}` starts one with the arguments of its service function, `GET
-   /api/jobs/{id}` gives its state, log and result, `DELETE /api/jobs/{id}` cancels it.
+   /api/jobs/{id}` gives its state, log and result, `DELETE /api/jobs/{id}` cancels it. A stream
+   session (`run` with `stream: true`) takes live commands by `POST /api/jobs/{id}/commands`.
 
 Built on: FastAPI, uvicorn (the `api` extra).
 """
@@ -69,6 +70,10 @@ class Document(BaseModel):
 
 class GraphFile(BaseModel):
     path: str
+
+
+class Command(BaseModel):
+    line: str
 
 
 class Rendered(GraphFile):
@@ -211,6 +216,12 @@ def create_app(token: str) -> FastAPI:
         from tysirai import jobs
 
         return jobs.get(job_id)
+
+    @app.post("/api/jobs/{job_id}/commands")
+    def job_command(job_id: str, body: Command) -> Any:
+        from tysirai import jobs
+
+        return jobs.command(job_id, body.line)
 
     @app.delete("/api/jobs/{job_id}")
     def cancel_job(job_id: str) -> Any:

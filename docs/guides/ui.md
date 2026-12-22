@@ -60,7 +60,12 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
    The body has the arguments of the command, by their names in the API reference. A job runs
    in its own process, one at a time, and its folder `<home>/jobs/ID/` keeps its state and its
    log, so a job outlives a restart of the API. A cancelled evaluation keeps its saved batches
-   and resumes from them when it is started again. `run` in stream mode is not a job.
+   and resumes from them when it is started again.
+6. A `run` with `"stream": true` is a stream session: it does not wait for the other jobs, and
+   it takes the live commands of `tysirai run --stream` (`pause`, `resume`, `cancel`,
+   `set NODE.ARG VALUE`, `swap KEY VALUE`, the commands of the packs) by
+   `POST /api/jobs/ID/commands` with `{"line": "pause"}`; their answers come in its log. The
+   page shows these controls on the page of the session.
 
 ## 3. Another machine
 
