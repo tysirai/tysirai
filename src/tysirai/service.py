@@ -595,12 +595,14 @@ def board(spec: str) -> dict[str, Any]:
     its protocols: `name`, `title`, `protocols`, `primary`, `models`, `runs` (as `runs_list`
     gives them) and `missing`, the models without a local run."""
     from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.hosts.names import RefError
     from tysirai.runs.leaderboard import BoardError, load_board
 
-    path = board_file(spec)
+    with _raised(usage=(CatalogUnavailableError, RefError)):
+        path = board_file(spec)
     if not path.is_file():
         raise NotFoundError(f"no board {spec}")
-    with _raised(usage=(BoardError, CatalogUnavailableError)):
+    with _raised(usage=(BoardError,)):
         found = load_board(path)
     refs = [e.ref for e in found.entries]
     runs = [
