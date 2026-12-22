@@ -676,6 +676,13 @@ def train_command(
     seed: Annotated[
         int | None, typer.Option(help="The seed of a pairs/1 recipe (its triplets file too).")
     ] = None,
+    track: Annotated[
+        str | None,
+        typer.Option(
+            help="mlflow: also log the curves to MLflow (MLFLOW_TRACKING_URI, or its local "
+            "default; the mlflow extra)."
+        ),
+    ] = None,
 ) -> None:
     """Train the model of a recipe (needs the train extra); the model is written to OUT/model."""
     from pydantic import ValidationError
@@ -689,9 +696,11 @@ def train_command(
         folder = train(
             recipe, out, resume=resume, device=device, stop_after=stop_after,
             trust_code=trust_code, progress=lambda m: errors.print(escape(m)), seed=seed,
+            track=track,
         )  # fmt: skip
     except ImportError as exc:
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai[train]'")
+        extra = "mlflow" if "mlflow" in str(exc) else "train"
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai\\[{extra}]'")
         raise typer.Exit(2) from None
     except (ValidationError, LossError, TrainingError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")
@@ -882,7 +891,8 @@ def runs_merge(
     source: Annotated[Path, typer.Argument(help="Run store to copy from (another machine's).")],
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
-    """Copy the complete runs of another store into this one; report conflicts."""
+    """Copy the complete runs of another store into this one, and the finished shard files of
+    the runs it makes in shards; report conflicts."""
     from dataclasses import asdict
 
     from tysirai.runs.store import RunStore, merge_runs
@@ -897,6 +907,7 @@ def runs_merge(
         console.print(
             f"copied {len(report.copied)}, already present {len(report.same)}, "
             f"conflicts {len(report.conflicts)}, invalid {len(report.invalid)}"
+            + (f", shard files {len(report.shards)}" if report.shards else "")
         )
         for rid in report.conflicts:
             errors.print(f"[bold red]conflict[/]: {rid}: same id, other files; not overwritten")
