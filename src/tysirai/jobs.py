@@ -29,6 +29,7 @@ import time
 import traceback
 import uuid
 from collections import deque
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -86,6 +87,20 @@ def _write(folder: Path, job: dict[str, Any]) -> None:
     part.replace(folder / "job.json")  # a reader never sees half a file
 
 
+def _update(
+    folder: Path, change: Callable[[dict[str, Any]], dict[str, Any] | None]
+) -> dict[str, Any]:
+    """Change the record of a job under its state lock: `change` gets the record as it is now
+    and gives the new one, or `None` to keep it; returns the record kept. Every change after the
+    start goes through here, so the worker, a cancel and a reader never write over each other."""
+    with FileLock(str(folder / "state.lock")):
+        job = _read(folder)
+        new = change(job)
+        if new is not None:
+            _write(folder, new)
+        return new if new is not None else job
+
+
 def _alive(folder: Path) -> bool:
     """Whether the process of a job runs: it holds the lock of its folder while it lives, and
     the system frees the lock when the process ends."""
@@ -103,10 +118,18 @@ def _check(kind: str, args: dict[str, Any]) -> None:
         raise UsageError("a run in stream mode is a stream session, not a job")
     if "progress" in args or "commands" in args or "stop" in args:
         raise UsageError("progress, commands and stop are given by the job, not as arguments")
+    for name in KINDS[kind]:
+        value = args.get(name)
+        if not (value is None or isinstance(value, str) or _strings(value)):
+            raise UsageError(f"{name}: expected a path or a list of paths")
     try:
         inspect.signature(getattr(service, kind)).bind(**args)
     except TypeError as exc:
         raise UsageError(f"{kind}: {exc}") from exc
+
+
+def _strings(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
 def start(kind: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -137,7 +160,8 @@ def start(kind: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
                 start_new_session=sys.platform != "win32",  # it outlives the API that started it
             )
     except OSError as exc:
-        _write(folder, {**job, "state": "failed", "error": f"cannot start: {exc}"})
+        reason = f"cannot start: {exc}"
+        _update(folder, lambda j: {**j, "state": "failed", "error": reason})
         raise service.ServiceError(f"job {job_id} cannot start: {exc}") from exc
     # its own file: job.json is written by the process of the job from now on
     (folder / "pid").write_text(str(process.pid), encoding="ascii")
@@ -145,10 +169,11 @@ def start(kind: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
 
 
 def _folder(job_id: str) -> Path:
-    base = root()
-    if not base.is_dir() or job_id not in {p.name for p in base.iterdir() if p.is_dir()}:
-        raise NotFoundError(f"no job {job_id}")  # a plain name of the folder: no path reaches out
-    return base / job_id
+    # a plain name of a folder of the jobs: no path reaches out
+    plain = job_id not in ("", ".", "..") and Path(job_id).name == job_id and "\\" not in job_id
+    if not plain or not (root() / job_id).is_dir():
+        raise NotFoundError(f"no job {job_id}")
+    return root() / job_id
 
 
 def get(job_id: str, log: bool = True) -> dict[str, Any]:
@@ -161,9 +186,8 @@ def get(job_id: str, log: bool = True) -> dict[str, Any]:
         created = datetime.fromisoformat(job["created"])
         late = (datetime.now(UTC) - created).total_seconds() > START_GRACE
         ended = job["state"] == "running" or (job["state"] == "queued" and late)
-        if ended and not _alive(folder):
-            job = {**job, "state": "failed", "error": "the process of the job ended"}
-            _write(folder, job)  # so that a cancel never signals the number of an ended process
+        if ended and not _alive(folder):  # written, so a cancel never signals an ended process
+            job = _update(folder, _ended)
     if not log:
         return job
     tail: deque[str] = deque(maxlen=LOG_TAIL)
@@ -174,6 +198,15 @@ def get(job_id: str, log: bool = True) -> dict[str, Any]:
                 tail.append(line.rstrip("\n"))
                 count += 1
     return {**job, "log": list(tail), "log_lines": count}
+
+
+def _ended(job: dict[str, Any]) -> dict[str, Any] | None:
+    """The record of a job whose process is gone: cancelled if a cancel ended it."""
+    if job["state"] not in ACTIVE:
+        return None  # its end was written meanwhile
+    if job.get("cancelling"):
+        return {**job, "state": "cancelled", "finished": _now()}
+    return {**job, "state": "failed", "error": "the process of the job ended"}
 
 
 def list_jobs() -> list[dict[str, Any]]:
@@ -196,33 +229,46 @@ def cancel(job_id: str) -> dict[str, Any]:
     job = get(job_id, log=False)  # a job whose process ended is failed here, and written so
     if job["state"] not in ACTIVE:
         raise UsageError(f"job {job_id} is {job['state']}: nothing to cancel")
-    if job["state"] == "queued":  # a process that starts later reads this and ends
-        _write(folder, {**job, "state": "cancelled", "finished": _now()})
-    signalled = False
-    for _ in range(100):  # the process frees its lock when it ends
+
+    def mark(job: dict[str, Any]) -> dict[str, Any] | None:
+        if job["state"] == "queued":  # a process that starts later reads this and ends
+            return {**job, "state": "cancelled", "finished": _now()}
+        return {**job, "cancelling": True} if job["state"] == "running" else None
+
+    _update(folder, mark)
+    pid = None
+    for attempt in range(100):  # the process frees its lock when it ends
         if not _alive(folder):
             break
-        if not signalled and (folder / "pid").is_file():  # alive: the number is its own
+        if pid is None and (folder / "pid").is_file():  # alive: the number is its own
             with contextlib.suppress(OSError, ValueError):  # it ended meanwhile
-                _end_tree(int((folder / "pid").read_text(encoding="ascii")))
-                signalled = True
+                pid = int((folder / "pid").read_text(encoding="ascii"))
+                _end_tree(pid)
+        elif pid is not None and attempt == 50:  # still there after 5 s: no more asking
+            with contextlib.suppress(OSError):
+                _end_tree(pid, force=True)
         time.sleep(0.1)
     else:
         raise service.ServiceError(f"job {job_id} did not end in 10 s; cancel it again")
-    current = _read(folder)
-    if current["state"] in ACTIVE:  # not ended on its own meanwhile
-        _write(folder, {**current, "state": "cancelled", "finished": _now()})
+    if pid is not None:  # a child that outlived its parent, in the group of the job
+        with contextlib.suppress(OSError):
+            _end_tree(pid, force=True)
+    _update(
+        folder,
+        lambda j: {**j, "state": "cancelled", "finished": _now()} if j["state"] in ACTIVE else None,
+    )
     return get(job_id)
 
 
-def _end_tree(pid: int) -> None:
-    """End a job process and the processes it started (a converter, a data loader)."""
-    if sys.platform == "win32":
+def _end_tree(pid: int, force: bool = False) -> None:
+    """End a job process and the processes it started (a converter, a data loader); `force`
+    ends those that do not stop when asked."""
+    if sys.platform == "win32":  # taskkill /F ends the tree at once
         subprocess.run(  # nosemgrep: a fixed argument list, no shell
             ["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, check=False
         )
-    else:
-        os.killpg(pid, signal.SIGTERM)  # its own session: the group has the number of the job
+    else:  # its own session: the group has the number of the job
+        os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
 
 
 def _paths(value: Any) -> Any:
@@ -236,18 +282,23 @@ def work(folder: Path) -> None:
     with FileLock(str(folder / "alive.lock")):
         job = _read(folder)
         with FileLock(str(folder.parent / "queue.lock")):  # one job at a time
-            if _read(folder)["state"] != "queued":
+            started = _update(
+                folder,
+                lambda j: (
+                    {**j, "state": "running", "started": _now()} if j["state"] == "queued" else None
+                ),
+            )
+            if started["state"] != "running":
                 return  # cancelled while it waited
-            _write(folder, {**_read(folder), "state": "running", "started": _now()})
             kind, args = job["kind"], dict(job["args"])
-            for name in KINDS[kind]:
-                if name in args:
-                    args[name] = _paths(args[name])
-            if kind in PROGRESS:
-                args["progress"] = lambda line: print(line, flush=True)
-            if kind == "evaluate" and isinstance(args.get("shard"), list):
-                args["shard"] = tuple(args["shard"])
             try:
+                for name in KINDS[kind]:
+                    if name in args:
+                        args[name] = _paths(args[name])
+                if kind in PROGRESS:
+                    args["progress"] = lambda line: print(line, flush=True)
+                if kind == "evaluate" and isinstance(args.get("shard"), list):
+                    args["shard"] = tuple(args["shard"])
                 result = getattr(service, kind)(**args)
             except service.ServiceError as exc:
                 end = {"state": "failed", "error": str(exc), "problems": exc.problems}
@@ -256,9 +307,10 @@ def work(folder: Path) -> None:
                 end = {"state": "failed", "error": f"{type(exc).__name__}: {exc}"}
             else:
                 end = {"state": "done", "result": result}
-            current = _read(folder)
-            if current["state"] == "running":  # not cancelled meanwhile
-                _write(folder, {**current, **end, "finished": _now()})
+            _update(  # not if a cancel ended it meanwhile
+                folder,
+                lambda j: {**j, **end, "finished": _now()} if j["state"] == "running" else None,
+            )
 
 
 if __name__ == "__main__":

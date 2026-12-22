@@ -56,6 +56,8 @@ def test_a_wrong_job_is_refused_before_it_starts() -> None:
         jobs.start("models_get", {"nmae": "x"})
     with pytest.raises(UsageError, match="stream"):
         jobs.start("run", {"pipeline": "p.yaml", "stream": True})
+    with pytest.raises(UsageError, match="source"):
+        jobs.start("runs_merge", {"source": 42})
     with pytest.raises(UsageError, match="progress"):
         jobs.start("evaluate", {"name": "a", "protocol": "b", "progress": "x"})
     with pytest.raises(NotFoundError):
@@ -67,7 +69,10 @@ def test_one_job_at_a_time_and_cancel(home: Path) -> None:
     (home / "jobs").mkdir(parents=True)
     with FileLock(str(home / "jobs" / "queue.lock")):  # another job runs
         job = jobs.start("catalog_refresh")
-        time.sleep(3)
+        deadline = time.monotonic() + 60
+        while not jobs._alive(jobs.root() / job["id"]):  # its process waits for the queue
+            assert time.monotonic() < deadline, "the process of the job did not start"
+            time.sleep(0.2)
         assert jobs.get(job["id"])["state"] == "queued"
         cancelled = jobs.cancel(job["id"])
         assert not jobs._alive(jobs.root() / job["id"])  # ended while the queue is still taken
@@ -76,3 +81,15 @@ def test_one_job_at_a_time_and_cancel(home: Path) -> None:
     assert jobs.get(job["id"])["state"] == "cancelled"  # the process did not run it after all
     with pytest.raises(UsageError, match="nothing to cancel"):
         jobs.cancel(job["id"])
+
+
+def test_a_process_ended_by_a_cancel_is_cancelled_not_failed(home: Path) -> None:
+    folder = home / "jobs" / "c1"
+    folder.mkdir(parents=True)
+    created = jobs._now()
+    jobs._write(folder, {"id": "c1", "kind": "evaluate", "args": {}, "state": "running",
+                         "created": created, "cancelling": True})  # fmt: skip
+    assert jobs.get("c1")["state"] == "cancelled"  # no process holds its lock
+    jobs._write(folder, {"id": "c1", "kind": "evaluate", "args": {}, "state": "running",
+                         "created": created})  # fmt: skip
+    assert jobs.get("c1")["state"] == "failed"
