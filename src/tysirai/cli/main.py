@@ -986,12 +986,13 @@ def ui_command(
         errors.print(f"[bold red]error[/]: no token in {escape(str(token_path()))}")
         raise typer.Exit(1) from None
     url = f"http://localhost:{port}/ui?token={token}"
+    # typer.echo: a console would wrap the long link, which then cannot be copied
     if remote:
-        console.print(f"from your machine: ssh -N -L {port}:localhost:{port} USER@HOST")
-        console.print(f"then open {escape(url)}")
+        typer.echo(f"from your machine: ssh -N -L {port}:localhost:{port} USER@HOST")
+        typer.echo(f"then open {url}")
     else:
         webbrowser.open(url)
-        console.print(f"opened {escape(url)}")
+        typer.echo(f"opened {url}")
     if started is None:
         return
     console.print("the API runs until Ctrl+C")
