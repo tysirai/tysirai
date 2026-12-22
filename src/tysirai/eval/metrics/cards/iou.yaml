@@ -1,0 +1,18 @@
+metric: metric/1
+name: iou
+version: 1
+title: Intersection over union, per image
+definition: (TP + s) / (TP + FP + FN + s) of the binary masks of each image, s = 1e-7, then the mean over
+  the images.
+families:
+- segmentation
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: mean
+missing: scored
+built_on: numpy
+aliases:
+- Jaccard

@@ -1,0 +1,16 @@
+metric: metric/1
+name: word_accuracy
+version: 1
+title: Word accuracy
+definition: Share of samples whose prediction equals the label, after the normalization of the protocol.
+families:
+- text
+direction: higher
+unit: share
+range:
+- 0
+- 1
+per_sample: correct
+aggregate: mean
+missing: scored
+built_on: the standard library

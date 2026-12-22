@@ -1,0 +1,19 @@
+metric: metric/1
+name: one_minus_ned
+version: 1
+title: 1 - normalized edit distance
+definition: Mean of 1 - d / max(len(prediction), len(label)), d the Levenshtein distance, after the normalization
+  of the protocol; two empty strings give 1.
+families:
+- text
+direction: higher
+unit: share
+range:
+- 0
+- 1
+per_sample: ned
+aggregate: mean
+missing: scored
+built_on: rapidfuzz
+aliases:
+- 1-NED
