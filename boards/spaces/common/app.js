@@ -8,6 +8,7 @@ const state = {
   edition: B.LIVE, board: null, rows: [], type: B.ALL, family: B.ALL, every: false, sort: null,
   request: 0,  // the latest selection (a board or an edition); older replies are dropped
   space: null,  // the Space settings of the board shown
+  samples: null,  // samples.json of the edition shown, if it has one (#423)
 };
 const latest = (request) => request === state.request;
 /** The rows of the selected model type and prediction family. */
@@ -115,6 +116,37 @@ function drawDataset() {
   drawTable($("dataset-table"), B.datasetTable(shown(), current));
 }
 
+// the parts of the Samples tab, only on pages that have one (#423): not looked up with $
+const part = (id) => document.getElementById(id === "tab" ? "tab-samples" : `samples-${id}`);
+
+/** The Samples tab, on pages that have it and editions that publish samples.json. */
+function drawSamples() {
+  if (!part("tab")) return;
+  const samples = state.samples;
+  part("none").hidden = Boolean(samples);
+  part("body").hidden = !samples;
+  if (!state.board || !samples) return;
+  const select = part("dataset");
+  const names = B.datasetOrder(state.board, state.rows).filter((n) => n in samples.datasets);
+  if (!names.length) {  // views of other test sets than the board's
+    part("none").hidden = false;
+    part("body").hidden = true;
+    return;
+  }
+  const current = names.includes(select.value) ? select.value : names[0];
+  select.replaceChildren(...names.map((n) => el("option", { value: n }, n)));
+  select.value = current;
+  drawTable(part("read-by"), B.readByTable(samples, current));
+  drawTable(part("hardest"), B.hardestTable(samples, current));
+  const pick = part("sample");
+  const ids = samples.datasets[current].hardest.map((h) => h.sample_id);
+  const id = ids.includes(pick.value) ? pick.value : ids[0];
+  pick.replaceChildren(...ids.map((i) => el("option", { value: i }, i)));
+  pick.value = id;
+  drawTable(part("sample-table"), B.sampleTable(samples, current, id, shown()));
+  drawTable(part("errors"), B.errorsTable(samples, shown()));
+}
+
 function drawDatasets() {
   if (!state.board) return;  // no board loaded: the controls change nothing
   const data = B.datasetsTable(state.board);
@@ -216,6 +248,7 @@ function drawAll() {
   drawDataset();
   drawDatasets();
   drawPlot();
+  drawSamples();
 }
 
 const TIMEOUT_MS = 30000;
@@ -240,10 +273,11 @@ async function fetchOk(url, read) {
  * no rows, with the selector left on it. */
 /** Take the rows, tables, dataset choices and card of the board shown off the page. */
 function clearBoard() {
-  Object.assign(state, { board: null, rows: [], space: null });
+  Object.assign(state, { board: null, rows: [], space: null, samples: null });
   $("caption").textContent = "";
   for (const id of ["board-table", "dataset-table", "datasets-table", "plot", "dataset"]) $(id).replaceChildren();
   $("dataset-card").hidden = true;
+  drawSamples();  // hides the views of the earlier board
 }
 
 async function load(edition, request = ++state.request, note = "") {
@@ -251,12 +285,14 @@ async function load(edition, request = ++state.request, note = "") {
   try {
     const { sha } = await fetchOk(B.revisionUrl(edition), (r) => r.json());
     if (!latest(request)) return;
-    const [board, results] = await Promise.all([
+    // samples.json is optional: an edition without it shows no Samples tab content
+    const [board, results, samples] = await Promise.all([
       fetchOk(B.fileUrl(sha, "board.json"), (r) => r.json()),
       fetchOk(B.fileUrl(sha, "results.jsonl"), (r) => r.text()),
+      part("tab") ? fetchOk(B.fileUrl(sha, "samples.json"), (r) => r.json()).catch(() => null) : null,
     ]);
     if (!latest(request)) return;
-    Object.assign(state, { edition, board, rows: B.parseJsonl(results), space: B.space() });
+    Object.assign(state, { edition, board, rows: B.parseJsonl(results), space: B.space(), samples });
     $("status").textContent = note;
     drawAll();
   } catch (error) {
@@ -327,6 +363,10 @@ async function start() {
   });
   $("dataset").addEventListener("change", drawDataset);
   $("x-axis").addEventListener("change", drawPlot);
+  if (part("tab")) {
+    part("dataset").addEventListener("change", drawSamples);
+    part("sample").addEventListener("change", drawSamples);
+  }
   $("y-axis").addEventListener("change", drawPlot);
   for (const tab of document.querySelectorAll("[role=tab]")) {
     tab.addEventListener("click", () => {

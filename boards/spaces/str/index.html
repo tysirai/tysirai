@@ -31,6 +31,7 @@
     <button role="tab" aria-selected="false" aria-controls="tab-dataset">Per dataset</button>
     <button role="tab" aria-selected="false" aria-controls="tab-datasets">Datasets</button>
     <button role="tab" aria-selected="false" aria-controls="tab-analysis">Analysis</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-samples">Samples</button>
     <button role="tab" aria-selected="false" aria-controls="tab-about">About</button>
   </div>
 
@@ -65,6 +66,39 @@
       <label>Y axis <select id="y-axis"><option>Average</option></select></label>
     </div>
     <div id="plot"></div>
+  </section>
+
+  <section id="tab-samples" role="tabpanel" hidden>
+    <p id="samples-none">This edition has no per-sample views, or they could not be loaded.</p>
+    <div id="samples-body" hidden>
+      <p>
+        Every prediction of the ranked models, scored again against the labels of our local
+        copies of the test sets. Only counts and the published predictions are shown: no label
+        and no image. A reading is right when it equals the label after the normalization of the
+        protocol (lowercase, letters and digits).
+      </p>
+      <div class="controls">
+        <label>Test set <select id="samples-dataset"></select></label>
+      </div>
+      <h3>How many models read each sample</h3>
+      <div id="samples-read-by" class="table-wrap"></div>
+      <h3>Samples that no model reads right</h3>
+      <p>
+        At most 20 per test set, by sample id. Samples read right by some models are not listed
+        with their readings, since a right reading among them would give the label away.
+      </p>
+      <div id="samples-hardest" class="table-wrap"></div>
+      <div class="controls">
+        <label>Sample <select id="samples-sample"></select></label>
+      </div>
+      <div id="samples-sample-table" class="table-wrap"></div>
+      <h3>Errors by type, over all test sets</h3>
+      <p>
+        From the normalized texts: nothing read; one character wrong (edit distance 1); more
+        than one character wrong with fewer or more characters than the label; other.
+      </p>
+      <div id="samples-errors" class="table-wrap"></div>
+    </div>
   </section>
 
   <section id="tab-about" role="tabpanel" hidden>
