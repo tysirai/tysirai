@@ -659,6 +659,9 @@ def test_literature_reads_the_published_tables(
     build = tmp_path / "build"
     build.mkdir()
     index = {"schema": "literature-index/1", "topics": [{"topic": "age", "file": "age.json"}]}
+    broken = {"schema": "literature-table/1", "papers": [], "results": [{"paper": "age/p9"}]}
+    (build / "broken.json").write_text(json.dumps(broken), encoding="utf-8")
+    (build / "bare.json").write_text('{"schema": "literature-table/1"}', encoding="utf-8")
     (build / "index.json").write_text(json.dumps(index), encoding="utf-8")
     row = {"dataset": "A-Age", "metric": "mae", "status": "not_covered", "checked": False}
     table = {
@@ -671,7 +674,8 @@ def test_literature_reads_the_published_tables(
         ],
         "results": [
             {**row, "paper": "age/p1", "value": 3.0, "source": "Table 2"},
-            {**row, "paper": "age/p2", "value": 2.5, "source": "Table 1", "dataset": "B-Age"},
+            {**row, "paper": "age/p2", "value": 2.5, "source": "Table 1", "dataset": "B-Age"}
+            | {"status": "differs"},
             {**row, "paper": "age/p2", "value": 80.0, "source": "Table 1", "metric": "cs@5"},
         ],
     }
@@ -687,12 +691,22 @@ def test_literature_reads_the_published_tables(
     assert [r["value"] for r in tools.literature("age", metric="cs@5")["results"]] == [80.0]
     assert [r["value"] for r in tools.literature("age", year=2018)["results"]] == [3.0]
     assert tools.literature("age", status="reproduced")["total"] == 0
+    assert [r["value"] for r in tools.literature("age", status="differs")["results"]] == [2.5]
+    with pytest.raises(ToolError, match="status"):
+        tools.literature("age", status="reproduce")  # a misspelling is not an empty answer
+    none = tools.literature("age", limit=0)
+    assert none["total"] == 3 and none["results"] == [] and none["papers"] == {}
     assert tools.literature("age", query="rank table")["total"] == 2  # words of the paper too
     cut = tools.literature("age", limit=1)
     assert cut["total"] == 3 and len(cut["results"]) == 1 and set(cut["papers"]) == {"age/p1"}
     with pytest.raises(ToolError, match="topic"):
         tools.literature("../age")  # a topic never shapes the address
-    with pytest.raises(ToolError, match="cannot be read"):
+    with pytest.raises(ToolError, match="cannot be read") as missing:
         tools.literature("missing")
+    assert "build" not in str(missing.value)  # the configured address stays with the host
+    with pytest.raises(ToolError, match="misses a field"):
+        tools.literature("broken")
+    with pytest.raises(ToolError, match="not a literature-table/1"):
+        tools.literature("bare")
     with pytest.raises(ToolError, match="not a literature-table/1"):
         tools.literature("old")

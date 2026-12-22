@@ -76,6 +76,8 @@ MAX_COMMANDS = 64
 LITERATURE = "https://tysirai.com/literature"
 """Where the literature tables are published (the build of `tysirai/literature`); the setting
 `TYSIRAI_LITERATURE` names another address or a local build (`file:///path/to/build`)."""
+STATUSES = ("reproduced", "differs", "not_comparable", "not_on_board", "no_board", "not_covered")
+"""The statuses of a reported result after the join with the boards (`literature-table/1`)."""
 MAX_REPORTED = 200
 """Reported results in one answer of `literature`; the answer gives the total."""
 
@@ -182,7 +184,25 @@ class Tools:
             return _literature("index.json", "literature-index/1")
         if not re.fullmatch(r"[a-z0-9-]+", topic):  # the name goes into the address
             raise ToolError(f"topic: expected a name like 'age', got {topic!r}")
-        table = _literature(f"{topic}.json", "literature-table/1")
+        if status is not None and status not in STATUSES:
+            raise ToolError(f"status: expected one of {', '.join(STATUSES)}, got {status!r}")
+        table = _literature(f"{topic}.json", "literature-table/1", ("papers", "results"))
+        try:
+            return self._reported(topic, table, dataset, metric, year, status, query, limit)
+        except (KeyError, TypeError) as exc:  # a row without its paper, a paper without its year
+            raise ToolError(f"the literature table of {topic} misses a field: {exc}") from exc
+
+    @staticmethod
+    def _reported(
+        topic: str,
+        table: dict[str, Any],
+        dataset: str | None,
+        metric: str | None,
+        year: int | None,
+        status: str | None,
+        query: str,
+        limit: int,
+    ) -> dict[str, Any]:
         papers = {p["id"]: p for p in table["papers"]}
         words = query.lower().split()
         found = [
@@ -194,10 +214,10 @@ class Tools:
             and (status is None or r["status"] == status)
             and all(w in json.dumps([r, papers[r["paper"]]]).lower() for w in words)
         ]
-        shown = found[: max(1, min(limit, MAX_REPORTED))]
+        shown = found[: max(0, min(limit, MAX_REPORTED))]
         return {
             "topic": topic,
-            "coverage": table["coverage"],
+            "coverage": table.get("coverage"),
             "total": len(found),
             "results": shown,
             "papers": {i: papers[i] for i in dict.fromkeys(r["paper"] for r in shown)},
@@ -966,15 +986,20 @@ def _model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
     return card.licenses.model_dump(mode="json"), None
 
 
-def _literature(name: str, schema: str) -> dict[str, Any]:
-    """A file of the published literature tables, checked for its schema."""
+def _literature(name: str, schema: str, lists: tuple[str, ...] = ("topics",)) -> dict[str, Any]:
+    """A file of the published literature tables, checked for its schema and its `lists`."""
     base = (os.environ.get("TYSIRAI_LITERATURE") or LITERATURE).rstrip("/")
     try:
         with urllib.request.urlopen(f"{base}/{name}", timeout=30) as response:
             doc = json.load(response)
     except (OSError, ValueError) as exc:
-        raise ToolError(f"the literature table {name} cannot be read from {base}") from exc
-    if not isinstance(doc, dict) or doc.get("schema") != schema:
+        # the address is a setting of the host: it may hold a path or a token, so it is not given
+        raise ToolError(f"the literature table {name} cannot be read") from exc
+    if (
+        not isinstance(doc, dict)
+        or doc.get("schema") != schema
+        or not all(isinstance(doc.get(key), list) for key in lists)
+    ):
         raise ToolError(f"the literature table {name} is not a {schema} document")
     return doc
 
