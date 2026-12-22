@@ -242,6 +242,14 @@ def test_a_sink_built_is_closed_when_a_later_one_cannot_be_built() -> None:
     assert Collect.closes == ["collect"]
 
 
+def test_a_set_stop_ends_an_eager_run() -> None:
+    Collect.seen.clear()
+    stop = threading.Event()
+    stop.set()
+    counts = pipeline.run(doc(), device="cpu", overrides={"numbers.n": 4}, stop=stop)
+    assert counts["processed"] == 0 and Collect.seen == []
+
+
 def test_a_sink_can_stop_the_run() -> None:
     Collect.seen.clear()
     counts = pipeline.run(doc(stop_after=2), device="cpu")

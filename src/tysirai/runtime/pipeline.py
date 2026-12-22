@@ -518,6 +518,8 @@ def run(
         with torch.inference_mode():
             if runner is None:
                 for item in source:
+                    if stop is not None and stop.is_set():  # a job cancelled (#495)
+                        break
                     counts["read"] += 1
                     if deliver(item, model(**graph_inputs(item))):
                         break
