@@ -24,8 +24,10 @@ Built on: datasets (Hugging Face), the dataset cards and the scanner.
 
 from __future__ import annotations
 
+import contextlib
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -36,8 +38,11 @@ from tysirai.catalog.tiers import find_card
 
 __all__ = [
     "DataNotFoundError",
+    "DeprecatedDatasetWarning",
     "SplitSource",
     "UnpinnedDatasetWarning",
+    "WithdrawnDatasetError",
+    "allowing_withdrawn",
     "load_dataset",
     "read_split",
     "register_labels",
@@ -93,6 +98,28 @@ class DataNotFoundError(LookupError):
     """No local copy of the requested split is known."""
 
 
+class WithdrawnDatasetError(DataNotFoundError):
+    """The card of the dataset says its authors withdrew it (`governance.status`, #477)."""
+
+
+class DeprecatedDatasetWarning(UserWarning):
+    """The card of the dataset says it is deprecated."""
+
+
+_ALLOW_WITHDRAWN: ContextVar[bool] = ContextVar("allow_withdrawn", default=False)
+
+
+@contextlib.contextmanager
+def allowing_withdrawn(allow: bool = True) -> Iterator[None]:
+    """Within the block, a withdrawn dataset is read (with a warning) instead of refused: for
+    the reproduction of an old result."""
+    token = _ALLOW_WITHDRAWN.set(allow)
+    try:
+        yield
+    finally:
+        _ALLOW_WITHDRAWN.reset(token)
+
+
 class UnpinnedDatasetWarning(UserWarning):
     """A dataset name without a version was resolved to the version of the catalog."""
 
@@ -128,6 +155,19 @@ def resolve_split(
             f"{name} has no version; using {card.name}@{card.version}. "
             "Write the version to keep results reproducible.",
             UnpinnedDatasetWarning,
+            stacklevel=stacklevel + 1,
+        )
+    status = card.governance.status
+    if status == "withdrawn" and not _ALLOW_WITHDRAWN.get():
+        raise WithdrawnDatasetError(
+            f"{card.name}@{card.version} is withdrawn (its card, governance.status); to read it "
+            "anyway, for an old result: --allow-withdrawn, or tysirai.data.loaders."
+            "allowing_withdrawn()"
+        )
+    if status in ("withdrawn", "deprecated"):
+        warnings.warn(
+            f"{card.name}@{card.version} is {status} (its card, governance.status)",
+            DeprecatedDatasetWarning,
             stacklevel=stacklevel + 1,
         )
     if split not in card.splits:

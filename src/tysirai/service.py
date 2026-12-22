@@ -281,15 +281,16 @@ def evaluate(
     datasets: Sequence[str] | None = None,
     overrides: dict[str, Any] | None = None,
     shard: tuple[int, int] | None = None,
+    allow_withdrawn: bool = False,
     progress: Say = None,
 ) -> dict[str, Any]:
     """Evaluate a model on a protocol; the run is written to the run store (or reused). Gives
     `id`, `reused`, `path` and `metrics`, or `complete: false` for a shard of a run not complete
-    yet."""
+    yet. A withdrawn dataset is refused unless `allow_withdrawn`."""
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import ScanError
     from tysirai.catalog.tiers import CatalogError
-    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.data.loaders import DataNotFoundError, allowing_withdrawn
     from tysirai.eval.evaluator import EvaluationError
     from tysirai.eval.evaluator import evaluate as run_evaluation
     from tysirai.eval.protocol import ProtocolError
@@ -301,7 +302,10 @@ def evaluate(
         CardError, CatalogError, DataNotFoundError, EvaluationError, HostError,
         IntegrityError, RunError, ScanError, OSError, RuntimeError, ValueError,
     )  # fmt: skip
-    with _raised(usage=(RefError, ProtocolError), failed=failed):
+    with (
+        _raised(usage=(RefError, ProtocolError), failed=failed),
+        allowing_withdrawn(allow_withdrawn),
+    ):
         run = run_evaluation(
             name, protocol, device=device, batch_size=batch_size, limit=limit,
             trust_code=trust_code, progress=progress,
@@ -393,21 +397,26 @@ def train(
     trust_code: bool = False,
     seed: int | None = None,
     track: str | None = None,
+    allow_withdrawn: bool = False,
     progress: Say = None,
 ) -> str:
-    """Train the model of a recipe (the train extra); returns the folder of the model."""
+    """Train the model of a recipe (the train extra); returns the folder of the model. A
+    withdrawn dataset is refused unless `allow_withdrawn`."""
     from pydantic import ValidationError
 
     from tysirai.core.model import UntrustedCodeError
-    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.data.loaders import DataNotFoundError, allowing_withdrawn
     from tysirai.train.losses import LossError
     from tysirai.train.trainer import TrainingError
     from tysirai.train.trainer import train as train_model
 
     try:
-        with _raised(
-            usage=(ValidationError, LossError, TrainingError, ValueError),
-            failed=(DataNotFoundError, UntrustedCodeError, OSError, RuntimeError),
+        with (
+            _raised(
+                usage=(ValidationError, LossError, TrainingError, ValueError),
+                failed=(DataNotFoundError, UntrustedCodeError, OSError, RuntimeError),
+            ),
+            allowing_withdrawn(allow_withdrawn),
         ):
             folder = train_model(
                 recipe, out, resume=resume, device=device, stop_after=stop_after,

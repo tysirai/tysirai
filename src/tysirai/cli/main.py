@@ -354,6 +354,10 @@ def evaluate_command(
         ),
     ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    allow_withdrawn: Annotated[
+        bool,
+        typer.Option("--allow-withdrawn", help="Read a dataset that its card marks withdrawn."),
+    ] = False,
 ) -> None:
     """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
     say = None if as_json else (lambda message: console.print(escape(message)))
@@ -370,7 +374,7 @@ def evaluate_command(
             name, protocol, device=device, batch_size=batch_size, limit=limit,
             trust_code=trust_code, progress=say,
             datasets=[d.strip() for d in datasets.split(",") if d.strip()] if datasets else None,
-            overrides=overrides or None, shard=part,
+            overrides=overrides or None, shard=part, allow_withdrawn=allow_withdrawn,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)
@@ -499,13 +503,17 @@ def train_command(
             "default; the mlflow extra)."
         ),
     ] = None,
+    allow_withdrawn: Annotated[
+        bool,
+        typer.Option("--allow-withdrawn", help="Read a dataset that its card marks withdrawn."),
+    ] = False,
 ) -> None:
     """Train the model of a recipe (needs the train extra); the model is written to OUT/model."""
     try:
         folder = service.train(
             recipe, out, resume=resume, device=device, stop_after=stop_after,
             trust_code=trust_code, progress=lambda m: errors.print(escape(m)), seed=seed,
-            track=track,
+            track=track, allow_withdrawn=allow_withdrawn,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)
