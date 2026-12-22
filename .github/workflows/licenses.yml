@@ -1,0 +1,39 @@
+name: Dependency licenses
+
+# docs/reference/dependencies.md lists the licenses of the direct dependencies. It is checked only
+# when it can change: a dependency of pyproject.toml, a version of uv.lock (the weekly pull request
+# of Dependabot) or the script. On a failure, the log shows the lines to change; run the script.
+on:
+  pull_request:
+    paths:
+      - pyproject.toml
+      - uv.lock
+      - scripts/dependency_licenses.py
+      - docs/reference/dependencies.md
+      - .github/workflows/licenses.yml
+
+concurrency:
+  group: licenses-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  licenses:
+    name: Dependency licenses page
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      # two environments: uv does not install the extras face and ui together (pyproject.toml)
+      - run: uv sync --all-extras --no-extra ui --frozen
+      - run: uv sync --extra ui --frozen
+        env:
+          UV_PROJECT_ENVIRONMENT: .venv-ui
+      - run: >
+          uv run --no-sync --with pip-licenses python scripts/dependency_licenses.py --check
+          --python .venv/bin/python --python .venv-ui/bin/python

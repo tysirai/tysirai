@@ -35,6 +35,7 @@ text recognition (STR), age estimation and face detection.
 - [Leaderboards](reference/leaderboards.md): board specifications, `tysirai leaderboard build`, and the files of a built board.
 - [Fidelity sets](reference/fidelity.md): published inputs and expected outputs, and `tysirai models check`.
 - [Stability](reference/stability.md): the public API from v0.1.0, frozen node types, the zoo test, deprecation and the release checks.
+- [Dependencies](reference/dependencies.md): the packages that `pyproject.toml` names and their licenses.
 - JSON Schema of [graph/1](schema/graph-1.json) and of [model-card/3](schema/model-card-3.json).
 
 ## Models and nodes
