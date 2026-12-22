@@ -306,12 +306,37 @@ def test_an_interrupted_test_set_resumes_from_its_saved_batches(
     result = run(env, progress=seen.append)
     assert calls["n"] == 10 + 1 + 2  # A: its second batch only; B: two batches
     assert "A: 2 predictions kept from an interrupted attempt" in seen
-    assert any(m.startswith("A: 2 of 4 samples") for m in seen)
-    assert any(m.startswith("A: 4 of 4 samples") for m in seen)
+    assert any(m.startswith("A: 4 of 4 samples, ") and "/s" in m for m in seen)
+    assert any(m.startswith("B: 2 of 3 samples, ") for m in seen)  # after its first batch
     assert result.id == whole.id
     for name in ("A", "B"):
         assert result.predictions(name) == whole.predictions(name)
     assert not list(result.path.rglob("*.part"))  # the run holds its finished files only
+    check_run(result.path)
+
+
+def test_a_part_file_left_next_to_a_finished_dataset_is_removed(
+    env: dict[str, Any], monkeypatch
+) -> None:
+    from tysirai.eval import evaluator
+
+    real = evaluator._predict
+    calls = {"n": 0}
+
+    def failing(*args: Any) -> list[str]:
+        calls["n"] += 1
+        if calls["n"] == 3:  # A is finished; stop in B
+            raise RuntimeError("interrupted")
+        return real(*args)
+
+    monkeypatch.setattr(evaluator, "_predict", failing)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        run(env)
+    work = next((env["store"].root / ".partial").iterdir()) / "predictions"
+    (work / "A.jsonl.part").write_text("", encoding="utf-8")  # stopped before its removal
+    monkeypatch.setattr(evaluator, "_predict", real)
+    result = run(env)
+    assert not list(result.path.rglob("*.part"))
     check_run(result.path)
 
 
@@ -328,6 +353,10 @@ def test_saved_batches_of_other_samples_or_a_cut_line(tmp_path: Path) -> None:
         "a/1",
     ]
     assert part.read_text(encoding="utf-8").endswith("}\n")  # the cut line is gone
+    # cut inside a UTF-8 character: the complete lines are kept
+    part.write_bytes('{"sample_id": "a/0"}\n{"sample_id": "a/1", "prediction": "é'.encode()[:-1])
+    assert len(_resume_part(part, ["a/0", "a/1"], "A", seen.append)) == 1
+    assert part.read_bytes() == b'{"sample_id": "a/0"}\n'
     assert _resume_part(part, ["b/0", "b/1"], "A", seen.append) == []
     assert not part.exists() and "other samples" in seen[-1]
 

@@ -960,92 +960,110 @@ def _make_run(
         if target.is_file() and len(_read_jsonl(target)) == n:
             records = _read_jsonl(target)
             say(f"{entry.name}: {n} predictions kept from an earlier attempt")
+            # stopped after the dataset file was written: the part file is not part of the run
+            target.with_name(f"{target.name}.part").unlink(missing_ok=True)
         else:
             # every batch is appended to `part`, so an interrupted attempt resumes from it
             part = target.with_name(f"{target.name}.part")
             records = _resume_part(part, list(data["sample_id"][:n]), entry.name, say)
             progress = _Progress(entry.name, n, len(records), say)
             for start in range(len(records), n, batch_size):
-                _append_part(part, records, progress.saved)
-                progress.update(len(records))
-                rows = data[start : min(start + batch_size, n)]
-                media = rows[media_name]
-                oracle.feed(model, rows)  # the fields the oracles give, if any
-                if protocol.is_segmentation:
+                try:
+                    rows = data[start : min(start + batch_size, n)]
+                    media = rows[media_name]
+                    oracle.feed(model, rows)  # the fields the oracles give, if any
+                    if protocol.is_segmentation:
+                        with torch.inference_mode():
+                            found_masks = _score_masks(
+                                model, protocol, media, rows[protocol.target], torch_device
+                            )
+                        records += [
+                            {"sample_id": sid, **found_masks[i]}
+                            for i, sid in enumerate(rows["sample_id"])
+                        ]
+                        continue
+                    if protocol.is_detection:
+                        with torch.inference_mode():
+                            found_boxes = _predict_detections(model, protocol, media, torch_device)
+                        for i, sid in enumerate(rows["sample_id"]):
+                            record = {"sample_id": sid, "prediction": found_boxes[i]}
+                            record["label"] = rows[protocol.target][i]
+                            record["subsets"] = {s: rows[s][i] for s in protocol.subsets}
+                            records.append(record)
+                        continue
+                    if protocol.is_multilabel or protocol.is_multiclass:
+                        with torch.inference_mode():
+                            found_scores, batch = _predict_scores(
+                                model, protocol, media, torch_device
+                            )
+                        if sample_input is None and start == 0 and batch is not None and len(batch):
+                            sample_input = {input_name: batch[:1].clone()}
+                        records += [
+                            {
+                                "sample_id": sid,
+                                "prediction": p,
+                                # a class number as given: the scorer refuses fractions
+                                "label": label if protocol.is_multiclass else list(label),
+                            }
+                            for sid, p, label in zip(
+                                rows["sample_id"], found_scores, rows[protocol.target], strict=True
+                            )
+                        ]
+                        continue
+                    if protocol.is_vqa:
+                        with torch.inference_mode():
+                            texts = _predict_answers(
+                                model, protocol, srcs[0].card, rows, torch_device
+                            )
+                        kind = None if protocol.vqa is None else protocol.vqa.kind
+                        for i, sid in enumerate(rows["sample_id"]):
+                            record = {"sample_id": sid, "prediction": texts[i]}
+                            record["label"] = rows[protocol.target][i]
+                            if kind is not None:
+                                record["kind"] = rows[kind][i]
+                            records.append(record)
+                        continue
+                    if protocol.text:
+                        with torch.inference_mode():
+                            texts = _predict(model, protocol, media, torch_device)
+                        records += [
+                            {"sample_id": sid, "prediction": text, "label": label}
+                            for sid, text, label in zip(
+                                rows["sample_id"], texts, rows[protocol.target], strict=True
+                            )
+                        ]
+                        continue
                     with torch.inference_mode():
-                        found_masks = _score_masks(
-                            model, protocol, media, rows[protocol.target], torch_device
+                        values, found, batch = _predict_numbers(
+                            model,
+                            prefix,
+                            protocol,
+                            media,
+                            torch_device,
+                            list(rows["sample_id"]),
+                            cache,
                         )
-                    records += [
-                        {"sample_id": sid, **found_masks[i]}
-                        for i, sid in enumerate(rows["sample_id"])
-                    ]
-                    continue
-                if protocol.is_detection:
-                    with torch.inference_mode():
-                        found_boxes = _predict_detections(model, protocol, media, torch_device)
-                    for i, sid in enumerate(rows["sample_id"]):
-                        record = {"sample_id": sid, "prediction": found_boxes[i]}
-                        record["label"] = rows[protocol.target][i]
-                        record["subsets"] = {s: rows[s][i] for s in protocol.subsets}
-                        records.append(record)
-                    continue
-                if protocol.is_multilabel or protocol.is_multiclass:
-                    with torch.inference_mode():
-                        found_scores, batch = _predict_scores(model, protocol, media, torch_device)
-                    if sample_input is None and batch is not None and len(batch):
+                    if sample_input is None and start == 0 and batch is not None and len(batch):
                         sample_input = {input_name: batch[:1].clone()}
-                    records += [
-                        {
-                            "sample_id": sid,
-                            "prediction": p,
-                            # a class number as given: the scorer refuses fractions
-                            "label": label if protocol.is_multiclass else list(label),
-                        }
-                        for sid, p, label in zip(
-                            rows["sample_id"], found_scores, rows[protocol.target], strict=True
-                        )
-                    ]
-                    continue
-                if protocol.is_vqa:
-                    with torch.inference_mode():
-                        texts = _predict_answers(model, protocol, srcs[0].card, rows, torch_device)
-                    kind = None if protocol.vqa is None else protocol.vqa.kind
                     for i, sid in enumerate(rows["sample_id"]):
-                        record = {"sample_id": sid, "prediction": texts[i]}
+                        record = {"sample_id": sid, "prediction": values[i]}
                         record["label"] = rows[protocol.target][i]
-                        if kind is not None:
-                            record["kind"] = rows[kind][i]
+                        if protocol.target_std is not None:
+                            record["label_std"] = rows[protocol.target_std][i]
+                        if protocol.binary is not None and protocol.binary.by is not None:
+                            record["by"] = rows[protocol.binary.by][i]
+                        if found is not None:
+                            record["found"] = found[i]
                         records.append(record)
-                    continue
-                if protocol.text:
-                    with torch.inference_mode():
-                        texts = _predict(model, protocol, media, torch_device)
-                    records += [
-                        {"sample_id": sid, "prediction": text, "label": label}
-                        for sid, text, label in zip(
-                            rows["sample_id"], texts, rows[protocol.target], strict=True
-                        )
-                    ]
-                    continue
-                with torch.inference_mode():
-                    values, found, batch = _predict_numbers(
-                        model, prefix, protocol, media, torch_device, list(rows["sample_id"]), cache
-                    )
-                if sample_input is None and batch is not None and len(batch):
-                    sample_input = {input_name: batch[:1].clone()}
-                for i, sid in enumerate(rows["sample_id"]):
-                    record = {"sample_id": sid, "prediction": values[i]}
-                    record["label"] = rows[protocol.target][i]
-                    if protocol.target_std is not None:
-                        record["label_std"] = rows[protocol.target_std][i]
-                    if protocol.binary is not None and protocol.binary.by is not None:
-                        record["by"] = rows[protocol.binary.by][i]
-                    if found is not None:
-                        record["found"] = found[i]
-                    records.append(record)
-            _write_jsonl(target, records)
-            part.unlink(missing_ok=True)  # a run folder holds its finished files only
+                finally:  # also after `continue`: the batch made is saved at once
+                    _append_part(part, records, progress.saved)
+                    progress.update(len(records))
+            # the part file holds every record now: it becomes the file of the dataset
+            _append_part(part, records, progress.saved)
+            if records:
+                part.replace(target)
+            else:
+                _write_jsonl(target, records)
             progress.update(len(records), final=True)
         if shard is not None:
             say(f"{entry.name}: {n} predictions of shard {shard[0]}/{shard[1]}")
@@ -1273,26 +1291,23 @@ def _resume_part(
     part: Path, ids: list[Any], name: str, say: Callable[[str], None]
 ) -> list[dict[str, Any]]:
     """The records of an interrupted attempt, if they are the first samples of the set in
-    order; else none (the file is then removed). A line cut by the interruption is dropped."""
+    order; else none (the file is then removed). Only lines that end with a newline are
+    complete: a line cut by the interruption (maybe inside a UTF-8 character) is cut off."""
     if not part.is_file():
         return []
-    records: list[dict[str, Any]] = []
-    for line in part.read_text(encoding="utf-8").splitlines():
-        try:
-            records.append(json.loads(line))
-        except json.JSONDecodeError:
-            break
-    if [r.get("sample_id") for r in records] != ids[: len(records)]:
+    data = part.read_bytes()
+    end = data.rfind(b"\n") + 1  # 0 when no line is complete
+    try:
+        records = [json.loads(line) for line in data[:end].decode("utf-8").splitlines()]
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        records = None  # not written by `_append_part`
+    if records is None or [r.get("sample_id") for r in records] != ids[: len(records)]:
         say(f"{name}: the saved predictions are of other samples; starting again")
         part.unlink()
         return []
-    tmp = part.with_name(f"{part.name}.tmp")  # written again without a cut line
-    tmp.write_text(
-        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records),
-        encoding="utf-8",
-        newline="\n",
-    )
-    tmp.replace(part)
+    if end < len(data):
+        with part.open("r+b") as f:
+            f.truncate(end)
     if records:
         say(f"{name}: {len(records)} predictions kept from an interrupted attempt")
     return records
