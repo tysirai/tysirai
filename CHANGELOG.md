@@ -4,6 +4,67 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.1.5] - YYYY-MM-DD
+
+A finishing release (TYSIR decision 58): no new topic. Chest X-ray and medical VQA are finished,
+the documentation is grouped per pack, and the decisions on stability and contributions are public.
+
+### Added
+
+- Medical VQA board and Space (#421, #433, #435, #440, [medical VQA results](docs/packs/medvqa/results.md)):
+  the boards `medvqa-vqa-rad` and `medvqa-slake`, snapshot `2026.1`, with the five VLMs zero-shot;
+  the Space tysirai/Medical-VQA-Leaderboard shows both boards. The model-index of the five models
+  holds the scores of both boards, and the Hub collection "TysirAI medical VQA" holds the Space,
+  the results, the models and the cards of VQA-RAD and SLAKE.
+- Chest X-ray board snapshot `2026.2` (#407, #408, [chest X-ray results](docs/packs/cxr/results.md)):
+  `RAD-DINO-NIH-CXR@v2`, whose v2 cards list NIH ChestX-ray14 among the pretraining data, so its
+  row marks the training overlap. [#392: LLaVA-NeXT row, if in.]
+- Retina pack, encoder nodes (#405): `retina.FLAIRPreprocess@1`, `retina.FLAIRVision@1` and
+  `retina.RETFound@1`, and the task `medical/retina/embedding`. The probes follow with the datasets
+  (#399, v0.1.6).
+- Documentation grouped by section and by pack, with redirects from the old addresses (#417,
+  #439, #441): every pack has its page, its results page where it has a board, and its dataset
+  licenses page; the licenses pages of the medical and blink packs are written from the cards by
+  `scripts/dataset_licenses.py`, checked in CI.
+- Stability of the packs and what 1.0 freezes (#413, [stability](docs/reference/stability.md), Sections 5
+  and 6); the README states the common format and when a model is reimplemented (#415).
+- Contributions under the DCO, checked in CI, and owners per pack in CODEOWNERS (#414).
+- A board spread over several machines ([evaluation](docs/guides/evaluation.md), Section 3, #438).
+- Prediction explorer (#424, #444, [prediction explorer](docs/guides/explorer.md)): `tysirai runs show
+  RUN [--compare RUN2]` opens the samples of a run in the FiftyOne app, with labels, predictions and
+  per-sample metric values, from the local copy of each dataset; `--remote` serves it on a GPU server
+  for an SSH tunnel. Extra `ui`, not installable with `face` (OpenCV 4 against 5).
+- Sharded evaluation on one machine (#431, #443): `tysirai evaluate ... --shard I/N`, one process per
+  GPU; the last shard completes the run, the same run as one made in one piece.
+- Single-label metric `quadratic_kappa`, for ordered classes (#399, #442).
+- `scripts/board_cards.py` takes several results datasets, for models on more than one board (#435).
+
+### Changed
+
+- The upstream files that `scripts/retina_encoders.py` runs are pinned to a commit and a SHA-256,
+  every third-party action is pinned to a commit, and Dependabot updates the pins (#419).
+- `server.json` keeps the version of `pyproject.toml`, checked by a test (#422).
+
+### Fixed
+
+- Two processes fetching the same model version share the finished copy instead of failing on
+  the rename (#430).
+- Board Spaces drop the replies of a board that is no longer selected, clear it on a switch, and
+  stop a request after 30 s (#436).
+- In a source checkout, the version recorded by runs, model folders and exports is that of
+  `pyproject.toml`, not of an old editable install (#437). Published rows that record an old
+  version: the histopathology boards, snapshot `2026.2` (`0.0.5`), and the six rows of chest X-ray
+  snapshot `2026.1` and the four retina encoders (`0.1.2`). Their values are right.
+- The Space card of medical VQA fits the 60 characters of the Hub (#434).
+- Documentation: the probe holdout counts images; when a single-label AUROC resample stops a
+  build (#398); the gated histopathology encoders are meant for a GPU (#406).
+
+### Release test
+
+All 25 board models (chest X-ray 7, histopathology CRC 9 and PCam 9) were run again in a fresh
+run store on a GPU server: every row matches the published rows, the largest difference is
+1.39e-04, and no rank changes.
+
 ## [0.1.4] - 2026-12-21
 
 ### Added
