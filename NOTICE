@@ -266,3 +266,12 @@ This product includes software ported from the following projects:
   AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
   NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
   ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+This product includes icon artwork from the following project:
+
+- Rune Icons (https://runeicons.com, https://github.com/Runeicons/runeicons)
+  Copyright (c) 2026 Rune Icons Team
+  The icons are licensed under the Apache License, Version 2.0.
+  Used in src/tysirai/ui/index.html (eight outline icons of public/normal/: layout-grid,
+  chart-bar, activity, folder, book-bookmark, link, link-2, search), with the stroke color
+  set to the color of the text and the size to 16 pixels.
