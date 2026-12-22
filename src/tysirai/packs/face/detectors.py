@@ -1,5 +1,5 @@
-"""More face detectors, all with the `DETECTIONS` output: CenterFace and Ultra-Light through OpenCV's
-DNN module, RetinaFace through onnxruntime, since OpenCV 4 does not load its file (#447).
+"""More face detectors, all with the `DETECTIONS` output: CenterFace and Ultra-Light through
+OpenCV's DNN module, RetinaFace through onnxruntime, since OpenCV 4 does not load its file (#447).
 
 1. `face.RetinaFace@1`: RetinaFace with a MobileNet-0.25 backbone (Deng et al., arXiv:1905.00641),
    5 landmarks. The file of the UniFace release `weights` (MIT), mirrored unchanged on the Hub
