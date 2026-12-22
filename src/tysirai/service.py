@@ -54,10 +54,15 @@ def _raised(
         raise ServiceError(str(exc) or type(exc).__name__) from exc
 
 
+_WARNINGS = threading.Lock()
+
+
 @contextmanager
 def _warnings(into: list[str]) -> Iterator[None]:
-    """Collect the warnings of a call as messages, so an entry point shows them after it."""
-    with warnings.catch_warnings(record=True) as caught:
+    """Collect the warnings of a call as messages, so an entry point shows them after it.
+    `catch_warnings` changes the warning state of the whole process, so the calls that collect
+    warnings run one at a time."""
+    with _WARNINGS, warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
             yield
@@ -81,6 +86,8 @@ def validate(file: Path) -> dict[str, Any]:
         Graph.build(doc)
     except (SchemaError, GraphError) as exc:
         return {"file": str(file), "valid": False, "errors": list(exc.errors), "document": None}
+    except OSError as exc:
+        raise ServiceError(f"cannot read {file}: {exc}") from exc
     return {"file": str(file), "valid": True, "errors": [], "document": doc.to_dict()}
 
 
@@ -228,8 +235,9 @@ def data_list() -> list[dict[str, Any]]:
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import Registry, ScanError
     from tysirai.catalog.tiers import list_cards
+    from tysirai.hosts.names import RefError
 
-    with _raised(failed=(CardError, ScanError, OSError, ValueError)):
+    with _raised(usage=(RefError,), failed=(CardError, ScanError, OSError, ValueError)):
         found = list_cards()
         registry = Registry()
     rows: list[dict[str, Any]] = []
@@ -420,13 +428,16 @@ def run(
 ) -> dict[str, int]:
     """Run a pipeline file: its source, its graph and its sinks. In `stream` mode, `commands`
     gives the live commands (`pause`, `resume`, `set NODE.ARG VALUE`, pack commands). Returns the
-    counts of items read, processed, skipped and paused. `stop`, when set, ends the run."""
+    counts of items read, processed, skipped and paused. `stop`, when set, ends a run in
+    `stream` mode."""
     from pydantic import ValidationError
 
     from tysirai.core.model import UntrustedCodeError
     from tysirai.core.schema import SchemaError
     from tysirai.runtime.pipeline import run as run_pipeline
 
+    if isinstance(do, str):  # one command, not its characters
+        do = [do]
     with _raised(
         usage=(SchemaError, ValidationError, ValueError),
         failed=(UntrustedCodeError, OSError, RuntimeError, ImportError),
@@ -469,7 +480,9 @@ def runs_list() -> list[dict[str, Any]]:
 
     store = RunStore()
     rows: list[dict[str, Any]] = []
-    for rid in store.ids():
+    with _raised(failed=(OSError,)):
+        ids = store.ids()
+    for rid in ids:
         try:
             found = store.get(rid)
         except RunError as exc:
@@ -496,7 +509,8 @@ def runs_merge(source: Path) -> dict[str, Any]:
 
     if not source.is_dir():
         raise UsageError(f"not a folder: {source}")
-    return asdict(merge_runs(RunStore(source), RunStore()))
+    with _raised(failed=(OSError, RuntimeError)):
+        return asdict(merge_runs(RunStore(source), RunStore()))
 
 
 def board_file(spec: str) -> Path:
@@ -514,10 +528,11 @@ def leaderboard_build(spec: str, out: Path, runs: Sequence[Path] = ()) -> dict[s
     model. Gives `out`, `rows`, `skipped` and `lower_is_better` of the primary metric."""
     from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.eval.protocol import ProtocolError
+    from tysirai.hosts.names import RefError
     from tysirai.runs.leaderboard import BoardError, build_board, load_board
     from tysirai.runs.store import RunStore
 
-    with _raised(usage=(BoardError, CatalogUnavailableError)):
+    with _raised(usage=(BoardError, CatalogUnavailableError, RefError)):
         board = load_board(board_file(spec))
     stores = [RunStore(p) for p in runs] if runs else [RunStore()]
     try:
@@ -541,8 +556,10 @@ def catalog_status(*, latest: bool = True) -> dict[str, Any]:
     """The catalog setting, the version in use and, with `latest`, the latest version (or
     `latest_error`)."""
     from tysirai.catalog.source import status
+    from tysirai.hosts.names import RefError
 
-    report: dict[str, Any] = status(latest=latest)
+    with _raised(usage=(RefError,)):
+        report: dict[str, Any] = status(latest=latest)
     return report
 
 
@@ -550,8 +567,9 @@ def catalog_refresh() -> str:
     """Fetch the latest version of the catalog (or the pinned one) and use it from now on;
     returns the version in use."""
     from tysirai.catalog.source import CatalogUnavailableError, core_root, in_use
+    from tysirai.hosts.names import RefError
 
-    with _raised(failed=(CatalogUnavailableError,)):
+    with _raised(usage=(RefError,), failed=(CatalogUnavailableError,)):
         core_root(refresh=True)
     return str(in_use())
 
