@@ -29,5 +29,11 @@ jobs:
         with:
           enable-cache: true
           python-version: "3.13"
-      - run: uv sync --all-extras --frozen
-      - run: uv run --no-sync --with pip-licenses python scripts/dependency_licenses.py --check
+      # two environments: uv does not install the extras face and ui together (pyproject.toml)
+      - run: uv sync --all-extras --no-extra ui --frozen
+      - run: uv sync --extra ui --frozen
+        env:
+          UV_PROJECT_ENVIRONMENT: .venv-ui
+      - run: >
+          uv run --no-sync --with pip-licenses python scripts/dependency_licenses.py --check
+          --python .venv/bin/python --python .venv-ui/bin/python

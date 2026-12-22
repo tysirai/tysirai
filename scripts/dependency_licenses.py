@@ -1,10 +1,12 @@
 """Write docs/reference/dependencies.md: the dependencies of pyproject.toml and their licenses.
 
-    uv sync --all-extras --frozen
-    uv run --with pip-licenses python scripts/dependency_licenses.py [--check] [--python PATH]
+    uv run --with pip-licenses python scripts/dependency_licenses.py [--check] [--python PATH]...
 
 The licenses are read by pip-licenses from the metadata of the installed packages, so every
-dependency must be installed in the environment of `--python` (default: this interpreter).
+dependency must be installed in the environment of one `--python` (default: this
+interpreter). uv cannot install the extras `face` and `ui` together (pyproject.toml,
+`conflicts`), so with uv two environments are given; .github/workflows/licenses.yml has the
+commands.
 `--check` exits with 1 when the page differs; the `licenses` job of CI runs it on Linux with
 uv.lock. The page has no versions, so it changes only when a dependency is added or removed,
 or when a package changes its license.
@@ -14,7 +16,9 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -60,42 +64,53 @@ def declared() -> dict[str, list[str]]:
     return users
 
 
-def render(python: str) -> str:
+def cell(value: str) -> str:
+    """Package metadata as plain text in a table cell: no HTML, no column break."""
+    return html.escape(value, quote=False).replace("|", "\\|")
+
+
+def render(pythons: list[str]) -> str:
     users = declared()
-    command = [sys.executable, "-m", "piplicenses", "--python", python, "--format=json"]
-    out = subprocess.run(
-        [*command, "--with-urls", "--packages", *users],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    found = {norm(row["Name"]): row for row in json.loads(out)}
+    found: dict[str, dict[str, str]] = {}
+    for python in pythons:  # the first environment that has a package gives its row
+        # a list of arguments and no shell: the names come from pyproject.toml
+        command = [sys.executable, "-m", "piplicenses", "--python", python, "--format=json"]
+        out = subprocess.run(
+            [*command, "--with-urls", "--packages", *users],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for row in json.loads(out):
+            found.setdefault(norm(row["Name"]), row)
     missing = sorted(set(users) - set(found))
     if missing:
-        raise SystemExit(f"not installed in {python}: {', '.join(missing)}")
+        raise SystemExit(f"not installed in {', '.join(pythons)}: {', '.join(missing)}")
     rows = []
     for name in sorted(users):
         row = found[name]
         terms = row["License"]
         if "\n" in terms:  # the whole license text is in the field: keep the classifier before it
             terms = terms.splitlines()[0].split("; ")[0]
-        terms = terms.replace("|", "\\|")
         url = row["URL"]
-        linked = f"[{row['Name']}]({url})" if url.startswith("https://") else row["Name"]
-        rows.append(f"| {linked} | {terms} | {', '.join(users[name])} |")
+        title = cell(row["Name"])
+        linked = f"[{title}]({url})" if re.fullmatch(r"https://[^\s()<>\"]+", url) else title
+        rows.append(f"| {linked} | {cell(terms)} | {', '.join(users[name])} |")
     return "\n".join([INTRO, "| Package | License | Installed by |", "|---|---|---|", *rows, ""])
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--python", default=sys.executable)
+    parser.add_argument("--python", action="append", help="repeat for several environments")
     args = parser.parse_args()
-    page = render(args.python)
+    page = render(args.python or [sys.executable])
     if not args.check:
-        PAGE.write_text(page, encoding="utf-8", newline="\n")
+        temporary = PAGE.with_suffix(".tmp")  # replaced at once: no half-written page
+        temporary.write_text(page, encoding="utf-8", newline="\n")
+        os.replace(temporary, PAGE)
         return 0
-    current = PAGE.read_text("utf-8")
+    current = PAGE.read_text("utf-8") if PAGE.exists() else ""
     if current != page:
         print("out of date (run scripts/dependency_licenses.py): docs/reference/dependencies.md")
         sys.stdout.writelines(
