@@ -242,6 +242,15 @@ def test_the_hub_timm_encoder_loads_pinned_weights_and_saves_none(
     assert calls == [("someone/encoder", commit, "model.safetensors", digest)]  # built once
     assert node.state_dict() == {}  # the weights stay out of the model folder
     assert HubTimmViT.kind == "external" and HubTimmViT.fetches
+    # a classifier file: its head is refused, unless drop_head leaves it out
+    classifier = {**plain.net.state_dict(), "head.weight": torch.zeros(10, 32)}
+    save_file({**classifier, "head.bias": torch.zeros(10)}, str(tmp_path / "model.safetensors"))
+    args = ("someone/encoder", commit, "model.safetensors", digest, "vit_small_patch16_224", small)
+    with pytest.raises(RuntimeError, match="head"), torch.inference_mode():
+        HubTimmViT(*args, pool="token+mean").eval()(pixels=pixels)
+    headless = HubTimmViT(*args, pool="token+mean", drop_head=True).eval()
+    with torch.inference_mode():
+        assert torch.allclose(headless(pixels=pixels)["features"], want)
     for bad, match in (
         ({"dtype": "int8"}, "dtype"),
         ({"file": "sub/model.bin"}, "file"),

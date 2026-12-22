@@ -24,7 +24,8 @@
    tokens of transformers, with the weights of a file of a Hub repository at a commit, checked
    against its SHA-256 and kept out of the graph. They serve the gated encoders (H-optimus-0,
    Virchow, Prov-GigaPath, Hibou-B, Hibou-L): TysirAI never hosts a copy of their weights, and
-   each user accepts the terms of the repository on the Hub.
+   each user accepts the terms of the repository on the Hub. `histo.HubTimmViT@1` also loads
+   public timm checkpoints, such as the retina baselines, with no gate to accept.
 
 Built on: transformers (DINOv2, CLIPVision, HubDINOv2), timm (TimmViT, HubTimmViT), torchvision
 (ResNetClassifier; PIL for the resize), safetensors, huggingface_hub (through
@@ -285,7 +286,8 @@ class HubTimmViT(_HubEncoder):
     """`histo.TimmViT@1` (architecture `arch`, arguments `args`) with the weights of `file`
     in the Hub repository `model` at `revision` (a full commit SHA) instead of the graph;
     `sha256` is the SHA-256 of the file. The features are float32 whatever the `dtype` of the
-    autocast."""
+    autocast. `drop_head` leaves out the classifier of the file (the keys `head.*`, as for an
+    ImageNet classifier used as an encoder); every other key must match the network."""
 
     def __init__(
         self,
@@ -297,14 +299,18 @@ class HubTimmViT(_HubEncoder):
         args: dict[str, Any] | None = None,
         pool: str = "token",
         dtype: str = "float32",
+        drop_head: bool = False,
     ) -> None:
         super().__init__(model, revision, file, sha256, dtype)
         self.pool = _check_pool(pool)
         self.arch, self.args = arch, dict(args or {})
+        self.drop_head = drop_head
         _timm_kwargs(arch, self.args)  # checks the arguments now; the network is built by load
 
     def build(self, weights: Any) -> torch.nn.Module:
         net = _timm_vit(self.arch, self.args)
+        if self.drop_head:
+            weights = {k: v for k, v in weights.items() if not k.startswith("head.")}
         net.load_state_dict(weights, strict=True)
         return net
 
