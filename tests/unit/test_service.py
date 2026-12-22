@@ -116,3 +116,38 @@ def test_catalog_functions() -> None:
 def test_problems_are_kept() -> None:
     error = ServiceError("2 problems", ["a", "b"])
     assert error.problems == ["a", "b"] and str(error) == "2 problems"
+
+
+def test_search_and_catalog_items() -> None:
+    boards = service.search(kind="board")
+    assert boards and all(b["kind"] == "board" for b in boards)
+    item = service.catalog_item(boards[0]["name"])
+    assert item is not None and item["kind"] == "board" and "details" in item
+    assert service.catalog_item("no/such@v1") is None
+    with pytest.raises(UsageError, match="kind"):
+        service.search(kind="paper")
+
+
+def test_literature_refuses_a_wrong_topic_or_status() -> None:
+    with pytest.raises(UsageError, match="topic"):
+        service.literature("../age")
+    with pytest.raises(UsageError, match="status"):
+        service.literature("age", status="reproduce")
+
+
+def test_a_run_and_a_board_that_do_not_exist() -> None:
+    with pytest.raises(service.NotFoundError):
+        service.run_details("0123456789abcdef")
+    with pytest.raises(service.NotFoundError):
+        service.board("no-such-board")
+
+
+def test_a_board_lists_its_local_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = service.board("str")
+    model = found["models"][0]
+    assert found["runs"] == [] and found["missing"] == found["models"]
+    row = {"id": "r1", "model": model, "protocol": found["protocols"][0], "limit": None}
+    other = {"id": "r2", "model": model, "protocol": "other/x@v1", "limit": None}
+    monkeypatch.setattr(service, "runs_list", lambda: [row, other, {"id": "r3", "error": "x"}])
+    found = service.board("str")
+    assert found["runs"] == [row] and model not in found["missing"]

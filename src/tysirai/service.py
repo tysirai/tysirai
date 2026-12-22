@@ -12,6 +12,8 @@ Imports are made in the functions, so `import tysirai.service` stays light.
 
 from __future__ import annotations
 
+import json
+import re
 import threading
 import warnings
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -33,6 +35,10 @@ class ServiceError(Exception):
 
 class UsageError(ServiceError):
     """A wrong request: a malformed name or option, a missing folder."""
+
+
+class NotFoundError(UsageError):
+    """A request for a run, a board or an item that does not exist."""
 
 
 @contextmanager
@@ -548,3 +554,269 @@ def catalog_refresh() -> str:
     with _raised(failed=(CatalogUnavailableError,)):
         core_root(refresh=True)
     return str(in_use())
+
+
+def run_details(run_id: str) -> dict[str, Any]:
+    """One run of the run store: `id`, `path`, its `record` and its `metrics`."""
+    from tysirai.runs.store import RunError, RunStore
+
+    with _raised(failed=(RunError,)):
+        found = RunStore().get(run_id)
+    if found is None:
+        raise NotFoundError(f"no run {run_id} in the run store")
+    return {
+        "id": found.id,
+        "path": str(found.path),
+        "record": found.record,
+        "metrics": found.metrics,
+    }
+
+
+def board(spec: str) -> dict[str, Any]:
+    """A board of the catalog (or a specification file) with the local runs of its models on
+    its protocols: `name`, `title`, `protocols`, `primary`, `models`, `runs` (as `runs_list`
+    gives them) and `missing`, the models without a local run."""
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.runs.leaderboard import BoardError, load_board
+
+    path = board_file(spec)
+    if not path.is_file():
+        raise NotFoundError(f"no board {spec}")
+    with _raised(usage=(BoardError, CatalogUnavailableError)):
+        found = load_board(path)
+    refs = [e.ref for e in found.entries]
+    runs = [
+        r
+        for r in runs_list()
+        if "error" not in r and r["model"] in found.models and r["protocol"] in refs
+    ]
+    return {
+        "name": found.name,
+        "title": found.title,
+        "protocols": refs,
+        "primary": found.primary.metric,
+        "lower_is_better": found.primary.lower_is_better,
+        "models": list(found.models),
+        "runs": runs,
+        "missing": [m for m in found.models if m not in {r["model"] for r in runs}],
+    }
+
+
+# --- search and literature ----------------------------------------------------------------
+
+KINDS = ("model", "dataset", "protocol", "board")
+
+LITERATURE = "https://tysirai.com/literature"
+"""Where the literature tables are published (the build of `tysirai/literature`); the setting
+`TYSIRAI_LITERATURE` names another address or a local build (`file:///path/to/build`)."""
+STATUSES = ("reproduced", "differs", "not_comparable", "not_on_board", "no_board", "not_covered")
+"""The statuses of a reported result after the join with the boards (`literature-table/1`)."""
+MAX_REPORTED = 200
+"""Reported results in one answer of `literature`; the answer gives the total."""
+
+
+def _items() -> list[dict[str, Any]]:
+    """The searchable records of the catalogs: datasets, protocols, boards and board models."""
+    from tysirai.catalog.source import core_root
+    from tysirai.catalog.tiers import list_cards
+    from tysirai.eval.protocol import Protocol, protocol_path
+    from tysirai.runs.leaderboard import load_board
+
+    root = core_root()
+    items: list[dict[str, Any]] = []
+    for found in list_cards().values():
+        card = found.card
+        items.append(
+            {
+                "kind": "dataset",
+                "name": f"{card.name}@{card.version}",
+                "title": card.title,
+                "tasks": list(card.tasks),
+                "license": card.license.name,
+            }
+        )
+    tasks = {}
+    for path in sorted((root / "protocols").glob("*/*.yaml")):
+        protocol = Protocol.load(path)
+        tasks[protocol.ref] = protocol.task
+        items.append(
+            {
+                "kind": "protocol",
+                "name": protocol.ref,
+                "title": protocol.title,
+                "task": protocol.task,
+            }
+        )
+    for path in sorted((root / "boards").glob("*.yaml")):
+        spec = load_board(path)
+        refs = [e.ref for e in spec.entries]
+        task = tasks.get(refs[0])
+        if task is None and protocol_path(refs[0], root).is_file():
+            task = Protocol.load(protocol_path(refs[0], root)).task
+        items.append(
+            {
+                "kind": "board",
+                "name": spec.name,
+                "title": spec.title,
+                "protocol": spec.protocol or refs,
+                "task": task,
+                "models": list(spec.models),
+            }
+        )
+        for model in spec.models:  # the models of the boards; `search` adds their licenses
+            items.append({"kind": "model", "name": model, "board": spec.name, "task": task})
+    return items
+
+
+def _details(item: dict[str, Any]) -> dict[str, Any]:
+    """The full record of a catalog item."""
+    from tysirai.catalog.source import core_root
+    from tysirai.catalog.tiers import list_cards
+    from tysirai.eval.protocol import Protocol, protocol_path
+
+    if item["kind"] == "dataset":
+        name = item["name"].rsplit("@", 1)[0]
+        card = list_cards()[name].card
+        return card.model_dump(mode="json", exclude={"variants"})
+    if item["kind"] == "protocol":
+        return Protocol.load(protocol_path(item["name"], core_root())).model_dump(mode="json")
+    return {}
+
+
+def model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
+    """The licenses of the card of a published model, read alone through the current hosts
+    (not the weights), and `None`; or `None` and why they could not be read. A model without
+    a card has no licenses: it matches no license."""
+    import yaml
+
+    from tysirai.api import resolve_ref
+    from tysirai.core.model import IntegrityError
+    from tysirai.hosts.base import FileReader, HostError, NotFoundError
+    from tysirai.hosts.names import RefError, parse_ref
+    from tysirai.models.cards import CARD_NAME, CardError, ModelCard
+
+    try:
+        ref = parse_ref(name)
+        store, resolved = resolve_ref(ref)
+        if CARD_NAME not in resolved.files:
+            return None, None
+        if not isinstance(store, FileReader):
+            return None, f"host {store.name!r} reads whole versions only"
+        data = store.read_file(resolved, CARD_NAME)
+        card = ModelCard.parse(yaml.safe_load(data), name)
+    except yaml.YAMLError:
+        return None, "the card is not valid YAML"
+    # only the errors that name the model keep their text; the others can hold a path of the
+    # host or of its cache, which a search result never gives
+    except (RefError, NotFoundError, CardError) as exc:
+        return None, str(exc)
+    except OSError:
+        return None, "the card cannot be read"
+    except IntegrityError:
+        return None, "the files of the model do not match their record"
+    except HostError:
+        return None, "the host cannot be read"
+    return card.licenses.model_dump(mode="json"), None
+
+
+def search(
+    query: str = "", kind: str | None = None, license: str | None = None
+) -> list[dict[str, Any]]:
+    """Models, datasets, protocols and boards of the catalogs whose record contains every word
+    of `query`, of one `kind`, under `license` (for a model, that of its weights, read from its
+    card without the weights; a model whose card cannot be read is listed with the reason)."""
+    if kind is not None and kind not in KINDS:
+        raise UsageError(f"kind: expected one of {', '.join(KINDS)}, got {kind!r}")
+    words = query.lower().split()
+    found = []
+    for item in _items():
+        if kind is not None and item["kind"] != kind:
+            continue
+        if not all(w in json.dumps(item).lower() for w in words):
+            continue
+        if license is not None and item["kind"] == "model":
+            licenses, unknown = model_licenses(item["name"])
+            if unknown is not None:  # not checked: listed with the reason, not dropped
+                found.append({**item, "licenses": None, "licenses_unknown": unknown})
+            elif licenses is not None and licenses["weights"].lower() == license.lower():
+                found.append({**item, "licenses": licenses})
+            continue
+        if license is not None and str(item.get("license", "")).lower() != license.lower():
+            continue
+        found.append(item)
+    return found
+
+
+def catalog_item(name: str) -> dict[str, Any] | None:
+    """The record of a dataset, protocol or board of the catalogs, with its `details`; `None`
+    when no such item is in the catalogs (a model is read with `describe` or the hosts)."""
+    for item in _items():
+        if item["kind"] != "model" and item["name"] == name:
+            return {**item, "details": _details(item)}
+    return None
+
+
+def _literature_file(
+    name: str, schema: str, lists: tuple[str, ...] = ("topics",)
+) -> dict[str, Any]:
+    """A file of the published literature tables, checked for its schema and its `lists`."""
+    import os
+    import urllib.request
+
+    base = (os.environ.get("TYSIRAI_LITERATURE") or LITERATURE).rstrip("/")
+    try:
+        with urllib.request.urlopen(f"{base}/{name}", timeout=30) as response:
+            doc = json.load(response)
+    except (OSError, ValueError) as exc:
+        # the address is a setting of the host: it may hold a path or a token, so it is not given
+        raise ServiceError(f"the literature table {name} cannot be read") from exc
+    if (
+        not isinstance(doc, dict)
+        or doc.get("schema") != schema
+        or not all(isinstance(doc.get(key), list) for key in lists)
+    ):
+        raise ServiceError(f"the literature table {name} is not a {schema} document")
+    return doc
+
+
+def literature(
+    topic: str | None = None,
+    dataset: str | None = None,
+    metric: str | None = None,
+    year: int | None = None,
+    status: str | None = None,
+    query: str = "",
+    limit: int = 50,
+) -> dict[str, Any]:
+    """The topics of the literature tables (TYSIR.md 9.5), or the reported results of one topic
+    that pass every filter, up to `limit` (at most `MAX_REPORTED`), with their papers; `total`
+    counts all that match."""
+    if topic is None:
+        return _literature_file("index.json", "literature-index/1")
+    if not re.fullmatch(r"[a-z0-9-]+", topic):  # the name goes into the address
+        raise UsageError(f"topic: expected a name like 'age', got {topic!r}")
+    if status is not None and status not in STATUSES:
+        raise UsageError(f"status: expected one of {', '.join(STATUSES)}, got {status!r}")
+    table = _literature_file(f"{topic}.json", "literature-table/1", ("papers", "results"))
+    try:
+        papers = {p["id"]: p for p in table["papers"]}
+        words = query.lower().split()
+        found = [
+            r
+            for r in table["results"]
+            if (dataset is None or r["dataset"] == dataset)
+            and (metric is None or r["metric"] == metric)
+            and (year is None or papers[r["paper"]]["year"] == year)
+            and (status is None or r["status"] == status)
+            and all(w in json.dumps([r, papers[r["paper"]]]).lower() for w in words)
+        ]
+        shown = found[: max(0, min(limit, MAX_REPORTED))]
+        return {
+            "topic": topic,
+            "coverage": table.get("coverage"),
+            "total": len(found),
+            "results": shown,
+            "papers": {i: papers[i] for i in dict.fromkeys(r["paper"] for r in shown)},
+        }
+    except (KeyError, TypeError) as exc:  # a row without its paper, a paper without its year
+        raise ServiceError(f"the literature table of {topic} misses a field: {exc}") from exc
