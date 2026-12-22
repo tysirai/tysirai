@@ -7562,7 +7562,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'ui'", specifier = ">=0.30" },
     { name = "xpustat", extras = ["nvidia"], marker = "extra == 'monitor'", specifier = ">=0.8" },
 ]
-provides-extras = ["hf", "vision", "text", "face", "seg", "cxr", "audio", "video", "tracking", "monitor", "vlm", "train", "classical", "data", "report", "jax", "tensorflow", "onnx", "tflite", "dev", "mcp", "api", "ui", "mlflow"]
+provides-extras = ["vision", "text", "face", "seg", "cxr", "audio", "video", "tracking", "monitor", "vlm", "train", "data", "report", "onnx", "tflite", "dev", "mcp", "api", "ui", "mlflow"]
 
 [package.metadata.requires-dev]
 docs = [{ name = "zensical", specifier = ">=0.1.6" }]
