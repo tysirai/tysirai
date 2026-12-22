@@ -4,7 +4,7 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
-## [0.1.5] - YYYY-MM-DD
+## [0.1.5] - 2026-12-22
 
 A finishing release (TYSIR decision 58): no new topic. Chest X-ray and medical VQA are finished,
 the documentation is grouped per pack, and the decisions on stability and contributions are public.
@@ -18,7 +18,8 @@ the documentation is grouped per pack, and the decisions on stability and contri
   the results, the models and the cards of VQA-RAD and SLAKE.
 - Chest X-ray board snapshot `2026.2` (#407, #408, [chest X-ray results](docs/packs/cxr/results.md)):
   `RAD-DINO-NIH-CXR@v2`, whose v2 cards list NIH ChestX-ray14 among the pretraining data, so its
-  row marks the training overlap. [#392: LLaVA-NeXT row, if in.]
+  row marks the training overlap. The zero-shot VLM table of the chest X-ray page has the
+  LLaVA-NeXT-Mistral-7B row, mean AUROC 0.540, run on an NVIDIA A100 (#392, #466).
 - Retina pack, encoder nodes (#405): `retina.FLAIRPreprocess@1`, `retina.FLAIRVision@1` and
   `retina.RETFound@1`, and the task `medical/retina/embedding`. The probes follow with the datasets
   (#399, v0.1.6).
@@ -53,6 +54,12 @@ the documentation is grouped per pack, and the decisions on stability and contri
   and checked in CI: the quickstart, the STR and blink pack pages.
 - Single-label metric `quadratic_kappa`, for ordered classes (#399, #442).
 - `scripts/board_cards.py` takes several results datasets, for models on more than one board (#435).
+- MCP tool `literature` (#465, part of #462, [MCP](docs/guides/mcp.md)): the results that papers report
+  for a topic, read from the tables of tysirai/literature and filtered by dataset, metric, year,
+  status and text; `TYSIRAI_LITERATURE` names another address or a local build.
+- The TysirAI logo in the README, the documentation site and the board Spaces (#457, #458).
+- The README links the examples repository tysirai/examples (#454); releasing moves the pins of its
+  notebooks to the new version (#455).
 
 ### Changed
 
@@ -62,6 +69,7 @@ the documentation is grouped per pack, and the decisions on stability and contri
   download-artifact 8 (#432). These run on Node.js 24: a self-hosted runner of the TysirAI action
   needs Actions Runner 2.327.1 or later.
 - `server.json` keeps the version of `pyproject.toml`, checked by a test (#422).
+- AGENTS.md: the roadmap project follows every issue and pull request (#463).
 - The face nodes run on OpenCV 4.14 or 5 (#447, #453): RetinaFace through onnxruntime, since
   OpenCV 4 does not load its file, and CenterFace with a new network per input size on OpenCV 4.
   The four detectors give the published WIDER FACE scores on both. The `face` extra adds
