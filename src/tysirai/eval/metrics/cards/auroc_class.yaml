@@ -1,0 +1,18 @@
+metric: metric/1
+name: auroc_class
+version: 1
+title: Area under the ROC curve of one class
+definition: AUROC of the scores of one class over the samples whose label of that class is 0 or 1; undefined
+  when those samples have one label value.
+families:
+- multilabel
+pattern: auroc_(?!mean(_interval)?$)[a-z0-9_]+
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: curve
+missing: excluded
+built_on: scikit-learn
+reference: scikit-learn roc_auc_score

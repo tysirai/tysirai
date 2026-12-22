@@ -158,7 +158,8 @@ def test_a_board_lists_its_local_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     broken = {"id": "r3", "error": "x"}
     monkeypatch.setattr(service, "runs_list", lambda: [row, other, broken, reused])
     found = service.board("str")
-    assert found["runs"] == [row, reused] and found["unreadable"] == [broken]
+    assert [r["id"] for r in found["runs"]] == ["r1", "r4"] and found["unreadable"] == [broken]
+    assert found["runs"][0]["primary"] == {}  # not in the store: no value
     assert model not in found["missing"] and second not in found["missing"]
 
 
@@ -169,3 +170,30 @@ def test_a_run_id_is_a_name_of_the_store(home: Path) -> None:
         service.run_details(str(outside))
     with pytest.raises(service.NotFoundError):
         service.run_details("../elsewhere")
+
+
+def test_a_run_folder_linked_from_outside_the_store_is_refused(tmp_path, monkeypatch) -> None:
+    from tysirai.runs.store import RunError, RunStore
+
+    outside = tmp_path / "outside" / "abc"
+    outside.mkdir(parents=True)
+    store = RunStore(tmp_path / "runs")
+    store.root.mkdir()
+    try:
+        (store.root / "abc").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("no symbolic links here")
+    with pytest.raises(RunError, match="outside the run store"):
+        store.get("abc")
+
+
+def test_a_catalog_record_that_cannot_be_read_is_a_service_error(monkeypatch) -> None:
+    item = {"kind": "dataset", "name": "gone@1"}
+    monkeypatch.setattr(service, "_catalog_items", lambda: [item])
+
+    def gone(_item):
+        raise KeyError("gone")
+
+    monkeypatch.setattr(service, "_details", gone)
+    with pytest.raises(service.ServiceError, match="KeyError"):
+        service.catalog_item("gone@1")

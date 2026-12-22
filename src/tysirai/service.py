@@ -604,10 +604,25 @@ def run_details(run_id: str) -> dict[str, Any]:
     }
 
 
+def _primary(run_id: str, metric: str) -> dict[str, float | None]:
+    """The value of one metric in each group of datasets of a run (`averages` of its metrics);
+    empty when the run cannot be read."""
+    from tysirai.runs.store import RunError, RunStore
+
+    try:
+        found = RunStore().get(run_id)
+    except (RunError, OSError, ValueError):
+        return {}
+    averages = (found.metrics if found is not None else {}).get("averages", {})
+    return {group: values.get(metric) for group, values in averages.items() if metric in values}
+
+
 def board(spec: str) -> dict[str, Any]:
     """A board of the catalog (or a specification file) with the local runs of its models on
     its protocols: `name`, `title`, `protocols`, `primary`, `models`, `runs` (as `runs_list`
-    gives them) and `missing`, the models without a local run."""
+    gives them, with `primary`: the value of the primary metric in each group of datasets of
+    the run), `missing`, the models without a local run, and `unreadable`, the runs of the
+    store that cannot be read."""
     from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.hosts.names import RefError
     from tysirai.runs.leaderboard import BoardError, load_board
@@ -628,6 +643,7 @@ def board(spec: str) -> dict[str, Any]:
         and any(m in found.models for m in r.get("models") or [r["model"]])
     ]
     covered = {m for r in runs for m in r.get("models") or [r["model"]]}
+    runs = [{**r, "primary": _primary(r["id"], found.primary.metric)} for r in runs]
     return {
         "name": found.name,
         "title": found.title,
@@ -789,9 +805,18 @@ def search(
 def catalog_item(name: str) -> dict[str, Any] | None:
     """The record of a dataset, protocol or board of the catalogs, with its `details`; `None`
     when no such item is in the catalogs (a model is read with `describe` or the hosts)."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.eval.protocol import ProtocolError
+
     for item in _catalog_items():
         if item["kind"] != "model" and item["name"] == name:
-            return {**item, "details": _details(item)}
+            try:
+                return {**item, "details": _details(item)}
+            except (KeyError, CardError, ProtocolError, OSError) as exc:  # the catalog changed
+                # the type only: the message of a protocol error names a local file
+                raise ServiceError(
+                    f"{name}: its record cannot be read ({type(exc).__name__})"
+                ) from exc
     return None
 
 

@@ -77,11 +77,12 @@ from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
+from tysirai.eval.metrics.card import in_family, per_sample_of
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
 from tysirai.eval.metrics.multiclass import MULTICLASS_METRICS, quadratic_kappa
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
 from tysirai.eval.metrics.vqa import VQA_METRICS
-from tysirai.eval.protocol import DETECTION_METRIC, MULTILABEL_METRIC, Protocol, load_protocol
+from tysirai.eval.protocol import MULTILABEL_METRIC, Protocol, load_protocol
 from tysirai.eval.stats import (
     mean_of_means_ci,
     rank_groups,
@@ -105,10 +106,6 @@ BOARD_RESULTS = "board-results/2"
 """Schema of `board.json` in a built board (2: rows have `ci` and `rank_group`)."""
 BUILT_SCHEMAS = frozenset({"board-results/1", BOARD_RESULTS})
 """Schemas of earlier builds that a new build may replace."""
-PER_SAMPLE = {"word_accuracy": "correct", "one_minus_ned": "ned"}
-"""Field of `TextScores` that holds the per-sample values of each metric."""
-NUMERIC_PER_SAMPLE = frozenset({"mae"})
-"""Metrics of numeric predictions with per-sample values (the absolute error)."""
 STATISTICS_METHOD = (
     "percentile bootstrap, samples resampled within each dataset; rank groups by paired "
     "bootstrap of the difference with the first row of the group"
@@ -479,7 +476,7 @@ def _per_sample(
         ids.append([str(r["sample_id"]) for r in records])
         if len(set(ids[-1])) != len(ids[-1]):  # the pairing by sample id must be unambiguous
             raise BoardError([f"{name}: run {run.id} repeats sample ids in {dataset}"])
-        if metric in NUMERIC_PER_SAMPLE:
+        if per_sample_of(metric) == "absolute_error":
             values.append(_errors(part.protocol, records))
             continue
         if part.protocol.vqa is not None:
@@ -495,7 +492,7 @@ def _per_sample(
         scores = part.protocol.score(
             entry, [r["prediction"] for r in records], [r["label"] for r in records]
         )
-        values.append([float(v) for v in getattr(scores, PER_SAMPLE[metric])])
+        values.append([float(v) for v in getattr(scores, str(per_sample_of(metric)))])
     means = []
     for dataset, v in zip(averaged, values, strict=True):
         kept = [x for x in v if not math.isnan(x)]
@@ -849,7 +846,7 @@ def build_board(
     rows = [rows[i] for i in order]
     chosen = [chosen[i] for i in order]
     stats = spec.statistics
-    detection = bool(DETECTION_METRIC.match(spec.primary.metric))
+    detection = in_family("detection", spec.primary.metric)
     multilabel = bool(MULTILABEL_METRIC.match(spec.primary.metric))
     multiclass = parts[0].protocol.multiclass is not None and (
         spec.primary.metric in MULTICLASS_METRICS
@@ -862,12 +859,7 @@ def build_board(
     resampled_metric = detection or multilabel or multiclass
     if resampled_metric and len(parts) > 1:
         raise BoardError(["a detection, multi-label or single-label board has one protocol"])
-    if (
-        not resampled_metric
-        and spec.primary.metric not in PER_SAMPLE
-        and spec.primary.metric not in NUMERIC_PER_SAMPLE
-        and spec.primary.metric not in VQA_METRICS
-    ):
+    if not resampled_metric and per_sample_of(spec.primary.metric) is None:
         raise BoardError([f"no per-sample values for the metric {spec.primary.metric!r}"])
     scored: list[tuple[list[list[str]], list[Any]]]
     if detection:

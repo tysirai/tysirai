@@ -1,0 +1,108 @@
+# Metrics
+
+A metric card says what a metric computes, apart from the code that computes it. The cards are
+files of the package, one per metric: `src/tysirai/eval/metrics/cards/<name>.yaml`, and
+`src/tysirai/packs/<pack>/metrics/<name>.yaml` for a metric that needs the data of one
+benchmark.
+
+```python
+from tysirai.eval.metrics.card import card_for, metric_cards
+
+card_for("number", "cs@5").title  # 'Cumulative score'
+card_for("segmentation", "accuracy").name  # 'pixel_accuracy'
+len(metric_cards())  # 34
+```
+
+The cards describe the metrics as they are computed today and change no number. They are read
+by:
+
+1. the protocol, for the metric names of each kind of protocol;
+2. the boards, for the direction of the ranking and for the per-sample value of the statistics;
+3. the export of a row to a model card, which prints a share in percent.
+
+A pack, or a package outside TysirAI, adds its cards through the entry-point group
+`tysirai.metrics`, whose value is the package that holds the YAML files:
+
+```toml
+[project.entry-points."tysirai.metrics"]
+age = "tysirai.packs.age.metrics"
+```
+
+A card does not compute anything. A metric is scored only when the code of its kind of
+protocol computes it: a card registered for a name that this code does not know passes the
+check of the protocol and is not scored. The scorer that is registered with its card is the
+next step of [#485](https://github.com/tysirai/tysirai/issues/485).
+
+## 1. A card describes the computation only
+
+1. A card is independent of the domain. `mae` is one card for ages, depths or counts.
+2. The unit of a metric in the unit of the target (`unit: target`) comes from the dataset card:
+   years for an age.
+3. Clipping, grouping and normalization come from the protocol, not from the card. `mae` by
+   age group and `exact_match_closed` are the metrics of their cards over a part of the samples.
+4. Two computations that differ have two cards, even under one name in the protocols:
+   `accuracy` of a segmentation protocol is the card `pixel_accuracy` (pixels of each image,
+   then the mean over the images), and `ap` is the card `ap_wider_face`, which is not the
+   average precision of COCO.
+5. A metric that needs the data of one benchmark has its card in its pack: `epsilon_error`
+   needs the votes of the annotators of ChaLearn LAP 2015 and is in the age pack.
+
+## 2. Fields (`metric/1`)
+
+| Field | Content |
+|---|---|
+| `name`, `version` | Name of the card, unique, and the version of the computation. |
+| `title`, `definition` | Full name, and the computation in one or two sentences. |
+| `families` | The kinds of protocol that can ask for the metric: `text`, `number`, `binary`, `multiclass`, `multilabel`, `detection`, `verification`, `segmentation`, `vqa`. |
+| `protocol_name` | The name in a protocol, when it is not `name`. |
+| `pattern` | Regular expression of the names in a protocol, for a metric with a parameter: `cs@5`, `tar@far1`, `auroc_<class>`, `ap@<subset>`. |
+| `direction` | `higher` or `lower` is better. |
+| `unit`, `range` | `share` (0 to 1), `target`, `pixels` or `score`; the lowest and the highest value, `null` when there is none. |
+| `paper_scale` | Factor from the value here to the value papers print: 100 for a share printed in percent. Empty when papers do not agree or it was not checked. |
+| `per_sample` | The per-sample value that a board resamples, when the metric is their mean. |
+| `aggregate` | `mean` of per-sample values, `pooled` counts over the samples, or a `curve` over them. |
+| `missing` | What a sample without a prediction scores today: `excluded` (left out, and counted next to the metrics) or `scored` (the family has no missing prediction: an empty text, answer, mask or list of boxes is scored as it is). |
+| `built_on`, `reference` | The package that computes it, and the function or code it follows. |
+| `aliases` | Other names in papers. |
+
+## 3. The cards
+
+| Card | Name in a protocol | Families | Direction | Unit | Per sample | Missing | Built on |
+|---|---|---|---|---|---|---|---|
+| `one_minus_ned` | `one_minus_ned` | text | higher | share | yes | scored | rapidfuzz |
+| `word_accuracy` | `word_accuracy` | text | higher | share | yes | scored | the standard library |
+| `class_accuracy` | `class_accuracy` | number | higher | share | no | excluded | numpy |
+| `cs` | `cs@([1-9][0-9]?)` | number | higher | share | no | excluded | numpy |
+| `epsilon_error` | `epsilon_error` | number | lower | score | no | excluded | numpy |
+| `mae` | `mae` | number | lower | target | yes | excluded | numpy |
+| `one_off` | `one_off` | number | higher | share | no | excluded | numpy |
+| `accuracy` | `accuracy` | binary, multiclass | higher | share | no | excluded | numpy |
+| `f1` | `f1` | binary | higher | share | no | excluded | numpy |
+| `f1_macro_by` | `f1_macro_by` | binary | higher | share | no | excluded | numpy |
+| `precision` | `precision` | binary | higher | share | no | excluded | numpy |
+| `recall` | `recall` | binary | higher | share | no | excluded | numpy |
+| `specificity` | `specificity` | binary | higher | share | no | excluded | numpy |
+| `auroc` | `auroc` | multiclass | higher | share | no | excluded | scikit-learn |
+| `balanced_accuracy` | `balanced_accuracy` | multiclass | higher | share | no | excluded | numpy |
+| `f1_macro` | `f1_macro` | multiclass | higher | share | no | excluded | numpy |
+| `quadratic_kappa` | `quadratic_kappa` | multiclass | higher | score | no | excluded | scikit-learn |
+| `auroc_class` | `auroc_(?!mean$)[a-z0-9_]+` | multilabel | higher | share | no | excluded | scikit-learn |
+| `auroc_mean` | `auroc_mean` | multilabel | higher | share | no | excluded | scikit-learn |
+| `ap_wider_face` | `ap(@[a-z][a-z0-9_]*)?` | detection | higher | share | no | scored | numpy |
+| `eer` | `eer` | verification | lower | share | no | excluded | numpy |
+| `eer_roc` | `eer_roc` | verification | lower | share | no | excluded | numpy |
+| `tar_at_far` | `tar@far([1-9][0-9]?)` | verification | higher | share | no | excluded | numpy |
+| `dice` | `dice` | segmentation | higher | share | no | scored | numpy |
+| `hd95` | `hd95` | segmentation | lower | pixels | no | scored | medpy |
+| `iou` | `iou` | segmentation | higher | share | no | scored | numpy |
+| `pixel_accuracy` | `accuracy` | segmentation | higher | share | no | scored | numpy |
+| `pixel_precision` | `precision` | segmentation | higher | share | no | scored | numpy |
+| `pixel_recall` | `recall` | segmentation | higher | share | no | scored | numpy |
+| `pixel_specificity` | `specificity` | segmentation | higher | share | no | scored | numpy |
+| `pooled_dice` | `pooled_dice` | segmentation | higher | share | no | scored | numpy |
+| `pooled_iou` | `pooled_iou` | segmentation | higher | share | no | scored | numpy |
+| `exact_match` | `exact_match(_closed|_open)?` | vqa | higher | share | yes | scored | the standard library |
+| `token_recall` | `token_recall(_closed|_open)?` | vqa | higher | share | yes | scored | the standard library |
+
+The modifiers `_closed` and `_open` of the VQA metrics, the subsets of `ap@<subset>` and the
+groups of `mae` are parts of the samples chosen by the protocol ([Protocols](protocols.md)).
