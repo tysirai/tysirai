@@ -79,6 +79,8 @@ The text decoders stay in Python, so the differences of the logits do not change
 
 The folder `str/` of [tysirai/examples](https://github.com/tysirai/examples/tree/main/str) is a static page that reads a word with the ONNX file of `tysirai/CRNN-STR@v1` in the browser, with ONNX Runtime Web; the image is not uploaded. The steps that stay in Python (Section 4, `python`) are written again in JavaScript: the image processing before the network and the CTC decoding after it. Its notebook exports the network with a pinned release, checks that the JavaScript gives the network input of Python value for value, and reads a word with both.
 
+<a id="7-limits-of-this-version"></a>
+
 ## 8. Limits of this version
 
 1. TensorFlow SavedModel is not written: onnx2tf writes TensorFlow Lite directly.
