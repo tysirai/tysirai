@@ -15,8 +15,9 @@ The output holds no label and no image, only what is derived from them:
    read), `one_character` (edit distance 1), `shorter` and `longer` (more than one character
    wrong, with fewer or more characters than the label), `other`.
 
-A dataset without a complete local copy is skipped and named. The rows are the models of
-`results.jsonl`, in rank order.
+Every test set of the protocol needs a complete local copy, or the script stops: the views
+cover all of them or none. The rows are the models of `results.jsonl`, in rank order. Needs the
+`data` and `text` extras (`pip install "tysirai[data,text]"`).
 """
 
 from __future__ import annotations
@@ -91,6 +92,8 @@ def main() -> int:
     parser.add_argument("--hardest", type=int, default=20)
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.hardest < 0:
+        parser.error("--hardest must be 0 or more")
     board = json.loads((args.results / "board.json").read_text(encoding="utf-8"))
     rows = [json.loads(line) for line in (args.results / "results.jsonl").open(encoding="utf-8")]
     rows = [r for r in rows if r.get("rank") is not None]
@@ -107,8 +110,7 @@ def main() -> int:
         try:
             srcs = [resolve_split(entry.dataset, s, registry=registry) for s in splits]
         except DataNotFoundError:
-            print(f"skipped: {entry.name} (no local copy)", file=sys.stderr)
-            continue
+            raise SystemExit(f"{entry.name}: no local copy (tysirai data scan)") from None
         labels: dict[str, str] = {}
         for src in srcs:
             table = read_split(src, registry)
@@ -118,6 +120,8 @@ def main() -> int:
         for row, model in zip(rows, models, strict=True):
             file = args.results / "predictions" / row["model"] / row["version"]
             file = file / f"{entry.name}.jsonl"
+            if not file.resolve().is_relative_to(args.results.resolve()):
+                raise SystemExit(f"{model}: a path outside {args.results}")
             records = [json.loads(line) for line in file.open(encoding="utf-8")]
             ids = [r["sample_id"] for r in records]
             if sorted(ids) != sorted(labels):

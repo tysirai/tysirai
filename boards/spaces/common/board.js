@@ -358,9 +358,9 @@ function readByTable(samples, dataset) {
 function hardestTable(samples, dataset) {
   const headers = ["Sample", "Read right by", "Most common reading", "Models"];
   const rows = samples.datasets[dataset].hardest.map((h) => {
-    const counts = {};
-    for (const text of Object.values(h.predictions)) counts[text] = (counts[text] || 0) + 1;
-    const [text, n] = Object.entries(counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
+    const counts = new Map();  // a Map: a reading such as "__proto__" is a plain key
+    for (const text of Object.values(h.predictions)) counts.set(text, (counts.get(text) || 0) + 1);
+    const [text, n] = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0];
     return [
       { text: h.sample_id },
       { text: String(h.right), value: h.right },

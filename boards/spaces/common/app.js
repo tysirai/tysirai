@@ -128,6 +128,11 @@ function drawSamples() {
   if (!state.board || !samples) return;
   const select = part("dataset");
   const names = B.datasetOrder(state.board, state.rows).filter((n) => n in samples.datasets);
+  if (!names.length) {  // views of other test sets than the board's
+    part("none").hidden = false;
+    part("body").hidden = true;
+    return;
+  }
   const current = names.includes(select.value) ? select.value : names[0];
   select.replaceChildren(...names.map((n) => el("option", { value: n }, n)));
   select.value = current;
@@ -280,14 +285,12 @@ async function load(edition, request = ++state.request, note = "") {
   try {
     const { sha } = await fetchOk(B.revisionUrl(edition), (r) => r.json());
     if (!latest(request)) return;
-    const [board, results] = await Promise.all([
+    // samples.json is optional: an edition without it shows no Samples tab content
+    const [board, results, samples] = await Promise.all([
       fetchOk(B.fileUrl(sha, "board.json"), (r) => r.json()),
       fetchOk(B.fileUrl(sha, "results.jsonl"), (r) => r.text()),
+      part("tab") ? fetchOk(B.fileUrl(sha, "samples.json"), (r) => r.json()).catch(() => null) : null,
     ]);
-    // optional: an edition without samples.json shows no Samples tab content
-    const samples = part("tab")
-      ? await fetchOk(B.fileUrl(sha, "samples.json"), (r) => r.json()).catch(() => null)
-      : null;
     if (!latest(request)) return;
     Object.assign(state, { edition, board, rows: B.parseJsonl(results), space: B.space(), samples });
     $("status").textContent = note;

@@ -32,6 +32,7 @@ def _views() -> dict:
         row("s2", "dog", "dag", "dog"),  # read by B only: never listed with its readings
         row("s3", "bird", "", "birds"),
         row("s4", "sun", "sn", "sunny"),
+        row("s5", "x", "__proto__", "__proto__"),
     ]
     return sv.views([a, b], {"D": rows}, hardest=5)
 
@@ -39,14 +40,14 @@ def _views() -> dict:
 def test_views_count_and_list_only_samples_that_no_model_reads() -> None:
     v = _views()
     d = v["datasets"]["D"]
-    assert d["n"] == 4 and d["right"] == [2, 1, 1]  # read by 0, 1 and 2 models
-    assert [h["sample_id"] for h in d["hardest"]] == ["s3", "s4"]
+    assert d["n"] == 5 and d["right"] == [3, 1, 1]  # read by 0, 1 and 2 models
+    assert [h["sample_id"] for h in d["hardest"]] == ["s3", "s4", "s5"]
     assert d["hardest"][0]["predictions"] == {"org/A@v1": "", "org/B@v1": "birds"}
     assert v["errors"]["org/A@v1"] == {
-        "empty": 1, "one_character": 2, "shorter": 0, "longer": 0, "other": 0
+        "empty": 1, "one_character": 2, "shorter": 0, "longer": 1, "other": 0
     }  # fmt: skip
     assert v["errors"]["org/B@v1"] == {
-        "empty": 0, "one_character": 1, "shorter": 0, "longer": 1, "other": 0
+        "empty": 0, "one_character": 1, "shorter": 0, "longer": 2, "other": 0
     }  # fmt: skip
     assert "label" not in json.dumps(v) and 'bird"' not in json.dumps(v)
 
@@ -63,13 +64,14 @@ const rows = [
 const r = B.readByTable(samples, "D");
 assert.deepStrictEqual(r.rows.map((x) => x[0].text), ["2 of 2", "1 of 2", "0 of 2"]);
 const h = B.hardestTable(samples, "D");
-assert.deepStrictEqual(h.rows.map((x) => x[0].text), ["s3", "s4"]);
+assert.deepStrictEqual(h.rows.map((x) => x[0].text), ["s3", "s4", "s5"]);
+assert.deepStrictEqual([h.rows[2][2].text, h.rows[2][3].text], ["__proto__", "1"]);
 assert.strictEqual(h.rows[0][2].text, "(nothing)");  // ties: the empty reading sorts first
 const s = B.sampleTable(samples, "D", "s4", rows);
 assert.deepStrictEqual(s.rows.map((x) => [x[0].text, x[2].text]), [["1", "sunny"], ["2", "SN"]]);
 assert.deepStrictEqual(B.sampleTable(samples, "D", "s2", rows).rows, []);  // not listed
 const e = B.errorsTable(samples, rows);
-assert.deepStrictEqual(e.rows.map((x) => x[2].text), ["2", "3"]);
+assert.deepStrictEqual(e.rows.map((x) => x[2].text), ["3", "4"]);
 console.log("ok");
 """
 
