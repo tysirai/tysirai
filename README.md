@@ -3,6 +3,10 @@
 <!-- mcp-name: io.github.tysirai/tysirai -->
 
 <p align="center">
+  <img alt="TysirAI logo" src="https://raw.githubusercontent.com/tysirai/tysirai/main/docs/assets/logo.svg" width="96">
+</p>
+
+<p align="center">
   <a href="https://pypi.org/project/tysirai/"><img alt="PyPI version" src="https://img.shields.io/pypi/v/tysirai?logo=pypi&amp;logoColor=white"></a>
   <a href="https://pypi.org/project/tysirai/"><img alt="PyPI downloads" src="https://img.shields.io/pypi/dm/tysirai?logo=pypi&amp;logoColor=white"></a>
   <a href="https://huggingface.co/tysirai"><img alt="Hugging Face" src="https://img.shields.io/badge/Hugging%20Face-tysirai-FFD21E?logo=huggingface&amp;logoColor=000"></a>
@@ -114,6 +118,7 @@ same = GraphModel.from_pretrained("my-classifier")
 ```
 
 More in [docs/start/quickstart.md](docs/start/quickstart.md) and [docs/reference/graph-format.md](docs/reference/graph-format.md).
+Runnable notebooks are in [tysirai/examples](https://github.com/tysirai/examples).
 
 ## What it will do
 
@@ -136,6 +141,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Every change is a pull request that clos
 
 ## Links
 
+- Examples: [tysirai/examples](https://github.com/tysirai/examples), notebooks pinned to a release and run by CI
 - Hugging Face: [huggingface.co/tysirai](https://huggingface.co/tysirai)
 - Website: [tysirai.com](https://tysirai.com)
 
