@@ -115,6 +115,7 @@ jobs:
         with:
           path: .zoo-cache
           key: zoo-${{ hashFiles('catalog/boards/*.yaml', 'tests/zoo/**') }}  # the models of the boards
+          restore-keys: zoo-  # a changed board starts from the last cache, not from nothing
       - run: uv run pytest tests/zoo -p no:cacheprovider
 
   action:
