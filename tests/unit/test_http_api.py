@@ -149,3 +149,23 @@ def test_the_launcher_knows_a_free_port() -> None:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     assert _api_answers(port) is False  # nothing answers there
+
+
+def test_the_other_answers_equal_the_service_functions(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    graph = Path(__file__).resolve().parents[2] / "examples" / "classifier.json"
+    body = {"path": str(graph)}
+    assert client.post("/api/validate", json=body).json() == service.validate(graph)
+    document = json.loads(graph.read_text(encoding="utf-8"))
+    assert client.post("/api/validate", json={"document": document}).json() == service.validate(
+        document
+    )
+    assert client.post("/api/describe", json=body).json() == service.describe(graph)
+    assert client.post("/api/render", json={**body, "format": "mermaid"}).json() == (
+        service.render(graph, "mermaid")
+    )
+    assert client.get("/api/catalog").json() == service.catalog_status()
+    monkeypatch.setattr(service, "literature", lambda *a: {"args": list(a)})  # no network
+    answer = client.get("/api/literature", params={"topic": "age", "year": 2020}).json()
+    assert answer == {"args": ["age", None, None, 2020, None, "", 50]}
