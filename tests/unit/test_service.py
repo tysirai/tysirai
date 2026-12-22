@@ -158,7 +158,8 @@ def test_a_board_lists_its_local_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     broken = {"id": "r3", "error": "x"}
     monkeypatch.setattr(service, "runs_list", lambda: [row, other, broken, reused])
     found = service.board("str")
-    assert found["runs"] == [row, reused] and found["unreadable"] == [broken]
+    assert [r["id"] for r in found["runs"]] == ["r1", "r4"] and found["unreadable"] == [broken]
+    assert found["runs"][0]["primary"] == {}  # not in the store: no value
     assert model not in found["missing"] and second not in found["missing"]
 
 
