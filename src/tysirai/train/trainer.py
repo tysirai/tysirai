@@ -96,6 +96,11 @@ def train(
     """
     if track not in (None, "mlflow"):
         raise TrainingError(f"track: expected mlflow, got {track!r}")
+    if track is not None:  # checked before any file of the run is written
+        try:
+            import mlflow  # noqa: F401
+        except ImportError as exc:
+            raise ImportError(f"{exc}; --track mlflow needs the mlflow extra") from None
     if not isinstance(recipe, Recipe):
         from tysirai.train.pairs import is_pairs_recipe, train_pairs
         from tysirai.train.probe import fit_probe, is_probe_recipe, load_probe_recipe
@@ -270,126 +275,143 @@ def train(
     labels = rows[recipe.data.target] if kind == "bce" and not custom else None
     weight = 0
     opened = log.open("a", encoding="utf-8", newline="\n") if main else contextlib.nullcontext()
-    tracking: Any = contextlib.nullcontext()
+    if track is None and resume and (out / "mlflow.json").is_file():
+        track = "mlflow"  # the curves of a tracked run go on in its MLflow run
+        say("resuming the MLflow curves of this run (mlflow.json)")
+    tracker = None
     if main and track == "mlflow":
         from tysirai.hosts.mlflow_tracker import MLflowTracker
 
-        tracking = MLflowTracker(out, recipe.model_dump(mode="json"))
-    with opened as lines, tracking as tracker:
-        while step < end:
-            epoch, index = divmod(step, batches_per_epoch)
-            if epoch != order_epoch:
-                generator = torch.Generator().manual_seed(recipe.seed + epoch)
-                order_epoch, order = epoch, torch.randperm(len(rows), generator=generator)
-            picked = order[index * recipe.batch_size : (index + 1) * recipe.batch_size]
-            mine = picked[rank * share : (rank + 1) * share].tolist()
-            if kind == "bce":  # every process knows the whole step: no exchange needed
-                step_labels = (
-                    [labels[i] for i in picked.tolist()]
-                    if labels is not None
-                    else rows[picked.tolist()][recipe.data.target]
-                )
-                weight = counted(kind, step_labels, uncertain)
-            total_loss = torch.zeros((), device=accelerator.device)
-            for start in range(0, share, device_batch):
-                few = mine[start : start + device_batch]
-                batch = rows[few]
-                images = _to(
-                    _images(batch[recipe.data.media], recipe, inner, input_name, few, epoch),
-                    accelerator.device,
-                )
-                last_part = start + device_batch >= share
-                # the gradients are averaged over the processes once, at the last batch
-                with contextlib.ExitStack() as syncing:
-                    if not last_part:
-                        syncing.enter_context(accelerator.no_sync(model))
-                    with accelerator.autocast():
-                        targets = batch[recipe.data.target]
-                        loss = loss_fn(model(images), targets)
-                        if kind != "bce":  # every sample counts: equal parts
-                            loss = loss / micro
-                        else:  # weighted by its share of the counted labels of the step, times
-                            # the processes, since DDP averages the gradients
-                            here = counted(kind, targets, uncertain)
-                            loss = loss * (here * world / weight if weight else 0.0)
-                    accelerator.backward(loss)
-                total_loss += loss.detach()
-            loss = accelerator.reduce(total_loss, reduction="mean")
-            if recipe.grad_clip is not None:
-                accelerator.clip_grad_norm_(model.parameters(), recipe.grad_clip)
-            lr = optimizer.param_groups[0]["lr"]
-            optimizer.step()
-            schedule.step()
-            optimizer.zero_grad()
-            step += 1
-            value = float(loss.detach())
-            if not math.isfinite(value):
-                raise TrainingError(f"step {step}: the loss is {value}")
-            if lines is not None:
-                lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
-                lines.flush()
-            if tracker is not None:  # a resume logs the steps after its checkpoint again
-                tracker.log(step, {"loss": value, "lr": lr})
-            scored = recipe.data.val and (step % batches_per_epoch == 0 or step == total)
-            if scored:  # logged before the checkpoint of the step: a resume cuts it
-                # shortcut: every process scores all the validation rows, the same way; split
-                # them over the processes when validation time matters
-                scores = _validate(inner, checked, recipe, input_name, accelerator, device_batch)
-                if recipe.select is not None and recipe.select.metric not in scores:
-                    raise TrainingError(
-                        f"select.metric {recipe.select.metric!r} is not a score of this model; "
-                        f"its validation gives {sorted(k for k in scores if k != 'n')}"
+        try:
+            tracker = MLflowTracker(out, recipe.model_dump(mode="json"), say)
+        except Exception as exc:
+            say(f"MLflow: {exc}; training goes on without the curves")
+    failed = False
+    try:
+        with opened as lines:
+            while step < end:
+                epoch, index = divmod(step, batches_per_epoch)
+                if epoch != order_epoch:
+                    generator = torch.Generator().manual_seed(recipe.seed + epoch)
+                    order_epoch, order = epoch, torch.randperm(len(rows), generator=generator)
+                picked = order[index * recipe.batch_size : (index + 1) * recipe.batch_size]
+                mine = picked[rank * share : (rank + 1) * share].tolist()
+                if kind == "bce":  # every process knows the whole step: no exchange needed
+                    step_labels = (
+                        [labels[i] for i in picked.tolist()]
+                        if labels is not None
+                        else rows[picked.tolist()][recipe.data.target]
                     )
-                scores = {  # an undefined score (NaN, inf) is null: the file stays strict JSON
-                    k: None if isinstance(x, float) and not math.isfinite(x) else x
-                    for k, x in scores.items()
-                }
-                record = {"epoch": math.ceil(step / batches_per_epoch), "step": step, **scores}
-                if main:
-                    with val_log.open("a", encoding="utf-8", newline="\n") as v:
-                        v.write(json.dumps(record, allow_nan=False) + "\n")
-                if tracker is not None:
-                    tracker.log(step, {f"val/{k}": x for k, x in record.items() if k != "step"})
-                say(f"epoch {record['epoch']}: " + ", ".join(
-                    f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
-                ))  # fmt: skip
-            if step % recipe.checkpoint_every == 0 or step == end or scored:
-                states = checkpoint.process_rng(accelerator.device)
-                if world > 1:  # every process takes part: the main one writes them all
-                    from accelerate.utils import gather_object
-
-                    every = gather_object([states])
-                else:
-                    every = [states]
-                if main:
-                    checkpoint.save(
-                        ckpt_dir,
-                        step,
-                        inner,
-                        optimizer,
-                        schedule,
-                        accelerator.scaler,
+                    weight = counted(kind, step_labels, uncertain)
+                total_loss = torch.zeros((), device=accelerator.device)
+                for start in range(0, share, device_batch):
+                    few = mine[start : start + device_batch]
+                    batch = rows[few]
+                    images = _to(
+                        _images(batch[recipe.data.media], recipe, inner, input_name, few, epoch),
                         accelerator.device,
-                        every,
                     )
-                accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
-                say(f"step {step}: loss {value:.4f}")
-    if step < total:
-        say(f"stopped at step {step} of {total}; resume to continue")
-        return out
-    if not main:
-        accelerator.wait_for_everyone()  # the main process writes the model
-        return out / "model"
-    selected = None
-    if recipe.select is not None:
-        selected = _best(val_log, recipe)
-        weights = ckpt_dir / f"step-{selected['step']:09d}" / checkpoint.WEIGHTS
-        inner.load_state_dict(load_file(str(weights)))
-        say(f"selected epoch {selected['epoch']} ({recipe.select.metric} "
-            f"{selected[recipe.select.metric]})")  # fmt: skip
-    folder = _finish(out, inner, recipe, accelerator.device, blob, total, selected)
-    accelerator.wait_for_everyone()
-    return folder
+                    last_part = start + device_batch >= share
+                    # the gradients are averaged over the processes once, at the last batch
+                    with contextlib.ExitStack() as syncing:
+                        if not last_part:
+                            syncing.enter_context(accelerator.no_sync(model))
+                        with accelerator.autocast():
+                            targets = batch[recipe.data.target]
+                            loss = loss_fn(model(images), targets)
+                            if kind != "bce":  # every sample counts: equal parts
+                                loss = loss / micro
+                            else:  # weighted by its share of the counted labels of the step, times
+                                # the processes, since DDP averages the gradients
+                                here = counted(kind, targets, uncertain)
+                                loss = loss * (here * world / weight if weight else 0.0)
+                        accelerator.backward(loss)
+                    total_loss += loss.detach()
+                loss = accelerator.reduce(total_loss, reduction="mean")
+                if recipe.grad_clip is not None:
+                    accelerator.clip_grad_norm_(model.parameters(), recipe.grad_clip)
+                lr = optimizer.param_groups[0]["lr"]
+                optimizer.step()
+                schedule.step()
+                optimizer.zero_grad()
+                step += 1
+                value = float(loss.detach())
+                if not math.isfinite(value):
+                    raise TrainingError(f"step {step}: the loss is {value}")
+                if lines is not None:
+                    lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
+                    lines.flush()
+                if tracker is not None:  # a resume logs the steps after its checkpoint again
+                    tracker.log(step, {"loss": value, "lr": lr})
+                scored = recipe.data.val and (step % batches_per_epoch == 0 or step == total)
+                if scored:  # logged before the checkpoint of the step: a resume cuts it
+                    # shortcut: every process scores all the validation rows, the same way; split
+                    # them over the processes when validation time matters
+                    scores = _validate(
+                        inner, checked, recipe, input_name, accelerator, device_batch
+                    )
+                    if recipe.select is not None and recipe.select.metric not in scores:
+                        raise TrainingError(
+                            f"select.metric {recipe.select.metric!r} is not a score of this model; "
+                            f"its validation gives {sorted(k for k in scores if k != 'n')}"
+                        )
+                    scores = {  # an undefined score (NaN, inf) is null: the file stays strict JSON
+                        k: None if isinstance(x, float) and not math.isfinite(x) else x
+                        for k, x in scores.items()
+                    }
+                    record = {"epoch": math.ceil(step / batches_per_epoch), "step": step, **scores}
+                    if main:
+                        with val_log.open("a", encoding="utf-8", newline="\n") as v:
+                            v.write(json.dumps(record, allow_nan=False) + "\n")
+                    if tracker is not None:
+                        tracker.log(step, {f"val/{k}": x for k, x in scores.items() if k != "n"})
+                    say(f"epoch {record['epoch']}: " + ", ".join(
+                        f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
+                    ))  # fmt: skip
+                if step % recipe.checkpoint_every == 0 or step == end or scored:
+                    states = checkpoint.process_rng(accelerator.device)
+                    if world > 1:  # every process takes part: the main one writes them all
+                        from accelerate.utils import gather_object
+
+                        every = gather_object([states])
+                    else:
+                        every = [states]
+                    if main:
+                        checkpoint.save(
+                            ckpt_dir,
+                            step,
+                            inner,
+                            optimizer,
+                            schedule,
+                            accelerator.scaler,
+                            accelerator.device,
+                            every,
+                        )
+                    accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
+                    say(f"step {step}: loss {value:.4f}")
+        if step < total:
+            say(f"stopped at step {step} of {total}; resume to continue")
+            return out
+        if not main:
+            accelerator.wait_for_everyone()  # the main process writes the model
+            return out / "model"
+        selected = None
+        if recipe.select is not None:
+            selected = _best(val_log, recipe)
+            weights = ckpt_dir / f"step-{selected['step']:09d}" / checkpoint.WEIGHTS
+            inner.load_state_dict(load_file(str(weights)))
+            say(f"selected epoch {selected['epoch']} ({recipe.select.metric} "
+                f"{selected[recipe.select.metric]})")  # fmt: skip
+        folder = _finish(out, inner, recipe, accelerator.device, blob, total, selected)
+        accelerator.wait_for_everyone()
+        return folder
+
+    except BaseException:
+        failed = True
+        raise
+    finally:  # the selection and the model are part of the run: a failure there is FAILED
+        if tracker is not None:
+            tracker.end("FAILED" if failed else "FINISHED")
 
 
 class _Scores(torch.nn.Module):

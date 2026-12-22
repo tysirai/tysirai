@@ -169,14 +169,14 @@ With the `mlflow` extra, `--track mlflow` also logs the curves of a `recipe/1` r
 ```bash
 pip install 'tysirai[train,mlflow]'
 tysirai train recipe.yaml --out runs/crnn --track mlflow
-mlflow ui --port 5000          # in the folder of the run command, then open http://localhost:5000
+mlflow ui --port 5000 --backend-store-uri sqlite:///$HOME/.tysirai/mlflow.db   # then open port 5000
 ```
 
 1. Logged: the recipe as parameters (`optimizer.lr`, `steps`, ...), the loss and the learning rate at each step, and the validation scores of each epoch as `val/<score>`. The run is named after the output folder, in the experiment `tysirai` (`TYSIRAI_MLFLOW_EXPERIMENT` changes it); with `seeds`, each seed folder is its own MLflow run.
-2. Where: MLflow's choice, `MLFLOW_TRACKING_URI`, or else a database `mlflow.db` in the current folder. For runs on several machines, start one tracking server (`mlflow server --host 127.0.0.1 --port 5000`) and set `MLFLOW_TRACKING_URI=http://localhost:5000` on every machine that trains. A machine that is not the server opens a tunnel to it first, `ssh -N -L 5000:localhost:5000 USER@HOST` with `HOST` the server, so the port stays closed to the network.
-3. A resume logs into the same MLflow run (its id is in `mlflow.json`), and logs again the steps after the last checkpoint, so MLflow may show two points at such a step; `log.jsonl` stays the record.
+2. Where: `MLFLOW_TRACKING_URI`, or else the database `mlflow.db` of the TysirAI home (`TYSIRAI_HOME`, or `~/.tysirai`), whatever the current folder. For runs on several machines, start one tracking server (`mlflow server --host 127.0.0.1 --port 5000`) and set `MLFLOW_TRACKING_URI=http://localhost:5000` on every machine that trains. A machine that is not the server opens a tunnel to it first, `ssh -N -L 5000:localhost:5000 USER@HOST` with `HOST` the server, so the port stays closed to the network.
+3. A resume logs into the same MLflow run (its id is in `mlflow.json`), also without `--track` again, and logs again the steps after the last checkpoint, so MLflow may show two points at such a step; `log.jsonl` stays the record.
 4. Not logged: checkpoints, models, samples and images. The output folder keeps them, and the MLflow server gets only numbers and the recipe.
-5. In a run on several GPUs, only the main process logs. `pairs/1` and `probe/1` recipes have no curves to log: `--track` is refused for them.
+5. The values are sent in batches, so a remote server does not slow each step. The curves are a side record: when MLflow fails (no server, a server that stops answering), the run warns once and trains on without them. In a run on several GPUs, only the main process logs. `pairs/1` and `probe/1` recipes have no curves to log: `--track` is refused for them.
 
 ## 4. Limits of this version
 

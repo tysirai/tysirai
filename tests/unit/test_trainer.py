@@ -391,7 +391,9 @@ def test_the_curves_go_to_mlflow_and_a_resume_logs_into_the_same_run(
     out = tmp_path / "run"
     train(recipe, out, data=_data(), device="cpu", stop_after=3, track="mlflow")
     run_id = json.loads((out / "mlflow.json").read_text(encoding="utf-8"))["run_id"]
-    train(recipe, out, data=_data(), device="cpu", resume=True, track="mlflow")
+    said: list[str] = []
+    train(recipe, out, data=_data(), device="cpu", resume=True, progress=said.append)
+    assert any("resuming the MLflow curves" in m for m in said)  # without --track again
     assert json.loads((out / "mlflow.json").read_text(encoding="utf-8"))["run_id"] == run_id
     client = MlflowClient()
     run = client.get_run(run_id)
@@ -403,3 +405,10 @@ def test_the_curves_go_to_mlflow_and_a_resume_logs_into_the_same_run(
     assert [logged[s] for s in range(1, 7)] == _losses(out)
     with pytest.raises(TrainingError, match="expected mlflow"):
         train(recipe, tmp_path / "other", data=_data(), device="cpu", track="tensorboard")
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", "http://127.0.0.1:9")  # nothing answers there
+    monkeypatch.setenv("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "0")
+    monkeypatch.setenv("MLFLOW_HTTP_REQUEST_TIMEOUT", "2")
+    said = []
+    folder = train(recipe, tmp_path / "down", data=_data(), device="cpu", track="mlflow",
+                   progress=said.append)  # fmt: skip
+    assert folder.is_dir() and any("without the curves" in m for m in said)
