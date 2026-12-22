@@ -80,8 +80,8 @@ class Rendered(GraphFile):
     format: str = "mermaid"
 
 
-def create_app(token: str) -> FastAPI:
-    """The application, for one token."""
+def create_app(token: str, max_jobs: int = 1) -> FastAPI:
+    """The application, for one token; at most `max_jobs` jobs run at once."""
     app = FastAPI(
         title="TysirAI",
         version=__version__,
@@ -203,7 +203,7 @@ def create_app(token: str) -> FastAPI:
     def start_job(kind: str, args: dict[str, Any] | None = None) -> Any:
         from tysirai import jobs
 
-        return jobs.start(kind, args or {})
+        return jobs.start(kind, args or {}, slots=max_jobs)
 
     @app.get("/api/jobs")
     def list_jobs() -> Any:
@@ -245,14 +245,14 @@ def create_app(token: str) -> FastAPI:
     return app
 
 
-def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
+def serve(port: int = 8000, host: str = "127.0.0.1", max_jobs: int = 1) -> None:
     """Make a token, write it, and serve the application until stopped."""
     import uvicorn
 
     token = secrets.token_urlsafe(32)
     path = write_token(token, port)
     try:
-        uvicorn.run(create_app(token), host=host, port=port, log_level="warning")
+        uvicorn.run(create_app(token, max_jobs), host=host, port=port, log_level="warning")
     finally:
         if path.is_file() and path.read_text(encoding="utf-8") == token:
             path.unlink()  # the token of a stopped server is of no use

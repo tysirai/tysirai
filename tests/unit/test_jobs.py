@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from filelock import FileLock
 
-from tysirai import jobs
+from tysirai import jobs, service
 from tysirai.service import NotFoundError, UsageError
 
 
@@ -147,3 +147,20 @@ def test_a_process_ended_by_a_cancel_is_cancelled_not_failed(home: Path) -> None
     jobs._write(folder, {"id": "c1", "kind": "evaluate", "args": {}, "state": "running",
                          "created": created})  # fmt: skip
     assert jobs.get("c1")["state"] == "failed"
+
+
+def test_a_job_gives_the_result_of_its_service_function(tmp_path: Path) -> None:
+    source = tmp_path / "other-store"
+    source.mkdir()
+    job = jobs.start("runs_merge", {"source": str(source)})
+    done = wait(job["id"], ("done", "failed"))
+    assert done["state"] == "done" and done["result"] == service.runs_merge(source), done
+
+
+def test_two_slots_run_two_jobs_at_once(home: Path) -> None:
+    (home / "jobs").mkdir(parents=True)
+    with FileLock(str(home / "jobs" / "queue.lock")):  # one slot is taken
+        job = jobs.start("catalog_refresh", slots=2)
+        assert wait(job["id"], ("done", "failed"))["state"] == "done"  # it took the other
+    with pytest.raises(UsageError, match="slots"):
+        jobs.start("catalog_refresh", slots=0)

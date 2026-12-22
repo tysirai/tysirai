@@ -136,9 +136,12 @@ def _strings(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
-def start(kind: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
+def start(kind: str, args: dict[str, Any] | None = None, slots: int = 1) -> dict[str, Any]:
     """Start a job of `kind` with the keyword arguments of its service function; returns the
-    job as `get` gives it."""
+    job as `get` gives it. At most `slots` jobs run at once (one GPU job at a time by default);
+    the others wait."""
+    if slots < 1:
+        raise UsageError("slots: at least 1")
     args = dict(args or {})
     _check(kind, args)
     base = root()
@@ -150,7 +153,8 @@ def start(kind: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
         job_id = f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
         folder = base / job_id
         folder.mkdir(mode=0o700)
-        job = {"id": job_id, "kind": kind, "args": args, "state": "queued", "created": _now()}
+        job: dict[str, Any] = {"id": job_id, "kind": kind, "args": args, "slots": slots}
+        job.update(state="queued", created=_now())
         _write(folder, job)
     try:
         with open(folder / "log.txt", "ab") as log:
@@ -316,6 +320,25 @@ def _paths(value: Any) -> Any:
     return None if value is None else Path(value)
 
 
+@contextlib.contextmanager
+def _turn(base: Path, slots: int) -> Iterator[None]:
+    """One of `slots` places to run (`queue.lock`, `queue-1.lock`, ...): wait until one is free."""
+    names = ["queue.lock"] + [f"queue-{i}.lock" for i in range(1, slots)]
+    while True:
+        for name in names:
+            lock = FileLock(str(base / name))
+            try:
+                lock.acquire(timeout=0)
+            except Timeout:
+                continue
+            try:
+                yield
+            finally:
+                lock.release()
+            return
+        time.sleep(0.5)
+
+
 def work(folder: Path) -> None:
     """The process of one job: wait for the turn, run the function, write the end."""
     with FileLock(str(folder / "alive.lock")):
@@ -324,9 +347,9 @@ def work(folder: Path) -> None:
         turn = (
             contextlib.nullcontext()
             if _streaming(job)
-            else FileLock(str(folder.parent / "queue.lock"))
+            else _turn(folder.parent, int(job.get("slots", 1)))
         )
-        with turn:  # one job at a time
+        with turn:  # at most `slots` jobs at a time
             started = _update(
                 folder,
                 lambda j: (
