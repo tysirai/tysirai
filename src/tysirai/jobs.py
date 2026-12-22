@@ -32,6 +32,7 @@ import sys
 import time
 import traceback
 import uuid
+from collections import deque
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -117,26 +118,30 @@ def start(kind: str, args: dict[str, Any] | None = None) -> dict[str, Any]:
     args = dict(args or {})
     _check(kind, args)
     base = root()
-    base.mkdir(parents=True, exist_ok=True)
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)  # the arguments may hold a credential
     with FileLock(str(base / "start.lock")):
         waiting = [j for j in list_jobs() if j["state"] in ACTIVE]
         if len(waiting) >= MAX_WAITING:
             raise UsageError(f"{len(waiting)} jobs wait or run already; at most {MAX_WAITING}")
         job_id = f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
         folder = base / job_id
-        folder.mkdir()
+        folder.mkdir(mode=0o700)
         job = {"id": job_id, "kind": kind, "args": args, "state": "queued", "created": _now()}
         _write(folder, job)
-    with open(folder / "log.txt", "ab") as log:
-        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)  # Windows only
-        process = subprocess.Popen(  # nosemgrep: a fixed argument list, no shell
-            [sys.executable, "-m", "tysirai.jobs", str(folder)],
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            stdin=subprocess.DEVNULL,
-            creationflags=flags,
-            start_new_session=sys.platform != "win32",  # a job outlives the API that started it
-        )
+    try:
+        with open(folder / "log.txt", "ab") as log:
+            flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)  # Windows only
+            process = subprocess.Popen(  # nosemgrep: a fixed argument list, no shell
+                [sys.executable, "-m", "tysirai.jobs", str(folder)],
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                creationflags=flags,
+                start_new_session=sys.platform != "win32",  # it outlives the API that started it
+            )
+    except OSError as exc:
+        _write(folder, {**job, "state": "failed", "error": f"cannot start: {exc}"})
+        raise service.ServiceError(f"job {job_id} cannot start: {exc}") from exc
     # its own file: job.json is written by the process of the job from now on
     (folder / "pid").write_text(str(process.pid), encoding="ascii")
     return get(job_id)
@@ -149,8 +154,8 @@ def _folder(job_id: str) -> Path:
     return base / job_id
 
 
-def get(job_id: str) -> dict[str, Any]:
-    """A job: its record, its state, and the last lines of its log."""
+def get(job_id: str, log: bool = True) -> dict[str, Any]:
+    """A job: its record, its state, and the last lines of its log (if `log`)."""
     folder = _folder(job_id)
     job = _read(folder)
     if job["state"] in ACTIVE and not _alive(folder):
@@ -161,9 +166,17 @@ def get(job_id: str) -> dict[str, Any]:
         ended = job["state"] == "running" or (job["state"] == "queued" and late)
         if ended and not _alive(folder):
             job = {**job, "state": "failed", "error": "the process of the job ended"}
-    log = folder / "log.txt"
-    lines = log.read_text(encoding="utf-8", errors="replace").splitlines() if log.is_file() else []
-    return {**job, "log": lines[-LOG_TAIL:], "log_lines": len(lines)}
+            _write(folder, job)  # so that a cancel never signals the number of an ended process
+    if not log:
+        return job
+    tail: deque[str] = deque(maxlen=LOG_TAIL)
+    count = 0
+    if (folder / "log.txt").is_file():
+        with open(folder / "log.txt", encoding="utf-8", errors="replace") as lines:
+            for line in lines:  # line by line: a long log is never held whole
+                tail.append(line.rstrip("\n"))
+                count += 1
+    return {**job, "log": list(tail), "log_lines": count}
 
 
 def list_jobs() -> list[dict[str, Any]]:
@@ -174,28 +187,31 @@ def list_jobs() -> list[dict[str, Any]]:
     found = []
     for folder in sorted((p for p in base.iterdir() if p.is_dir()), reverse=True):
         try:
-            job = get(folder.name)
+            found.append(get(folder.name, log=False))
         except (OSError, ValueError, KeyError):
             continue  # a folder being written
-        found.append({k: v for k, v in job.items() if k != "log"})
     return found
 
 
 def cancel(job_id: str) -> dict[str, Any]:
-    """End the process of a job that is queued or running."""
+    """End the process of a job that is queued or running, with the processes it started."""
     folder = _folder(job_id)
-    job = _read(folder)
+    job = get(job_id, log=False)  # a job whose process ended is failed here, and written so
     if job["state"] not in ACTIVE:
         raise UsageError(f"job {job_id} is {job['state']}: nothing to cancel")
-    pid_file = folder / "pid"
-    if pid_file.is_file():
-        with contextlib.suppress(OSError, ValueError):  # it ended meanwhile
-            # Windows: TerminateProcess; elsewhere SIGTERM, which ends the process here
-            os.kill(int(pid_file.read_text(encoding="ascii")), signal.SIGTERM)
-    for _ in range(50):  # the process frees its lock when it ends
+    if job["state"] == "queued":  # a process that starts later reads this and ends
+        _write(folder, {**job, "state": "cancelled", "finished": _now()})
+    signalled = False
+    for _ in range(100):  # the process frees its lock when it ends
         if not _alive(folder):
             break
+        if not signalled and (folder / "pid").is_file():  # alive: the number is its own
+            with contextlib.suppress(OSError, ValueError):  # it ended meanwhile
+                _end_tree(int((folder / "pid").read_text(encoding="ascii")))
+                signalled = True
         time.sleep(0.1)
+    else:
+        raise service.ServiceError(f"job {job_id} did not end in 10 s; cancel it again")
     current = _read(folder)
     if current["state"] in ACTIVE:  # not ended on its own meanwhile
         _write(folder, {**current, "state": "cancelled", "finished": _now()})
@@ -235,6 +251,16 @@ def _follow(path: Path) -> Iterator[str]:
             if part.endswith("\n"):  # a line written in two pieces is given whole
                 yield part
                 part = ""
+
+
+def _end_tree(pid: int) -> None:
+    """End a job process and the processes it started (a converter, a data loader)."""
+    if sys.platform == "win32":
+        subprocess.run(  # nosemgrep: a fixed argument list, no shell
+            ["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, check=False
+        )
+    else:
+        os.killpg(pid, signal.SIGTERM)  # its own session: the group has the number of the job
 
 
 def _paths(value: Any) -> Any:

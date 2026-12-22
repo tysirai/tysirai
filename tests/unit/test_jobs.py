@@ -3,6 +3,7 @@ folder, one job at a time, cancel."""
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -37,6 +38,8 @@ def test_a_job_runs_its_function_in_its_own_process() -> None:
     assert job["state"] in ("queued", "running", "done")
     done = wait(job["id"], ("done", "failed"))
     assert done["state"] == "done" and done["result"], done
+    pid = int((jobs.root() / job["id"] / "pid").read_text(encoding="ascii"))
+    assert pid != os.getpid()  # not the process of the API
     assert [j["id"] for j in jobs.list_jobs()] == [job["id"]]
 
 
@@ -65,6 +68,7 @@ def test_one_job_at_a_time_and_cancel(home: Path) -> None:
         time.sleep(3)
         assert jobs.get(job["id"])["state"] == "queued"
         cancelled = jobs.cancel(job["id"])
+        assert not jobs._alive(jobs.root() / job["id"])  # ended while the queue is still taken
     assert cancelled["state"] == "cancelled"
     time.sleep(1)
     assert jobs.get(job["id"])["state"] == "cancelled"  # the process did not run it after all
