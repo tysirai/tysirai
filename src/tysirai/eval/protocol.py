@@ -498,6 +498,21 @@ class Protocol(_Strict):
         return self
 
     @property
+    def family(self) -> str:
+        """The family of the metrics, one of `tysirai.eval.metrics.card.FAMILIES`: the scorer
+        of the protocol (`tysirai.eval.scorers`)."""
+        if self.is_verification:
+            return "verification"
+        if self.is_segmentation:
+            return "segmentation"
+        if self.is_detection:
+            return "detection"
+        for family in ("vqa", "multilabel", "multiclass", "binary"):
+            if getattr(self, family) is not None:
+                return family
+        return "text" if self.text else "number"
+
+    @property
     def text(self) -> bool:
         """Text metrics (else numeric)."""
         return in_family("text", self.metrics[0])

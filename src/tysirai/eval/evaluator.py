@@ -69,6 +69,7 @@ from tysirai.devices import as_device, default_device
 from tysirai.eval.complexity import complexity
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
+from tysirai.eval.scorers import score_records
 from tysirai.nodes import oracle
 from tysirai.runs.provenance import environment
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
@@ -912,13 +913,8 @@ def _make_run(
                     sample_input = {input_name: first}
                 _write_jsonl(target, records)
             _check_training_data(model, entry, srcs, _scored_ids(records))
-            trials = protocol.score_trials(
-                [r["prediction"] for r in records], [r["label"] for r in records]
-            )
-            scores[entry.name] = trials
-            value = trials.get(protocol.primary)
-            shown = "none" if value is None else f"{value:.4f}"
-            say(f"{entry.name}: {protocol.primary} {shown} ({trials.n} of {len(records)} trials)")
+            scores[entry.name], line = score_records(protocol, entry, records)
+            say(f"{entry.name}: {line}")
             continue
         n = len(data) if limit is None else min(limit, len(data))
         cache = None
@@ -1077,94 +1073,13 @@ def _make_run(
                     crops = prefix(**{input_name: [first]})[protocol.prefix.output]
                 if isinstance(crops, torch.Tensor) and len(crops):
                     sample_input = {input_name: crops[:1].to(torch_device).clone()}
-        if protocol.is_segmentation:
-            masks = protocol.score_images(records)
-            scores[entry.name] = masks
-            value = masks.get(protocol.primary)
-            shown = "none" if value is None else f"{value:.4f}"
-            say(f"{entry.name}: {protocol.primary} {shown} ({masks.n} images)")
-            continue
-        if protocol.is_detection:
-            detections = protocol.score_detections(
-                [r["prediction"] for r in records],
-                [r["label"] for r in records],
-                {s: [r["subsets"][s] for r in records] for s in protocol.subsets},
-            )
-            scores[entry.name] = detections
-            value = detections.get(protocol.primary)
-            shown = "none" if value is None else f"{value:.4f}"
-            say(f"{entry.name}: {protocol.primary} {shown} ({detections.n} images)")
-            continue
-        if protocol.is_vqa:
-            assert protocol.vqa is not None
-            answers = protocol.score_vqa(
-                [r["prediction"] for r in records],
-                [r["label"] for r in records],
-                [r["kind"] for r in records] if protocol.vqa.kind is not None else None,
-            )
-            scores[entry.name] = answers
-            value = answers.get(protocol.primary)
-            shown = "none" if value is None else f"{value:.4f}"
-            say(f"{entry.name}: {protocol.primary} {shown} ({answers.n} questions)")
-            continue
-        if protocol.text:
-            result = protocol.score(
-                entry, [r["prediction"] for r in records], [r["label"] for r in records]
-            )
-            scores[entry.name] = result
-            say(f"{entry.name}: word accuracy {100 * result.word_accuracy:.2f} ({result.n})")
-            continue
-        if protocol.is_multilabel:
-            aurocs = protocol.score_multilabel(
-                [r["prediction"] for r in records], [r["label"] for r in records]
-            )
-            scores[entry.name] = aurocs
-            value = aurocs.get(protocol.primary)
-            shown = "none" if value is None else f"{value:.4f}"
-            say(f"{entry.name}: {protocol.primary} {shown} ({aurocs.n} of {aurocs.total} scored)")
-            continue
-        if protocol.is_multiclass:
-            single = protocol.score_multiclass(
-                [r["prediction"] for r in records], [r["label"] for r in records]
-            )
-            scores[entry.name] = single
-            value = single.get(protocol.primary)
-            shown = "none" if value is None else f"{value:.4f}"
-            say(f"{entry.name}: {protocol.primary} {shown} ({single.n} of {single.total} scored)")
-            continue
-        if protocol.binary is not None:
-            binary = protocol.score_binary(
-                [r["prediction"] for r in records],
-                [r["label"] for r in records],
-                [r["by"] for r in records] if protocol.binary.by is not None else None,
-            )
-            scores[entry.name] = binary
-            value = binary.get(protocol.primary)
-            shown = "none" if value is None else f"{value:.4f}"
-            say(f"{entry.name}: {protocol.primary} {shown} ({binary.n} of {binary.total} scored)")
-            continue
-        numbers = protocol.score_numbers(
-            [r["prediction"] for r in records],
-            [float(r["label"]) for r in records],
-            found=[r["found"] for r in records] if protocol.prefix_found else None,
-            stds=[float(r["label_std"]) for r in records] if protocol.target_std else None,
-        )
-        scores[entry.name] = numbers
-        value = numbers.get(protocol.primary)
-        shown = "none" if value is None else f"{value:.4g}"
-        say(f"{entry.name}: {protocol.primary} {shown} ({numbers.n} of {numbers.total} scored)")
+        scores[entry.name], line = score_records(protocol, entry, records)
+        say(f"{entry.name}: {line}")
     if shard is not None:
         return None
     metrics = {
         "protocol": protocol.ref,
-        "datasets": {
-            name: (
-                {"n": s.n, "word_accuracy": s.word_accuracy, "one_minus_ned": s.one_minus_ned}
-                if protocol.text
-                else s.as_dict()
-            )
-            for name, s in scores.items()
-        },
+        "datasets": {name: s.as_dict() for name, s in scores.items()},
         "averages": protocol.averages(scores),
     }
     write_json(work / "metrics.json", metrics)
