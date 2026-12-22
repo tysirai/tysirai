@@ -258,3 +258,16 @@ def test_space_card_fits_the_hub_limits(readme: Path) -> None:
     end = lines.index("---", 1)  # the front matter is between the first two delimiter lines
     meta = yaml.safe_load("\n".join(lines[1:end]))
     assert isinstance(meta["short_description"], str) and len(meta["short_description"]) <= 60
+
+
+SPACES = Path(__file__).parents[2] / "boards" / "spaces"
+
+
+@pytest.mark.parametrize("name", ["str", "age", "cxr", "face-detection", "histo", "medvqa"])
+def test_space_pages_show_the_logo(name: str) -> None:
+    """Every page loads the shared logo, and every local file it loads is published."""
+    shared = {path.name for path in (SPACES / "common").iterdir()}
+    own = {path.name for path in (SPACES / name).iterdir()}
+    loaded = publish.page_files((SPACES / name / "index.html").read_bytes())
+    assert "logo.svg" in loaded
+    assert loaded <= shared | own
