@@ -14,8 +14,8 @@
    batches it saved and resumes from them when it is started again (#460).
 5. A `run` with `stream: true` is a stream session: it does not wait for the other jobs (it
    may run for hours, from a camera), `command` gives it the live commands of `tysirai run
-   --stream` (`pause`, `resume`, `cancel`, `set NODE.ARG VALUE`, pack commands) through
-   `commands.txt` in its folder, and their answers go to its log.
+   --stream` (`pause`, `resume`, `cancel`, `set NODE.ARG VALUE`, `swap KEY VALUE`, pack
+   commands) through `commands.txt` in its folder, and their answers go to its log.
 
 Built on: filelock, subprocess, the service functions.
 """
@@ -104,6 +104,8 @@ def _alive(folder: Path) -> bool:
 def _check(kind: str, args: dict[str, Any]) -> None:
     if kind not in KINDS:
         raise UsageError(f"kind: expected one of {', '.join(KINDS)}, got {kind!r}")
+    if "stream" in args and not isinstance(args["stream"], bool):
+        raise UsageError("stream: expected true or false")
     if "progress" in args or "commands" in args or "stop" in args:
         raise UsageError("progress, commands and stop are given by the job, not as arguments")
     try:
@@ -228,7 +230,7 @@ def command(job_id: str, line: str) -> dict[str, Any]:
     job = _read(folder)
     if not _streaming(job):
         raise UsageError(f"job {job_id} is not a stream session (run with stream: true)")
-    if job["state"] != "running":
+    if job["state"] != "running" or not _alive(folder):
         raise UsageError(f"job {job_id} is {job['state']}: it takes no command")
     if not line.strip() or "\n" in line.strip() or "\r" in line:
         raise UsageError("give one command line")

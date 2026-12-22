@@ -14,7 +14,7 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient
 
-from tysirai import service
+from tysirai import jobs, service
 from tysirai.cli.main import app as cli
 from tysirai.http_api import COOKIE, create_app, token_path, write_token
 
@@ -166,3 +166,10 @@ def test_job_endpoints_refuse_what_is_not_there(client: TestClient) -> None:
     assert client.delete("/api/jobs/nope").status_code == 404
     assert client.post("/api/jobs/nope/commands", json={"line": "pause"}).status_code == 404
     assert client.post("/api/jobs/delete_all", json={}).status_code == 400
+
+
+def test_a_command_reaches_its_job(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    sent = []
+    monkeypatch.setattr(jobs, "command", lambda job_id, line: sent.append((job_id, line)) or {})
+    assert client.post("/api/jobs/j1/commands", json={"line": "pause"}).status_code == 200
+    assert sent == [("j1", "pause")]

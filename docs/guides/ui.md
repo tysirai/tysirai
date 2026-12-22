@@ -63,7 +63,7 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
    and resumes from them when it is started again.
 6. A `run` with `"stream": true` is a stream session: it does not wait for the other jobs, and
    it takes the live commands of `tysirai run --stream` (`pause`, `resume`, `cancel`,
-   `set NODE.ARG VALUE`, the commands of the packs) by
+   `set NODE.ARG VALUE`, `swap KEY VALUE`, the commands of the packs) by
    `POST /api/jobs/ID/commands` with `{"line": "pause"}`; their answers come in its log. The
    page shows these controls on the page of the session.
 

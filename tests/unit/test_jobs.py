@@ -56,6 +56,8 @@ def test_a_wrong_job_is_refused_before_it_starts() -> None:
         jobs.start("models_get", {"nmae": "x"})
     with pytest.raises(UsageError, match="progress"):
         jobs.start("evaluate", {"name": "a", "protocol": "b", "progress": "x"})
+    with pytest.raises(UsageError, match="stream"):
+        jobs.start("run", {"pipeline": "p.yaml", "stream": "false"})
     with pytest.raises(NotFoundError):
         jobs.get("../outside")
     assert jobs.list_jobs() == []
@@ -84,6 +86,7 @@ def test_a_stream_session_takes_live_commands(monkeypatch: pytest.MonkeyPatch, h
     heard: list[str] = []
 
     def fake_run(pipeline: Path, *, stream: bool = False, commands=None, **_: object) -> dict:
+        assert stream is True  # the session runs in stream mode
         for line in commands:  # as the pipeline reads them
             heard.append(line.strip())
             if line.strip() == "cancel":
@@ -123,5 +126,7 @@ def test_commands_go_only_to_stream_sessions(home: Path) -> None:
     folder.mkdir(parents=True)
     job = {"id": "s2", "kind": "run", "args": {"stream": True}, "state": "running"}
     jobs._write(folder, {**job, "created": jobs._now()})
-    with pytest.raises(UsageError, match="one command line"):
+    with pytest.raises(UsageError, match="takes no command"):  # no live process
+        jobs.command("s2", "pause")
+    with FileLock(str(folder / "alive.lock")), pytest.raises(UsageError, match="one command line"):
         jobs.command("s2", "pause\nresume")
