@@ -20,8 +20,10 @@ Built on: pydantic, pyyaml.
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from functools import cache
 from importlib.resources import files
+from types import MappingProxyType
 from typing import Annotated, Literal
 
 import yaml
@@ -49,7 +51,7 @@ class MetricCard(BaseModel):
     title: Line
     definition: Line
     """The computation, in one or two sentences."""
-    families: Annotated[list[Literal[FAMILIES]], Field(min_length=1)]  # type: ignore[valid-type]
+    families: Annotated[tuple[Literal[FAMILIES], ...], Field(min_length=1)]  # type: ignore[valid-type]
     protocol_name: Line | None = None
     """The name in a protocol, when it is not `name`."""
     pattern: Line | None = None
@@ -60,7 +62,7 @@ class MetricCard(BaseModel):
     range: tuple[float | None, float | None]
     paper_scale: float | None = None
     """Factor from the value here to the value papers print (100: a share printed in percent);
-    `None` when papers do not agree."""
+    `None` when papers do not agree or it was not checked."""
     per_sample: Line | None = None
     """The per-sample value a board resamples, when the metric is their mean."""
     aggregate: Literal["mean", "pooled", "curve"]
@@ -68,7 +70,7 @@ class MetricCard(BaseModel):
     missing: Literal["excluded", "scored"]
     built_on: Line
     reference: Line | None = None
-    aliases: list[Line] = Field(default_factory=list)
+    aliases: tuple[Line, ...] = ()
 
     def matches(self, family: str, name: str) -> bool:
         """True if a protocol of `family` names this metric `name`."""
@@ -80,7 +82,7 @@ class MetricCard(BaseModel):
 
 
 @cache
-def metric_cards() -> dict[str, MetricCard]:
+def metric_cards() -> Mapping[str, MetricCard]:
     """Every card of the package, by name: the core cards and those of the packs."""
     root = files("tysirai")
     folders = [root / "eval" / "metrics" / "cards"]
@@ -97,7 +99,7 @@ def metric_cards() -> dict[str, MetricCard]:
             if card.name != file.name.removesuffix(".yaml") or card.name in cards:
                 raise ValueError(f"{file}: the card is not named after its file, or twice")
             cards[card.name] = card
-    return cards
+    return MappingProxyType(cards)
 
 
 def card_for(family: str, name: str) -> MetricCard:

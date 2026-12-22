@@ -10,7 +10,6 @@ unit: share
 range:
 - 0
 - 1
-paper_scale: 100
 per_sample: correct
 aggregate: mean
 missing: scored

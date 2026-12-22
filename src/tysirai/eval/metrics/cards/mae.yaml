@@ -10,7 +10,6 @@ unit: target
 range:
 - 0
 - null
-paper_scale: 1
 per_sample: absolute_error
 aggregate: mean
 missing: excluded

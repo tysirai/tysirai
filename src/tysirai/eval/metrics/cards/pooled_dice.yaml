@@ -2,7 +2,7 @@ metric: metric/1
 name: pooled_dice
 version: 1
 title: Dice, pooled over the images
-definition: Dice from the sums of the pixel counts of all images.
+definition: Dice from the sums of the pixel counts of all images, with the same s = 1e-7.
 families:
 - segmentation
 direction: higher

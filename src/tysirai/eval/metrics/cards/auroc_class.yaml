@@ -6,7 +6,7 @@ definition: AUROC of the scores of one class over the samples whose label of tha
   when those samples have one label value.
 families:
 - multilabel
-pattern: auroc_(?!mean$)[a-z0-9_]+
+pattern: auroc_(?!mean(_interval)?$)[a-z0-9_]+
 direction: higher
 unit: share
 range:

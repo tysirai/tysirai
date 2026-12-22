@@ -2,7 +2,7 @@ metric: metric/1
 name: pooled_iou
 version: 1
 title: Intersection over union, pooled over the images
-definition: IoU from the sums of the pixel counts of all images.
+definition: IoU from the sums of the pixel counts of all images, with the same s = 1e-7.
 families:
 - segmentation
 direction: higher
