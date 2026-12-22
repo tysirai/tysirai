@@ -14,7 +14,7 @@ from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.schema.runtime import EdgeSpec
-from tysirai.core.types import Port, Tensor
+from tysirai.core.types import Port, Tensor, Text
 from tysirai.runtime.serve import Busy, Server
 
 
@@ -43,6 +43,44 @@ class Affine(Node):
         if self.gate is not None:
             self.gate.wait(30)
         return {"y": 2 * x + 1}
+
+
+@register_node("servetest.Bytes@1")
+class Bytes(Node):
+    """Reads three bytes per row: stricter than the graph input `features`."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", 3, dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": inputs["x"].float()}
+
+
+@register_node("servetest.Length@1")
+class Length(Node):
+    """The length of each string."""
+
+    inputs: ClassVar[dict[str, Port]] = {"q": Text("B")}
+    outputs: ClassVar[dict[str, Port]] = {"n": Tensor("B", semantic="features")}
+    rowwise: ClassVar[bool] = True
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"n": torch.tensor([float(len(q)) for q in inputs["q"]])}
+
+
+def test_a_tuple_of_strings_is_batched_as_a_list() -> None:
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"q": "text"},
+        "nodes": {"f": {"type": "servetest.Length@1", "inputs": {"q": "q"}}},
+        "outputs": {"n": "f:n"},
+        "runtime": {"edges": {"q": {"policy": "BATCH", "max": 4, "timeout_ms": 200}}},
+    }
+    words = ("a", "bb")
+    with Server(GraphModel(doc)) as server:
+        futures = [server.submit({"q": words}), server.submit({"q": ["ccc"]})]
+        answers = [f.result(30)["n"].tolist() for f in futures]
+    assert answers == [[1.0, 2.0], [3.0]]
 
 
 def model(runtime: dict[str, Any] | None = None) -> GraphModel:
@@ -240,3 +278,89 @@ def test_the_device_is_normalized_before_the_model_moves(monkeypatch: pytest.Mon
     with Server(model(), device="alias") as server:
         assert server.infer({"x": torch.ones(1, 2)})["y"].shape == (1, 2)
     assert seen == ["alias"]
+
+
+def test_the_server_puts_the_model_in_eval_mode() -> None:
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {
+            "drop": {"type": "torch.nn.Dropout", "args": {"p": 0.5}, "inputs": {"x": "x"}},
+            "head": {
+                "type": "cls.LinearHead@1",
+                "args": {"in_features": 64, "num_classes": 3},
+                "inputs": {"features": "drop:out"},
+            },
+        },
+        "outputs": {"y": "head:logits"},
+    }
+    m = GraphModel(doc).train()  # as `tysirai.build` gives it
+    x = torch.ones(1, 64)
+    expected = m.executor.node("head").fc(x)  # without dropout
+    with Server(m) as server:
+        first, second = (server.infer({"x": x}, timeout=30)["y"] for _ in range(2))
+    assert not m.training and torch.equal(first, second)
+    torch.testing.assert_close(first, expected)
+
+
+def test_a_malformed_request_is_refused_alone() -> None:
+    m = model({"edges": {"x": {"policy": "BATCH", "max": 4, "timeout_ms": 200}}})
+    with Server(m) as server:
+        for bad, why in (
+            ([1.0, 2.0], "expected a tensor"),
+            (torch.ones(2), "expected Tensor"),
+            (torch.ones(1, 2, 3), "expected Tensor"),
+        ):
+            with pytest.raises(ValueError, match=why):
+                server.submit({"x": bad})
+        assert torch.equal(
+            server.infer({"x": torch.zeros(1, 2)}, timeout=30)["y"], torch.ones(1, 2)
+        )
+
+
+def test_check_input_of_text_ragged_and_dtype() -> None:
+    from tysirai.core.types import ELLIPSIS, Chat
+    from tysirai.runtime.serve.server import _check_input
+
+    _check_input("q", Text("B"), False, ["a", "b"])
+    with pytest.raises(ValueError, match="list of strings"):
+        _check_input("q", Text("B"), False, "ab")
+    image = Tensor("B", "C", "H", "W")
+    _check_input("i", image, True, [torch.ones(3, 4, 5), torch.ones(3, 6, 7)])
+    with pytest.raises(ValueError, match="expected Tensor"):
+        _check_input("i", image, True, [torch.ones(4, 5)])
+    with pytest.raises(ValueError, match="expected a tensor"):
+        _check_input("i", image, False, [torch.ones(3, 4, 5)])  # not ragged: one tensor
+    tokens = Tensor("B", "T", dtype="int64")
+    with pytest.raises(ValueError, match="dtype int64"):
+        _check_input("t", tokens, False, torch.ones(1, 3))
+    _check_input("t", Tensor("B", ELLIPSIS), False, torch.ones(1, 2, 3, 4))
+    with pytest.raises(ValueError, match="expected Tensor"):
+        _check_input("f", Tensor("B", 3), False, torch.ones(1, 4))
+    last = Tensor("B", ELLIPSIS, 3)  # fixed sizes after `...` are checked too
+    _check_input("e", last, False, torch.ones(1, 5, 3))
+    with pytest.raises(ValueError, match="expected Tensor"):
+        _check_input("e", last, False, torch.ones(1, 5, 4))
+    with pytest.raises(ValueError, match="expected Tensor"):
+        _check_input("e", Tensor("B", 2, ELLIPSIS), False, torch.ones(1, 3, 4))
+    chat = [[{"role": "user", "content": [{"type": "text", "text": "hi"}]}]]
+    _check_input("c", Chat("B"), False, chat)
+    for bad in ("hi", ["hi"], [[{"content": "hi"}]]):
+        with pytest.raises(ValueError, match="list of chats"):
+            _check_input("c", Chat("B"), False, bad)
+
+
+def test_the_ports_of_the_reading_nodes_are_checked_too() -> None:
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {"f": {"type": "servetest.Bytes@1", "inputs": {"x": "x"}}},
+        "outputs": {"y": "f:y"},
+    }
+    with Server(GraphModel(doc)) as server:
+        with pytest.raises(ValueError, match="dtype uint8"):
+            server.submit({"x": torch.ones(1, 3)})
+        with pytest.raises(ValueError, match="expected Tensor"):
+            server.submit({"x": torch.ones(1, 4, dtype=torch.uint8)})
+        y = server.infer({"x": torch.ones(1, 3, dtype=torch.uint8)}, timeout=30)["y"]
+    assert torch.equal(y, torch.ones(1, 3))
