@@ -735,13 +735,13 @@ dataset, the metric on resamples of its samples, and the method written to `boar
 
 
 def _statistic(protocol: Protocol, metric: str) -> str | None:
-    """The family of `_RESAMPLED` or `_PER_SAMPLE` that gives the statistics of `metric` on a
-    board of `protocol`, or `None` when the board has no statistics for it."""
+    """How a board of `metric` gets its statistics: a family of `_RESAMPLED` (from the first
+    protocol: such a board has one), `per_sample` when the metric is a mean of per-sample
+    values (each protocol then gives them by its own family), or `None`."""
     family = protocol.family
     if family in _RESAMPLED and in_family(family, metric):
         return family
-    known = family in _PER_SAMPLE and in_family(family, metric)
-    return family if known and per_sample_of(metric) is not None else None
+    return None if per_sample_of(metric) is None else "per_sample"
 
 
 def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any]) -> list[str]:
@@ -870,7 +870,8 @@ def build_board(
         if len(of_model) == len(parts):
             chosen.append((name, model, of_model))
     family = _statistic(parts[0].protocol, spec.primary.metric)
-    if family in ("vqa", "multiclass"):  # paired statistics need the same samples
+    # paired statistics need the same samples
+    if family == "multiclass" or in_family("vqa", spec.primary.metric):
         problems += _different_data(chosen, parts)
     if problems:
         raise BoardError(problems, spec.name)
