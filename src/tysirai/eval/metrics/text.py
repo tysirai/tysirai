@@ -65,6 +65,16 @@ class TextScores:
     ned: tuple[float, ...]
     """Per sample: 1 - NED."""
 
+    def get(self, metric: str) -> float | None:
+        return {"word_accuracy": self.word_accuracy, "one_minus_ned": self.one_minus_ned}[metric]
+
+    def as_dict(self) -> dict[str, float | int]:
+        return {
+            "n": self.n,
+            "word_accuracy": self.word_accuracy,
+            "one_minus_ned": self.one_minus_ned,
+        }
+
 
 def score_texts(
     predictions: Sequence[str],
