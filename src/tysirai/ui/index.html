@@ -321,18 +321,42 @@ async function jobDetail(id, show) {
     const result = job.result && job.kind === "evaluate" && job.result.id
       ? el("p", {}, "Run ", el("a", {href: "#runs/" + job.result.id}, job.result.id), job.result.reused ? " (reused)" : "")
       : null;
+    // commands are taken once the session runs
+    const live = job.state === "running" && job.kind === "run" && job.args.stream ? liveControls(id) : null;
+    const focused = document.activeElement;  // the refresh must not take the command line away
+    const from = focused ? focused.selectionStart : null, to = focused ? focused.selectionEnd : null;
     show(el("p", {}, el("a", {href: "#jobs"}, "jobs"), " / ", id),
-      el("div", {class: "panel"}, el("h2", {}, job.kind + ": " + job.state),
+      el("div", {class: "panel"}, el("h2", {}, job.kind + ": " + job.state), live,
         el("p", {class: "muted"}, "Arguments: " + JSON.stringify(job.args) + ". Created " + job.created + (job.finished ? ", ended " + job.finished : "") + "."),
         active ? cancel : null, job.error ? el("p", {class: "error"}, job.error + (job.problems && job.problems.length ? "\n" + job.problems.join("\n") : "")) : null,
         result, job.result !== undefined ? json(job.result) : null),
       el("div", {class: "panel"}, el("h2", {}, "Log (" + job.log_lines + " lines, the last " + job.log.length + " shown)"), el("pre", {}, job.log.join("\n"))));
+    if (live && focused && live.contains(focused)) {
+      focused.focus();
+      if (from !== null && focused.setSelectionRange) focused.setSelectionRange(from, to);
+    }
     if (!active || mine !== shown) return;
     await new Promise(r => setTimeout(r, 2000));
     if (mine !== shown) return;
   }
 }
 function alert_(error) { main.prepend(failed(error)); }
+
+// a stream session keeps its controls across the refreshes of its page
+const controls = {};
+function liveControls(id) {
+  if (controls[id]) return controls[id];
+  const line = el("input", {placeholder: "set NODE.ARG VALUE, or a command of a pack", size: 40});
+  const said = el("span", {class: "muted"});
+  let chain = Promise.resolve();  // one command after the other: they reach the session in order
+  const send = text => chain = chain.then(async () => {
+    try { await api("jobs/" + encodeURIComponent(id) + "/commands", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({line: text})}); said.textContent = "sent: " + text; }
+    catch (e) { said.textContent = e.message; }
+  });
+  line.addEventListener("keydown", e => { if (e.key === "Enter" && line.value.trim()) { send(line.value.trim()); line.value = ""; } });
+  controls[id] = el("div", {class: "bar"}, ["pause", "resume", "cancel"].map(c => el("button", {on: {click: () => send(c)}}, c)), line, said);
+  return controls[id];
+}
 
 // --- links -----------------------------------------------------------------------------
 function links() {
