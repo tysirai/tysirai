@@ -6,7 +6,7 @@ branding:
   color: blue
 
 # Usage (docs/guides/github-action.md):
-#   - uses: tysirai/tysirai@v0.1.3
+#   - uses: tysirai/tysirai@v0.1.5
 #     with:
 #       model: tysirai/CRNN-STR@v1
 #       protocol: str/benchmark@v1
