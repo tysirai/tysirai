@@ -23,12 +23,19 @@ pip install "tysirai[vision,text]"    # STR models and str/benchmark@v1
 | `face` | OpenCV (4.14 or 5), onnxruntime, SciPy | the face nodes (detection, alignment) and the WIDER FACE labels |
 | `seg` | scipy, Pillow | HD95 of the segmentation metrics and the ISIC label reader |
 | `tracking` | supervision | face tracking in the [face demo](../packs/face/demo.md) |
+| `cxr` | scikit-learn, scikit-image, torchvision, Pillow, timm, transformers | the [chest X-ray pack](../packs/cxr/index.md): multi-label AUROC, the TorchXRayVision resizer, BiomedCLIP, CheXzero |
+| `audio` | scikit-learn, soundfile, SpeechBrain, torchaudio, transformers | the speaker models and kinship heads of the [voice pack](../packs/voice/index.md) |
+| `video` | PyAV, transformers, torchvision, Pillow | decoding clips and the VideoMAE processor ([Video nodes](../guides/video.md)) |
 | `vlm` | transformers, accelerate, torchvision, Pillow | vision-language models ([VLMs](../guides/vlm.md)), and the models loaded with transformers: the FairFace age classifier, the DINOv2 encoders |
 | `data` | datasets | reading the parquet copies of the datasets ([Datasets](../guides/data.md)) |
 | `train` | accelerate, datasets, torchvision, Pillow | `tysirai train` ([Training](../guides/training.md)) |
-| `report` | SciPy, rapidfuzz | `tysirai leaderboard build` ([Leaderboards](../reference/leaderboards.md)) |
+| `report` | SciPy, rapidfuzz, scikit-learn | `tysirai leaderboard build` ([Leaderboards](../reference/leaderboards.md)): the predictions are scored again |
 | `mcp` | the MCP SDK, Pillow | `tysirai mcp` ([MCP server](../guides/mcp.md)) |
-| `ui` | FiftyOne, datasets, rapidfuzz | `tysirai runs show` ([Prediction explorer](../guides/explorer.md)); with `face`, OpenCV 4 |
+| `ui` | FiftyOne, datasets, rapidfuzz, FastAPI, uvicorn | `tysirai runs show` ([Prediction explorer](../guides/explorer.md)) and `tysirai ui` ([Page and HTTP API](../guides/ui.md)); with `face`, OpenCV 4 |
+| `api` | FastAPI, uvicorn | `tysirai api`, the HTTP API ([Page and HTTP API](../guides/ui.md)) |
+| `onnx` | onnx, onnxscript, onnxruntime | `tysirai export` to ONNX ([Exporting a model](../guides/export.md)) |
+| `tflite` | onnx, onnxscript, onnxruntime, ai-edge-litert | `tysirai export --to tflite` ([Exporting a model](../guides/export.md)) |
+| `monitor` | xpustat | the energy counter of the device in `tysirai benchmark-latency` |
 | `mlflow` | MLflow | `tysirai train --track mlflow`: training curves in the MLflow UI ([Training](../guides/training.md), Section 3.2) |
 | `dev` | pytest, ruff, mypy, pre-commit | working on TysirAI itself |
 
@@ -93,10 +100,10 @@ shows how to use a GPU build with uv.
 
 ## 5. Checking a downloaded release
 
-From the next release on, the wheel and the source archive of each release (on PyPI and on the [GitHub release](https://github.com/tysirai/tysirai/releases)) carry a signed build provenance attestation: a [Sigstore](https://www.sigstore.dev/) signature that ties the file to the release workflow of `tysirai/tysirai` and to the commit it was built from. To check a file you downloaded:
+From 0.1.3 on, the wheel and the source archive of each release (on PyPI and on the [GitHub release](https://github.com/tysirai/tysirai/releases)) carry a signed build provenance attestation: a [Sigstore](https://www.sigstore.dev/) signature that ties the file to the release workflow of `tysirai/tysirai` and to the commit it was built from. To check a file you downloaded:
 
 ```bash
-gh attestation verify tysirai-0.1.3-py3-none-any.whl --repo tysirai/tysirai \
+gh attestation verify tysirai-0.1.5-py3-none-any.whl --repo tysirai/tysirai \
   --signer-workflow tysirai/tysirai/.github/workflows/release.yml
 ```
 

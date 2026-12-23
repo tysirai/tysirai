@@ -131,11 +131,12 @@ Runnable notebooks are in [tysirai/examples](https://github.com/tysirai/examples
 - **Leaderboards built from predictions.** Every row is a model of our organization, run by us, with its predictions and uncertainty; snapshots are citable.
 - **Old and new methods together.** Classical methods (LBP, SVM), deep models in PyTorch, JAX or ONNX, and VLMs under the same protocol.
 
-## First domains
+## Domains
 
 1. Scene text recognition: 22 STR models and 8 VLMs (zero-shot) on the 18 test sets of `str/benchmark@v1` ([Scene Text Recognition Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard)); 13 dataset cards.
 2. Age estimation: MiVOLO v2, 5 VLMs zero-shot and a FairFace age-group model on the real-age and age-group protocols of AgeDB, CACD, FG-NET and UTKFace ([results](https://github.com/tysirai/tysirai/blob/main/docs/packs/age/results.md)); 7 dataset cards and 10 protocols.
 3. Face detection: YuNet, RetinaFace MobileNet-0.25, CenterFace and Ultra-Light RFB-640 on `face/wider@v1`, the WIDER FACE validation set ([Face Detection Leaderboard](https://huggingface.co/spaces/tysirai/Face-Detection-Leaderboard)); 1 dataset card and 1 protocol.
+4. Chest X-ray, medical VQA and histopathology have boards too ([Chest X-ray](https://huggingface.co/spaces/tysirai/Chest-X-ray-Leaderboard), [Medical VQA](https://huggingface.co/spaces/tysirai/Medical-VQA-Leaderboard) and [Histopathology](https://huggingface.co/spaces/tysirai/Histopathology-Leaderboard) Leaderboards). [Stability](https://github.com/tysirai/tysirai/blob/main/docs/reference/stability.md), Section 5, lists every pack and its status.
 
 ## Contributing
 
