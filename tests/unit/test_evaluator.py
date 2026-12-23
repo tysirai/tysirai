@@ -976,3 +976,15 @@ def test_a_deprecated_dataset_warns(env: dict[str, Any]) -> None:
     path.write_text(yaml.safe_dump(card, sort_keys=False), encoding="utf-8")
     with pytest.warns(DeprecatedDatasetWarning, match="deprecated"):
         run(env)
+
+
+def test_a_label_mask_outside_its_copy_is_refused(tmp_path: Path) -> None:
+    from tysirai.eval.evaluator import EvaluationError, _check_masks
+
+    copy = tmp_path / "copy"
+    copy.mkdir()
+    card = SimpleNamespace(splits={"test": SimpleNamespace(size=1)})
+    src: Any = SimpleNamespace(copy=SimpleNamespace(root=str(copy)), card=card, split="test")
+    entry = SimpleNamespace(name="seg")
+    with pytest.raises(EvaluationError, match="is not in its copy"):
+        _check_masks(entry, [src], [tmp_path / "elsewhere.png"], None)  # type: ignore[arg-type]

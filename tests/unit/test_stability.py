@@ -1,97 +1,139 @@
-# ruff: noqa: E501
-"""The public API of docs/reference/stability.md: removing or renaming a name, argument, command or option
-fails here. Additions are allowed."""
+"""The public API of docs/reference/stability.md: removing or renaming a name, argument, command,
+option or HTTP endpoint fails here. Additions are allowed.
+
+The names are kept in `stability.json`, next to this file. After an addition, write it again:
+
+    TYSIRAI_STABILITY_UPDATE=1 pytest tests/unit/test_stability.py
+"""
 
 from __future__ import annotations
 
 import inspect
+import json
+import os
+from pathlib import Path
+from typing import Any
 
 import typer
 
-import tysirai
-from tysirai.api import rebuild_model
-from tysirai.cli.main import app
-
-PYTHON = {
-    "load": ["name", "hosts", "strict", "trust_code", "overrides"],
-    "fetch": ["name", "hosts"],
-    "evaluate": [
-        "model", "protocol", "device", "batch_size", "limit", "store", "registry",
-        "catalogs", "trust_code", "progress", "datasets", "overrides",
-    ],
-    "load_dataset": ["name", "split", "registry", "catalogs", "rehash"],
-}  # fmt: skip
-
-COMMANDS = {
-    "": ["--version"],
-    "benchmark-latency": ["--dataset", "--device", "--protocol", "--repeats", "--trust-code", "--warmup"],
-    "catalog refresh": [],
-    "catalog status": ["--json", "--offline"],
-    "data list": ["--json"],
-    "data scan": ["--json"],
-    "describe": ["--json"],
-    "evaluate": ["--batch-size", "--datasets", "--device", "--json", "--limit", "--protocol", "--set", "--trust-code"],
-    "leaderboard build": ["--json", "--out", "--runs"],
-    "mcp": ["--expose", "--http", "--port", "--root"],
-    "models check": ["--json", "--trust-code", "--weights"],
-    "models get": ["--json"],
-    "models rebuild": ["--original", "--trust-code"],
-    "render": ["--format", "--output"],
-    "runs list": ["--json"],
-    "runs merge": ["--json"],
-    "validate": ["--json", "--migrate"],
-}  # fmt: skip
+SNAPSHOT = Path(__file__).with_name("stability.json")
+HOW = "for an addition: TYSIRAI_STABILITY_UPDATE=1 pytest tests/unit/test_stability.py"
 
 
-def _keeps(function: object, names: list[str]) -> None:
-    params = list(inspect.signature(function).parameters)  # type: ignore[arg-type]
-    assert params[0] == names[0], f"{function}: the first argument is now {params[0]}"
-    missing = [n for n in names if n not in params]
-    assert not missing, f"{function}: arguments removed {missing}"
+def _args(function: Any) -> list[str]:
+    """The parameters in order; a keyword-only one (or `*args`, `**kwargs`) starts with `*`."""
+    positional = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    return [
+        name if p.kind in positional else f"*{name}"
+        for name, p in inspect.signature(function).parameters.items()
+    ]
 
 
-SERVICE = {
-    "validate": ["file"],
-    "describe": ["path"],
-    "search": ["query", "kind", "license"],
-    "catalog_item": ["name"],
-    "literature": ["topic", "dataset", "metric", "year", "status", "query", "limit"],
-    "run_details": ["run_id"],
-    "board": ["spec"],
-    "evaluate": ["name", "protocol", "device", "batch_size", "limit", "trust_code", "datasets"],
-    "export": ["name", "out", "to"],
-    "train": ["recipe", "out"],
-}
+def _python() -> dict[str, list[str]]:
+    import tysirai
+    from tysirai.api import rebuild_model
+
+    names = {n: _args(f) if callable(f := getattr(tysirai, n)) else [] for n in tysirai.__all__}
+    return {**names, "api.rebuild_model": _args(rebuild_model)}
 
 
-def test_the_service_functions_stay() -> None:
+def _service() -> dict[str, list[str]]:
     from tysirai import service
 
-    for name, args in SERVICE.items():
-        _keeps(getattr(service, name), args)
-    assert issubclass(service.NotFoundError, service.UsageError)
-    assert issubclass(service.UsageError, service.ServiceError)
+    return {
+        name: _args(f)
+        for name, f in inspect.getmembers(service, inspect.isfunction)
+        if not name.startswith("_") and f.__module__ == service.__name__
+    }
 
 
-def test_the_python_api_stays() -> None:
-    assert {"__version__", *PYTHON} <= set(tysirai.__all__)
-    for name, args in PYTHON.items():
-        _keeps(getattr(tysirai, name), args)
-    _keeps(rebuild_model, ["name", "originals", "hosts", "trust_code"])
+def _commands() -> dict[str, list[str]]:
+    from tysirai.cli.main import app
 
+    found: dict[str, list[str]] = {}
 
-def test_the_commands_and_options_stay() -> None:
-    found: dict[str, set[str]] = {}
-
-    def walk(command: object, prefix: str) -> None:
+    def walk(command: Any, prefix: str) -> None:
         # the root and the groups have options too (tysirai --version)
-        opts = {o for p in command.params for o in p.opts if o.startswith("--")}  # type: ignore[attr-defined]
-        found[prefix.strip()] = opts
+        found[prefix.strip()] = sorted(o for p in command.params for o in p.opts)
         for name, child in getattr(command, "commands", {}).items():
             walk(child, f"{prefix}{name} ")
 
     walk(typer.main.get_command(app), "")
-    for command, options in COMMANDS.items():
-        assert command in found, f"command removed: tysirai {command}".rstrip()
-        missing = set(options) - found[command]
-        assert not missing, f"tysirai {command}: options removed {sorted(missing)}"
+    return found
+
+
+def _endpoints() -> dict[str, list[str]]:
+    from fastapi.routing import APIRoute
+
+    from tysirai.http_api import create_app
+
+    # shortcut: names and arguments only, not the fields of the answers; add the response
+    # schemas when an endpoint has a documented response model
+    return {
+        f"{method} {r.path}": sorted(inspect.signature(r.endpoint).parameters)
+        for r in create_app("token").routes
+        if isinstance(r, APIRoute) and r.path.startswith("/api/")
+        for method in sorted(r.methods or ())
+    }
+
+
+def _now() -> dict[str, dict[str, list[str]]]:
+    import importlib.util
+
+    now = {"python": _python(), "service": _service(), "commands": _commands()}
+    if importlib.util.find_spec("fastapi") is not None:  # the api extra
+        now["endpoints"] = _endpoints()
+    return now
+
+
+def _removed(kept: dict[str, list[str]], now: dict[str, list[str]]) -> list[str]:
+    out = []
+    for name, args in kept.items():
+        if name not in now:
+            out.append(f"{name or '(root)'}: removed")
+        elif missing := [a for a in args if a not in now[name]]:
+            out.append(f"{name or '(root)'}: {missing} removed")
+    return out
+
+
+def _moved(kept: dict[str, list[str]], now: dict[str, list[str]]) -> list[str]:
+    """Functions whose positional arguments are no longer the first ones, in the same order."""
+    out = []
+    for name, args in kept.items():
+        before = [a for a in args if not a.startswith("*")]
+        after = [a for a in now.get(name, []) if not a.startswith("*")]
+        if name in now and after[: len(before)] != before:
+            out.append(f"{name}: {before} -> {after}")
+    return out
+
+
+def test_the_public_api_stays() -> None:
+    now = _now()
+    kept = json.loads(SNAPSHOT.read_text(encoding="utf-8"))  # checked before an update
+    removed = [f"{part} {line}" for part in now for line in _removed(kept[part], now[part])]
+    assert not removed, f"removed or renamed: {removed}; {HOW}"
+    # options and HTTP arguments are sorted names: only function signatures have an order
+    moved = [
+        f"{part} {line}" for part in ("python", "service") for line in _moved(kept[part], now[part])
+    ]
+    assert not moved, f"positional arguments moved: {moved}"
+    if os.environ.get("TYSIRAI_STABILITY_UPDATE") == "1":
+        assert "endpoints" in now, "install the api extra to write the endpoints"
+        SNAPSHOT.write_text(
+            json.dumps(now, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
+        )
+
+
+def test_a_removal_is_reported() -> None:
+    assert _removed({"a": ["x", "y"], "b": []}, {"a": ["x"]}) == ["a: ['y'] removed", "b: removed"]
+    assert _removed({"a": ["x"]}, {"a": ["x", "z"], "c": []}) == []  # additions are allowed
+    assert _moved({"f": ["a", "b", "*c"]}, {"f": ["a", "b", "x", "*d", "*c"]}) == []
+    assert _moved({"f": ["a", "b"]}, {"f": ["b", "a"]}) == ["f: ['a', 'b'] -> ['b', 'a']"]
+    assert _moved({"f": ["a", "b"]}, {"f": ["a", "x", "b"]}) != []  # inserted before b
+
+
+def test_the_service_errors_stay() -> None:
+    from tysirai import service
+
+    assert issubclass(service.NotFoundError, service.UsageError)
+    assert issubclass(service.UsageError, service.ServiceError)
