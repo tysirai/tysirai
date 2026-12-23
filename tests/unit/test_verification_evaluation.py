@@ -332,7 +332,7 @@ def test_a_run_stopped_in_the_middle_of_its_trials_scores_them_all_again(
         evaluate(
             GraphModel(MODEL), protocol, device="cpu", store=env["store"], catalogs=env["catalogs"]
         )
-    (work,) = env["store"].root.glob(".partial/*")
+    (work,) = [p for p in env["store"].root.glob(".partial/*") if p.is_dir()]  # not the lock
     assert not list(work.glob("predictions/*"))  # the trials are written once all are scored
     # an earlier attempt that kept fewer records than there are trials is scored again
     (work / "predictions").mkdir(exist_ok=True)

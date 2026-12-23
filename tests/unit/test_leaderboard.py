@@ -335,6 +335,34 @@ def test_an_unreadable_run_is_skipped(env: dict[str, Any]) -> None:  # noqa: F81
     assert len(report.rows) == 1 and report.skipped[0].startswith("0123456789abcdef")
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        {"identity": {"limit": "5"}},  # a text, not a number
+        {"identity": {"limit": True}},
+        {"complexity": {"parameters": "12"}},
+        {"model": {"overrides": ["a"]}},
+        {"shards": [{"code": "abc"}]},
+    ],
+)
+def test_check_record_refuses_a_field_of_another_type(case: dict[str, Any]) -> None:
+    from tysirai.runs.leaderboard.build import _check_record
+
+    record: dict[str, Any] = {"identity": {}, "files": {}}
+    for key, value in case.items():
+        record[key] = value if not isinstance(value, dict) else {**record.get(key, {}), **value}
+    with pytest.raises(ValueError, match=rf"the field {next(iter(case))}\b"):
+        _check_record(record)
+
+
+def test_check_record_refuses_a_reuse_with_another_type() -> None:
+    from tysirai.runs.leaderboard.build import _check_record
+
+    _check_record({"identity": {}, "files": {}}, [{"name": "lab/m@v1", "provenance": {}}])
+    with pytest.raises(ValueError, match="the field provenance of the model section of a reuse"):
+        _check_record({"identity": {}, "files": {}}, [{"provenance": "x"}])
+
+
 def test_a_run_whose_record_has_a_field_of_another_type_is_skipped(
     env: dict[str, Any],  # noqa: F811
 ) -> None:

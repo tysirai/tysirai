@@ -274,17 +274,32 @@ def _framework(run: Run) -> Version:
 
 
 class _Section(BaseModel):
-    model_config = ConfigDict(extra="allow")
+    model_config = ConfigDict(extra="allow", strict=True)
 
 
 class _ModelSection(_Section):
     name: str | None = None
     provenance: dict[str, Any] | None = None
+    overrides: dict[str, Any] | None = None
 
 
 class _Identity(_Section):
     tysirai: str | None = None
     limit: int | None = None
+    protocol: dict[str, Any] | None = None
+    model: dict[str, Any] | None = None
+    data: list[dict[str, Any]] | None = None
+
+
+class _Complexity(_Section):
+    parameters: int | None = None
+    weights_bytes: int | None = None
+    flops: int | float | None = None
+    flops_counter: str | None = None
+
+
+class _Shard(_Section):
+    code: dict[str, Any] | None = None
 
 
 class _Record(_Section):
@@ -297,21 +312,27 @@ class _Record(_Section):
     files: dict[str, str]
     finished: str | None = None
     oracles: list[str] | None = None
-    complexity: dict[str, Any] | None = None
+    complexity: _Complexity | None = None
     leak_check: dict[str, dict[str, Any]] | None = None
     metric_cards: dict[str, str] | None = None
     code: dict[str, Any] | None = None
-    shards: list[dict[str, Any]] | None = None
+    shards: list[_Shard] | None = None
 
 
-def _check_record(record: dict[str, Any]) -> None:
-    """Raise `ValueError` naming the first field of `record` that the build cannot read."""
-    try:
-        _Record.model_validate(record)
-    except ValidationError as exc:
-        error = exc.errors()[0]
-        where = ".".join(str(x) for x in error["loc"])
-        raise ValueError(f"the field {where} of run.json: {error['msg']}") from None
+def _check_record(record: dict[str, Any], models: Sequence[dict[str, Any]] = ()) -> None:
+    """Raise `ValueError` naming the first field of `record`, or of the model sections of the
+    models that reused the run, that the build cannot read."""
+    checks: list[tuple[type[_Section], dict[str, Any], str]] = [
+        (_Record, record, "run.json"),
+        *((_ModelSection, m, "the model section of a reuse") for m in models),
+    ]
+    for schema, value, where in checks:
+        try:
+            schema.model_validate(value)
+        except ValidationError as exc:
+            error = exc.errors()[0]
+            field = ".".join(str(x) for x in error["loc"])
+            raise ValueError(f"the field {field} of {where}: {error['msg']}") from None
 
 
 def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
@@ -329,7 +350,7 @@ def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
             try:
                 run = store.get(rid)
                 if run is not None:
-                    _check_record(run.record)
+                    _check_record(run.record, run.models[1:])
             except (RunError, OSError, ValueError) as exc:
                 skipped.append(f"{rid}: {exc}")
                 continue

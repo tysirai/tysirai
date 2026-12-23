@@ -161,3 +161,11 @@ def test_kind_follows_the_family_of_the_metric_cards(path: str, shown: str | Non
             kind(protocol)
     else:
         assert kind(protocol) == shown
+
+
+def test_kind_reads_the_family_not_the_metric_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.eval.protocol import Protocol
+
+    protocol = Protocol.load(Path(__file__).parents[2] / "catalog/protocols/age/agedb-v1.yaml")
+    monkeypatch.setattr(Protocol, "family", property(lambda self: "text"))
+    assert kind(protocol) == "text"  # `mae` would give `number` by its name
