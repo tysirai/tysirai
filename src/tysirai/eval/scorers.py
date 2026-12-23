@@ -5,8 +5,9 @@ A scorer scores one dataset of a protocol from its prediction records, the lines
 scorer of the protocol and holds no branch per kind of protocol for scoring; the arithmetic
 stays in `tysirai.eval.metrics`, unchanged.
 
-The records of a batch are made from the outputs of the model by the evaluator, which runs
-the model (device, prefix, oracles): one function per family, in its table `_RECORDS`.
+The records are made from the outputs of the model by the evaluator, which runs the model
+(device, prefix, oracles): one function per family, in its table `_RECORDS` (batch by batch)
+or `_DATASET_RECORDS` (from a whole dataset: the trials of a verification protocol).
 
 shortcut: the per-sample values of the boards are still branches of the board build (issue
 #485, step 3).

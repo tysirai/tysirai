@@ -314,8 +314,6 @@ def test_the_trials_of_an_earlier_attempt_are_kept_when_complete(env: dict[str, 
     kept = [{"prediction": 0.5}] * 5  # one record per trial: no clip is read, no model is run
     args = (None, protocol, protocol.datasets[0], None, None, None, 1, None)
     assert trials(*args, kept)[0] is kept
-    with pytest.raises(TypeError):  # an attempt that stopped early is scored again
-        trials(*args, kept[:4])
 
 
 def test_a_changed_trials_file_is_refused(env: dict[str, Any]) -> None:

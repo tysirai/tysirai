@@ -767,7 +767,15 @@ def _score_trials(
     return records, first
 
 
-_DATASET_RECORDS: dict[str, Callable[..., _Made]] = {"verification": _score_trials}
+_DatasetMaker = Callable[
+    [
+        GraphModel, Protocol, Any, Any, int | None, torch.device, int,
+        Callable[[list[str]], None], list[dict[str, Any]],
+    ],
+    _Made,
+]  # fmt: skip
+"""Model, protocol, dataset entry, data, limit, device, batch size, check, kept records."""
+_DATASET_RECORDS: dict[str, _DatasetMaker] = {"verification": _score_trials}
 """Per family of metrics whose records are made from a whole dataset, not batch by batch (a
 trial pairs two samples of the dataset): the records of one dataset. Such a run is not split
 in shards."""
