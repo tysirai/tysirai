@@ -335,6 +335,18 @@ def test_an_unreadable_run_is_skipped(env: dict[str, Any]) -> None:  # noqa: F81
     assert len(report.rows) == 1 and report.skipped[0].startswith("0123456789abcdef")
 
 
+def test_a_run_whose_record_has_a_field_of_another_type_is_skipped(
+    env: dict[str, Any],  # noqa: F811
+) -> None:
+    as_published(env)
+    made = run(env)
+    record = json.loads((made.path / "run.json").read_text(encoding="utf-8"))
+    record["metric_cards"] = {name: 1 for name in record.get("metric_cards") or {"x": 1}}
+    (made.path / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(BoardError, match=rf"no run.*skipped {made.id}: the field metric_cards\."):
+        build(env, env["tmp"] / "board")
+
+
 @pytest.mark.parametrize(
     ("changes", "message"),
     [

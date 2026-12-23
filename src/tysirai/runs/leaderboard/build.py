@@ -70,6 +70,7 @@ from typing import Any
 
 from filelock import FileLock
 from packaging.version import InvalidVersion, Version
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 from tysirai.catalog.cards import Cluster, DatasetCard
@@ -272,6 +273,47 @@ def _framework(run: Run) -> Version:
         return Version("0")
 
 
+class _Section(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class _ModelSection(_Section):
+    name: str | None = None
+    provenance: dict[str, Any] | None = None
+
+
+class _Identity(_Section):
+    tysirai: str | None = None
+    limit: int | None = None
+
+
+class _Record(_Section):
+    """The fields of a run record that the board build reads, with their types; `check_run`
+    has already checked `identity` and `files` as mappings."""
+
+    identity: _Identity
+    model: _ModelSection | None = None
+    protocol: str | None = None
+    files: dict[str, str]
+    finished: str | None = None
+    oracles: list[str] | None = None
+    complexity: dict[str, Any] | None = None
+    leak_check: dict[str, dict[str, Any]] | None = None
+    metric_cards: dict[str, str] | None = None
+    code: dict[str, Any] | None = None
+    shards: list[dict[str, Any]] | None = None
+
+
+def _check_record(record: dict[str, Any]) -> None:
+    """Raise `ValueError` naming the first field of `record` that the build cannot read."""
+    try:
+        _Record.model_validate(record)
+    except ValidationError as exc:
+        error = exc.errors()[0]
+        where = ".".join(str(x) for x in error["loc"])
+        raise ValueError(f"the field {where} of run.json: {error['msg']}") from None
+
+
 def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
     """Every readable run of the stores, and the folders that are not.
 
@@ -286,6 +328,8 @@ def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
         for rid in store.ids():
             try:
                 run = store.get(rid)
+                if run is not None:
+                    _check_record(run.record)
             except (RunError, OSError, ValueError) as exc:
                 skipped.append(f"{rid}: {exc}")
                 continue
@@ -862,6 +906,8 @@ def _metric_cards(run: Run, protocol: Protocol) -> dict[str, str]:
     """The metric cards that scored `run`, as its record lists them. A run made before the
     record listed them was scored with version 1 of each card: the cards described the code as
     it was."""
+    # shortcut: an absent field means version 1 of each card; look at this again when a card
+    # first reaches version 2 (a run made before the field was then scored with version 1 still)
     return run.record.get("metric_cards") or {
         name: f"{card_for(protocol.family, name).name}@1" for name in protocol.metrics
     }
@@ -1000,8 +1046,8 @@ def build_board(
     family = _statistic(parts[0].protocol, spec.primary.metric)
     problems += _different_data(chosen, parts)  # rows ranked together read the same data
     problems += _different_cards(chosen, parts)  # and are scored by the same metric cards
-    if problems:
-        raise BoardError(problems, spec.name)
+    if problems:  # a skipped run may be why a model has none
+        raise BoardError(problems + [f"skipped {why}" for why in skipped], spec.name)
     rows = [
         _row(name, model, model_runs, parts, spec, averaged, weights)
         for name, model, model_runs in chosen
