@@ -1,5 +1,4 @@
-"""HTTP API: the service functions over HTTP, for programs and the page of `tysirai ui`
-(TYSIR.md decision 62).
+"""HTTP API: the service functions over HTTP, for programs and the page of `tysirai ui`.
 
     tysirai api [--port 8000] [--host 127.0.0.1]
 
@@ -85,7 +84,7 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
     app = FastAPI(
         title="TysirAI",
         version=__version__,
-        description="The service functions of TysirAI (TYSIR.md decision 62).",
+        description="The service functions of TysirAI.",
     )
 
     def allowed(given: str | None) -> bool:

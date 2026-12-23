@@ -530,7 +530,7 @@ def _check_training_data(
     model: GraphModel, entry: Any, srcs: list[SplitSource], ids: list[str]
 ) -> None:
     """Refuse a run whose scored samples `ids` are in the training data of the model, as its
-    card names it by benchmark and part (`TYSIR.md` 5.4.4, item 6). Sample ids are unique within
+    card names it by benchmark and part. Sample ids are unique within
     a card, so an official part is the set of the ids of its split."""
     from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 

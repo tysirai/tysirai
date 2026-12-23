@@ -1,4 +1,4 @@
-"""Face detection and alignment nodes (TYSIR.md decision 31; PLAN.md step D1).
+"""Face detection and alignment nodes.
 
 `face.YuNetDetector@1` runs YuNet through OpenCV's `FaceDetectorYN` and keeps one face per
 image; `face.Align5@1` maps the 5 landmarks to a template with a similarity transform and crops

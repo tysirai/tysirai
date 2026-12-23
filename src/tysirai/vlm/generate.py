@@ -47,7 +47,7 @@ class External(Node):
     the answer; `dtype` is the dtype of the weights (`float32`, `bfloat16`, `float16`);
     `padding_side` is the side the processor pads a batch on (`left` for generation).
     `engine` is `transformers`; serving engines (vLLM, SGLang) come later through the
-    `runtime` section (TYSIR.md 7.6).
+    `runtime` section.
 
     `input_mode` says how the conversations reach the model:
 

@@ -1,4 +1,4 @@
-"""Link policies of the stream executor (TYSIR.md 7.4).
+"""Link policies of the stream executor.
 
 A link is a bounded buffer between a producer key and one consumer. `FIFO` is lossless with
 back-pressure, `LIFO` keeps the newest items and counts what it drops, `CONSTANT` holds the last

@@ -160,7 +160,7 @@ and ASTER-STR was not checked against the date of the file. For the grey input o
 differing images of SVHN, COCO-Text-V2, curve and multi-oriented are all RGB, and their grey
 image is the same read directly or through RGB.
 
-`tests/fidelity/test_str_dtr.py` keeps these comparisons as a test (TYSIR.md 10.2): the shares
+`tests/fidelity/test_str_dtr.py` keeps these comparisons as a test: the shares
 of the two tables, rounded down to 0.1 point, are floors in `tests/fidelity/str_dtr.yaml`, each
 with its cause, and a run below a floor fails. The test needs the runs and DTR's prediction
 files, which are not public, so it runs on the lab GPU server

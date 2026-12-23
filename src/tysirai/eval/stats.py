@@ -1,4 +1,4 @@
-"""Confidence intervals and rank groups by bootstrap (TYSIR.md 9.4.5, items 1 and 2).
+"""Confidence intervals and rank groups by bootstrap.
 
 The value of a row is the unweighted mean, over datasets, of a per-sample metric (word
 accuracy is the mean of 0 and 1 values). The bootstrap resamples the samples of each dataset

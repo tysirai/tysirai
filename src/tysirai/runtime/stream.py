@@ -1,4 +1,4 @@
-"""Stream executor (TYSIR.md 7.1, 7.2, 7.4 and 7.5; decision 40).
+"""Stream executor.
 
 The nodes of a graph are grouped into executors, one thread each (by default one executor per
 node). Inside an executor, nodes run in topological order with direct values; between

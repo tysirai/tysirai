@@ -1,6 +1,6 @@
 """Loader of DTR `PipelineConfig` files (DeepTextRecognition, 2026).
 
-`from_dtr` converts a DTR configuration into a `graph/1` document (TYSIR.md, Appendix A.9):
+`from_dtr` converts a DTR configuration into a `graph/1` document:
 
 1. `modules[name]` becomes `nodes[name]`: the type `DeepTextRecognition.X` (or a dotted path
    ending in `X`) becomes `str.X@1`; `torch.nn` classes keep their path. `config.args`

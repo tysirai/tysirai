@@ -3,7 +3,7 @@
     python scripts/release_check.py catalog/boards/str.yaml --runs RUNS [--runs RUNS2]
                                     [--published DIR | --revision main] [--repo ORG/NAME]
 
-TYSIR.md 5.10, item 4: before a release, the board is built again with the new framework
+Before a release, the board is built again with the new framework
 version, from the same runs, and must give the same rows. The published board is a folder
 (`--published`) or a revision of its results dataset on Hugging Face (`--revision`, default
 `main`; the dataset is `tysirai/<NAME>-Leaderboard-results` unless `--repo` is given).

@@ -21,7 +21,8 @@
   table { border-collapse: collapse; width: 100%; background: #fff; border: 1px solid var(--line); }
   th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
   th { background: #eef1f6; font-weight: 600; position: sticky; top: 0; }
-  tr.link { cursor: pointer; } tr.link:hover td { background: #f0f4fc; }
+  tr.link { cursor: pointer; } tr.link:hover td, tr.link:focus td { background: #f0f4fc; }
+  @media (max-width: 700px) { table { display: block; overflow-x: auto; } }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
   .muted { color: var(--muted); } .error { color: #b3261e; white-space: pre-wrap; }
   .panel { background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; margin-top: 14px; }
@@ -62,6 +63,7 @@ const main = document.getElementById("main");
 
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
+  if (attrs && attrs.placeholder && !attrs["aria-label"]) node.setAttribute("aria-label", attrs.placeholder);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (k === "on") for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
     else if (k === "class") node.className = v;
@@ -90,7 +92,8 @@ function loading() { return el("p", {class: "muted"}, "loading..."); }
 
 function table(columns, rows, onClick) {
   const head = el("tr", {}, columns.map(c => el("th", {class: c.num ? "num" : ""}, c.title)));
-  const body = rows.map(r => el("tr", onClick ? {class: "link", on: {click: () => onClick(r)}} : {},
+  const open = r => e => { if (e.type === "click" || e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(r); } };
+  const body = rows.map(r => el("tr", onClick ? {class: "link", tabindex: 0, role: "link", on: {click: open(r), keydown: open(r)}} : {},
     columns.map(c => { const v = c.value(r); return el("td", {class: c.num ? "num" : ""}, v instanceof Node ? v : (v ?? "")); })));
   return rows.length ? el("table", {}, el("thead", {}, head), el("tbody", {}, body))
                      : el("p", {class: "muted"}, "nothing to show");
@@ -382,7 +385,8 @@ function route() {
   const [view, ...rest] = path.split("/");
   routeQuery = new URLSearchParams(query || "");
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("on", a.getAttribute("href") === "#" + view);
-  (views[view] || catalog)(rest.map(decodeURIComponent).join("/"));
+  const decode = s => { try { return decodeURIComponent(s); } catch { return s; } };  // a hand-typed % is kept
+  (views[view] || catalog)(rest.map(decode).join("/"));
 }
 window.addEventListener("hashchange", route);
 Promise.all([api("health"), api("catalog").catch(() => null)]).then(([h, c]) => {

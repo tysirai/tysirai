@@ -1,4 +1,4 @@
-"""MCP server: TysirAI models and catalogs as tools for agent frameworks (TYSIR.md 7.7).
+"""MCP server: TysirAI models and catalogs as tools for agent frameworks.
 
     tysirai mcp --root FOLDER [--root FOLDER2] [--http [--port 8000]]
 
@@ -22,7 +22,7 @@ Tools of the first version:
    TensorFlow Lite in the background, checked on its fidelity set, into `exports/<job>/` under
    the first root; `run_status` reads its progress and its manifest.
 
-9. `literature`: the results that papers report on a topic (TYSIR.md 9.5), by dataset, metric,
+9. `literature`: the results that papers report on a topic, by dataset, metric,
    year, status or words, each with its paper, its source, its `checked` flag and, when a
    board has the model, our value. The values are copied from papers, not run here.
 
@@ -225,7 +225,7 @@ class Tools:
         document: dict[str, Any] | None = None,
         slots: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        """Build a stack from its components (TYSIR.md 5.8): a stack file under a root, or the
+        """Build a stack from its components: a stack file under a root, or the
         document, with `slots` filled by pinned models or model folders under the roots. A
         valid stack is kept as `stack:<server>-N` for `run`; its ports and its components (with
         their licenses) are returned. An invalid one gives its errors."""
@@ -341,8 +341,8 @@ class Tools:
     def stream_start(
         self, path: str, device: str | None = None, slots: dict[str, str] | None = None
     ) -> dict[str, Any]:
-        """Run a pipeline file under the roots in `stream` mode, in the background (TYSIR.md
-        7.7, item 9.2). Its source reads a file under the roots or a local camera; its sinks
+        """Run a pipeline file under the roots in `stream` mode, in the background.
+        Its source reads a file under the roots or a local camera; its sinks
         (JSONL and video) write into `streams/<session>/` under the first root, under the file
         names they give. One session runs at a time: they share the device."""
         from tysirai.core.schema import SchemaError, read_raw
@@ -1077,7 +1077,7 @@ def build_server(
 
 def model_tool(tools: Tools, name: str) -> tuple[Callable[..., Any], str, str]:
     """A tool for one pinned model: the function, its name and its description. The input and
-    output schemas come from the ports of the graph (TYSIR.md 7.7, item 4)."""
+    output schemas come from the ports of the graph."""
     from typing import Annotated
 
     from pydantic import Field

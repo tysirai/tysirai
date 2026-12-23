@@ -88,7 +88,7 @@ class TrainingData(_Strict):
     role: Literal["train", "validation", "pretrain", "finetune"] = "train"
     version: str | None = None
     benchmark: NonEmpty | None = None
-    """The benchmark whose part the model was trained on (`TYSIR.md` 5.4.4), for example
+    """The benchmark whose part the model was trained on, for example
     `isic/isic2018-official@v1`; the evaluator refuses a test on these samples."""
     part: NonEmpty | None = None
     """The part of the benchmark, for example `train`; needs `benchmark`."""
@@ -176,7 +176,7 @@ class Rebuild(_Strict):
 
 
 ModelType = Literal["classical", "specialized", "foundation", "vlm", "llm", "generalist", "hybrid"]
-"""Values of the `model_type` facet (TAXONOMY.md, Section 3): classical, a model of one task,
+"""Values of the `model_type` facet: classical, a model of one task,
 a foundation model, a vision-language model, a language model, a generalist model, or a model
 with classical and deep parts."""
 
@@ -213,10 +213,10 @@ class ModelCard(_Strict):
     """The taxonomy record, derived from the graph. Absent in a card read from `model-card/2`
     or older: `check_card` derives it."""
     blueprint_note: Line | None = None
-    """Why the model does not fit the blueprint of its task, when it does not (TYSIR.md 5.9.3,
-    item 2): a model that does not fit is allowed and marked, never hidden."""
+    """Why the model does not fit the blueprint of its task, when it does not: a model that does
+    not fit is allowed and marked, never hidden."""
     model_type: ModelType = "specialized"
-    """The `model_type` facet of the taxonomy (TAXONOMY.md, Section 3)."""
+    """The `model_type` facet of the taxonomy."""
     external: list[ExternalModel] = Field(default_factory=list)
     """Models that `external` nodes load from their own repositories (VLMs): every such node
     of the graph must load one of them, at that commit."""

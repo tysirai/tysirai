@@ -261,7 +261,7 @@ class DatasetEntry(_Strict):
     """A split of the card, or several splits read one after the other as one set."""
     group: NonEmpty
     benchmark: NonEmpty | None = None
-    """The benchmark that defines the scored samples (`TYSIR.md` 5.4.4), for example
+    """The benchmark that defines the scored samples, for example
     `isic/isic2018-official@v1`: its `test` part of fold 0 must be the official split `split`
     of `dataset`."""
     label_map: dict[str, str] = Field(default_factory=dict)

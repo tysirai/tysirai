@@ -1,4 +1,4 @@
-"""Jobs: the long service functions, each in its own process (TYSIR.md decision 62, #495).
+"""Jobs: the long service functions, each in its own process (#495).
 
 1. A job is a folder `<home>/jobs/<id>/` (`TYSIRAI_HOME`) with `job.json` (kind, arguments,
    state, result or error) and `log.txt` (the progress lines and everything the function
