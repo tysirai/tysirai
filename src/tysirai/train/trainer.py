@@ -47,6 +47,9 @@ import hashlib
 import json
 import math
 import os
+import tempfile
+import types
+import zipfile
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -244,6 +247,25 @@ def train(
         before = len(rows)
         rows = _filter_targets(rows, model, recipe, input_name)
         say(f"filter_targets: kept {len(rows)} of {before} samples")
+    frozen = _freeze(model, recipe.freeze)
+    features: dict[str, torch.Tensor] | None = None
+    rest: list[str] = []
+    if frozen:
+        plan = _prefix(model, frozen, input_name, recipe)
+        if isinstance(plan, str):
+            say(f"feature cache: off, {plan}")
+        else:
+            boundary, rest = plan
+            model.to(accelerator.device)
+            with accelerator.main_process_first():  # the main process writes the cache file
+                found = _prefix_features(
+                    model, frozen, boundary, rows, recipe, input_name, device_batch,
+                    accelerator.device, say,
+                )  # fmt: skip
+            if isinstance(found, str):
+                say(f"feature cache: off, {found}")
+            else:
+                features = found
     batches_per_epoch = len(rows) // recipe.batch_size
     if batches_per_epoch == 0:
         raise TrainingError(f"{len(rows)} samples: fewer than one batch of {recipe.batch_size}")
@@ -253,9 +275,12 @@ def train(
     optimizer = _optimizer(recipe, model)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, _lr_factor(recipe, total))
     # the wrapped module returns the loss scores, so DDP averages the gradients of the step
-    model, optimizer, schedule = accelerator.prepare(
-        _Scores(model, input_name, recipe.loss.logits), optimizer, schedule
+    wrapped: torch.nn.Module = (
+        _Scores(model, input_name, recipe.loss.logits)
+        if features is None
+        else _Rest(model, rest, recipe.loss.logits)
     )
+    model, optimizer, schedule = accelerator.prepare(wrapped, optimizer, schedule)
     inner: GraphModel = accelerator.unwrap_model(model).model
 
     step = 0
@@ -321,10 +346,15 @@ def train(
                 for start in range(0, share, device_batch):
                     few = mine[start : start + device_batch]
                     batch = rows[few]
-                    images = _to(
-                        _images(batch[recipe.data.media], recipe, inner, input_name, few, epoch),
-                        accelerator.device,
-                    )
+                    if features is None:
+                        images = _to(
+                            _images(
+                                batch[recipe.data.media], recipe, inner, input_name, few, epoch
+                            ),
+                            accelerator.device,
+                        )
+                    else:  # the outputs of the frozen nodes, read from the cache
+                        images = {r: t[few].to(accelerator.device) for r, t in features.items()}
                     last_part = start + device_batch >= share
                     # the gradients are averaged over the processes once, at the last batch
                     with contextlib.ExitStack() as syncing:
@@ -440,6 +470,136 @@ class _Scores(torch.nn.Module):
 
     def forward(self, images: Any) -> Any:
         return self.model.executor.run({self.input_name: images})["values"][self.logits]
+
+
+class _Rest(torch.nn.Module):
+    """The loss scores from the cached outputs of the frozen nodes: the other nodes only."""
+
+    def __init__(self, model: GraphModel, rest: list[str], logits: str) -> None:
+        super().__init__()
+        self.model, self.rest, self.logits = model, rest, logits
+
+    def forward(self, values: dict[str, torch.Tensor]) -> Any:
+        values = dict(values)
+        for name in self.rest:
+            self.model.executor.step(name, values)
+        return values[self.logits]
+
+
+def _freeze(model: GraphModel, names: list[str]) -> list[str]:
+    """Stop training the nodes `names`: no gradients, and eval mode for the whole run."""
+    unknown = sorted(set(names) - set(model.graph.nodes))
+    if unknown:
+        raise TrainingError(f"freeze: the graph has no node {unknown}")
+    built = [n for n in model.executor.order if n in names]  # a node nobody reads is not built
+    for name in built:
+        node = model.executor.node(name)
+        node.requires_grad_(False)
+        node.eval()
+        # kept in eval mode when the model is set to train (dropout off, batch statistics kept)
+        node.train = types.MethodType(  # type: ignore[method-assign]
+            lambda self, mode=True: torch.nn.Module.train(self, False), node
+        )
+    return built
+
+
+def _prefix(
+    model: GraphModel, frozen: list[str], input_name: str, recipe: Recipe
+) -> tuple[list[str], list[str]] | str:
+    """The outputs of the frozen nodes that the other nodes read, and the other nodes in their
+    order; or why the outputs of the frozen nodes cannot be cached."""
+    if recipe.data.augment is not None:
+        return "the training rows are augmented"
+    graph = model.graph
+    for name in frozen:
+        for ref in graph.nodes[name].inputs.values():
+            if ":" in ref and ref.partition(":")[0] not in frozen:
+                return f"the frozen node {name!r} reads {ref!r}, an output of a trained node"
+    rest = [n for n in model.executor.order if n not in frozen]
+    boundary: list[str] = []
+    for name in rest:
+        for ref in graph.nodes[name].inputs.values():
+            if ":" not in ref:
+                return f"the trained node {name!r} reads the input {ref!r}"
+            if ref.partition(":")[0] in frozen and ref not in boundary:
+                boundary.append(ref)
+    if recipe.loss.logits.partition(":")[0] in frozen or not boundary:
+        return "no trained node lies between the frozen nodes and the loss"
+    return boundary, rest
+
+
+def _prefix_features(
+    model: GraphModel,
+    frozen: list[str],
+    boundary: list[str],
+    rows: Any,
+    recipe: Recipe,
+    input_name: str,
+    batch: int,
+    device: Any,
+    say: Callable[[str], None],
+) -> dict[str, torch.Tensor] | str:
+    """The outputs `boundary` of the frozen nodes on every training row, in row order: from
+    `TYSIRAI_CACHE/features/` when the same nodes, weights and rows were seen before, else
+    computed in float32 and saved there. Rows without a fingerprint (a dataset given in
+    memory without one) are computed for this run only."""
+    from tysirai.eval.evaluator import weights_hash
+    from tysirai.eval.prefix_cache import prefix_key
+    from tysirai.hosts.config import cache_dir
+
+    executor = model.executor
+    nodes = torch.nn.ModuleDict({executor.keys[n]: executor.node(n) for n in frozen})
+    fingerprint = getattr(rows, "_fingerprint", None)
+    key = prefix_key(
+        {n: model.document.nodes[n].model_dump(mode="json") for n in frozen},
+        {n: model.graph.nodes[n].node_type.name for n in frozen},
+        {"outputs": boundary, "media": recipe.data.media, "resize": recipe.data.resize},
+        {"rows": fingerprint},
+        torch.device(device).type,
+        weights=weights_hash(nodes),
+    )
+    path = cache_dir() / "features" / f"prefix-{key}.npz"
+    if fingerprint is not None and path.is_file():
+        try:
+            with np.load(path, allow_pickle=False) as saved:
+                found = {ref: torch.from_numpy(saved[f"arr_{i}"]) for i, ref in enumerate(boundary)}
+            if all(len(t) == len(rows) for t in found.values()):
+                say(f"feature cache: read {len(rows)} rows ({path.name})")
+                return found
+        except (OSError, EOFError, ValueError, KeyError, zipfile.BadZipFile):
+            pass  # unreadable: computed again, and replaced by a whole file
+    parts: dict[str, list[torch.Tensor]] = {ref: [] for ref in boundary}
+    with torch.no_grad():  # not inference mode: the trained nodes take these as inputs
+        for start in range(0, len(rows), batch):
+            images = _to(
+                _images(rows[start : start + batch][recipe.data.media], recipe, model, input_name),
+                device,
+            )
+            values: dict[str, Any] = {input_name: images}
+            for name in frozen:
+                executor.step(name, values)
+            for ref in boundary:
+                value = values[ref]
+                if not isinstance(value, torch.Tensor) or value.shape[0] != len(images):
+                    return f"{ref} is not a tensor with one row per image"
+                parts[ref].append(value.float().cpu())
+    try:
+        found = {ref: torch.cat(chunks) for ref, chunks in parts.items()}
+    except RuntimeError:
+        return "the outputs of the frozen nodes differ in shape between batches"
+    say(f"feature cache: computed {len(rows)} rows")
+    if fingerprint is None:
+        return found
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, tmp = tempfile.mkstemp(suffix=".npz", prefix=f".{key}.", dir=path.parent)
+    try:  # one staging file per call, written whole, then renamed
+        with os.fdopen(handle, "wb") as stream:
+            np.savez(stream, *[found[ref].numpy() for ref in boundary])  # arr_0, arr_1, ...
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return found
 
 
 def _check_finite(model: torch.nn.Module, step: int, accelerator: Any) -> None:

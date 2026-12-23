@@ -131,6 +131,18 @@ seeds: [42, 43, 44, 45, 46]
 7. **Test parts.** A `val` split that is the test part of a benchmark of the catalog, for example the `test` split of a card whose official benchmark tests on it, is refused, because `select` would choose the epoch on the test samples. `data.val_on_test: true` allows it; the recipe, recorded in `recipe.json`, marks the run. A probe recipe (section 7) has the same check and flag.
 8. **Seeds.** With `seeds`, each seed runs as a recipe with that `seed` into its own folder `<out>/seed-<seed>/`. The seed fixes the order of the samples, the augmentation draws and the new weights.
 
+### 1.4 Frozen nodes and the feature cache
+
+```yaml
+freeze: [backbone]                  # graph nodes whose weights are not trained
+```
+
+1. **Frozen nodes.** The nodes in `freeze` keep their weights (new, loaded or pretrained, as `init` gives them) and run in eval mode for the whole run, so their dropout is off and their batch norm uses its running statistics. A name that is not a node of the graph stops the run.
+2. **Feature cache.** When the frozen nodes are the first part of the graph, their outputs are computed once per training row and the trained nodes read them from there at every step. The first part means: the frozen nodes read only the graph input and each other, no trained node reads the graph input, and at least one trained node lies between them and `loss.logits`. The run says `feature cache: computed N rows` or `feature cache: read N rows`.
+3. **Key.** The outputs are saved in `TYSIRAI_CACHE/features/prefix-<key>.npz` (`TYSIRAI_CACHE` defaults to the user cache folder of the platform). The key is the hash of the frozen nodes (their entries in the graph and their resolved types), the hash of their weights, the outputs read from them, the fingerprint of the training rows, `media`, `resize` and the device type. A change to any of these computes the outputs again into a new file; an unreadable file is computed again. Rows without a fingerprint (a dataset in memory that has none) are kept for this run only.
+4. **When it is off.** The cache is not used, and the run says `feature cache: off` with the reason, when the training rows are augmented (`augment`; the frozen nodes then run at every step on the augmented images), when the frozen nodes are not the first part of the graph, or when an output of the frozen nodes is not a tensor with one row per image of the same shape in every batch. The frozen nodes still keep their weights.
+5. **Results.** Without mixed precision, a run gives the same losses with and without the cache (the cached outputs are computed in float32). On CPU, a head on a frozen 4-layer CNN with 256 images of 64 x 64 and 320 steps took 10.7 s without the cache, 2.0 s with the cache computed and 1.7 s with it read (4 threads). Tests: `tests/unit/test_trainer_cache.py`.
+
 ## 2. Output folder
 
 | File | Content |
@@ -181,7 +193,7 @@ mlflow ui --port 5000 --backend-store-uri sqlite:///$HOME/.tysirai/mlflow.db   #
 
 ## 4. Limits of this version
 
-1. Several GPUs run data parallel (DDP) only: FSDP and the feature cache of frozen prefixes come later (#209).
+1. Several GPUs run data parallel (DDP) only: FSDP comes later (#395).
 2. Augmentation in the recipe changes the image only: the transforms get no boxes, masks or keypoints, since the trainer reads none.
 3. Validation during training scores classes and single values only; evaluate other tasks (text, detection) with `tysirai evaluate file://<out>/model --protocol ...`.
 
