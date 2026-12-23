@@ -291,6 +291,39 @@ function datasetTable(rows, dataset) {
   return { headers, rows: cells };
 }
 
+/** The groupings of a dataset that its rows report: `age` (`mae_by_group`, the age groups of
+ * the protocol), then each layer of `mae_by_layer` (gender, race, ...). */
+function groupings(rows, dataset) {
+  const names = new Set();
+  for (const r of rows) {
+    const d = r.datasets[dataset] || {};
+    if (d.mae_by_group) names.add("age");
+    for (const layer of Object.keys(d.mae_by_layer || {})) names.add(layer);
+  }
+  return [...names].sort((a, b) => (a === "age" ? -1 : b === "age" ? 1 : a.localeCompare(b)));
+}
+
+/** The MAE of each row on each group of a grouping of a dataset; a cell is the MAE and, in
+ * brackets, the images scored in the group. */
+function groupTable(rows, dataset, grouping) {
+  const of = (r) => {
+    const d = r.datasets[dataset] || {};
+    return (grouping === "age" ? d.mae_by_group : (d.mae_by_layer || {})[grouping]) || null;
+  };
+  const shownRows = rows.filter(of);
+  const names = [];
+  for (const r of shownRows) for (const g of Object.keys(of(r))) if (!names.includes(g)) names.push(g);
+  const cells = shownRows.map((r) => [
+    modelCell(r),
+    ...names.map((g) => {
+      const v = of(r)[g];
+      if (!v || v.mae === null || v.mae === undefined) return { text: v ? `(${v.n})` : "" };
+      return { text: `${v.mae.toFixed(2)} (${v.n})`, value: v.mae };
+    }),
+  ]);
+  return { headers: ["Model", ...names], rows: cells };
+}
+
 const X_AXES = {
   "Parameters (M)": ["parameters", 1e6],
   GFLOPs: ["flops", 1e9],
@@ -403,7 +436,7 @@ const ASCENDING = ["Rank", "Group", "Board rank", "Read right by"];
 const Board = {
   space, LIVE, ALL, X_AXES, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
-  families, filterRows, table, datasetTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
+  families, filterRows, table, datasetTable, groupings, groupTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
   datasetsTable, protocolRefs, asShown, readByTable, hardestTable, sampleTable, errorsTable,
 };
 

@@ -50,6 +50,18 @@
       <a id="dataset-card" target="_blank" rel="noopener" hidden>Dataset card</a>
     </div>
     <div id="dataset-table" class="table-wrap"></div>
+    <div id="groups-body" hidden>
+      <h2>MAE by group</h2>
+      <p>
+        The MAE of each model on each group of the test set: the age groups of the protocol,
+        and the values of a layer of the dataset card (gender, race) where the runs record it.
+        In brackets, the images scored in the group.
+      </p>
+      <div class="controls">
+        <label>Groups <select id="groups-by"></select></label>
+      </div>
+      <div id="groups-table" class="table-wrap"></div>
+    </div>
   </section>
 
   <section id="tab-datasets" role="tabpanel" hidden>

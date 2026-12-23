@@ -13,6 +13,7 @@ from tysirai.eval.metrics.regression import (
     epsilon_error,
     group_names,
     mae_by_group,
+    mae_by_layer,
     score_numbers,
 )
 
@@ -49,6 +50,23 @@ def test_mae_by_group() -> None:
         "40+": {"n": 2, "mae": 4.0},
     }
     assert mae_by_group(np.array([1.0]), np.array([5.0]), [10])["10+"] == {"n": 0, "mae": None}
+
+
+def test_mae_by_layer() -> None:
+    # errors 2, 5, 0, 7, 1; the third sample has no value and is in no group
+    values = ["m", "f", None, "f", "m"]
+    assert mae_by_layer(np.array(PRED), np.array(TRUE), values) == {
+        "f": {"n": 2, "mae": 6.0},
+        "m": {"n": 2, "mae": 1.5},
+    }
+    found = [True, True, True, False, True]  # the fourth sample is not scored
+    scores = score_numbers(PRED, TRUE, metrics=["mae"], found=found, layers={"sex": values})
+    assert scores.as_dict()["mae_by_layer"] == {
+        "sex": {"f": {"n": 1, "mae": 5.0}, "m": {"n": 2, "mae": 1.5}}
+    }
+    assert "mae_by_layer" not in score_numbers(PRED, TRUE, metrics=["mae"]).as_dict()
+    with pytest.raises(ValueError, match="one value per sample"):
+        score_numbers(PRED, TRUE, metrics=["mae"], layers={"sex": values[:2]})
 
 
 def test_missing_faces_and_failures_are_counted_not_scored() -> None:

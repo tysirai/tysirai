@@ -24,6 +24,7 @@ from __future__ import annotations
 import itertools
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 
@@ -35,6 +36,7 @@ __all__ = [
     "group_names",
     "mae",
     "mae_by_group",
+    "mae_by_layer",
     "score_numbers",
 ]
 
@@ -87,6 +89,18 @@ def mae_by_group(
     return result
 
 
+def mae_by_layer(
+    predictions: np.ndarray, labels: np.ndarray, values: list[Any]
+) -> dict[str, dict[str, float | int | None]]:
+    """Per value of a layer (gender, race, ...): its number of samples and its MAE, values in
+    text order. A sample whose value is `None` is in no group."""
+    result: dict[str, dict[str, float | int | None]] = {}
+    for name in sorted({str(v) for v in values if v is not None}):
+        inside = np.array([v is not None and str(v) == name for v in values], dtype=bool)
+        result[name] = {"n": int(inside.sum()), "mae": mae(predictions[inside], labels[inside])}
+    return result
+
+
 @dataclass(frozen=True)
 class NumberScores:
     """Scores of one dataset: the metrics over the scored samples, and what was not scored."""
@@ -102,6 +116,8 @@ class NumberScores:
     values: dict[str, float | None] = field(default_factory=dict)
     """Metric name to its value; `None` when no sample was scored."""
     by_group: dict[str, dict[str, float | int | None]] = field(default_factory=dict)
+    by_layer: dict[str, dict[str, dict[str, float | int | None]]] = field(default_factory=dict)
+    """Layer to the MAE of each of its values (`mae_by_layer`)."""
 
     def get(self, metric: str) -> float | None:
         return self.values[metric]
@@ -111,6 +127,8 @@ class NumberScores:
         out |= {"no_face": self.no_face, "failures": self.failures, **self.values}
         if self.by_group:
             out["mae_by_group"] = self.by_group
+        if self.by_layer:
+            out["mae_by_layer"] = self.by_layer
         return out
 
 
@@ -124,16 +142,20 @@ def score_numbers(
     groups: list[int] | None = None,
     clip: tuple[float, float] | None = None,
     classes: list[int] | None = None,
+    layers: dict[str, list[Any]] | None = None,
 ) -> NumberScores:
     """Score one dataset. `found` marks the samples where the prefix found a face; `stds` are
     needed by `epsilon_error`; `groups` are the edges of `mae_by_group`; `clip` bounds the
     predictions before scoring; `classes` are the class edges of `class_accuracy` and
-    `one_off`, whose predictions are class indices."""
+    `one_off`, whose predictions are class indices; `layers` are the values of the layers of
+    `mae_by_layer`, one per sample."""
     total = len(labels)
     if len(predictions) != total or (found is not None and len(found) != total):
         raise ValueError("predictions, labels and found must have one entry per sample")
     if stds is not None and len(stds) != total:
         raise ValueError("stds must have one entry per sample")
+    if layers and any(len(v) != total for v in layers.values()):
+        raise ValueError("layers must have one value per sample")
     if not np.isfinite(np.array(labels, dtype=float)).all() or (
         stds is not None and not np.isfinite(np.array(stds, dtype=float)).all()
     ):
@@ -171,4 +193,5 @@ def score_numbers(
         else:
             raise ValueError(f"unknown metric {metric!r}")
     by_group = mae_by_group(x, y, groups) if groups else {}
-    return NumberScores(len(keep), total, no_face, failures, values, by_group)
+    by_layer = {k: mae_by_layer(x, y, [v[i] for i in keep]) for k, v in (layers or {}).items()}
+    return NumberScores(len(keep), total, no_face, failures, values, by_group, by_layer)

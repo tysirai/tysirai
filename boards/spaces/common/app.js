@@ -114,6 +114,22 @@ function drawDataset() {
   link.hidden = !card;
   if (card) link.setAttribute("href", card);
   drawTable($("dataset-table"), B.datasetTable(shown(), current));
+  drawGroups(current);
+}
+
+/** The MAE by group of a test set, on pages that have the view (age): not looked up with $. */
+function drawGroups(dataset) {
+  const body = document.getElementById("groups-body");
+  if (!body) return;
+  const names = B.groupings(shown(), dataset);
+  body.hidden = !names.length;
+  if (!names.length) return;
+  const select = document.getElementById("groups-by");
+  const current = names.includes(select.value) ? select.value : names[0];
+  const title = (n) => (n === "age" ? "Age group" : n[0].toUpperCase() + n.slice(1));
+  select.replaceChildren(...names.map((n) => el("option", { value: n }, title(n))));
+  select.value = current;
+  drawTable(document.getElementById("groups-table"), B.groupTable(shown(), dataset, current));
 }
 
 // the parts of the Samples tab, only on pages that have one (#423): not looked up with $
@@ -277,6 +293,8 @@ function clearBoard() {
   $("caption").textContent = "";
   for (const id of ["board-table", "dataset-table", "datasets-table", "plot", "dataset"]) $(id).replaceChildren();
   $("dataset-card").hidden = true;
+  const groups = document.getElementById("groups-body");
+  if (groups) groups.hidden = true;
   drawSamples();  // hides the views of the earlier board
 }
 
@@ -362,6 +380,8 @@ async function start() {
     drawLeaderboard();
   });
   $("dataset").addEventListener("change", drawDataset);
+  const groupsBy = document.getElementById("groups-by");
+  if (groupsBy) groupsBy.addEventListener("change", drawDataset);
   $("x-axis").addEventListener("change", drawPlot);
   if (part("tab")) {
     part("dataset").addEventListener("change", drawSamples);

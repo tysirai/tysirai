@@ -485,6 +485,8 @@ def _records_numbers(b: _Batch) -> _Made:
             record["label_std"] = b.rows[protocol.target_std][i]
         if protocol.binary is not None and protocol.binary.by is not None:
             record["by"] = b.rows[protocol.binary.by][i]
+        if protocol.by_layers:
+            record["layers"] = {layer: b.rows[layer][i] for layer in protocol.by_layers}
         if found is not None:
             record["found"] = found[i]
         records.append(record)
