@@ -27,7 +27,8 @@ The output folder:
     predictions/<org>/<name>/<version>/<dataset>.jsonl
                                         sample_id, prediction (no label: the labels belong
                                         to the datasets, whose terms do not allow
-                                        redistribution)
+                                        redistribution); with `sample_ids: sha256` the id is
+                                        `hashed_id` of the card and the sample id
 
 A board on several protocols (`protocols` of the specification) takes one such run per model
 and protocol; its rows hold the scores of every dataset of every protocol, `run` maps each
@@ -58,6 +59,7 @@ Built on: the run store, the protocol, the model cards, the hosts and `tysirai.e
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -99,6 +101,7 @@ __all__ = [
     "BoardReport",
     "PublishedModel",
     "build_board",
+    "hashed_id",
     "paper_links",
     "published_model",
 ]
@@ -890,6 +893,13 @@ def _different_cards(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[
     return problems
 
 
+def hashed_id(dataset: str, sample_id: str) -> str:
+    """The published id of a sample under `sample_ids: sha256`: the SHA-256 (hex) of
+    `<card name>/<sample id>`, the card name without its organization and version."""
+    card = dataset.rsplit("/", 1)[-1].split("@", 1)[0]
+    return hashlib.sha256(f"{card}/{sample_id}".encode()).hexdigest()
+
+
 def _prediction_folder(name: str) -> str:
     """`org/name/v1` for `org/name@v1`: distinct for every pinned model."""
     repo, version = name.rsplit("@", 1)
@@ -1103,7 +1113,10 @@ def build_board(
         tmp.mkdir(parents=True)
         board: dict[str, Any] = {
             "schema": BOARD_RESULTS,
-            "spec": spec.model_dump(mode="json"),
+            # without the option, board.json stays as before it existed
+            "spec": spec.model_dump(
+                mode="json", exclude=None if spec.sample_ids else {"sample_ids"}
+            ),
             **(
                 {"protocol": {"ref": parts[0].ref, "sha256": parts[0].sha}}
                 if spec.protocols is None
@@ -1136,9 +1149,15 @@ def build_board(
                     raise BoardError(
                         [f"{name}: run {run.id} has a wrong number of {item.name} predictions"]
                     )
+                ids = [str(r["sample_id"]) for r in records]
+                if spec.sample_ids == "sha256":
+                    ids = [hashed_id(item.dataset, i) for i in ids]
                 _write_jsonl(
                     folder / f"{item.name}.jsonl",
-                    [{"sample_id": r["sample_id"], "prediction": r["prediction"]} for r in records],
+                    [
+                        {"sample_id": i, "prediction": r["prediction"]}
+                        for i, r in zip(ids, records, strict=True)
+                    ],
                 )
         with FileLock(str(out.parent / f".{out.name}.lock")):  # one writer per output
             _check_out(out)

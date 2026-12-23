@@ -127,6 +127,10 @@ class BoardSpec(_Strict):
     """If given, only runs that read every dataset from this variant of its card (for example
     `release`, the official images) make rows."""
     statistics: Statistics = Statistics()
+    sample_ids: Literal["sha256"] | None = None
+    """If `sha256`, the published predictions name each sample by the SHA-256 (hex) of
+    `<card name>/<sample id>` (`UTKFace-Age/part1/10_0_0_20170104013211746.jpg`) in place of
+    its file name, which can hold labels; anyone with the release computes the same ids."""
     models: list[str] = Field(min_length=1)
     """Published models, each pinned to a version (`org/name@v1`), distinct ignoring case."""
 

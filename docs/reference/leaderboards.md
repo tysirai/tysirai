@@ -36,6 +36,7 @@ models:
 | `protocols` | In place of `protocol`, for a board on several protocols: a list of `{ref, average}`, in table order. `average: false` shows the datasets of a protocol without counting them in the primary value (default `true`). |
 | `primary` | The metric that ranks the rows, and its aggregation. `mean_over_datasets`: the unweighted mean over the datasets of the averaged groups of the averaged protocols. `mean_over_protocols`: the unweighted mean over the averaged protocols of the mean over their averaged datasets, so a protocol with five test sets weighs as one with one. The rows are ranked highest first, or lowest first for an error metric (`mae`, `epsilon_error`). |
 | `data_variant` | Optional: only runs that read every dataset from this variant of its card make rows (for example `release`, the official images). |
+| `sample_ids` | Optional: `sha256` publishes each prediction with the SHA-256 (hex) of `<card name>/<sample id>` in place of the sample id, for datasets whose file names hold labels (`UTKFace-Age/part1/10_0_0_20170104013211746.jpg`). The run store keeps the file names; anyone with the release computes the same ids (`python -m tysirai.packs.age.ids <card> <root>` for the age cards). |
 | `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
 | `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). |
 
