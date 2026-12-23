@@ -42,6 +42,23 @@ class Classes(Node):
         return {"logits": self.linear(self.dropout(tones))}
 
 
+@register_node("trainpar.Recurrent@1")
+class Recurrent(Node):
+    """Two classes from the mean colour of an image, read by an LSTM over its three channels."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", 2, semantic="features")}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rnn = torch.nn.LSTM(1, 4, batch_first=True, bidirectional=True)
+        self.linear = torch.nn.Linear(8, 2)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        tones = inputs["images"].float().mean(dim=(2, 3)) / 255
+        return {"logits": self.linear(self.rnn(tones[..., None])[0][:, -1])}
+
+
 def _rows() -> Any:
     tones = np.random.default_rng(0).integers(0, 256, size=(16, 3))
     images = [PIL.fromarray(np.full((4, 4, 3), t, np.uint8)) for t in tones]
@@ -49,12 +66,14 @@ def _rows() -> Any:
     return datasets.Dataset.from_dict({"image": images, "label": labels})
 
 
-def _recipe(folder: Path, dropout: float = 0.0, **changes: Any) -> Recipe:
+def _recipe(folder: Path, dropout: float = 0.0, recurrent: bool = False, **changes: Any) -> Recipe:
     cls = {
         "type": "trainpar.Classes@1",
         "args": {"dropout": dropout},
         "inputs": {"images": "images"},
     }
+    if recurrent:
+        cls = {"type": "trainpar.Recurrent@1", "inputs": {"images": "images"}}
     graph = {
         "schema": "graph/1",
         "inputs": {"images": "image"},
@@ -90,12 +109,12 @@ def _weights(folder: Path) -> dict[str, torch.Tensor]:
     return dict(GraphModel.from_pretrained(folder).state_dict())
 
 
-def _same_run(a: Path, b: Path) -> None:
+def _same_run(a: Path, b: Path, rtol: float = 1e-5, atol: float = 1e-6) -> None:
     assert len(_losses(a)) == len(_losses(b)) == 12  # each step logged once
-    assert np.allclose(_losses(a), _losses(b), rtol=1e-5, atol=1e-6)
+    assert np.allclose(_losses(a), _losses(b), rtol=rtol, atol=atol)
     assert _rates(a) == _rates(b)
     wa, wb = _weights(a / "model"), _weights(b / "model")
-    assert all(torch.allclose(wa[k], wb[k], rtol=1e-5, atol=1e-6) for k in wa)
+    assert all(torch.allclose(wa[k], wb[k], rtol=rtol, atol=atol) for k in wa)
 
 
 def test_accumulated_batches_give_the_steps_of_one_batch(tmp_path: Path) -> None:
@@ -119,6 +138,7 @@ def _worker(
 
     # what `accelerate launch --use_fsdp --fsdp_version 2` sets; accelerate shards on GPUs only
     fsdp = changes.pop("fsdp", False)
+    gpu = fsdp or changes.pop("gpu", False)
     if fsdp:
         os.environ.update(ACCELERATE_USE_FSDP="true", FSDP_VERSION="2")
     if changes.get("select"):
@@ -129,13 +149,13 @@ def _worker(
     os.environ.update({k: str(v) for k, v in ranks.items()})
     os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT="29500")
     # a file store: torchrun needs libuv, which some Windows builds of torch lack
-    backend = "nccl" if fsdp else "gloo"
-    if fsdp:
+    backend = "nccl" if gpu else "gloo"
+    if gpu:
         torch.cuda.set_device(rank)
     dist.init_process_group(backend, init_method=store, rank=rank, world_size=world)
     try:
         out = Path(folder)
-        device = None if fsdp else "cpu"
+        device = None if gpu else "cpu"
         train(_recipe(out.parent, **changes), out, data=_rows(), device=device, **run)
     finally:
         dist.destroy_process_group()
@@ -248,3 +268,12 @@ def test_a_resume_on_another_number_of_processes_warns(tmp_path: Path) -> None:
     assert checkpoint.load(one, model, opt, sched) == 1
     with pytest.warns(UserWarning, match="written by 1 processes, resumed on 2"):
         checkpoint.load(one, model, opt, sched, process=1, count=2)
+
+
+@two_gpus
+def test_fsdp2_trains_an_lstm_as_ddp(tmp_path: Path) -> None:
+    # with cuDNN, the LSTM of a sharded model computed with stale weights after the first step;
+    # without it, the LSTM rounds a little differently from the cuDNN one of DDP
+    _spawn(tmp_path, "ddp", {"gpu": True, "recurrent": True}, {})
+    _spawn(tmp_path, "fsdp", {"fsdp": True, "recurrent": True}, {})
+    _same_run(tmp_path / "ddp", tmp_path / "fsdp", rtol=1e-4, atol=1e-3)  # off by 0.3 with cuDNN
