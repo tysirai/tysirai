@@ -8,6 +8,11 @@ temporary folder first and renamed, so an interrupted save leaves the last good 
 `state.pt` holds tensors and plain values only and is read with `weights_only=True`: no
 pickled object is ever loaded.
 
+A run sharded with FSDP2 writes the same files: the full weights and the full optimizer state,
+gathered from every process (`full_state`) and written by the main one, so its checkpoints and
+its model read like those of a run on one GPU. Its optimizer state is keyed by parameter name,
+not by index.
+
 Built on: safetensors, torch.
 """
 
@@ -37,21 +42,24 @@ def save(
     scaler: Any = None,
     device: Any = None,
     processes: list[dict[str, Any]] | None = None,
+    full: tuple[dict[str, Any], dict[str, Any]] | None = None,
 ) -> Path:
     """Write the checkpoint of `step` under `folder`; return its path. The random state of
     `device` (the device of the run) must be read, or no checkpoint is written. `processes`
-    holds the random states of each process of the run (`process_rng`), by process index."""
+    holds the random states of each process of the run (`process_rng`), by process index.
+    `full` holds the weights and the optimizer state of a sharded run (`full_state`)."""
     target = folder / f"step-{step:09d}"
     tmp = folder / f".step-{step:09d}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
     # copies: cuDNN packs LSTM weights into one shared buffer, which save_model refuses
-    weights = {k: v.detach().to("cpu").contiguous().clone() for k, v in model.state_dict().items()}
+    tensors = full[0] if full is not None else model.state_dict()
+    weights = {k: v.detach().to("cpu").contiguous().clone() for k, v in tensors.items()}
     save_file(weights, str(tmp / WEIGHTS))
     rng = get_rng_states(device)
     state = {
         "step": step,
-        "optimizer": optimizer.state_dict(),
+        "optimizer": full[1] if full is not None else optimizer.state_dict(),
         "schedule": schedule.state_dict(),
         "rng": torch.get_rng_state(),
         "device_rng": rng,  # every available accelerator type
@@ -84,13 +92,29 @@ def load(
     scaler: Any = None,
     process: int = 0,
     count: int = 1,
+    sharded: nn.Module | None = None,
 ) -> int:
     """Restore the state of a checkpoint for process `process` of `count`; return its step.
     A run resumed on another number of processes than it had is not exact: a process without
-    states of its own takes those of the main process, with a warning."""
-    model.load_state_dict(load_file(str(checkpoint / WEIGHTS)))
+    states of its own takes those of the main process, with a warning. `sharded` is the module
+    of a run sharded with FSDP2 (the one the optimizer was prepared with): every process then
+    reads the full state and keeps its shard, so the checkpoint folder must be readable from
+    every process."""
+    weights: dict[str, Any] = load_file(str(checkpoint / WEIGHTS))
     state = torch.load(checkpoint / STATE, map_location="cpu", weights_only=True)
-    optimizer.load_state_dict(state["optimizer"])
+    if sharded is not None:
+        from torch.distributed.checkpoint.state_dict import (
+            StateDictOptions,
+            set_model_state_dict,
+            set_optimizer_state_dict,
+        )
+
+        options = StateDictOptions(full_state_dict=True)
+        set_model_state_dict(model, weights, options=options)
+        set_optimizer_state_dict(sharded, _inner(optimizer), state["optimizer"], options=options)
+    else:
+        model.load_state_dict(weights)
+        optimizer.load_state_dict(state["optimizer"])
     schedule.load_state_dict(state["schedule"])
     if scaler is not None and state.get("scaler"):
         scaler.load_state_dict(state["scaler"])
@@ -108,3 +132,25 @@ def load(
         torch.set_rng_state(saved[process]["rng"])
         set_rng_states(saved[process]["device_rng"])
     return int(state["step"])
+
+
+def full_state(
+    model: nn.Module, sharded: nn.Module, optimizer: Any
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The full weights of `model` and the full optimizer state of a run sharded with FSDP2,
+    on the CPU of the main process (empty on the others). Every process must call it: the
+    shards are gathered."""
+    from torch.distributed.checkpoint.state_dict import (
+        StateDictOptions,
+        get_model_state_dict,
+        get_optimizer_state_dict,
+    )
+
+    options = StateDictOptions(full_state_dict=True, cpu_offload=True)
+    weights = get_model_state_dict(model, options=options)
+    return weights, get_optimizer_state_dict(sharded, _inner(optimizer), options=options)
+
+
+def _inner(optimizer: Any) -> Any:
+    """The torch optimizer under the wrapper of accelerate, if any."""
+    return getattr(optimizer, "optimizer", optimizer)

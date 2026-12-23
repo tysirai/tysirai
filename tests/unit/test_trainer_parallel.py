@@ -117,6 +117,11 @@ def _worker(
 
     import torch.distributed as dist
 
+    if changes.pop("fsdp", False):  # what `accelerate launch --use_fsdp --fsdp_version 2` sets
+        os.environ.update(ACCELERATE_USE_FSDP="true", FSDP_VERSION="2")
+    if changes.get("select"):
+        run["val_data"] = _rows()
+
     # what `accelerate launch` sets; the port is not opened, the group uses the file store
     ranks = {"RANK": rank, "LOCAL_RANK": rank, "WORLD_SIZE": world, "LOCAL_WORLD_SIZE": world}
     os.environ.update({k: str(v) for k, v in ranks.items()})
@@ -175,6 +180,57 @@ def test_two_processes_with_dropout_resume_exactly(tmp_path: Path) -> None:
     saved = torch.load(last, weights_only=True)["processes"]
     assert len(saved) == 2  # each process keeps its own states, and they differ
     assert not torch.equal(saved[0]["rng"], saved[1]["rng"])
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_fsdp2_gives_the_steps_of_one_process_and_resumes_exactly(tmp_path: Path) -> None:
+    import torch.distributed as dist
+
+    if not dist.is_available() or not dist.is_gloo_available():
+        pytest.skip("torch.distributed with gloo is not available")
+    from safetensors.torch import load_file
+
+    from tysirai.train import checkpoint
+
+    train(_recipe(tmp_path), tmp_path / "one", data=_rows(), device="cpu")
+    _spawn(tmp_path, "whole", {"fsdp": True}, {})
+    _same_run(tmp_path / "one", tmp_path / "whole")
+    _spawn(tmp_path, "parts", {"fsdp": True}, {"stop_after": 5}, {"resume": True})
+    assert _losses(tmp_path / "parts") == _losses(tmp_path / "whole")
+    wa, wb = _weights(tmp_path / "whole" / "model"), _weights(tmp_path / "parts" / "model")
+    assert all(torch.equal(wa[k], wb[k]) for k in wa)
+    # the checkpoint holds the whole weights, keyed as those of a run on one process
+    last = tmp_path / "whole" / "checkpoints" / "step-000000012" / checkpoint.WEIGHTS
+    one = tmp_path / "one" / "checkpoints" / "step-000000012" / checkpoint.WEIGHTS
+    assert {k: v.shape for k, v in load_file(str(last)).items()} == {
+        k: v.shape for k, v in load_file(str(one)).items()
+    }
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_fsdp2_validates_and_saves_the_selected_epoch(tmp_path: Path) -> None:
+    import torch.distributed as dist
+
+    if not dist.is_available() or not dist.is_gloo_available():
+        pytest.skip("torch.distributed with gloo is not available")
+    data = {
+        "train": [{"dataset": "toy/Tones@v1", "split": "train"}],
+        "val": [{"dataset": "toy/Tones@v1", "split": "val"}],
+        "target": "label",
+    }
+    changes = {"data": data, "select": {"metric": "accuracy"}}
+    train(_recipe(tmp_path, **changes), tmp_path / "one", data=_rows(), val_data=_rows(),
+          device="cpu")  # fmt: skip
+    _spawn(tmp_path, "two", {"fsdp": True, **changes}, {})
+    read = lambda run: (tmp_path / run / "val.jsonl").read_text(encoding="utf-8")  # noqa: E731
+    assert read("two") == read("one")
+    chosen = json.loads((tmp_path / "two" / "train.json").read_text(encoding="utf-8"))
+    step = chosen["selected"]["step"]
+    saved = tmp_path / "two" / "checkpoints" / f"step-{step:09d}" / "model.safetensors"
+    from safetensors.torch import load_file
+
+    weights = _weights(tmp_path / "two" / "model")
+    assert all(torch.equal(weights[k], v) for k, v in load_file(str(saved)).items())
 
 
 def test_a_resume_on_another_number_of_processes_warns(tmp_path: Path) -> None:
