@@ -74,7 +74,7 @@ def code() -> dict[str, Any]:
     if ask("ls-files", "--error-unmatch", "__init__.py") is None:
         return {"commit": None, "dirty": None}  # a wheel installed inside another checkout
     commit = ask("rev-parse", "HEAD")
-    changes = ask("status", "--porcelain", "--untracked-files=no", "--", ".")
+    changes = ask("status", "--porcelain", "--", ".")  # an untracked source file is a change too
     return {"commit": commit, "dirty": None if changes is None else bool(changes)}
 
 

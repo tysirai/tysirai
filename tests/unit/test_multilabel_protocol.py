@@ -289,6 +289,10 @@ def test_a_multilabel_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     lineage = card_of_model.lineage.model_copy(update={"training_data": [declared, other]})
     mixed = card_of_model.model_copy(update={"lineage": lineage})
     assert build._training(mixed, parts)["test_overlap"] is None
+    pinned = declared.model_copy(update={"dataset": "lab/Findings@v2"})  # trained on v2
+    lineage = card_of_model.lineage.model_copy(update={"training_data": [pinned]})
+    other_version = card_of_model.model_copy(update={"lineage": lineage})
+    assert build._training(other_version, parts)["test_overlap"] is True  # the part is of v1
 
 
 def test_resampled_auroc_weights_count_samples_and_skip_failures() -> None:

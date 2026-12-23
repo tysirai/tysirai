@@ -427,6 +427,8 @@ def _training(card: ModelCard, parts: list[_Part], runs: Sequence[Run] = ()) -> 
     def kept_apart(item: Any, ref: str) -> bool:
         if item.benchmark is None or item.part is None:
             return False
+        if "@" in item.dataset and item.dataset != ref:  # declared on another version
+            return False
         try:
             return load_benchmark(item.benchmark).dataset == ref
         except BenchmarkError:  # not in this catalog: warn rather than fail the build
