@@ -13,5 +13,7 @@ range:
 - 1
 aggregate: curve
 missing: lowest
+same_when_answered:
+- 1
 built_on: numpy
 reference: a speaker verification evaluation code (see NOTICE); roc_curve of scikit-learn

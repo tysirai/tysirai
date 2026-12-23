@@ -66,7 +66,9 @@ several variants exist.
 
 The runs of a protocol are also scored with the same [metric cards](metrics.md), name and
 version, as their records list them (`metric_cards`); a run made before the record listed
-them counts as version 1 of each card. A board with runs of two versions of a card is refused:
+them counts as version 1 of each card. A version listed in `same_when_answered` of the
+installed card counts as the installed one when the run answered every sample of the protocol,
+since both give the same value then. A board with runs of two versions of a card is refused:
 evaluate again, so that one version scores every row.
 
 When several runs qualify, the run made with the newest TysirAI version is taken, then the one
@@ -222,7 +224,9 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
 16. **Cards of the build.** The build scores the predictions again with the installed metric
    cards and shows the stored values of the other metrics, so a run scored with another version
    of the card of any metric of the board (a run without `metric_cards` counts as version 1) is
-   refused: a new version of a card is a new edition.
+   refused: a new version of a card is a new edition. A version that differs only in the
+   treatment of missing answers (`same_when_answered`) is accepted when the run answered every
+   sample; the refusal names the datasets with a sample without an answer.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
 `scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is

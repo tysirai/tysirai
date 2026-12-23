@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -938,15 +939,52 @@ def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[A
     return problems
 
 
+def _answer(value: Any) -> bool:
+    """True for a usable prediction: not missing, and every number of it finite."""
+    if value is None:
+        return False
+    if isinstance(value, bool | str | dict):
+        return True
+    if isinstance(value, int | float):
+        return math.isfinite(value)
+    return all(_answer(v) for v in value)
+
+
+def _unanswered(run: Run, protocol: Protocol) -> list[str]:
+    """The datasets of `protocol` on which `run` left a sample without a usable answer (no
+    prediction, a value that is not finite, or a face that the prefix did not find)."""
+    return [
+        entry.name
+        for entry in protocol.datasets
+        if not all(
+            r.get("found", True) is not False and _answer(r.get("prediction"))
+            for r in run.predictions(entry.name)
+        )
+    ]
+
+
 def _metric_cards(run: Run, protocol: Protocol) -> dict[str, str]:
     """The metric cards that scored `run`, as its record lists them. A run made before the
     record listed them was scored with version 1 of each card: the cards described the code as
-    it was."""
-    # shortcut: an absent field means version 1 of each card; look at this again when a card
-    # first reaches version 2 (a run made before the field was then scored with version 1 still)
-    return run.record.get("metric_cards") or {
+    it was. A version that the installed card lists in `same_when_answered` counts as the
+    installed one when the run answered every sample of the protocol, since both give the same
+    value then (decision 62, item 13)."""
+    cards = run.record.get("metric_cards") or {
         name: f"{card_for(protocol.family, name).name}@1" for name in protocol.metrics
     }
+    out = dict(cards)
+    complete: bool | None = None  # the predictions are read once, and only when needed
+    for name, ref in cards.items():
+        card = card_for(protocol.family, name)
+        own, _, version = ref.rpartition("@")
+        if own != card.name or not version.isdigit() or int(version) == card.version:
+            continue
+        if int(version) in card.same_when_answered:
+            if complete is None:
+                complete = not _unanswered(run, protocol)
+            if complete:
+                out[name] = f"{card.name}@{card.version}"
+    return out
 
 
 def _different_cards(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any]) -> list[str]:
@@ -985,9 +1023,14 @@ def _old_cards(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any]) 
             for name, _, runs in chosen:
                 own = _metric_cards(runs[part.ref], part.protocol).get(metric)
                 if own != want:
+                    why = ""
+                    version = str(own).rpartition("@")[2]
+                    if version.isdigit() and int(version) in card.same_when_answered:
+                        missing = ", ".join(_unanswered(runs[part.ref], part.protocol))
+                        why = f" (it left samples without an answer on {missing})"
                     problems.append(
                         f"{name}: run {runs[part.ref].id} was scored with {own}, not the "
-                        f"installed {want}, on {part.ref}; evaluate again (a new edition)"
+                        f"installed {want}, on {part.ref}{why}; evaluate again (a new edition)"
                     )
     return problems
 
