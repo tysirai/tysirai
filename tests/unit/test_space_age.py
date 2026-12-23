@@ -71,6 +71,7 @@ assert.strictEqual(g.rows.length, 1);
 assert.deepStrictEqual(g.rows[0].slice(1), [{ text: "2.50 (3)", value: 2.5 }, { text: "(0)" }]);
 assert.strictEqual(B.groupTable([grouped], "FG-NET", "layer:gender").rows[0][1].text, "3.00 (1)");
 assert.strictEqual(B.groupTable([grouped], "FG-NET", "layer:age").rows[0][1].text, "9.00 (1)");
+assert.deepStrictEqual(B.groupTable([grouped], "FG-NET", "layer:race").headers, ["Model", "White"]);
 console.log("ok");
 """
 

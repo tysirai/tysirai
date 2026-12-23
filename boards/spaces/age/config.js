@@ -17,4 +17,6 @@ globalThis.SPACE = {
   samplesTitle: "Scored images",
   ranking: "the mean MAE (years, lowest first) over FG-NET, UTKFace and CACD",
   yUnit: " (years)",
+  // UTKFace codes its race in the file name (the scheme of the card)
+  layerValueNames: { race: { 0: "White", 1: "Black", 2: "Asian", 3: "Indian", 4: "Others" } },
 };
