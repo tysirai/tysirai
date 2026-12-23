@@ -63,6 +63,11 @@ board read the same data (card, variant and files, as their records list them), 
 of protocol, since their rows are ranked against each other; set `data_variant` when copies of
 several variants exist.
 
+The runs of a protocol are also scored with the same [metric cards](metrics.md), name and
+version, as their records list them (`metric_cards`); a run made before the record listed
+them counts as version 1 of each card. A board with runs of two versions of a card is refused:
+evaluate again, so that one version scores every row.
+
 When several runs qualify, the run made with the newest TysirAI version is taken, then the one
 finished last (a run found in several stores is compared copy by copy; the run id and its files
 break ties, so the choice does not depend on the order of `--runs`). When a model has no such
