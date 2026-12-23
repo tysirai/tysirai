@@ -1,6 +1,6 @@
 metric: metric/1
 name: f1_macro
-version: 1
+version: 2
 title: Macro F1
 definition: Mean F1 over the classes that are a label or a prediction.
 families:
@@ -11,6 +11,6 @@ range:
 - 0
 - 1
 aggregate: pooled
-missing: excluded
+missing: wrong
 built_on: numpy
 reference: scikit-learn f1_score(average="macro")

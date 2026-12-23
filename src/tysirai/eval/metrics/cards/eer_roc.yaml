@@ -1,6 +1,6 @@
 metric: metric/1
 name: eer_roc
-version: 1
+version: 2
 title: Equal error rate over the ROC points
 definition: As eer, over the operating points of the ROC curve with collinear points dropped, every trial
   counted.
@@ -12,6 +12,6 @@ range:
 - 0
 - 1
 aggregate: curve
-missing: excluded
+missing: lowest
 built_on: numpy
 reference: a speaker verification evaluation code (see NOTICE); roc_curve of scikit-learn

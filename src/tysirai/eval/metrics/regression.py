@@ -1,8 +1,11 @@
 """Metrics of numeric predictions, for example ages: MAE, CS@k, the epsilon-error, MAE by group.
 
-A sample is scored only when it has a prediction: an image where the protocol prefix found no
-face, or an answer the parser could not read, is counted apart (`no_face`, `failures`) and
-reported next to the metrics, never scored as a guess.
+A sample without a prediction (an image where the protocol prefix found no face, or an answer
+the parser could not read) is counted apart (`no_face`, `failures`) and reported next to the
+metrics, never scored as a guess. Its metric card says what it scores (decision 64): the
+errors (MAE, epsilon-error, MAE by group) leave it out (`missing: excluded`); the shares (CS@k,
+class accuracy, one-off accuracy) count it as wrong (`missing: wrong`): their denominator is
+every sample of the dataset.
 
 - MAE: mean absolute error.
 - CS@k (cumulative score): share of samples with an absolute error of at most `k`.
@@ -92,7 +95,7 @@ class NumberScores:
     """Scores of one dataset: the metrics over the scored samples, and what was not scored."""
 
     n: int
-    """Samples scored."""
+    """Samples with a prediction."""
     total: int
     """Samples of the dataset."""
     no_face: int = 0
@@ -165,9 +168,9 @@ def score_numbers(
             label = class_of(y, classes)  # -1: in no class, never right
             off = np.abs(np.rint(x) - label)
             right = (label >= 0) & (off <= (0 if metric == "class_accuracy" else 1))
-            values[metric] = float(right.mean())
+            values[metric] = float(right.sum()) / total
         elif (m := CS.fullmatch(metric)) is not None:
-            values[metric] = cumulative_score(x, y, int(m.group(1)))
+            values[metric] = cumulative_score(x, y, int(m.group(1))) * len(keep) / total
         else:
             raise ValueError(f"unknown metric {metric!r}")
     by_group = mae_by_group(x, y, groups) if groups else {}

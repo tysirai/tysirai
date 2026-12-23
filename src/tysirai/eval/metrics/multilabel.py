@@ -8,6 +8,9 @@
 - `auroc_resamples`: `auroc_mean` on bootstrap resamples of the samples (NumPy
   `default_rng(seed)`), for the interval of `tysirai.eval.stats.resampled_ci`.
 
+A sample without a prediction takes the lowest score (metric cards, `missing: lowest`,
+decision 64): 1 below the lowest score of the dataset, on every class (`fill_missing`).
+
 Labels are an `(N, K)` array: 1 positive, 0 negative, any other value (NaN, -1) not scored.
 
 `score_multilabel` scores one dataset of a protocol: the predictions (one score per class, or
@@ -30,6 +33,7 @@ __all__ = [
     "MultilabelScores",
     "auroc_resamples",
     "class_aurocs",
+    "fill_missing",
     "metric_name",
     "multilabel_metrics",
     "score_multilabel",
@@ -88,11 +92,11 @@ class MultilabelScores:
     """Scores of one dataset of multi-label predictions."""
 
     n: int
-    """Samples scored."""
+    """Samples with a prediction."""
     total: int
     """Samples of the dataset."""
     failures: int = 0
-    """Samples without a prediction; not scored."""
+    """Samples without a prediction; scored with the lowest score."""
     values: dict[str, float | None] = field(default_factory=dict)
     interval: tuple[float, float] | None = None
     """95% bootstrap interval of `auroc_mean`."""
@@ -121,27 +125,38 @@ def score_multilabel(
     from tysirai.eval.stats import resampled_ci
 
     # a row with a non-finite score is a failure, as in the evaluator
-    kept = [
-        i
-        for i, p in enumerate(predictions)
-        if p is not None and np.isfinite(np.asarray(p, float)).all()
-    ]
+    answered = np.array(
+        [p is not None and np.isfinite(np.asarray(p, float)).all() for p in predictions], bool
+    )
+    kept = int(answered.sum())
     total, k = len(predictions), len(names)
     if len(labels) != total:
         raise ValueError(f"{total} predictions for {len(labels)} labels")
     if not kept:
         return MultilabelScores(0, total, total, dict.fromkeys(metrics))
-    scores = np.array([predictions[i] for i in kept], dtype=np.float64)
-    truth = np.array(
-        [[np.nan if v is None else v for v in labels[i]] for i in kept], dtype=np.float64
-    )
-    if scores.shape != (len(kept), k) or truth.shape != (len(kept), k):
+    rows = [p if ok else [0.0] * k for p, ok in zip(predictions, answered, strict=True)]
+    if any(np.shape(r) != (k,) for r in rows):
+        raise ValueError(f"expected {k} scores and {k} labels per sample, one per class")
+    scores = fill_missing(np.array(rows, dtype=np.float64), answered)
+    truth = np.array([[np.nan if v is None else v for v in row] for row in labels], np.float64)
+    if truth.shape != (total, k):
         raise ValueError(f"expected {k} scores and {k} labels per sample, one per class")
     found = multilabel_metrics(scores, truth, names)
     values = {m: (None if np.isnan(found[m]) else found[m]) for m in metrics}
     draws = auroc_resamples(scores, truth, resamples=resamples) if resamples else None
     interval = None if draws is None or np.isnan(draws).all() else resampled_ci(draws)
-    return MultilabelScores(len(kept), total, total - len(kept), values, interval)
+    return MultilabelScores(kept, total, total - kept, values, interval)
+
+
+def fill_missing(scores: np.ndarray, answered: np.ndarray) -> np.ndarray:
+    """`scores` `(N, K)` with the rows of the samples without a prediction (`answered`
+    False) set to 1 below the lowest score of the answered samples, on every class."""
+    missing = ~np.asarray(answered, dtype=bool)
+    if not missing.any() or missing.all():
+        return scores
+    out = np.array(scores, dtype=np.float64)
+    out[missing] = np.nanmin(out[~missing]) - 1.0
+    return out
 
 
 def auroc_resamples(

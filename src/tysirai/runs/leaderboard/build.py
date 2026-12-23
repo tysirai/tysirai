@@ -79,8 +79,10 @@ from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
 from tysirai.eval.metrics.card import card_for, in_family, per_sample_of
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
+from tysirai.eval.metrics.multiclass import fill_missing as fill_multiclass
 from tysirai.eval.metrics.multiclass import quadratic_kappa
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
+from tysirai.eval.metrics.multilabel import fill_missing as fill_multilabel
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.stats import (
     NoCommonSamples,
@@ -129,9 +131,14 @@ MULTICLASS_METHOD = (
 )
 METHOD_NOTE = (
     "; a dataset whose resample_unit is not sample is resampled by whole clusters of that unit; "
-    "no correction for multiple comparisons"
+    "the comparisons of the board are corrected with Holm's method (family-wise level "
+    "1 - confidence); a sample without an answer is scored by the missing rule of its metric "
+    "card (wrong, lowest score, or excluded); a row that answers less than 95% of a dataset "
+    "is shown but not ranked"
 )
 """Appended to every method text of `board.json`."""
+COVERAGE = 0.95
+"""Share of the samples of each averaged dataset a row must answer to be ranked (decision 64)."""
 
 
 @dataclass(frozen=True)
@@ -593,9 +600,10 @@ def _detection_curves(
 def _multilabel_scores(
     name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
 ) -> tuple[list[list[str]], list[tuple[Any, ...]]]:
-    """Sample ids and `(scores, labels, scored, column)` on each averaged dataset, in sample id
-    order, scored again from the predictions; their mean must be the primary value. `scored`
-    marks the samples with a prediction; `column` is the class of the metric (None: the mean)."""
+    """Sample ids and `(scores, labels, answered, column)` on each averaged dataset, in sample
+    id order, scored again from the predictions; their mean must be the primary value.
+    `answered` marks the samples with a prediction (the others take the lowest score, as the
+    scorer gives them); `column` is the class of the metric (None: the mean)."""
     import numpy as np
 
     assert protocol.multilabel is not None  # a multi-label metric validates only with it
@@ -617,6 +625,7 @@ def _multilabel_scores(
             ]
         )
         scores = np.array([p if ok else [0.0] * k for p, ok in zip(given, scored, strict=True)])
+        scores = fill_multilabel(scores, scored)
         labels = np.array(
             [[np.nan if v is None else v for v in r["label"]] for r in records], dtype=float
         )
@@ -631,15 +640,16 @@ def _multilabel_scores(
 
 def _resampled_auroc(part: tuple[Any, ...], weights: Any) -> Any:
     """`auroc_mean` (or the AUROC of one class) on each resample of `weights`; a sample
-    without a prediction has weight 0, so every row is resampled on the same images."""
+    without a prediction has the lowest score (`_multilabel_scores`), so every row is resampled
+    on the same images."""
     import numpy as np
 
-    scores, labels, scored, column = part
+    scores, labels, _, column = part
     # shortcut: one roc_auc_score per class and resample (minutes for 1000 resamples of the NIH
     # test split); rank the scores once per class if boards get slow
     out = []
     for w in weights:
-        aurocs = class_aurocs(scores, labels, w * scored)
+        aurocs = class_aurocs(scores, labels, w)
         chosen = aurocs if column is None else aurocs[column : column + 1]
         out.append(np.nan if np.isnan(chosen).all() else float(np.nanmean(chosen)))
     return np.array(out)
@@ -648,9 +658,10 @@ def _resampled_auroc(part: tuple[Any, ...], weights: Any) -> Any:
 def _multiclass_scores(
     name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
 ) -> tuple[list[list[str]], list[tuple[Any, ...]]]:
-    """Sample ids and `(probs, labels, scored, metric)` on each averaged dataset, in sample id
-    order, scored again from the predictions; their mean must be the primary value. `scored`
-    marks the samples with a prediction."""
+    """Sample ids and `(probs, labels, answered, metric)` on each averaged dataset, in sample
+    id order, scored again from the predictions; their mean must be the primary value.
+    `answered` marks the samples with a prediction; the others are filled as the card of the
+    metric says (`fill_missing` of the scorer)."""
     import numpy as np
 
     assert protocol.multiclass is not None  # checked by the caller
@@ -673,6 +684,7 @@ def _multiclass_scores(
         labels = np.array([int(r["label"]) for r in records])
         if labels.size and (labels.min() < 0 or labels.max() >= k):
             raise BoardError([f"{name}: run {run.id} has labels outside 0 to {k - 1} in {dataset}"])
+        probs = fill_multiclass(probs, labels, scored, metric)
         parts.append((probs, labels, scored.astype(float), metric))
     ones = [_resampled_multiclass(p, np.ones((1, len(p[0]))))[0] for p in parts]
     again = sum(float(v) for v in ones) / len(parts)
@@ -685,12 +697,12 @@ def _multiclass_scores(
 
 def _resampled_multiclass(part: tuple[Any, ...], weights: Any) -> Any:
     """The single-label metric (`tysirai.eval.metrics.multiclass`) on each resample of
-    `weights`; a sample without a prediction has weight 0. A class without a drawn sample has
-    no recall, as a class that is not a label of the dataset."""
+    `weights`; a sample without a prediction is filled by `_multiclass_scores`. A class without
+    a drawn sample has no recall, as a class that is not a label of the dataset."""
     import numpy as np
 
-    probs, labels, scored, metric = part
-    w = np.asarray(weights, dtype=np.float64) * scored
+    probs, labels, _, metric = part
+    w = np.asarray(weights, dtype=np.float64)
     if metric == "auroc":
         onehot = np.eye(probs.shape[1])[labels]
         out = []
@@ -890,6 +902,28 @@ def _different_cards(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[
     return problems
 
 
+def _old_cards(
+    chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any], metric: str
+) -> list[str]:
+    """The runs whose card of the ranked `metric` is not the installed one: the build scores
+    the predictions again with the installed card, so a run scored with another version (a
+    run without `metric_cards` counts as version 1) would not match its own numbers."""
+    problems = []
+    for part in parts:
+        if metric not in part.protocol.metrics:  # a protocol shown on the board, not ranked
+            continue
+        card = card_for(part.protocol.family, metric)
+        want = f"{card.name}@{card.version}"
+        for name, _, runs in chosen:
+            own = _metric_cards(runs[part.ref], part.protocol).get(metric)
+            if own != want:
+                problems.append(
+                    f"{name}: run {runs[part.ref].id} was scored with {own}, not the installed "
+                    f"{want}, on {part.ref}; evaluate again (a new edition)"
+                )
+    return problems
+
+
 def _prediction_folder(name: str) -> str:
     """`org/name/v1` for `org/name@v1`: distinct for every pinned model."""
     repo, version = name.rsplit("@", 1)
@@ -1000,6 +1034,7 @@ def build_board(
     family = _statistic(parts[0].protocol, spec.primary.metric)
     problems += _different_data(chosen, parts)  # rows ranked together read the same data
     problems += _different_cards(chosen, parts)  # and are scored by the same metric cards
+    problems += _old_cards(chosen, parts, spec.primary.metric)  # the ones the build uses
     if problems:
         raise BoardError(problems, spec.name)
     rows = [
@@ -1059,14 +1094,19 @@ def build_board(
     weighted = (
         None if spec.primary.aggregate == "mean_over_datasets" else [weights[d] for d in averaged]
     )
+    ranked = [
+        i
+        for i, row in enumerate(rows)
+        if all(answered >= COVERAGE * total for answered, total in row["coverage"].values())
+    ]
     if resampled_metric:  # AP, AUROC, balanced accuracy: not means of per-sample values
         resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score, ids)
-        groups = resampled_rank_groups(resampled, confidence=stats.confidence)
+        groups = resampled_rank_groups([resampled[i] for i in ranked], confidence=stats.confidence)
         cis = [resampled_ci(r, confidence=stats.confidence) for r in resampled]
     else:
         try:
             groups = rank_groups(
-                samples,
+                [samples[i] for i in ranked],
                 confidence=stats.confidence,
                 resamples=stats.resamples,
                 seed=stats.seed,
@@ -1074,7 +1114,7 @@ def build_board(
                 clusters=ids,
             )
         except NoCommonSamples as exc:
-            a, b = (rows[i]["model"] + "@" + rows[i]["version"] for i in exc.rows)
+            a, b = (rows[ranked[i]]["model"] + "@" + rows[ranked[i]]["version"] for i in exc.rows)
             raise BoardError(
                 [
                     f"{a} and {b} score no common sample on {averaged[exc.dataset]}: no paired "
@@ -1093,9 +1133,11 @@ def build_board(
             )
             for values in samples
         ]
-    for rank, (row, ci, group) in enumerate(zip(rows, cis, groups, strict=True), 1):
-        row["rank"] = rank
-        row["rank_group"] = group
+    group_of = dict(zip(ranked, groups, strict=True))
+    for i, (row, ci) in enumerate(zip(rows, cis, strict=True)):
+        row["ranked"] = i in group_of
+        row["rank"] = ranked.index(i) + 1 if i in group_of else None
+        row["rank_group"] = group_of.get(i)
         row["ci"] = list(ci)
 
     tmp = out.parent / f".{out.name}.{uuid.uuid4().hex}.tmp"

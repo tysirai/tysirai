@@ -18,7 +18,12 @@ from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.data.loaders import register_labels
 from tysirai.eval.evaluator import evaluate
-from tysirai.eval.metrics.multiclass import multiclass_scores, score_multiclass
+from tysirai.eval.metrics.multiclass import (
+    _metric,
+    fill_missing,
+    multiclass_scores,
+    score_multiclass,
+)
 from tysirai.eval.protocol import Protocol, ProtocolError
 from tysirai.hosts.integrity import sha256_file
 from tysirai.runs.store import RunStore
@@ -143,8 +148,11 @@ def test_scores_refuse_logits_and_skip_failures() -> None:
         primary="accuracy", resamples=200,
     )  # fmt: skip
     assert (found.n, found.total, found.failures) == (4, 6, 2)
-    assert found.get("accuracy") == pytest.approx(0.5)
-    assert found.interval is not None and found.interval[0] <= 0.5 <= found.interval[1]
+    # the two samples without a prediction are wrong for accuracy and lowest for AUROC: the
+    # class-1 scores are 0.1, 0.8, -1, -1, 0.4, 0.7 against the labels 0, 1, 1, 0, 1, 0
+    assert found.get("accuracy") == pytest.approx(2 / 6)
+    assert found.get("auroc") == pytest.approx(5.5 / 9)
+    assert found.interval is not None and found.interval[0] <= 2 / 6 <= found.interval[1]
     assert set(found.as_dict()) == {"n", "total", "failures", "accuracy", "auroc",
                                     "accuracy_interval"}  # fmt: skip
     nothing = score_multiclass([None], [0], k=2, metrics=["accuracy"], primary="accuracy")
@@ -311,7 +319,7 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
 
 
 @pytest.mark.parametrize("k", [2, 3])
-def test_resampled_multiclass_weights_count_samples_and_skip_failures(k: int) -> None:
+def test_resampled_multiclass_weights_count_samples_and_fill_failures(k: int) -> None:
     from tysirai.runs.leaderboard import build
 
     rng = np.random.default_rng(2)
@@ -324,11 +332,15 @@ def test_resampled_multiclass_weights_count_samples_and_skip_failures(k: int) ->
     scored = np.ones(n)
     scored[3] = 0  # a sample without a prediction
     for metric in ("accuracy", "balanced_accuracy", "auroc", "quadratic_kappa"):
-        found = build._resampled_multiclass((probs, labels, scored, metric), counts)
-        for value, w in zip(found, counts * scored, strict=True):
+        filled = fill_missing(probs, labels, scored.astype(bool), metric)  # as the build does
+        found = build._resampled_multiclass((filled, labels, scored, metric), counts)
+        for value, w in zip(found, counts, strict=True):
             drawn = np.repeat(np.arange(n), w.astype(int))  # the resample, sample by sample
-            want = multiclass_scores(probs[drawn], labels[drawn], [metric])[metric]
+            want = _metric(metric, filled[drawn], labels[drawn])
             assert value == pytest.approx(want)
+    wrong = fill_missing(probs, labels, scored.astype(bool), "accuracy")
+    assert wrong[3].argmax() == (labels[3] + 1) % k  # a wrong class
+    assert (fill_missing(probs, labels, scored.astype(bool), "auroc")[3] == -1).all()
 
 
 def test_single_label_runs_must_have_read_the_same_data() -> None:

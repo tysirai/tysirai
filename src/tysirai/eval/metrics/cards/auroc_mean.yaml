@@ -1,6 +1,6 @@
 metric: metric/1
 name: auroc_mean
-version: 1
+version: 2
 title: Mean area under the ROC curve over the classes
 definition: Mean of the defined per-class AUROCs.
 families:
@@ -11,7 +11,7 @@ range:
 - 0
 - 1
 aggregate: curve
-missing: excluded
+missing: lowest
 built_on: scikit-learn
 reference: scikit-learn roc_auc_score
 aliases:

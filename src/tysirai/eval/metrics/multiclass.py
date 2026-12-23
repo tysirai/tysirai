@@ -15,6 +15,11 @@ model gives one probability per class.
   with both label values; with two classes, the AUROC of the probability of class 1 (the
   two columns may rank differently within the tolerance of the sum).
 
+A sample without a prediction is scored as its metric card says (`missing`, decision 64):
+`wrong` (the accuracy-type metrics and `quadratic_kappa`) gives it a probability of 1 on the
+class after its label; `lowest` (`auroc`) gives it a score of -1 on every class, below every
+probability (`fill_missing`).
+
 Only the metrics asked for are computed: `auroc` and `quadratic_kappa` need scikit-learn.
 
 `score_multiclass` scores one dataset of a protocol: the predictions (one probability per
@@ -38,6 +43,7 @@ from tysirai.eval.metrics.multilabel import class_aurocs
 __all__ = [
     "MULTICLASS_METRICS",
     "MulticlassScores",
+    "fill_missing",
     "multiclass_scores",
     "quadratic_kappa",
     "score_multiclass",
@@ -97,12 +103,12 @@ class MulticlassScores:
     """Scores of one dataset of single-label predictions."""
 
     n: int
-    """Samples scored."""
+    """Samples with a prediction."""
     total: int
     """Samples of the dataset."""
     primary: str
     failures: int = 0
-    """Samples without a prediction; not scored."""
+    """Samples without a prediction; scored by the `missing` field of each metric card."""
     values: dict[str, float | None] = field(default_factory=dict)
     interval: tuple[float, float] | None = None
     """95% bootstrap interval of the primary metric."""
@@ -136,33 +142,52 @@ def score_multiclass(
     total = len(predictions)
     if len(labels) != total:
         raise ValueError(f"{total} predictions for {len(labels)} labels")
-    kept = [
-        i
-        for i, p in enumerate(predictions)
-        if p is not None and np.isfinite(np.asarray(p, float)).all()
-    ]
+    answered = np.array(
+        [p is not None and np.isfinite(np.asarray(p, float)).all() for p in predictions], bool
+    )
+    kept = int(answered.sum())
     if not kept:
         return MulticlassScores(0, total, primary, total, dict.fromkeys(metrics))
-    probs = np.array([predictions[i] for i in kept], dtype=np.float64)
-    truth = np.array([labels[i] for i in kept])
-    if probs.shape != (len(kept), k):
+    uniform = [1 / k] * k  # a placeholder that passes the checks; `fill_missing` replaces it
+    rows = [p if ok else uniform for p, ok in zip(predictions, answered, strict=True)]
+    if any(np.shape(r) != (k,) for r in rows):
         raise ValueError(f"expected {k} probabilities per sample, one per class")
-    probs, truth = _check(probs, truth)  # class numbers as int64, for the draws too
-    found = multiclass_scores(probs, truth, metrics)
+    probs, truth = _check(np.array(rows, dtype=np.float64), np.array(labels))
+    found = {m: _metric(m, fill_missing(probs, truth, answered, m), truth) for m in metrics}
     values = {m: (None if np.isnan(found[m]) else found[m]) for m in metrics}
     interval = None
     if resamples:
         rng = np.random.default_rng(0)
-        n = len(kept)
+        filled = fill_missing(probs, truth, answered, primary)
         draws = np.array(
             [
-                _metric(primary, probs[i], truth[i])
-                for i in (rng.integers(0, n, n) for _ in range(resamples))
+                _metric(primary, filled[i], truth[i])
+                for i in (rng.integers(0, total, total) for _ in range(resamples))
             ]
         )
         if not np.isnan(draws).all():
             interval = resampled_ci(draws)
-    return MulticlassScores(len(kept), total, primary, total - len(kept), values, interval)
+    return MulticlassScores(kept, total, primary, total - kept, values, interval)
+
+
+def fill_missing(
+    probs: np.ndarray, labels: np.ndarray, answered: np.ndarray, metric: str
+) -> np.ndarray:
+    """`probs` with the rows of the samples without a prediction (`answered` False) replaced
+    as the card of `metric` says: `wrong`, a probability of 1 on the class after the label;
+    `lowest`, a score of -1 on every class."""
+    from tysirai.eval.metrics.card import card_for
+
+    missing = ~np.asarray(answered, dtype=bool)
+    if not missing.any():
+        return probs
+    out = np.array(probs, dtype=np.float64)
+    k = out.shape[1]
+    if card_for("multiclass", metric).missing == "lowest":
+        out[missing] = -1.0
+    else:
+        out[missing] = np.eye(k)[(np.asarray(labels)[missing] + 1) % k]
+    return out
 
 
 def _check(probs: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

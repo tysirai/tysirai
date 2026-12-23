@@ -196,7 +196,7 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     # scored: a (20 vs 20), b (30 vs 25), d (50 vs 50), e (10 vs 14); c has no face
     assert (both["n"], both["total"], both["no_face"], both["failures"]) == (4, 5, 1, 0)
     assert both["mae"] == pytest.approx(9 / 4)
-    assert both["cs@5"] == 1.0
+    assert both["cs@5"] == 0.8  # the image without a face counts as wrong (decision 64)
     assert both["mae_by_group"] == {"0-17": {"n": 1, "mae": 4.0}, "18+": {"n": 3, "mae": 5 / 3}}
     second = run.metrics["datasets"]["second"]
     assert second["mae"] == pytest.approx(2.0)

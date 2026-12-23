@@ -15,9 +15,12 @@ the families, the direction and the per-sample value from it.
 A card names its families, the kinds of protocol that can ask for the metric, and the name it
 has there (`protocol_name`, or a `pattern` for a name with a parameter such as `cs@5`).
 
-`missing` records what a sample without a prediction scores today: `excluded` (left out and
-counted next to the metrics) or `scored` (the family has no missing prediction: an empty
-text, answer, mask or list of boxes is scored as it is).
+`missing` gives what a sample without a usable prediction scores (decision 64): `wrong` (an
+error of the metric: a wrong class, an error above every bound), `lowest` (the lowest score of
+all samples, for ranking metrics such as AUROC), `excluded` (left out, and counted next to the
+metrics: MAE and other errors) or `scored` (the family has no missing prediction: an empty
+text, answer, mask or list of boxes is scored as it is). Version 2 of a card is its value under
+this rule; version 1 left every missing sample out.
 
 Built on: pydantic, pyyaml.
 """
@@ -82,7 +85,7 @@ class MetricCard(BaseModel):
     """The per-sample value a board resamples, when the metric is their mean."""
     aggregate: Literal["mean", "pooled", "curve"]
     """`mean` of per-sample values, `pooled` counts over the samples, or a `curve` over them."""
-    missing: Literal["excluded", "scored"]
+    missing: Literal["wrong", "lowest", "excluded", "scored"]
     built_on: Line
     reference: Line | None = None
     aliases: tuple[Line, ...] = ()
