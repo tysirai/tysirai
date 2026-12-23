@@ -1,7 +1,7 @@
 """Reference executor.
 
 Runs `module` and `external` nodes in topological order on one device; an `external` node
-(text generation) calls its engine in-process (TYSIR.md 7.6). Its outputs define what a graph
+(text generation) calls its engine in-process. Its outputs define what a graph
 computes; faster executors must reproduce them.
 
 Built on: torch.

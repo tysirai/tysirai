@@ -1,6 +1,6 @@
 """The face demo on a video file or a camera: every face of every frame, with its track, its
 age, its quality and, when a gallery is given, its identity, as a JSON log and an optional
-annotated video (face demo, steps D4 and D6; TYSIR.md decisions 40 to 43).
+annotated video (face demo).
 
     python scripts/face_demo.py VIDEO --log faces.jsonl [--video-out out.mp4]
         [--gallery DIR] [--every 2] [--min-quality 0.3] [--stream] [--slot age=file://...]

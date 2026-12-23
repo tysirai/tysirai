@@ -48,7 +48,7 @@ that is a test dataset of the board without a declared benchmark part (`test_ove
 
 Each row has the percentile bootstrap interval of its primary value (`ci`, [low, high]) and
 a rank group (`rank_group`): rows whose paired difference with the first row of the group is
-not significant share it (TYSIR.md 9.4.5; `tysirai.eval.stats`). Both are computed from the
+not significant share it (`tysirai.eval.stats`). Both are computed from the
 per-sample scores of the predictions, with the seed of the specification.
 
 The files hold no time, path or machine: the same runs give the same files.

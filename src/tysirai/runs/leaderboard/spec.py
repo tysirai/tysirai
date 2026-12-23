@@ -17,7 +17,7 @@ its datasets enter the primary value; default true):
       - {ref: age/appa-real@v1, average: false}   # shown, not ranked
     primary: {metric: mae, aggregate: mean_over_protocols}
 
-A board is generated from runs by its specification, never edited (TYSIR.md, decision 19).
+A board is generated from runs by its specification, never edited.
 Every model is pinned to a version; the protocols are pinned to a version too. `primary` names
 the metric that ranks the rows and how it is aggregated: `mean_over_datasets` is the
 unweighted mean over the datasets of the averaged groups of the averaged protocols;

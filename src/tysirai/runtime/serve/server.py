@@ -1,4 +1,4 @@
-"""Serve mode (TYSIR.md 7.1; #241): one graph for many clients at once.
+"""Serve mode (#241): one graph for many clients at once.
 
 `Server(model)` runs the stream executor (`tysirai.runtime.stream`) on a queue of requests. A
 request is one item of the stream: `submit(inputs)` returns a future with the outputs of that

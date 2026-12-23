@@ -280,7 +280,7 @@ classes unless `trust_code=True`.
 
 ## 9. Stacks
 
-A stack attaches published components into one model (`TYSIR.md`, Section 5.8). A node of type `graph` names a model in `source`: a pinned name (`tysirai/CRNN-STR@v1`), a `file://` folder, or a slot (`${detector}`). Its `inputs` bind the inputs of that model, and the public outputs of the model are read as `<node>:<public output>`: the node name ends at the first colon.
+A stack attaches published components into one model. A node of type `graph` names a model in `source`: a pinned name (`tysirai/CRNN-STR@v1`), a `file://` folder, or a slot (`${detector}`). Its `inputs` bind the inputs of that model, and the public outputs of the model are read as `<node>:<public output>`: the node name ends at the first colon.
 
 ```json
 {

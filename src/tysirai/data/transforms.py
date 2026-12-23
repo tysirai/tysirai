@@ -1,4 +1,4 @@
-"""Joint transforms on images, boxes, masks and keypoints (TYSIR.md, decision 17; step 1.1c).
+"""Joint transforms on images, boxes, masks and keypoints.
 
 The transforms are those of `torchvision.transforms.v2`: wrap each field in its `tv_tensors`
 type (`Image`, `BoundingBoxes`, `Mask`, `KeyPoints`) and pass them together, so one random draw

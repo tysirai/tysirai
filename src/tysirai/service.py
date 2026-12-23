@@ -1,4 +1,4 @@
-"""Service functions: the logic of each command, shared by the entry points (TYSIR.md decision 62).
+"""Service functions: the logic of each command, shared by the entry points.
 
 The Python API, the CLI, the MCP server and the HTTP API call these functions. Each takes plain
 arguments and returns a plain value (dict, list, string), and prints nothing. A failure is a
@@ -919,7 +919,7 @@ def literature(
     query: str = "",
     limit: int = 50,
 ) -> dict[str, Any]:
-    """The topics of the literature tables (TYSIR.md 9.5), or the reported results of one topic
+    """The topics of the literature tables, or the reported results of one topic
     that pass every filter, up to `limit` (at most `MAX_REPORTED`), with their papers; `total`
     counts all that match."""
     if topic is None:

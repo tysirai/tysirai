@@ -1,4 +1,4 @@
-"""Face image quality and face recognition (face demo, step D6; TYSIR.md decisions 41 and 42).
+"""Face image quality and face recognition (face demo).
 
 `face.EDifFIQA@1` scores the quality of an aligned 112 x 112 face (eDifFIQA(T), Babnik et
 al., IEEE TBIOM 2024), with the ONNX file of the OpenCV Zoo (CC BY 4.0) through OpenCV.

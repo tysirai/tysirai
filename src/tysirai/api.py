@@ -139,7 +139,7 @@ def build(
     trust_code: bool = False,
 ) -> GraphModel:
     """A model from a graph document (a file or a mapping). Its sub-graph nodes (stacks of
-    published components, `TYSIR.md` 5.8) are loaded with `load` and inlined, and `slots`
+    published components) are loaded with `load` and inlined, and `slots`
     fills or replaces the components named by the slots of the document.
 
     Unless `trust_code=True`, the document and every component may name only registered node

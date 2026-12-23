@@ -16,7 +16,7 @@ Every file is downloaded once and checked against its SHA-256. An image is match
 of its path: the file name (Paplham and Franc), or the last folder and the file name
 (IMDB-Clean), so the copy may sit in any folder.
 
-The splits of the cards follow the same files (TYSIR.md decision 33): AgeDB and UTKFace have
+The splits of the cards follow the same files: AgeDB and UTKFace have
 the 10 subject-exclusive folders of Paplham and Franc (`folder0` to `folder9`); CACD has their
 `train`, `valid` and `test` folders; APPA-REAL and IMDB-Clean have their official splits;
 FG-NET has one split `all` (its folders are the 82 subjects). `assignments` gives the split of

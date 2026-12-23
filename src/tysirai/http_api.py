@@ -1,5 +1,4 @@
-"""HTTP API: the service functions over HTTP, for programs and the page of `tysirai ui`
-(TYSIR.md decision 62).
+"""HTTP API: the service functions over HTTP, for programs and the page of `tysirai ui`.
 
     tysirai api [--port 8000] [--host 127.0.0.1]
 

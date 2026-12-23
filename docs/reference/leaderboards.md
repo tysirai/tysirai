@@ -122,7 +122,7 @@ is in place); any other folder is left as it is.
 
 ## 4. Confidence intervals and rank groups
 
-The statistics follow TYSIR.md 9.4.5 and are computed from the per-sample scores of the
+The statistics are computed from the per-sample scores of the
 predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
 
 1. **Interval.** `ci` is the percentile bootstrap interval of the primary value: the samples of
@@ -311,7 +311,7 @@ python scripts/publish_space.py --folder boards/spaces/histo --space tysirai/His
 ## 6. Release check
 
 Before a release, the board is built again with the new version, from the same runs, and
-compared with the published board (TYSIR.md 5.10, item 4):
+compared with the published board:
 
 ```bash
 python scripts/release_check.py catalog/boards/str.yaml --runs RUNS [--revision main | --published DIR]

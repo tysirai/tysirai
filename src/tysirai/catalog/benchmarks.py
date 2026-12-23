@@ -1,4 +1,4 @@
-"""Benchmarks: named, versioned and cited ways of splitting one dataset (`TYSIR.md` 5.4.4).
+"""Benchmarks: named, versioned and cited ways of splitting one dataset.
 
 A benchmark is a file of the catalog, `benchmarks/<domain>/<name>-<version>.yaml`, separate
 from the dataset card, so anyone can add one without changing the card. It has one or more

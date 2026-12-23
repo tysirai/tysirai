@@ -1,4 +1,4 @@
-"""Taxonomy registry and taxonomy records of models (TYSIR.md 5.9, decisions 29 and 30).
+"""Taxonomy registry and taxonomy records of models.
 
 A pack ships a `taxonomy.yaml` (schema `taxonomy/1`): its tasks, the roles of each task with
 the families that fit each role, and its methods. The pack registers the file when its node
@@ -11,7 +11,7 @@ arguments give (an optional stage) comes from the node class's `roles_for(args)`
 record of a model is derived from the nodes of its graph (`taxonomy_record`): the task, the
 family and method of each role, and the version of the task's taxonomy. A term that the task
 does not know is an error. A graph whose task is not in the taxonomy gets a record without a
-version: it is marked, not refused (TYSIR.md 5.9.4, rule 3).
+version: it is marked, not refused.
 
 A blueprint (schema `blueprint/1`) says how a model of a task is assembled: its roles in
 execution order, which are required, the families allowed in each, and the roles coupled with

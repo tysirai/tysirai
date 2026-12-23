@@ -1,4 +1,4 @@
-# How an age model is assembled (TAXONOMY.md 8.3); the input is the face of the protocol prefix.
+# How an age model is assembled; the input is the face of the protocol prefix.
 schema: blueprint/1
 blueprint: face/age/apparent
 version: 1

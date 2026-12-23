@@ -1,7 +1,7 @@
 """Training: trainer, recipes, losses, checkpoints.
 
 `tysirai.train(recipe, out)` is `tysirai.train.trainer.train`: the package is callable, so the
-public name and the package name are the same (TYSIR.md, Section 3).
+public name and the package name are the same.
 """
 
 from __future__ import annotations

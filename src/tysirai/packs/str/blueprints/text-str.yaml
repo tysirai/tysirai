@@ -1,4 +1,4 @@
-# How an STR model is assembled (TYSIR.md 5.9.2): roles in execution order.
+# How an STR model is assembled: roles in execution order.
 schema: blueprint/1
 blueprint: text/str
 version: 1

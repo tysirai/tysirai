@@ -1,4 +1,4 @@
-"""Control messages of the stream executor (TYSIR.md 7.5).
+"""Control messages of the stream executor.
 
 `SetParam` changes an attribute of a built node (a threshold, for example). The executor of the
 node applies it between two steps, so one step never mixes two values. A `CONSTANT` link is

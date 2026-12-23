@@ -1,4 +1,4 @@
-"""Composition: graphs as nodes of other graphs (TYSIR.md 5.8, decision 7; step 1.2).
+"""Composition: graphs as nodes of other graphs.
 
 A stack attaches published components: a node of type `graph` names a model (`"source":
 "tysirai/YuNet-Face@v1"`, a `file://` folder, or a slot `"${detector}"`), binds the inputs of

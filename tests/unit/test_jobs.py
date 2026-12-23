@@ -1,4 +1,4 @@
-"""Jobs (TYSIR.md decision 62, #495): a service function in its own process, its state in its
+"""Jobs (#495): a service function in its own process, its state in its
 folder, one job at a time, cancel."""
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Training of a graph from a recipe (TYSIR.md, Section 8; step 1.1).
+"""Training of a graph from a recipe.
 
 `train(recipe, out)` loads the model, builds the loss on the graph output named by the recipe,
 and runs `recipe.steps` optimizer steps, or `recipe.epochs` passes over the training rows. The

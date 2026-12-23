@@ -1,4 +1,4 @@
-"""Cache of the outputs of a protocol prefix graph (TYSIR.md, decision 4; step 1.3).
+"""Cache of the outputs of a protocol prefix graph.
 
 The prefix of the age protocols (face detection and alignment) gives the same crops for every
 model, so it runs once per dataset: its outputs are kept per sample in the local cache folder,

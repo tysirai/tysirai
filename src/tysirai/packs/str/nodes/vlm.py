@@ -1,7 +1,7 @@
 """Parser of VLM answers for scene text recognition: generated text to one word.
 
 The rules are declared by the `mode` argument, so they are part of the graph and saved with
-every run (the DTR lesson of TYSIR.md, Appendix B.3: post-processing must be visible).
+every run: post-processing must be visible.
 
 Built on: re.
 """
