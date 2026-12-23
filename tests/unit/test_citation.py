@@ -19,6 +19,5 @@ def test_citation_names_the_version_of_pyproject_and_its_changelog_date() -> Non
         rf"^## \[{re.escape(version)}\] - (\d{{4}}-\d{{2}}-\d{{2}})$", changelog, re.M
     )
     assert dates == [str(citation["date-released"])]
-    assert (
-        citation["doi"] == "10.5281/zenodo.24922611"
-    )  # the concept DOI, the same for all versions
+    # the concept DOI, the same for all versions
+    assert citation["doi"] == "10.5281/zenodo.24922611"
