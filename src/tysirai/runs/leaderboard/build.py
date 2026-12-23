@@ -72,7 +72,7 @@ from filelock import FileLock
 from packaging.version import InvalidVersion, Version
 
 from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
-from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.cards import Cluster, DatasetCard
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
@@ -83,6 +83,7 @@ from tysirai.eval.metrics.multiclass import quadratic_kappa
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.stats import (
+    NoCommonSamples,
     mean_of_means_ci,
     rank_groups,
     resampled_ci,
@@ -126,6 +127,11 @@ MULTICLASS_METHOD = (
     "on each resample; rank groups by paired bootstrap (the same resamples) of the difference "
     "with the first row of the group"
 )
+METHOD_NOTE = (
+    "; a dataset whose resample_unit is not sample is resampled by whole clusters of that unit; "
+    "no correction for multiple comparisons"
+)
+"""Appended to every method text of `board.json`."""
 
 
 @dataclass(frozen=True)
@@ -218,8 +224,10 @@ def _datasets(
     averaged: list[str],
     cards: Callable[[str], DatasetCard],
     extra: dict[str, Any] | None = None,
+    clusters: dict[str, Cluster] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
-    """The datasets of the protocol, in table order, with the details of their cards."""
+    """The datasets of the protocol, in table order, with the details of their cards; the
+    cluster of each dataset whose card names one goes into `clusters`."""
     entries: list[dict[str, Any]] = []
     problems: list[str] = []
     for d in protocol.datasets:
@@ -229,6 +237,9 @@ def _datasets(
             problems.append(f"{d.name}: {exc}")
             continue
         sizes = [card.splits[s].size for s in d.splits if s in card.splits]
+        cluster = card.samples.cluster
+        if cluster is not None and clusters is not None:
+            clusters[d.name] = cluster
         entries.append(
             {
                 "name": d.name,
@@ -244,6 +255,7 @@ def _datasets(
                 "license": card.license.name,
                 "redistribution": card.license.redistribution,
                 "commercial": card.license.commercial,
+                "resample_unit": "sample" if cluster is None else cluster.unit,
                 **(extra or {}),
             }
         )
@@ -715,19 +727,26 @@ def _resampled(
     seed: int,
     names: Sequence[str],
     score: Callable[[tuple[Any, ...], Any], Any],
+    clusters: Sequence[Any] | None = None,
 ) -> list[Any]:
     """The value of each row (the mean over the datasets of `score`, AP or AUROC) on the same
     image resamples. The weights are drawn in batches (memory stays bounded at any number of
-    resamples), in the same order for every seed, and every row gets the same batch."""
+    resamples), in the same order for every seed, and every row gets the same batch. A dataset
+    with cluster ids (`_cluster_ids`) draws whole clusters: each image gets the count of its
+    cluster."""
     import numpy as np
 
     rng = np.random.default_rng(seed)
     out = [np.zeros(resamples) for _ in rows]
     for d, name in enumerate(names):
         n = len(rows[0][d][0])
+        own = None if clusters is None else clusters[d]
+        drawn = n if own is None else int(np.max(own)) + 1
         for start in range(0, resamples, _BATCH):
             size = min(_BATCH, resamples - start)
-            weights = rng.multinomial(n, np.full(n, 1 / n), size=size).astype(float)
+            weights = rng.multinomial(drawn, np.full(drawn, 1 / drawn), size=size).astype(float)
+            if own is not None:
+                weights = weights[:, own]
             for value, row in zip(out, rows, strict=True):
                 found = score(row[d], weights)
                 if np.isnan(found).any():  # e.g. no face of the subset: AP is undefined
@@ -751,6 +770,54 @@ _RESAMPLED = {
 }
 """Per family whose metrics are not means of per-sample values: what a row keeps of each
 dataset, the metric on resamples of its samples, and the method written to `board.json`."""
+
+
+def _coverage(family: str, values: Any) -> list[int]:
+    """`[answered, total]` of one row on one dataset: the samples with a value (a prediction
+    for the resampled families; for a per-sample metric, a value of that metric) and all."""
+    import numpy as np
+
+    if family in ("multilabel", "multiclass"):
+        scored = np.asarray(values[2])
+        return [int(scored.sum()), int(scored.size)]
+    if family == "detection":
+        n = len(values[0])
+        return [n, n]
+    found = np.asarray(values, dtype=np.float64)
+    return [int(np.isfinite(found).sum()), int(found.size)]
+
+
+def _cluster_ids(
+    chosen: list[tuple[str, Any, dict[str, Run]]],
+    where: dict[str, _Part],
+    averaged: list[str],
+    clusters: dict[str, Cluster],
+    scored: list[tuple[list[list[str]], list[Any]]],
+    resampled_metric: bool,
+) -> list[Any] | None:
+    """Per averaged dataset, the cluster index (0, 1, ...) of each sample in the order of the
+    rows, or None for a dataset without a cluster; None when no dataset has one."""
+    import numpy as np
+
+    if not chosen or not any(d in clusters for d in averaged):
+        return None
+    out: list[Any] = []
+    for d, dataset in enumerate(averaged):
+        cluster = clusters.get(dataset)
+        if cluster is None:
+            out.append(None)
+            continue
+        if resampled_metric:
+            ids = scored[0][0][d]
+        else:  # the rows are paired by keys (VQA); the clusters come from the sample ids
+            run = chosen[0][2][where[dataset].ref]
+            ids = sorted(str(r["sample_id"]) for r in run.predictions(dataset))
+        try:
+            found = [cluster.of(i) for i in ids]
+        except ValueError as exc:
+            raise BoardError([f"{dataset}: {exc}"]) from None
+        out.append(np.unique(found, return_inverse=True)[1])
+    return out
 
 
 def _statistic(protocol: Protocol, metric: str) -> str | None:
@@ -904,9 +971,10 @@ def build_board(
     runs, skipped = _collect(stores)
     datasets: list[dict[str, Any]] = []
     problems: list[str] = []
+    clusters: dict[str, Cluster] = {}
     for part in parts:
         extra = {"protocol": part.ref} if spec.protocols is not None else None
-        found, missing = _datasets(part.protocol, averaged, cards or dataset_card, extra)
+        found, missing = _datasets(part.protocol, averaged, cards or dataset_card, extra, clusters)
         datasets += found
         problems += missing
     chosen: list[tuple[str, PublishedModel, dict[str, Run]]] = []
@@ -980,22 +1048,36 @@ def build_board(
     if differ:  # the rank groups compare rows sample by sample
         raise BoardError(differ, spec.name)
     samples = [values for _, values in scored]
+    for row, values in zip(rows, samples, strict=True):
+        row["coverage"] = {d: _coverage(family, v) for d, v in zip(averaged, values, strict=True)}
+    ids = _cluster_ids(chosen, where, averaged, clusters, scored, resampled_metric)
     settings = {"confidence": stats.confidence, "resamples": stats.resamples, "seed": stats.seed}
     weighted = (
         None if spec.primary.aggregate == "mean_over_datasets" else [weights[d] for d in averaged]
     )
     if resampled_metric:  # AP, AUROC, balanced accuracy: not means of per-sample values
-        resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score)
+        resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score, ids)
         groups = resampled_rank_groups(resampled, confidence=stats.confidence)
         cis = [resampled_ci(r, confidence=stats.confidence) for r in resampled]
     else:
-        groups = rank_groups(
-            samples,
-            confidence=stats.confidence,
-            resamples=stats.resamples,
-            seed=stats.seed,
-            weights=weighted,
-        )
+        try:
+            groups = rank_groups(
+                samples,
+                confidence=stats.confidence,
+                resamples=stats.resamples,
+                seed=stats.seed,
+                weights=weighted,
+                clusters=ids,
+            )
+        except NoCommonSamples as exc:
+            a, b = (rows[i]["model"] + "@" + rows[i]["version"] for i in exc.rows)
+            raise BoardError(
+                [
+                    f"{a} and {b} score no common sample on {averaged[exc.dataset]}: no paired "
+                    "difference, so no rank group"
+                ],
+                spec.name,
+            ) from None
         cis = [
             mean_of_means_ci(
                 values,
@@ -1003,6 +1085,7 @@ def build_board(
                 resamples=stats.resamples,
                 seed=stats.seed,
                 weights=weighted,
+                clusters=ids,
             )
             for values in samples
         ]
@@ -1029,7 +1112,8 @@ def build_board(
             "averaged": averaged,
             "datasets": datasets,
             "statistics": {
-                "method": _RESAMPLED[family][2] if resampled_metric else STATISTICS_METHOD,
+                "method": (_RESAMPLED[family][2] if resampled_metric else STATISTICS_METHOD)
+                + METHOD_NOTE,
                 **settings,
             },
         }
