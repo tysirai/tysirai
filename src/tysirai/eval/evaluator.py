@@ -1436,5 +1436,6 @@ def _complexity(
     value = complexity(model, inputs)
     value["input_shape"] = shape
     value["measured_with"] = protocol
-    write_json(path, value)
+    if value.get("flops"):  # a count of 0 is a failed count (old torch), not kept for later runs
+        write_json(path, value)
     return value

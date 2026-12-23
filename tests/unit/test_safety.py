@@ -322,3 +322,23 @@ def test_the_callers_safe_globals_stay(tmp_path: Path) -> None:
         load_checkpoint(path, key="model")
         assert np.dtype in torch.serialization.get_safe_globals()
     assert np.dtype not in torch.serialization.get_safe_globals()
+
+
+def test_a_torch_below_the_advised_version_warns(tmp_path, monkeypatch):
+    path = tmp_path / "m.pt"
+    torch.save({"w": torch.zeros(1)}, path)
+    monkeypatch.setattr(safety, "ADVISED_TORCH", Version("999"))
+    with pytest.warns(UserWarning, match="CVE-2026-24747"):
+        load_checkpoint(path)
+
+
+def test_a_count_of_zero_flops_is_not_kept(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from tysirai.eval import evaluator
+
+    monkeypatch.setattr(evaluator, "complexity", lambda model, inputs: {"flops": 0})
+    store = SimpleNamespace(root=tmp_path)
+    inputs = {"image": torch.zeros(1, 3, 4, 4)}
+    assert evaluator._complexity(store, {"m": "x"}, None, inputs, "p")["flops"] == 0
+    assert not list(tmp_path.rglob("*.json"))

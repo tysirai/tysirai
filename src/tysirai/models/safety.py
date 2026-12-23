@@ -72,6 +72,9 @@ __all__ = [
 SAFETENSORS = ".safetensors"
 SAFE_TORCH = Version("2.6")
 """First torch release whose `weights_only` loader is not affected by CVE-2025-32434."""
+ADVISED_TORCH = Version("2.10")
+"""First torch release whose `weights_only` loader is not affected by CVE-2026-24747; below
+it, pickle checkpoints load with a warning (some GPU builds of torch are not at 2.10 yet)."""
 MAX_PICKLE_BYTES = 4 << 30
 """Default size limit of a pickle checkpoint, which is read whole into memory (4 GiB)."""
 
@@ -285,6 +288,13 @@ def _check_torch(name: str) -> None:
         raise UnsafeCheckpointError(
             f"{name}: pickle checkpoints need torch {SAFE_TORCH} or later "
             f"(CVE-2025-32434); installed: {torch.__version__}"
+        )
+    if Version(torch.__version__).release < ADVISED_TORCH.release:
+        warnings.warn(
+            f"{name}: torch {torch.__version__} has a flaw in its weights_only loader "
+            f"(CVE-2026-24747); load pickle checkpoints only from sources you trust, or install "
+            f"torch {ADVISED_TORCH} or later",
+            stacklevel=3,
         )
 
 
