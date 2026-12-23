@@ -757,6 +757,7 @@ def test_a_run_before_a_missing_only_card_change_counts_when_it_answered_all(
     part = SimpleNamespace(ref="p", protocol=env["protocol"])
     new = {"word_accuracy": "word_accuracy@1", "one_minus_ned": "one_minus_ned@2"}
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "_UNANSWERED", {})  # the fake run ids are reused by other tests
         patch.setattr(module, "card_for", changed(missing_only=True))
         complete = [("lab/a@v1", None, of("r1", new)), ("lab/b@v1", None, of("r2", None))]
         assert module._different_cards(complete, [part]) == []
@@ -769,6 +770,11 @@ def test_a_run_before_a_missing_only_card_change_counts_when_it_answered_all(
         patch.setattr(module, "card_for", changed(missing_only=False))
         (problem,) = module._old_cards(complete[1:], [part])  # another change: still refused
         assert "without an answer" not in problem
+        reads: list[str] = []
+        run = SimpleNamespace(id="r4", record={}, predictions=lambda n: reads.append(n) or [])
+        patch.setattr(module, "card_for", changed(missing_only=True))
+        module._old_cards([("lab/d@v1", None, {"p": run})], [part])
+        assert reads == datasets  # each dataset read once, for all the metrics of the protocol
 
 
 def test_resampled_draws_whole_clusters() -> None:

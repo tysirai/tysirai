@@ -950,17 +950,27 @@ def _answer(value: Any) -> bool:
     return all(_answer(v) for v in value)
 
 
+_UNANSWERED: dict[tuple[str, tuple[str, ...]], list[str]] = {}
+"""`_unanswered` by run id and datasets: a run id fixes its predictions, and the check is asked
+once per metric of the protocol."""
+
+
 def _unanswered(run: Run, protocol: Protocol) -> list[str]:
     """The datasets of `protocol` on which `run` left a sample without a usable answer (no
     prediction, a value that is not finite, or a face that the prefix did not find)."""
-    return [
-        entry.name
-        for entry in protocol.datasets
-        if not all(
-            r.get("found", True) is not False and _answer(r.get("prediction"))
-            for r in run.predictions(entry.name)
-        )
-    ]
+    key = (run.id, tuple(entry.name for entry in protocol.datasets))
+    if key not in _UNANSWERED:
+        if len(_UNANSWERED) >= 4096:  # a long-lived process (the HTTP API) builds many boards
+            _UNANSWERED.clear()
+        _UNANSWERED[key] = [
+            name
+            for name in key[1]
+            if not all(
+                r.get("found", True) is not False and _answer(r.get("prediction"))
+                for r in run.predictions(name)
+            )
+        ]
+    return _UNANSWERED[key]
 
 
 def _metric_cards(run: Run, protocol: Protocol) -> dict[str, str]:
