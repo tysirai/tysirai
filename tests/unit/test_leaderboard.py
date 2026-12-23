@@ -173,6 +173,34 @@ def test_runs_of_other_files_or_limited_are_not_used(env: dict[str, Any]) -> Non
     assert "limited to 2 samples" in problem
 
 
+def test_a_run_of_changed_source_files_is_refused(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    as_published(env)
+    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: {"commit": "abc", "dirty": True})
+    run(env)
+    with pytest.raises(BoardError, match="a checkout with changed source files"):
+        build(env, env["tmp"] / "board")
+
+
+def test_a_run_with_a_shard_of_changed_source_files_is_refused(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    as_published(env)
+    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: {"commit": "abc", "dirty": True})
+    assert run(env, shard=(1, 2)) is None
+    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: {"commit": "abc", "dirty": False})
+    said: list[str] = []
+    made = run(env, shard=(2, 2))  # a clean shard completes the run
+    assert made.record["code"]["dirty"] is False
+    run(env, progress=said.append)  # reused: the dirty shard is named
+    assert any("abc with changes" in line for line in said), said
+    with pytest.raises(BoardError, match="a checkout with changed source files"):
+        build(env, env["tmp"] / "board")
+
+
 def test_the_newest_framework_version_is_taken(
     env: dict[str, Any],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,

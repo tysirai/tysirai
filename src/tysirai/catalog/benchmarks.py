@@ -47,6 +47,7 @@ __all__ = [
     "Part",
     "benchmark_path",
     "load_benchmark",
+    "test_parts",
 ]
 
 BENCHMARK_SCHEMA: Literal["benchmark/1"] = "benchmark/1"
@@ -179,6 +180,25 @@ def benchmark_path(name: str, root: Path | None = None) -> Path:
         raise BenchmarkError(str(exc)) from None
     domain, rest = base.split("/", 1)
     return (root or core_root()) / "benchmarks" / domain / f"{rest}-{version}.yaml"
+
+
+def test_parts(dataset: str, split: str, root: Path | None = None) -> list[str]:
+    """The benchmarks of the catalog whose `test` part is the official split `split` of
+    `dataset` (`name` or `name@version`), so that a recipe does not choose on it (#472). A broken
+    benchmark file raises `BenchmarkError`: the check does not pass by skipping it.
+
+    shortcut: official test parts only; a test part given as a file of ids is not compared with
+    the ids of the split, add it when a benchmark of the catalog has one."""
+    name, _, version = dataset.partition("@")
+    found = []
+    for path in sorted(((root or core_root()) / "benchmarks").glob("*/*.yaml")):
+        benchmark = Benchmark.load(path)
+        on, _, on_version = benchmark.dataset.partition("@")
+        if on != name or (version not in ("", LATEST) and version != on_version):
+            continue
+        if any((p := f.parts.get("test")) and p.official == split for f in benchmark.folds):
+            found.append(benchmark.ref)
+    return found
 
 
 def load_benchmark(name: str, root: Path | None = None) -> Benchmark:

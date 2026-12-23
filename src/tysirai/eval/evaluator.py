@@ -72,7 +72,7 @@ from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import score_records
 from tysirai.nodes import oracle
-from tysirai.runs.provenance import environment
+from tysirai.runs.provenance import code, environment, run_codes
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
 __all__ = ["EvaluationError", "evaluate", "model_identity"]
@@ -565,6 +565,50 @@ def _check_training_data(
             )
 
 
+def _leak_check(model: GraphModel, srcs: list[SplitSource]) -> dict[str, Any]:
+    """Whether `_check_training_data` could compare the test samples with every training dataset
+    of the card (#472): `checked`, or `unknown` with the reasons. The cases do not depend on the
+    samples read, so they are found once per dataset."""
+    from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
+
+    card = getattr(model, "card", None)
+    used = None if card is None else card.lineage.training_data
+    tested = srcs[0].card
+    reasons = []
+    if card is None:
+        reasons.append("the model has no card")
+    elif not isinstance(used, list):
+        reasons.append("the card says its training data is undisclosed")
+    for item in used if isinstance(used, list) else []:
+        if item.dataset.split("@")[0] != tested.name:
+            reasons.append(
+                f"trained on {item.dataset}, another dataset: its samples are not compared"
+            )
+        elif item.benchmark is None or item.part is None:
+            reasons.append(f"trained on {item.dataset} without a benchmark part")
+        else:
+            try:
+                benchmark = load_benchmark(item.benchmark)
+            except BenchmarkError:  # _check_training_data refuses the run
+                continue
+            # shortcut: no comparison across versions by sample ids; add it when a card needs it
+            if "@" in item.dataset and item.dataset != benchmark.dataset:
+                reasons.append(
+                    f"trained on {item.dataset}; {benchmark.ref} is on {benchmark.dataset}"
+                )
+            elif f"{tested.name}@{tested.version}" != benchmark.dataset:
+                reasons.append(f"part {item.part} of {benchmark.ref} is on {benchmark.dataset}")
+            else:
+                official = benchmark.part(item.part, item.fold or 0).official
+                splits = tested.variants[srcs[0].copy.variant].splits
+                if official is not None and official not in splits:
+                    reasons.append(
+                        f"variant {srcs[0].copy.variant} has no file of split {official} "
+                        f"(part {item.part} of {benchmark.ref})"
+                    )
+    return {"status": "unknown", "reasons": reasons} if reasons else {"status": "checked"}
+
+
 def _read_trials(protocol: Protocol, entry: Any) -> list[dict[str, str]]:
     """The trials of a dataset, after checking the SHA-256 of the file against the protocol."""
     import csv
@@ -796,6 +840,11 @@ def evaluate(
         protocol = load_protocol(protocol)
     if datasets is not None:
         protocol = protocol.subset(datasets)
+    problems = protocol.check_datasets(catalogs)  # before a model or a sample is read (#471)
+    if problems:
+        raise EvaluationError(
+            f"protocol {protocol.name} does not match its datasets: " + "; ".join(problems)
+        )
     if isinstance(model, str):
         from tysirai.api import load
 
@@ -876,6 +925,7 @@ def evaluate(
             _check_training_data(model, entry, srcs, scored)
         store.add_model(existing, _model_section(model))
         say(f"run {rid} exists; reused")
+        _reused(rid, existing, say, device, batch_size)
         return existing
     if shard is not None:
         index, count = shard
@@ -893,6 +943,7 @@ def evaluate(
             existing = store.get(rid)
             if existing is not None:  # completed by another shard, or made in one piece
                 store.add_model(existing, _model_section(model))
+                _reused(rid, existing, say, device, batch_size)
                 return existing
             if not _combine_shards(store.partial(rid), sources, limit, count):
                 say(f"shard {index}/{count} done; the run is complete when all {count} are")
@@ -910,6 +961,7 @@ def evaluate(
                 _check_training_data(model, entry, srcs, scored)
             store.add_model(existing, _model_section(model))
             say(f"run {rid} was made meanwhile; reused")
+            _reused(rid, existing, say, device, batch_size)
             return existing
         shards = store.partial(rid) / "shards"
         if shards.is_dir():  # their files would end in the run; the shards complete it
@@ -958,6 +1010,39 @@ def _check_oracles(model: GraphModel) -> None:
         )
 
 
+def _reused(
+    rid: str, existing: Run, say: Callable[[str], None], device: str, batch_size: int
+) -> None:
+    """Say what differs between a reused run and this call: its code (#469) and its settings
+    (#475), which are not in the identity."""
+    _warn_code(rid, existing, say)
+    asked = {"device": device, "batch_size": batch_size}
+    made = [s.get("settings") or {} for s in existing.record.get("shards") or []]
+    for stored in made or [existing.record.get("settings") or {}]:  # each shard, if in shards
+        if any(stored.get(k) != v for k, v in asked.items()):
+            say(
+                f"note: run {rid} was made with device {stored.get('device')} and batch size "
+                f"{stored.get('batch_size')}; this call asked for {device} and {batch_size}"
+            )
+            return
+
+
+def _warn_code(rid: str, existing: Run, say: Callable[[str], None]) -> None:
+    """The identity has no code, so a changed node gives the stored scores (#469): say so when
+    the stored run or the code now is from a changed checkout, or from another commit."""
+    now = code()
+    for before in run_codes(existing.record):  # each shard may have run other code (#475)
+        other = now.get("commit") and before.get("commit") != now.get("commit")
+        if now.get("dirty") or before.get("dirty") or other:
+            made = f"commit {before.get('commit')}{' with changes' if before.get('dirty') else ''}"
+            said = f"{now.get('commit')}{' with changes' if now.get('dirty') else ''}"
+            say(
+                f"warning: run {rid} was made by {made}; the code now is {said}; remove the run "
+                "from the store to evaluate the new code"
+            )
+            return
+
+
 def _make_run(
     rid: str,
     identity: dict[str, Any],
@@ -986,6 +1071,19 @@ def _make_run(
             catalog = None
     place = taxonomy_record(model.graph)  # an unknown term fails before the long part
     work = store.partial(rid)
+    if shard is not None:  # each shard may run elsewhere: its own settings go in the run (#475)
+        own = work / "shards" / f"{shard[0]}-of-{shard[1]}"
+        own.mkdir(parents=True, exist_ok=True)
+        # shortcut: a shard resumed with other settings records those of its first attempt (the
+        # ones of its saved predictions); record each attempt if mixed shards become common
+        if not (own / "settings.json").is_file() or not any(own.glob("*.jsonl*")):
+            write_json(
+                own / "settings.json",
+                {
+                    "shard": shard[0], "settings": {"device": device, "batch_size": batch_size},
+                    "environment": environment(device), "code": code(),
+                },
+            )  # fmt: skip
     model = model.to(device).eval()
     torch_device = torch.device(device)
     prefix = None if prefix_doc is None else GraphModel(prefix_doc).to(device).eval()
@@ -1000,7 +1098,12 @@ def _make_run(
             missing = sorted(oracle.fields(model) - set(_read_all(srcs, registry).column_names))
             if missing:
                 raise EvaluationError(f"{entry.name}: the oracles read {missing}, which it has not")
+    leak_checks = {}
     for entry, srcs in sources:
+        leak_checks[entry.name] = _leak_check(model, srcs)
+        if leak_checks[entry.name]["status"] == "unknown":
+            reasons = "; ".join(leak_checks[entry.name]["reasons"])
+            say(f"{entry.name}: test samples not compared with the training data: {reasons}")
         target = work / "predictions" / f"{entry.name}.jsonl"
         data = _read_all(srcs, registry)
         if protocol.is_verification:
@@ -1125,6 +1228,9 @@ def _make_run(
         if oracle.oracles(model)
         else _complexity(store, model_id, model, sample_input, protocol.ref)
     )
+    shards_file = work / "shards.json"  # the settings of the shards that made the run
+    shards = json.loads(shards_file.read_text(encoding="utf-8")) if shards_file.is_file() else None
+    shards_file.unlink(missing_ok=True)  # in the record, not a file of the run
     record = {
         "run": RUN_SCHEMA,
         "identity": identity,
@@ -1133,6 +1239,7 @@ def _make_run(
         "protocol": protocol.ref,
         "catalog": catalog,  # not hashed: the card hashes of the identity fix the data
         "settings": {"device": device, "batch_size": batch_size},
+        **({"shards": shards} if shards else {}),  # the call above only completed the run
         # the terms of the data follow the results (#477); not hashed
         "terms": {
             entry.name: {
@@ -1143,6 +1250,8 @@ def _make_run(
         },
         **({"prefix_cache": caches} if caches else {}),  # not hashed: it gives the same outputs
         "environment": environment(device),
+        "code": code(),  # not hashed: the ids of the published runs stay (#469)
+        "leak_check": leak_checks,  # the board shows unknown rather than no overlap (#472)
         "complexity": measured,
         # the fields given as ground truth: such a run never ranks on a leaderboard
         **({"oracles": sorted(oracle.fields(model))} if oracle.oracles(model) else {}),
@@ -1182,6 +1291,9 @@ def _combine_shards(
                 return False
             parts.append(records)
         combined[entry.name] = [parts[p % count][p // count] for p in range(n)]  # p % count < n
+    made = sorted(root.glob("*-of-*/settings.json"), key=lambda f: int(f.parent.name.split("-")[0]))
+    # first: the shortcut above, after an interrupted combine, finds it written
+    write_json(work / "shards.json", [json.loads(f.read_text(encoding="utf-8")) for f in made])
     for name, records in combined.items():
         _write_jsonl(work / "predictions" / f"{name}.jsonl", records)
     shutil.rmtree(root)  # the run holds the files of a run made in one piece, no more

@@ -90,6 +90,7 @@ from tysirai.eval.stats import (
 )
 from tysirai.models.cards import ModelCard
 from tysirai.runs.leaderboard.spec import BoardError, BoardProtocol, BoardSpec
+from tysirai.runs.provenance import run_codes
 from tysirai.runs.store import Run, RunError, RunStore, canonical_hash
 
 __all__ = [
@@ -313,6 +314,10 @@ def _choose(
             why.append(f"{r.id} gave {name} the ground truth {r.record['oracles']} (an oracle)")
         elif identity.get("limit"):
             why.append(f"{r.id} is limited to {identity['limit']} samples")
+        elif any(c.get("commit") and c.get("dirty") is not False for c in run_codes(r.record)):
+            # code that no commit holds, or a checkout whose state git could not tell (#469),
+            # in the run or in any of its shards
+            why.append(f"{r.id} was made by a checkout with changed source files")
         elif overrides:
             why.append(f"{r.id} changed node arguments of {name}: {sorted(overrides)}")
         elif (identity.get("protocol") or {}).get("sha256") != protocol_sha:
@@ -406,35 +411,46 @@ def _row(
         **paper_links(card.lineage.paper),
         "code": card.lineage.original_code,
         "licenses": card.licenses.model_dump(mode="json"),
-        **_training(card, parts),
+        **_training(card, parts, list(runs.values())),
     }
 
 
-def _training(card: ModelCard, parts: list[_Part]) -> dict[str, Any]:
-    """The training datasets of the card (None: undisclosed) and `test_overlap`: one of them is
-    a test dataset of the board (any version), unless the card declares its benchmark part on
-    that exact tested version, which the evaluator keeps apart. None: unknown."""
+def _training(card: ModelCard, parts: list[_Part], runs: Sequence[Run] = ()) -> dict[str, Any]:
+    """The training datasets of the card (None: undisclosed) and `test_overlap`: true when one
+    of them is a test dataset of the board (any version) without a benchmark part on that exact
+    version; false only when every training dataset is such a part, which the evaluator keeps
+    apart by sample ids; None (unknown) otherwise, for example a training dataset of another
+    name, which may hold the test images, or a run whose `leak_check` is unknown (#472)."""
     data = card.lineage.training_data
     if data == "undisclosed":
         return {"training": None, "test_overlap": None}
     tested = {d.dataset for p in parts for d in p.protocol.datasets}
+    names = {ref.split("@")[0] for ref in tested}
 
     def kept_apart(item: Any, ref: str) -> bool:
-        if item.benchmark is None:
+        if item.benchmark is None or item.part is None:
+            return False
+        if "@" in item.dataset and item.dataset != ref:  # declared on another version
             return False
         try:
             return load_benchmark(item.benchmark).dataset == ref
         except BenchmarkError:  # not in this catalog: warn rather than fail the build
             return False
 
+    overlap = any(
+        not kept_apart(t, ref)
+        for t in data
+        for ref in tested
+        if ref.split("@")[0] == t.dataset.split("@")[0]
+    )
+    unknown = any(t.dataset.split("@")[0] not in names for t in data) or any(
+        check.get("status") == "unknown"
+        for run in runs
+        for check in (run.record.get("leak_check") or {}).values()
+    )
     return {
         "training": [t.dataset for t in data],
-        "test_overlap": any(
-            not kept_apart(t, ref)
-            for t in data
-            for ref in tested
-            if ref.split("@")[0] == t.dataset.split("@")[0]
-        ),
+        "test_overlap": True if overlap else None if unknown else False,
     }
 
 

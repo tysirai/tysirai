@@ -61,7 +61,7 @@ from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.train import checkpoint
 from tysirai.train.losses import counted, make_loss, target_filter
-from tysirai.train.recipe import Pretrained, Recipe, TrainSplit
+from tysirai.train.recipe import Pretrained, Recipe, TrainSplit, val_on_test
 
 __all__ = ["TrainingError", "select_ids", "train"]
 
@@ -144,6 +144,8 @@ def train(
                 check_withdrawn(s.dataset)
     if stop_after is not None and stop_after < 1:
         raise TrainingError(f"stop_after must be positive, got {stop_after}")
+    if (refused := val_on_test(recipe.data.val, recipe.data.val_on_test)) is not None:
+        raise TrainingError(refused)
     out = Path(out)
     if recipe.data.augment is not None and recipe.data.augment.transforms:  # refused before data
         _compose(json.dumps([t.model_dump() for t in recipe.data.augment.transforms]))

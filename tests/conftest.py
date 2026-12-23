@@ -54,6 +54,13 @@ def core_catalog_folder(monkeypatch: pytest.MonkeyPatch) -> Path:
     return CATALOG
 
 
+@pytest.fixture(autouse=True)
+def released_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The runs of the tests are made by code of no checkout: a test run from a changed working
+    copy would otherwise be refused by the board build (#469)."""
+    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: {"commit": None, "dirty": None})
+
+
 def _write_benchmark(root: Path, ids: list[str], **extra: Any) -> Path:
     """`toy/split@v1` of `lab/Toy-STR@v1`: `train` is a file of `ids`, `test` the split `b`."""
     folder = root / "benchmarks" / "toy"

@@ -58,7 +58,7 @@ import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from tysirai.train.recipe import TrainSplit
+from tysirai.train.recipe import TrainSplit, val_on_test
 
 __all__ = ["HEAD", "ProbeData", "ProbeRecipe", "fit_probe", "is_probe_recipe", "load_probe_recipe"]
 
@@ -73,6 +73,9 @@ class _Strict(BaseModel):
 class ProbeData(_Strict):
     train: list[TrainSplit] = Field(min_length=1)
     val: list[TrainSplit] = Field(default_factory=list)
+    val_on_test: bool = False
+    """Allow a `val` split that is the test part of a benchmark of the catalog; the recipe,
+    recorded with the model, marks the run."""
     media: str = "image"
     target: str = "label"
 
@@ -146,6 +149,8 @@ def fit_probe(
     from tysirai.runs.provenance import environment
     from tysirai.train.features import split_features
 
+    if (refused := val_on_test(recipe.data.val, recipe.data.val_on_test)) is not None:
+        raise ValueError(refused)
     target = Path(out)
     if target.exists() and any(target.iterdir()):
         raise FileExistsError(f"{target} is not empty")

@@ -1,15 +1,19 @@
-"""The environment of a run: library versions and hardware, without any local path or name.
+"""The environment of a run: library versions and hardware, without any local path or name,
+and the code: the git commit of a checkout, and whether its source was changed (#469).
 
-Built on: importlib.metadata, platform, torch.
+Built on: importlib.metadata, platform, subprocess (git), torch.
 """
 
 from __future__ import annotations
 
 import platform
+import shutil
+import subprocess
 from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from typing import Any
 
-__all__ = ["environment"]
+__all__ = ["code", "environment", "run_codes"]
 
 LIBRARIES = ("tysirai", "torch", "torchvision", "pillow", "timm", "datasets", "rapidfuzz", "numpy")
 
@@ -43,3 +47,38 @@ def environment(device: str) -> dict[str, Any]:
         record["gpu"] = device_name(device)  # any accelerator: NVIDIA, AMD, Ascend, ...
         record.update(runtime(device))  # cuda, hip, xpu or torch_npu
     return record
+
+
+def code() -> dict[str, Any]:
+    """The code that runs: `commit` and `dirty` (a changed source of the package) when it runs
+    from a git checkout, both `None` for an installed wheel. Read at each call: a long process
+    can see its checkout change."""
+    package = Path(__file__).resolve().parents[1]
+    git = shutil.which("git")
+    if git is None or not any((p / ".git").exists() for p in package.parents):
+        return {"commit": None, "dirty": None}
+
+    def ask(*args: str) -> str | None:
+        try:
+            done = subprocess.run(  # nosemgrep: a fixed argument list, no shell
+                # no fsmonitor: a command set in the config of the checkout would run
+                [git, "-C", str(package), "-c", "core.fsmonitor=false", *args],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    if ask("ls-files", "--error-unmatch", "__init__.py") is None:
+        return {"commit": None, "dirty": None}  # a wheel installed inside another checkout
+    commit = ask("rev-parse", "HEAD")
+    changes = ask("status", "--porcelain", "--", ".")  # an untracked source file is a change too
+    return {"commit": commit, "dirty": None if changes is None else bool(changes)}
+
+
+def run_codes(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """The `code` of each shard of a run record, or of the run itself (one piece, or older)."""
+    shards = [s.get("code") or {} for s in record.get("shards") or []]
+    return shards or [record.get("code") or {}]

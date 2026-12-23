@@ -51,7 +51,26 @@ A run is identified by a hash of:
 
 The device, the batch size and the machine are recorded but not hashed: the same evaluation
 made on another machine has the same id. When the store already has a run with that id,
-`evaluate` returns it without running the model again.
+`evaluate` returns it without running the model again, and says so when the device or the
+batch size asked differ from those of the run. A run made in shards lists the settings, the
+environment and the code of each shard in `shards`.
+
+The code is not hashed either. `run.json` records it as `code`: the git commit and whether the
+source files of the package were changed (`dirty`), when TysirAI runs from a git checkout, and
+`null` for both from an installed package. A reused run made by another commit, or a reuse from
+a changed checkout, prints a warning: remove the run from the store to evaluate the new code. A
+leaderboard does not take a run made from a changed checkout.
+
+Before any model or sample is read, `evaluate` checks the protocol against the cards of its
+datasets (the card, the splits, the benchmark and part, the layers and the media) and stops with
+the list of problems.
+
+The evaluator also refuses a run whose test samples are in the training data of the model, as
+its card names it by benchmark and part. When it cannot compare them, `run.json` records
+`leak_check` of the dataset as `unknown` with the reasons, and the evaluator prints them: the
+model has no card, its training data is undisclosed, a training dataset is another dataset or
+has no benchmark part, the part is on another version of the dataset, or the variant read has
+no file of its split. Otherwise `leak_check` is `checked`.
 
 ## 2. The run folder
 
