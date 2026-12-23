@@ -1,0 +1,391 @@
+{
+ "commands": {
+  "": [
+   "--version"
+  ],
+  "api": [
+   "--host",
+   "--max-jobs",
+   "--port"
+  ],
+  "benchmark-latency": [
+   "--dataset",
+   "--device",
+   "--protocol",
+   "--repeats",
+   "--trust-code",
+   "--warmup"
+  ],
+  "catalog": [],
+  "catalog refresh": [],
+  "catalog status": [
+   "--json",
+   "--offline"
+  ],
+  "data": [],
+  "data list": [
+   "--json"
+  ],
+  "data scan": [
+   "--json"
+  ],
+  "describe": [
+   "--json",
+   "--trust-code"
+  ],
+  "doctor": [
+   "--device",
+   "--fps",
+   "--input",
+   "--json",
+   "--place",
+   "--slot",
+   "--trust-code"
+  ],
+  "evaluate": [
+   "--allow-withdrawn",
+   "--batch-size",
+   "--datasets",
+   "--device",
+   "--json",
+   "--limit",
+   "--protocol",
+   "--set",
+   "--shard",
+   "--trust-code"
+  ],
+  "export": [
+   "--atol",
+   "--end",
+   "--json",
+   "--out",
+   "--rtol",
+   "--start",
+   "--to",
+   "--trust-code"
+  ],
+  "leaderboard": [],
+  "leaderboard build": [
+   "--json",
+   "--out",
+   "--runs"
+  ],
+  "mcp": [
+   "--allow-evaluate",
+   "--allow-export",
+   "--allow-stream",
+   "--expose",
+   "--http",
+   "--port",
+   "--root"
+  ],
+  "models": [],
+  "models check": [
+   "--json",
+   "--trust-code",
+   "--weights"
+  ],
+  "models get": [
+   "--json"
+  ],
+  "models rebuild": [
+   "--original",
+   "--trust-code"
+  ],
+  "render": [
+   "--format",
+   "--output",
+   "--trust-code"
+  ],
+  "run": [
+   "--device",
+   "--do",
+   "--place",
+   "--set",
+   "--slot",
+   "--stream",
+   "--trust-code"
+  ],
+  "runs": [],
+  "runs list": [
+   "--json"
+  ],
+  "runs merge": [
+   "--json"
+  ],
+  "runs show": [
+   "--compare",
+   "--delete",
+   "--port",
+   "--rebuild",
+   "--remote"
+  ],
+  "train": [
+   "--allow-withdrawn",
+   "--device",
+   "--out",
+   "--resume",
+   "--seed",
+   "--stop-after",
+   "--track",
+   "--trust-code"
+  ],
+  "ui": [
+   "--port",
+   "--remote"
+  ],
+  "validate": [
+   "--json",
+   "--migrate",
+   "--trust-code"
+  ]
+ },
+ "endpoints": {
+  "DELETE /api/jobs/{job_id}": [
+   "job_id"
+  ],
+  "GET /api/boards/{name}": [
+   "name"
+  ],
+  "GET /api/catalog": [
+   "latest"
+  ],
+  "GET /api/datasets": [],
+  "GET /api/health": [],
+  "GET /api/items/{name:path}": [
+   "name"
+  ],
+  "GET /api/jobs": [],
+  "GET /api/jobs/{job_id}": [
+   "job_id"
+  ],
+  "GET /api/literature": [
+   "dataset",
+   "limit",
+   "metric",
+   "q",
+   "status",
+   "topic",
+   "year"
+  ],
+  "GET /api/runs": [],
+  "GET /api/runs/{run_id}": [
+   "run_id"
+  ],
+  "GET /api/search": [
+   "kind",
+   "license",
+   "q"
+  ],
+  "POST /api/describe": [
+   "body"
+  ],
+  "POST /api/jobs/{job_id}/commands": [
+   "body",
+   "job_id"
+  ],
+  "POST /api/jobs/{kind}": [
+   "args",
+   "kind"
+  ],
+  "POST /api/render": [
+   "body"
+  ],
+  "POST /api/validate": [
+   "body"
+  ]
+ },
+ "python": {
+  "api.rebuild_model": [
+   "name",
+   "originals",
+   "hosts",
+   "trust_code"
+  ],
+  "build": [
+   "source",
+   "slots",
+   "hosts",
+   "trust_code"
+  ],
+  "evaluate": [
+   "model",
+   "protocol",
+   "device",
+   "batch_size",
+   "limit",
+   "store",
+   "registry",
+   "catalogs",
+   "trust_code",
+   "progress",
+   "datasets",
+   "overrides",
+   "shard"
+  ],
+  "fetch": [
+   "name",
+   "hosts"
+  ],
+  "load": [
+   "name",
+   "hosts",
+   "strict",
+   "trust_code",
+   "overrides"
+  ],
+  "load_dataset": [
+   "name",
+   "split",
+   "registry",
+   "catalogs",
+   "rehash"
+  ],
+  "train": [
+   "args",
+   "kwargs"
+  ]
+ },
+ "service": {
+  "benchmark_latency": [
+   "name",
+   "protocol",
+   "dataset",
+   "n",
+   "warmup",
+   "repeats",
+   "device",
+   "trust_code"
+  ],
+  "board": [
+   "spec"
+  ],
+  "board_file": [
+   "spec"
+  ],
+  "catalog_item": [
+   "name"
+  ],
+  "catalog_refresh": [],
+  "catalog_status": [
+   "latest"
+  ],
+  "data_list": [],
+  "data_scan": [
+   "paths"
+  ],
+  "describe": [
+   "path",
+   "trust_code"
+  ],
+  "doctor": [
+   "stack",
+   "device",
+   "slots",
+   "trust_code",
+   "source",
+   "fps",
+   "place"
+  ],
+  "evaluate": [
+   "name",
+   "protocol",
+   "device",
+   "batch_size",
+   "limit",
+   "trust_code",
+   "datasets",
+   "overrides",
+   "shard",
+   "allow_withdrawn",
+   "progress"
+  ],
+  "export": [
+   "name",
+   "out",
+   "to",
+   "start",
+   "ends",
+   "atol",
+   "rtol",
+   "trust_code",
+   "progress"
+  ],
+  "leaderboard_build": [
+   "spec",
+   "out",
+   "runs"
+  ],
+  "literature": [
+   "topic",
+   "dataset",
+   "metric",
+   "year",
+   "status",
+   "query",
+   "limit"
+  ],
+  "model_licenses": [
+   "name"
+  ],
+  "models_check": [
+   "name",
+   "weights",
+   "trust_code"
+  ],
+  "models_get": [
+   "name"
+  ],
+  "models_rebuild": [
+   "name",
+   "originals",
+   "trust_code"
+  ],
+  "render": [
+   "file",
+   "fmt",
+   "output",
+   "trust_code"
+  ],
+  "run": [
+   "pipeline",
+   "stream",
+   "device",
+   "overrides",
+   "slots",
+   "trust_code",
+   "commands",
+   "do",
+   "place",
+   "stop"
+  ],
+  "run_details": [
+   "run_id"
+  ],
+  "runs_list": [],
+  "runs_merge": [
+   "source"
+  ],
+  "search": [
+   "query",
+   "kind",
+   "license"
+  ],
+  "train": [
+   "recipe",
+   "out",
+   "resume",
+   "stop_after",
+   "device",
+   "trust_code",
+   "seed",
+   "track",
+   "allow_withdrawn",
+   "progress"
+  ],
+  "validate": [
+   "file",
+   "trust_code"
+  ]
+ }
+}

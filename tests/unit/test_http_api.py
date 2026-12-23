@@ -117,6 +117,8 @@ def test_errors_have_their_status(client: TestClient) -> None:
     assert client.get("/api/boards/no-such-board").status_code == 404
     assert client.get("/api/items/no/such@v1").status_code == 404
     assert client.get("/api/boards/..%2Fsecret.yaml").status_code in (400, 404)
+    named = client.get("/api/boards/str.yaml")  # a file name, not a catalog name
+    assert named.status_code == 400 and "catalog name" in named.json()["error"]
 
 
 def test_graphs_by_file_or_document(

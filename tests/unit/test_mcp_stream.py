@@ -388,3 +388,9 @@ def test_explicit_hub_addresses_are_read_from_their_own_host(
     with pytest.raises(ToolError, match="needs a card"):
         tools.stream_start("pipe.json")
     assert asked == ["other"]
+
+
+def test_a_stream_model_outside_the_roots_is_refused(tmp_path: Path) -> None:
+    tools, _ = started(tmp_path, pipeline_doc())
+    with pytest.raises(ToolError, match="outside the --root folders"):
+        tools._reference(component(tmp_path / "outside"))
