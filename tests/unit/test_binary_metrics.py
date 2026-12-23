@@ -66,6 +66,8 @@ def test_by_a_layer_the_macro_f1_and_the_interval() -> None:
     assert (scores.n, scores.total, scores.failures) == (5, 6, 1)
     # the sample without a prediction is wrong (decision 64): its label 1 counts as a miss
     assert scores.counts == {"tp": 2, "fp": 1, "tn": 1, "fn": 2, "n": 6}
+    assert scores.as_dict()["n"] == 5  # the answered samples, not the counted ones
+    assert score_binary([None, None], [1, 0], metrics=["f1"]).interval is None
     assert scores.by["left"]["f1"] == pytest.approx(2 / 3) and scores.by["right"]["f1"] == 0.5
     assert scores.get("f1_macro_by") == pytest.approx(7 / 12)
     assert scores.interval is not None

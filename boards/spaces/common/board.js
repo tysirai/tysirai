@@ -281,6 +281,8 @@ function datasetTable(rows, dataset) {
   const sign = space().lowerIsBetter ? -1 : 1;
   const missing = (v) => v === null || v === undefined;
   const ranked = [...rows].sort((a, b) => {
+    const off = (a.rank === null) - (b.rank === null); // unranked rows after the ranked ones
+    if (off) return off;
     const x = a.datasets[dataset][metric];
     const y = b.datasets[dataset][metric];
     if (missing(x) || missing(y)) return missing(x) - missing(y) || a.model.localeCompare(b.model);

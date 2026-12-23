@@ -105,8 +105,8 @@ class BinaryScores:
         return self.values[metric]
 
     def as_dict(self) -> dict[str, object]:
-        out: dict[str, object] = {"n": self.n, "total": self.total, "failures": self.failures}
-        out |= {**self.counts, **self.values}
+        out: dict[str, object] = {**self.counts, **self.values}  # counts["n"]: all samples
+        out |= {"n": self.n, "total": self.total, "failures": self.failures}
         if self.interval is not None:
             out["f1_interval"] = list(self.interval)
         if self.by:
@@ -166,6 +166,6 @@ def score_binary(
         failures=len(predictions) - len(kept),
         counts=counts,
         values=scored,
-        interval=_f1_interval(counts),
+        interval=_f1_interval(counts) if kept else None,
         by=per,
     )

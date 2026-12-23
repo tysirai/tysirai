@@ -345,23 +345,22 @@ def test_a_row_below_the_coverage_is_shown_and_not_ranked(env: dict[str, Any]) -
     assert len(rows[1]["ci"]) == 2  # shown with its value and interval
 
 
-def test_runs_scored_with_another_card_version_are_refused() -> None:
-    from types import SimpleNamespace
-
+def test_runs_scored_with_another_card_version_are_refused(env: dict[str, Any]) -> None:  # noqa: F811
     from tysirai.runs.leaderboard import build as module
 
-    protocol = SimpleNamespace(family="number", metrics=["mae", "cs@5"])
-    part = SimpleNamespace(ref="toy/age@v1", protocol=protocol)
-    old = SimpleNamespace(id="r1", record={})  # before metric_cards: version 1 of each card
-    new = SimpleNamespace(id="r2", record={"metric_cards": {"mae": "mae@1", "cs@5": "cs@2"}})
-    chosen = [("lab/a@v1", None, {"toy/age@v1": old}), ("lab/b@v1", None, {"toy/age@v1": new})]
-    assert module._old_cards(chosen, [part], "mae") == []  # mae is still version 1
-    (problem,) = module._old_cards(chosen, [part], "cs@5")
-    assert "lab/a@v1: run r1 was scored with cs@1, not the installed cs@2" in problem
-    shown = SimpleNamespace(
-        ref="toy/shown@v1", protocol=SimpleNamespace(family="number", metrics=["cs@5"])
-    )
-    assert module._old_cards([("lab/a@v1", None, {"toy/shown@v1": old})], [shown], "mae") == []
+    as_published(env)
+    run(env)
+    card_for = module.card_for
+
+    def newer(family: str, name: str) -> Any:  # a later card of a shown metric, not the primary
+        card = card_for(family, name)
+        later = card.model_copy(update={"version": card.version + 1})
+        return later if name == "one_minus_ned" else card
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "card_for", newer)
+        with pytest.raises(BoardError, match="one_minus_ned@1, not the installed one_minus_ned@2"):
+            build(env, env["tmp"] / "board")
 
 
 def test_an_unrelated_output_folder_is_not_replaced(env: dict[str, Any]) -> None:  # noqa: F811
@@ -397,6 +396,46 @@ def test_an_unreadable_run_is_skipped(env: dict[str, Any]) -> None:  # noqa: F81
     (env["store"].root / "0123456789abcdef").mkdir()
     report = build(env, env["tmp"] / "board")
     assert len(report.rows) == 1 and report.skipped[0].startswith("0123456789abcdef")
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        {"identity": {"limit": "5"}},  # a text, not a number
+        {"identity": {"limit": True}},
+        {"complexity": {"parameters": "12"}},
+        {"model": {"overrides": ["a"]}},
+        {"shards": [{"code": "abc"}]},
+    ],
+)
+def test_check_record_refuses_a_field_of_another_type(case: dict[str, Any]) -> None:
+    from tysirai.runs.leaderboard.build import _check_record
+
+    record: dict[str, Any] = {"identity": {}, "files": {}}
+    for key, value in case.items():
+        record[key] = value if not isinstance(value, dict) else {**record.get(key, {}), **value}
+    with pytest.raises(ValueError, match=rf"the field {next(iter(case))}\b"):
+        _check_record(record)
+
+
+def test_check_record_refuses_a_reuse_with_another_type() -> None:
+    from tysirai.runs.leaderboard.build import _check_record
+
+    _check_record({"identity": {}, "files": {}}, [{"name": "lab/m@v1", "provenance": {}}])
+    with pytest.raises(ValueError, match="the field provenance of the model section of a reuse"):
+        _check_record({"identity": {}, "files": {}}, [{"provenance": "x"}])
+
+
+def test_a_run_whose_record_has_a_field_of_another_type_is_skipped(
+    env: dict[str, Any],  # noqa: F811
+) -> None:
+    as_published(env)
+    made = run(env)
+    record = json.loads((made.path / "run.json").read_text(encoding="utf-8"))
+    record["metric_cards"] = {name: 1 for name in record.get("metric_cards") or {"x": 1}}
+    (made.path / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(BoardError, match=rf"no run.*skipped {made.id}: the field metric_cards\."):
+        build(env, env["tmp"] / "board")
 
 
 @pytest.mark.parametrize(

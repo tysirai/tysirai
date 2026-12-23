@@ -340,3 +340,24 @@ def test_a_model_without_one_score_per_class_is_refused() -> None:
     )
     with pytest.raises(EvaluationError, match="not one score per class"):
         _predict_scores(model, spec, [image.new("RGB", (4, 4))], torch.device("cpu"))
+
+
+def test_the_board_scores_a_missing_prediction_as_the_scorer() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard import build
+
+    rng = np.random.default_rng(4)
+    labels = rng.integers(0, 2, (30, 2)).tolist()
+    scores: list[list[float] | None] = rng.random((30, 2)).tolist()
+    scores[2] = scores[17] = None  # two images without a prediction
+    want = score_multilabel(scores, labels, names=["a", "b"], metrics=["auroc_mean"], resamples=0)
+    records = [
+        {"sample_id": f"s{i:02d}", "prediction": p, "label": y}
+        for i, (p, y) in enumerate(zip(scores, labels, strict=True))
+    ]
+    run = SimpleNamespace(id="r", predictions=lambda dataset: records)
+    protocol = SimpleNamespace(multilabel=SimpleNamespace(classes=["a", "b"]))
+    primary = want.values["auroc_mean"]
+    assert primary is not None
+    build._multilabel_scores("lab/a@v1", run, protocol, ["d"], "auroc_mean", primary)  # type: ignore[arg-type]

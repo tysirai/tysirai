@@ -284,7 +284,7 @@ def resampled_ci(values: np.ndarray, *, confidence: float = 0.95) -> tuple[float
 def resampled_rank_groups(rows: Sequence[np.ndarray], *, confidence: float = 0.95) -> list[int]:
     """`rank_groups` for rows given as their values on the same resamples, best row first."""
     values = [np.asarray(row, dtype=np.float64) for row in rows]
-    if any(v.shape != values[0].shape for v in values):
+    if any(v.shape != values[0].shape for v in values[1:]):  # no row: no group
         raise ValueError("rows must hold the same resamples")
     return holm_groups(
         len(values), lambda leader, i: _p_value(values[leader] - values[i]), 1 - confidence

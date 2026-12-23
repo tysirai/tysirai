@@ -72,6 +72,7 @@ from typing import Any
 
 from filelock import FileLock
 from packaging.version import InvalidVersion, Version
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 from tysirai.catalog.cards import Cluster, DatasetCard
@@ -282,6 +283,68 @@ def _framework(run: Run) -> Version:
         return Version("0")
 
 
+class _Section(BaseModel):
+    model_config = ConfigDict(extra="allow", strict=True)
+
+
+class _ModelSection(_Section):
+    name: str | None = None
+    provenance: dict[str, Any] | None = None
+    overrides: dict[str, Any] | None = None
+
+
+class _Identity(_Section):
+    tysirai: str | None = None
+    limit: int | None = None
+    protocol: dict[str, Any] | None = None
+    model: dict[str, Any] | None = None
+    data: list[dict[str, Any]] | None = None
+
+
+class _Complexity(_Section):
+    parameters: int | None = None
+    weights_bytes: int | None = None
+    flops: int | float | None = None
+    flops_counter: str | None = None
+
+
+class _Shard(_Section):
+    code: dict[str, Any] | None = None
+
+
+class _Record(_Section):
+    """The fields of a run record that the board build reads, with their types; `check_run`
+    has already checked `identity` and `files` as mappings."""
+
+    identity: _Identity
+    model: _ModelSection | None = None
+    protocol: str | None = None
+    files: dict[str, str]
+    finished: str | None = None
+    oracles: list[str] | None = None
+    complexity: _Complexity | None = None
+    leak_check: dict[str, dict[str, Any]] | None = None
+    metric_cards: dict[str, str] | None = None
+    code: dict[str, Any] | None = None
+    shards: list[_Shard] | None = None
+
+
+def _check_record(record: dict[str, Any], models: Sequence[dict[str, Any]] = ()) -> None:
+    """Raise `ValueError` naming the first field of `record`, or of the model sections of the
+    models that reused the run, that the build cannot read."""
+    checks: list[tuple[type[_Section], dict[str, Any], str]] = [
+        (_Record, record, "run.json"),
+        *((_ModelSection, m, "the model section of a reuse") for m in models),
+    ]
+    for schema, value, where in checks:
+        try:
+            schema.model_validate(value)
+        except ValidationError as exc:
+            error = exc.errors()[0]
+            field = ".".join(str(x) for x in error["loc"])
+            raise ValueError(f"the field {field} of {where}: {error['msg']}") from None
+
+
 def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
     """Every readable run of the stores, and the folders that are not.
 
@@ -296,6 +359,8 @@ def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
         for rid in store.ids():
             try:
                 run = store.get(rid)
+                if run is not None:
+                    _check_record(run.record, run.models[1:])
             except (RunError, OSError, ValueError) as exc:
                 skipped.append(f"{rid}: {exc}")
                 continue
@@ -877,6 +942,8 @@ def _metric_cards(run: Run, protocol: Protocol) -> dict[str, str]:
     """The metric cards that scored `run`, as its record lists them. A run made before the
     record listed them was scored with version 1 of each card: the cards described the code as
     it was."""
+    # shortcut: an absent field means version 1 of each card; look at this again when a card
+    # first reaches version 2 (a run made before the field was then scored with version 1 still)
     return run.record.get("metric_cards") or {
         name: f"{card_for(protocol.family, name).name}@1" for name in protocol.metrics
     }
@@ -905,25 +972,23 @@ def _different_cards(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[
     return problems
 
 
-def _old_cards(
-    chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any], metric: str
-) -> list[str]:
-    """The runs whose card of the ranked `metric` is not the installed one: the build scores
-    the predictions again with the installed card, so a run scored with another version (a
-    run without `metric_cards` counts as version 1) would not match its own numbers."""
+def _old_cards(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any]) -> list[str]:
+    """The runs scored with a card other than the installed one, for any metric of the board:
+    the build scores the primary again with the installed card, and shows the stored values of
+    the other metrics, so a run scored with another version (a run without `metric_cards` counts
+    as version 1) would not match its own numbers or would show the old ones."""
     problems = []
     for part in parts:
-        if metric not in part.protocol.metrics:  # a protocol shown on the board, not ranked
-            continue
-        card = card_for(part.protocol.family, metric)
-        want = f"{card.name}@{card.version}"
-        for name, _, runs in chosen:
-            own = _metric_cards(runs[part.ref], part.protocol).get(metric)
-            if own != want:
-                problems.append(
-                    f"{name}: run {runs[part.ref].id} was scored with {own}, not the installed "
-                    f"{want}, on {part.ref}; evaluate again (a new edition)"
-                )
+        for metric in part.protocol.metrics:
+            card = card_for(part.protocol.family, metric)
+            want = f"{card.name}@{card.version}"
+            for name, _, runs in chosen:
+                own = _metric_cards(runs[part.ref], part.protocol).get(metric)
+                if own != want:
+                    problems.append(
+                        f"{name}: run {runs[part.ref].id} was scored with {own}, not the "
+                        f"installed {want}, on {part.ref}; evaluate again (a new edition)"
+                    )
     return problems
 
 
@@ -1044,9 +1109,9 @@ def build_board(
     family = _statistic(parts[0].protocol, spec.primary.metric)
     problems += _different_data(chosen, parts)  # rows ranked together read the same data
     problems += _different_cards(chosen, parts)  # and are scored by the same metric cards
-    problems += _old_cards(chosen, parts, spec.primary.metric)  # the ones the build uses
-    if problems:
-        raise BoardError(problems, spec.name)
+    problems += _old_cards(chosen, parts)  # the ones the build uses
+    if problems:  # a skipped run may be why a model has none
+        raise BoardError(problems + [f"skipped {why}" for why in skipped], spec.name)
     rows = [
         _row(name, model, model_runs, parts, spec, averaged, weights)
         for name, model, model_runs in chosen
@@ -1106,7 +1171,8 @@ def build_board(
     )
     # a metric whose card scores every sample (an empty answer is scored) has no missing answer;
     # its coverage counts the questions of the other part of `_open`, `_closed` as without value
-    scores_all = card_for(parts[0].protocol.family, spec.primary.metric).missing == "scored"
+    first_family = where[averaged[0]].protocol.family  # an averaged protocol lists the metric
+    scores_all = card_for(first_family, spec.primary.metric).missing == "scored"
     ranked = [
         i
         for i, row in enumerate(rows)
@@ -1153,6 +1219,7 @@ def build_board(
         row["rank"] = ranked.index(i) + 1 if i in group_of else None
         row["rank_group"] = group_of.get(i)
         row["ci"] = list(ci)
+    rows.sort(key=lambda r: not r["ranked"])  # the unranked rows after the ranked ones
 
     tmp = out.parent / f".{out.name}.{uuid.uuid4().hex}.tmp"
     try:

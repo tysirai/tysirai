@@ -375,3 +375,25 @@ def test_a_single_label_board_refuses_labels_outside_the_classes() -> None:
     run: Any = SimpleNamespace(id="r", predictions=lambda name: records)
     with pytest.raises(BoardError, match="outside 0 to 2"):
         build._multiclass_scores("m", run, spec, ["test"], "auroc", 0.5)
+
+
+@pytest.mark.parametrize("metric", ["accuracy", "balanced_accuracy", "auroc", "quadratic_kappa"])
+def test_the_board_scores_a_missing_prediction_as_the_scorer(metric: str) -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard import build
+
+    rng = np.random.default_rng(3)
+    labels = [int(v) for v in rng.integers(0, 3, 30)]
+    probs: list[list[float] | None] = [list(p) for p in rng.dirichlet(np.ones(3), 30)]
+    probs[4] = probs[11] = None  # two samples without a prediction
+    want = score_multiclass(probs, labels, k=3, metrics=[metric], primary=metric, resamples=0)
+    records = [
+        {"sample_id": f"s{i:02d}", "prediction": p, "label": y}
+        for i, (p, y) in enumerate(zip(probs, labels, strict=True))
+    ]
+    run = SimpleNamespace(id="r", predictions=lambda dataset: records)
+    protocol = SimpleNamespace(multiclass=SimpleNamespace(classes=["a", "b", "c"]))
+    primary = want.values[metric]
+    assert primary is not None
+    build._multiclass_scores("lab/a@v1", run, protocol, ["d"], metric, primary)  # type: ignore[arg-type]

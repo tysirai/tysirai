@@ -74,7 +74,9 @@ finished last (a run found in several stores is compared copy by copy; the run i
 break ties, so the choice does not depend on the order of `--runs`). When a model has no such
 run, the build fails and lists, for every model, why (no run, runs of other protocols, limited
 runs, runs of other files). A run folder that cannot
-be read is reported and skipped.
+be read, or whose `run.json` has a field of another type than the build reads (for example a
+`metric_cards` value that is not a text), is reported and skipped, with the field; when the
+build fails, the skipped runs are listed with the reasons.
 
 ## 3. Output
 
@@ -215,11 +217,12 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    an averaged dataset (`coverage`) is shown with its value and interval, and is not ranked (a
    metric whose card scores every sample, such as the VQA and text metrics, has no missing
    answer, so the rule does not apply there):
-   `ranked` is false, `rank` and `rank_group` are null, and the Spaces show it as unranked after
-   the ranked rows.
+   `ranked` is false, `rank` and `rank_group` are null, and `results.jsonl`, the command line and
+   the Spaces put it after the ranked rows.
 16. **Cards of the build.** The build scores the predictions again with the installed metric
-   cards, so a run scored with another version of the card of the ranked metric (a run without
-   `metric_cards` counts as version 1) is refused: a new version of a card is a new edition.
+   cards and shows the stored values of the other metrics, so a run scored with another version
+   of the card of any metric of the board (a run without `metric_cards` counts as version 1) is
+   refused: a new version of a card is a new edition.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
 `scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is
