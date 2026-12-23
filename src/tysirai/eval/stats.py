@@ -83,6 +83,8 @@ def mean_of_means_ci(
     data = [np.asarray(d, dtype=np.float64) for d in datasets]
     if not data or any(d.ndim != 1 for d in data):
         raise ValueError("every dataset needs at least one per-sample value")
+    if clusters is not None and len(clusters) != len(data):
+        raise ValueError("one cluster list (or None) per dataset")
     if clusters is not None and any(c is not None for c in clusters):
         return _cluster_ci(data, clusters, weights, confidence, resamples, seed)
     data = [d[~np.isnan(d)] for d in data]
@@ -128,9 +130,11 @@ def _cluster_ci(
     seed: int,
 ) -> tuple[float, float]:
     """`mean_of_means_ci` with whole clusters drawn; a dataset without ids has one cluster per
-    sample. The draws are multinomial counts of the clusters, in batches (bounded memory)."""
-    if len(clusters) != len(data):
-        raise ValueError("one cluster list (or None) per dataset")
+    sample. The draws are multinomial counts of the clusters, in batches (bounded memory).
+    Clusters without a scored sample are left out, as samples without a value are."""
+    # scipy.stats.bootstrap draws single observations; a ratio of cluster sums over cluster
+    # counts would need it to resample two paired arrays per dataset and the datasets apart,
+    # which its `paired` option does not combine, so the draws are made here
     w = np.ones(len(data)) if weights is None else np.asarray(weights, dtype=np.float64)
     if w.shape != (len(data),) or (w <= 0).any():
         raise ValueError("one positive weight per dataset")

@@ -123,9 +123,22 @@ def test_build_writes_rows_and_predictions_without_labels(env: dict[str, Any]) -
     assert str(env["tmp"]) not in text and str(env["tmp"]).replace("\\", "/") not in text
 
 
-def test_a_card_cluster_resamples_whole_clusters(env: dict[str, Any]) -> None:  # noqa: F811
+def test_a_card_cluster_resamples_whole_clusters(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     as_published(env)
     run(env)
+    from tysirai.runs.leaderboard import build as module
+
+    given: list[Any] = []
+    real = module.mean_of_means_ci
+
+    def recorded(*args: Any, **kw: Any) -> Any:
+        given.append(kw.get("clusters"))
+        return real(*args, **kw)
+
+    monkeypatch.setattr(module, "mean_of_means_ci", recorded)
 
     def clustered(ref: str) -> Any:
         card = find_card(ref, env["catalogs"]).card
@@ -137,6 +150,8 @@ def test_a_card_cluster_resamples_whole_clusters(env: dict[str, Any]) -> None:  
     report = build(env, env["tmp"] / "board", cards=clustered)
     board = json.loads((env["tmp"] / "board/board.json").read_text(encoding="utf-8"))
     assert [d["resample_unit"] for d in board["datasets"]] == ["patient", "patient"]
+    (ids,) = given  # A: a/0 to a/3, B: b/0 to b/2; one patient per digit
+    assert [list(c) for c in ids] == [[0, 1, 2, 3], [0, 1, 2]]
     (row,) = report.rows
     assert row["ci"][0] <= row["primary"] <= row["ci"][1]
 
@@ -149,21 +164,6 @@ def test_a_card_cluster_resamples_whole_clusters(env: dict[str, Any]) -> None:  
 
     with pytest.raises(BoardError, match="no patient in the sample id"):
         build(env, env["tmp"] / "other", cards=unmatched)
-
-
-def test_rows_without_a_common_sample_stop_the_build_by_name(
-    env: dict[str, Any],  # noqa: F811
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    as_published(env)
-    run(env)
-
-    def none_in_common(*args: Any, **kw: Any) -> Any:
-        raise NoCommonSamples((0, 0), 1)
-
-    monkeypatch.setattr("tysirai.runs.leaderboard.build.rank_groups", none_in_common)
-    with pytest.raises(BoardError, match="lab/toy@v1 and lab/toy@v1 score no common sample on B"):
-        build(env, env["tmp"] / "board")
 
 
 def test_a_dataset_without_card_fails_the_build(env: dict[str, Any]) -> None:  # noqa: F811
@@ -283,6 +283,16 @@ def test_rows_are_ranked_by_the_primary_value(env: dict[str, Any]) -> None:  # n
     assert [r["run"] for r in rows] == [better.id, worse.id]
     assert [r["rank"] for r in rows] == [1, 2]
     assert rows[0]["rank_group"] == 1 and rows[1]["rank_group"] in (1, 2)
+
+    def none_in_common(*args: Any, **kw: Any) -> Any:
+        raise NoCommonSamples((0, 1), 1)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("tysirai.runs.leaderboard.build.rank_groups", none_in_common)
+        with pytest.raises(
+            BoardError, match="lab/toy@v1 and lab/worse@v1 score no common sample on B"
+        ):
+            build(env, env["tmp"] / "other", board, models=cards.__getitem__)
     assert all(len(r["ci"]) == 2 for r in rows)
     assert sorted(p.name for p in (env["tmp"] / "board/predictions/lab").iterdir()) == [
         "toy",
@@ -606,3 +616,11 @@ def test_resampled_draws_whole_clusters() -> None:
     weights = np.concatenate(seen)
     assert (weights[:, 0] == weights[:, 1]).all() and (weights[:, 2] == weights[:, 3]).all()
     assert set(weights.sum(axis=1)) == {4.0}  # two draws of clusters of two images
+    assert len({tuple(w) for w in weights}) > 1  # the draws change between resamples
+
+
+def test_coverage_counts_the_samples_with_a_value() -> None:
+    from tysirai.runs.leaderboard.build import _coverage
+
+    assert _coverage("number", [1.0, float("nan"), 2.0]) == [2, 3]
+    assert _coverage("multilabel", (None, None, np.array([1.0, 0.0, 1.0, 0.0]), None)) == [2, 4]

@@ -123,3 +123,8 @@ def test_rows_without_a_common_sample_name_the_rows() -> None:
     with pytest.raises(NoCommonSamples) as caught:
         rank_groups(rows, resamples=100)
     assert caught.value.rows == (0, 2) and caught.value.dataset == 0
+
+
+def test_clusters_need_one_entry_per_dataset() -> None:
+    with pytest.raises(ValueError, match="one cluster list"):
+        mean_of_means_ci([[1.0, 0.0], [1.0]], clusters=[None])

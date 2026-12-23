@@ -108,7 +108,8 @@ details of its dataset card: `name` (the column), `card` (the pinned card, for e
 `tysirai/IIIT5K-STR@v1`), `split`, `group`, `averaged`, and from the card `title`, `samples`
 (the size of the split), `paper`, `arxiv`, `year`, `source`, `license`, `redistribution` and
 `commercial` (`allowed`, `forbidden` or `unstated`), and `resample_unit`, the unit the bootstrap
-draws (`sample`, or the `cluster` unit of the card, such as `patient`; Section 4, item 12). The build looks the cards up in the
+draws (`sample`, or the `cluster` unit of the card, such as `patient`; Section 4, item 12;
+`null` for a dataset that is not averaged, since it is not resampled). The build looks the cards up in the
 catalogs; a dataset without a card stops the build. Boards built before this list have none,
 and the Space then shows no dataset details.
 

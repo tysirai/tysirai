@@ -140,7 +140,10 @@ class Cluster(_Strict):
         found = re.search(self.pattern, sample_id)
         if found is None:
             raise ValueError(f"no {self.unit} in the sample id {sample_id!r}")
-        return found.group(1) if found.re.groups else found.group(0)
+        value = found.group(1) if found.re.groups else found.group(0)
+        if not value:  # an optional first group that took no part, or an empty match
+            raise ValueError(f"an empty {self.unit} in the sample id {sample_id!r}")
+        return str(value)
 
 
 class Samples(_Strict):

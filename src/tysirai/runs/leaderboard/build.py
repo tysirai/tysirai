@@ -255,7 +255,10 @@ def _datasets(
                 "license": card.license.name,
                 "redistribution": card.license.redistribution,
                 "commercial": card.license.commercial,
-                "resample_unit": "sample" if cluster is None else cluster.unit,
+                # only averaged datasets are resampled
+                "resample_unit": (cluster.unit if cluster else "sample")
+                if d.name in averaged
+                else None,
                 **(extra or {}),
             }
         )
@@ -740,6 +743,7 @@ def _resampled(
     out = [np.zeros(resamples) for _ in rows]
     for d, name in enumerate(names):
         n = len(rows[0][d][0])
+        # the same draws as `tysirai.eval.stats` makes for clusters (no package draws clusters)
         own = None if clusters is None else clusters[d]
         drawn = n if own is None else int(np.max(own)) + 1
         for start in range(0, resamples, _BATCH):

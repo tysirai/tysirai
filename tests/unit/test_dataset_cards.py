@@ -310,5 +310,7 @@ def test_a_cluster_gives_the_id_from_the_sample_id() -> None:
     assert Cluster(unit="image", pattern=r"^[^#]+").of("a.png#2") == "a.png"
     with pytest.raises(ValueError, match="no patient in the sample id"):
         patient.of("images/x.jpg")
+    with pytest.raises(ValueError, match="an empty patient"):
+        Cluster(unit="patient", pattern=r"(x)?\.png$").of("a.png")
     with pytest.raises(ValueError, match=r"cluster\.pattern"):
         Cluster(unit="patient", pattern="(")
