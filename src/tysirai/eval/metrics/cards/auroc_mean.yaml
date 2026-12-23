@@ -12,6 +12,8 @@ range:
 - 1
 aggregate: curve
 missing: lowest
+same_when_answered:
+- 1
 built_on: scikit-learn
 reference: scikit-learn roc_auc_score
 aliases:
