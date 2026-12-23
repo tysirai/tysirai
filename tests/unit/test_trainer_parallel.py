@@ -205,6 +205,8 @@ def test_fsdp2_gives_the_steps_of_one_process_and_resumes_exactly(tmp_path: Path
     assert {k: v.shape for k, v in load_file(str(last)).items()} == {
         k: v.shape for k, v in load_file(str(one)).items()
     }
+    state = torch.load(last.with_name("state.pt"), weights_only=True)["optimizer"]["state"]
+    assert all(isinstance(k, str) for k in state)  # sharded: keyed by parameter name
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
