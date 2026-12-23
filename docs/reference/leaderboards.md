@@ -74,7 +74,9 @@ finished last (a run found in several stores is compared copy by copy; the run i
 break ties, so the choice does not depend on the order of `--runs`). When a model has no such
 run, the build fails and lists, for every model, why (no run, runs of other protocols, limited
 runs, runs of other files). A run folder that cannot
-be read is reported and skipped.
+be read, or whose `run.json` has a field of another type than the build reads (for example a
+`metric_cards` value that is not a text), is reported and skipped, with the field; when the
+build fails, the skipped runs are listed with the reasons.
 
 ## 3. Output
 

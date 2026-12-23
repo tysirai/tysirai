@@ -316,6 +316,35 @@ def test_the_trials_of_an_earlier_attempt_are_kept_when_complete(env: dict[str, 
     assert trials(*args, kept)[0] is kept
 
 
+def test_a_run_stopped_in_the_middle_of_its_trials_scores_them_all_again(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.eval.evaluator as evaluator
+
+    protocol = Protocol.load(env["protocol"])
+    embed = evaluator._embed_clips
+
+    def stop(*args: Any, **kwargs: Any) -> Any:
+        raise KeyboardInterrupt  # stopped while the clips are embedded
+
+    monkeypatch.setattr(evaluator, "_embed_clips", stop)
+    with pytest.raises(KeyboardInterrupt):
+        evaluate(
+            GraphModel(MODEL), protocol, device="cpu", store=env["store"], catalogs=env["catalogs"]
+        )
+    (work,) = [p for p in env["store"].root.glob(".partial/*") if p.is_dir()]  # not the lock
+    assert not list(work.glob("predictions/*"))  # the trials are written once all are scored
+    # an earlier attempt that kept fewer records than there are trials is scored again
+    (work / "predictions").mkdir(exist_ok=True)
+    (work / "predictions" / "kin.jsonl").write_text('{"prediction": 0.5}\n' * 2, encoding="utf-8")
+    monkeypatch.setattr(evaluator, "_embed_clips", embed)
+    run = evaluate(
+        GraphModel(MODEL), protocol, device="cpu", store=env["store"], catalogs=env["catalogs"]
+    )
+    scores = run.metrics["datasets"]["kin"]
+    assert scores["eer"] == 0.0 and (scores["positives"], scores["negatives"]) == (2, 3)
+
+
 def test_a_changed_trials_file_is_refused(env: dict[str, Any]) -> None:
     (env["protocol"].parent / "trials" / "kin.csv").write_bytes(
         (TRIALS + "A/first,D/second,0,x\n").encode()

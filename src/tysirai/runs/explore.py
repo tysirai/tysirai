@@ -27,7 +27,6 @@ from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.hosts.config import home
 from tysirai.runs.store import Run, canonical_hash
 
-TEXT_METRICS = frozenset({"word_accuracy", "one_minus_ned"})
 GROUP_METRICS = frozenset({"class_accuracy", "one_off"})
 
 
@@ -59,10 +58,8 @@ def kind(protocol: Protocol) -> str:
             return name
     if protocol.classes and set(protocol.metrics) <= GROUP_METRICS:
         return "groups"  # an age as the label, a class number as the prediction
-    if any(m in ("mae", "epsilon_error") or m.startswith("cs@") for m in protocol.metrics):
-        return "number"
-    if set(protocol.metrics) <= TEXT_METRICS:
-        return "text"
+    if protocol.family in ("number", "text"):  # the family comes from the metric cards
+        return protocol.family
     raise ExploreError(f"{protocol.name}: {protocol.task} runs are not shown yet")
 
 
