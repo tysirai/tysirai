@@ -10,9 +10,11 @@ import pytest
 from typer.testing import CliRunner
 
 from tysirai.catalog import source
+from tysirai.catalog.source import DEFAULT_CATALOG as RELEASE_CATALOG
 from tysirai.catalog.source import CatalogUnavailableError, core_root, in_use, status
 from tysirai.cli.main import app
 from tysirai.hosts.filesystem import FilesystemHost
+from tysirai.hosts.names import parse_ref
 
 runner = CliRunner()
 
@@ -35,6 +37,7 @@ def lab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FilesystemHost:
     monkeypatch.setenv("TYSIRAI_HOME", str(home))
     monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
     monkeypatch.delenv("TYSIRAI_CATALOG")
+    monkeypatch.setattr(source, "DEFAULT_CATALOG", "tysirai/catalog")  # the unpinned setting
     host = FilesystemHost("lab", root, cache=tmp_path / "host-cache")
     host.publish(_catalog(tmp_path / "v1"), "tysirai/catalog", "v1")
     return host
@@ -91,6 +94,16 @@ def test_pinned_version(
     core_root()
     assert in_use() == "tysirai/catalog@v1"
     assert status(latest=False) == {"setting": "tysirai/catalog@v1", "in_use": "tysirai/catalog@v1"}
+
+
+def test_the_default_is_pinned_and_stays_on_its_version(
+    lab: FilesystemHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert parse_ref(RELEASE_CATALOG).version is not None  # read before the fixture unpins it
+    monkeypatch.setattr(source, "DEFAULT_CATALOG", "tysirai/catalog@v1")
+    lab.publish(_catalog(tmp_path / "v2"), "tysirai/catalog", "v2")
+    core_root(refresh=True)  # a newer catalog does not reach a release pinned to v1
+    assert in_use() == "tysirai/catalog@v1"
 
 
 def test_cli_status_and_refresh(lab: FilesystemHost) -> None:
