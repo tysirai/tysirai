@@ -18,7 +18,7 @@
       "runtimeHint": "uvx",
       "runtimeArguments": [
         {"type": "named", "name": "--with", "value": "mcp>=2.3"},
-        {"type": "named", "name": "--with", "value": "pillow>=10.1"}
+        {"type": "named", "name": "--with", "value": "pillow>=13.0"}
       ],
       "transport": {"type": "stdio"},
       "packageArguments": [

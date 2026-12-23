@@ -1431,7 +1431,9 @@ def _complexity(
     key = canonical_hash({"model": identity, "input_shape": shape})  # FLOPs depend on the shape
     path = store.root / ".complexity" / f"{key[:16]}.json"
     if path.is_file():
-        return json.loads(path.read_text(encoding="utf-8"))
+        cached = json.loads(path.read_text(encoding="utf-8"))
+        if cached.get("flops"):  # a 0 kept by an earlier version is measured again
+            return cached
     path.parent.mkdir(parents=True, exist_ok=True)
     value = complexity(model, inputs)
     value["input_shape"] = shape
