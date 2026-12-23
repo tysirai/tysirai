@@ -115,8 +115,9 @@ class MetricCard(BaseModel):
             return self
         if self.aggregate != "mean" or self.missing not in ("excluded", "wrong"):
             raise ValueError("a card with a scorer is a mean, and its missing is excluded or wrong")
-        if self.missing == "wrong" and self.range[self.direction == "lower"] is None:
-            raise ValueError("missing: wrong needs the worst bound of the range")
+        worst = self.range[self.direction == "lower"]
+        if self.missing == "wrong" and (worst is None or not math.isfinite(worst)):
+            raise ValueError("missing: wrong needs a finite worst bound of the range")
         return self
 
     def matches(self, family: str, name: str) -> bool:
@@ -183,16 +184,24 @@ def scorer_of(card: MetricCard) -> Callable[[Protocol, list[dict[str, Any]]], li
     return found
 
 
-def pack_values(card: MetricCard, protocol: Protocol, records: list[dict[str, Any]]) -> list[float]:
+class PackValues(list[float]):
+    """The values of a pack metric, one per record, and which records were answered: with
+    `missing: wrong` a missing answer has a value (the worst bound) but no answer."""
+
+    answered: list[bool]
+
+
+def pack_values(card: MetricCard, protocol: Protocol, records: list[dict[str, Any]]) -> PackValues:
     """The value of each record under the scorer of `card`: NaN for a missing answer that
     `excluded` leaves out, the worst bound of the range for one that `wrong` scores."""
     found = scorer_of(card)(protocol, records)
     if len(found) != len(records):
         raise ValueError(f"{card.name}: {len(found)} values for {len(records)} records")
     worst = card.range[card.direction == "lower"]
-    out = []
-    for value in found:
-        if value is not None and math.isfinite(value):
+    out = PackValues()
+    out.answered = [value is not None and math.isfinite(value) for value in found]
+    for value, ok in zip(found, out.answered, strict=True):
+        if ok:
             out.append(float(value))
         else:
             out.append(math.nan if card.missing == "excluded" else float(worst))  # type: ignore[arg-type]

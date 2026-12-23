@@ -161,6 +161,8 @@ def score_records(protocol: Protocol, entry: DatasetEntry, records: Records) -> 
     scorer = SCORERS[protocol.family]
     scores = scorer.score(protocol, entry, records)
     if protocol.pack_metrics:
+        if clash := sorted(set(protocol.pack_metrics) & scores.as_dict().keys()):
+            raise ValueError(f"metrics: {clash} are fields of the {protocol.family} scores")
         values = {m: _pack_value(protocol, m, records) for m in protocol.pack_metrics}
         scores = PackScores(scores, values, list(protocol.metrics))
     if protocol.family == "text":  # the line of the STR runs since 0.1.0, kept as it is

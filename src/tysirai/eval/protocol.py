@@ -381,7 +381,7 @@ class Protocol(_Strict):
         if "epsilon_error" in self.metrics and self.target_std is None:
             problems.append("target_std: epsilon_error needs the layer of the label deviation")
         kinds = {in_family("detection", m) for m in self.core_metrics}
-        if any(m.endswith("_weighted") for m in self.core_metrics):  # the name of the averages
+        if any(m.endswith("_weighted") for m in self.metrics):  # the name of the averages
             problems.append("metrics: a metric name does not end in `_weighted`")
         if len(kinds) > 1:
             problems.append("metrics: detection metrics are not mixed with other metrics")
@@ -597,7 +597,7 @@ class Protocol(_Strict):
     @property
     def subsets(self) -> list[str]:
         """The layers of the subsets of the `ap@<subset>` metrics, in metric order."""
-        return [m.split("@", 1)[1] for m in self.metrics if "@" in m and self.is_detection]
+        return [m.split("@", 1)[1] for m in self.core_metrics if "@" in m and self.is_detection]
 
     @property
     def prefix_found(self) -> bool:
@@ -728,6 +728,8 @@ class Protocol(_Strict):
             k=len(self.multiclass.classes),
             metrics=self.core_metrics,
             primary=self.primary,
+            # a pack primary has no interval of the family: its scorer gives none
+            **({} if self.primary in self.core_metrics else {"resamples": 0}),
         )
 
     def score_vqa(

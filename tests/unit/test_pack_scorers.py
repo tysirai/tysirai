@@ -146,3 +146,27 @@ def test_board_values_of_a_pack_metric_come_from_its_scorer(outside: Path) -> No
                               "squared_error", 6.5)  # fmt: skip
     assert ids == [["0", "1", "2"]]
     assert values[0][:2] == [4.0, 9.0] and math.isnan(values[0][2])
+
+
+def test_epsilon_error_with_a_tiny_sigma(appa: Protocol) -> None:
+    # no division by an underflowed `sigma**2`
+    records = _records([21.0, 20.0], [20.0, 20.0], [1e-200] * 2, [True] * 2)
+    assert epsilon_error(appa, records) == [1.0, 0.0]
+
+
+def test_review_cases_of_pack_metrics(outside: Path) -> None:
+    from tysirai.runs.leaderboard.build import _coverage
+
+    # `missing: wrong` needs a finite worst bound, and counts a penalty as no answer
+    data = yaml.safe_load((outside / "squared_error.yaml").read_text(encoding="utf-8"))
+    with pytest.raises(ValueError, match="finite worst bound"):
+        card.MetricCard.model_validate(data | {"missing": "wrong", "range": [0, math.inf]})
+    values = card.PackValues([1.0, 0.0, 0.0])
+    values.answered = [True, False, False]
+    assert _coverage("number", values) == [1, 3]
+    # a pack metric named after a field of the family scores is refused
+    (outside / "n.yaml").write_text(yaml.safe_dump(data | {"name": "n"}), encoding="utf-8")
+    card._registry.cache_clear()
+    protocol = _protocol(["mae", "n"])
+    with pytest.raises(ValueError, match="fields of the number scores"):
+        score_records(protocol, protocol.datasets[0], _records([1.0], [1.0], [0.0], [True]))

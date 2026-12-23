@@ -37,5 +37,8 @@ def epsilon_error(protocol: Protocol, records: list[dict[str, Any]]) -> list[flo
         if protocol.clip is not None:
             x = min(max(float(x), protocol.clip[0]), protocol.clip[1])
         diff = float(x) - mu
-        out.append(1 - math.exp(-(diff**2) / (2 * sigma**2)) if sigma > 0 else float(diff != 0))
+        z = (
+            diff / sigma if sigma > 0 else 0.0
+        )  # not `sigma**2`: it underflows to 0; z * z goes to inf
+        out.append(1 - math.exp(-z * z / 2) if sigma > 0 else float(diff != 0))
     return out

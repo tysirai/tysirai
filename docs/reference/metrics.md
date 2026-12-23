@@ -146,6 +146,10 @@ scored, and a protocol cannot name a function. A protocol that names a metric of
 no card, or a card of another family, is refused.
 
 The boards resample the values of the scorer when the card sets `per_sample`, as for the
-metrics of the core. A card without `per_sample` gets no interval on a board. The
+metrics of the core. A card without `per_sample` gets no interval on a board. With
+`missing: wrong`, a record without an answer scores the worst bound and is not counted as
+answered in the coverage of the board. A pack metric is not named after a field of the scores
+of its family (`n`, `total`, `failures`), nor ends in `_weighted`, and as primary metric it has
+no bootstrap interval of the family. The
 `epsilon_error` of the age pack ([`tysirai.packs.age.metrics`](https://github.com/tysirai/tysirai/blob/main/src/tysirai/packs/age/metrics/__init__.py))
 is such a metric, and its values are the values of the core function it replaced.
