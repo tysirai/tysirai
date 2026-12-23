@@ -54,7 +54,7 @@ seg = ["scipy>=1.15", "pillow>=13.0"]  # scipy: the erosion and the distance tra
 cxr = ["scikit-learn>=1.5", "scikit-image>=0.25", "torchvision>=0.23", "pillow>=13.0", "timm>=1.0", "transformers>=5.18"]  # scikit-learn: AUROC of the multi-label metrics; scikit-image: the resizer of TorchXRayVision; timm: the image encoder of BiomedCLIP; transformers: the CLIP models of CheXzero
 audio = ["scikit-learn>=1.5", "soundfile>=0.12", "speechbrain>=1.0", "torchaudio>=2.6", "transformers>=5.18"]  # speaker models and kinship heads of the voice pack
 video = ["av>=14", "transformers>=5.18", "torchvision>=0.23", "pillow>=13.0"]  # PyAV decodes clips (tysirai.data.video); the VideoMAE processor
-tracking = ["supervision==0.30.0"]  # shortcut: the last release with ByteTrack and without opencv-python; move to `trackers` when it drops opencv-python
+tracking = ["supervision==0.34.1"]  # shortcut: the last release with ByteTrack and without opencv-python; move to `trackers` when it drops opencv-python
 monitor = ["xpustat[nvidia]>=0.8"]  # energy counter of the device in benchmark-latency
 vlm = ["transformers[kernels]>=5.18", "accelerate>=1.15", "torchvision>=0.23", "pillow>=13.0"]
 train = ["accelerate>=1.15", "datasets>=5.0.1", "torchvision>=0.23", "pillow>=13.0"]
