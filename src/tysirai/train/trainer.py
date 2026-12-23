@@ -262,6 +262,8 @@ def train(
         _Scores(model, input_name, recipe.loss.logits), optimizer, schedule
     )
     inner: GraphModel = accelerator.unwrap_model(model).model
+    if fsdp:
+        _rnn_without_cudnn(inner)
 
     step = 0
     log, val_log = out / "log.jsonl", out / "val.jsonl"
@@ -472,6 +474,22 @@ def _check_finite(model: torch.nn.Module, step: int, accelerator: Any) -> None:
         bad = accelerator.reduce(bad, reduction="sum")
     if bad.item():
         raise TrainingError(f"step {step}: some weights are not finite (NaN or infinite)")
+
+
+def _rnn_without_cudnn(model: torch.nn.Module) -> None:
+    """Run the recurrent layers of a model sharded with FSDP2 without cuDNN.
+
+    Measured on torch 2.16: with cuDNN, an LSTM of a sharded model computes with weights other
+    than its gathered ones after the first step, while without cuDNN it does not (#395)."""
+    # shortcut: slower recurrent layers under FSDP2; drop when a torch release fixes cuDNN RNNs
+    for module in model.modules():
+        if isinstance(module, torch.nn.RNNBase):
+            module.forward = functools.partial(_without_cudnn, module.forward)  # type: ignore[method-assign]
+
+
+def _without_cudnn(forward: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    with torch.backends.cudnn.flags(enabled=False):
+        return forward(*args, **kwargs)
 
 
 @contextlib.contextmanager
