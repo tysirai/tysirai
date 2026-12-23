@@ -78,7 +78,7 @@ def samples(
     order of the prediction files."""
     import datasets
 
-    from tysirai.data.loaders import read_split, resolve_split
+    from tysirai.data.loaders import allowing_withdrawn, read_split, resolve_split
 
     identity = run.record["identity"]
     protocol = protocol if protocol is not None else load_protocol(identity["protocol"]["ref"])
@@ -100,10 +100,11 @@ def samples(
         if not re.fullmatch(r"[0-9a-f]{64}", sha):  # it names a folder of the media cache
             raise ExploreError(f"run {run.id}: {data['name']} has no valid card_sha256")
         splits = [data["split"]] if isinstance(data["split"], str) else list(data["split"])
-        srcs = [
-            resolve_split(data["dataset"], split, registry=registry, catalogs=catalogs)
-            for split in splits
-        ]
+        with allowing_withdrawn():  # the samples of a run already made: shown, with a warning
+            srcs = [
+                resolve_split(data["dataset"], split, registry=registry, catalogs=catalogs)
+                for split in splits
+            ]
         files = [[rel, s] for src in srcs for rel, s in src.files.items()]
         variant = data.get("variant", srcs[0].copy.variant)  # older runs record no variant
         if srcs[0].copy.variant != variant or files != data["files"]:

@@ -130,6 +130,18 @@ def train(
 
     say = progress or (lambda message: None)
     recipe = recipe if isinstance(recipe, Recipe) else Recipe.load(recipe)
+    # a withdrawn dataset is refused before the output folder is written
+    read = [
+        *(recipe.data.train if data is None else []),
+        *(recipe.data.val if val_data is None else []),
+    ]
+    if read:
+        from tysirai.catalog.tiers import CatalogError
+        from tysirai.data.loaders import check_withdrawn
+
+        for s in read:
+            with contextlib.suppress(CatalogError):  # an unknown name fails when it is read
+                check_withdrawn(s.dataset)
     if stop_after is not None and stop_after < 1:
         raise TrainingError(f"stop_after must be positive, got {stop_after}")
     out = Path(out)

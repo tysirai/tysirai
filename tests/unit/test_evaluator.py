@@ -829,3 +829,46 @@ def test_shards_of_another_count_are_refused(env: dict[str, Any]) -> None:
     ).exists()  # refused before predicting
     with pytest.raises(ValueError, match="1 <= I <= N"):
         run(env, shard=(0, 3))
+
+
+def test_a_withdrawn_dataset_is_refused_unless_allowed(env: dict[str, Any]) -> None:
+    from tysirai.data.loaders import (
+        DeprecatedDatasetWarning,
+        WithdrawnDatasetError,
+        allowing_withdrawn,
+    )
+
+    path = env["catalogs"][0] / "Toy-STR" / "card.yaml"
+    card = yaml.safe_load(path.read_text(encoding="utf-8"))
+    card["governance"]["status"] = "withdrawn"
+    path.write_text(yaml.safe_dump(card, sort_keys=False), encoding="utf-8")
+    with pytest.raises(WithdrawnDatasetError, match="withdrawn"):
+        run(env)
+    with allowing_withdrawn(), pytest.warns(DeprecatedDatasetWarning, match="withdrawn"):
+        made = run(env)
+    terms = made.record["terms"]["A"]
+    assert terms == {
+        "dataset": "lab/Toy-STR@v1", "status": "withdrawn", "access": "public",
+        "allowed_uses": ["research"],
+    }  # fmt: skip
+    from tysirai import service
+    from tysirai.data.loaders import check_withdrawn
+    from tysirai.runs.explore import samples
+
+    with pytest.raises(service.UsageError, match="allow_withdrawn must be true or false"):
+        service.evaluate("lab/Toy@v1", "x@v1", allow_withdrawn="false")  # type: ignore[arg-type]
+    with pytest.warns(DeprecatedDatasetWarning):  # the samples of a run made: still shown
+        assert samples(made, catalogs=env["catalogs"], protocol=env["protocol"])[1]
+    with pytest.raises(WithdrawnDatasetError):  # what a training run checks before writing
+        check_withdrawn("lab/Toy-STR@v1", env["catalogs"])
+
+
+def test_a_deprecated_dataset_warns(env: dict[str, Any]) -> None:
+    from tysirai.data.loaders import DeprecatedDatasetWarning
+
+    path = env["catalogs"][0] / "Toy-STR" / "card.yaml"
+    card = yaml.safe_load(path.read_text(encoding="utf-8"))
+    card["governance"]["status"] = "deprecated"
+    path.write_text(yaml.safe_dump(card, sort_keys=False), encoding="utf-8")
+    with pytest.warns(DeprecatedDatasetWarning, match="deprecated"):
+        run(env)
