@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 from typing import Any
 
-import pytest
 import typer
 
 SNAPSHOT = Path(__file__).with_name("stability.json")
@@ -79,12 +78,12 @@ def _endpoints() -> dict[str, list[str]]:
 
 
 def _now() -> dict[str, dict[str, list[str]]]:
-    return {
-        "python": _python(),
-        "service": _service(),
-        "commands": _commands(),
-        "endpoints": _endpoints(),
-    }
+    import importlib.util
+
+    now = {"python": _python(), "service": _service(), "commands": _commands()}
+    if importlib.util.find_spec("fastapi") is not None:  # the api extra
+        now["endpoints"] = _endpoints()
+    return now
 
 
 def _removed(kept: dict[str, list[str]], now: dict[str, list[str]]) -> list[str]:
@@ -109,14 +108,17 @@ def _moved(kept: dict[str, list[str]], now: dict[str, list[str]]) -> list[str]:
 
 
 def test_the_public_api_stays() -> None:
-    pytest.importorskip("fastapi")
     now = _now()
     kept = json.loads(SNAPSHOT.read_text(encoding="utf-8"))  # checked before an update
-    removed = [f"{part} {line}" for part in kept for line in _removed(kept[part], now[part])]
+    removed = [f"{part} {line}" for part in now for line in _removed(kept[part], now[part])]
     assert not removed, f"removed or renamed: {removed}; {HOW}"
-    moved = [f"{part} {line}" for part in kept for line in _moved(kept[part], now[part])]
+    # options and HTTP arguments are sorted names: only function signatures have an order
+    moved = [
+        f"{part} {line}" for part in ("python", "service") for line in _moved(kept[part], now[part])
+    ]
     assert not moved, f"positional arguments moved: {moved}"
     if os.environ.get("TYSIRAI_STABILITY_UPDATE") == "1":
+        assert "endpoints" in now, "install the api extra to write the endpoints"
         SNAPSHOT.write_text(
             json.dumps(now, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
         )

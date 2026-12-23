@@ -37,6 +37,7 @@ def test_a_detection_board_scores_its_runs_again() -> None:
 
 
 def test_a_multilabel_board_scores_its_runs_again() -> None:
+    pytest.importorskip("sklearn")  # the AUROC of the multi-label metrics
     spec: Any = SimpleNamespace(multilabel=SimpleNamespace(classes=["Red", "Green"]))
     records = [
         {"sample_id": "a", "prediction": [0.9, 0.2], "label": [1, 0]},
