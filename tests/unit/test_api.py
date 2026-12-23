@@ -59,6 +59,11 @@ def test_load_by_name_matches_a_local_load(saved: Path, store: FilesystemHost) -
     assert model.loaded_from == "tysirai/toy@v1"
     assert model.provenance is not None and model.provenance["host"] == "lab"
     assert set(model.provenance["files"]) == {"config.json", "model.safetensors", "tysirai.json"}
+    from tysirai.eval.evaluator import weights_hash
+
+    assert model.provenance["weights"] == weights_hash(local)  # the published weights (#470)
+    again = load("tysirai/toy@v1", hosts=[store])  # read from the cache: the same value
+    assert again.provenance is not None and again.provenance["weights"] == weights_hash(local)
 
 
 def test_package_level_functions() -> None:

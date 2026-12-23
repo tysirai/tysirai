@@ -99,8 +99,32 @@ def load(
             "host": resolved.host,
             "revision": resolved.revision,
             "files": dict(resolved.files),
+            "weights": _published_weights(model, resolved),
         }
     return model
+
+
+def _published_weights(model: GraphModel, resolved: Resolved) -> str:
+    """The weights hash (`identity.model.weights` of a run) of the published files as loaded,
+    so that a board can refuse a run of weights changed after loading (#470). It is computed
+    once per set of files and kept in the cache."""
+    import hashlib
+    import json
+    import os
+    import uuid
+
+    from tysirai.eval.evaluator import weights_hash
+
+    key = hashlib.sha256(json.dumps(sorted(resolved.files.items())).encode()).hexdigest()
+    file = cache_dir() / "weights" / f"{key}.txt"
+    if file.is_file():
+        return file.read_text(encoding="ascii").strip()
+    value = weights_hash(model)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    part = file.with_name(f".{file.name}.{uuid.uuid4().hex}.tmp")
+    part.write_text(value + "\n", encoding="ascii")
+    os.replace(part, file)
+    return value
 
 
 def build(
