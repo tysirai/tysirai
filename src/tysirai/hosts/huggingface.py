@@ -24,12 +24,14 @@ Built on: huggingface_hub.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import logging
 import os
 import re
 import shutil
+import threading
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -76,6 +78,8 @@ KEEP = frozenset({GITATTRIBUTES, "README.md"})
 _TAG = re.compile(r"v[1-9][0-9]*")
 # the base error of the HTTP library of huggingface_hub (httpx, or httpx2 in 2.x): its
 # transport errors (connection, timeout) are not an OSError, unlike the HTTP errors of the Hub
+_MAX_LISTED = 2000  # models of a namespace read for the close names of a miss
+_MAX_CHECKED = 10  # close names whose versions are read, for at most 3 suggestions
 _HTTP_ERROR: type[Exception] = next(
     (
         c
@@ -105,6 +109,8 @@ class HuggingFaceHost:
         self.api = api if api is not None else HfApi(token=token)
         self.cache = cache if cache is not None else cache_dir() / "hosts" / name
         self.private = private
+        self._models: list[str] | None = None  # the public models of the namespace, on a miss
+        self._models_lock = threading.Lock()
 
     def _check_repo(self, repo: str) -> None:
         org, sep, name = repo.partition("/")
@@ -135,6 +141,7 @@ class HuggingFaceHost:
     def versions(self, repo: str) -> list[str]:
         """Version tags of the repository, oldest first (cached versions when offline)."""
         self._check_repo(repo)
+        repo = self._cached_case(repo)
         if self._offline():
             base = self.cache / repo
             found = [p.name for p in base.glob("v*") if (p / MANIFEST).is_file()]
@@ -151,15 +158,55 @@ class HuggingFaceHost:
             return {}
         return {t.name: str(t.target_commit) for t in refs.tags if _TAG.fullmatch(t.name)}
 
+    def _cached_case(self, repo: str) -> str:
+        """`repo` in the case of the one cached folder whose name differs from it only in case.
+
+        The Hub matches names in any case; without this, `tysirai/crnn-str` would be cached
+        apart from `tysirai/CRNN-STR`."""
+        # shortcut: the first spelling cached is kept, not the Hub's; ask model_info for the
+        # canonical id if a run record ever needs it (one more request per load)
+        org, _, name = repo.partition("/")
+        try:
+            names = [p.name for p in (self.cache / org).iterdir() if p.is_dir()]
+        except OSError:  # no cache yet, or one that cannot be read: a miss
+            return repo
+        if name in names:
+            return repo
+        same = sorted(n for n in names if n.casefold() == name.casefold())
+        return f"{org}/{same[0]}" if same else repo
+
+    def _close_names(self, repo: str) -> str:
+        """`; did you mean ...` with the published models close to `repo`, or nothing.
+
+        Called only when `repo` is not found; reads the models of the namespace once."""
+        if self._offline():
+            return ""
+        try:
+            with self._models_lock, self._reached(repo):
+                if self._models is None:  # public only: an error text may reach a client
+                    found = self.api.list_models(author=self.namespace, limit=_MAX_LISTED)
+                    self._models = [str(m.id) for m in found if not getattr(m, "private", False)]
+                models = self._models
+            by_fold = {m.casefold(): m for m in models}
+            close = difflib.get_close_matches(repo.casefold(), list(by_fold), n=_MAX_CHECKED)
+            published: list[str] = []
+            for name in (by_fold[c] for c in close):  # at most _MAX_CHECKED version lookups
+                if len(published) < 3 and self.versions(name):
+                    published.append(name)
+        except Exception:  # an optional hint never replaces the error of a missing model
+            return ""
+        return f"; did you mean {', '.join(published)}?" if published else ""
+
     def resolve(self, repo: str, version: str | None = None) -> Resolved:
         """Resolve `v1`, `latest` or `None` (latest) to a tagged commit and its files."""
-        # shortcut: the Hub matches names in any case, so `tysirai/crnn-str` is cached apart from
-        # `tysirai/CRNN-STR`; take the id of `model_info` if a run record ever shows such a name
         self._check_repo(repo)
+        repo = self._cached_case(repo)
         tags = {} if self._offline() else self._tags(repo)
         known = self.versions(repo) if self._offline() else sorted(tags, key=version_number)
         if not known:
-            raise NotFoundError(f"{repo} is not published on host {self.name!r}")
+            raise NotFoundError(
+                f"{repo} is not published on host {self.name!r}{self._close_names(repo)}"
+            )
         if version is None or version == LATEST:
             version = known[-1]
         else:

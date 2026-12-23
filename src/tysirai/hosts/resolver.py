@@ -52,10 +52,15 @@ def open_hosts(config: UserConfig | None = None) -> list[Store]:
 def resolve(repo: str, version: str | None, stores: list[Store]) -> tuple[Store, Resolved]:
     """Resolve `repo@version` on the first host, in order, that has it."""
     tried = []
+    hints = []
     for store in stores:
         try:
             return store, store.resolve(repo, version)
-        except NotFoundError:
+        except NotFoundError as exc:
             tried.append(store.name)
+            hint = str(exc).partition("; did you mean ")[2]
+            if hint:
+                hints.append(hint.rstrip("?"))
     wanted = f"{repo}@{version}" if version else repo
-    raise NotFoundError(f"{wanted} not found on the hosts {tried}")
+    found = f"; did you mean {', '.join(hints)}?" if hints else ""
+    raise NotFoundError(f"{wanted} not found on the hosts {tried}{found}")
