@@ -93,7 +93,7 @@ function loading() { return el("p", {class: "muted"}, "loading..."); }
 function table(columns, rows, onClick) {
   const head = el("tr", {}, columns.map(c => el("th", {class: c.num ? "num" : ""}, c.title)));
   const open = r => e => { if (e.type === "click" || e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(r); } };
-  const body = rows.map(r => el("tr", onClick ? {class: "link", tabindex: 0, role: "link", on: {click: open(r), keydown: open(r)}} : {},
+  const body = rows.map(r => el("tr", onClick ? {class: "link", tabindex: 0, on: {click: open(r), keydown: open(r)}} : {},
     columns.map(c => { const v = c.value(r); return el("td", {class: c.num ? "num" : ""}, v instanceof Node ? v : (v ?? "")); })));
   return rows.length ? el("table", {}, el("thead", {}, head), el("tbody", {}, body))
                      : el("p", {class: "muted"}, "nothing to show");

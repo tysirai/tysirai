@@ -6,10 +6,13 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 PRIVATE = re.compile(r"\b(TYSIR|TAXONOMY|PLAN)\.md\b")
 
 
+@pytest.mark.skipif(not (ROOT / ".git").exists(), reason="needs the git checkout, not an archive")
 def test_no_reference_to_unpublished_documents() -> None:
     names = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files", "-z", "--", "src", "scripts", "docs", "README.md"],
