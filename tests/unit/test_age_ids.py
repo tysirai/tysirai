@@ -20,7 +20,7 @@ def test_every_file_gets_the_id_of_the_board(
         "part1/10_0_0_20170104013211746.jpg": want
     }
     assert ids.main(["tysirai/UTKFace-Age@v1", str(tmp_path)]) == 0
-    assert capsys.readouterr().out == f"{want} part1/10_0_0_20170104013211746.jpg\n"
+    assert capsys.readouterr().out == f'{want} "part1/10_0_0_20170104013211746.jpg"\n'
 
 
 def test_a_missing_root_is_refused(tmp_path: Path) -> None:

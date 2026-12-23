@@ -5,12 +5,13 @@
 When its specification sets `sample_ids: sha256`, the age board names each sample by
 `hashed_id` of the card and the path of the file in the copy
 (`part1/10_0_0_20170104013211746.jpg`), so the published files hold no file name. This prints
-`<id> <path>` for every file under the root, the root being the folder in which the official
-release was extracted.
+`<id> "<path>"` (the path as a JSON string) for every file under the root, the root being the
+folder in which the official release was extracted.
 """
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -28,7 +29,7 @@ def main(argv: list[str]) -> int:
         print("usage: python -m tysirai.packs.age.ids <card> <root of the copy>", file=sys.stderr)
         return 2
     for path, sample in ids(argv[0], Path(argv[1])).items():
-        print(f"{sample} {path}")
+        print(sample, json.dumps(path))  # a JSON string: no control character reaches the terminal
     return 0
 
 
