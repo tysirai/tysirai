@@ -322,3 +322,38 @@ def test_the_callers_safe_globals_stay(tmp_path: Path) -> None:
         load_checkpoint(path, key="model")
         assert np.dtype in torch.serialization.get_safe_globals()
     assert np.dtype not in torch.serialization.get_safe_globals()
+
+
+def test_a_torch_below_the_advised_version_warns(tmp_path, monkeypatch):
+    path = tmp_path / "m.pt"
+    torch.save({"w": torch.zeros(1)}, path)
+    monkeypatch.setattr(safety, "ADVISED_TORCH", Version("999"))
+    with pytest.warns(UserWarning, match="CVE-2026-24747") as caught:
+        load_checkpoint(path)
+    assert len([w for w in caught if "CVE-2026-24747" in str(w.message)]) == 1
+
+
+def test_a_count_of_zero_flops_is_not_kept(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from tysirai.eval import evaluator
+
+    monkeypatch.setattr(evaluator, "complexity", lambda model, inputs: {"flops": 0})
+    store = SimpleNamespace(root=tmp_path)
+    inputs = {"image": torch.zeros(1, 3, 4, 4)}
+    assert evaluator._complexity(store, {"m": "x"}, None, inputs, "p")["flops"] == 0
+    assert not list(tmp_path.rglob("*.json"))
+
+
+def test_a_kept_count_of_zero_flops_is_measured_again(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from tysirai.eval import evaluator
+
+    store = SimpleNamespace(root=tmp_path)
+    inputs = {"image": torch.zeros(1, 3, 4, 4)}
+    monkeypatch.setattr(evaluator, "complexity", lambda model, inputs: {"flops": 5})
+    evaluator._complexity(store, {"m": "x"}, None, inputs, "p")
+    (kept,) = tmp_path.rglob("*.json")
+    kept.write_text('{"flops": 0}', encoding="utf-8")  # as an earlier version kept it
+    assert evaluator._complexity(store, {"m": "x"}, None, inputs, "p")["flops"] == 5

@@ -23,19 +23,19 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "torch>=2.4",
-    "safetensors>=0.4",
-    "fsspec>=2024.2",
+    "torch>=2.6",  # 2.6: pickle checkpoints (CVE-2025-32434); 2.10 is advised (CVE-2026-24747)
+    "safetensors>=0.8",
+    "fsspec>=2026.6",
     "huggingface_hub>=1.0",
     "pydantic>=2.7",
     "numpy>=1.26",
     "pyyaml>=6.0",
-    "typer>=0.12",
+    "typer>=0.12.4",
     "rich>=13.7",
     "packaging>=24.0",
     "platformdirs>=4.0",
     "picklescan>=1.0.4",
-    "filelock>=3.12",
+    "filelock>=4.3",
 ]
 
 [project.urls]
@@ -47,21 +47,21 @@ Issues = "https://github.com/tysirai/tysirai/issues"
 # Each pack declares the extras it needs in src/tysirai/packs/<pack>/pack.yaml.
 # An extra is added with the code that needs it; an empty extra fails a test.
 [project.optional-dependencies]
-vision = ["torchvision>=0.19", "pillow>=10.1", "timm>=1.0"]
+vision = ["torchvision>=0.23", "pillow>=13.0", "timm>=1.0"]
 text = ["rapidfuzz>=3.0"]
 face = ["opencv-python-headless>=4.14", "onnxruntime>=1.26", "scipy>=1.15"]  # onnxruntime: RetinaFace, which OpenCV 4 does not load (#447); scipy: WIDER FACE labels
-seg = ["scipy>=1.15", "pillow>=10.1"]  # scipy: the erosion and the distance transform of HD95
-cxr = ["scikit-learn>=1.5", "scikit-image>=0.21", "torchvision>=0.19", "pillow>=10.1", "timm>=1.0", "transformers>=5.18"]  # scikit-learn: AUROC of the multi-label metrics; scikit-image: the resizer of TorchXRayVision; timm: the image encoder of BiomedCLIP; transformers: the CLIP models of CheXzero
-audio = ["scikit-learn>=1.5", "soundfile>=0.12", "speechbrain>=1.0", "torchaudio>=2.4", "transformers>=5.18"]  # speaker models and kinship heads of the voice pack
-video = ["av>=14", "transformers>=5.18", "torch>=2.5", "torchvision>=0.19", "pillow>=10.1"]  # PyAV decodes clips (tysirai.data.video); the VideoMAE processor
+seg = ["scipy>=1.15", "pillow>=13.0"]  # scipy: the erosion and the distance transform of HD95
+cxr = ["scikit-learn>=1.5", "scikit-image>=0.25", "torchvision>=0.23", "pillow>=13.0", "timm>=1.0", "transformers>=5.18"]  # scikit-learn: AUROC of the multi-label metrics; scikit-image: the resizer of TorchXRayVision; timm: the image encoder of BiomedCLIP; transformers: the CLIP models of CheXzero
+audio = ["scikit-learn>=1.5", "soundfile>=0.12", "speechbrain>=1.0", "torchaudio>=2.6", "transformers>=5.18"]  # speaker models and kinship heads of the voice pack
+video = ["av>=14", "transformers>=5.18", "torchvision>=0.23", "pillow>=13.0"]  # PyAV decodes clips (tysirai.data.video); the VideoMAE processor
 tracking = ["supervision==0.30.0"]  # shortcut: the last release with ByteTrack and without opencv-python; move to `trackers` when it drops opencv-python
 monitor = ["xpustat[nvidia]>=0.8"]  # energy counter of the device in benchmark-latency
-vlm = ["transformers[kernels]>=5.18", "accelerate>=1.10", "torchvision>=0.19", "pillow>=10.1"]
-train = ["accelerate>=1.10", "datasets>=3.1", "torchvision>=0.19", "pillow>=10.1"]
-data = ["datasets>=3.1"]  # 3.1: datasets.Video
+vlm = ["transformers[kernels]>=5.18", "accelerate>=1.15", "torchvision>=0.23", "pillow>=13.0"]
+train = ["accelerate>=1.15", "datasets>=5.0.1", "torchvision>=0.23", "pillow>=13.0"]
+data = ["datasets>=5.0.1"]  # datasets.Video
 report = ["scipy>=1.15", "rapidfuzz>=3.0", "scikit-learn>=1.5"]  # rapidfuzz, scikit-learn: the predictions are scored again (text, AUROC)
-onnx = ["torch>=2.5", "onnx>=1.20", "onnxscript>=0.6", "onnxruntime>=1.26"]  # tysirai export: the torch.onnx dynamo exporter (dynamic_shapes, external_data: torch 2.5), the check
-tflite = ["torch>=2.5", "onnx>=1.20", "onnxscript>=0.6", "onnxruntime>=1.26", "ai-edge-litert>=2.1"]  # tysirai export --to tflite: the interpreter of the check; onnx2tf runs in its own environment
+onnx = ["onnx>=1.22", "onnxscript>=0.6", "onnxruntime>=1.26"]  # tysirai export: the torch.onnx dynamo exporter, the check
+tflite = ["onnx>=1.22", "onnxscript>=0.6", "onnxruntime>=1.26", "ai-edge-litert>=2.1"]  # tysirai export --to tflite: the interpreter of the check; onnx2tf runs in its own environment
 dev = [
     "pytest>=8",
     "pytest-cov>=5",
@@ -72,10 +72,10 @@ dev = [
     "types-PyYAML",
     "httpx>=0.27",  # the test client of the HTTP API
 ]
-mcp = ["mcp>=2.3", "pillow>=10.1"]  # the official SDK; pillow reads the image files of run
+mcp = ["mcp>=2.3", "pillow>=13.0"]  # the official SDK; pillow reads the image files of run
 api = ["fastapi>=0.115", "uvicorn>=0.30"]  # tysirai api: the HTTP API of the service functions (decision 62)
-ui = ["fiftyone>=1.22", "datasets>=3.1", "rapidfuzz>=3.0", "fastapi>=0.115", "uvicorn>=0.30"]  # tysirai runs show: the FiftyOne app; rapidfuzz: the text predictions are scored again; fastapi, uvicorn: tysirai ui
-mlflow = ["mlflow>=3.1"]  # tysirai train --track mlflow: the curves, and their UI (mlflow ui); its server (graphene) keeps python-dateutil below 3
+ui = ["fiftyone>=1.22", "datasets>=5.0.1", "rapidfuzz>=3.0", "fastapi>=0.115", "uvicorn>=0.30"]  # tysirai runs show: the FiftyOne app; rapidfuzz: the text predictions are scored again; fastapi, uvicorn: tysirai ui
+mlflow = ["mlflow>=3.18"]  # tysirai train --track mlflow: the curves, and their UI (mlflow ui); its server (graphene) keeps python-dateutil below 3
 
 [project.scripts]
 tysirai = "tysirai.cli.main:app"
