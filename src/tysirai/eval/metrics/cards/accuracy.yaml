@@ -14,4 +14,6 @@ range:
 - 1
 aggregate: mean
 missing: wrong
+same_when_answered:
+- 1
 built_on: numpy

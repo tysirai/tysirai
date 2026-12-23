@@ -36,6 +36,7 @@
     <button role="tab" aria-selected="false" aria-controls="tab-dataset">Per dataset</button>
     <button role="tab" aria-selected="false" aria-controls="tab-datasets">Datasets</button>
     <button role="tab" aria-selected="false" aria-controls="tab-analysis">Analysis</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-samples">Samples</button>
     <button role="tab" aria-selected="false" aria-controls="tab-about">About</button>
   </div>
 
@@ -70,6 +71,44 @@
       <label>Y axis <select id="y-axis"></select></label>
     </div>
     <div id="plot"></div>
+  </section>
+
+  <section id="tab-samples" role="tabpanel" hidden>
+    <p id="samples-none">This edition has no per-sample views, or they could not be loaded.</p>
+    <div id="samples-body" hidden>
+      <p>
+        Every prediction of the ranked models, scored against the labels of the run records.
+        Only counts and the published predictions are shown: no label and no image. The answer of a model is the class of highest probability.
+      </p>
+      <div class="controls">
+        <label>Test set <select id="samples-dataset"></select></label>
+      </div>
+      <h3>How many models answer each sample right</h3>
+      <div id="samples-read-by" class="table-wrap"></div>
+      <h3>Samples that no model answers right</h3>
+      <p>
+        At most 50 per test set, by sample id. A sample is listed only when its answers cannot
+        give the label away: no model is right, and the wrong classes shown
+        leave more than one class open. On a two-class board no sample is listed.
+      </p>
+      <div id="samples-hardest" class="table-wrap"></div>
+      <div class="controls">
+        <label>Sample <select id="samples-sample"></select></label>
+      </div>
+      <div id="samples-sample-table" class="table-wrap"></div>
+      <h3>Errors by type, over all test sets</h3>
+      <p>No answer (a missing or invalid prediction); a wrong class.</p>
+      <div id="samples-errors" class="table-wrap"></div>
+      <h3>Confusion of one model</h3>
+      <p>
+        A row per label: how many of its samples the model puts in each class, then the samples
+        without an answer.
+      </p>
+      <div class="controls">
+        <label>Model <select id="samples-model"></select></label>
+      </div>
+      <div id="samples-confusion" class="table-wrap"></div>
+    </div>
   </section>
 
   <section id="tab-about" role="tabpanel" hidden>

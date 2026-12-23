@@ -1,6 +1,6 @@
 # Retina models
 
-Encoders of color fundus photographs of the `retina` pack (#397). Each encoder gives one embedding per photograph. A linear probe (recipe `probe/1`) adds a classifier; the probes, the datasets and the boards come with the next steps of #397. They are research models, not medical devices.
+Encoders of color fundus photographs of the `retina` pack (#397). Each encoder gives one embedding per photograph. A linear probe (recipe `probe/1`) adds a classifier; the datasets and protocols are in section 3, and the probes and the boards come with the next steps of #397. They are research models, not medical devices.
 
 ## 1. Nodes
 
@@ -36,3 +36,28 @@ The pooling comes from the timm arguments: `global_pool: avg` is the mean of the
 4. Fidelity. `scripts/retina_encoders.py` writes the model folders, the fidelity sets (8 synthetic images of 256 x 320, not square, so that the FLAIR padding is used) and the cards. It first compares each graph with the original code, copied unchanged: `VisionModel` and `FLAIRModel.preprocess_image` of the `model.py` of FLAIR; the `models_vit.py` and the checkpoint loading of the fine-tuning code of RETFound and UrFound, with their evaluation transform. It stops above 1e-3. On CPU all four gave a difference of 0, and on an NVIDIA L4 FLAIR differed by at most 4e-05 (cosine similarity 1.000000) and the three others by 0. The original of the two baselines is timm itself, loading the same file with `pretrained=True`; both gave 0 on CPU and on an NVIDIA L4.
 5. The text encoders of FLAIR (Bio_ClinicalBERT) and UrFound are left out: the probes use the image embedding.
 6. The two baselines saw no retina image (DINOv2 on LVD-142M, the supervised ViT on ImageNet): their probes show what the retina pretraining of the four other encoders adds.
+
+## 3. Datasets and protocols
+
+Two catalog cards, both under CC BY 4.0 ([retina dataset licenses](dataset-licenses.md)). The data are on IEEE DataPort, behind a free IEEE login; TysirAI hosts no image.
+
+| Card | Release | Splits | Layers | Label reader |
+|---|---|---|---|---|
+| `tysirai/IDRiD-Cls@v1` | "B. Disease Grading" of IDRiD | train 413, test 103 | `dr_grade` (0 to 4), `dme_grade` (0 to 2) | `retina.idrid` |
+| `tysirai/RFMiD-Cls@v1` | "B. RFMiD_Challenge_Dataset" of RFMiD | train 1,920, valid 640, test 640 | `diseases` (28 labels), `disease_risk` (0 or 1) | `retina.rfmid` |
+
+1. Both releases keep one folder of images and one CSV file of labels per split, and the image names restart in each split (`IDRiD_001.jpg` is in train and in test). The readers match an image by its split (Training, Validation or Testing in the name of its folder) and its file name.
+2. RFMiD has two releases of the same 3,200 images: A labels 45 conditions, B merges the diseases of 10 images or fewer into OTHER, 28 labels in all. The card uses B, the labels of the RIADD challenge; `retina.rfmid` refuses the label files of A.
+3. The archive of RFMiD has LZMA entries, which old versions of `unzip` cannot extract; check that the copy has 3,200 images, or run `tysirai data scan` on it.
+
+| Protocol | Benchmark | Target | Primary | Other metrics |
+|---|---|---|---|---|
+| `retina/idrid-dr@v1` | `retina/idrid-official@v1` | `dr_grade`, 5 grades | `quadratic_kappa` | accuracy, balanced accuracy, macro F1 |
+| `retina/idrid-dme@v1` | `retina/idrid-official@v1` | `dme_grade`, 3 grades | `quadratic_kappa` | accuracy, balanced accuracy, macro F1 |
+| `retina/rfmid@v1` | `retina/rfmid-official@v1` | `diseases`, 28 labels | `auroc_mean` | AUROC per label |
+| `retina/rfmid-risk@v1` | `retina/rfmid-official@v1` | `disease_risk`, normal or abnormal | `auroc` | accuracy, balanced accuracy, macro F1 |
+
+1. The grades are ordered, so the IDRiD protocols rank by Cohen's kappa with quadratic weights of the predicted grade.
+2. The test splits are small: IDRiD has 5 test images of retinopathy grade 1, and four labels of RFMiD have 2 or 3 test positives. Their scores have wide confidence intervals.
+3. 506 of the 640 test images of RFMiD are abnormal, so `retina/rfmid-risk@v1` ranks by AUROC, not accuracy.
+4. The RIADD challenge ranked by a combined score of its own; the protocols do not reproduce it.

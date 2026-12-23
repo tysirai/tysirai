@@ -386,19 +386,21 @@ function summary(board, rows, edition) {
   );
 }
 
-// Per-sample views (samples.json, written by scripts/sample_views.py; #423): no label and no
-// image, only counts and the published predictions.
+// Per-sample views (samples.json; #423): written by scripts/sample_views.py for a text board, by
+// the board build for a VQA or single-label board. No label and no image, only counts and the
+// published predictions; `types` and `titles` of samples.json replace the text defaults.
 const ERROR_TYPES = [
   ["empty", "Empty"], ["one_character", "One character"], ["shorter", "Shorter"],
   ["longer", "Longer"], ["other", "Other"],
 ];
 const keyOf = (row) => `${row.model}@${row.version}`;
+const titleOf = (samples, name, text) => (samples.titles || {})[name] || text;
 
 /** How many samples of a dataset each number of ranked models reads right. */
 function readByTable(samples, dataset) {
   const d = samples.datasets[dataset];
   const m = samples.models.length;
-  const headers = ["Read right by", "Samples", "Share"];
+  const headers = [titleOf(samples, "right", "Read right by"), "Samples", "Share"];
   const rows = d.right.map((count, k) => [
     { text: `${k} of ${m}`, value: k },
     { text: String(count), value: count },
@@ -409,7 +411,10 @@ function readByTable(samples, dataset) {
 
 /** The samples of a dataset that the fewest models read right, with the most common reading. */
 function hardestTable(samples, dataset) {
-  const headers = ["Sample", "Read right by", "Most common reading", "Models"];
+  const headers = [
+    "Sample", titleOf(samples, "right", "Read right by"),
+    titleOf(samples, "answer", "Most common reading"), "Models",
+  ];
   const rows = samples.datasets[dataset].hardest.map((h) => {
     const counts = new Map();  // a Map: a reading such as "__proto__" is a plain key
     for (const text of Object.values(h.predictions)) counts.set(text, (counts.get(text) || 0) + 1);
@@ -427,7 +432,7 @@ function hardestTable(samples, dataset) {
 /** The reading of each shown model for one of the hardest samples, in board rank order. */
 function sampleTable(samples, dataset, sampleId, rows) {
   const h = samples.datasets[dataset].hardest.find((x) => x.sample_id === sampleId);
-  const headers = ["Board rank", "Model", "Reading"];
+  const headers = ["Board rank", "Model", titleOf(samples, "one", "Reading")];
   if (!h) return { headers, rows: [] };
   const cells = rows.filter((r) => keyOf(r) in h.predictions).map((r) => {
     const text = h.predictions[keyOf(r)];
@@ -438,26 +443,40 @@ function sampleTable(samples, dataset, sampleId, rows) {
 
 /** The errors of each shown model over every dataset, by type. */
 function errorsTable(samples, rows) {
-  const headers = ["Board rank", "Model", "Errors", ...ERROR_TYPES.map(([, t]) => t)];
+  const types = samples.types || ERROR_TYPES;
+  const headers = ["Board rank", "Model", "Errors", ...types.map(([, t]) => t)];
   const cells = rows.filter((r) => keyOf(r) in samples.errors).map((r) => {
     const e = samples.errors[keyOf(r)];
-    const total = ERROR_TYPES.reduce((n, [k]) => n + e[k], 0);
+    const total = types.reduce((n, [k]) => n + e[k], 0);
     return [
       rankCell(r), modelCell(r), { text: String(total), value: total },
-      ...ERROR_TYPES.map(([k]) => ({ text: String(e[k]), value: e[k] })),
+      ...types.map(([k]) => ({ text: String(e[k]), value: e[k] })),
     ];
   });
   return { headers, rows: cells };
 }
 
+/** The confusion of one model on a dataset of a single-label board: a row per label, the
+ * count of each predicted class, then the samples without an answer. */
+function confusionTable(samples, dataset, key) {
+  const classes = samples.classes || [];
+  const headers = ["Label", ...classes, "No answer"];
+  const matrix = ((samples.datasets[dataset] || {}).confusion || {})[key];
+  if (!matrix) return { headers, rows: [] };
+  const cells = matrix.map((counts, i) => [
+    { text: classes[i] }, ...counts.map((n) => ({ text: String(n), value: n })),
+  ]);
+  return { headers, rows: cells };
+}
+
 /** Headers whose ascending order comes first when clicked: ranks, groups and text. */
-const ASCENDING = ["Rank", "Group", "Board rank", "Read right by"];
+const ASCENDING = ["Rank", "Group", "Board rank", "Read right by", "Answered right by"];
 
 const Board = {
   space, LIVE, ALL, X_AXES, AGE_GROUPS, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
   families, filterRows, table, datasetTable, groupings, groupTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
-  datasetsTable, protocolRefs, asShown, readByTable, hardestTable, sampleTable, errorsTable,
+  datasetsTable, protocolRefs, asShown, readByTable, hardestTable, sampleTable, errorsTable, confusionTable,
 };
 
 if (typeof module !== "undefined") module.exports = Board;

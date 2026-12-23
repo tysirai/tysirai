@@ -63,6 +63,7 @@ const rows = [
 ];
 const r = B.readByTable(samples, "D");
 assert.deepStrictEqual(r.rows.map((x) => x[0].text), ["2 of 2", "1 of 2", "0 of 2"]);
+assert.strictEqual(r.headers[0], "Read right by");  // the text defaults without `titles`
 const h = B.hardestTable(samples, "D");
 assert.deepStrictEqual(h.rows.map((x) => x[0].text), ["s3", "s4", "s5"]);
 assert.deepStrictEqual([h.rows[2][2].text, h.rows[2][3].text], ["__proto__", "1"]);

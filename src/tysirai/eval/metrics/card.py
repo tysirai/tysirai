@@ -100,6 +100,9 @@ class MetricCard(BaseModel):
     aggregate: Literal["mean", "pooled", "curve"]
     """`mean` of per-sample values, `pooled` counts over the samples, or a `curve` over them."""
     missing: Literal["wrong", "lowest", "excluded", "scored"]
+    same_when_answered: tuple[Annotated[int, Field(ge=1)], ...] = ()
+    """Earlier versions whose value equals this one on a dataset where every sample has a usable
+    answer: their change was the treatment of missing answers only (decision 62, item 13)."""
     built_on: Line
     reference: Line | None = None
     aliases: tuple[Line, ...] = ()

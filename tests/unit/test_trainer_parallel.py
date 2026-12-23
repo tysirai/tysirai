@@ -42,6 +42,23 @@ class Classes(Node):
         return {"logits": self.linear(self.dropout(tones))}
 
 
+@register_node("trainpar.Recurrent@1")
+class Recurrent(Node):
+    """Two classes from the mean colour of an image, read by an LSTM over its three channels."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", 2, semantic="features")}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rnn = torch.nn.LSTM(1, 4, batch_first=True, bidirectional=True)
+        self.linear = torch.nn.Linear(8, 2)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        tones = inputs["images"].float().mean(dim=(2, 3)) / 255
+        return {"logits": self.linear(self.rnn(tones[..., None])[0][:, -1])}
+
+
 def _rows() -> Any:
     tones = np.random.default_rng(0).integers(0, 256, size=(16, 3))
     images = [PIL.fromarray(np.full((4, 4, 3), t, np.uint8)) for t in tones]
@@ -49,12 +66,14 @@ def _rows() -> Any:
     return datasets.Dataset.from_dict({"image": images, "label": labels})
 
 
-def _recipe(folder: Path, dropout: float = 0.0, **changes: Any) -> Recipe:
+def _recipe(folder: Path, dropout: float = 0.0, recurrent: bool = False, **changes: Any) -> Recipe:
     cls = {
         "type": "trainpar.Classes@1",
         "args": {"dropout": dropout},
         "inputs": {"images": "images"},
     }
+    if recurrent:
+        cls = {"type": "trainpar.Recurrent@1", "inputs": {"images": "images"}}
     graph = {
         "schema": "graph/1",
         "inputs": {"images": "image"},
@@ -90,12 +109,12 @@ def _weights(folder: Path) -> dict[str, torch.Tensor]:
     return dict(GraphModel.from_pretrained(folder).state_dict())
 
 
-def _same_run(a: Path, b: Path) -> None:
+def _same_run(a: Path, b: Path, rtol: float = 1e-5, atol: float = 1e-6) -> None:
     assert len(_losses(a)) == len(_losses(b)) == 12  # each step logged once
-    assert np.allclose(_losses(a), _losses(b), rtol=1e-5, atol=1e-6)
+    assert np.allclose(_losses(a), _losses(b), rtol=rtol, atol=atol)
     assert _rates(a) == _rates(b)
     wa, wb = _weights(a / "model"), _weights(b / "model")
-    assert all(torch.allclose(wa[k], wb[k], rtol=1e-5, atol=1e-6) for k in wa)
+    assert all(torch.allclose(wa[k], wb[k], rtol=rtol, atol=atol) for k in wa)
 
 
 def test_accumulated_batches_give_the_steps_of_one_batch(tmp_path: Path) -> None:
@@ -117,15 +136,27 @@ def _worker(
 
     import torch.distributed as dist
 
+    # what `accelerate launch --use_fsdp --fsdp_version 2` sets; accelerate shards on GPUs only
+    fsdp = changes.pop("fsdp", False)
+    gpu = fsdp or changes.pop("gpu", False)
+    if fsdp:
+        os.environ.update(ACCELERATE_USE_FSDP="true", FSDP_VERSION="2")
+    if changes.get("select"):
+        run["val_data"] = _rows()
+
     # what `accelerate launch` sets; the port is not opened, the group uses the file store
     ranks = {"RANK": rank, "LOCAL_RANK": rank, "WORLD_SIZE": world, "LOCAL_WORLD_SIZE": world}
     os.environ.update({k: str(v) for k, v in ranks.items()})
     os.environ.update(MASTER_ADDR="127.0.0.1", MASTER_PORT="29500")
     # a file store: torchrun needs libuv, which some Windows builds of torch lack
-    dist.init_process_group("gloo", init_method=store, rank=rank, world_size=world)
+    backend = "nccl" if gpu else "gloo"
+    if gpu:
+        torch.cuda.set_device(rank)
+    dist.init_process_group(backend, init_method=store, rank=rank, world_size=world)
     try:
         out = Path(folder)
-        train(_recipe(out.parent, **changes), out, data=_rows(), device="cpu", **run)
+        device = None if gpu else "cpu"
+        train(_recipe(out.parent, **changes), out, data=_rows(), device=device, **run)
     finally:
         dist.destroy_process_group()
 
@@ -144,6 +175,12 @@ def test_two_processes_give_the_steps_of_one(tmp_path: Path, changes: dict[str, 
     _same_run(tmp_path / "one", tmp_path / "two")
     names = sorted(p.name for p in (tmp_path / "two" / "checkpoints").iterdir())
     assert names == ["step-000000006", "step-000000012"]
+
+
+two_gpus = pytest.mark.skipif(
+    not torch.cuda.is_available() or torch.cuda.device_count() < 2,
+    reason="FSDP2 under accelerate shards on GPUs: two are needed",
+)
 
 
 def _spawn(tmp_path: Path, folder: str, changes: dict[str, Any], *runs: dict[str, Any]) -> None:
@@ -177,6 +214,50 @@ def test_two_processes_with_dropout_resume_exactly(tmp_path: Path) -> None:
     assert not torch.equal(saved[0]["rng"], saved[1]["rng"])
 
 
+@two_gpus
+def test_fsdp2_gives_the_steps_of_one_process_and_resumes_exactly(tmp_path: Path) -> None:
+    from safetensors.torch import load_file
+
+    from tysirai.train import checkpoint
+
+    train(_recipe(tmp_path), tmp_path / "one", data=_rows())
+    _spawn(tmp_path, "whole", {"fsdp": True}, {})
+    _same_run(tmp_path / "one", tmp_path / "whole")
+    _spawn(tmp_path, "parts", {"fsdp": True}, {"stop_after": 5}, {"resume": True})
+    assert _losses(tmp_path / "parts") == _losses(tmp_path / "whole")
+    wa, wb = _weights(tmp_path / "whole" / "model"), _weights(tmp_path / "parts" / "model")
+    assert all(torch.equal(wa[k], wb[k]) for k in wa)
+    # the checkpoint holds the whole weights, keyed as those of a run on one process
+    last = tmp_path / "whole" / "checkpoints" / "step-000000012" / checkpoint.WEIGHTS
+    one = tmp_path / "one" / "checkpoints" / "step-000000012" / checkpoint.WEIGHTS
+    assert {k: v.shape for k, v in load_file(str(last)).items()} == {
+        k: v.shape for k, v in load_file(str(one)).items()
+    }
+    state = torch.load(last.with_name("state.pt"), weights_only=True)["optimizer"]["state"]
+    assert all(isinstance(k, str) for k in state)  # sharded: keyed by parameter name
+
+
+@two_gpus
+def test_fsdp2_validates_and_saves_the_selected_epoch(tmp_path: Path) -> None:
+    from safetensors.torch import load_file
+
+    data = {
+        "train": [{"dataset": "toy/Tones@v1", "split": "train"}],
+        "val": [{"dataset": "toy/Tones@v1", "split": "val"}],
+        "target": "label",
+    }
+    changes = {"data": data, "select": {"metric": "accuracy"}}
+    train(_recipe(tmp_path, **changes), tmp_path / "one", data=_rows(), val_data=_rows())
+    _spawn(tmp_path, "two", {"fsdp": True, **changes}, {})
+    read = lambda run: (tmp_path / run / "val.jsonl").read_text(encoding="utf-8")  # noqa: E731
+    assert read("two") == read("one")
+    chosen = json.loads((tmp_path / "two" / "train.json").read_text(encoding="utf-8"))
+    step = chosen["selected"]["step"]
+    saved = tmp_path / "two" / "checkpoints" / f"step-{step:09d}" / "model.safetensors"
+    weights = _weights(tmp_path / "two" / "model")
+    assert all(torch.equal(weights[k], v) for k, v in load_file(str(saved)).items())
+
+
 def test_a_resume_on_another_number_of_processes_warns(tmp_path: Path) -> None:
     from tysirai.train import checkpoint
 
@@ -187,3 +268,12 @@ def test_a_resume_on_another_number_of_processes_warns(tmp_path: Path) -> None:
     assert checkpoint.load(one, model, opt, sched) == 1
     with pytest.warns(UserWarning, match="written by 1 processes, resumed on 2"):
         checkpoint.load(one, model, opt, sched, process=1, count=2)
+
+
+@two_gpus
+def test_fsdp2_trains_an_lstm_as_ddp(tmp_path: Path) -> None:
+    # with cuDNN, the LSTM of a sharded model computed with stale weights after the first step;
+    # without it, the LSTM rounds a little differently from the cuDNN one of DDP
+    _spawn(tmp_path, "ddp", {"gpu": True, "recurrent": True}, {})
+    _spawn(tmp_path, "fsdp", {"fsdp": True, "recurrent": True}, {})
+    _same_run(tmp_path / "ddp", tmp_path / "fsdp", rtol=1e-4, atol=1e-3)  # off by 0.3 with cuDNN
