@@ -30,7 +30,7 @@ dependencies = [
     "pydantic>=2.7",
     "numpy>=1.26",
     "pyyaml>=6.0",
-    "typer>=0.12.4",
+    "typer>=0.16",  # 0.16 works with click 8.5; 0.12.4 has no cap on click and fails with it
     "rich>=13.7",
     "packaging>=24.0",
     "platformdirs>=4.0",
@@ -60,8 +60,8 @@ vlm = ["transformers[kernels]>=5.18", "accelerate>=1.15", "torchvision>=0.23", "
 train = ["accelerate>=1.15", "datasets>=5.0.1", "torchvision>=0.23", "pillow>=13.0"]
 data = ["datasets>=5.0.1"]  # datasets.Video
 report = ["scipy>=1.15", "rapidfuzz>=3.0", "scikit-learn>=1.5"]  # rapidfuzz, scikit-learn: the predictions are scored again (text, AUROC)
-onnx = ["onnx>=1.22", "onnxscript>=0.6", "onnxruntime>=1.26"]  # tysirai export: the torch.onnx dynamo exporter, the check
-tflite = ["onnx>=1.22", "onnxscript>=0.6", "onnxruntime>=1.26", "ai-edge-litert>=2.1"]  # tysirai export --to tflite: the interpreter of the check; onnx2tf runs in its own environment
+onnx = ["onnx>=1.22", "onnxscript>=0.7", "onnxruntime>=1.26"]  # tysirai export: the torch.onnx dynamo exporter, the check
+tflite = ["onnx>=1.22", "onnxscript>=0.7", "onnxruntime>=1.26", "ai-edge-litert>=2.1"]  # tysirai export --to tflite: the interpreter of the check; onnx2tf runs in its own environment
 dev = [
     "pytest>=8",
     "pytest-cov>=5",
