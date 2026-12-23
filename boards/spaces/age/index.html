@@ -56,8 +56,10 @@
     <p>
       The test sets of the four protocols, as their dataset cards describe them: source, paper
       and the terms of the data. The name links to its card. The board publishes no images
-      and no labels: the data stays with its authors, and the runs read local copies of the
-      official releases.
+      and no label files: the data stays with its authors, and the runs read local copies of the
+      official releases. The sample ids of the predictions are the file names of the releases;
+      for UTKFace, FG-NET and CACD these names hold the age, and for UTKFace the gender and race
+      codes and for CACD the name of the person.
     </p>
     <div id="datasets-table" class="table-wrap"></div>
   </section>
@@ -96,8 +98,9 @@
         are resampled 1,000 times. Rows share a group when the paired bootstrap interval of
         their difference with the first row of the group contains 0 (on the images both
         score), so a small difference is not shown as a win.</li>
-      <li><strong>Predictions.</strong> Published for every row, without labels: the labels belong
-        to the datasets. With local copies of the releases, anyone can score them again.</li>
+      <li><strong>Predictions.</strong> Published for every row, without label files: the labels
+        belong to the datasets. The sample ids are the file names of the releases, which hold
+        labels for some datasets (see Datasets). With local copies of the releases, anyone can score them again.</li>
       <li><strong>Editions.</strong> <code>live</code> is the main branch of the results. A snapshot
         (<code>2026.1</code>, ...) is a tag: it fixes the models, the runs and the predictions, and
         it is what should be cited.</li>
