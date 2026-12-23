@@ -141,6 +141,11 @@ def _key(path: str, depth: int) -> str:
     return "/".join(path.replace("\\", "/").split("/")[-depth:])
 
 
+def _fold(name: str) -> str:
+    """A name without case and without spaces, for the loose match of `read_labels`."""
+    return "".join(name.casefold().split())
+
+
 def _paplham(dataset: str) -> list[dict[str, Any]]:
     name, sha256 = DATASETS[dataset]["file"]
     rows = json.loads(fetch_pinned(PAPLHAM, PAPLHAM_REVISION, name, sha256).read_bytes())
@@ -241,19 +246,20 @@ def _appa_real(root: Path) -> dict[str, dict[str, Any]]:
 def read_labels(dataset: str, root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
     """The fields of each file of a copy; files that the table does not know are left out.
 
-    A name is matched exactly, else without case when only one entry of the table matches
-    (the official FG-NET release has `001A02.JPG` where the split file has `001a02.JPG`).
+    A name is matched exactly, else without case and spaces when only one entry of the table
+    matches (the official FG-NET release has `001A02.JPG` where the split file has
+    `001a02.JPG`; the UTKFace release has `24_0_1_20170116220224657 .jpg`).
     For APPA-REAL, the release files in the copy add the real age and the extended
     annotations (`_appa_real`)."""
     depth, table = _table(dataset)
     extra = _appa_real(root) if dataset == "APPA-REAL" else {}
     folded: dict[str, str | None] = {}  # folded name to the name of the table, if only one
     for key in table:
-        folded[key.casefold()] = None if key.casefold() in folded else key
+        folded[_fold(key)] = None if _fold(key) in folded else key
     out = {}
     for rel in files:
         key = _key(rel, depth)
-        name = key if key in table else folded.get(key.casefold())
+        name = key if key in table else folded.get(_fold(key))
         if name is not None:
             out[rel] = table[name][1] | extra.get(name, {})
     return out
