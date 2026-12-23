@@ -33,6 +33,7 @@ import csv
 import functools
 import hashlib
 import json
+import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
@@ -142,8 +143,8 @@ def _key(path: str, depth: int) -> str:
 
 
 def _fold(name: str) -> str:
-    """A name without case and without spaces, for the loose match of `read_labels`."""
-    return "".join(name.casefold().split())
+    """A name without case and spaces, its JPEG suffix written `.jpg`, for `read_labels`."""
+    return re.sub(r"\.?(jpe?g|pg)$", ".jpg", "".join(name.casefold().split()))
 
 
 def _paplham(dataset: str) -> list[dict[str, Any]]:
@@ -246,9 +247,10 @@ def _appa_real(root: Path) -> dict[str, dict[str, Any]]:
 def read_labels(dataset: str, root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
     """The fields of each file of a copy; files that the table does not know are left out.
 
-    A name is matched exactly, else without case and spaces when only one entry of the table
-    matches (the official FG-NET release has `001A02.JPG` where the split file has
-    `001a02.JPG`; the UTKFace release has `24_0_1_20170116220224657 .jpg`).
+    A name is matched exactly, else without case and spaces and with a broken JPEG suffix
+    repaired, when only one entry of the table matches (the official FG-NET release has
+    `001A02.JPG` where the split file has `001a02.JPG`; the UTKFace release has
+    `24_0_1_20170116220224657 .jpg` and `44_1_4_20170116235150272.pg`).
     For APPA-REAL, the release files in the copy add the real age and the extended
     annotations (`_appa_real`)."""
     depth, table = _table(dataset)
