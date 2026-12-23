@@ -15,6 +15,11 @@ PROTOCOLS = sorted((Path(__file__).parents[2] / "catalog" / "protocols").rglob("
 
 def test_every_family_has_a_scorer() -> None:
     assert set(SCORERS) == set(FAMILIES)
+    from tysirai.eval.evaluator import _DATASET_RECORDS, _RECORDS
+
+    # and its prediction records are made by one function, per batch or per dataset
+    assert set(_RECORDS) | set(_DATASET_RECORDS) == set(FAMILIES)
+    assert not set(_RECORDS) & set(_DATASET_RECORDS)
 
 
 @pytest.mark.parametrize("path", PROTOCOLS, ids=lambda p: p.stem)

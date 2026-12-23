@@ -502,7 +502,8 @@ _RECORDS: dict[str, Callable[[_Batch], _Made]] = {
     "binary": _records_numbers,
 }
 """Per family of metrics (`Protocol.family`): the prediction records of a batch, made from the
-outputs of the model. A verification protocol is scored by trials (`_score_trials`)."""
+outputs of the model. A family of `_DATASET_RECORDS` is not here: its records are not made
+batch by batch."""
 
 
 def _check_masks(entry: Any, srcs: list[SplitSource], masks: list[Any], registry: Registry) -> None:
@@ -706,12 +707,16 @@ def _score_trials(
     device: torch.device,
     batch_size: int,
     check: Callable[[list[str]], None],
+    kept: list[dict[str, Any]],
 ) -> tuple[list[dict[str, Any]], torch.Tensor | None]:
     """The records of the trials of one dataset (see the module docstring); `check` takes the
-    sample ids of the clips before any is decoded."""
+    sample ids of the clips before any is decoded. `kept`, the records of an earlier attempt,
+    is returned as it is when it holds every trial."""
     assert protocol.verification is not None
     spec = protocol.verification
     trials = _read_trials(protocol, entry)[:limit]
+    if kept and len(kept) == len(trials):
+        return kept, None
     keys = list(data[spec.key])
     rows = {k: i for i, k in enumerate(keys)}
     if len(rows) != len(keys):
@@ -760,6 +765,20 @@ def _score_trials(
             "prediction": score, "group": groups[left], "samples": [ids[left], ids[right]],
         })  # fmt: skip
     return records, first
+
+
+_DatasetMaker = Callable[
+    [
+        GraphModel, Protocol, Any, Any, int | None, torch.device, int,
+        Callable[[list[str]], None], list[dict[str, Any]],
+    ],
+    _Made,
+]  # fmt: skip
+"""Model, protocol, dataset entry, data, limit, device, batch size, check, kept records."""
+_DATASET_RECORDS: dict[str, _DatasetMaker] = {"verification": _score_trials}
+"""Per family of metrics whose records are made from a whole dataset, not batch by batch (a
+trial pairs two samples of the dataset): the records of one dataset. Such a run is not split
+in shards."""
 
 
 def _scored_ids(records: list[dict[str, Any]]) -> list[str]:
@@ -1113,15 +1132,15 @@ def _make_run(
             say(f"{entry.name}: test samples not compared with the training data: {reasons}")
         target = work / "predictions" / f"{entry.name}.jsonl"
         data = _read_all(srcs, registry)
-        if protocol.is_verification:
-            records = _read_jsonl(target) if target.is_file() else []
-            if records and len(records) == len(_read_trials(protocol, entry)[:limit]):
+        if protocol.family in _DATASET_RECORDS:
+            kept = _read_jsonl(target) if target.is_file() else []
+            records, first = _DATASET_RECORDS[protocol.family](
+                model, protocol, entry, data, limit, torch_device, batch_size,
+                functools.partial(_check_training_data, model, entry, srcs), kept,
+            )  # fmt: skip
+            if records is kept:
                 say(f"{entry.name}: {len(records)} trials kept from an earlier attempt")
             else:
-                records, first = _score_trials(
-                    model, protocol, entry, data, limit, torch_device, batch_size,
-                    functools.partial(_check_training_data, model, entry, srcs),
-                )  # fmt: skip
                 if sample_input is None and first is not None:
                     sample_input = {input_name: first}
                 _write_jsonl(target, records)
