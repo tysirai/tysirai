@@ -260,6 +260,10 @@ def test_offline_uses_the_cache(
     assert host.fetch(resolved) == folder
 
 
+def _broken(author: str, limit: int) -> list[Any]:
+    raise ValueError("the listing cannot be parsed")
+
+
 def test_a_misspelled_model_gets_close_names(
     host: HuggingFaceHost, hub: FakeHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -282,6 +286,15 @@ def test_a_misspelled_model_gets_close_names(
         fresh.resolve("tysirai/CRNN-SRT")
     assert "did you mean" not in str(caught.value)
     hub.private.clear()
+    for n in ("A", "B", "C"):  # closer names without a version do not take the places
+        hub.create_repo(f"tysirai/CRNN-SR{n}")
+    again = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "again", api=hub)
+    with pytest.raises(NotFoundError, match="did you mean tysirai/CRNN-STR"):
+        again.resolve("tysirai/CRNN-SRT")
+    hub.list_models = _broken  # type: ignore[method-assign]
+    broken = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "broken", api=hub)
+    with pytest.raises(NotFoundError, match="not published"):
+        broken.resolve("tysirai/CRNN-SRT")  # a failed listing leaves the error as it was
     hub.listings = 1
     with pytest.raises(NotFoundError, match=r"hosts \['hf'\]; did you mean tysirai/CRNN-STR\?"):
         resolve("tysirai/CRNN-SRT", None, [host])  # the hint survives the resolver

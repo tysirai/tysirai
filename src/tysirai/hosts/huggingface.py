@@ -79,6 +79,7 @@ _TAG = re.compile(r"v[1-9][0-9]*")
 # the base error of the HTTP library of huggingface_hub (httpx, or httpx2 in 2.x): its
 # transport errors (connection, timeout) are not an OSError, unlike the HTTP errors of the Hub
 _MAX_LISTED = 2000  # models of a namespace read for the close names of a miss
+_MAX_CHECKED = 10  # close names whose versions are read, for at most 3 suggestions
 _HTTP_ERROR: type[Exception] = next(
     (
         c
@@ -191,9 +192,12 @@ class HuggingFaceHost:
                     self._models = [str(m.id) for m in found if not getattr(m, "private", False)]
                 models = self._models
             by_fold = {m.casefold(): m for m in models}
-            close = difflib.get_close_matches(repo.casefold(), list(by_fold), n=3)
-            published = [by_fold[c] for c in close if self.versions(by_fold[c])]
-        except (HostError, OSError):
+            close = difflib.get_close_matches(repo.casefold(), list(by_fold), n=_MAX_CHECKED)
+            published: list[str] = []
+            for name in (by_fold[c] for c in close):  # at most _MAX_CHECKED version lookups
+                if len(published) < 3 and self.versions(name):
+                    published.append(name)
+        except Exception:  # an optional hint never replaces the error of a missing model
             return ""
         return f"; did you mean {', '.join(published)}?" if published else ""
 
