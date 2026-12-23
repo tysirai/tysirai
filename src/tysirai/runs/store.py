@@ -29,6 +29,7 @@ Built on: hashlib, json.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -133,8 +134,33 @@ def _extra_models(folder: Path) -> list[dict[str, Any]]:
     return found
 
 
+# the records checked in this process, by folder: the stat of each file when it was checked
+_CHECKED: dict[Path, tuple[tuple[tuple[str, int, int, bool], ...], dict[str, Any]]] = {}
+
+
+def _stat_key(folder: Path) -> tuple[tuple[str, int, int, bool], ...]:
+    """Path, size, modification time and link flag of every entry of a folder, in path order."""
+    out = []
+    for p in sorted(folder.rglob("*")):
+        st = p.lstat()
+        out.append((p.relative_to(folder).as_posix(), st.st_size, st.st_mtime_ns, p.is_symlink()))
+    return tuple(out)
+
+
 def check_run(folder: Path) -> dict[str, Any]:
-    """The record of a complete run folder, after checking every file it lists."""
+    """The record of a complete run folder, after checking every file it lists. A folder
+    checked before in this process, whose files have the same size and modification time, is
+    not hashed again."""
+    key = _stat_key(folder) if folder.is_dir() else ()
+    cached = _CHECKED.get(folder.resolve())
+    if cached is not None and cached[0] == key:
+        return copy.deepcopy(cached[1])
+    record = _check_run(folder)
+    _CHECKED[folder.resolve()] = (key, copy.deepcopy(record))
+    return record
+
+
+def _check_run(folder: Path) -> dict[str, Any]:
     path = folder / RUN_FILE
     if not path.is_file():
         raise RunError(f"{folder.name}: no {RUN_FILE}")

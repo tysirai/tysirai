@@ -50,7 +50,9 @@ import math
 import shutil
 import threading
 import time
+import weakref
 from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -83,20 +85,55 @@ class EvaluationError(RuntimeError):
     """The model and the protocol do not fit, or a model output is not what the protocol scores."""
 
 
+# the last hash of each model, with the storage and version counter of each tensor it read
+_HASHES: weakref.WeakKeyDictionary[torch.nn.Module, tuple[tuple[Any, ...], str]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
 def weights_hash(model: torch.nn.Module) -> str:
-    """SHA-256 of the state dict: names, dtypes, shapes and bytes, in name order."""
+    """SHA-256 of the state dict: names, dtypes, shapes and bytes, in name order.
+
+    The hash is kept on the model and computed again only when a tensor of the state dict is
+    replaced or changed in place (its version counter moves), as `load_state_dict` or an
+    optimizer step do.
+    """
+    state = sorted(model.state_dict().items())
+    key: tuple[Any, ...] | None = None
+    if not any(t.is_inference() for _, t in state):  # an inference tensor has no version counter
+        key = tuple(
+            (name, t.data_ptr(), t._version, t.dtype, tuple(t.shape), t.device) for name, t in state
+        )
+    cached = _HASHES.get(model)
+    if key is not None and cached is not None and cached[0] == key:
+        return cached[1]
     h = hashlib.sha256()
-    for name, tensor in sorted(model.state_dict().items()):
+    for name, tensor in state:
         t = tensor.detach().to("cpu").contiguous()
         h.update(f"{name}|{t.dtype}|{tuple(t.shape)}\n".encode())
         h.update(t.reshape(-1).view(torch.uint8).numpy())  # the buffer itself, no copy
-    return h.hexdigest()
+    digest = h.hexdigest()
+    if key is not None:
+        _HASHES[model] = (key, digest)
+    return digest
 
 
 def model_identity(model: GraphModel) -> dict[str, str]:
     """What identifies a model in a run: its graph and the bytes of its weights."""
     document = json.loads(model.document.to_json())
     return {"graph": canonical_hash(document), "weights": weights_hash(model)}
+
+
+def _read_rows(
+    data: Any, start: int, n: int, batch_size: int, media_name: str
+) -> tuple[dict[str, Any], list[Any]]:
+    """The rows of one batch and their media, with the images decoded."""
+    rows = data[start : min(start + batch_size, n)]
+    media = rows[media_name]
+    for value in media:
+        if hasattr(value, "load"):  # a PIL image opens lazily: decode it here, in the thread
+            value.load()
+    return rows, media
 
 
 def _public_name(model: GraphModel) -> str | None:
@@ -1176,30 +1213,44 @@ def _make_run(
             part = target.with_name(f"{target.name}.part")
             records = _resume_part(part, list(data["sample_id"][:n]), entry.name, say)
             progress = _Progress(entry.name, n, len(records), say)
-            for start in range(len(records), n, batch_size):
-                try:
-                    rows = data[start : min(start + batch_size, n)]
-                    media = rows[media_name]
-                    oracle.feed(model, rows)  # the fields the oracles give, if any
-                    with torch.inference_mode():
-                        made, batch = _RECORDS[protocol.family](
-                            _Batch(
-                                model,
-                                prefix,
-                                protocol,
-                                torch_device,
-                                rows,
-                                media,
-                                srcs[0].card,
-                                cache,
-                            )
+            starts = range(len(records), n, batch_size)
+            # the next batch is read and decoded in a thread while the model runs on this one
+            with ThreadPoolExecutor(max_workers=1) as reader:
+                ahead = (
+                    reader.submit(_read_rows, data, starts[0], n, batch_size, media_name)
+                    if starts
+                    else None
+                )
+                for start in starts:
+                    try:
+                        assert ahead is not None
+                        rows, media = ahead.result()
+                        nxt = start + batch_size
+                        ahead = (
+                            reader.submit(_read_rows, data, nxt, n, batch_size, media_name)
+                            if nxt < n
+                            else None
                         )
-                    records += made
-                    if sample_input is None and start == 0 and batch is not None and len(batch):
-                        sample_input = {input_name: batch[:1].clone()}
-                finally:  # the batch made is saved at once, also when the next one fails
-                    _append_part(part, records, progress.saved)
-                    progress.update(len(records))
+                        oracle.feed(model, rows)  # the fields the oracles give, if any
+                        with torch.inference_mode():
+                            made, batch = _RECORDS[protocol.family](
+                                _Batch(
+                                    model,
+                                    prefix,
+                                    protocol,
+                                    torch_device,
+                                    rows,
+                                    media,
+                                    srcs[0].card,
+                                    cache,
+                                )
+                            )
+                        records += made
+                        if sample_input is None and start == 0 and batch is not None and len(batch):
+                            sample_input = {input_name: batch[:1].clone()}
+                    finally:  # the batch made is saved at once, also when the next one fails
+                        _append_part(part, records, progress.saved)
+                        progress.update(len(records))
             # the part file holds every record now: it becomes the file of the dataset
             _append_part(part, records, progress.saved)
             if records:
