@@ -68,6 +68,7 @@ from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
 from tysirai.eval.complexity import complexity
+from tysirai.eval.metrics.card import card_for
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import score_records
@@ -1239,6 +1240,11 @@ def _make_run(
         "protocol": protocol.ref,
         "catalog": catalog,  # not hashed: the card hashes of the identity fix the data
         "settings": {"device": device, "batch_size": batch_size},
+        # the metric cards behind the numbers; not hashed: the ids of the published runs stay
+        "metric_cards": {
+            name: f"{(card := card_for(protocol.family, name)).name}@{card.version}"
+            for name in protocol.metrics
+        },
         **({"shards": shards} if shards else {}),  # the call above only completed the run
         # the terms of the data follow the results (#477); not hashed
         "terms": {
