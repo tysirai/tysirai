@@ -1,1 +1,1 @@
-"""Runs: store, provenance, predictions, reports, leaderboards."""
+"""Runs: store, provenance, prediction explorer, leaderboards."""

@@ -8,7 +8,7 @@ agents too. This file adds what is easy to miss.
 1. `src/tysirai/core/`: graph schema, node registry, executor. It imports nothing else from
    `tysirai`.
 2. `src/tysirai/nodes/`, `data/`, `eval/`, `train/`, `runtime/`, `models/`, `catalog/`,
-   `hosts/`, `runs/`, `vlm/`, `backends/`, `classical/`: built on the core.
+   `hosts/`, `runs/`, `vlm/`: built on the core.
 3. `src/tysirai/packs/<pack>/`: one folder per domain pack.
 4. `catalog/`: a submodule ([tysirai/catalog](https://github.com/tysirai/catalog)). Cards,
    protocols and boards change there, not here.

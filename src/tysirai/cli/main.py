@@ -73,10 +73,13 @@ def validate(
     migrate: Annotated[
         bool, typer.Option("--migrate", help="Print the document migrated to the current schema.")
     ] = False,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Validate a graph file without loading any weights."""
-    result = service.validate(file)
+    result = service.validate(file, trust_code=trust_code)
     problems, doc = result["errors"], result["document"]
     if as_json:
         typer.echo(json.dumps({"file": str(file), "valid": not problems, "errors": problems}))
@@ -94,11 +97,14 @@ def validate(
 @app.command()
 def describe(
     path: Annotated[Path, typer.Argument(exists=True, help="Saved model folder or graph file.")],
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """List the public inputs, outputs and parameters of a model or graph."""
     try:
-        result = service.describe(path)
+        result = service.describe(path, trust_code=trust_code)
     except ServiceError as exc:
         _fail(exc)
     if as_json:
@@ -133,13 +139,16 @@ def render(
             "--output", "-o", help="Output file; text formats print to stdout if omitted."
         ),
     ] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
 ) -> None:
     """Render a graph as Graphviz DOT, Mermaid, or an image (needs graphviz)."""
     from tysirai.core.graph import GraphError
     from tysirai.core.schema import SchemaError
 
     try:
-        result = service.render(file, fmt.value, output)
+        result = service.render(file, fmt.value, output, trust_code=trust_code)
     except ServiceError as exc:  # an invalid graph is labelled as validate labels it
         _fail(exc, "invalid" if isinstance(exc.__cause__, (SchemaError, GraphError)) else "error")
     if result["text"] is not None:

@@ -1,1 +1,1 @@
-"""Data: items, storage kinds, axes, modalities, readers, transforms."""
+"""Data: codecs, readers, loaders, transforms, audio and video."""
