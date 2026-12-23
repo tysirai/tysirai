@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tysirai.catalog.cards import CARD_FILE, DatasetCard, load_catalog
+from tysirai.catalog.cards import CARD_FILE, Cluster, DatasetCard, load_catalog
 from tysirai.models.cards import CITATION_NEEDED, CardError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -302,3 +302,15 @@ def test_a_manifest_is_checked(tmp_path: Path) -> None:
     data = yaml.safe_load((folder / CARD_FILE).read_text(encoding="utf-8"))
     with pytest.raises(CardError, match="folder of the card"):
         DatasetCard.parse(data)
+
+
+def test_a_cluster_gives_the_id_from_the_sample_id() -> None:
+    patient = Cluster(unit="patient", pattern=r"([0-9]+)_[0-9]+\.png$")
+    assert patient.of("images/00000003_001.png") == "00000003"
+    assert Cluster(unit="image", pattern=r"^[^#]+").of("a.png#2") == "a.png"
+    with pytest.raises(ValueError, match="no patient in the sample id"):
+        patient.of("images/x.jpg")
+    with pytest.raises(ValueError, match="an empty patient"):
+        Cluster(unit="patient", pattern=r"(x)?\.png$").of("a.png")
+    with pytest.raises(ValueError, match=r"cluster\.pattern"):
+        Cluster(unit="patient", pattern="(")

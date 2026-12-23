@@ -7,7 +7,7 @@ import pytest
 
 pytest.importorskip("scipy")
 
-from tysirai.eval.stats import mean_of_means_ci, rank_groups
+from tysirai.eval.stats import NoCommonSamples, mean_of_means_ci, rank_groups
 
 
 def correct(n: int, accuracy: float, seed: int) -> list[float]:
@@ -91,3 +91,40 @@ def test_resampled_interval_and_groups() -> None:
     assert resampled_rank_groups([base, close, far]) == [1, 1, 2]
     with pytest.raises(ValueError, match="same resamples"):
         resampled_rank_groups([base, base[:10]])
+
+
+def test_clusters_of_alike_samples_widen_the_interval() -> None:
+    # 50 patients with 10 images each; the images of a patient share its value
+    patients = np.repeat(np.arange(50), 10)
+    values = np.repeat(np.array(correct(50, 0.6, 1)), 10)
+    low, high = mean_of_means_ci([values], seed=0)
+    clow, chigh = mean_of_means_ci([values], seed=0, clusters=[patients])
+    assert clow <= values.mean() <= chigh
+    assert (chigh - clow) > 2 * (high - low)  # about sqrt(10) wider
+
+
+def test_one_cluster_per_sample_is_the_sample_bootstrap() -> None:
+    values = np.array(correct(400, 0.7, 2))
+    low, high = mean_of_means_ci([values], seed=0)
+    clow, chigh = mean_of_means_ci([values], seed=0, clusters=[np.arange(400)])
+    assert abs((chigh - clow) - (high - low)) < 0.02  # another generator, the same width
+
+
+def test_clusters_none_keeps_the_sample_bootstrap() -> None:
+    values = [correct(200, 0.5, 3), correct(100, 0.8, 4)]
+    assert mean_of_means_ci(values, seed=0, clusters=[None, None]) == mean_of_means_ci(
+        values, seed=0
+    )
+
+
+def test_rows_without_a_common_sample_name_the_rows() -> None:
+    nan = float("nan")
+    rows = [[[1.0, nan]], [[1.0, 1.0]], [[nan, 0.0]]]
+    with pytest.raises(NoCommonSamples) as caught:
+        rank_groups(rows, resamples=100)
+    assert caught.value.rows == (0, 2) and caught.value.dataset == 0
+
+
+def test_clusters_need_one_entry_per_dataset() -> None:
+    with pytest.raises(ValueError, match="one cluster list"):
+        mean_of_means_ci([[1.0, 0.0], [1.0]], clusters=[None])

@@ -90,7 +90,7 @@ be read is reported and skipped.
 `results.jsonl` holds: `rank`, `rank_group`, `ci` (Section 4), `model`, `version`, `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
 version that made the run), `revision` (the host revision of the model), `primary`, `average`
 (each metric over the averaged datasets, with the weights of the aggregation), `groups` (the group averages of the protocol; on a board with `protocols`, per protocol name the mean of its averaged datasets),
-`datasets` (per dataset: `n` and each metric), `complexity` (parameters, bytes of the weights,
+`datasets` (per dataset: `n` and each metric), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
 FLOPs and the counter that measured them), and from the model card: `task`, `type` (the model
 type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
 `year`, `code` and `licenses`. `arxiv` and `year` are read from the free-text `paper` of the
@@ -107,7 +107,9 @@ card is undisclosed, a training dataset has another name and may hold the test i
 details of its dataset card: `name` (the column), `card` (the pinned card, for example
 `tysirai/IIIT5K-STR@v1`), `split`, `group`, `averaged`, and from the card `title`, `samples`
 (the size of the split), `paper`, `arxiv`, `year`, `source`, `license`, `redistribution` and
-`commercial` (`allowed`, `forbidden` or `unstated`). The build looks the cards up in the
+`commercial` (`allowed`, `forbidden` or `unstated`), and `resample_unit`, the unit the bootstrap
+draws (`sample`, or the `cluster` unit of the card, such as `patient`; Section 4, item 12;
+`null` for a dataset that is not averaged, since it is not resampled). The build looks the cards up in the
 catalogs; a dataset without a card stops the build. Boards built before this list have none,
 and the Space then shows no dataset details.
 
@@ -185,6 +187,20 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    must have read the same data (card, variant and files), since the sample ids of a parquet
    variant are row positions. `f1_macro` does not rank a board yet. A single-label board has one
    protocol.
+12. **Clusters.** When the card of an averaged dataset names a `cluster` (several images of one
+   patient, several questions of one image), the bootstrap draws whole clusters of that dataset
+   instead of single samples, for the intervals, the rank groups and the resampled metrics of
+   items 8, 9 and 11; the mean of a dataset in a resample is over the samples of the drawn
+   clusters. Samples of one cluster are not independent, so the intervals of a sample bootstrap
+   are too narrow there (on the NIH ChestX-ray14 test set, about 1.4 times, #473). Without a
+   cluster the samples are drawn one by one, as before. `board.json` gives the unit of each
+   dataset in `resample_unit`, and `statistics.method` says so.
+13. **No multiple-comparison correction.** Each row is compared with the first row of its group
+   at the confidence level of `statistics`, with no correction for the number of rows; with many
+   rows, some splits between groups are expected by chance. `statistics.method` says so.
+14. **No common sample.** When a row and the first row of its group score no common sample on a
+   dataset (every sample lacks a value in one of them), there is no paired difference and the
+   build stops, naming the two rows and the dataset.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
 `scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is

@@ -37,6 +37,7 @@ __all__ = [
     "CARD_FILE",
     "DATASET_CARD_SCHEMA",
     "Acquire",
+    "Cluster",
     "DatasetCard",
     "DatasetLicense",
     "DatasetLineage",
@@ -117,6 +118,34 @@ class Governance(_Strict):
     """Kinds of personal data in the samples: `faces`, `voice`, `location`, ..."""
 
 
+class Cluster(_Strict):
+    """The unit that groups samples that are not independent (several images of one patient)."""
+
+    unit: NonEmpty
+    """What a cluster is, for example `patient`, `subject`, `slide` or `image`."""
+    pattern: NonEmpty
+    """Regular expression searched in the `sample_id`; its first group (or the whole match
+    without a group) is the cluster id, for example `([0-9]+)_[0-9]+\\.png$`."""
+
+    @model_validator(mode="after")
+    def _check(self) -> Cluster:
+        try:
+            re.compile(self.pattern)
+        except re.error as exc:
+            raise _Problems([f"cluster.pattern: {exc}"]) from None
+        return self
+
+    def of(self, sample_id: str) -> str:
+        """The cluster id of a sample; `ValueError` when the pattern does not match it."""
+        found = re.search(self.pattern, sample_id)
+        if found is None:
+            raise ValueError(f"no {self.unit} in the sample id {sample_id!r}")
+        value = found.group(1) if found.re.groups else found.group(0)
+        if not value:  # an optional first group that took no part, or an empty match
+            raise ValueError(f"an empty {self.unit} in the sample id {sample_id!r}")
+        return str(value)
+
+
 class Samples(_Strict):
     """What one sample is: its stable id and its media."""
 
@@ -124,6 +153,8 @@ class Samples(_Strict):
     """Rule that gives the `sample_id`, for example `{split}/{row}`."""
     media: dict[str, NonEmpty] = Field(min_length=1)
     """Media name to its data type, for example `{"image": "image"}`."""
+    cluster: Cluster | None = None
+    """The unit whose samples are not independent; board intervals resample whole clusters."""
 
 
 class Layer(_Strict):
