@@ -40,8 +40,11 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
 1. Every call needs the token of the server, except `GET /api/health`. The token is made at
    start and written to `<home>/api-PORT.token` (`TYSIRAI_HOME`, default `~/.tysirai`), one
    file per port; it is removed when the server stops. The token is checked before a request
-   body is read, and a body is at most 10 MB. The page gets it from the link that `tysirai ui` opens.
-2. The endpoints and their arguments are listed at `/docs` (OpenAPI).
+   body is read, and a body is at most 10 MB; a body without `Content-Length` (chunked) is
+   refused with 411. The page gets it from the link that `tysirai ui` opens.
+2. The endpoints and their arguments are described by `/api/openapi.json` (OpenAPI), which
+   needs the token like every endpoint. The server has no `/docs` page: it would load its
+   scripts from a CDN on the page that holds the token.
 3. A wrong request gives 400, an unknown run, board or item 404, and a failure 500; the
    answer has `error`, the message of the command line, and `problems`.
 4. Paths in a request (`validate`, `describe`, `render`) are paths on the machine of the server.

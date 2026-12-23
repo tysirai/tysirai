@@ -76,6 +76,13 @@ MAX_STACKS = 8
 """Stacks built by `compose` and kept for `run`; the oldest is dropped past this number."""
 
 
+def _no_network(path: str, given: str) -> None:
+    """Refuse a network path (`\\\\host\\share`, `//host/share`) by its text: resolving it
+    first would make Windows contact that host."""
+    if path.replace("\\", "/").startswith("//"):
+        raise ToolError(f"{given}: network paths are not read; give a local file under the roots")
+
+
 class ToolError(ValueError):
     """A refused or failed request; the message is returned to the agent."""
 
@@ -518,6 +525,7 @@ class Tools:
         Errors give the path as the pipeline wrote it, not where the roots are."""
         if "://" in value:
             raise ToolError(f"{value}: only local files under the roots are read, not URLs")
+        _no_network(value, value)
         path = Path(value).expanduser()
         path = (path if path.is_absolute() else file.parent / path).resolve()
         if not any(path.is_relative_to(root) for root in self.roots):
@@ -545,6 +553,7 @@ class Tools:
             except RefError as exc:
                 raise ToolError(str(exc)) from None
             assert path is not None
+            _no_network(path, name)
             folder = Path(path).expanduser().resolve()
             if not any(folder.is_relative_to(root) for root in self.roots):
                 raise ToolError(f"{name}: outside the --root folders")
@@ -772,6 +781,7 @@ class Tools:
         """A file under a root; a relative path is read from the first root."""
         if "://" in given:
             raise ToolError(f"{given}: only local files under the roots are read, not URLs")
+        _no_network(given, given)
         path = Path(given).expanduser()
         path = (path if path.is_absolute() else self.roots[0] / path).resolve()
         if not any(path.is_relative_to(root) for root in self.roots):
@@ -791,6 +801,7 @@ class Tools:
             raise ToolError(str(exc)) from None
         if ref.kind == "file":
             assert ref.path is not None
+            _no_network(ref.path, name)
             folder = Path(ref.path).expanduser().resolve()
             if not any(folder.is_relative_to(root) for root in self.roots):
                 raise ToolError(f"{name}: outside the --root folders")

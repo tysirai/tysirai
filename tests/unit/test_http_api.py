@@ -4,6 +4,8 @@ the command line."""
 from __future__ import annotations
 
 import json
+import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -142,11 +144,52 @@ def test_wrong_requests_have_the_error_shape(client: TestClient) -> None:
     assert big.status_code == 413
 
 
+def test_a_chunked_body_is_refused(client: TestClient) -> None:
+    def chunks() -> Iterator[bytes]:
+        yield b"{}"
+
+    answer = client.post("/api/validate", content=chunks())  # sent with Transfer-Encoding
+    assert answer.status_code == 411
+
+
+def test_no_open_docs_pages(client: TestClient) -> None:
+    bare = TestClient(client.app)
+    assert bare.get("/docs").status_code == 404 and bare.get("/redoc").status_code == 404
+    assert bare.get("/openapi.json").status_code == 404
+    assert bare.get("/api/openapi.json").status_code == 401  # the schema needs the token
+    assert "/api/runs" in client.get("/api/openapi.json").json()["paths"]
+
+
 def test_the_token_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
     path = write_token("abc", 8000)
     assert path == token_path(8000) and path.read_text(encoding="utf-8") == "abc"
     assert token_path(8001) != path  # one file per port
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
+    path.chmod(0o644)  # a file left by an earlier server
+    write_token("def", 8000)
+    assert path.read_text(encoding="utf-8") == "def"
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_the_page_opens_on_the_checked_host(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import webbrowser
+
+    from typer.testing import CliRunner
+
+    from tysirai.cli import main
+
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    write_token("abc", 8000)
+    opened: list[str] = []
+    monkeypatch.setattr(main, "_api_answers", lambda port: True)
+    monkeypatch.setattr(webbrowser, "open", opened.append)
+    assert CliRunner().invoke(main.app, ["ui"]).exit_code == 0
+    assert opened == ["http://127.0.0.1:8000/ui?token=abc"]  # the host of _api_answers
 
 
 def test_the_launcher_knows_a_free_port() -> None:

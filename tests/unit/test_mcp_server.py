@@ -81,6 +81,8 @@ def test_run_equals_eager(root: Path) -> None:
         (["../outside.png"], "outside the --root folders"),
         (["https://example.org/a.png"], "not URLs"),
         (["missing.png"], "no such file"),
+        (["\\\\host\\share\\a.png"], "network paths"),  # refused before Windows contacts it
+        (["//host/share/a.png"], "network paths"),
     ],
 )
 def test_files_outside_the_roots_are_refused(root: Path, files: list[str], message: str) -> None:
@@ -100,6 +102,11 @@ def test_a_model_folder_outside_the_roots_is_refused(root: Path, tmp_path: Path)
     other.mkdir()
     with pytest.raises(ToolError, match="outside the --root folders"):
         Tools([other]).describe(model_name(root))
+
+
+def test_a_model_folder_on_the_network_is_refused(root: Path) -> None:
+    with pytest.raises(ToolError, match="network paths"):
+        Tools([root]).describe("file:////host/share/model")
 
 
 def test_validate(root: Path) -> None:

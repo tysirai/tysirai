@@ -292,7 +292,7 @@ async function jobs(id) {
       el("p", {class: "muted"}, "The run goes to the run store; a run already made is reused. One job runs at a time.")),
     el("div", {class: "panel"}, el("h2", {}, "Another job"),
       el("div", {class: "bar"}, kind, args, el("button", {on: {click: other}}, icon("play"), "Start")),
-      el("p", {class: "muted"}, "The arguments of the command, by the names of the API reference (/docs); paths are paths of this machine.")),
+      el("p", {class: "muted"}, "The arguments of the command, by the names of the API reference (/api/openapi.json); paths are paths of this machine.")),
     message, list);
   const refresh = async () => {
     try {
@@ -368,7 +368,7 @@ function links() {
       link("https://tysirai.com/literature/", "Literature tables"),
       link("https://github.com/tysirai/tysirai", "Source code"))),
     el("div", {class: "panel"}, el("h2", {}, "This server"), el("ul", {},
-      el("li", {}, el("a", {href: "/docs", target: "_blank"}, "API reference (OpenAPI)"), ": every endpoint needs the token of ", el("code", {}, "<home>/api-PORT.token"), "."),
+      el("li", {}, el("a", {href: "/api/openapi.json", target: "_blank"}, "API reference (OpenAPI)"), ": every endpoint needs the token of ", el("code", {}, "<home>/api-PORT.token"), "."),
       el("li", {}, "Samples of a run: ", el("code", {}, "tysirai runs show RUN"), " (FiftyOne, port 5151)."),
       el("li", {}, "Training curves: ", el("code", {}, "mlflow ui"), " after ", el("code", {}, "tysirai train --track mlflow"), "."))));
 }
