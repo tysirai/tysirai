@@ -541,8 +541,8 @@ IDRID = {
     "test": "IDRiD",
     "val": [],
     "holdout": 0.1,
-    "train": "fitted on the 413 images of the official IDRiD training split; C chosen by "
-    "{metric} on 10% of them (41, seed 0), the official split having no validation part",
+    "train": "fitted on the {rows:,} images of the official IDRiD training split; C chosen by "
+    "{metric} on {held} of them (seed {seed}), the official split having no validation part",
     "metrics": ("quadratic_kappa", "accuracy", "balanced_accuracy", "f1_macro"),
 }
 RFMID = {
@@ -558,6 +558,7 @@ DATA: dict[str, dict[str, Any]] = {
     "idrid-dr": {
         **IDRID,
         "suffix": "IDRiD-DR",
+        "column": "dr_grade",
         "protocol": "retina/idrid-dr@v1",
         "classes": 5,
         "target": "the diabetic retinopathy grade of IDRiD (0 to 4)",
@@ -565,6 +566,7 @@ DATA: dict[str, dict[str, Any]] = {
     "idrid-dme": {
         **IDRID,
         "suffix": "IDRiD-DME",
+        "column": "dme_grade",
         "protocol": "retina/idrid-dme@v1",
         "classes": 3,
         "target": "the risk of diabetic macular edema of IDRiD (grade 0 to 2)",
@@ -572,6 +574,7 @@ DATA: dict[str, dict[str, Any]] = {
     "rfmid-risk": {
         **RFMID,
         "suffix": "RFMiD-Risk",
+        "column": "disease_risk",
         "protocol": "retina/rfmid-risk@v1",
         "classes": 2,
         "target": "the disease risk of RFMiD (normal or abnormal)",
@@ -580,6 +583,7 @@ DATA: dict[str, dict[str, Any]] = {
     "rfmid": {
         **RFMID,
         "suffix": "RFMiD",
+        "column": "diseases",
         "protocol": "retina/rfmid@v1",
         "classes": 28,
         "target": "the 28 disease labels of RFMiD (one logistic regression per label)",
@@ -618,7 +622,8 @@ def scores_note(data: str, result: dict[str, Any]) -> str:
 
 def check_fit(record: dict[str, Any], fitted: dict[str, Any], encoder: str, data: str) -> None:
     """Stop unless the fit (its `probe.json` and its saved graph) is of the recipe of `encoder`
-    on `data`: the train and val splits, the holdout, the classes, and the encoder graph."""
+    on `data`: the train and val splits, the holdout, the target and classes, and the encoder
+    graph."""
     recipe, part = record["recipe"], DATA[data]
     splits = {
         side: [(s["dataset"], s["split"]) for s in recipe["data"][side]]
@@ -630,10 +635,18 @@ def check_fit(record: dict[str, Any], fitted: dict[str, Any], encoder: str, data
     }
     # the probe uses the holdout only without val splits; with them it keeps its default
     holdout = None if recipe["data"]["val"] else recipe.get("holdout")
-    if splits != want or recipe["classes"] != part["classes"] or holdout != part["holdout"]:
+    target = (recipe["data"].get("media", "image"), recipe["data"].get("target"))
+    if (
+        splits != want
+        or recipe["classes"] != part["classes"]
+        or holdout != part["holdout"]
+        or recipe.get("holdout_group") is not None
+        or target != ("image", part["column"])
+    ):
         raise SystemExit(
             f"the fit was trained on {splits} with holdout {holdout} "
-            f"({recipe['classes']} classes), not as the {data} recipe"
+            f"(group {recipe.get('holdout_group')}), target {target}, {recipe['classes']} "
+            f"classes: not as the {data} recipe"
         )
     ours = {k: fitted["nodes"][k] for k in ("pre", "enc")}
     theirs = graph(encoder)["nodes"]
@@ -652,10 +665,11 @@ def stage_probe(fit: Path, encoder: str, data: str, scores: Path, staging: Path)
 
     from tysirai.core.model import GraphModel
     from tysirai.eval.evaluator import model_identity
+    from tysirai.eval.protocol import load_protocol
     from tysirai.models.cards import check_card, make_card
     from tysirai.models.fidelity import make_fidelity_set
     from tysirai.packs import retina  # noqa: F401  (registers the nodes)
-    from tysirai.runs.store import RunStore
+    from tysirai.runs.store import RunStore, canonical_hash
 
     spec, part = MODELS[encoder], DATA[data]
     record = json.loads((fit / "probe.json").read_text(encoding="utf-8"))
@@ -669,6 +683,11 @@ def stage_probe(fit: Path, encoder: str, data: str, scores: Path, staging: Path)
         raise SystemExit(f"the run {result.get('id')} of {scores} is not in the run store")
     if run.record["identity"].get("limit") is not None:
         raise SystemExit(f"the run {run.id} scored only the first samples of each dataset")
+    # the content of the protocol, not only its name, as the board checks it
+    if run.record["identity"]["protocol"].get("sha256") != canonical_hash(
+        load_protocol(part["protocol"]).identity()
+    ):
+        raise SystemExit(f"the run {run.id} scored another content of {part['protocol']}")
     name = f"{encoder}-{part['suffix']}"
     recipe = f"src/tysirai/packs/retina/recipes/{RECIPES[encoder]}-{data}-v1.yaml"
     validation = [
@@ -730,7 +749,10 @@ def stage_probe(fit: Path, encoder: str, data: str, scores: Path, staging: Path)
                 "Head: scikit-learn logistic regression on standardized features (the "
                 f"standardization folded into the head), C = {record['C']:g}, "
                 + part["train"].format(
-                    rows=record["train_rows"], metric=METRIC_NAMES[record["select"]["metric"]]
+                    rows=record["train_rows"],
+                    metric=METRIC_NAMES[record["select"]["metric"]],
+                    held=record["select"]["rows"],
+                    seed=record["recipe"]["seed"],
                 )
                 + ". The encoder is frozen.",
                 scores_note(data, result),

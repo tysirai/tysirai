@@ -218,14 +218,20 @@ def test_probe_staging_takes_only_a_fit_of_its_recipe() -> None:
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
 
-    def record(val: list[str], holdout: float, classes: int) -> dict:
-        data = {"train": [{"dataset": "tysirai/RFMiD-Cls@v1", "split": "train"}]}
+    def record(val: list[str], holdout: float, classes: int, target: str = "diseases") -> dict:
+        data: dict = {"train": [{"dataset": "tysirai/RFMiD-Cls@v1", "split": "train"}]}
         data["val"] = [{"dataset": "tysirai/RFMiD-Cls@v1", "split": s} for s in val]
+        data |= {"media": "image", "target": target}
         return {"recipe": {"data": data, "holdout": holdout, "classes": classes}}
 
     fitted = script.graph("UrFound")
     script.check_fit(record(["valid"], 0.1, 28), fitted, "UrFound", "rfmid")
-    for wrong in (record([], 0.1, 28), record(["valid"], 0.1, 2)):
+    wrongs = (
+        record([], 0.1, 28),
+        record(["valid"], 0.1, 2),
+        record(["valid"], 0.1, 28, "disease_risk"),
+    )
+    for wrong in wrongs:
         with pytest.raises(SystemExit):
             script.check_fit(wrong, fitted, "UrFound", "rfmid")
     with pytest.raises(SystemExit, match="encoder"):  # a fit of another encoder
