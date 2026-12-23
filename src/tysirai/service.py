@@ -947,7 +947,7 @@ def literature(
     if topic is None:
         return _literature_file("index.json", "literature-index/1")
     if not re.fullmatch(r"[a-z0-9-]+", topic):  # the name goes into the address
-        raise UsageError(f"topic: expected a name like 'age', got {topic!r}")
+        raise UsageError(f"topic: expected a name like 'facial-age-estimation', got {topic!r}")
     if status is not None and status not in STATUSES:
         raise UsageError(f"status: expected one of {', '.join(STATUSES)}, got {status!r}")
     table = _literature_file(f"{topic}.json", "literature-table/1", ("papers", "results"))
