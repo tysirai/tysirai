@@ -7,8 +7,9 @@
 classifier of 14 outputs and a sigmoid, trained on NIH ChestX-ray14. It is a pickle of torch
 before 0.4. Its bytes must have the SHA-256 `SHA256` of the file of that commit, so the staged
 weights are the release the card names; they are then read with the shared loader
-`tysirai.models.safety.load_checkpoint_bytes`: size bound, scan of its imports, then
-`torch.load(weights_only=True)`.
+`tysirai.models.safety.load_checkpoint_bytes`: size bound, scan of its imports, then the
+restricted unpickler of torch (`weights_only=True`; for this format before torch 1.6, the same
+unpickler as the `pickle_module` of `torch.load`).
 
 1. `stage` writes the model folder `CheXNet-DenseNet121-CXR`: the graph (`cxr.TenCrop@1`,
    `cxr.DenseNet121Crops@1` with three channels and 14 outputs, `cxr.CropMean@1`), a fidelity

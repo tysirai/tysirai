@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import builtins
 import collections
+import pickle
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -197,7 +199,10 @@ def test_module_mode_still_refuses_dangerous_imports(tmp_path: Path) -> None:
 
 @safe_torch
 def test_module_mode_refuses_torchscript(tmp_path: Path) -> None:
-    torch.jit.save(torch.jit.script(torch.nn.Linear(2, 3)), tmp_path / "net.pt")
+    # the layout `torch.load` tests for; torch 2.16 has no `torch.jit.save` to write one
+    torch.save({"w": torch.ones(2)}, tmp_path / "net.pt")
+    with zipfile.ZipFile(tmp_path / "net.pt", "a") as archive:
+        archive.writestr("net/constants.pkl", pickle.dumps(()))
     with pytest.raises(UnsafeCheckpointError, match="TorchScript"):
         load_checkpoint(tmp_path / "net.pt", module=True)
 
@@ -357,3 +362,13 @@ def test_a_kept_count_of_zero_flops_is_measured_again(tmp_path, monkeypatch):
     (kept,) = tmp_path.rglob("*.json")
     kept.write_text('{"flops": 0}', encoding="utf-8")  # as an earlier version kept it
     assert evaluator._complexity(store, {"m": "x"}, None, inputs, "p")["flops"] == 5
+
+
+@safe_torch
+def test_old_format_meets_the_restricted_unpickler_of_torch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch.save({"x": Trap()}, tmp_path / "old.pt", _use_new_zipfile_serialization=False)
+    monkeypatch.setattr(safety, "_scan", lambda data, name, module=False: [])  # the second barrier
+    with pytest.raises(UnsafeCheckpointError, match="refused by torch"):
+        load_checkpoint(tmp_path / "old.pt")
