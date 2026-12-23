@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: tysirai/tysirai@v0.1.3
+      - uses: tysirai/tysirai@v0.1.5
         id: tysirai
         with:
           model: file://./my-model        # or a published model, tysirai/CRNN-STR@v1
@@ -44,6 +44,6 @@ The summary of the job also shows the averages as a table.
 ## 3. Notes
 
 1. TysirAI does not host datasets: the workflow brings its own copies (downloaded in a step, or from a cache) and the scan checks them against the dataset cards.
-2. The action installs TysirAI from the version it is pinned to (`@v0.1.3`), not from PyPI, so the code is the one of that tag.
+2. The action installs TysirAI from the version it is pinned to (`@v0.1.5`), not from PyPI, so the code is the one of that tag.
 3. The inputs reach the scripts of the action only through environment variables, never as shell text.
 4. Boards are not filled by this action: every row of a TysirAI board is run by the project ([leaderboards](../reference/leaderboards.md)).

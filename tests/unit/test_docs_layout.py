@@ -91,3 +91,12 @@ def test_references_to_docs_resolve() -> None:
                 if not any((DOCS / f).is_file() or f in redirects for f in found):
                     broken.append(f"{name}: tysirai.com/docs/{address}/")
     assert not broken, "references to missing pages:\n" + "\n".join(broken)
+
+
+def test_the_installation_page_lists_every_extra() -> None:
+    extras = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
+        "optional-dependencies"
+    ]
+    page = (ROOT / "docs" / "start" / "installation.md").read_text(encoding="utf-8")
+    missing = [n for n, packages in extras.items() if packages and f"| `{n}` |" not in page]
+    assert not missing, f"add a row to the extras table of docs/start/installation.md: {missing}"

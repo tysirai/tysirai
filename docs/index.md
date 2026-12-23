@@ -2,7 +2,9 @@
 
 TysirAI is a research framework organized in domain packs. One model graph is trained,
 evaluated, composed into end-to-end stacks and compared on leaderboards. The packs cover scene
-text recognition (STR), age estimation and face detection.
+text recognition (STR), age estimation, face detection, chest X-ray, medical visual question
+answering, histopathology and retina, with voice, skin lesion segmentation and blink parked;
+[Stability](reference/stability.md), Section 5, gives the status of each pack.
 
 ## Getting started
 
@@ -23,6 +25,10 @@ text recognition (STR), age estimation and face detection.
 - [DTR configurations](guides/dtr.md): converting DTR `PipelineConfig` files and weights to TysirAI.
 - [VLMs](guides/vlm.md): vision-language models as graphs: chat and question prompts, generation through `transformers`, and the parsers of the STR, age and medical VQA packs.
 - [MCP server](guides/mcp.md): `tysirai mcp`, models and catalogs as tools for agent frameworks.
+- [Pipelines](guides/pipelines.md): `tysirai run`, one graph file with a video source, the models and the sinks.
+- [Video nodes](guides/video.md): clips of a dataset for a video backbone, and their classification.
+- [Exporting a model](guides/export.md): `tysirai export` to ONNX or TensorFlow Lite, checked on the fidelity set.
+- [GitHub Action](guides/github-action.md): evaluate a model on a protocol in a GitHub workflow.
 
 ## Reference
 
@@ -30,11 +36,14 @@ text recognition (STR), age estimation and face detection.
 - [The graph format](reference/graph-format.md): every field, input types, node kinds, ports, versions, stacks.
 - [Model cards](reference/model-cards.md): `tysirai_card.yaml`, its fields and its checks.
 - [Dataset cards](reference/dataset-cards.md): `card.yaml` of a dataset, its fields and its checks; the STR catalog.
+- [Benchmarks](reference/benchmarks.md): named, versioned and cited ways of splitting one dataset.
+- [Metrics](reference/metrics.md): the metric cards, what each metric computes.
 - [Protocols](reference/protocols.md): `protocol/2`, prefix graphs, the text and numeric metrics, `str/benchmark@v1` and the age protocols.
 - [Taxonomy](reference/taxonomy.md): `taxonomy.yaml` of a pack, node declarations and the taxonomy record of a model.
 - [Leaderboards](reference/leaderboards.md): board specifications, `tysirai leaderboard build`, and the files of a built board.
 - [Fidelity sets](reference/fidelity.md): published inputs and expected outputs, and `tysirai models check`.
 - [Stability](reference/stability.md): the public API from v0.1.0, frozen node types, the zoo test, deprecation and the release checks.
+- [Environment variables](reference/environment.md): the `TYSIRAI_*` variables and the library variables that TysirAI reads.
 - [Dependencies](reference/dependencies.md): the packages that `pyproject.toml` names and their licenses.
 - JSON Schema of [graph/1](schema/graph-1.json) and of [model-card/3](schema/model-card-3.json).
 
