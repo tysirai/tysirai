@@ -87,11 +87,16 @@ Every issue has one `type:` label and at least one `area:` label when it touches
 
 ## Releasing
 
-1. In one pull request: set `version` in `pyproject.toml`, write the section of the version in `CHANGELOG.md` from the pull requests merged since the last tag (`git log v<last>..main` gives one subject line per pull request) and move into it the entries left under `[Unreleased]`, which stays empty, and update the status line of `README.md`.
+Each step is done once per release, in this order.
+
+1. In one pull request: set `version` in `pyproject.toml` and in `server.json` (`version` and `packages[0].version`; a test checks that they agree), write the section of the version in `CHANGELOG.md` from the pull requests merged since the last tag (`git log v<last>..main` gives one subject line per pull request) and move into it the entries left under `[Unreleased]`, which stays empty, and update the status line of `README.md`.
 2. At a new minor version during 0.x (0.1 to 0.2) or a new major version after 1.0, move the sections of the previous series from `CHANGELOG.md`, unchanged, into `docs/changelog/<series>.md` (for example `0.0.md`), add the page to the `Changelog` section of `zensical.toml`, and list it under "Older versions" in `CHANGELOG.md`. The section of the version being released stays in `CHANGELOG.md`: the release workflow reads it.
-3. After the merge, push the tag `v<version>`: `.github/workflows/release.yml` builds the package, publishes it to PyPI and makes the GitHub release with the section of the version as its notes. Run the workflow by hand first to publish to TestPyPI only.
-4. Update the website (`tysirai.github.io`) in a pull request of its own.
-5. Once the release is on PyPI, move the pins of [tysirai/examples](https://github.com/tysirai/examples) to it in a pull request of that repository. In a clone of it, with GNU sed (Linux, Git Bash):
+3. Before the merge, check what users will read with the new version:
+   1. The catalog: if the `catalog/` submodule moved since the last release, publish its commit as the next `tysirai/catalog` version, then run `python scripts/catalog_check.py`, which must print "same files as the submodule".
+   2. The boards: for every board whose runs are at hand, `python scripts/release_check.py catalog/boards/<board>.yaml --runs <runs>` must report no difference.
+4. After the merge, wait for CI on `main` to pass on the merge commit, then push the tag `v<version>`. `.github/workflows/release.yml` builds the package, installs the wheel in a clean environment and runs two commands, checks that CI passed on the tagged commit, then publishes it to PyPI and to the MCP Registry and makes the GitHub release with the section of the version as its notes. Check that Zenodo lists the new version under the concept DOI of the README. Run the workflow by hand first to publish to TestPyPI only.
+5. Update the website (`tysirai.github.io`) in a pull request of its own.
+6. Once the release is on PyPI, move the pins of [tysirai/examples](https://github.com/tysirai/examples) to it in a pull request of that repository. In a clone of it, with GNU sed (Linux, Git Bash):
 
    ```bash
    V=0.1.5   # the version just released
@@ -100,3 +105,4 @@ Every issue has one `type:` label and at least one `area:` label when it touches
    ```
 
    Its CI runs every notebook with the new pin.
+7. A broken release is never deleted or replaced: yank it on PyPI, and publish the fix as the next patch version.
