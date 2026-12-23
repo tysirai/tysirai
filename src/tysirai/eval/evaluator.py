@@ -99,11 +99,15 @@ def weights_hash(model: torch.nn.Module) -> str:
     optimizer step do.
     """
     state = sorted(model.state_dict().items())
+    # the tensor objects themselves (state_dict gives new detached views): a replaced tensor is
+    # another object, a change in place moves its version counter
+    owned = [*model.named_parameters(), *model.named_buffers()]
     key: tuple[Any, ...] | None = None
-    if not any(t.is_inference() for _, t in state):  # an inference tensor has no version counter
+    if not any(t.is_inference() for _, t in owned):  # an inference tensor has no version counter
         key = tuple(
-            (name, t.data_ptr(), t._version, t.dtype, tuple(t.shape), t.device) for name, t in state
-        )
+            (name, id(t), t.data_ptr(), t._version, t.dtype, tuple(t.shape), t.device)
+            for name, t in owned
+        ) + tuple(name for name, _ in state)
     cached = _HASHES.get(model)
     if key is not None and cached is not None and cached[0] == key:
         return cached[1]

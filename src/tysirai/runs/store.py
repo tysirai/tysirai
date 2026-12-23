@@ -134,7 +134,10 @@ def _extra_models(folder: Path) -> list[dict[str, Any]]:
     return found
 
 
-# the records checked in this process, by folder: the stat of each file when it was checked
+# the records checked in this process, by folder: the stat of each file when it was checked.
+# It guards against accidents within one process, not against a writer that restores the size
+# and time of a changed file; a new process hashes every file again.
+_CHECKED_MAX = 4096
 _CHECKED: dict[Path, tuple[tuple[tuple[str, int, int, bool], ...], dict[str, Any]]] = {}
 
 
@@ -151,12 +154,15 @@ def check_run(folder: Path) -> dict[str, Any]:
     """The record of a complete run folder, after checking every file it lists. A folder
     checked before in this process, whose files have the same size and modification time, is
     not hashed again."""
+    where = folder.absolute()  # not resolved: a link of another name is checked under its name
     key = _stat_key(folder) if folder.is_dir() else ()
-    cached = _CHECKED.get(folder.resolve())
+    cached = _CHECKED.get(where)
     if cached is not None and cached[0] == key:
         return copy.deepcopy(cached[1])
     record = _check_run(folder)
-    _CHECKED[folder.resolve()] = (key, copy.deepcopy(record))
+    if len(_CHECKED) >= _CHECKED_MAX:  # shortcut: drop all at the bound, use an LRU if it matters
+        _CHECKED.clear()
+    _CHECKED[where] = (key, copy.deepcopy(record))
     return record
 
 
