@@ -28,6 +28,17 @@ ImageNet mean and std). The script computes the features of 8 synthetic images o
 graph and with the original, and stops if they differ by more than `PORT_ATOL`. Every encoder
 but FLAIR takes the same input: Resize 256 bicubic, CenterCrop 224, ImageNet mean and std.
 
+    python scripts/retina_encoders.py --staging STAGING_DIR --probe FIT_DIR --encoder NAME \
+        --data idrid-dr|idrid-dme|rfmid-risk|rfmid --scores EVAL_JSON
+
+stages a probe fitted by a recipe of `src/tysirai/packs/retina/recipes/` (`FIT_DIR/model`,
+`FIT_DIR/probe.json`) as `<encoder>-IDRiD-DR`, `-IDRiD-DME`, `-RFMiD-Risk` or `-RFMiD`: the model
+folder, its fidelity set (the same 8 images) and its card, with the scores of
+`tysirai evaluate --json` on the protocol of `--data` (a run of the run store). The card names
+the training data of the encoder that a board compares with its test set (`PRETRAINED_ON`):
+FLAIR and UrFound were pretrained on the RFMiD images, test split included, so their RFMiD
+boards mark the overlap.
+
 Built on: torch, torchvision, timm, safetensors, numpy, PIL, huggingface_hub, and the nodes of
 `tysirai.packs.retina`.
 """
@@ -502,14 +513,294 @@ def stage(name: str, staging: Path, originals: Path, device: str) -> None:
     print(name, Path(staging) / name)
 
 
+# The catalog datasets in the pretraining data of an encoder, from its own code or README:
+# FLAIR, local_data/prepare_partitions.py (the same file at the commit of UPSTREAM) reads the
+# three splits of RFMiD and the training images of the IDRiD grading set; UrFound, table 1 of its
+# README, lists RFMiD (3,170 images) and no IDRiD set. The RETFound cards name neither.
+IDRID_TRAIN = {
+    "dataset": "tysirai/IDRiD-Cls@v1",
+    "role": "pretrain",
+    "benchmark": "retina/idrid-official@v1",
+    "part": "train",
+}
+PRETRAINED_ON: dict[str, list[dict[str, str]]] = {
+    "FLAIR": [{"dataset": "tysirai/RFMiD-Cls@v1", "role": "pretrain"}, IDRID_TRAIN],
+    "UrFound": [{"dataset": "tysirai/RFMiD-Cls@v1", "role": "pretrain"}],
+}
+RECIPES = {
+    "RETFound-MAE-CFP": "retfound-mae",
+    "RETFound-DINOv2-MEH": "retfound-dinov2",
+    "FLAIR": "flair",
+    "UrFound": "urfound",
+    "DINOv2-ViT-L": "dinov2-vitl",
+    "ViT-L-IN21k": "vitl-in21k",
+}
+IDRID = {
+    "dataset": "tysirai/IDRiD-Cls@v1",
+    "benchmark": "retina/idrid-official@v1",
+    "test": "IDRiD",
+    "val": [],
+    "holdout": 0.1,
+    "train": "fitted on the {rows:,} images of the official IDRiD training split; C chosen by "
+    "{metric} on {held} of them (seed {seed}), the official split having no validation part",
+    "metrics": ("quadratic_kappa", "accuracy", "balanced_accuracy", "f1_macro"),
+}
+RFMID = {
+    "dataset": "tysirai/RFMiD-Cls@v1",
+    "benchmark": "retina/rfmid-official@v1",
+    "test": "RFMiD",
+    "val": ["valid"],
+    "holdout": None,
+    "train": "fitted on the {rows:,} images of the official RFMiD training split; C chosen by "
+    "{metric} on the official validation split",
+}
+DATA: dict[str, dict[str, Any]] = {
+    "idrid-dr": {
+        **IDRID,
+        "suffix": "IDRiD-DR",
+        "column": "dr_grade",
+        "protocol": "retina/idrid-dr@v1",
+        "classes": 5,
+        "target": "the diabetic retinopathy grade of IDRiD (0 to 4)",
+    },
+    "idrid-dme": {
+        **IDRID,
+        "suffix": "IDRiD-DME",
+        "column": "dme_grade",
+        "protocol": "retina/idrid-dme@v1",
+        "classes": 3,
+        "target": "the risk of diabetic macular edema of IDRiD (grade 0 to 2)",
+    },
+    "rfmid-risk": {
+        **RFMID,
+        "suffix": "RFMiD-Risk",
+        "column": "disease_risk",
+        "protocol": "retina/rfmid-risk@v1",
+        "classes": 2,
+        "target": "the disease risk of RFMiD (normal or abnormal)",
+        "metrics": ("auroc", "accuracy", "balanced_accuracy", "f1_macro"),
+    },
+    "rfmid": {
+        **RFMID,
+        "suffix": "RFMiD",
+        "column": "diseases",
+        "protocol": "retina/rfmid@v1",
+        "classes": 28,
+        "target": "the 28 disease labels of RFMiD (one logistic regression per label)",
+        "metrics": ("auroc_mean",),
+    },
+}
+METRIC_NAMES = {
+    "quadratic_kappa": "quadratic kappa",
+    "accuracy": "accuracy",
+    "balanced_accuracy": "balanced accuracy",
+    "f1_macro": "macro F1",
+    "auroc": "AUROC",
+    "auroc_mean": "mean AUROC",
+}
+# float32 encoder and head: the device changes the last digits of the features (TOLERANCES)
+PROBE_TOLERANCES = {
+    "cls:logits": {"atol": 0.01},
+    "cls:probs": {"atol": 0.001},
+    "multilabel:logits": {"atol": 0.01},
+    "multilabel:probs": {"atol": 0.001},
+}
+
+
+def scores_note(data: str, result: dict[str, Any]) -> str:
+    """The test scores of `tysirai evaluate --json`, primary metric with its interval first."""
+    spec = DATA[data]
+    row = result["datasets"][spec["test"]]
+    first, *rest = spec["metrics"]
+    low, high = row[f"{first}_interval"]
+    text = "".join(f", {METRIC_NAMES[m]} {row[m]:.3f}" for m in rest if m in row)
+    return (
+        f"{spec['test']} test split (protocol {spec['protocol']}): {METRIC_NAMES[first]} "
+        f"{row[first]:.3f} (95% interval {low:.3f} to {high:.3f}){text}."
+    )
+
+
+def check_fit(record: dict[str, Any], fitted: dict[str, Any], encoder: str, data: str) -> None:
+    """Stop unless the fit (its `probe.json` and its saved graph) is of the recipe of `encoder`
+    on `data`: the train and val splits, the holdout, the target and classes, and the encoder
+    graph."""
+    recipe, part = record["recipe"], DATA[data]
+    splits = {
+        side: [(s["dataset"], s["split"]) for s in recipe["data"][side]]
+        for side in ("train", "val")
+    }
+    want = {
+        "train": [(part["dataset"], "train")],
+        "val": [(part["dataset"], s) for s in part["val"]],
+    }
+    # the probe uses the holdout only without val splits; with them it keeps its default
+    holdout = None if recipe["data"]["val"] else recipe.get("holdout")
+    target = (recipe["data"].get("media", "image"), recipe["data"].get("target"))
+    if (
+        splits != want
+        or recipe["classes"] != part["classes"]
+        or holdout != part["holdout"]
+        or recipe.get("holdout_group") is not None
+        or target != ("image", part["column"])
+    ):
+        raise SystemExit(
+            f"the fit was trained on {splits} with holdout {holdout} "
+            f"(group {recipe.get('holdout_group')}), target {target}, {recipe['classes']} "
+            f"classes: not as the {data} recipe"
+        )
+    ours = {k: fitted["nodes"][k] for k in ("pre", "enc")}
+    theirs = graph(encoder)["nodes"]
+    if any(
+        ours[k]["type"] != theirs[k]["type"] or ours[k].get("args", {}) != theirs[k]["args"]
+        for k in ours
+    ):
+        raise SystemExit(f"the fit is not of the encoder {encoder}")
+
+
+def stage_probe(fit: Path, encoder: str, data: str, scores: Path, staging: Path) -> None:
+    import json
+    import shutil
+
+    from cxr_models import staged
+
+    from tysirai.core.model import GraphModel
+    from tysirai.eval.evaluator import model_identity
+    from tysirai.eval.protocol import load_protocol
+    from tysirai.models.cards import check_card, make_card
+    from tysirai.models.fidelity import make_fidelity_set
+    from tysirai.packs import retina  # noqa: F401  (registers the nodes)
+    from tysirai.runs.store import RunStore, canonical_hash
+
+    spec, part = MODELS[encoder], DATA[data]
+    record = json.loads((fit / "probe.json").read_text(encoding="utf-8"))
+    fitted = json.loads((fit / "model" / "config.json").read_text(encoding="utf-8"))
+    check_fit(record, fitted, encoder, data)
+    result = json.loads(scores.read_text(encoding="utf-8"))
+    if result.get("protocol") != part["protocol"]:
+        raise SystemExit(f"{scores} is not a run of {part['protocol']}")
+    run = RunStore().get(str(result.get("id")))
+    if run is None:
+        raise SystemExit(f"the run {result.get('id')} of {scores} is not in the run store")
+    if run.record["identity"].get("limit") is not None:
+        raise SystemExit(f"the run {run.id} scored only the first samples of each dataset")
+    # the content of the protocol, not only its name, as the board checks it
+    if run.record["identity"]["protocol"].get("sha256") != canonical_hash(
+        load_protocol(part["protocol"]).identity()
+    ):
+        raise SystemExit(f"the run {run.id} scored another content of {part['protocol']}")
+    name = f"{encoder}-{part['suffix']}"
+    recipe = f"src/tysirai/packs/retina/recipes/{RECIPES[encoder]}-{data}-v1.yaml"
+    validation = [
+        {"dataset": part["dataset"], "role": "validation", "benchmark": part["benchmark"],
+         "part": split}
+        for split in part["val"]
+    ]  # fmt: skip
+    hosted = encoder == "FLAIR"
+    with staged(Path(staging) / name) as partial:
+        shutil.copytree(fit / "model", partial)
+        model = GraphModel.from_pretrained(partial).eval()
+        if run.record["identity"]["model"] != model_identity(model):
+            raise SystemExit(f"the run {run.id} scored another model than {fit / 'model'}")
+        make_fidelity_set(model, {"images": synthetic_images()}, partial / FIDELITY)
+        make_card(
+            partial,
+            name=f"tysirai/{name}",
+            version="v1",
+            licenses={
+                "code": spec["license"],
+                "weights": spec["license"],
+                "training_data": f"{spec['data_license']}; CC-BY-4.0 ({part['test']})",
+            },
+            lineage={
+                "paper": spec["paper"],
+                "original_code": spec["code"],
+                "original_weights": f"https://huggingface.co/{spec['repository']}/resolve/"
+                f"{spec['revision']}/{spec['file']}",
+                "training_data": [
+                    {"dataset": spec["training_data"], "role": "pretrain"},
+                    *PRETRAINED_ON.get(encoder, []),
+                    {
+                        "dataset": part["dataset"],
+                        "role": "train",
+                        "benchmark": part["benchmark"],
+                        "part": "train",
+                    },
+                    *validation,
+                ],
+            },
+            fidelity={
+                "set": FIDELITY,
+                "tolerances": {
+                    k: v for k, v in PROBE_TOLERANCES.items() if k in model.document.outputs
+                },
+            },
+            external=None
+            if hosted
+            else [
+                {
+                    "repository": spec["repository"],
+                    "revision": spec["revision"],
+                    "license": spec["license"],
+                }
+            ],
+            notes=[
+                f"The encoder tysirai/{encoder}@v1 (unchanged) and a linear head for "
+                f"{part['target']}, fitted by the TysirAI recipe probe/1: {recipe}.",
+                "Head: scikit-learn logistic regression on standardized features (the "
+                f"standardization folded into the head), C = {record['C']:g}, "
+                + part["train"].format(
+                    rows=record["train_rows"],
+                    metric=METRIC_NAMES[record["select"]["metric"]],
+                    held=record["select"]["rows"],
+                    seed=record["recipe"]["seed"],
+                )
+                + ". The encoder is frozen.",
+                scores_note(data, result),
+                *(
+                    ["The weights of the encoder are in the model folder (Apache-2.0)."]
+                    if hosted
+                    else [
+                        f"The weights of the encoder are not hosted by TysirAI: the graph loads "
+                        f"{spec['file']} of {spec['repository']} at {spec['revision'][:8]} and "
+                        "checks its SHA-256. The model folder holds the linear head only."
+                    ]
+                ),
+                *[n for n in spec["notes"] if n == NON_COMMERCIAL],
+                *(
+                    [
+                        "Test overlap: the encoder was pretrained on the RFMiD images, test split "
+                        "included (see the training data), so its RFMiD scores are not those of a "
+                        "model that never saw the test images."
+                    ]
+                    if encoder in PRETRAINED_ON and data.startswith("rfmid")
+                    else []
+                ),
+                RESEARCH,
+            ],
+        ).save(partial)
+        check_card(partial)
+    print(name, Path(staging) / name)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--staging", type=Path, required=True)
-    parser.add_argument("--originals", type=Path, required=True)
+    parser.add_argument("--originals", type=Path, help="the upstream files (encoders only)")
     parser.add_argument("--model", action="append", choices=sorted(MODELS))
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    parser.add_argument("--probe", type=Path, help="a fit of a retina probe/1 recipe to stage")
+    parser.add_argument("--encoder", choices=sorted(MODELS), help="the encoder of --probe")
+    parser.add_argument("--data", choices=sorted(DATA), help="the protocol of --probe")
+    parser.add_argument("--scores", type=Path, help="tysirai evaluate --json of --probe")
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).parent))  # cxr_models
+    if args.probe is not None:
+        if not (args.encoder and args.data and args.scores):
+            parser.error("--probe needs --encoder, --data and --scores")
+        stage_probe(args.probe, args.encoder, args.data, args.scores, args.staging)
+        return
+    if args.originals is None:
+        parser.error("staging the encoders needs --originals")
     for name in args.model or list(MODELS):
         stage(name, args.staging, args.originals, args.device)
 
