@@ -484,7 +484,7 @@ def _rnn_without_cudnn(model: torch.nn.Module) -> None:
     # shortcut: slower recurrent layers under FSDP2; drop when a torch release fixes cuDNN RNNs
     for module in model.modules():
         if isinstance(module, torch.nn.RNNBase):
-            module.forward = functools.partial(_without_cudnn, module.forward)  # type: ignore[method-assign]
+            module.forward = functools.partial(_without_cudnn, module.forward)
 
 
 def _without_cudnn(forward: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
