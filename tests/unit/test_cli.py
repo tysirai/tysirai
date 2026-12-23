@@ -169,7 +169,8 @@ def test_unregistered_code_is_refused_unless_trusted(
 
 def test_short_help_on_root_and_subcommand() -> None:
     assert runner.invoke(app, ["-h"]).exit_code == 0
-    assert "--out" in runner.invoke(app, ["render", "-h"]).output
+    assert runner.invoke(app, ["render", "-h"]).exit_code == 0
+    assert runner.invoke(app, ["models", "get", "-h"]).exit_code == 0
 
 
 def test_unknown_device_is_a_usage_error() -> None:
@@ -183,7 +184,7 @@ def test_unknown_device_is_a_usage_error() -> None:
 def test_close_names_for_node_type_and_protocol(tmp_path: Path, classifier_doc: dict) -> None:
     classifier_doc["nodes"]["head"]["type"] = "cls.LinearHed@1"
     result = runner.invoke(app, ["validate", "--json", str(write(tmp_path, classifier_doc))])
-    assert "did you mean cls.LinearHead" in result.output
+    assert "did you mean cls.LinearHead@1" in result.output
     from tysirai.eval.protocol import ProtocolError, load_protocol
 
     with pytest.raises(ProtocolError, match="did you mean str/benchmark@v1"):

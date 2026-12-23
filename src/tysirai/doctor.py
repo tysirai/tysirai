@@ -280,7 +280,10 @@ def _versions() -> Check:
     from tysirai.catalog.source import status
     from tysirai.runs.provenance import LIBRARIES, _version
 
-    catalog = status(latest=False)["in_use"] or "not fetched yet"
+    try:
+        catalog = status(latest=False)["in_use"] or "not fetched yet"
+    except Exception as exc:  # a bad TYSIRAI_CATALOG must not hide the other checks
+        catalog = f"unreadable ({exc})"
     found = ", ".join(f"{n} {v}" for n in LIBRARIES[1:] if (v := _version(n)) is not None)
     return Check("versions", "ok", f"tysirai {__version__}, catalog {catalog}; {found}")
 

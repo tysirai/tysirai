@@ -198,16 +198,19 @@ class Registry:
             raise RegistryError(f"unknown node type {text!r}{hint}")
         try:
             return self._resolve_path(tname.name)
-        except (ImportError, ValueError) as exc:  # a dotted path that does not import
+        except (ImportError, ValueError, RegistryError) as exc:  # the cause is kept in the text
             hint = self.close_names(tname.name)
             if not hint:
                 raise
-            raise RegistryError(f"unknown node type {text!r}{hint}") from exc
+            raise RegistryError(f"{exc}{hint}") from exc
 
     def close_names(self, name: str) -> str:
         """`; did you mean ...` with the registered names close to `name`, or nothing."""
-        close = difflib.get_close_matches(name, list(self._all()), n=3)
-        return f"; did you mean {', '.join(close)}?" if close else ""
+        known = self._all()
+        close = difflib.get_close_matches(name, list(known), n=3)
+        return (
+            f"; did you mean {', '.join(f'{n}@{max(known[n])}' for n in close)}?" if close else ""
+        )
 
     def _all(self) -> dict[str, dict[int, _Entry]]:
         merged: dict[str, dict[int, _Entry]] = {}

@@ -26,7 +26,7 @@ app = typer.Typer(
     help="TysirAI: validate, describe and run model graphs.",
     no_args_is_help=True,
     add_completion=False,
-    context_settings={"help_option_names": ["-h", "--help"]},
+    context_settings={"help_option_names": ["-h", "--help"]},  # sub-apps inherit it
 )
 # No emoji codes and no automatic highlighting: printed values must appear as they are.
 console = Console(emoji=False, highlight=False)
@@ -415,7 +415,7 @@ def evaluate_command(
     def cell(metric: str, value: float | None) -> str:
         if value is None:
             return "-"
-        if any(c.unit == "share" for c in cards_named(metric)):
+        if {c.unit for c in cards_named(metric)} == {"share"}:  # a name of two units: as it is
             return f"{100 * value:.2f}"  # shares shown as percentages
         return f"{value:.3f}"  # years, pixels and scores as they are
 
