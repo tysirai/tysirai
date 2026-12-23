@@ -246,14 +246,14 @@ class HuggingFaceHost:
         if not folder.is_dir():
             raise NotFoundError(f"{folder} is not a folder")
         files = manifest(folder)
-        card = _card(folder, files, repo, version)
-        readme = export_readme(card[1]) if card is not None else None
-        if readme is not None and files.pop(README_NAME, None) is not None:
-            logger.warning("%s: README.md is ignored; it is generated from the card", folder)
         # The Hub adds LFS lines to its .gitattributes for large files after the commit, so a
         # hashed copy would not match: the file belongs to the host and is not published.
         if files.pop(GITATTRIBUTES, None) is not None:
             logger.info("%s: .gitattributes is left to the host", folder)
+        card = _card(folder, files, repo, version)
+        readme = export_readme(card[1]) if card is not None else None
+        if readme is not None and files.pop(README_NAME, None) is not None:
+            logger.warning("%s: README.md is ignored; it is generated from the card", folder)
         if not files:
             raise ValueError(f"{folder} has no files to publish")
         if MANIFEST in files:
