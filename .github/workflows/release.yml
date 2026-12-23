@@ -79,8 +79,9 @@ jobs:
       - name: Install the wheel in a clean environment
         run: |
           uv venv "$RUNNER_TEMP/venv"
-          uv pip install --python "$RUNNER_TEMP/venv" dist/*.whl \
-            --extra-index-url https://download.pytorch.org/whl/cpu --index-strategy unsafe-best-match
+          # torch first, from the CPU index only; the wheel then keeps it
+          uv pip install --python "$RUNNER_TEMP/venv" torch --index-url https://download.pytorch.org/whl/cpu
+          uv pip install --python "$RUNNER_TEMP/venv" dist/*.whl
       - name: Run the installed command line
         working-directory: ${{ runner.temp }}  # not the source tree: the installed package only
         run: |
@@ -92,9 +93,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ok=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --commit "$GITHUB_SHA" \
+            --event push --branch main \
             --json conclusion -q '[.[] | select(.conclusion == "success")] | length')
           if [ "$ok" = "0" ]; then
-            echo "no successful CI run on $GITHUB_SHA: wait for CI on main, then rerun this job"
+            echo "no successful CI run of main on $GITHUB_SHA: wait for it, then rerun this job"
             exit 1
           fi
 
