@@ -3,6 +3,7 @@
 import tomllib
 from pathlib import Path
 
+import pytest
 import yaml
 from typer.testing import CliRunner
 
@@ -37,11 +38,16 @@ def test_packs_require_declared_extras() -> None:
 
 def test_the_lock_keeps_the_face_extra_on_opencv_5() -> None:
     # The age board crops faces with cv2.warpAffine, which gives other pixels on OpenCV 4 (#545)
+    if not (ROOT / "uv.lock").exists():
+        pytest.skip("no uv.lock (source distribution)")
     lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    locked = [p["version"] for p in lock["package"] if p["name"] == "opencv-python-headless"]
     (package,) = [p for p in lock["package"] if p["name"] == "tysirai"]
     versions = [
-        d["version"]
+        # uv leaves out the version when only one is locked
+        d.get("version") or locked[0]
         for d in package["optional-dependencies"]["face"]
         if d["name"] == "opencv-python-headless"
     ]
-    assert versions and all(int(v.split(".")[0]) >= 5 for v in versions), versions
+    # only OpenCV 5 was checked against the published results; a new major needs a new check
+    assert versions and all(v.split(".")[0] == "5" for v in versions), versions
