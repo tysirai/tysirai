@@ -10,10 +10,11 @@ Built on: the dataset cards (`tysirai.catalog.cards`) and the user configuration
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from tysirai.catalog.cards import DatasetCard, load_catalog
+from tysirai.catalog.cards import CARD_FILE, DatasetCard, load_catalog
 from tysirai.catalog.source import core_root
 from tysirai.hosts.config import load_config
 from tysirai.hosts.names import LATEST, RefError, parse_ref
@@ -97,13 +98,19 @@ def find_card(name: str, dirs: list[Path] | None = None) -> Found:
     if ref.kind != "logical":
         raise CatalogError(f"{name!r}: a dataset is named 'org/name@v1'")
 
+    short = ref.repo.split("/", 1)[1]
+
     def search(folders: list[Path]) -> list[Found]:
-        return [
-            Found(card, folder, ref.version is not None)
-            for folder in folders
-            for card in load_catalog(folder).values()
-            if card.name == ref.repo
-        ]
+        # a card lives only in the folder of its short name (load_catalog refuses any other),
+        # so reading that one file finds what a parse of the whole catalog would find
+        found = []
+        for folder in folders:
+            path = folder / short / CARD_FILE
+            if os.path.lexists(path):  # an unreadable card of the name is an error, not absent
+                card = DatasetCard.load(path)
+                if card.name == ref.repo:
+                    found.append(Found(card, folder, ref.version is not None))
+        return found
 
     if dirs is not None:
         found = search(dirs)

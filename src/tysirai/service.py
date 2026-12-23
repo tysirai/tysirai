@@ -774,12 +774,11 @@ def _items() -> list[dict[str, Any]]:
 def _details(item: dict[str, Any]) -> dict[str, Any]:
     """The full record of a catalog item."""
     from tysirai.catalog.source import core_root
-    from tysirai.catalog.tiers import list_cards
+    from tysirai.catalog.tiers import find_card
     from tysirai.eval.protocol import Protocol, protocol_path
 
     if item["kind"] == "dataset":
-        name = item["name"].rsplit("@", 1)[0]
-        card = list_cards()[name].card
+        card = find_card(item["name"]).card
         return card.model_dump(mode="json", exclude={"variants"})
     if item["kind"] == "protocol":
         return Protocol.load(protocol_path(item["name"], core_root())).model_dump(mode="json")
@@ -854,13 +853,20 @@ def catalog_item(name: str) -> dict[str, Any] | None:
     """The record of a dataset, protocol or board of the catalogs, with its `details`; `None`
     when no such item is in the catalogs (a model is read with `describe` or the hosts)."""
     from tysirai.catalog.cards import CardError
+    from tysirai.catalog.tiers import CatalogError
     from tysirai.eval.protocol import ProtocolError
 
     for item in _catalog_items():
         if item["kind"] != "model" and item["name"] == name:
             try:
                 return {**item, "details": _details(item)}
-            except (KeyError, CardError, ProtocolError, OSError) as exc:  # the catalog changed
+            except (
+                KeyError,
+                CatalogError,
+                CardError,
+                ProtocolError,
+                OSError,
+            ) as exc:  # the catalog changed
                 # the type only: the message of a protocol error names a local file
                 raise ServiceError(
                     f"{name}: its record cannot be read ({type(exc).__name__})"
