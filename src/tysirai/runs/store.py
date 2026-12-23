@@ -356,7 +356,7 @@ def _copy_shards(
         except Timeout:
             continue
         try:
-            for file in sorted(folder.glob("*.jsonl")):
+            for file in [*sorted(folder.glob("*.jsonl")), folder / "settings.json"]:  # #475
                 if file.is_symlink() or not file.is_file():
                     continue  # a link would copy a file from outside the store
                 name = f"{folder.name}/{file.name}"

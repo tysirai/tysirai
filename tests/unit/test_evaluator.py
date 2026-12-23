@@ -795,9 +795,10 @@ def test_shards_on_two_machines_are_merged(env: dict[str, Any], tmp_path: Path) 
         run(env, store=other, shard=(2, 3)) is None and run(env, store=other, shard=(3, 3)) is None
     )
     report = merge_runs(other, env["store"])
-    assert len(report.shards) == 4 and not report.conflicts  # shards 2 and 3, datasets A and B
+    assert len(report.shards) == 6 and not report.conflicts  # shards 2 and 3: A, B, settings
     assert len(merge_runs(other, env["store"]).shards) == 0  # already there
     made = run(env, shard=(1, 3))  # any shard run again on the target finds all three
+    assert made is not None and [s["shard"] for s in made.record["shards"]] == [1, 2, 3]
     assert made is not None and made.id == whole.id and made.metrics == whole.metrics
     for name in ("A", "B"):
         assert made.predictions(name) == whole.predictions(name)
@@ -887,7 +888,7 @@ def test_a_run_in_shards_records_the_settings_of_each_shard(env: dict[str, Any])
     shards = made.record["shards"]
     assert [s["shard"] for s in shards] == [1, 2]
     assert [s["settings"]["batch_size"] for s in shards] == [1, 3]
-    assert all("environment" in s and "code" in s for s in shards)
+    assert all(s["environment"]["python"] and set(s["code"]) == {"commit", "dirty"} for s in shards)
     assert not (made.path / "shards.json").exists()  # in the record, not a file of the run
 
 
@@ -910,12 +911,20 @@ def test_the_cases_the_leak_check_cannot_decide_are_unknown(
     srcs[0].copy = SimpleNamespace(variant="default")
     card = SimpleNamespace(lineage=SimpleNamespace(training_data="undisclosed"))
     model: Any = SimpleNamespace(card=card)
-    assert _leak_check(model, srcs)["reasons"] == ["the card says its training data is undisclosed"]
+    assert _leak_check(model, srcs) == {
+        "status": "unknown", "reasons": ["the card says its training data is undisclosed"]
+    }  # fmt: skip
     model.card = model_card()  # no benchmark part
-    assert "without a benchmark part" in _leak_check(model, srcs)["reasons"][0]
+    check = _leak_check(model, srcs)
+    assert check["status"] == "unknown" and "without a benchmark part" in check["reasons"][0]
     model.card = model_card(benchmark="toy/split@v1", part="train")  # a part of v1, v2 is read
-    assert _leak_check(model, srcs)["reasons"] == [
-        "part train of toy/split@v1 is on lab/Toy-STR@v1"
-    ]
+    assert _leak_check(model, srcs) == {
+        "status": "unknown", "reasons": ["part train of toy/split@v1 is on lab/Toy-STR@v1"]
+    }  # fmt: skip
+    model.card = model_card("lab/Toy-STR@v2", benchmark="toy/split@v1", part="train")
+    assert _leak_check(model, srcs) == {  # declared on v2, the part is of v1
+        "status": "unknown",
+        "reasons": ["trained on lab/Toy-STR@v2; toy/split@v1 is on lab/Toy-STR@v1"],
+    }
     model.card = SimpleNamespace(lineage=SimpleNamespace(training_data=[]))  # trained on nothing
     assert _leak_check(model, srcs) == {"status": "checked"}

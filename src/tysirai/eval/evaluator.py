@@ -592,7 +592,11 @@ def _leak_check(model: GraphModel, srcs: list[SplitSource]) -> dict[str, Any]:
             except BenchmarkError:  # _check_training_data refuses the run
                 continue
             # shortcut: no comparison across versions by sample ids; add it when a card needs it
-            if f"{tested.name}@{tested.version}" != benchmark.dataset:
+            if "@" in item.dataset and item.dataset != benchmark.dataset:
+                reasons.append(
+                    f"trained on {item.dataset}; {benchmark.ref} is on {benchmark.dataset}"
+                )
+            elif f"{tested.name}@{tested.version}" != benchmark.dataset:
                 reasons.append(f"part {item.part} of {benchmark.ref} is on {benchmark.dataset}")
             else:
                 official = benchmark.part(item.part, item.fold or 0).official
@@ -1012,13 +1016,15 @@ def _reused(
     """Say what differs between a reused run and this call: its code (#469) and its settings
     (#475), which are not in the identity."""
     _warn_code(rid, existing, say)
-    stored = existing.record.get("settings") or {}
     asked = {"device": device, "batch_size": batch_size}
-    if any(stored.get(k) != v for k, v in asked.items()):
-        say(
-            f"note: run {rid} was made with device {stored.get('device')} and batch size "
-            f"{stored.get('batch_size')}; this call asked for {device} and {batch_size}"
-        )
+    made = [s.get("settings") or {} for s in existing.record.get("shards") or []]
+    for stored in made or [existing.record.get("settings") or {}]:  # each shard, if in shards
+        if any(stored.get(k) != v for k, v in asked.items()):
+            say(
+                f"note: run {rid} was made with device {stored.get('device')} and batch size "
+                f"{stored.get('batch_size')}; this call asked for {device} and {batch_size}"
+            )
+            return
 
 
 def _warn_code(rid: str, existing: Run, say: Callable[[str], None]) -> None:
@@ -1066,13 +1072,15 @@ def _make_run(
     if shard is not None:  # each shard may run elsewhere: its own settings go in the run (#475)
         own = work / "shards" / f"{shard[0]}-of-{shard[1]}"
         own.mkdir(parents=True, exist_ok=True)
-        write_json(
-            own / "settings.json",
-            {
-                "shard": shard[0], "settings": {"device": device, "batch_size": batch_size},
-                "environment": environment(device), "code": code(),
-            },
-        )  # fmt: skip
+        # a retry of a shard with saved predictions keeps the settings that made them
+        if not (own / "settings.json").is_file() or not any(own.glob("*.jsonl")):
+            write_json(
+                own / "settings.json",
+                {
+                    "shard": shard[0], "settings": {"device": device, "batch_size": batch_size},
+                    "environment": environment(device), "code": code(),
+                },
+            )  # fmt: skip
     model = model.to(device).eval()
     torch_device = torch.device(device)
     prefix = None if prefix_doc is None else GraphModel(prefix_doc).to(device).eval()
@@ -1272,10 +1280,11 @@ def _combine_shards(
                 return False
             parts.append(records)
         combined[entry.name] = [parts[p % count][p // count] for p in range(n)]  # p % count < n
+    made = sorted(root.glob("*-of-*/settings.json"), key=lambda f: int(f.parent.name.split("-")[0]))
+    # first: the shortcut above, after an interrupted combine, finds it written
+    write_json(work / "shards.json", [json.loads(f.read_text(encoding="utf-8")) for f in made])
     for name, records in combined.items():
         _write_jsonl(work / "predictions" / f"{name}.jsonl", records)
-    made = sorted(root.glob("*-of-*/settings.json"), key=lambda f: int(f.parent.name.split("-")[0]))
-    write_json(work / "shards.json", [json.loads(f.read_text(encoding="utf-8")) for f in made])
     shutil.rmtree(root)  # the run holds the files of a run made in one piece, no more
     return True
 

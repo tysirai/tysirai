@@ -184,14 +184,15 @@ def benchmark_path(name: str, root: Path | None = None) -> Path:
 
 def test_parts(dataset: str, split: str, root: Path | None = None) -> list[str]:
     """The benchmarks of the catalog whose `test` part is the official split `split` of
-    `dataset` (`name` or `name@version`), so that a recipe does not choose on it (#472)."""
+    `dataset` (`name` or `name@version`), so that a recipe does not choose on it (#472). A broken
+    benchmark file raises `BenchmarkError`: the check does not pass by skipping it.
+
+    shortcut: official test parts only; a test part given as a file of ids is not compared with
+    the ids of the split, add it when a benchmark of the catalog has one."""
     name, _, version = dataset.partition("@")
     found = []
     for path in sorted(((root or core_root()) / "benchmarks").glob("*/*.yaml")):
-        try:
-            benchmark = Benchmark.load(path)
-        except BenchmarkError:  # a broken file is reported by the catalog checks
-            continue
+        benchmark = Benchmark.load(path)
         on, _, on_version = benchmark.dataset.partition("@")
         if on != name or (version and version != on_version):
             continue
