@@ -80,8 +80,9 @@ explain how to rebuild; each card says where the original data is and under whic
 ### Without network
 
 Models and the catalog are kept in the cache after the first use. On a machine without
-network (a compute node, for example), set `HF_HUB_OFFLINE=1`: the cached versions are used, and
-a name without a version gives the latest cached one. Without it, a command first tries to reach
+network (a compute node, for example), set `HF_HUB_OFFLINE=1`: the cached versions are used: a
+model name without a version gives the latest cached version of that model, and the catalog stays
+at the version in use until `tysirai catalog refresh` runs with network. Without it, a command first tries to reach
 the Hub and fails after a timeout.
 
 ## 5. Combine it with other models
