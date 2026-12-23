@@ -62,10 +62,12 @@ def split_features(
 ) -> SplitFeatures:
     """The `output` (`node:port`, a `(B, D)` tensor) of `model` on every sample of a split,
     from the cache when the same model, output and files were seen before."""
+    from torchvision.transforms.functional import pil_to_tensor
+
     from tysirai.catalog.scanner import Registry
     from tysirai.core.executor import Executor
     from tysirai.data.loaders import read_split, resolve_split
-    from tysirai.eval.evaluator import model_identity
+    from tysirai.eval.evaluator import _by_shape, model_identity
     from tysirai.hosts.config import cache_dir
     from tysirai.runs.store import canonical_hash
 
@@ -118,15 +120,20 @@ def split_features(
     with torch.inference_mode():
         for start in range(0, len(rows), batch_size):
             batch = rows[start : start + batch_size]
-            images = _batch(batch[media], model, input_name)
-            if isinstance(images, torch.Tensor):
-                images = images.to(device)
-            else:
-                images = [image.to(device) for image in images]
-            out = runner.run({input_name: images})["values"][output]
-            if not isinstance(out, torch.Tensor) or out.ndim != 2:
-                raise ValueError(f"{output!r} is not a (B, D) tensor of features")
-            chunks.append(out.detach().float().cpu().numpy())
+            tensors = [pil_to_tensor(v.convert("RGB")) for v in batch[media]]
+            order, parts = [], []
+            # one stacked run per image size, as the evaluator does, unless the graph is ragged
+            for idx, images in _by_shape(model, input_name, tensors):
+                if isinstance(images, torch.Tensor):
+                    images = images.to(device)
+                else:
+                    images = [image.to(device) for image in images]
+                out = runner.run({input_name: images})["values"][output]
+                if not isinstance(out, torch.Tensor) or out.ndim != 2:
+                    raise ValueError(f"{output!r} is not a (B, D) tensor of features")
+                order += idx
+                parts.append(out.detach().float().cpu().numpy())
+            chunks.append(np.concatenate(parts)[np.argsort(order)])
     found = SplitFeatures(
         ids, np.concatenate(chunks).astype(np.float32), targets, key, False, source_name
     )
@@ -140,14 +147,3 @@ def split_features(
         Path(tmp).unlink(missing_ok=True)
         raise
     return found
-
-
-def _batch(values: list[Any], model: Any, input_name: str) -> Any:
-    from torchvision.transforms.functional import pil_to_tensor
-
-    tensors = [pil_to_tensor(v.convert("RGB")) for v in values]
-    if len({tuple(t.shape) for t in tensors}) == 1:
-        return torch.stack(tensors)
-    if model.graph.accepts_ragged(input_name):
-        return tensors
-    raise ValueError("the images of a batch differ in size, and the graph takes one size")

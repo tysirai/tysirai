@@ -50,10 +50,15 @@ register_labels("probetest.labels", read_colours)
 
 
 def dataset(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, classes: int = 3, multilabel: bool = False
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    classes: int = 3,
+    multilabel: bool = False,
+    mixed: bool = False,
 ) -> Path:
     """60 patches per split; class k is brightest in channel k, with noise. `multilabel`: the
-    label of a patch is the list of its channels made bright (one or two of them)."""
+    label of a patch is the list of its channels made bright (one or two of them). `mixed`: every
+    third patch is 8 x 12 instead of 8 x 8."""
     image = pytest.importorskip("PIL.Image")
     monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
     monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
@@ -73,7 +78,8 @@ def dataset(
                 bright.append((k + 1) % classes)
                 colour[(k + 1) % classes] += 100
             rel = f"{split}/{i:03d}.png"
-            image.new("RGB", (8, 8), color=tuple(int(c) for c in colour)).save(copy / rel)
+            size = (8, 12) if mixed and i % 3 == 0 else (8, 8)
+            image.new("RGB", size, color=tuple(int(c) for c in colour)).save(copy / rel)
             label: Any = [int(c in bright) for c in range(classes)] if multilabel else k
             labels[rel], splits[split] = label, [*splits[split], rel]
     (copy / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
@@ -208,6 +214,36 @@ def test_the_cache_and_two_classes(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert tuple(weight.shape) == (2, 3)  # one row per class, as cls.LinearHead@1 takes them
     with pytest.raises(FileExistsError):
         fit_probe(spec, tmp_path / "a", catalogs=[catalog])
+
+
+def test_a_batch_of_images_of_two_sizes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RFMiD has photographs of three sizes (#400): a batch runs once per size, in read order."""
+    from tysirai.train.probe import _encoder
+
+    catalog = dataset(tmp_path, monkeypatch, mixed=True)
+    found = split_features(
+        _encoder(str(tmp_path / "encoder.json"), trust_code=False), "enc:features",
+        "lab/Colours@v1", "train", target="colour", batch_size=16, catalogs=[catalog],
+    )  # fmt: skip
+    image = pytest.importorskip("PIL.Image")
+    copy = tmp_path / "data" / "Colours"
+    want = [np.asarray(image.open(copy / i)).reshape(-1, 3).mean(0) / 255 for i in found.ids]
+    assert np.allclose(found.features, np.array(want), atol=1e-6)
+
+
+@pytest.mark.parametrize(("classes", "select"), [(2, "auroc"), (3, "quadratic_kappa")])
+def test_the_protocol_primaries_select_c(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, classes: int, select: str
+) -> None:
+    """The retina protocols rank by AUROC (two classes) and quadratic kappa (grades) (#400)."""
+    catalog = dataset(tmp_path, monkeypatch, classes=classes)
+    spec = recipe(tmp_path, classes=classes, select=select)
+    fit_probe(spec, tmp_path / "out", catalogs=[catalog])
+    record = json.loads((tmp_path / "out" / "probe.json").read_text(encoding="utf-8"))
+    scores = list(record["select"]["scores"].values())
+    assert record["select"]["metric"] == select
+    assert record["C"] == spec.C[int(np.nanargmax(scores))]
+    assert max(scores) > 0.8  # the colours are separable: the metric is scored, not NaN
 
 
 def test_a_multilabel_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

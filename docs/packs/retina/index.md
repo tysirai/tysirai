@@ -1,6 +1,6 @@
 # Retina models
 
-Encoders of color fundus photographs of the `retina` pack (#397). Each encoder gives one embedding per photograph. A linear probe (recipe `probe/1`) adds a classifier; the datasets and protocols are in section 3, and the probes and the boards come with the next steps of #397. They are research models, not medical devices.
+Encoders of color fundus photographs of the `retina` pack (#397). Each encoder gives one embedding per photograph. A linear probe (recipe `probe/1`) adds a classifier; the datasets and protocols are in section 3, the probes in section 4, and the boards come with the next step of #397. They are research models, not medical devices.
 
 ## 1. Nodes
 
@@ -61,3 +61,27 @@ Two catalog cards, both under CC BY 4.0 ([retina dataset licenses](dataset-licen
 2. The test splits are small: IDRiD has 5 test images of retinopathy grade 1, and four labels of RFMiD have 2 or 3 test positives. Their scores have wide confidence intervals.
 3. 506 of the 640 test images of RFMiD are abnormal, so `retina/rfmid-risk@v1` ranks by AUROC, not accuracy.
 4. The RIADD challenge ranked by a combined score of its own; the protocols do not reproduce it.
+
+## 4. Linear probes
+
+One recipe `probe/1` ([training](../../guides/training.md), section 7) per encoder and protocol, 24 in all: `src/tysirai/packs/retina/recipes/<encoder>-<protocol>-v1.yaml`, with `<encoder>` one of `retfound-mae`, `retfound-dinov2`, `flair`, `urfound`, `dinov2-vitl`, `vitl-in21k`, and `<protocol>` one of `idrid-dr`, `idrid-dme`, `rfmid-risk`, `rfmid`.
+
+1. Fit. A scikit-learn logistic regression on the standardized features of the frozen encoder (float32), for each `C` of 0.00001 to 10 (one per power of ten); the `C` with the best primary metric of the protocol on the validation images is kept: `quadratic_kappa` for the IDRiD grades, `auroc` for the disease risk of RFMiD, `auroc_mean` (one regression per label) for the 28 labels.
+2. IDRiD has no validation part: `C` is chosen on 10% of the official training images (41, drawn with seed 0), then the probe is fitted again on all 413. RFMiD: `C` is chosen on the official validation split (640), and the probe is fitted on the official training split only (1,920).
+3. The scores are those of `tysirai evaluate` on the official test split (IDRiD 103 images, RFMiD 640), with the 95% bootstrap interval of the evaluator.
+4. Before the runs, each of the six encoder folders passed `tysirai models check` (its fidelity set, section 2, item 4) on the GPU of the runs (NVIDIA L4).
+
+| Encoder | IDRiD DR, quadratic kappa | IDRiD DME, quadratic kappa | RFMiD risk, AUROC | RFMiD 28 labels, mean AUROC | C (DR, DME, risk, labels) |
+|---|---|---|---|---|---|
+| `RETFound-MAE-CFP` | 0.550 [0.387, 0.687] | 0.595 [0.439, 0.741] | 0.970 [0.958, 0.980] | 0.853 [0.822, 0.889] | 10, 0.001, 0.01, 0.01 |
+| `RETFound-DINOv2-MEH` | 0.670 [0.519, 0.799] | 0.773 [0.650, 0.876] | 0.960 [0.946, 0.974] | 0.887 [0.860, 0.914] | 1, 0.1, 0.001, 0.01 |
+| `FLAIR` | 0.774 [0.650, 0.867] | 0.753 [0.614, 0.864] | 0.980 [0.971, 0.988] (test overlap) | 0.896 [0.872, 0.921] (test overlap) | 0.01, 0.1, 0.00001, 0.01 |
+| `UrFound` | 0.669 [0.519, 0.791] | 0.751 [0.615, 0.868] | 0.983 [0.974, 0.990] (test overlap) | 0.919 [0.896, 0.947] (test overlap) | 0.1, 0.01, 0.001, 0.01 |
+| `DINOv2-ViT-L` | 0.592 [0.436, 0.725] | 0.736 [0.605, 0.845] | 0.971 [0.959, 0.981] | 0.867 [0.841, 0.893] | 0.01, 0.1, 0.01, 0.01 |
+| `ViT-L-IN21k` | 0.536 [0.383, 0.663] | 0.685 [0.541, 0.811] | 0.970 [0.958, 0.981] | 0.880 [0.855, 0.908] | 0.1, 1, 0.01, 0.01 |
+
+1. Test overlap. FLAIR and UrFound were pretrained on the images of RFMiD, test split included, so their RFMiD scores are not those of models that never saw the test images. FLAIR: `local_data/prepare_partitions.py` of github.com/jusiro/FLAIR (the same file at the commit of section 2) reads the training, validation and test splits of RFMiD, with their labels written as text. UrFound: table 1 of its README lists RFMiD (3,170 images) among its pretraining data. The boards of the next step mark these rows (`test_overlap`).
+2. IDRiD. FLAIR read the training images of the disease grading set (with their grades) and of the segmentation set, not the test images of the grading set; none of the 54 training images of the segmentation set is byte-identical to one of the 103 grading test images. UrFound lists no IDRiD set. The model cards of the two RETFound checkpoints name no IDRiD or RFMiD set (the card of the DINOv2 checkpoint names a part of the AlzEye data). These rows are not marked.
+3. The edges of the grid. Two fits kept an end of the grid of `C`: `RETFound-MAE-CFP` on the DR grade (10; the holdout kappa was 0.81 to 0.84 for every `C` of 0.01 to 10) and `FLAIR` on the disease risk (0.00001; the validation AUROC was 0.960 to 0.965 for every `C`). The scores are flat there, so the grid was not widened.
+4. The intervals are wide on IDRiD (103 test images, 5 of DR grade 1), and `C` is chosen on 41 images, so the IDRiD ranking is uncertain. 506 of the 640 RFMiD test images are abnormal, and four labels have 2 or 3 test positives (section 3).
+5. The probes are fitted and scored here; their model folders, cards and boards come with the next step of #397.

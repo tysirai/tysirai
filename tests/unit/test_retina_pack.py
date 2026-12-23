@@ -185,3 +185,24 @@ def test_upstream_files_run_only_with_the_pinned_bytes(tmp_path: Path, monkeypat
     with pytest.raises(SystemExit) as refused:
         script._module(tmp_path, "up/mod.py", "up_mod")
     assert "up/mod.py" in str(refused.value) and str(tmp_path) not in str(refused.value)
+
+
+def test_the_probe_recipes_parse_and_select_by_the_primary_of_their_protocol() -> None:
+    from importlib.resources import files
+
+    from tysirai.train.probe import load_probe_recipe
+
+    folder = files("tysirai.packs.retina") / "recipes"
+    protocols = {  # target, classes, select (the primary metric of the protocol)
+        "idrid-dr": ("dr_grade", 5, "quadratic_kappa"),
+        "idrid-dme": ("dme_grade", 3, "quadratic_kappa"),
+        "rfmid-risk": ("disease_risk", 2, "auroc"),
+        "rfmid": ("diseases", 28, "auroc_mean"),
+    }
+    encoders = ("retfound-mae", "retfound-dinov2", "flair", "urfound", "dinov2-vitl", "vitl-in21k")
+    for encoder in encoders:
+        for protocol, (target, classes, select) in protocols.items():
+            recipe = load_probe_recipe(Path(str(folder / f"{encoder}-{protocol}-v1.yaml")))
+            assert (recipe.data.target, recipe.classes, recipe.select) == (target, classes, select)
+            assert all(s.split == "train" for s in recipe.data.train)  # never fitted on valid
+    assert len(list(folder.iterdir())) == len(encoders) * len(protocols)
