@@ -31,6 +31,7 @@ import logging
 import os
 import re
 import shutil
+import threading
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -77,6 +78,7 @@ KEEP = frozenset({GITATTRIBUTES, "README.md"})
 _TAG = re.compile(r"v[1-9][0-9]*")
 # the base error of the HTTP library of huggingface_hub (httpx, or httpx2 in 2.x): its
 # transport errors (connection, timeout) are not an OSError, unlike the HTTP errors of the Hub
+_MAX_LISTED = 2000  # models of a namespace read for the close names of a miss
 _HTTP_ERROR: type[Exception] = next(
     (
         c
@@ -106,7 +108,8 @@ class HuggingFaceHost:
         self.api = api if api is not None else HfApi(token=token)
         self.cache = cache if cache is not None else cache_dir() / "hosts" / name
         self.private = private
-        self._models: list[str] | None = None  # the models of the namespace, read once on a miss
+        self._models: list[str] | None = None  # the public models of the namespace, on a miss
+        self._models_lock = threading.Lock()
 
     def _check_repo(self, repo: str) -> None:
         org, sep, name = repo.partition("/")
@@ -137,6 +140,7 @@ class HuggingFaceHost:
     def versions(self, repo: str) -> list[str]:
         """Version tags of the repository, oldest first (cached versions when offline)."""
         self._check_repo(repo)
+        repo = self._cached_case(repo)
         if self._offline():
             base = self.cache / repo
             found = [p.name for p in base.glob("v*") if (p / MANIFEST).is_file()]
@@ -165,12 +169,14 @@ class HuggingFaceHost:
         # shortcut: the first spelling cached is kept, not the Hub's; ask model_info for the
         # canonical id if a run record ever needs it (one more request per load)
         org, _, name = repo.partition("/")
-        base = self.cache / org
-        names = [p.name for p in base.iterdir() if p.is_dir()] if base.is_dir() else []
+        try:
+            names = [p.name for p in (self.cache / org).iterdir() if p.is_dir()]
+        except OSError:  # no cache yet, or one that cannot be read: a miss
+            return repo
         if name in names:
             return repo
-        same = [n for n in names if n.casefold() == name.casefold()]
-        return f"{org}/{same[0]}" if len(same) == 1 else repo
+        same = sorted(n for n in names if n.casefold() == name.casefold())
+        return f"{org}/{same[0]}" if same else repo
 
     def _close_names(self, repo: str) -> str:
         """`; did you mean ...` with the published models close to `repo`, or nothing.
@@ -178,16 +184,18 @@ class HuggingFaceHost:
         Called only when `repo` is not found; reads the models of the namespace once."""
         if self._offline():
             return ""
-        if self._models is None:
-            try:
-                with self._reached(repo):
-                    found = self.api.list_models(author=self.namespace)
-                    self._models = [str(m.id) for m in found]
-            except (HostError, OSError):
-                return ""
-        by_fold = {m.casefold(): m for m in self._models}
-        close = difflib.get_close_matches(repo.casefold(), list(by_fold), n=3)
-        return f"; did you mean {', '.join(by_fold[c] for c in close)}?" if close else ""
+        try:
+            with self._models_lock, self._reached(repo):
+                if self._models is None:  # public only: an error text may reach a client
+                    found = self.api.list_models(author=self.namespace, limit=_MAX_LISTED)
+                    self._models = [str(m.id) for m in found if not getattr(m, "private", False)]
+                models = self._models
+            by_fold = {m.casefold(): m for m in models}
+            close = difflib.get_close_matches(repo.casefold(), list(by_fold), n=3)
+            published = [by_fold[c] for c in close if self.versions(by_fold[c])]
+        except (HostError, OSError):
+            return ""
+        return f"; did you mean {', '.join(published)}?" if published else ""
 
     def resolve(self, repo: str, version: str | None = None) -> Resolved:
         """Resolve `v1`, `latest` or `None` (latest) to a tagged commit and its files."""
