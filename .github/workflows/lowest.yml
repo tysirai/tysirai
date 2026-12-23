@@ -1,0 +1,62 @@
+name: Lowest versions
+
+# The unit tests on the lowest versions that pyproject.toml allows for its direct dependencies
+# (#482): a floor that crashes, gives wrong values or misses a feature fails here, while CI runs
+# on the locked versions only. Weekly, by hand, and when this file or the dependencies change.
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"  # Monday 05:00 UTC
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/lowest.yml", "pyproject.toml", "uv.lock"]
+
+permissions:
+  contents: read
+
+jobs:
+  lowest:
+    name: Tests on the lowest direct versions (ubuntu-latest, Python 3.11)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      EXTRAS: >-
+        --extra vision --extra data --extra text --extra vlm --extra report --extra face
+        --extra seg --extra cxr --extra tracking --extra video --extra mcp --extra api --extra onnx
+      CPU_INDEX: https://download.pytorch.org/whl/cpu
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.11"
+      - name: Resolve the lowest direct versions
+        # the same extras as the test jobs of ci.yml; the test tools come later, at their latest
+        run: |
+          # shellcheck disable=SC2086  # EXTRAS is a list of options
+          uv pip compile pyproject.toml $EXTRAS --resolution lowest-direct --python-version 3.11 \
+            --no-sources --extra-index-url "$CPU_INDEX" --index-strategy unsafe-best-match -o lowest.txt
+          cat lowest.txt
+      - name: Install them, then the package without its dependencies
+        run: |
+          uv venv .venv-lowest
+          uv pip install --python .venv-lowest -r lowest.txt \
+            --extra-index-url "$CPU_INDEX" --index-strategy unsafe-best-match
+          uv pip install --python .venv-lowest --no-deps -e .
+          uv pip install --python .venv-lowest pytest httpx soundfile
+      - name: Unit tests
+        run: .venv-lowest/bin/python -m pytest tests/unit -q -p no:cacheprovider
+      - name: The core alone on its lowest versions (torch 2.6)
+        # the extras above need torchvision 0.23, so torch 2.8; the core alone reaches the torch floor
+        run: |
+          uv pip compile pyproject.toml --resolution lowest-direct --python-version 3.11 \
+            --no-sources --extra-index-url "$CPU_INDEX" --index-strategy unsafe-best-match -o core.txt
+          grep -E '^(torch|numpy|typer)==' core.txt
+          uv venv .venv-core
+          uv pip install --python .venv-core -r core.txt \
+            --extra-index-url "$CPU_INDEX" --index-strategy unsafe-best-match
+          uv pip install --python .venv-core --no-deps -e .
+          .venv-core/bin/tysirai --help
+          .venv-core/bin/python -c "import tysirai, tysirai.runs.provenance as p; print(p.environment('cpu')['libraries'])"

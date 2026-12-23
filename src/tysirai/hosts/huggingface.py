@@ -153,6 +153,8 @@ class HuggingFaceHost:
 
     def resolve(self, repo: str, version: str | None = None) -> Resolved:
         """Resolve `v1`, `latest` or `None` (latest) to a tagged commit and its files."""
+        # shortcut: the Hub matches names in any case, so `tysirai/crnn-str` is cached apart from
+        # `tysirai/CRNN-STR`; take the id of `model_info` if a run record ever shows such a name
         self._check_repo(repo)
         tags = {} if self._offline() else self._tags(repo)
         known = self.versions(repo) if self._offline() else sorted(tags, key=version_number)
