@@ -304,6 +304,14 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
         assert 0.0 <= low <= row["primary"] <= high <= 1.0
         built = json.loads((out / "board.json").read_text(encoding="utf-8"))
         assert "metric computed again" in built["statistics"]["method"]
+        views = json.loads((out / "samples.json").read_text(encoding="utf-8"))
+        test = views["datasets"]["test"]
+        assert test["right"] == [1, 4] and views["errors"] == {
+            "lab/tones@v1": {"no_answer": 0, "wrong": 1}
+        }
+        (hard,) = test["hardest"]  # e.png, blue taken for red: one wrong class of three
+        assert hard["predictions"] == {"lab/tones@v1": CLASSES[0]}
+        assert test["confusion"]["lab/tones@v1"][2] == [1, 0, 1, 0]
     board = board.model_copy(
         update={"primary": board.primary.model_copy(update={"metric": "f1_macro"})}
     )
