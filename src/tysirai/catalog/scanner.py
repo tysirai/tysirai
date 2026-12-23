@@ -127,12 +127,15 @@ class Registry:
 
     def _index(self) -> dict[str, FileRecord]:
         """Resolved file path to its record, built once per state of the copies."""
-        if self._files is None:
-            self._files = {
-                str((Path(copy.root) / rel).resolve()): record
-                for copy in self.copies.values()
-                for rel, record in copy.files.items()
-            }
+        if self._files is None:  # one resolve per copy root: per file it took 30 s on 100k files
+            self._files = {}
+            for copy in self.copies.values():
+                root = str(Path(copy.root).resolve())
+                # a file that is itself a link is keyed by its path, not its target, so
+                # `known` misses it and the scan hashes it again: the safe side
+                self._files.update(
+                    {os.path.join(root, os.path.normpath(rel)): r for rel, r in copy.files.items()}
+                )
         return self._files
 
     @classmethod

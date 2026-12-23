@@ -143,6 +143,23 @@ def test_registry_avoids_hashing_again(env: dict[str, Path], monkeypatch) -> Non
     assert len(calls) == 1 and copy.changed == [TEST]
 
 
+def test_registry_index_resolves_the_copy_root(env: dict[str, Path], monkeypatch) -> None:
+    root = env["root"] / ".." / env["root"].name  # a root given by a path that is not resolved
+    registry = Registry()
+    registry.update(scan([root], [toy_card(env)], registry), [root])
+    calls = []
+    monkeypatch.setattr(scanner, "sha256_file", lambda p: calls.append(p) or "0" * 64)
+    (copy,) = scan([env["root"]], [toy_card(env)], registry)
+    assert calls == [] and copy.complete
+
+
+def test_find_card_reads_only_its_own_card(env: dict[str, Path]) -> None:
+    broken = env["catalog"] / "Broken"
+    broken.mkdir()
+    (broken / "card.yaml").write_text("name: [not, a, card]\n", encoding="utf-8")
+    assert find_card("lab/Toy-STR@v1").card.name == "lab/Toy-STR"
+
+
 def test_registry_update_replaces_copies_under_scanned_roots(env: dict[str, Path]) -> None:
     registry = Registry()
     registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
