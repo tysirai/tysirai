@@ -452,3 +452,44 @@ def test_a_run_with_changed_node_arguments_is_not_used(env: dict[str, Any]) -> N
         BoardError, match=r"changed node arguments of lab/toy@v1: \['reader.offset'\]"
     ):
         build(env, env["tmp"] / "board")
+
+
+def test_a_run_of_weights_changed_after_loading_is_refused(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    env["model"].provenance["weights"] = "0" * 64  # the hash of the published weights (#470)
+    run(env)  # the weights that ran are not those
+    with pytest.raises(BoardError) as caught:
+        build(env, env["tmp"] / "board")
+    (problem,) = caught.value.errors
+    assert "ran weights changed after the published lab/toy@v1 was loaded" in problem
+
+
+def test_a_text_board_checks_that_its_rows_read_the_same_data(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tysirai.runs.leaderboard import build as module
+
+    as_published(env)
+    run(env)
+    monkeypatch.setattr(module, "_different_data", lambda chosen, parts: ["checked"])
+    with pytest.raises(BoardError) as caught:  # a text recognition board, not paired
+        build(env, env["tmp"] / "board")
+    assert caught.value.errors == ["checked"]
+
+
+def test_rows_of_any_protocol_read_the_same_data(env: dict[str, Any]) -> None:  # noqa: F811
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard.build import _different_data
+
+    def of(rid: str, files: str) -> Any:
+        record = {"identity": {"data": [{"name": "A", "files": [["a.parquet", files]]}]}}
+        return {"p": SimpleNamespace(id=rid, record=record)}
+
+    part = SimpleNamespace(ref="p", protocol=env["protocol"])  # text recognition, not paired
+    chosen = [("lab/a@v1", None, of("r1", "x")), ("lab/b@v1", None, of("r2", "y"))]
+    (problem,) = _different_data(chosen, [part])
+    assert problem.startswith("lab/b@v1: run r2 read other data than run r1")
+    same = [chosen[0], ("lab/c@v1", None, of("r3", "x"))]
+    assert _different_data(same, [part]) == []

@@ -50,11 +50,18 @@ For each model, the build reads the run stores (`--runs`, repeatable; default: t
 
 1. was made with that model version: the run records the name and the SHA-256 of every file of
    the model, which must be the files the host publishes for that version;
-2. follows the board's protocol: the same name, version and content (hash);
-3. covers every sample (no `--limit`), and is complete (its files match its record);
-4. when the board names a `data_variant`, read every dataset from that variant of its card.
+2. ran the published weights: `tysirai.load` records the hash of the weights it loaded, and the
+   hash of the weights that ran (`identity.model.weights`) must equal it, so a model changed in
+   memory after loading (new weights, fine-tuning) makes no row. Runs made before TysirAI 0.1.6
+   record no such hash and keep the check of item 1 only;
+3. follows the board's protocol: the same name, version and content (hash);
+4. covers every sample (no `--limit`), and is complete (its files match its record);
+5. when the board names a `data_variant`, read every dataset from that variant of its card.
 
-On a board with `protocols`, every model needs such a run on each protocol.
+On a board with `protocols`, every model needs such a run on each protocol. All the runs of a
+board read the same data (card, variant and files, as their records list them), for every kind
+of protocol, since their rows are ranked against each other; set `data_variant` when copies of
+several variants exist.
 
 When several runs qualify, the run made with the newest TysirAI version is taken, then the one
 finished last (a run found in several stores is compared copy by copy; the run id and its files

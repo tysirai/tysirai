@@ -319,6 +319,9 @@ def _choose(
             why.append(f"{r.id} was made with another content of {ref}")
         elif provenance.get("files") != model.files:
             why.append(f"{r.id} was made with other files than the published {name}")
+        elif provenance.get("weights") not in (None, (identity.get("model") or {}).get("weights")):
+            # runs made before #470 record no such hash: they keep the check of the files
+            why.append(f"{r.id} ran weights changed after the published {name} was loaded")
         elif variant is not None and any(
             d.get("variant") != variant for d in identity.get("data") or [{}]
         ):
@@ -745,15 +748,20 @@ def _statistic(protocol: Protocol, metric: str) -> str | None:
 
 
 def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any]) -> list[str]:
-    """For each VQA or single-label protocol, the runs that read other data than the first run:
-    the rows pair the samples by their place in the files read (the sample ids of a parquet
-    variant are row positions), so every run must read the same files."""
+    """For each protocol, the runs that read other data than the first run: the rows of a board
+    are ranked against each other, so every run must read the same card, variant and files
+    (#470); paired statistics also pair the samples by their place in the files read."""
     problems = []
     for part in parts:
-        if part.protocol.family not in ("vqa", "multiclass") or not chosen:
+        if not chosen:
             continue
         first_name, _, first = chosen[0]
         want = first[part.ref].record["identity"].get("data")
+        problems += [
+            f"{name}: run {runs[part.ref].id} records no data (identity.data) on {part.ref}"
+            for name, _, runs in chosen
+            if not runs[part.ref].record["identity"].get("data")
+        ]
         problems += [
             f"{name}: run {runs[part.ref].id} read other data than run {first[part.ref].id} of "
             f"{first_name} on {part.ref} (card, variant or files); set data_variant"
@@ -870,9 +878,7 @@ def build_board(
         if len(of_model) == len(parts):
             chosen.append((name, model, of_model))
     family = _statistic(parts[0].protocol, spec.primary.metric)
-    # paired statistics need the same samples
-    if family == "multiclass" or in_family("vqa", spec.primary.metric):
-        problems += _different_data(chosen, parts)
+    problems += _different_data(chosen, parts)  # rows ranked together read the same data
     if problems:
         raise BoardError(problems, spec.name)
     rows = [
