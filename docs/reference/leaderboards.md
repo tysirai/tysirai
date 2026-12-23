@@ -212,7 +212,9 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
 15. **Missing answers and coverage.** A sample without a usable answer is scored as the card of
    the metric says (`missing`, [Metrics](metrics.md)): wrong for the accuracy-type metrics, the
    lowest score for AUROC, left out for MAE. A row that answers less than 95% of the samples of
-   an averaged dataset (`coverage`) is shown with its value and interval, and is not ranked:
+   an averaged dataset (`coverage`) is shown with its value and interval, and is not ranked (a
+   metric whose card scores every sample, such as the VQA and text metrics, has no missing
+   answer, so the rule does not apply there):
    `ranked` is false, `rank` and `rank_group` are null, and the Spaces show it as unranked after
    the ranked rows.
 16. **Cards of the build.** The build scores the predictions again with the installed metric

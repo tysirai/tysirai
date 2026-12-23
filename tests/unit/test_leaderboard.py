@@ -327,8 +327,14 @@ def test_a_row_below_the_coverage_is_shown_and_not_ranked(env: dict[str, Any]) -
         answered, total = real(family, values)
         return [answered, total] if len(calls) <= 2 else [answered - 1, total]  # the second row
 
+    card_for = module.card_for
+
+    def excluding(family: str, name: str) -> Any:  # the toy metric scores every sample
+        return card_for(family, name).model_copy(update={"missing": "excluded"})
+
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(module, "_coverage", coverage)
+        patch.setattr(module, "card_for", excluding)
         board = spec(models=["lab/worse@v1", "lab/toy@v1"])
         rows = build(env, env["tmp"] / "board", board, models=cards.__getitem__).rows
     assert [r["run"] for r in rows] == [better.id, worse.id]

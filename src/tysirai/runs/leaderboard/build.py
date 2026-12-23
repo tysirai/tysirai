@@ -1104,10 +1104,14 @@ def build_board(
     weighted = (
         None if spec.primary.aggregate == "mean_over_datasets" else [weights[d] for d in averaged]
     )
+    # a metric whose card scores every sample (an empty answer is scored) has no missing answer;
+    # its coverage counts the questions of the other part of `_open`, `_closed` as without value
+    scores_all = card_for(parts[0].protocol.family, spec.primary.metric).missing == "scored"
     ranked = [
         i
         for i, row in enumerate(rows)
-        if all(answered >= COVERAGE * total for answered, total in row["coverage"].values())
+        if scores_all
+        or all(answered >= COVERAGE * total for answered, total in row["coverage"].values())
     ]
     if resampled_metric:  # AP, AUROC, balanced accuracy: not means of per-sample values
         resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score, ids)
