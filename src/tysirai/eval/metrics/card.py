@@ -22,22 +22,34 @@ metrics: MAE and other errors) or `scored` (the family has no missing prediction
 text, answer, mask or list of boxes is scored as it is). Version 2 of a card is its value under
 this rule; version 1 left every missing sample out.
 
+A card may name a scorer (`scorer: package.module:function`, decision 62, item 12): a metric of
+an existing family that a pack adds and computes. The function takes the protocol and the
+prediction records of one dataset, and gives one value per record, `None` for a record without
+a usable answer; the metric is the mean of the values, a missing one scored by `missing`
+(`excluded` or `wrong`, the worst bound of `range`). Only a module of the package that
+registered the card is imported, never a module named elsewhere.
+
 Built on: pydantic, pyyaml.
 """
 
 from __future__ import annotations
 
+import math
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import cache
+from importlib import import_module
 from importlib.metadata import entry_points
 from importlib.util import find_spec
 from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+if TYPE_CHECKING:
+    from tysirai.eval.protocol import Protocol
 
 __all__ = [
     "FAMILIES",
@@ -46,7 +58,9 @@ __all__ = [
     "cards_named",
     "in_family",
     "metric_cards",
+    "pack_values",
     "per_sample_of",
+    "scorer_of",
 ]
 
 FAMILIES = (
@@ -92,6 +106,19 @@ class MetricCard(BaseModel):
     built_on: Line
     reference: Line | None = None
     aliases: tuple[Line, ...] = ()
+    scorer: Annotated[str, Field(pattern=r"^[A-Za-z_][\w.]*:[A-Za-z_]\w*$")] | None = None
+    """`package.module:function` of a metric that a pack computes (decision 62, item 12)."""
+
+    @model_validator(mode="after")
+    def _check_scorer(self) -> MetricCard:
+        if self.scorer is None:
+            return self
+        if self.aggregate != "mean" or self.missing not in ("excluded", "wrong"):
+            raise ValueError("a card with a scorer is a mean, and its missing is excluded or wrong")
+        worst = self.range[self.direction == "lower"]
+        if self.missing == "wrong" and (worst is None or not math.isfinite(worst)):
+            raise ValueError("missing: wrong needs a finite worst bound of the range")
+        return self
 
     def matches(self, family: str, name: str) -> bool:
         """True if a protocol of `family` names this metric `name`."""
@@ -114,12 +141,16 @@ def _folder(package: str) -> Path:
 
 
 @cache
-def metric_cards() -> Mapping[str, MetricCard]:
-    """Every card, by name: the core cards and those of the group `tysirai.metrics`."""
-    folders = [Path(__file__).parent / "cards"]
-    folders += [_folder(point.value) for point in entry_points(group="tysirai.metrics")]
+def _registry() -> tuple[Mapping[str, MetricCard], Mapping[str, str]]:
+    """Every card by name, and the top package that registered it (`tysirai` for the core)."""
+    folders = [("tysirai", Path(__file__).parent / "cards")]
+    folders += [
+        (point.value.split(".")[0], _folder(point.value))
+        for point in entry_points(group="tysirai.metrics")
+    ]
     cards: dict[str, MetricCard] = {}
-    for folder in folders:
+    origins: dict[str, str] = {}
+    for package, folder in folders:
         for file in sorted(folder.iterdir(), key=lambda f: f.name):
             if not file.name.endswith(".yaml"):
                 continue
@@ -127,7 +158,54 @@ def metric_cards() -> Mapping[str, MetricCard]:
             if card.name != file.name.removesuffix(".yaml") or card.name in cards:
                 raise ValueError(f"{file}: the card is not named after its file, or twice")
             cards[card.name] = card
-    return MappingProxyType(cards)
+            origins[card.name] = package
+    return MappingProxyType(cards), MappingProxyType(origins)
+
+
+def metric_cards() -> Mapping[str, MetricCard]:
+    """Every card, by name: the core cards and those of the group `tysirai.metrics`."""
+    return _registry()[0]
+
+
+def scorer_of(card: MetricCard) -> Callable[[Protocol, list[dict[str, Any]]], list[Any]]:
+    """The scorer function of a card, imported only from the package that registered it."""
+    if card.scorer is None:
+        raise ValueError(f"{card.name}: the card names no scorer")
+    package = _registry()[1].get(card.name)
+    module, _, function = card.scorer.partition(":")
+    if package is None or (module != package and not module.startswith(f"{package}.")):
+        raise ValueError(
+            f"{card.name}: the scorer {card.scorer!r} is not in the package {package!r} that "
+            "registered the card"
+        )
+    found = getattr(import_module(module), function, None)
+    if not callable(found):
+        raise ValueError(f"{card.name}: {card.scorer!r} is not a function")
+    return found
+
+
+class PackValues(list[float]):
+    """The values of a pack metric, one per record, and which records were answered: with
+    `missing: wrong` a missing answer has a value (the worst bound) but no answer."""
+
+    answered: list[bool]
+
+
+def pack_values(card: MetricCard, protocol: Protocol, records: list[dict[str, Any]]) -> PackValues:
+    """The value of each record under the scorer of `card`: NaN for a missing answer that
+    `excluded` leaves out, the worst bound of the range for one that `wrong` scores."""
+    found = scorer_of(card)(protocol, records)
+    if len(found) != len(records):
+        raise ValueError(f"{card.name}: {len(found)} values for {len(records)} records")
+    worst = card.range[card.direction == "lower"]
+    out = PackValues()
+    out.answered = [value is not None and math.isfinite(value) for value in found]
+    for value, ok in zip(found, out.answered, strict=True):
+        if ok:
+            out.append(float(value))
+        else:
+            out.append(math.nan if card.missing == "excluded" else float(worst))  # type: ignore[arg-type]
+    return out
 
 
 def card_for(family: str, name: str) -> MetricCard:

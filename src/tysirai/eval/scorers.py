@@ -9,6 +9,10 @@ The records are made from the outputs of the model by the evaluator, which runs 
 (device, prefix, oracles): one function per family, in its table `_RECORDS` (batch by batch)
 or `_DATASET_RECORDS` (from a whole dataset: the trials of a verification protocol).
 
+A metric of a pack (its card names a scorer, decision 62, item 12) is scored after the family:
+its value is the mean of the values of the records under the scorer of the card, a missing
+answer scored as the card says, and it joins the scores of the dataset (`PackScores`).
+
 shortcut: the per-sample values of the boards are still branches of the board build (issue
 #485, step 3).
 
@@ -17,14 +21,17 @@ Built on: the metric modules of `tysirai.eval.metrics`.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
+
 if TYPE_CHECKING:
     from tysirai.eval.protocol import DatasetEntry, Protocol
 
-__all__ = ["SCORERS", "Scorer", "score_records"]
+__all__ = ["SCORERS", "PackScores", "Scorer", "score_records"]
 
 Records = list[dict[str, Any]]
 
@@ -52,7 +59,6 @@ def _number(p: Protocol, e: DatasetEntry, r: Records) -> Any:
         _column(r, "prediction"),
         [float(x["label"]) for x in r],
         found=_column(r, "found") if p.prefix_found else None,
-        stds=[float(x["label_std"]) for x in r] if p.target_std else None,
         layers={k: [x.get("layers", {}).get(k) for x in r] for k in p.by_layers} or None,
     )
 
@@ -111,10 +117,54 @@ SCORERS: dict[str, Scorer] = {
 """The scorer of each family of `tysirai.eval.metrics.card.FAMILIES`."""
 
 
+@dataclass(frozen=True)
+class PackScores:
+    """The scores of the family of a dataset, and the values of its pack metrics."""
+
+    scores: Any
+    values: dict[str, float | None]
+    order: list[str]  # the metrics of the protocol
+
+    def get(self, metric: str) -> float | None:
+        return self.values[metric] if metric in self.values else self.scores.get(metric)
+
+    def as_dict(self) -> dict[str, object]:
+        """The family scores with the pack values among the metrics, in the order of the
+        protocol, so a run record keeps the key order it had when the metric was in the core."""
+        base = self.scores.as_dict()
+        if not all(m in base for m in self.order if m not in self.values):
+            return {**base, **self.values}
+        out: dict[str, object] = {}
+        for key, value in base.items():
+            if key not in self.order:
+                out[key] = value
+            elif not out.keys() & set(self.order):
+                out |= {m: self.values[m] if m in self.values else base[m] for m in self.order}
+        return out
+
+    def __getattr__(self, name: str) -> Any:  # `n`, `total` and the rest of the family scores
+        return getattr(self.scores, name)
+
+
+def _pack_value(protocol: Protocol, metric: str, records: Records) -> float | None:
+    from tysirai.eval.metrics.card import pack_values
+    from tysirai.eval.protocol import pack_card
+
+    card = pack_card(protocol.family, metric)
+    assert card is not None  # the protocol checked it
+    kept = [v for v in pack_values(card, protocol, records) if not math.isnan(v)]
+    return float(np.mean(kept)) if kept else None
+
+
 def score_records(protocol: Protocol, entry: DatasetEntry, records: Records) -> tuple[Any, str]:
     """The scores of one dataset from its prediction records, and the line of the log."""
     scorer = SCORERS[protocol.family]
     scores = scorer.score(protocol, entry, records)
+    if protocol.pack_metrics:
+        if clash := sorted(set(protocol.pack_metrics) & scores.as_dict().keys()):
+            raise ValueError(f"metrics: {clash} are fields of the {protocol.family} scores")
+        values = {m: _pack_value(protocol, m, records) for m in protocol.pack_metrics}
+        scores = PackScores(scores, values, list(protocol.metrics))
     if protocol.family == "text":  # the line of the STR runs since 0.1.0, kept as it is
         return scores, f"word accuracy {100 * scores.word_accuracy:.2f} ({scores.n})"
     value = scores.get(protocol.primary)
