@@ -374,7 +374,7 @@ shows four single-protocol boards of the linear probes of the retina pack: `reti
 `retina/idrid-dr@v1` and `retina-idrid-dme` on `retina/idrid-dme@v1` (IDRiD, ranked by quadratic
 weighted kappa), `retina-rfmid` on `retina/rfmid@v1` (RFMiD, 28 labels, ranked by the mean AUROC)
 and `retina-rfmid-risk` on `retina/rfmid-risk@v1` (ranked by AUROC). A probe answers one protocol,
-so each target has its own board. The Space is to be published as `tysirai/Retina-Leaderboard`,
+so each target has its own board. The Space is published as `tysirai/Retina-Leaderboard` (snapshot `2026.1`),
 with the results in `tysirai/Retina-IDRiD-DR-Leaderboard-results`,
 `tysirai/Retina-IDRiD-DME-Leaderboard-results`, `tysirai/Retina-RFMiD-Leaderboard-results` and
 `tysirai/Retina-RFMiD-Risk-Leaderboard-results`, with:
