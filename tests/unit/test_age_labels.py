@@ -74,6 +74,18 @@ def test_names_differing_only_in_spaces_are_matched(pinned: None) -> None:
     assert found == {files[0]: {"age": 26.0, "gender": "female", "race": "4"}}
 
 
+@pytest.mark.parametrize("name", ["26_1_4_20170103235712113.pg", "26_1_4_20170103235712113.jpeg"])
+def test_names_with_a_broken_jpeg_suffix_are_matched(pinned: None, name: str) -> None:
+    files = [f"part3/{name}"]  # as `44_1_4_20170116235150272.pg` of the UTKFace release
+    found = labels.read_labels("UTKFace", Path("."), files)
+    assert found == {files[0]: {"age": 26.0, "gender": "female", "race": "4"}}
+
+
+def test_a_suffix_without_a_dot_is_not_matched(pinned: None) -> None:
+    files = ["part3/26_1_4_20170103235712113jpg"]
+    assert labels.read_labels("UTKFace", Path("."), files) == {}
+
+
 def test_imdb_clean_is_matched_by_folder_and_file(pinned: None) -> None:
     files = [
         os.path.join("crops", "13", "nm0000313_rm1_1949-12-4_2010.jpg"),
