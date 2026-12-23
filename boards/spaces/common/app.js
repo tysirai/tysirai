@@ -45,6 +45,8 @@ function drawTable(container, data) {
       rows.sort((a, b) => {
         const x = a[i];
         const y = b[i];
+        const unranked = (c) => c.text === "unranked";
+        if (unranked(x) || unranked(y)) return unranked(x) - unranked(y); // last in both directions
         if (x.value !== undefined || y.value !== undefined) {
           const vx = x.value ?? -Infinity;
           const vy = y.value ?? -Infinity;

@@ -1,6 +1,6 @@
 metric: metric/1
 name: auroc
-version: 1
+version: 2
 title: Area under the ROC curve, one label per sample
 definition: Mean one-vs-rest AUROC of the probability of each class, over the classes with both label
   values; with two classes, the AUROC of the probability of class 1.
@@ -12,7 +12,7 @@ range:
 - 0
 - 1
 aggregate: curve
-missing: excluded
+missing: lowest
 built_on: scikit-learn
 reference: scikit-learn roc_auc_score
 aliases:

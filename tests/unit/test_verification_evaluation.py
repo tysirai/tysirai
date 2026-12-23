@@ -101,9 +101,12 @@ def test_tar_at_far_takes_the_negative_of_its_rank_from_the_top() -> None:
 
 def test_score_trials_counts_the_failed_trials_apart() -> None:
     result = score_trials([0.9, None, 0.1, 0.2], [1, 1, 0, 0], metrics=["eer", "tar@far5"])
-    assert (result.n, result.positives, result.negatives, result.failures) == (3, 1, 2, 1)
-    assert result.get("eer") == 0.0 and result.interval is not None
-    assert result.as_dict()["eer_interval"] == [0.0, 0.0]
+    # the failed positive takes the lowest score, 0.1 - 1 (decision 64): it is rejected
+    assert (result.n, result.positives, result.negatives, result.failures) == (3, 2, 2, 1)
+    assert result.get("eer") == 0.5 and result.get("tar@far5") == 0.5
+    assert result.interval is not None
+    nothing = score_trials([None, None], [1, 0], metrics=["eer"])
+    assert nothing.n == 0 and nothing.get("eer") is None
     with pytest.raises(ValueError, match="not a verification metric"):
         score_trials([0.1], [1], metrics=["mae"])
 

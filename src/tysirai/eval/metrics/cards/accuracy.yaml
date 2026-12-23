@@ -1,6 +1,6 @@
 metric: metric/1
 name: accuracy
-version: 1
+version: 2
 title: Accuracy
 definition: Share of samples whose predicted class is the label; for one probability per class, the predicted
   class is the one of the highest probability.
@@ -13,5 +13,5 @@ range:
 - 0
 - 1
 aggregate: mean
-missing: excluded
+missing: wrong
 built_on: numpy

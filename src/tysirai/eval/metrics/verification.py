@@ -5,6 +5,11 @@ relation". Positive trials are counted once each; negative trials are pooled, so
 paired with several negatives weighs once in the false rejection rate (the convention of
 speaker verification: target trials once, non-target trials many-to-one).
 
+A trial without a score (a failed clip) takes the lowest score (metric cards, `missing:
+lowest`, decision 64): below the lowest score of the dataset, so it ranks below every scored
+trial. A threshold at or below that score (`tar_at_far` when the failed trials tie at the
+chosen false acceptance rate) still accepts the failed trials.
+
 - EER: the threshold where the false acceptance rate (negatives at or above it) and the false
   rejection rate (positives below it) are closest, over the scores of the trials; the EER is
   their mean there.
@@ -110,11 +115,11 @@ class VerificationScores:
     """Scores of one dataset of trials."""
 
     n: int
-    """Trials scored."""
+    """Trials with a score."""
     positives: int
     negatives: int
     failures: int = 0
-    """Trials with a clip the model gave no finite embedding for; not scored."""
+    """Trials with a clip without a finite embedding; scored with the lowest score."""
     values: dict[str, float | None] = field(default_factory=dict)
     interval: tuple[float, float] | None = None
     """95% bootstrap interval of the EER."""
@@ -135,7 +140,10 @@ def score_trials(
 ) -> VerificationScores:
     """Score one dataset of trials: `scores[i]` of trial `i` (`None` when it failed),
     `labels[i]` 1 for a positive trial, 0 for a negative one."""
-    kept = [(s, y) for s, y in zip(scores, labels, strict=True) if s is not None]
+    given = [s for s in scores if s is not None]
+    # below the lowest even where 1 is lost (2**54); no score at all: no trial, no metric
+    low = float(np.nextafter(min(given) - 1.0, -np.inf)) if given else 0.0
+    kept = [(low if s is None else s, y) for s, y in zip(scores, labels, strict=True) if given]
     pos = np.array([s for s, y in kept if y == 1], dtype=np.float64)
     neg = np.array([s for s, y in kept if y == 0], dtype=np.float64)
     values: dict[str, float | None] = {}
@@ -152,6 +160,6 @@ def score_trials(
             raise ValueError(f"not a verification metric: {metric!r}")
         values[metric] = None if np.isnan(value) else value
     return VerificationScores(
-        n=len(kept), positives=len(pos), negatives=len(neg),
-        failures=len(scores) - len(kept), values=values, interval=interval,
+        n=len(given), positives=len(pos), negatives=len(neg),
+        failures=len(scores) - len(given), values=values, interval=interval,
     )  # fmt: skip

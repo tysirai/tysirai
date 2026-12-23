@@ -870,7 +870,8 @@ def leaderboard_build(
         low, high = row["ci"]
         run = row["run"] if isinstance(row["run"], str) else ", ".join(row["run"].values())
         table.add_row(
-            str(row["rank"]), str(row["rank_group"]), escape(f"{row['model']}@{row['version']}"),
+            str(row["rank"] or "unranked"), str(row["rank_group"] or ""),
+            escape(f"{row['model']}@{row['version']}"),
             f"{scale * row['primary']:.2f}", f"{scale * low:.2f} to {scale * high:.2f}", run,
         )  # fmt: skip
     console.print(table)

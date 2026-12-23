@@ -13,8 +13,10 @@ card_for("segmentation", "accuracy").name  # 'pixel_accuracy'
 len(metric_cards())  # 34
 ```
 
-The cards describe the metrics as they are computed today and change no number. They are read
-by:
+The cards describe the metrics as they are computed. Version 2 of the cards whose `missing` is
+`wrong` or `lowest` (decision 64, [#474](https://github.com/tysirai/tysirai/issues/474)) changes
+the value of a run with samples without a prediction; version 1 left those samples out. They are
+read by:
 
 1. the protocol, for the metric names of each kind of protocol;
 2. the boards, for the direction of the ranking and for the per-sample value of the statistics;
@@ -64,7 +66,7 @@ next step of [#485](https://github.com/tysirai/tysirai/issues/485).
 | `paper_scale` | Factor from the value here to the value papers print: 100 for a share printed in percent. Empty when papers do not agree or it was not checked. |
 | `per_sample` | The per-sample value that a board resamples, when the metric is their mean. |
 | `aggregate` | `mean` of per-sample values, `pooled` counts over the samples, or a `curve` over them. |
-| `missing` | What a sample without a prediction scores today: `excluded` (left out, and counted next to the metrics) or `scored` (the family has no missing prediction: an empty text, answer, mask or list of boxes is scored as it is). |
+| `missing` | What a sample without a usable prediction scores: `wrong` (an error of the metric: the other class of a binary label, a probability of 1 on the class after the label, an error above every bound of `cs@k`), `lowest` (for AUROC and the verification metrics: 1 below the lowest score of the dataset, -1 for probabilities), `excluded` (left out, and counted next to the metrics: MAE and the epsilon-error) or `scored` (the family has no missing prediction: an empty text, answer, mask or list of boxes is scored as it is). A run reports the samples with a prediction (`n`) and the others (`failures`, `no_face`) either way. |
 | `built_on`, `reference` | The package that computes it, and the function or code it follows. |
 | `aliases` | Other names in papers. |
 
@@ -74,27 +76,27 @@ next step of [#485](https://github.com/tysirai/tysirai/issues/485).
 |---|---|---|---|---|---|---|---|
 | `one_minus_ned` | `one_minus_ned` | text | higher | share | yes | scored | rapidfuzz |
 | `word_accuracy` | `word_accuracy` | text | higher | share | yes | scored | the standard library |
-| `class_accuracy` | `class_accuracy` | number | higher | share | no | excluded | numpy |
-| `cs` | `cs@([1-9][0-9]?)` | number | higher | share | no | excluded | numpy |
+| `class_accuracy` | `class_accuracy` | number | higher | share | no | wrong | numpy |
+| `cs` | `cs@([1-9][0-9]?)` | number | higher | share | no | wrong | numpy |
 | `epsilon_error` | `epsilon_error` | number | lower | score | no | excluded | numpy |
 | `mae` | `mae` | number | lower | target | yes | excluded | numpy |
-| `one_off` | `one_off` | number | higher | share | no | excluded | numpy |
-| `accuracy` | `accuracy` | binary, multiclass | higher | share | no | excluded | numpy |
-| `f1` | `f1` | binary | higher | share | no | excluded | numpy |
-| `f1_macro_by` | `f1_macro_by` | binary | higher | share | no | excluded | numpy |
-| `precision` | `precision` | binary | higher | share | no | excluded | numpy |
-| `recall` | `recall` | binary | higher | share | no | excluded | numpy |
-| `specificity` | `specificity` | binary | higher | share | no | excluded | numpy |
-| `auroc` | `auroc` | multiclass | higher | share | no | excluded | scikit-learn |
-| `balanced_accuracy` | `balanced_accuracy` | multiclass | higher | share | no | excluded | numpy |
-| `f1_macro` | `f1_macro` | multiclass | higher | share | no | excluded | numpy |
-| `quadratic_kappa` | `quadratic_kappa` | multiclass | higher | score | no | excluded | scikit-learn |
-| `auroc_class` | `auroc_(?!mean$)[a-z0-9_]+` | multilabel | higher | share | no | excluded | scikit-learn |
-| `auroc_mean` | `auroc_mean` | multilabel | higher | share | no | excluded | scikit-learn |
+| `one_off` | `one_off` | number | higher | share | no | wrong | numpy |
+| `accuracy` | `accuracy` | binary, multiclass | higher | share | no | wrong | numpy |
+| `f1` | `f1` | binary | higher | share | no | wrong | numpy |
+| `f1_macro_by` | `f1_macro_by` | binary | higher | share | no | wrong | numpy |
+| `precision` | `precision` | binary | higher | share | no | wrong | numpy |
+| `recall` | `recall` | binary | higher | share | no | wrong | numpy |
+| `specificity` | `specificity` | binary | higher | share | no | wrong | numpy |
+| `auroc` | `auroc` | multiclass | higher | share | no | lowest | scikit-learn |
+| `balanced_accuracy` | `balanced_accuracy` | multiclass | higher | share | no | wrong | numpy |
+| `f1_macro` | `f1_macro` | multiclass | higher | share | no | wrong | numpy |
+| `quadratic_kappa` | `quadratic_kappa` | multiclass | higher | score | no | wrong | scikit-learn |
+| `auroc_class` | `auroc_(?!mean$)[a-z0-9_]+` | multilabel | higher | share | no | lowest | scikit-learn |
+| `auroc_mean` | `auroc_mean` | multilabel | higher | share | no | lowest | scikit-learn |
 | `ap_wider_face` | `ap(@[a-z][a-z0-9_]*)?` | detection | higher | share | no | scored | numpy |
-| `eer` | `eer` | verification | lower | share | no | excluded | numpy |
-| `eer_roc` | `eer_roc` | verification | lower | share | no | excluded | numpy |
-| `tar_at_far` | `tar@far([1-9][0-9]?)` | verification | higher | share | no | excluded | numpy |
+| `eer` | `eer` | verification | lower | share | no | lowest | numpy |
+| `eer_roc` | `eer_roc` | verification | lower | share | no | lowest | numpy |
+| `tar_at_far` | `tar@far([1-9][0-9]?)` | verification | higher | share | no | lowest | numpy |
 | `dice` | `dice` | segmentation | higher | share | no | scored | numpy |
 | `hd95` | `hd95` | segmentation | lower | pixels | no | scored | scipy |
 | `iou` | `iou` | segmentation | higher | share | no | scored | numpy |

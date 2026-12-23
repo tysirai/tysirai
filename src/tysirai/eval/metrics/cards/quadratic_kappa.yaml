@@ -1,6 +1,6 @@
 metric: metric/1
 name: quadratic_kappa
-version: 1
+version: 2
 title: Cohen's kappa with quadratic weights
 definition: Cohen's kappa of the predicted classes against the labels with quadratic weights, for ordered
   classes; undefined with one class only.
@@ -12,7 +12,7 @@ range:
 - -1
 - 1
 aggregate: pooled
-missing: excluded
+missing: wrong
 built_on: scikit-learn
 reference: scikit-learn cohen_kappa_score
 aliases:

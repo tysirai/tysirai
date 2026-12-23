@@ -114,7 +114,9 @@ def test_build_writes_rows_and_predictions_without_labels(env: dict[str, Any]) -
         "source": "[CITATION NEEDED]", "license": "unknown", "redistribution": "unstated",
         "commercial": "unstated", "resample_unit": "sample",
     }  # fmt: skip
-    assert board["statistics"]["method"].endswith("no correction for multiple comparisons")
+    assert "corrected with Holm's method" in board["statistics"]["method"]
+    assert board["statistics"]["method"].endswith("is shown but not ranked")
+    assert row["ranked"] is True and row["rank_group"] == 1
     assert row["coverage"] == {"A": [4, 4], "B": [3, 3]}
     low, high = row["ci"]
     assert low <= row["primary"] <= high and row["rank_group"] == 1
@@ -300,6 +302,65 @@ def test_rows_are_ranked_by_the_primary_value(env: dict[str, Any]) -> None:  # n
         "toy",
         "worse",
     ]
+
+
+def test_a_row_below_the_coverage_is_shown_and_not_ranked(env: dict[str, Any]) -> None:  # noqa: F811
+    from tysirai.runs.leaderboard import build as module
+
+    as_published(env)
+    better = run(env)
+    second = {**CARD, "name": "lab/worse"}
+    env["model"].loaded_from = "lab/worse@v1"
+    env["model"].provenance = {**env["model"].provenance, "name": "lab/worse@v1"}
+    with torch.no_grad():
+        env["model"].executor.state_dict()["nodes.reader.shift"].add_(1.0)
+    worse = run(env)
+    cards = {
+        "lab/toy@v1": PublishedModel(ModelCard.parse(CARD), dict(FILES)),
+        "lab/worse@v1": PublishedModel(ModelCard.parse(second), dict(FILES)),
+    }
+    real = module._coverage
+    calls: list[int] = []
+
+    def coverage(family: str, values: Any) -> list[int]:
+        calls.append(1)
+        answered, total = real(family, values)
+        return [answered, total] if len(calls) <= 2 else [answered - 1, total]  # the second row
+
+    card_for = module.card_for
+
+    def excluding(family: str, name: str) -> Any:  # the toy metric scores every sample
+        return card_for(family, name).model_copy(update={"missing": "excluded"})
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "_coverage", coverage)
+        patch.setattr(module, "card_for", excluding)
+        board = spec(models=["lab/worse@v1", "lab/toy@v1"])
+        rows = build(env, env["tmp"] / "board", board, models=cards.__getitem__).rows
+    assert [r["run"] for r in rows] == [better.id, worse.id]
+    assert [(r["ranked"], r["rank"], r["rank_group"]) for r in rows] == [
+        (True, 1, 1),
+        (False, None, None),
+    ]
+    assert len(rows[1]["ci"]) == 2  # shown with its value and interval
+
+
+def test_runs_scored_with_another_card_version_are_refused(env: dict[str, Any]) -> None:  # noqa: F811
+    from tysirai.runs.leaderboard import build as module
+
+    as_published(env)
+    run(env)
+    card_for = module.card_for
+
+    def newer(family: str, name: str) -> Any:  # a later card of a shown metric, not the primary
+        card = card_for(family, name)
+        later = card.model_copy(update={"version": card.version + 1})
+        return later if name == "one_minus_ned" else card
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "card_for", newer)
+        with pytest.raises(BoardError, match="one_minus_ned@1, not the installed one_minus_ned@2"):
+            build(env, env["tmp"] / "board")
 
 
 def test_an_unrelated_output_folder_is_not_replaced(env: dict[str, Any]) -> None:  # noqa: F811

@@ -128,3 +128,51 @@ def test_rows_without_a_common_sample_name_the_rows() -> None:
 def test_clusters_need_one_entry_per_dataset() -> None:
     with pytest.raises(ValueError, match="one cluster list"):
         mean_of_means_ci([[1.0, 0.0], [1.0]], clusters=[None])
+
+
+def test_holm_rejects_in_step_down_order() -> None:
+    from tysirai.eval.stats import _holm
+
+    # m = 3: 0.01 <= 0.05/3, 0.02 <= 0.05/2, 0.04 <= 0.05/1, all rejected; 0.03 then 0.06 stops
+    assert _holm([0.04, 0.01, 0.02], 0.05) == [True, True, True]
+    assert _holm([0.01, 0.03, 0.06], 0.05) == [True, False, False]
+    assert _holm([0.02, 0.02, 0.02], 0.05) == [False, False, False]  # 0.02 > 0.05/3
+
+
+def test_holm_groups_compare_with_the_leader_of_the_group_before() -> None:
+    from tysirai.eval.stats import holm_groups
+
+    # rows 0, 1 alike; row 2 far from both; row 3 alike to row 2
+    far = {(0, 1): 0.9, (0, 2): 1e-6, (0, 3): 1e-6, (1, 2): 1e-6, (2, 3): 0.9, (1, 3): 1e-6}
+    asked: list[tuple[int, int]] = []
+
+    def p_value(leader: int, i: int) -> float:
+        asked.append((leader, i))
+        return far[(leader, i)]
+
+    assert holm_groups(4, p_value, 0.05) == [1, 1, 2, 2]
+    assert (2, 3) in asked  # row 3 is compared with row 2, which leads its group
+
+
+def test_holm_keeps_together_what_one_test_alone_would_split() -> None:
+    from tysirai.eval.stats import holm_groups
+
+    # p = 0.03 for every row against row 0: significant alone (2 rows), not after Holm (6 rows)
+    assert holm_groups(2, lambda leader, i: 0.03, 0.05) == [1, 2]
+    assert holm_groups(6, lambda leader, i: 0.03, 0.05) == [1] * 6
+
+
+def test_holm_groups_that_cycle_keep_only_the_splits_of_every_pass() -> None:
+    from tysirai.eval.stats import holm_groups
+
+    # leaders 0, 0: rows 1 and 2 split; then leaders 0, 1: nothing splits; and back again
+    p = {(0, 1): 0.03, (0, 2): 0.0, (1, 2): 0.5}
+    assert holm_groups(3, lambda leader, i: p[(leader, i)], 0.05) == [1, 1, 1]
+
+
+def test_bootstrap_p_value_is_two_sided() -> None:
+    from tysirai.eval.stats import _p_value
+
+    assert _p_value(np.full(100, 0.5)) == 0.0
+    assert _p_value(np.array([-1.0, 1.0] * 50)) == 1.0
+    assert _p_value(np.array([np.nan, np.nan])) == 1.0
