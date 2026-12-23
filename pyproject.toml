@@ -115,7 +115,9 @@ explicit = true
 
 [tool.uv]
 # FiftyOne (ui) needs OpenCV < 5; the face nodes run on OpenCV 4.14 or 5 (#447). The lock keeps
-# face on OpenCV 5, on which the published face results were made; pip installs both together
+# face on OpenCV 5, on which the published face results were made: cv2.warpAffine, which crops the
+# faces of the age board, gives other pixels on 4.14 (#545; a test checks the lock). pip installs
+# both together
 conflicts = [[{ extra = "face" }, { extra = "ui" }]]
 
 [tool.uv.sources]
