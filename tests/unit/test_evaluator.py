@@ -601,7 +601,7 @@ def test_overrides_change_the_graph_not_the_weights(env: dict[str, Any]) -> None
     as_float = evaluate(two, env["protocol"], overrides={"reader.offset": 1.0}, **_options(env))
     assert as_float.record["model"]["overrides"] == {"reader.offset": 1.0}  # 1.0 is another graph
     assert as_float.id != unchanged.id
-    with pytest.raises(ValueError, match="does not take the argument 'bogus'"):
+    with pytest.raises(ValueError, match="argument 'bogus'"):
         evaluate(two, env["protocol"], overrides={"spare.bogus": 1}, **_options(env))
     with pytest.raises(ValueError, match="overrides apply to a model given by name"):
         run(env, overrides={"reader.offset": 1})

@@ -36,6 +36,7 @@ models:
 | `protocols` | In place of `protocol`, for a board on several protocols: a list of `{ref, average}`, in table order. `average: false` shows the datasets of a protocol without counting them in the primary value (default `true`). |
 | `primary` | The metric that ranks the rows, and its aggregation. `mean_over_datasets`: the unweighted mean over the datasets of the averaged groups of the averaged protocols. `mean_over_protocols`: the unweighted mean over the averaged protocols of the mean over their averaged datasets, so a protocol with five test sets weighs as one with one. The rows are ranked highest first, or lowest first for an error metric (`mae`, `epsilon_error`). |
 | `data_variant` | Optional: only runs that read every dataset from this variant of its card make rows (for example `release`, the official images). |
+| `sample_ids` | Optional: `sha256` publishes each prediction with the SHA-256 (hex) of `<card name>/<sample id>` in place of the sample id, for datasets whose file names hold labels (`UTKFace-Age/part1/10_0_0_20170104013211746.jpg`). The run store keeps the file names; anyone with the release computes the same ids (`python -m tysirai.packs.age.ids <card> <root>` for the age cards, which prints each path as a JSON string). |
 | `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
 | `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). |
 
@@ -91,7 +92,7 @@ be read is reported and skipped.
 are null for a row that is not ranked, item 15), `model`, `version`, `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
 version that made the run), `revision` (the host revision of the model), `primary`, `average`
 (each metric over the averaged datasets, with the weights of the aggregation), `groups` (the group averages of the protocol; on a board with `protocols`, per protocol name the mean of its averaged datasets),
-`datasets` (per dataset: `n` and each metric), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
+`datasets` (per dataset: `n`, each metric, and the groups the run scored: `mae_by_group`, `mae_by_layer`), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
 FLOPs and the counter that measured them), and from the model card: `task`, `type` (the model
 type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
 `year`, `code` and `licenses`. `arxiv` and `year` are read from the free-text `paper` of the
@@ -247,7 +248,10 @@ snapshot tag, so a new snapshot appears without a change of code. Its tabs:
    year, paper and license; "Show every test set" adds one column per dataset, whose header
    links to the dataset card.
 2. **Per dataset**: the models ranked on one test set, with the sample count, the board rank
-   and a link to the dataset card.
+   and a link to the dataset card. On the age board, also the MAE by group of the test set,
+   with a selector: the age groups (`mae_by_group` of the row) and each layer of
+   `mae_by_layer` (gender, race), each cell with the images scored in the group. The view is
+   hidden when no row of the test set has groups.
 3. **Datasets**: the test sets of the protocol from `datasets` of `board.json`: name (a link
    to the card on Hugging Face), title, group, split, samples, whether it is averaged, paper,
    year, source, license, and whether the terms allow redistribution and commercial use.

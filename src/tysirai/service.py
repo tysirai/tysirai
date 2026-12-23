@@ -83,13 +83,15 @@ def _untrusted(doc: Any, trust_code: bool) -> str | None:
     """The refusal of a graph that names code outside the registered node types and plain
     `torch.nn` classes, checked before building it: resolving such a type imports it."""
     from tysirai.core.model import untrusted_types
+    from tysirai.core.registry import REGISTRY
 
     risky = [] if trust_code else untrusted_types(doc)
     if not risky:
         return None
+    typos = "".join(REGISTRY.close_names(t.partition("@")[0]) for t in risky)  # a misspelled type
     return (
         f"the graph names code that building it would run: {risky}; "
-        "review it, then pass trust_code (--trust-code) if you trust it"
+        f"review it, then pass trust_code (--trust-code) if you trust it{typos}"
     )
 
 
@@ -307,6 +309,21 @@ def data_list() -> list[dict[str, Any]]:
 # --- evaluation and training --------------------------------------------------------------
 
 
+def _check_device(device: str | None) -> None:
+    """Refuse a device name that PyTorch does not know, as a usage error."""
+    if device is None:
+        return
+    from tysirai.devices import as_device
+
+    try:
+        as_device(device)
+    except (RuntimeError, ValueError) as exc:
+        raise UsageError(
+            f"unknown device {device!r}: use cpu, cuda, npu, xpu or mps, with an index if "
+            "there are several (cuda:1)"
+        ) from exc
+
+
 def evaluate(
     name: str,
     protocol: str,
@@ -324,6 +341,7 @@ def evaluate(
     """Evaluate a model on a protocol; the run is written to the run store (or reused). Gives
     `id`, `reused`, `path` and `metrics`, or `complete: false` for a shard of a run not complete
     yet. A withdrawn dataset is refused unless `allow_withdrawn`."""
+    _check_device(device)
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import ScanError
     from tysirai.catalog.tiers import CatalogError
@@ -370,6 +388,7 @@ def benchmark_latency(
     trust_code: bool = False,
 ) -> dict[str, Any]:
     """Time a model one image at a time: latency and peak memory."""
+    _check_device(device)
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import ScanError
     from tysirai.catalog.tiers import CatalogError
@@ -440,6 +459,7 @@ def train(
 ) -> str:
     """Train the model of a recipe (the train extra); returns the folder of the model. A
     withdrawn dataset is refused unless `allow_withdrawn`."""
+    _check_device(device)
     from pydantic import ValidationError
 
     from tysirai.core.model import UntrustedCodeError
@@ -486,6 +506,7 @@ def run(
     """Run a pipeline file: its source, its graph and its sinks. In `stream` mode, `commands`
     gives the live commands (`pause`, `resume`, `set NODE.ARG VALUE`, pack commands). Returns the
     counts of items read, processed, skipped and paused. `stop`, when set, ends the run."""
+    _check_device(device)
     from pydantic import ValidationError
 
     from tysirai.core.model import UntrustedCodeError
@@ -507,7 +528,7 @@ def run(
 
 
 def doctor(
-    stack: Path,
+    stack: Path | None,
     *,
     device: str | None = None,
     slots: dict[str, str] | None = None,
@@ -517,7 +538,8 @@ def doctor(
     place: dict[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     """Check this machine and a stack before a run: one check per area, with its `status`
-    (ok, warn, fail) and a fix. Nothing changes, except downloads into the caches."""
+    (ok, warn, fail) and a fix; without a stack, the machine and the versions only. Nothing
+    changes, except downloads into the caches."""
     from tysirai.doctor import diagnose
 
     checks = diagnose(

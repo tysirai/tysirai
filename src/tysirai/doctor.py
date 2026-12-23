@@ -274,8 +274,24 @@ def _output() -> Check:
     return Check("output", "ok", "an MP4 video (mp4v) can be written")
 
 
+def _versions() -> Check:
+    """The versions a bug report needs: tysirai, the catalog in use, the main libraries."""
+    from tysirai import __version__
+    from tysirai.catalog.source import status
+    from tysirai.runs.provenance import LIBRARIES, _version
+
+    found = ", ".join(f"{n} {v}" for n in LIBRARIES[1:] if (v := _version(n)) is not None)
+    try:
+        catalog = status(latest=False)["in_use"] or "not fetched yet"
+    except Exception:  # a bad TYSIRAI_CATALOG must not hide the other checks
+        # the error is not printed: the setting may hold a token, and this line goes in reports
+        detail = f"tysirai {__version__}, catalog unreadable; {found}"
+        return Check("versions", "warn", detail, "check TYSIRAI_CATALOG: tysirai catalog status")
+    return Check("versions", "ok", f"tysirai {__version__}, catalog {catalog}; {found}")
+
+
 def diagnose(
-    stack: str | Path | Mapping[str, Any],
+    stack: str | Path | Mapping[str, Any] | None,
     *,
     device: str | None = None,
     slots: Mapping[str, str] | None = None,
@@ -302,6 +318,9 @@ def diagnose(
     else:
         checks = _machine(device)
         usable = checks[-1].status != "fail"
+    checks.append(_versions())
+    if stack is None:
+        return checks
     if isinstance(stack, Mapping):  # a copy: the caller may change its mapping meanwhile
         stack = copy.deepcopy(dict(stack))
     else:  # one read: the graph, the build and the placement agree

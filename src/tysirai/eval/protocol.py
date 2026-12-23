@@ -43,6 +43,7 @@ Built on: pydantic, pyyaml.
 
 from __future__ import annotations
 
+import difflib
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -103,7 +104,7 @@ Metric = Annotated[
 ]
 ADDED_FIELDS = (
     "target_std", "prefix", "clip", "age_groups", "classes", "detection", "verification",
-    "binary", "multilabel", "vqa", "multiclass",
+    "binary", "multilabel", "vqa", "multiclass", "by_layers",
 )  # fmt: skip
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
@@ -319,6 +320,9 @@ class Protocol(_Strict):
     age_groups: list[int] = Field(default_factory=list)
     """Edges of the age groups of `mae_by_age_group`, increasing: `[0, 13, 20, 30]` gives
     0-12, 13-19, 20-29 and 30+."""
+    by_layers: list[NonEmpty] = Field(default_factory=list)
+    """Layers of the datasets whose values split the MAE (`mae_by_layer`), for example
+    `[gender, race]`; a sample without a value is in no group. Numeric metrics only."""
     detection: Detection | None = None
     """Detection metrics: the score and validity outputs of the model."""
     classes: list[int] = Field(default_factory=list)
@@ -379,6 +383,10 @@ class Protocol(_Strict):
             problems.append("clip, age_groups and target_std are for numeric metrics")
         if self.clip is not None and self.clip[0] >= self.clip[1]:
             problems.append(f"clip: {list(self.clip)} is not an interval")
+        if self.by_layers and (self.family != "number" or "mae" not in self.metrics):
+            problems.append("by_layers: only for numeric metrics with mae")
+        if len(set(self.by_layers)) != len(self.by_layers):
+            problems.append("by_layers: a layer is repeated")
         if self.age_groups != sorted(set(self.age_groups)):
             problems.append("age_groups: the edges must increase")
         if self.classes != sorted(set(self.classes)):
@@ -605,7 +613,8 @@ class Protocol(_Strict):
             key = None if self.verification is None else self.verification.key
             kind = None if self.vqa is None else self.vqa.kind
             by = None if self.binary is None else self.binary.by
-            for layer in (self.target, self.target_std, *self.subsets, key, kind, by):
+            layers = (self.target, self.target_std, *self.subsets, *self.by_layers, key, kind, by)
+            for layer in layers:
                 if layer is not None and layer not in card.layers:
                     problems.append(f"{entry.name}: {card.name} has no layer {layer!r}")
             media = (
@@ -633,6 +642,7 @@ class Protocol(_Strict):
         *,
         found: list[bool] | None = None,
         stds: list[float] | None = None,
+        layers: dict[str, list[Any]] | None = None,
     ) -> NumberScores:
         """Scores of one dataset with numeric metrics (see `score_numbers`)."""
         from tysirai.eval.metrics.regression import score_numbers
@@ -640,6 +650,7 @@ class Protocol(_Strict):
         return score_numbers(
             predictions, labels, metrics=self.metrics, found=found, stds=stds,
             groups=self.age_groups or None, clip=self.clip, classes=self.classes or None,
+            layers=layers,
         )  # fmt: skip
 
     def score_detections(
@@ -881,7 +892,13 @@ def load_protocol(name: str) -> Protocol:
     root, catalog = current()  # one state: the name always matches the folder
     path = protocol_path(name, root)
     if not path.is_file():
-        raise ProtocolError([f"protocol {name} not found"])
+        known = [
+            f"{f.parent.name}/{f.stem.rsplit('-', 1)[0]}@{f.stem.rsplit('-', 1)[-1]}"
+            for f in (root / "protocols").glob("*/*.yaml")
+        ]
+        close = difflib.get_close_matches(name, known, n=3)
+        hint = f"; did you mean {', '.join(close)}?" if close else ""
+        raise ProtocolError([f"protocol {name} not found{hint}"])
     protocol = Protocol.load(path)
     if protocol.ref != name:
         raise ProtocolError([f"{path.name} describes {protocol.ref}, not {name}"], str(path))

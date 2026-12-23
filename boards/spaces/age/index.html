@@ -50,6 +50,18 @@
       <a id="dataset-card" target="_blank" rel="noopener" hidden>Dataset card</a>
     </div>
     <div id="dataset-table" class="table-wrap"></div>
+    <div id="groups-body" hidden>
+      <h2>MAE by group</h2>
+      <p>
+        The MAE of each model on each group of the test set: the age groups of the protocol,
+        and the values of a layer of the dataset card (gender, race) where the runs record it.
+        In brackets, the images scored in the group.
+      </p>
+      <div class="controls">
+        <label>Groups <select id="groups-by"></select></label>
+      </div>
+      <div id="groups-table" class="table-wrap"></div>
+    </div>
   </section>
 
   <section id="tab-datasets" role="tabpanel" hidden>
@@ -60,6 +72,10 @@
       official releases. The sample ids of the predictions are the file names of the releases;
       for UTKFace, FG-NET and CACD these names hold the age, and for UTKFace the gender and race
       codes (except four names of the release, which miss a field) and for CACD the name of the person.
+      From the next snapshot on, the ids are the SHA-256 of the card name and the file name
+      (<code>UTKFace-Age/part1/10_0_0_20170104013211746.jpg</code>), which anyone with the release
+      can compute (<code>python -m tysirai.packs.age.ids tysirai/UTKFace-Age@v1 &lt;folder of the release&gt;</code>); the earlier snapshots keep the
+      file names.
     </p>
     <div id="datasets-table" class="table-wrap"></div>
   </section>
@@ -100,7 +116,7 @@
         score), so a small difference is not shown as a win.</li>
       <li><strong>Predictions.</strong> Published for every row, without label files: the labels
         belong to the datasets. The sample ids are the file names of the releases, which hold
-        labels for some datasets (see Datasets). With local copies of the releases, anyone can score them again.</li>
+        labels for some datasets; from the next snapshot on, their SHA-256 (see Datasets). With local copies of the releases, anyone can score them again.</li>
       <li><strong>Editions.</strong> <code>live</code> is the main branch of the results. A snapshot
         (<code>2026.1</code>, ...) is a tag: it fixes the models, the runs and the predictions, and
         it is what should be cited.</li>

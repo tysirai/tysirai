@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from tysirai.runs.leaderboard import (
     build_board,
     paper_links,
 )
+from tysirai.runs.leaderboard.build import hashed_id
 from tysirai.runs.store import RunStore
 
 FILES = {"config.json": "a" * 64, "model.safetensors": "b" * 64}
@@ -493,6 +495,27 @@ def test_copies_of_one_run_in_two_stores(env: dict[str, Any]) -> None:  # noqa: 
         )
         first = (out / "predictions/lab/toy/v1/A.jsonl").read_text(encoding="utf-8").splitlines()[0]
         assert json.loads(first)["prediction"].endswith("!")  # the later copy, in both orders
+
+
+def test_hashed_sample_ids_replace_the_file_names(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    plain = env["tmp"] / "plain"
+    build(env, plain)
+    assert (
+        "sample_ids" not in json.loads((plain / "board.json").read_text(encoding="utf-8"))["spec"]
+    )
+    out = env["tmp"] / "hashed"
+    build(env, out, spec(sample_ids="sha256"))
+    lines = (out / "predictions/lab/toy/v1/B.jsonl").read_text(encoding="utf-8").splitlines()
+    want = hashlib.sha256(b"Toy-STR/b/2").hexdigest()
+    assert hashed_id("lab/Toy-STR@v1", "b/2") == want
+    assert json.loads(lines[2]) == {"sample_id": want, "prediction": "DOG"}
+    assert "b/2" not in "".join(lines)
+    assert (
+        json.loads((out / "board.json").read_text(encoding="utf-8"))["spec"]["sample_ids"]
+        == "sha256"
+    )
 
 
 def test_two_versions_keep_their_own_predictions(env: dict[str, Any]) -> None:  # noqa: F811
