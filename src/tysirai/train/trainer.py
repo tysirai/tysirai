@@ -29,7 +29,10 @@ Under `accelerate launch` the run is data parallel (DDP): `batch_size` is the gl
 a step, each process takes its own slice of it, and the gradients are averaged, so the steps
 and the learning rate do not depend on the number of processes. `device_batch_size` splits
 the slice of a process into smaller batches whose gradients are accumulated. The main process
-writes the files; every process validates the same rows.
+writes the files; every process validates the same rows. Launched with FSDP2
+(`accelerate launch --use_fsdp --fsdp_version 2`), the weights and the optimizer state are
+sharded over the processes; the checkpoints and the model are gathered and written whole, as
+by a run on one process.
 
 The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the
 random states, so a run stopped and resumed (`resume=True`) gives the same steps as a run
@@ -130,6 +133,7 @@ def train(
         raise TrainingError("seed replaces the seed of a pairs/1 recipe only; edit the recipe")
     from accelerate import Accelerator, DataLoaderConfiguration, DistributedDataParallelKwargs
     from accelerate.state import AcceleratorState
+    from accelerate.utils import DistributedType
 
     say = progress or (lambda message: None)
     recipe = recipe if isinstance(recipe, Recipe) else Recipe.load(recipe)
@@ -173,6 +177,7 @@ def train(
         # a node off the path of the loss has weights without gradients
         kwargs_handlers=[DistributedDataParallelKwargs(find_unused_parameters=True)],
     )
+    fsdp = accelerator.distributed_type == DistributedType.FSDP
     main, world, rank = (
         accelerator.is_main_process,
         accelerator.num_processes,
@@ -282,13 +287,16 @@ def train(
     )
     model, optimizer, schedule = accelerator.prepare(wrapped, optimizer, schedule)
     inner: GraphModel = accelerator.unwrap_model(model).model
+    if fsdp:
+        _rnn_without_cudnn(inner)
 
     step = 0
     log, val_log = out / "log.jsonl", out / "val.jsonl"
     if resume and (last := checkpoint.latest(ckpt_dir)) is not None:
         step = checkpoint.load(
-            last, inner, optimizer, schedule, accelerator.scaler, process=rank, count=world
-        )
+            last, inner, optimizer, schedule, accelerator.scaler, process=rank, count=world,
+            sharded=model if fsdp else None,
+        )  # fmt: skip
         if main:
             _cut_log(log, step)
             _cut_val(val_log, step)
@@ -391,9 +399,10 @@ def train(
                 if scored:  # logged before the checkpoint of the step: a resume cuts it
                     # shortcut: every process scores all the validation rows, the same way; split
                     # them over the processes when validation time matters
-                    scores = _validate(
-                        inner, checked, recipe, input_name, accelerator, device_batch
-                    )
+                    with _gathered(model) if fsdp else contextlib.nullcontext():
+                        scores = _validate(
+                            inner, checked, recipe, input_name, accelerator, device_batch
+                        )
                     if recipe.select is not None and recipe.select.metric not in scores:
                         raise TrainingError(
                             f"select.metric {recipe.select.metric!r} is not a score of this model; "
@@ -422,6 +431,8 @@ def train(
                         every = gather_object([states])
                     else:
                         every = [states]
+                    # sharded: every process takes part in gathering the whole state
+                    full = checkpoint.full_state(inner, model, optimizer) if fsdp else None
                     if main:
                         checkpoint.save(
                             ckpt_dir,
@@ -432,6 +443,7 @@ def train(
                             accelerator.scaler,
                             accelerator.device,
                             every,
+                            full=full,
                         )
                     accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
                     say(f"step {step}: loss {value:.4f}")
@@ -446,9 +458,15 @@ def train(
         if recipe.select is not None:
             selected = _best(val_log, recipe)
             weights = ckpt_dir / f"step-{selected['step']:09d}" / checkpoint.WEIGHTS
-            inner.load_state_dict(load_file(str(weights)))
+            if not fsdp:
+                inner.load_state_dict(load_file(str(weights)))
             say(f"selected epoch {selected['epoch']} ({recipe.select.metric} "
                 f"{selected[recipe.select.metric]})")  # fmt: skip
+        if fsdp:  # the sharded weights are not whole here: a plain copy takes those of the
+            # checkpoint of the selected step, or of the last one (written at the last step)
+            if selected is None:
+                weights = ckpt_dir / f"step-{step:09d}" / checkpoint.WEIGHTS
+            inner = _plain(inner, recipe, load_file(str(weights)))
         folder = _finish(out, inner, recipe, accelerator.device, blob, total, selected)
         accelerator.wait_for_everyone()
         return folder
@@ -606,7 +624,9 @@ def _check_finite(model: torch.nn.Module, step: int, accelerator: Any) -> None:
     """Raise when a parameter or a persistent buffer of the model is NaN or infinite: such
     weights are never saved. The flags of the processes are summed, so all of them raise
     together and none waits for another at a barrier."""
-    saved = [t for t in model.state_dict().values() if t.is_floating_point()]
+    # sharded (FSDP2): each process checks its own shards, the sum below covers them all
+    states = (getattr(t, "to_local", lambda t=t: t)() for t in model.state_dict().values())
+    saved = [t for t in states if t.is_floating_point()]
     bad = torch.zeros((), device=accelerator.device)
     if saved:
         bad = (~torch.stack([torch.isfinite(t).all() for t in saved])).sum().float().to(bad)
@@ -614,6 +634,47 @@ def _check_finite(model: torch.nn.Module, step: int, accelerator: Any) -> None:
         bad = accelerator.reduce(bad, reduction="sum")
     if bad.item():
         raise TrainingError(f"step {step}: some weights are not finite (NaN or infinite)")
+
+
+def _rnn_without_cudnn(model: torch.nn.Module) -> None:
+    """Run the recurrent layers of a model sharded with FSDP2 without cuDNN.
+
+    Measured on torch 2.16: with cuDNN, an LSTM of a sharded model computes with weights other
+    than its gathered ones after the first step, while without cuDNN it does not (#395)."""
+    # shortcut: slower recurrent layers under FSDP2; drop when a torch release fixes cuDNN RNNs
+    for module in model.modules():
+        if isinstance(module, torch.nn.RNNBase):
+            module.forward = functools.partial(_without_cudnn, module.forward)
+
+
+def _without_cudnn(forward: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    with torch.backends.cudnn.flags(enabled=False):
+        return forward(*args, **kwargs)
+
+
+@contextlib.contextmanager
+def _gathered(module: torch.nn.Module) -> Any:
+    """Hold the whole weights of a module sharded with FSDP2 on every process, for a forward
+    pass that bypasses the hooks of the root module (validation calls the executor)."""
+    from torch.distributed.fsdp import FSDPModule
+
+    units = [m for m in module.modules() if isinstance(m, FSDPModule)]
+    for unit in units:
+        unit.unshard()
+    try:
+        yield
+    finally:
+        for unit in units:
+            unit.reshard()
+
+
+def _plain(model: GraphModel, recipe: Recipe, weights: dict[str, Any]) -> GraphModel:
+    """An unsharded copy of the training model `model` (its executor also returns the loss
+    scores), with the whole `weights`."""
+    plain = GraphModel(model.document)
+    plain.executor = Executor(plain.graph, extra_outputs=[recipe.loss.logits])
+    plain.load_state_dict(weights)
+    return plain
 
 
 def git_blob(data: bytes) -> str:

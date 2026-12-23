@@ -54,7 +54,13 @@ Every pack has a status. A **maintained** pack is checked again after every brea
 
 A pack is archived only by a decision of the maintainer, listed in `CHANGELOG.md`.
 
-## 6. Version 1.0
+## 6. Training on several GPUs and machines
+
+1. Supported in 0.1.x: data parallel training (DDP) on the GPUs of one machine, and FSDP2 sharding on them, under `accelerate launch` ([training](../guides/training.md), Section 3.1). The checkpoints and the model have the same format whatever the launch.
+2. Checked, not supported: several machines. The only check runs two accelerate nodes on one machine, which gave the same steps as two processes on one machine; runs on separate hosts are untested.
+3. Not supported: a resume on separate hosts without a run folder shared by all of them, a resume of a DDP run under FSDP2 or the reverse, FSDP2 on CPUs, and DeepSpeed, tensor or pipeline parallelism.
+
+## 7. Version 1.0
 
 Version 1.0 freezes four contracts, under the rules of Sections 2 and 3:
 

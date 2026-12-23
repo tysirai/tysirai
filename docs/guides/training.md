@@ -175,6 +175,38 @@ accelerate launch --multi_gpu --num_processes 4 -m tysirai train recipe.yaml --o
 4. Every process draws its own random numbers (dropout, for example), from the seed plus its process index. A checkpoint keeps the random states of every process, so a run on several processes resumes exactly when it resumes on the same number of processes, each seeing the same GPUs; on another number it continues with a warning, and its random draws differ from those of an uninterrupted run. A process that sees fewer GPUs than when the checkpoint was written restores the random states of the GPUs it has, with a warning.
 5. Batch normalization and dropout depend on how a step is split. Batch normalization computes its statistics on the rows of one forward pass: per process, and per pass with `device_batch_size`; they are not synchronized. Dropout draws its masks from the random numbers of the process that runs the pass, so the rows of a split step get other masks than in one pass. A model with either (CRNN has batch normalization, the `videomae-mlp` head has dropout) gives other steps on several GPUs or with `device_batch_size` than in one pass on one GPU; a model with neither gives the same steps.
 
+#### 3.1.1 Sharded weights (FSDP2)
+
+A model whose weights, gradients and optimizer state do not fit on one GPU is sharded over the processes with FSDP2:
+
+```bash
+accelerate launch --use_fsdp --fsdp_version 2 --num_processes 4 -m tysirai train recipe.yaml --out runs/crnn
+```
+
+1. The steps are those of DDP on the same GPUs, up to floating-point rounding: the same global batch, the same slices and the same averaged gradients. A run stopped and resumed gives the same steps as a run that was never stopped, as in Section 3. The default wrapping of accelerate (`--fsdp_auto_wrap_policy NO_WRAP`) shards the whole model as one unit; it is the only policy checked.
+2. The checkpoints and the model are written whole by the main process: all processes gather the weights and the optimizer state at each checkpoint, so `model/` and `checkpoints/step-<N>/model.safetensors` are read as those of a run on one GPU. The optimizer state of the checkpoint is keyed by parameter name; a run is resumed with the same kind of launch (FSDP2 or not) it was started with.
+3. A resume reads the whole checkpoint on every process, and each keeps its shard.
+4. Validation gathers the whole weights on every process for the validation pass, then shards them again.
+5. The recurrent layers (`torch.nn.LSTM`, `GRU`, `RNN`) run without cuDNN under FSDP2, so they are slower than under DDP. With cuDNN, an LSTM of a sharded model computed with stale weights after the first step (torch 2.16, #395).
+6. FSDP2 under accelerate shards on GPUs only; a launch on CPUs runs DDP.
+
+#### 3.1.2 Several machines
+
+The same recipe runs on several machines with one `accelerate launch` per machine. With two machines of 4 GPUs each, run on the first one (`HOST` is the address of the first machine):
+
+```bash
+accelerate launch --multi_gpu --num_machines 2 --machine_rank 0 --num_processes 8 \
+  --main_process_ip HOST --main_process_port 29500 -m tysirai train recipe.yaml --out runs/crnn
+```
+
+and the same command with `--machine_rank 1` on the second. `--num_processes` counts the processes of all machines, and `batch_size` is still the global batch of a step.
+
+1. Only the main process (rank 0, on the first machine) writes the log, the checkpoints and the model. The other machines create the empty output folder and write nothing in it.
+2. Every process draws its random numbers from the seed plus its global rank, so no two processes of the run share a seed.
+3. Every machine reads the data itself: each needs the datasets of the recipe, from the Hub or as local copies found by `tysirai data scan` on that machine ([datasets](data.md)), since the registry of local copies is per machine.
+4. A resume reads the checkpoint on every process and the run folder on every machine, so it needs one run folder shared by all machines (a network file system). Without one, run without interruption, or copy the run folder of the main process to every machine before `--resume`.
+5. A model to start from (`init` with a hosted model) is fetched by each machine into its own cache.
+
 ### 3.2 Training curves in MLflow
 
 With the `mlflow` extra, `--track mlflow` also logs the curves of a `recipe/1` run to [MLflow](https://mlflow.org/), which shows them in its own UI on a port (5000 by default):
@@ -193,7 +225,7 @@ mlflow ui --port 5000 --backend-store-uri sqlite:///$HOME/.tysirai/mlflow.db   #
 
 ## 4. Limits of this version
 
-1. Several GPUs run data parallel (DDP) only: FSDP comes later (#395).
+1. Several GPUs run data parallel (DDP) or sharded with FSDP2 (Section 3.1.1). Several machines were checked only as two accelerate nodes on one machine (Section 3.1.2): runs on separate hosts are untested.
 2. Augmentation in the recipe changes the image only: the transforms get no boxes, masks or keypoints, since the trainer reads none.
 3. Validation during training scores classes and single values only; evaluate other tasks (text, detection) with `tysirai evaluate file://<out>/model --protocol ...`.
 
