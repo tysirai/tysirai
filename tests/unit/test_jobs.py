@@ -164,3 +164,26 @@ def test_two_slots_run_two_jobs_at_once(home: Path) -> None:
         assert wait(job["id"], ("done", "failed"))["state"] == "done"  # it took the other
     with pytest.raises(UsageError, match="slots"):
         jobs.start("catalog_refresh", slots=0)
+
+
+def test_a_file_held_by_another_process_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(jobs.time, "sleep", lambda s: None)
+    calls = []
+
+    def held() -> str:
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError("held")
+        return "read"
+
+    assert jobs._retried(held) == "read" and len(calls) == 3
+
+    calls.clear()
+
+    def always() -> str:
+        calls.append(1)
+        raise PermissionError("held")
+
+    with pytest.raises(PermissionError):
+        jobs._retried(always)
+    assert len(calls) == jobs._ATTEMPTS  # tried to the last attempt
