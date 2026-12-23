@@ -24,6 +24,7 @@ Built on: huggingface_hub.
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import json
 import logging
@@ -105,6 +106,7 @@ class HuggingFaceHost:
         self.api = api if api is not None else HfApi(token=token)
         self.cache = cache if cache is not None else cache_dir() / "hosts" / name
         self.private = private
+        self._models: list[str] | None = None  # the models of the namespace, read once on a miss
 
     def _check_repo(self, repo: str) -> None:
         org, sep, name = repo.partition("/")
@@ -155,13 +157,47 @@ class HuggingFaceHost:
                 return str(tag.target_commit)
         return None
 
+    def _cached_case(self, repo: str) -> str:
+        """`repo` in the case of the one cached folder whose name differs from it only in case.
+
+        The Hub matches names in any case; without this, `tysirai/crnn-str` would be cached
+        apart from `tysirai/CRNN-STR`."""
+        # shortcut: the first spelling cached is kept, not the Hub's; ask model_info for the
+        # canonical id if a run record ever needs it (one more request per load)
+        org, _, name = repo.partition("/")
+        base = self.cache / org
+        names = [p.name for p in base.iterdir() if p.is_dir()] if base.is_dir() else []
+        if name in names:
+            return repo
+        same = [n for n in names if n.casefold() == name.casefold()]
+        return f"{org}/{same[0]}" if len(same) == 1 else repo
+
+    def _close_names(self, repo: str) -> str:
+        """`; did you mean ...` with the published models close to `repo`, or nothing.
+
+        Called only when `repo` is not found; reads the models of the namespace once."""
+        if self._offline():
+            return ""
+        if self._models is None:
+            try:
+                with self._reached(repo):
+                    found = self.api.list_models(author=self.namespace)
+                    self._models = [str(m.id) for m in found]
+            except (HostError, OSError):
+                return ""
+        by_fold = {m.casefold(): m for m in self._models}
+        close = difflib.get_close_matches(repo.casefold(), list(by_fold), n=3)
+        return f"; did you mean {', '.join(by_fold[c] for c in close)}?" if close else ""
+
     def resolve(self, repo: str, version: str | None = None) -> Resolved:
         """Resolve `v1`, `latest` or `None` (latest) to a tagged commit and its files."""
-        # shortcut: the Hub matches names in any case, so `tysirai/crnn-str` is cached apart from
-        # `tysirai/CRNN-STR`; take the id of `model_info` if a run record ever shows such a name
+        self._check_repo(repo)
+        repo = self._cached_case(repo)
         known = self.versions(repo)
         if not known:
-            raise NotFoundError(f"{repo} is not published on host {self.name!r}")
+            raise NotFoundError(
+                f"{repo} is not published on host {self.name!r}{self._close_names(repo)}"
+            )
         if version is None or version == LATEST:
             version = known[-1]
         else:

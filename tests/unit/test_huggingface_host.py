@@ -48,6 +48,11 @@ class _Refs:
 
 
 @dataclass
+class _Model:
+    id: str
+
+
+@dataclass
 class _CommitInfo:
     oid: str
 
@@ -59,6 +64,7 @@ class FakeHub:
     repos: dict[str, list[tuple[str, dict[str, bytes]]]] = field(default_factory=dict)
     tags: dict[str, dict[str, str]] = field(default_factory=dict)
     downloads: int = 0
+    listings: int = 0
 
     def _need(self, repo: str) -> None:
         if repo not in self.repos:
@@ -82,6 +88,10 @@ class FakeHub:
     def list_repo_refs(self, repo: str) -> _Refs:
         self._need(repo)
         return _Refs([_Tag(n, c) for n, c in self.tags[repo].items()])
+
+    def list_models(self, author: str) -> list[Any]:
+        self.listings += 1
+        return [_Model(r) for r in self.repos if r.startswith(f"{author}/")]
 
     def list_repo_files(self, repo: str) -> list[str]:
         return sorted(self._tree(repo, None))
@@ -245,6 +255,39 @@ def test_offline_uses_the_cache(
     resolved = host.resolve("tysirai/toy")
     assert resolved.version == "v1" and resolved.revision
     assert host.fetch(resolved) == folder
+
+
+def test_a_misspelled_model_gets_close_names(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.hosts.huggingface as hfmod
+
+    host.publish(make_folder(tmp_path / "a"), "tysirai/CRNN-STR", "v1")
+    assert host.resolve("tysirai/CRNN-STR").version == "v1"
+    assert hub.listings == 0  # no listing on the way of a model that exists
+    for wrong in ("tysirai/CRNN-SRT", "tysirai/crnn-sr"):
+        with pytest.raises(NotFoundError, match=r"did you mean tysirai/CRNN-STR\?"):
+            host.resolve(wrong)
+    assert hub.listings == 1  # the models of the namespace are read once
+    with pytest.raises(NotFoundError) as caught:
+        host.resolve("tysirai/zzzzzz")
+    assert "did you mean" not in str(caught.value)
+    monkeypatch.setattr(hfmod.hf_constants, "HF_HUB_OFFLINE", True)
+    offline = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "other", api=hub)
+    with pytest.raises(NotFoundError) as caught:
+        offline.resolve("tysirai/CRNN-SRT")
+    assert "did you mean" not in str(caught.value) and hub.listings == 1
+
+
+def test_a_name_in_another_case_uses_the_cached_folder(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path
+) -> None:
+    host.publish(make_folder(tmp_path / "a"), "tysirai/CRNN-STR", "v1")
+    folder = host.fetch(host.resolve("tysirai/CRNN-STR"))
+    # the fake Hub knows only the published case; the cached folder gives it
+    resolved = host.resolve("tysirai/crnn-str")
+    assert resolved.repo == "tysirai/CRNN-STR"
+    assert host.fetch(resolved) == folder and hub.downloads == 1
 
 
 def test_backend_is_registered() -> None:
