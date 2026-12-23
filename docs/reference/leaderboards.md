@@ -89,6 +89,8 @@ build fails, the skipped runs are listed with the reasons.
                                                     cards, and the statistics settings
 <out>/results.jsonl                                 one row per model, ranked
 <out>/predictions/<org>/<name>/<version>/<dataset>.jsonl   sample_id, prediction
+<out>/samples.json                                  per-sample views, VQA and single-label
+                                                    boards only
 ```
 
 `board.json` has the schema `board-results/2` (version 1 had no statistics). A row of
@@ -122,6 +124,20 @@ and the Space then shows no dataset details.
 The predictions have no label: the labels belong to the datasets, and no STR dataset clearly
 allows their redistribution (see [STR dataset licenses](../packs/str/dataset-licenses.md)). Anyone with
 a local copy can score them against its labels.
+
+`samples.json` holds the per-sample views of the Samples tab of a Space (#423), over the ranked
+rows. It is written for a VQA or a single-label board; for a text board
+`scripts/sample_views.py` writes it from a local copy of the labels. Per dataset it has `n`,
+`right` (how many samples each number of models answers right), `hardest` (at most 50 samples
+that no model answers right, by sample id, with the answer of each model) and, on a single-label
+board, `confusion` (per model, a row per label: the count of each predicted class, then the
+samples without an answer). `errors` counts the wrong answers of each model by type (`types`
+names them). A sample is listed in `hardest` only when its answers cannot give the label away:
+on a VQA board only open questions; on a single-label board only when the wrong classes shown
+leave more than one class open, so a two-class board lists none. Sample ids are hashed as in the
+predictions when `sample_ids` is `sha256`. No `samples.json` is written for number, multi-label,
+detection and text boards: per-sample errors with the published predictions would give the age
+labels away, and the other families have no single right answer per sample.
 
 The files hold no time, path or machine name, and are written in a fixed order: building
 twice from the same runs gives the same files. `--out` must be a new folder, an empty one, or

@@ -1052,6 +1052,128 @@ def hashed_id(dataset: str, sample_id: str) -> str:
     return hashlib.sha256(f"{card}/{sample_id}".encode()).hexdigest()
 
 
+HARDEST = 50
+"""Samples listed per dataset in `samples.json` (`_sample_views`)."""
+_VIEW_TYPES = {
+    "vqa": [["empty", "No answer"], ["closed", "Closed, wrong"], ["open", "Open, wrong"]],
+    "multiclass": [["no_answer", "No answer"], ["wrong", "Wrong class"]],
+}
+_VIEW_TITLES = {"right": "Answered right by", "answer": "Most common answer", "one": "Answer"}
+
+
+def _answers(
+    protocol: Protocol, records: list[dict[str, Any]]
+) -> list[tuple[bool, str, str, bool]]:
+    """Per record of a VQA or single-label dataset: right, the answer shown, the type of a wrong
+    answer (`_VIEW_TYPES`), and whether the answers shown can be listed without telling the
+    label (an open question; for single-label, decided per sample by `_sample_views`)."""
+    import math
+
+    if protocol.family == "vqa":
+        from tysirai.eval.metrics.vqa import CLOSED, normalize_answer, score_answers
+
+        assert protocol.vqa is not None
+        answers = ["" if r["prediction"] is None else str(r["prediction"]) for r in records]
+        labels = [str(r["label"]) for r in records]
+        if protocol.vqa.kind is None:  # as the scorer: closed when the label is yes or no
+            kinds = [CLOSED if normalize_answer(y) in ("yes", "no") else "open" for y in labels]
+        else:
+            kinds = [protocol.vqa.values[r["kind"]] for r in records]
+        right = score_answers(answers, labels, metrics=["exact_match"], kinds=kinds)
+        out = []
+        for a, ok, kind in zip(answers, right.samples["exact_match"], kinds, strict=True):
+            kept = ok == 1.0
+            out.append((kept, a, "empty" if not a.strip() else kind, kind != CLOSED))
+        return out
+    assert protocol.multiclass is not None
+    classes = protocol.multiclass.classes
+    out = []
+    for r in records:
+        p = r["prediction"]
+        if p is None or len(p) != len(classes) or not all(math.isfinite(float(x)) for x in p):
+            out.append((False, "", "no_answer", True))
+            continue
+        c = max(range(len(classes)), key=lambda i: float(p[i]))
+        ok = c == int(r["label"])
+        out.append((ok, classes[c], "wrong", True))
+    return out
+
+
+def _sample_views(
+    parts: list[_Part], models: list[tuple[str, dict[str, Run]]], hashed: bool
+) -> dict[str, Any] | None:
+    """The per-sample views of a VQA or single-label board (`samples.json`, #423), from the
+    records of the ranked models (`models`, in rank order): per dataset how many models answer
+    each sample right, and up to `HARDEST` samples that no model answers right, with the answer
+    of each model; per model the wrong answers by type, and for single-label the confusion of
+    each dataset. No label and no image: a sample is listed only when its answers cannot tell
+    the label (an open question; a single-label sample whose wrong answers leave more than one
+    class), since every answer listed is wrong."""
+    family = parts[0].protocol.family
+    if family not in _VIEW_TYPES or not models:
+        return None
+    from collections import Counter
+
+    keys = [k for k, _ in models]
+    errors: dict[str, Counter[str]] = {k: Counter() for k in keys}
+    out: dict[str, Any] = {
+        "models": keys,
+        "types": _VIEW_TYPES[family],
+        "titles": _VIEW_TITLES,
+        "datasets": {},
+    }
+    for part in parts:
+        protocol = part.protocol
+        classes = protocol.multiclass.classes if protocol.multiclass is not None else None
+        if classes is not None:
+            out["classes"] = classes
+        for entry in protocol.datasets:
+            per: dict[str, dict[str, tuple[bool, str, str, bool]]] = {}
+            confusion: dict[str, list[list[int]]] = {}
+            for key, runs in models:
+                records = runs[part.ref].predictions(entry.name)
+                found = _answers(protocol, records)
+                per[key] = {str(r["sample_id"]): a for r, a in zip(records, found, strict=True)}
+                if classes is not None:
+                    matrix = [[0] * (len(classes) + 1) for _ in classes]  # last: no answer
+                    for r, (_, shown, _, _) in zip(records, found, strict=True):
+                        col = classes.index(shown) if shown else len(classes)
+                        matrix[int(r["label"])][col] += 1
+                    confusion[key] = matrix
+                for ok, _, kind, _ in found:
+                    if not ok:
+                        errors[key][kind] += 1
+            ids = sorted(set().union(*(set(a) for a in per.values())))
+            counts = Counter(sum(per[k][i][0] for k in keys if i in per[k]) for i in ids)
+            hardest: list[dict[str, Any]] = []
+            for i in ids:
+                answers = [per[k][i] for k in keys if i in per[k]]
+                if len(answers) != len(keys) or any(a[0] for a in answers):
+                    continue
+                if not all(a[3] for a in answers):  # a closed question
+                    continue
+                if classes is not None and len({a[1] for a in answers if a[1]}) >= len(classes) - 1:
+                    continue  # the wrong classes shown would leave only the label
+                hardest.append(
+                    {
+                        "sample_id": hashed_id(entry.dataset, i) if hashed else i,
+                        "right": 0,
+                        "predictions": {k: per[k][i][1] for k in keys},
+                    }
+                )
+            hardest.sort(key=lambda h: str(h["sample_id"]))
+            view: dict[str, Any] = {
+                "n": len(ids),
+                "right": [counts.get(k, 0) for k in range(len(keys) + 1)],
+                "hardest": hardest[:HARDEST],
+            }
+            if classes is not None:
+                view["confusion"] = confusion
+            out["datasets"][entry.name] = view
+    out["errors"] = {k: {t: errors[k].get(t, 0) for t, _ in _VIEW_TYPES[family]} for k in keys}
+    return out
+
+
 def _prediction_folder(name: str) -> str:
     """`org/name/v1` for `org/name@v1`: distinct for every pinned model."""
     repo, version = name.rsplit("@", 1)
@@ -1272,6 +1394,11 @@ def build_board(
         row["rank"] = ranked.index(i) + 1 if i in group_of else None
         row["rank_group"] = group_of.get(i)
         row["ci"] = list(ci)
+    views = _sample_views(  # the ranked rows, in rank order (rows are in primary order here)
+        parts,
+        [(f"{rows[i]['model']}@{rows[i]['version']}", chosen[i][2]) for i in ranked],
+        spec.sample_ids == "sha256",
+    )
     rows.sort(key=lambda r: not r["ranked"])  # the unranked rows after the ranked ones
 
     tmp = out.parent / f".{out.name}.{uuid.uuid4().hex}.tmp"
@@ -1306,6 +1433,10 @@ def build_board(
             newline="\n",
         )
         _write_jsonl(tmp / "results.jsonl", rows)
+        if views is not None:
+            (tmp / "samples.json").write_text(
+                json.dumps(views, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
+            )
         for name, _, model_runs in chosen:
             folder = tmp / "predictions" / _prediction_folder(name)
             for item, run in ((d, model_runs[p.ref]) for p in parts for d in p.protocol.datasets):
