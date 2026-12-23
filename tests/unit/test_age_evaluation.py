@@ -67,7 +67,11 @@ class Age(Node):
 
 def read_ages(root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
     table = json.loads((root / "ages.json").read_text(encoding="utf-8"))
-    return {rel: {"age": table[Path(rel).name]} for rel in files if Path(rel).name in table}
+    return {
+        rel: {"age": (age := table[Path(rel).name]), "gender": "female" if age < 30 else "male"}
+        for rel in files
+        if Path(rel).name in table
+    }
 
 
 register_labels("agetest.ages", read_ages)
@@ -121,13 +125,16 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             "acquire": {"access": "open", "source": "https://example.org"},
             "governance": {"access": "public", "allowed_uses": ["research"]},
             "samples": {"id": "{path}", "media": {"image": "image"}},
-            "layers": {"age": {"type": "age.real", "scheme": "years"}},
+            "layers": {
+                "age": {"type": "age.real", "scheme": "years"},
+                "gender": {"type": "face.gender", "scheme": "female, male"},
+            },
             "splits": {"f0": {"size": 3}, "f1": {"size": 2}},
             "variants": {
                 "folder": {
                     "format": "image-folder",
                     "labels": "agetest.ages",
-                    "columns": {"image": "path", "age": "age"},
+                    "columns": {"image": "path", "age": "age", "gender": "gender"},
                     "splits": rels,
                     "files": files,
                 }
@@ -161,6 +168,7 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
             "metrics": ["mae", "cs@5"],
             "primary": "mae",
             "age_groups": [0, 18],
+            "by_layers": ["gender"],
             "groups": {"all": {"title": "All"}},
             "datasets": [
                 {
@@ -198,6 +206,10 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     assert both["mae"] == pytest.approx(9 / 4)
     assert both["cs@5"] == 1.0
     assert both["mae_by_group"] == {"0-17": {"n": 1, "mae": 4.0}, "18+": {"n": 3, "mae": 5 / 3}}
+    # female: a (0), b (5), e (4); male: d (0); c (male) has no face
+    assert both["mae_by_layer"] == {
+        "gender": {"female": {"n": 3, "mae": 3.0}, "male": {"n": 1, "mae": 0.0}}
+    }
     second = run.metrics["datasets"]["second"]
     assert second["mae"] == pytest.approx(2.0)
     assert run.metrics["averages"]["all"]["mae"] == pytest.approx((9 / 4 + 2) / 2)
@@ -207,6 +219,8 @@ def test_end_to_end(env: dict[str, Any]) -> None:
         "f0/a.png", "f0/b.png", "f0/c.png", "f1/d.png", "f1/e.png"
     ]  # fmt: skip
     assert [r["found"] for r in records] == [True, True, False, True, True]
+    genders = [r["layers"]["gender"] for r in records]
+    assert genders == ["female", "female", "male", "male", "female"]
     assert run.record["identity"]["protocol"]["prefix"]  # the prefix graph is in the identity
     assert run.record["identity"]["data"][0]["split"] == ["f0", "f1"]
     assert run.record["identity"]["data"][0]["variant"] == "folder"  # the copy that was read

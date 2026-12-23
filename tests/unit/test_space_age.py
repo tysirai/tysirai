@@ -54,6 +54,23 @@ assert.strictEqual(withNone.rows[2][1].text, "C-Age");  // a missing MAE is list
 const appa = "APPA-REAL (apparent, not averaged)";
 assert.deepStrictEqual(B.points([none], "Parameters (M)", appa), []);
 assert.deepStrictEqual(B.protocolRefs({ protocol: { ref: "x@v1" } }), ["x@v1"]);
+assert.deepStrictEqual(B.groupings(rows, "FG-NET"), []);  // no groups: the view is hidden
+const grouped = row("tysirai/D-Age", 4, 4.0);
+const fg = grouped.datasets["FG-NET"];
+fg.mae_by_group = { "0-12": { n: 3, mae: 2.5 }, "13+": { n: 0, mae: null } };
+fg.mae_by_layer = {
+  race: { "0": { n: 2, mae: 1 } }, gender: { female: { n: 1, mae: 3 } },
+  age: { x: { n: 1, mae: 9 } },
+  makeup: {},  // a layer without a value is not offered
+};
+const names = B.groupings([grouped, ...rows], "FG-NET");
+assert.deepStrictEqual(names, [B.AGE_GROUPS, "layer:age", "layer:gender", "layer:race"]);
+const g = B.groupTable([grouped, ...rows], "FG-NET", B.AGE_GROUPS);  // rows without: left out
+assert.deepStrictEqual(g.headers, ["Model", "0-12", "13+"]);
+assert.strictEqual(g.rows.length, 1);
+assert.deepStrictEqual(g.rows[0].slice(1), [{ text: "2.50 (3)", value: 2.5 }, { text: "(0)" }]);
+assert.strictEqual(B.groupTable([grouped], "FG-NET", "layer:gender").rows[0][1].text, "3.00 (1)");
+assert.strictEqual(B.groupTable([grouped], "FG-NET", "layer:age").rows[0][1].text, "9.00 (1)");
 console.log("ok");
 """
 
