@@ -314,9 +314,12 @@ the Hub. The detectors run in OpenCV, where parameters and FLOPs are not counted
 writes an uncounted value (0) as unknown, and the page leaves the cell empty.
 
 The facial age estimation board, [catalog/boards/age.yaml](https://github.com/tysirai/catalog/blob/main/boards/age.yaml),
-is a board on four protocols: `age/fg-net@v1`, `age/utkface@v1` and `age/cacd@v1` (real age)
+is a board on four protocols: `age/fg-net@v1`, `age/utkface@v2` and `age/cacd@v1` (real age)
 rank the rows by their mean MAE (`mean_over_protocols`, lowest first), and
-`age/appa-real@v1` (apparent age) is shown but not averaged. It takes only runs on the official
+`age/appa-real@v2` (apparent age) is shown but not averaged. The v2 protocols add the MAE by
+gender and race (`by_layers`); the cards of FG-NET and CACD name the subject as `cluster`, so
+their intervals resample whole subjects; and the published predictions name each sample by a
+hash (`sample_ids: sha256`). Snapshot 2026.1 was made with the v1 protocols and file names. It takes only runs on the official
 releases (`data_variant: release`). The `release` variants of the age cards, with their manifests,
 are kept in a private catalog ([#195](https://github.com/tysirai/tysirai/issues/195)): the public cards host no data and have no variant, so
 the runs of this board are made with that catalog added (`catalogs` in the configuration). Its

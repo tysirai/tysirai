@@ -121,12 +121,12 @@ not read from the cache: the prefix runs again on the batch.
 
 | Protocol | Test sets | Target |
 |---|---|---|
-| `age/agedb@v1` | test folders of the 5 subject-exclusive splits of Paplham and Franc | real age |
-| `age/utkface@v1` | test folders of the 5 splits of Paplham and Franc | real age |
+| `age/agedb@v1`, `@v2` | test folders of the 5 subject-exclusive splits of Paplham and Franc; v2 adds the MAE by gender | real age |
+| `age/utkface@v1`, `@v2` | test folders of the 5 splits of Paplham and Franc; v2 adds the MAE by gender and race | real age |
 | `age/cacd@v1` | test folder of Paplham and Franc | real age |
 | `age/fg-net@v1` | all 1,002 images | real age |
 | `age/imdb-clean@v1` | official test split | real age |
-| `age/appa-real@v1` | official test split; epsilon-error too | apparent age |
+| `age/appa-real@v1`, `@v2` | official test split; epsilon-error too; v2 adds the MAE by gender and race | apparent age |
 
 1. The splits come from the split files of Paplham and Franc (CVPR 2024), at a pinned commit of
    their repository (MIT). For the datasets with 10 folders, split `k` tests the folders of its
