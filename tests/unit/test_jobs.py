@@ -178,8 +178,12 @@ def test_a_file_held_by_another_process_is_tried_again(monkeypatch: pytest.Monke
 
     assert jobs._retried(held) == "read" and len(calls) == 3
 
+    calls.clear()
+
     def always() -> str:
+        calls.append(1)
         raise PermissionError("held")
 
     with pytest.raises(PermissionError):
         jobs._retried(always)
+    assert len(calls) == jobs._ATTEMPTS  # tried to the last attempt
