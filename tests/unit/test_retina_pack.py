@@ -206,3 +206,31 @@ def test_the_probe_recipes_parse_and_select_by_the_primary_of_their_protocol() -
             assert (recipe.data.target, recipe.classes, recipe.select) == (target, classes, select)
             assert all(s.split == "train" for s in recipe.data.train)  # never fitted on valid
     assert len(list(folder.iterdir())) == len(encoders) * len(protocols)
+
+
+def test_probe_staging_takes_only_a_fit_of_its_recipe() -> None:
+    """`check_fit` (#401): the splits, holdout and classes of the recipe, and the encoder graph."""
+    import importlib.util
+
+    path = Path(__file__).parents[2] / "scripts" / "retina_encoders.py"
+    spec = importlib.util.spec_from_file_location("retina_encoders", path)
+    assert spec is not None and spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    def record(val: list[str], holdout: float, classes: int) -> dict:
+        data = {"train": [{"dataset": "tysirai/RFMiD-Cls@v1", "split": "train"}]}
+        data["val"] = [{"dataset": "tysirai/RFMiD-Cls@v1", "split": s} for s in val]
+        return {"recipe": {"data": data, "holdout": holdout, "classes": classes}}
+
+    fitted = script.graph("UrFound")
+    script.check_fit(record(["valid"], 0.1, 28), fitted, "UrFound", "rfmid")
+    for wrong in (record([], 0.1, 28), record(["valid"], 0.1, 2)):
+        with pytest.raises(SystemExit):
+            script.check_fit(wrong, fitted, "UrFound", "rfmid")
+    with pytest.raises(SystemExit, match="encoder"):  # a fit of another encoder
+        script.check_fit(record(["valid"], 0.1, 28), script.graph("FLAIR"), "UrFound", "rfmid")
+    # the overlap the boards flag: FLAIR and UrFound name the RFMiD images, RETFound does not
+    named = {e: {t["dataset"] for t in script.PRETRAINED_ON.get(e, [])} for e in script.MODELS}
+    assert "tysirai/RFMiD-Cls@v1" in named["FLAIR"] & named["UrFound"]
+    assert not named["RETFound-MAE-CFP"] and not named["DINOv2-ViT-L"]
