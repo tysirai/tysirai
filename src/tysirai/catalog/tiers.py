@@ -10,6 +10,7 @@ Built on: the dataset cards (`tysirai.catalog.cards`) and the user configuration
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -105,7 +106,7 @@ def find_card(name: str, dirs: list[Path] | None = None) -> Found:
         found = []
         for folder in folders:
             path = folder / short / CARD_FILE
-            if path.is_file():
+            if os.path.lexists(path):  # an unreadable card of the name is an error, not absent
                 card = DatasetCard.load(path)
                 if card.name == ref.repo:
                     found.append(Found(card, folder, ref.version is not None))

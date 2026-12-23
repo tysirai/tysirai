@@ -114,7 +114,7 @@ class Registry:
     def known(self, path: Path) -> FileRecord | None:
         """The record of a file of any copy, if its size and time did not change."""
         try:
-            record = self._index().get(str(path.resolve()))
+            record = self._index().get(os.path.normcase(path.resolve()))
             stat = path.stat()
         except OSError:
             return None
@@ -133,8 +133,9 @@ class Registry:
                 root = str(Path(copy.root).resolve())
                 # a file that is itself a link is keyed by its path, not its target, so
                 # `known` misses it and the scan hashes it again: the safe side
+                # normcase: on Windows a card path and the file may differ in case only
                 self._files.update(
-                    {os.path.join(root, os.path.normpath(rel)): r for rel, r in copy.files.items()}
+                    {os.path.normcase(os.path.join(root, rel)): r for rel, r in copy.files.items()}
                 )
         return self._files
 
