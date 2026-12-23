@@ -12,7 +12,8 @@ graph model (the encoder, then `cls.LinearHead@1`).
     classes: 9                         # the labels are the class numbers 0 to classes - 1
     labels: multiclass                 # or multilabel: each target is a list of classes 0/1
     C: [0.001, 0.01, 0.1, 1.0, 10.0]   # inverse regularization strengths tried
-    select: balanced_accuracy          # or accuracy, f1_macro; auroc_mean for multilabel
+    select: balanced_accuracy          # or accuracy, f1_macro, quadratic_kappa, auroc;
+                                       # auroc_mean for multilabel
     holdout: 0.1
     holdout_group: null                # or a regex on the sample id: one group per match
     max_iter: 1000
@@ -89,7 +90,11 @@ class ProbeRecipe(_Strict):
     classes: int = Field(ge=2)
     labels: Literal["multiclass", "multilabel"] = "multiclass"
     C: list[float] = Field(default=[1.0], min_length=1)
-    select: Literal["balanced_accuracy", "accuracy", "f1_macro", "auroc_mean"] = "balanced_accuracy"
+    select: Literal[
+        "balanced_accuracy", "accuracy", "f1_macro", "quadratic_kappa", "auroc", "auroc_mean"
+    ] = "balanced_accuracy"
+    """`quadratic_kappa` for ordered grades; `auroc`, with two classes the AUROC of class 1, as
+    the multiclass protocols score it."""
     holdout: float = Field(default=0.1, gt=0, lt=1)
     holdout_group: str | None = None
     """Regex on the sample id; its first group names the group of the row (for example the

@@ -1,0 +1,19 @@
+# Linear probe of UrFound on IDRiD (risk of macular edema, #400): C chosen by quadratic kappa on 10% of the
+# official training images (the split has no validation part), scored on the official test split
+# with the protocol retina/idrid-dme-v1.
+recipe: probe/1
+model: tysirai/UrFound@v1
+features: enc:features
+data:
+  train: [{dataset: tysirai/IDRiD-Cls@v1, split: train}]
+  val: []
+  media: image
+  target: dme_grade
+classes: 3
+C: [0.00001, 0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]
+select: quadratic_kappa
+holdout: 0.1
+max_iter: 1000
+seed: 0
+task: medical/classification/multiclass  # the task of the protocol retina/idrid-dme
+batch_size: 32

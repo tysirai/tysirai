@@ -1,0 +1,18 @@
+# Linear probe of UrFound on RFMiD (disease risk, #400): C chosen by AUROC on the official
+# validation split, fitted on the official training split only, scored on the official test split
+# with the protocol retina/rfmid-risk-v1.
+recipe: probe/1
+model: tysirai/UrFound@v1
+features: enc:features
+data:
+  train: [{dataset: tysirai/RFMiD-Cls@v1, split: train}]
+  val: [{dataset: tysirai/RFMiD-Cls@v1, split: valid}]
+  media: image
+  target: disease_risk
+classes: 2
+C: [0.00001, 0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]
+select: auroc
+max_iter: 1000
+seed: 0
+task: medical/classification/multiclass  # the task of the protocol retina/rfmid-risk
+batch_size: 32
