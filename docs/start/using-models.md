@@ -47,16 +47,42 @@ print(out["text:labels"])  # ["hello"]
 
 ## 4. Evaluate it
 
-An evaluation runs the model on a protocol, with your local copies of the datasets:
+An evaluation runs a model on a protocol, with your local copies of its datasets. TysirAI does
+not distribute datasets in general, but a few cards point to a public copy pinned at one
+revision. PatchCamelyon is one of them (CC0), so a first evaluation takes about a minute on a
+CPU:
 
 ```bash
-tysirai data scan /path/to/STR/datasets   # once: record the local copies
+pip install "tysirai[vision,data,report]"
+hf download tysirai/PatchCamelyon --repo-type dataset \
+  --revision edd85b32d5fca0c6b88663a95ec8b2dd6c1a6e46 --include "data/test-*" --local-dir PatchCamelyon
+tysirai data scan PatchCamelyon        # once: record the local copy (717 MB, the test split)
+tysirai evaluate tysirai/TIAToolbox-ResNet18-PCam@v2 --protocol histo/pcam@v1 --limit 1000
+```
+
+1. `--limit 1000` scores the first 1,000 of the 32,768 test patches; without it the whole test
+   split takes a few minutes on a CPU. A run with `--limit` is never put on a board.
+2. The table prints accuracy, AUROC, balanced accuracy and macro F1; the run keeps every
+   prediction and the scores ([Evaluation and runs](../guides/evaluation.md)).
+3. On a GPU, add `--device cuda`.
+
+The STR models are evaluated the same way, on local copies of the STR datasets:
+
+```bash
+tysirai data scan /path/to/STR/datasets
 tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --device cuda
 ```
 
-The datasets are not distributed by TysirAI; their cards say where to get them and under which
-terms ([Datasets](../guides/data.md), [STR dataset licenses](../packs/str/dataset-licenses.md)). The run keeps
-every prediction and the scores ([Evaluation and runs](../guides/evaluation.md)).
+Their cards recognise the parquet copies made for the DTR study, which these pages do not
+explain how to rebuild; each card says where the original data is and under which terms
+([Datasets](../guides/data.md), [STR dataset licenses](../packs/str/dataset-licenses.md)).
+
+### Without network
+
+Models and the catalog are kept in the cache after the first use. On a machine without
+network (a compute node, for example), set `HF_HUB_OFFLINE=1`: the cached versions are used, and
+a name without a version gives the latest cached one. Without it, a command first tries to reach
+the Hub and fails after a timeout.
 
 ## 5. Combine it with other models
 
