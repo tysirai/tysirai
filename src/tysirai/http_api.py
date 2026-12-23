@@ -12,8 +12,10 @@
    token is checked before the body of a request is read, and a body is at most `MAX_BODY`.
 3. The server listens on 127.0.0.1 unless another host is given; it speaks plain HTTP, so
    another machine reaches it through an SSH tunnel. It sends no dataset image.
-4. This version has the read functions; the long commands (evaluate, train, export, downloads,
-   scans) come as jobs (#495).
+4. The long commands (evaluate, train, export, downloads, scans) are jobs (`tysirai.jobs`):
+   `POST /api/jobs/{kind}` starts one with the arguments of its service function, `GET
+   /api/jobs/{id}` gives its state, log and result, `DELETE /api/jobs/{id}` cancels it. A stream
+   session (`run` with `stream: true`) takes live commands by `POST /api/jobs/{id}/commands`.
 
 Built on: FastAPI, uvicorn (the `api` extra).
 """
@@ -70,12 +72,16 @@ class GraphFile(BaseModel):
     path: str
 
 
+class Command(BaseModel):
+    line: str
+
+
 class Rendered(GraphFile):
     format: str = "mermaid"
 
 
-def create_app(token: str) -> FastAPI:
-    """The application, for one token."""
+def create_app(token: str, max_jobs: int = 1) -> FastAPI:
+    """The application, for one token; at most `max_jobs` jobs run at once."""
     app = FastAPI(
         title="TysirAI",
         version=__version__,
@@ -193,6 +199,36 @@ def create_app(token: str) -> FastAPI:
             raise UsageError("format: dot or mermaid (images are written by the command line)")
         return service.render(Path(body.path), body.format)
 
+    @app.post("/api/jobs/{kind}", status_code=202)
+    def start_job(kind: str, args: dict[str, Any] | None = None) -> Any:
+        from tysirai import jobs
+
+        return jobs.start(kind, args or {}, slots=max_jobs)
+
+    @app.get("/api/jobs")
+    def list_jobs() -> Any:
+        from tysirai import jobs
+
+        return jobs.list_jobs()
+
+    @app.get("/api/jobs/{job_id}")
+    def job(job_id: str) -> Any:
+        from tysirai import jobs
+
+        return jobs.get(job_id)
+
+    @app.post("/api/jobs/{job_id}/commands")
+    def job_command(job_id: str, body: Command) -> Any:
+        from tysirai import jobs
+
+        return jobs.command(job_id, body.line)
+
+    @app.delete("/api/jobs/{job_id}")
+    def cancel_job(job_id: str) -> Any:
+        from tysirai import jobs
+
+        return jobs.cancel(job_id)
+
     @app.get("/ui", include_in_schema=False)
     def page(request: Request) -> Any:
         given = request.query_params.get("token")
@@ -209,14 +245,14 @@ def create_app(token: str) -> FastAPI:
     return app
 
 
-def serve(port: int = 8000, host: str = "127.0.0.1") -> None:
+def serve(port: int = 8000, host: str = "127.0.0.1", max_jobs: int = 1) -> None:
     """Make a token, write it, and serve the application until stopped."""
     import uvicorn
 
     token = secrets.token_urlsafe(32)
     path = write_token(token, port)
     try:
-        uvicorn.run(create_app(token), host=host, port=port, log_level="warning")
+        uvicorn.run(create_app(token, max_jobs), host=host, port=port, log_level="warning")
     finally:
         if path.is_file() and path.read_text(encoding="utf-8") == token:
             path.unlink()  # the token of a stopped server is of no use

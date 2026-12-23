@@ -56,6 +56,18 @@ checks detect changes of your own copy; they do not protect files that another p
 while they are read. A name without a version gives a warning. Loading uses no network
 once the core catalog is in the cache, so it works offline.
 
+The `governance` of a card is acted on in three ways:
+
+1. `status: withdrawn`: reading the dataset raises `WithdrawnDatasetError`. To read it anyway, for
+   example to reproduce an old result, give `--allow-withdrawn` to `tysirai evaluate` or
+   `tysirai train`, or wrap the call in `tysirai.data.loaders.allowing_withdrawn()`.
+2. `status: deprecated` (and a withdrawn dataset read anyway): a `DeprecatedDatasetWarning`.
+3. The `run.json` of an evaluation records, per dataset, its `status`, `access` and
+   `allowed_uses` under `terms`, so the terms of the data follow the results.
+
+The other fields (`access`, `allowed_uses`, `personal_data`) are stated, not enforced: no command
+of TysirAI uploads the samples of a dataset.
+
 ## 3. Configuration
 
 ```yaml

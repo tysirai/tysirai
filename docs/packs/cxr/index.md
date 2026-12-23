@@ -2,6 +2,8 @@
 
 Multi-label chest X-ray classifiers of the `cxr` pack (`pip install "tysirai[cxr]"`), for the protocol `cxr/nih14@v1` ([protocols](../../reference/protocols.md), section 12): one probability for each of the 14 findings of NIH ChestX-ray14. They are research models, not medical devices.
 
+**Example.** The [cxr folder of tysirai/examples](https://github.com/tysirai/examples/tree/main/cxr) runs four published chest X-ray classifiers on one public radiograph and prints their probabilities for the 14 findings. It installs a pinned release and opens in Colab.
+
 ## 1. NIH ChestX-ray14 labels
 
 The label reader `cxr.nih14` reads `Data_Entry_2017_v2020.csv` of a local copy and gives each image its 14 findings as a list of 0 and 1, in the order of the NIH README (Atelectasis, Cardiomegaly, Effusion, Infiltration, Mass, Nodule, Pneumonia, Pneumothorax, Consolidation, Edema, Emphysema, Fibrosis, Pleural_Thickening, Hernia). `No Finding` gives fourteen 0. An unknown finding, or `No Finding` with another finding, is refused.

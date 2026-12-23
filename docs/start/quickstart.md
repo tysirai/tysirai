@@ -79,7 +79,9 @@ same = GraphModel.from_pretrained("my-classifier")
 ```
 
 `from_pretrained` checks the SHA-256 of `config.json` and `model.safetensors` before reading them, and never loads pickle
-files.
+files. It allows only registered node types and plain `torch.nn` classes, as `tysirai.load` does (section 5): a graph
+that names other code needs `trust_code=True`. `tysirai validate`, `describe` and `render` refuse such a graph too,
+unless `--trust-code` is given.
 
 ## 5. Load a model by name
 

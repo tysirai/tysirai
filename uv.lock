@@ -48,7 +48,7 @@ dependencies = [
     { name = "psutil" },
     { name = "pyyaml" },
     { name = "safetensors" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'darwin')" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' or platform_python_implementation != 'PyPy') and sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and platform_python_implementation == 'PyPy') or sys_platform != 'darwin'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/62/dd/14c28a3918ae4d3e40d87e2edcb8737731e52c57f28f0980bb780f50dad6/accelerate-1.16.0.tar.gz", hash = "sha256:43c446b9affb145220946a63fe32e14e968fcfca645d25b5f1f3fdbc375657ae", size = 424969, upload-time = "2026-11-16T21:00:38.494Z" }
@@ -1749,13 +1749,13 @@ dependencies = [
     { name = "aiofiles" },
     { name = "argcomplete" },
     { name = "async-lru" },
-    { name = "beautifulsoup4", version = "4.6.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11.5' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "beautifulsoup4", version = "4.15.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11.5' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
+    { name = "beautifulsoup4", version = "4.6.3", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.11.5' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "beautifulsoup4", version = "4.15.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11.5' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
     { name = "boto3" },
     { name = "cachetools" },
     { name = "dacite" },
-    { name = "deprecated", version = "1.3.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "deprecated", version = "3.0.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
+    { name = "deprecated", version = "1.3.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "deprecated", version = "3.0.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
     { name = "dill" },
     { name = "exceptiongroup" },
     { name = "fiftyone-brain" },
@@ -1769,8 +1769,8 @@ dependencies = [
     { name = "matplotlib" },
     { name = "mongoengine" },
     { name = "motor" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
     { name = "opencv-python-headless", version = "4.14.0.94", source = { registry = "https://pypi.org/simple" } },
     { name = "packaging" },
     { name = "pandas" },
@@ -1787,10 +1787,10 @@ dependencies = [
     { name = "retrying" },
     { name = "rtree" },
     { name = "scikit-image" },
-    { name = "scikit-learn", version = "1.9.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "scikit-learn", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
+    { name = "scikit-learn", version = "1.9.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "scikit-learn", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
     { name = "setuptools" },
     { name = "sse-starlette" },
     { name = "sseclient-py" },
@@ -1812,12 +1812,12 @@ name = "fiftyone-brain"
 version = "0.25.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "scikit-learn", version = "1.9.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "scikit-learn", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "scikit-learn", version = "1.9.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "scikit-learn", version = "1.10.0", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6e/6e/949216bb3f13c0c55e13a544b7e25d7f064562c40ad640e13c7d30991912/fiftyone_brain-0.25.0.tar.gz", hash = "sha256:050c950e0bb9f1d4c0a8cb09ba1a4cde6a242bbbd44536337b2d90452649e656", size = 131269, upload-time = "2026-09-10T18:18:08.42Z" }
 wheels = [
@@ -3185,19 +3185,6 @@ wheels = [
 ]
 
 [[package]]
-name = "medpy"
-version = "0.5.2"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "simpleitk" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/64/0a/036b67c8d95a5391e72441db5b97bcc17311897fbe54df69d73d992ac2a7/medpy-0.5.2.tar.gz", hash = "sha256:f4233c2f4adc79abe4b8ff5b683ba4778322d4545e71d51d6a328ad31275972d", size = 156266, upload-time = "2024-07-23T14:23:57.672Z" }
-
-[[package]]
 name = "ml-dtypes"
 version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
@@ -4022,8 +4009,8 @@ resolution-markers = [
     "python_full_version < '3.11.5' and sys_platform == 'darwin'",
 ]
 dependencies = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/67/8a/51ff1c6287be0b6cd3070cf095875da4ff7d6eda38507e6ada5608786a78/opencv_python_headless-4.14.0.94.tar.gz", hash = "sha256:4afa2ea1214453648be88259f035712454faa9039b686de7753569ba8eec1577", size = 96405664, upload-time = "2026-07-28T19:23:48.758Z" }
 wheels = [
@@ -5134,8 +5121,8 @@ name = "pypcd4"
 version = "1.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
     { name = "pydantic" },
     { name = "python-neo-lzf" },
 ]
@@ -6456,27 +6443,6 @@ wheels = [
 ]
 
 [[package]]
-name = "simpleitk"
-version = "2.5.8"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/2b/57/5364988d43d3a15117cb47f06e4375911558656cfc08e64c09a6de68d586/simpleitk-2.5.8-cp311-abi3-macosx_10_9_x86_64.whl", hash = "sha256:73d6dc23a1489d9eba383849dc6dfa7685162ca6f63cb48fb5f76485ddbd8ca1", size = 42670029, upload-time = "2026-11-19T01:17:01.594Z" },
-    { url = "https://files.pythonhosted.org/packages/8b/d8/ad4904627a37bf1c49713cc9ec137b242448b80463385f739b248f859698/simpleitk-2.5.8-cp311-abi3-macosx_11_0_arm64.whl", hash = "sha256:87d3f09c4da6fd0cd99609a2a00844d8d2b57b3c1514adb6c1a0300bfb0fa744", size = 38245501, upload-time = "2026-11-19T01:17:06.68Z" },
-    { url = "https://files.pythonhosted.org/packages/8c/b0/7dbece88a2a633941f6b29ce6885c7fa176ba5ea4e7e8d5e3eb9c7f970c9/simpleitk-2.5.8-cp311-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:4e04eaa8d910d9f2374767635c3571f3b0f9732c413110fffa81efc5f9d738a5", size = 48034182, upload-time = "2026-11-19T01:17:12.739Z" },
-    { url = "https://files.pythonhosted.org/packages/b8/be/66bb6a0119e86327e784fec32f586996760342d8cc53c3e5d143a8c34325/simpleitk-2.5.8-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:4c6e27e172daf8c4075b62c01c1b25e0fc69ef35a3453f23db031ab321a20cef", size = 52784762, upload-time = "2026-11-19T01:17:24.285Z" },
-    { url = "https://files.pythonhosted.org/packages/04/99/146fa0a4ef8f182ac2968255c45b3d22e735a224a88314f583d8f6e9181b/simpleitk-2.5.8-cp311-abi3-win_amd64.whl", hash = "sha256:7b439436a05e16c032812e11bad31215cd84fc7957ad20ad66f056f069683c9f", size = 18898765, upload-time = "2026-11-19T01:17:27.823Z" },
-    { url = "https://files.pythonhosted.org/packages/df/a9/88870226686c0bbe6f36dc07c7dd17669335b6a5cb39f6e12407bd0facae/simpleitk-2.5.8-cp314-cp314t-macosx_10_9_x86_64.whl", hash = "sha256:636e9a2077b308322ceef850e6d808f0a24a32af4f4aef98e2fde8867f3a2433", size = 42699811, upload-time = "2026-11-19T01:17:32.15Z" },
-    { url = "https://files.pythonhosted.org/packages/d1/ea/51ab168bb8f490feb98dab36e563683551b7c9a6e62f24a1852b1be52a8d/simpleitk-2.5.8-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:7849a6744c5d868a47dde05219ab66966987ebc52af615bca372c083d2f90567", size = 38239918, upload-time = "2026-11-19T01:17:36.044Z" },
-    { url = "https://files.pythonhosted.org/packages/8a/3f/2f86355680f632ee8dfdca674005ef3ae004f003155eb81c7d4b0687de7d/simpleitk-2.5.8-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:77cc3b178b9a4c8ef4d880d6193fd2780907bcb79f617f9d511c699811b1ae3b", size = 47938062, upload-time = "2026-11-19T01:17:40.056Z" },
-    { url = "https://files.pythonhosted.org/packages/f2/e0/7387a3583788769a6722183e50f91b711855a32c9d455bdada36535b1fb4/simpleitk-2.5.8-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:a5da180e72497140699042cacd5585f08007952f46c653f562d7943dfd9b21eb", size = 52609201, upload-time = "2026-11-19T01:17:44.244Z" },
-    { url = "https://files.pythonhosted.org/packages/0d/e5/fa2f54c18ffff57e56ffdaae9292be139332b3968fcd8d4eae328f056951/simpleitk-2.5.8-cp314-cp314t-win_amd64.whl", hash = "sha256:06038f02d89fdd0c0668dacacae27b7e1de3623d570bfacd8e941bc63929dd2d", size = 19498810, upload-time = "2026-11-19T01:17:47.526Z" },
-    { url = "https://files.pythonhosted.org/packages/cb/6a/22304e57c0ab1fd89fb411d297c89198f7f61bb9f8377255fc0c68c3c88b/simpleitk-2.5.8-cp315-cp315t-macosx_10_9_x86_64.whl", hash = "sha256:eb1775b6a8da680fd395307d48e91b762a0c94c165a4893ef32021f894b65bd3", size = 42698078, upload-time = "2026-11-19T01:17:54.876Z" },
-    { url = "https://files.pythonhosted.org/packages/db/c9/0a8083721bcc18276bcd52f7fd93033f9acedda9318136f83fb9a70801a9/simpleitk-2.5.8-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:63d0dfeac3ed392542ab1156e91e651d02a0d33ccbdd521bf9536e3e3d62547b", size = 38239063, upload-time = "2026-11-19T01:17:59.281Z" },
-    { url = "https://files.pythonhosted.org/packages/50/15/817320913110ab30b19cedd473a77cea5075fb7395de330773323739abd9/simpleitk-2.5.8-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:758aebcfeec8f1cc0e9bda2266f0f5b5bbf3a1eacbcc66e2cbe16c2a28bf8005", size = 47947725, upload-time = "2026-11-19T01:18:04.2Z" },
-    { url = "https://files.pythonhosted.org/packages/86/91/6b201df83ed5941bd604355b1fb27f58a4432542678d892971da9ed0c830/simpleitk-2.5.8-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:436a555a83bc37f7cf5a8544b9ad940ec161086e972902b460ea602bbc14b95c", size = 52655706, upload-time = "2026-11-19T01:18:09.375Z" },
-]
-
-[[package]]
 name = "six"
 version = "1.17.0"
 source = { registry = "https://pypi.org/simple" }
@@ -6569,7 +6535,7 @@ dependencies = [
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "sentencepiece" },
     { name = "soundfile" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'darwin')" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' or platform_python_implementation != 'PyPy') and sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and platform_python_implementation == 'PyPy') or sys_platform != 'darwin'" },
     { name = "torchaudio", version = "2.11.1", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torchaudio", version = "2.11.1+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
@@ -6729,7 +6695,7 @@ resolution-markers = [
 ]
 dependencies = [
     { name = "anyio", marker = "extra == 'extra-7-tysirai-ui'" },
-    { name = "typing-extensions", marker = "(python_full_version < '3.13' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
+    { name = "typing-extensions", marker = "(python_full_version < '3.13' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/eb/e3/7c1dc7381d9f8ab7d854328ebfa884e62cb3f3d8549ddfd37c7814f42afa/starlette-1.3.1.tar.gz", hash = "sha256:05d0213193f2fbaae60e2ecb593b4add4262ad4e46536b54abe36f11a71724e0", size = 2703240, upload-time = "2026-06-12T09:23:11.602Z" }
 wheels = [
@@ -6922,7 +6888,7 @@ dependencies = [
     { name = "huggingface-hub" },
     { name = "pyyaml" },
     { name = "safetensors" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'darwin')" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' or platform_python_implementation != 'PyPy') and sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and platform_python_implementation == 'PyPy') or sys_platform != 'darwin'" },
     { name = "torchvision", version = "0.29.2", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
@@ -7380,7 +7346,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "rich" },
     { name = "safetensors" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'darwin')" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' or platform_python_implementation != 'PyPy') and sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and platform_python_implementation == 'PyPy') or sys_platform != 'darwin'" },
     { name = "typer" },
 ]
@@ -7442,7 +7408,7 @@ onnx = [
     { name = "onnx" },
     { name = "onnxruntime" },
     { name = "onnxscript" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'darwin')" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' or platform_python_implementation != 'PyPy') and sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and platform_python_implementation == 'PyPy') or sys_platform != 'darwin'" },
 ]
 report = [
@@ -7453,8 +7419,9 @@ report = [
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 seg = [
-    { name = "medpy" },
     { name = "pillow" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 text = [
     { name = "rapidfuzz" },
@@ -7464,7 +7431,7 @@ tflite = [
     { name = "onnx" },
     { name = "onnxruntime" },
     { name = "onnxscript" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'darwin')" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' or platform_python_implementation != 'PyPy') and sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and platform_python_implementation == 'PyPy') or sys_platform != 'darwin'" },
 ]
 tracking = [
@@ -7488,7 +7455,7 @@ video = [
     { name = "av", version = "18.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "av", version = "19.0.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pillow" },
-    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' and sys_platform == 'darwin') or (platform_python_implementation != 'PyPy' and sys_platform == 'darwin')" },
+    { name = "torch", version = "2.15.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version < '3.15' or platform_python_implementation != 'PyPy') and sys_platform == 'darwin'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(python_full_version >= '3.15' and platform_python_implementation == 'PyPy') or sys_platform != 'darwin'" },
     { name = "torchvision", version = "0.29.2", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torchvision", version = "0.29.2+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
@@ -7530,7 +7497,6 @@ requires-dist = [
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27" },
     { name = "huggingface-hub", specifier = ">=1.0" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
-    { name = "medpy", marker = "extra == 'seg'", specifier = ">=0.5" },
     { name = "mlflow", marker = "extra == 'mlflow'", specifier = ">=3.1" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.11" },
     { name = "numpy", specifier = ">=1.26" },
@@ -7569,6 +7535,7 @@ requires-dist = [
     { name = "scikit-learn", marker = "extra == 'report'", specifier = ">=1.5" },
     { name = "scipy", marker = "extra == 'face'", specifier = ">=1.15" },
     { name = "scipy", marker = "extra == 'report'", specifier = ">=1.15" },
+    { name = "scipy", marker = "extra == 'seg'", specifier = ">=1.15" },
     { name = "soundfile", marker = "extra == 'audio'", specifier = ">=0.12" },
     { name = "soundfile", marker = "extra == 'dev'", specifier = ">=0.12" },
     { name = "speechbrain", marker = "extra == 'audio'", specifier = ">=1.0" },
@@ -7595,7 +7562,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'ui'", specifier = ">=0.30" },
     { name = "xpustat", extras = ["nvidia"], marker = "extra == 'monitor'", specifier = ">=0.8" },
 ]
-provides-extras = ["hf", "vision", "text", "face", "seg", "cxr", "audio", "video", "tracking", "monitor", "vlm", "train", "classical", "data", "report", "jax", "tensorflow", "onnx", "tflite", "dev", "mcp", "api", "ui", "mlflow"]
+provides-extras = ["vision", "text", "face", "seg", "cxr", "audio", "video", "tracking", "monitor", "vlm", "train", "data", "report", "onnx", "tflite", "dev", "mcp", "api", "ui", "mlflow"]
 
 [package.metadata.requires-dev]
 docs = [{ name = "zensical", specifier = ">=0.1.6" }]
@@ -7680,8 +7647,8 @@ dependencies = [
     { name = "dill" },
     { name = "glob2" },
     { name = "jsonlines" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-ui') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' or extra == 'extra-7-tysirai-face') and extra == 'extra-7-tysirai-ui'" },
     { name = "opencv-python-headless", version = "4.14.0.94", source = { registry = "https://pypi.org/simple" } },
     { name = "packaging" },
     { name = "paramiko" },

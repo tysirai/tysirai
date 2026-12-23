@@ -73,10 +73,13 @@ def validate(
     migrate: Annotated[
         bool, typer.Option("--migrate", help="Print the document migrated to the current schema.")
     ] = False,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Validate a graph file without loading any weights."""
-    result = service.validate(file)
+    result = service.validate(file, trust_code=trust_code)
     problems, doc = result["errors"], result["document"]
     if as_json:
         typer.echo(json.dumps({"file": str(file), "valid": not problems, "errors": problems}))
@@ -94,11 +97,14 @@ def validate(
 @app.command()
 def describe(
     path: Annotated[Path, typer.Argument(exists=True, help="Saved model folder or graph file.")],
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """List the public inputs, outputs and parameters of a model or graph."""
     try:
-        result = service.describe(path)
+        result = service.describe(path, trust_code=trust_code)
     except ServiceError as exc:
         _fail(exc)
     if as_json:
@@ -133,13 +139,16 @@ def render(
             "--output", "-o", help="Output file; text formats print to stdout if omitted."
         ),
     ] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
 ) -> None:
     """Render a graph as Graphviz DOT, Mermaid, or an image (needs graphviz)."""
     from tysirai.core.graph import GraphError
     from tysirai.core.schema import SchemaError
 
     try:
-        result = service.render(file, fmt.value, output)
+        result = service.render(file, fmt.value, output, trust_code=trust_code)
     except ServiceError as exc:  # an invalid graph is labelled as validate labels it
         _fail(exc, "invalid" if isinstance(exc.__cause__, (SchemaError, GraphError)) else "error")
     if result["text"] is not None:
@@ -354,6 +363,10 @@ def evaluate_command(
         ),
     ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    allow_withdrawn: Annotated[
+        bool,
+        typer.Option("--allow-withdrawn", help="Read a dataset that its card marks withdrawn."),
+    ] = False,
 ) -> None:
     """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
     say = None if as_json else (lambda message: console.print(escape(message)))
@@ -370,7 +383,7 @@ def evaluate_command(
             name, protocol, device=device, batch_size=batch_size, limit=limit,
             trust_code=trust_code, progress=say,
             datasets=[d.strip() for d in datasets.split(",") if d.strip()] if datasets else None,
-            overrides=overrides or None, shard=part,
+            overrides=overrides or None, shard=part, allow_withdrawn=allow_withdrawn,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)
@@ -499,13 +512,17 @@ def train_command(
             "default; the mlflow extra)."
         ),
     ] = None,
+    allow_withdrawn: Annotated[
+        bool,
+        typer.Option("--allow-withdrawn", help="Read a dataset that its card marks withdrawn."),
+    ] = False,
 ) -> None:
     """Train the model of a recipe (needs the train extra); the model is written to OUT/model."""
     try:
         folder = service.train(
             recipe, out, resume=resume, device=device, stop_after=stop_after,
             trust_code=trust_code, progress=lambda m: errors.print(escape(m)), seed=seed,
-            track=track,
+            track=track, allow_withdrawn=allow_withdrawn,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)
@@ -917,6 +934,10 @@ def api_command(
     host: Annotated[
         str, typer.Option(help="Address to listen on; another than 127.0.0.1 opens it to others.")
     ] = "127.0.0.1",
+    max_jobs: Annotated[
+        int,
+        typer.Option(min=1, help="Jobs that run at once (one GPU job at a time by default)."),
+    ] = 1,
 ) -> None:
     """Serve the HTTP API: every call needs the token written to <home>/api-PORT.token (needs
     the api extra)."""
@@ -931,7 +952,7 @@ def api_command(
             "API over plain HTTP, where the token can be read on the way; prefer an SSH tunnel"
         )
     console.print(f"TysirAI API on http://{escape(host)}:{port} (docs at /docs); Ctrl+C stops it")
-    serve(port=port, host=host)
+    serve(port=port, host=host, max_jobs=max_jobs)
 
 
 def _api_answers(port: int) -> bool | None:

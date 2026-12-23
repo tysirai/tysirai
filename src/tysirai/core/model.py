@@ -10,8 +10,8 @@ A saved model is a folder with:
 Pickle files are never loaded. Hosts (Hugging Face and others) publish this same folder.
 
 A graph can name code by dotted path, and building it calls that code with the arguments of
-the graph. A folder from someone else is loaded with `trust_code=False` (the default of
-`tysirai.load`): only registered node types (from installed packages) and plain
+the graph. A folder is loaded with `trust_code=False` (the default of `GraphModel.from_pretrained`
+and `tysirai.load`): only registered node types (from installed packages) and plain
 `torch.nn` classes are allowed, checked before any code named by the graph is imported.
 
 Built on: torch, safetensors.
@@ -134,13 +134,14 @@ class GraphModel(nn.Module):
         path: str | Path,
         *,
         strict: bool = True,
-        trust_code: bool = True,
+        trust_code: bool = False,
         overrides: Mapping[str, Any] | None = None,
     ) -> GraphModel:
         """Load a saved model. Checksums are checked before anything is read.
 
-        With `trust_code=False`, a graph that names other code than registered node types and
-        plain `torch.nn` classes is refused before any code it names is imported.
+        With `trust_code=False` (the default), a graph that names other code than registered
+        node types and plain `torch.nn` classes is refused before any code it names is
+        imported.
         `overrides` sets node arguments before the graph is built, as `{"node.arg": value}`
         (for example `{"processing.keep_ratio": True}`); the weights are the saved ones, and
         the graph, so its hash, is the changed one.

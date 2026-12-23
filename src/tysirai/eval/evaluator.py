@@ -1237,6 +1237,14 @@ def _make_run(
         "catalog": catalog,  # not hashed: the card hashes of the identity fix the data
         "settings": {"device": device, "batch_size": batch_size},
         **({"shards": shards} if shards else {}),  # the call above only completed the run
+        # the terms of the data follow the results (#477); not hashed
+        "terms": {
+            entry.name: {
+                "dataset": f"{srcs[0].card.name}@{srcs[0].card.version}",
+                **srcs[0].card.governance.model_dump(mode="json", exclude={"personal_data"}),
+            }
+            for entry, srcs in sources
+        },
         **({"prefix_cache": caches} if caches else {}),  # not hashed: it gives the same outputs
         "environment": environment(device),
         "code": code(),  # not hashed: the ids of the published runs stay (#469)

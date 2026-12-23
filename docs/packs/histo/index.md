@@ -2,6 +2,8 @@
 
 Patch classifiers of the `histo` pack, for the protocols `histo/crc@v1` (CRC-VAL-HE-7K, the nine tissue classes of NCT-CRC-HE) and `histo/pcam@v1` (the test split of PatchCamelyon, metastatic tissue or not) ([protocols](../../reference/protocols.md), section 15). Each model gives one probability per class. They are research models, not medical devices.
 
+**Example.** The [histo folder of tysirai/examples](https://github.com/tysirai/examples/tree/main/histo) classifies four patches of a colon tissue image with three published models and shows the effect of a stain shift. It installs a pinned release and opens in Colab.
+
 ## 1. Labels and benchmarks
 
 1. The label reader `histo.nct_crc` gives each image of a copy of NCT-CRC-HE-100K or CRC-VAL-HE-7K (Kather et al., 2019) its tissue class, from the folder that holds it: ADI, BACK, DEB, LYM, MUC, MUS, NORM, STR, TUM (adipose, background, debris, lymphocytes, mucus, smooth muscle, normal colon mucosa, cancer-associated stroma, colorectal adenocarcinoma epithelium). An image outside the nine class folders has no label.

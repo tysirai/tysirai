@@ -117,6 +117,8 @@ model.save_pretrained("my-classifier")  # config.json, model.safetensors, tysira
 same = GraphModel.from_pretrained("my-classifier")
 ```
 
+`from_pretrained` loads registered node types and plain `torch.nn` classes. A graph that names other code (an import path) is refused before that code is imported: read its `config.json`, then pass `trust_code=True` if you trust its author. The commands `validate`, `describe` and `render` follow the same rule, with `--trust-code`.
+
 More in [docs/start/quickstart.md](docs/start/quickstart.md) and [docs/reference/graph-format.md](docs/reference/graph-format.md).
 Runnable notebooks are in [tysirai/examples](https://github.com/tysirai/examples).
 

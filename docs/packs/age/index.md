@@ -2,6 +2,8 @@
 
 Existing age estimators, ported as nodes of the age pack, with their weights loaded from their own repository. The VLMs that answer the age protocols zero-shot are in [VLMs](../../guides/vlm.md), section 4.
 
+**Example.** The [age folder of tysirai/examples](https://github.com/tysirai/examples/tree/main/age) builds a stack of a face detector, alignment and an age model with `tysirai.build` and runs it with two detectors and two age models. It installs a pinned release and opens in Colab.
+
 ## 1. MiVOLO v2
 
 `age.MiVOLO@1` (kind `external`, role `backbone` family `vit`, role `head` family `regression`, method `mivolo`) is the network of MiVOLO (Kuprashevich and Tolstykh, arXiv:2307.04616), ported from WildChlamydia/MiVOLO (Apache-2.0, commit 37475e3f) on the VOLO of timm. Only the forward pass of inference is kept.

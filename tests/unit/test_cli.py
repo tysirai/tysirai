@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from typer.testing import CliRunner
 
 from tysirai.cli.main import app
@@ -145,3 +146,22 @@ def test_emoji_codes_are_printed_as_text(tmp_path: Path, classifier_doc: dict) -
     result = runner.invoke(app, ["validate", str(write(tmp_path, classifier_doc))])
     assert result.exit_code == 1
     assert "':smile:'" in result.output
+
+
+@pytest.mark.parametrize("command", ["validate", "describe", "render"])
+def test_unregistered_code_is_refused_unless_trusted(
+    tmp_path: Path, classifier_doc: dict, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    import tysirai.core.registry as registry
+
+    path = "torch.nn.modules.activation.ReLU"  # not a plain torch.nn class: untrusted
+    classifier_doc["nodes"]["act"]["type"] = path
+    file = str(write(tmp_path, classifier_doc))
+    imported: list[str] = []
+    real = registry.import_string
+    monkeypatch.setattr(registry, "import_string", lambda p: imported.append(p) or real(p))
+    refused = runner.invoke(app, [command, file])
+    assert refused.exit_code == 1 and path in refused.output
+    assert imported == []  # refused before anything is imported
+    assert runner.invoke(app, [command, file, "--trust-code"]).exit_code == 0
+    assert path in imported

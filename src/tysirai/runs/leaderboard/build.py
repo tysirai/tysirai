@@ -79,10 +79,9 @@ from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
 from tysirai.eval.metrics.card import in_family, per_sample_of
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
-from tysirai.eval.metrics.multiclass import MULTICLASS_METRICS, quadratic_kappa
+from tysirai.eval.metrics.multiclass import quadratic_kappa
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
-from tysirai.eval.metrics.vqa import VQA_METRICS
-from tysirai.eval.protocol import MULTILABEL_METRIC, Protocol, load_protocol
+from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.stats import (
     mean_of_means_ci,
     rank_groups,
@@ -466,6 +465,41 @@ def _errors(protocol: Protocol, records: list[dict[str, Any]]) -> list[float]:
     return out
 
 
+def _sample_errors(
+    protocol: Protocol, dataset: str, records: list[dict[str, Any]], metric: str
+) -> tuple[list[float], list[str] | None]:
+    return _errors(protocol, records), None
+
+
+def _sample_answers(
+    protocol: Protocol, dataset: str, records: list[dict[str, Any]], metric: str
+) -> tuple[list[float], list[str] | None]:
+    assert protocol.vqa is not None
+    kinds = None if protocol.vqa.kind is None else [r["kind"] for r in records]
+    answers = [r["prediction"] for r in records]
+    vqa = protocol.score_vqa(answers, [r["label"] for r in records], kinds)
+    # rows are paired by these keys: the same id must be the same question (label and
+    # kind), or two copies of a dataset could pair different questions
+    keys = [json.dumps([r["sample_id"], r["label"], r.get("kind")]) for r in records]
+    return vqa.samples[metric], keys
+
+
+def _sample_texts(
+    protocol: Protocol, dataset: str, records: list[dict[str, Any]], metric: str
+) -> tuple[list[float], list[str] | None]:
+    entry = next(d for d in protocol.datasets if d.name == dataset)
+    scores = protocol.score(
+        entry, [r["prediction"] for r in records], [r["label"] for r in records]
+    )
+    return [float(v) for v in getattr(scores, str(per_sample_of(metric)))], None
+
+
+_PER_SAMPLE = {"number": _sample_errors, "vqa": _sample_answers, "text": _sample_texts}
+"""Per family whose metrics are means of per-sample values (`per_sample` of the metric card):
+the values of a dataset from its records, and the keys that pair the rows when the sample ids
+do not."""
+
+
 def _per_sample(
     name: str,
     runs: dict[str, Run],
@@ -489,23 +523,10 @@ def _per_sample(
         ids.append([str(r["sample_id"]) for r in records])
         if len(set(ids[-1])) != len(ids[-1]):  # the pairing by sample id must be unambiguous
             raise BoardError([f"{name}: run {run.id} repeats sample ids in {dataset}"])
-        if per_sample_of(metric) == "absolute_error":
-            values.append(_errors(part.protocol, records))
-            continue
-        if part.protocol.vqa is not None:
-            kinds = None if part.protocol.vqa.kind is None else [r["kind"] for r in records]
-            answers = [r["prediction"] for r in records]
-            vqa = part.protocol.score_vqa(answers, [r["label"] for r in records], kinds)
-            values.append(vqa.samples[metric])
-            # rows are paired by these keys: the same id must be the same question (label and
-            # kind), or two copies of a dataset could pair different questions
-            ids[-1] = [json.dumps([r["sample_id"], r["label"], r.get("kind")]) for r in records]
-            continue
-        entry = next(d for d in part.protocol.datasets if d.name == dataset)
-        scores = part.protocol.score(
-            entry, [r["prediction"] for r in records], [r["label"] for r in records]
-        )
-        values.append([float(v) for v in getattr(scores, str(per_sample_of(metric)))])
+        found, keys = _PER_SAMPLE[part.protocol.family](part.protocol, dataset, records, metric)
+        values.append(found)
+        if keys is not None:
+            ids[-1] = keys
     means = []
     for dataset, v in zip(averaged, values, strict=True):
         kept = [x for x in v if not math.isnan(x)]
@@ -717,6 +738,23 @@ def _resampled(
 
 _BATCH = 100
 """Resamples drawn at once by `_resampled`."""
+_RESAMPLED = {
+    "detection": (_detection_curves, _resampled_ap, DETECTION_METHOD),
+    "multilabel": (_multilabel_scores, _resampled_auroc, MULTILABEL_METHOD),
+    "multiclass": (_multiclass_scores, _resampled_multiclass, MULTICLASS_METHOD),
+}
+"""Per family whose metrics are not means of per-sample values: what a row keeps of each
+dataset, the metric on resamples of its samples, and the method written to `board.json`."""
+
+
+def _statistic(protocol: Protocol, metric: str) -> str | None:
+    """How a board of `metric` gets its statistics: a family of `_RESAMPLED` (from the first
+    protocol: such a board has one), `per_sample` when the metric is a mean of per-sample
+    values (each protocol then gives them by its own family), or `None`."""
+    family = protocol.family
+    if family in _RESAMPLED and in_family(family, metric):
+        return family
+    return None if per_sample_of(metric) is None else "per_sample"
 
 
 def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any]) -> list[str]:
@@ -725,7 +763,7 @@ def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[A
     variant are row positions), so every run must read the same files."""
     problems = []
     for part in parts:
-        if (part.protocol.vqa is None and part.protocol.multiclass is None) or not chosen:
+        if part.protocol.family not in ("vqa", "multiclass") or not chosen:
             continue
         first_name, _, first = chosen[0]
         want = first[part.ref].record["identity"].get("data")
@@ -844,9 +882,9 @@ def build_board(
                 of_model[part.ref] = run
         if len(of_model) == len(parts):
             chosen.append((name, model, of_model))
-    if spec.primary.metric in VQA_METRICS or (  # paired statistics need the same samples
-        parts[0].protocol.multiclass is not None and spec.primary.metric in MULTICLASS_METRICS
-    ):
+    family = _statistic(parts[0].protocol, spec.primary.metric)
+    # paired statistics need the same samples
+    if family == "multiclass" or in_family("vqa", spec.primary.metric):
         problems += _different_data(chosen, parts)
     if problems:
         raise BoardError(problems, spec.name)
@@ -859,49 +897,21 @@ def build_board(
     rows = [rows[i] for i in order]
     chosen = [chosen[i] for i in order]
     stats = spec.statistics
-    detection = in_family("detection", spec.primary.metric)
-    multilabel = bool(MULTILABEL_METRIC.match(spec.primary.metric))
-    multiclass = parts[0].protocol.multiclass is not None and (
-        spec.primary.metric in MULTICLASS_METRICS
-    )
-    if multiclass and spec.primary.metric == "f1_macro":
+    if family == "multiclass" and spec.primary.metric == "f1_macro":
         # shortcut: no weighted F1 on resamples yet; add it when a board ranks by F1
         raise BoardError(
             ["a single-label board ranks by accuracy, balanced_accuracy, auroc or quadratic_kappa"]
         )
-    resampled_metric = detection or multilabel or multiclass
+    if family is None:
+        raise BoardError([f"no per-sample values for the metric {spec.primary.metric!r}"])
+    resampled_metric = family in _RESAMPLED
     if resampled_metric and len(parts) > 1:
         raise BoardError(["a detection, multi-label or single-label board has one protocol"])
-    if not resampled_metric and per_sample_of(spec.primary.metric) is None:
-        raise BoardError([f"no per-sample values for the metric {spec.primary.metric!r}"])
     scored: list[tuple[list[list[str]], list[Any]]]
-    if detection:
+    if resampled_metric:
+        prepare, score, _ = _RESAMPLED[family]
         scored = [
-            _detection_curves(
-                name,
-                model_runs[parts[0].ref],
-                parts[0].protocol,
-                averaged,
-                spec.primary.metric,
-                row["primary"],
-            )
-            for (name, _, model_runs), row in zip(chosen, rows, strict=True)
-        ]
-    elif multilabel:
-        scored = [
-            _multilabel_scores(
-                name,
-                model_runs[parts[0].ref],
-                parts[0].protocol,
-                averaged,
-                spec.primary.metric,
-                row["primary"],
-            )
-            for (name, _, model_runs), row in zip(chosen, rows, strict=True)
-        ]
-    elif multiclass:
-        scored = [
-            _multiclass_scores(
+            prepare(
                 name,
                 model_runs[parts[0].ref],
                 parts[0].protocol,
@@ -933,13 +943,6 @@ def build_board(
         None if spec.primary.aggregate == "mean_over_datasets" else [weights[d] for d in averaged]
     )
     if resampled_metric:  # AP, AUROC, balanced accuracy: not means of per-sample values
-        score = (
-            _resampled_auroc
-            if multilabel
-            else _resampled_multiclass
-            if multiclass
-            else _resampled_ap
-        )
         resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score)
         groups = resampled_rank_groups(resampled, confidence=stats.confidence)
         cis = [resampled_ci(r, confidence=stats.confidence) for r in resampled]
@@ -984,15 +987,7 @@ def build_board(
             "averaged": averaged,
             "datasets": datasets,
             "statistics": {
-                "method": (
-                    DETECTION_METHOD
-                    if detection
-                    else MULTILABEL_METHOD
-                    if multilabel
-                    else MULTICLASS_METHOD
-                    if multiclass
-                    else STATISTICS_METHOD
-                ),
+                "method": _RESAMPLED[family][2] if resampled_metric else STATISTICS_METHOD,
                 **settings,
             },
         }

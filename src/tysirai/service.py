@@ -41,6 +41,12 @@ class NotFoundError(UsageError):
     """A request for a run, a board or an item that does not exist."""
 
 
+def _check_bool(name: str, value: Any) -> None:
+    """A flag of a front end that sends JSON ("false" is a true string) must be a bool."""
+    if not isinstance(value, bool):
+        raise UsageError(f"{name} must be true or false, got {value!r}")
+
+
 @contextmanager
 def _raised(
     usage: tuple[type[BaseException], ...] = (), failed: tuple[type[BaseException], ...] = ()
@@ -73,10 +79,24 @@ def _warnings(into: list[str]) -> Iterator[None]:
 # --- graphs -------------------------------------------------------------------------------
 
 
-def validate(file: Path | dict[str, Any]) -> dict[str, Any]:
+def _untrusted(doc: Any, trust_code: bool) -> str | None:
+    """The refusal of a graph that names code outside the registered node types and plain
+    `torch.nn` classes, checked before building it: resolving such a type imports it."""
+    from tysirai.core.model import untrusted_types
+
+    risky = [] if trust_code else untrusted_types(doc)
+    if not risky:
+        return None
+    return (
+        f"the graph names code that building it would run: {risky}; "
+        "review it, then pass trust_code (--trust-code) if you trust it"
+    )
+
+
+def validate(file: Path | dict[str, Any], *, trust_code: bool = False) -> dict[str, Any]:
     """Check a graph without loading any weight, given by its file or as the document:
     `valid`, `errors`, and `document`, the document migrated to the current schema when it is
-    valid."""
+    valid. Unless `trust_code`, a graph that names unregistered code is invalid."""
     from tysirai.core.graph import Graph, GraphError
     from tysirai.core.schema import SchemaError, parse_document, read_raw
     from tysirai.core.schema.migrate import migrate
@@ -87,6 +107,9 @@ def validate(file: Path | dict[str, Any]) -> dict[str, Any]:
         raw = dict(file) if isinstance(file, dict) else read_raw(file)
         migrated, _ = migrate(raw, source=source)
         doc = parse_document(migrated, source=source)
+        refused = _untrusted(doc, trust_code)
+        if refused:
+            return {"file": source, "valid": False, "errors": [refused], "document": None}
         Graph.build(doc)
     except (SchemaError, GraphError) as exc:
         return {"file": source, "valid": False, "errors": list(exc.errors), "document": None}
@@ -95,31 +118,45 @@ def validate(file: Path | dict[str, Any]) -> dict[str, Any]:
     return {"file": source, "valid": True, "errors": [], "document": doc.to_dict()}
 
 
-def describe(path: Path) -> dict[str, Any]:
+def describe(path: Path, *, trust_code: bool = False) -> dict[str, Any]:
     """The public inputs, outputs and parameters of a saved model folder or a graph file:
-    `config`, the graph file read, and `slots`."""
+    `config`, the graph file read, and `slots`. Unless `trust_code`, a graph that names
+    unregistered code is refused."""
     from tysirai.core.graph import Graph, GraphError
     from tysirai.core.model import CONFIG_NAME, IntegrityError, graph_slots, verify_folder
-    from tysirai.core.schema import SchemaError
+    from tysirai.core.schema import SchemaError, load_document
 
     config = path / CONFIG_NAME if path.is_dir() else path
     with _raised(failed=(SchemaError, GraphError, IntegrityError, OSError)):
         if path.is_dir():
             verify_folder(path)  # checksums only; no node is built and no weight is read
-        graph = Graph.build(config)
+        doc = load_document(config)
+    refused = _untrusted(doc, trust_code)
+    if refused:
+        raise ServiceError(refused)
+    with _raised(failed=(SchemaError, GraphError)):
+        graph = Graph.build(doc)
     return {"config": str(config), "slots": [asdict(s) for s in graph_slots(graph)]}
 
 
-def render(file: Path, fmt: str = "dot", output: Path | None = None) -> dict[str, Any]:
+def render(
+    file: Path, fmt: str = "dot", output: Path | None = None, *, trust_code: bool = False
+) -> dict[str, Any]:
     """Render a graph: `dot` and `mermaid` give `text` (and write it to `output` when given);
-    `png` and `svg` need graphviz and give `written`, the image file."""
+    `png` and `svg` need graphviz and give `written`, the image file. Unless `trust_code`, a
+    graph that names unregistered code is refused."""
     from tysirai.core.graph import Graph, GraphError
-    from tysirai.core.schema import SchemaError
+    from tysirai.core.schema import SchemaError, load_document
 
     if fmt not in ("dot", "mermaid", "png", "svg"):
         raise UsageError(f"format: expected dot, mermaid, png or svg, got {fmt!r}")
     with _raised(failed=(SchemaError, GraphError)):
-        graph = Graph.build(file)
+        doc = load_document(file)
+    refused = _untrusted(doc, trust_code)
+    if refused:
+        raise ServiceError(refused)
+    with _raised(failed=(SchemaError, GraphError)):
+        graph = Graph.build(doc)
     if fmt in ("dot", "mermaid"):
         text = graph.to_dot() if fmt == "dot" else graph.to_mermaid()
         if output is not None:
@@ -281,15 +318,16 @@ def evaluate(
     datasets: Sequence[str] | None = None,
     overrides: dict[str, Any] | None = None,
     shard: tuple[int, int] | None = None,
+    allow_withdrawn: bool = False,
     progress: Say = None,
 ) -> dict[str, Any]:
     """Evaluate a model on a protocol; the run is written to the run store (or reused). Gives
     `id`, `reused`, `path` and `metrics`, or `complete: false` for a shard of a run not complete
-    yet."""
+    yet. A withdrawn dataset is refused unless `allow_withdrawn`."""
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import ScanError
     from tysirai.catalog.tiers import CatalogError
-    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.data.loaders import DataNotFoundError, allowing_withdrawn
     from tysirai.eval.evaluator import EvaluationError
     from tysirai.eval.evaluator import evaluate as run_evaluation
     from tysirai.eval.protocol import ProtocolError
@@ -301,7 +339,11 @@ def evaluate(
         CardError, CatalogError, DataNotFoundError, EvaluationError, HostError,
         IntegrityError, RunError, ScanError, OSError, RuntimeError, ValueError,
     )  # fmt: skip
-    with _raised(usage=(RefError, ProtocolError), failed=failed):
+    _check_bool("allow_withdrawn", allow_withdrawn)
+    with (
+        _raised(usage=(RefError, ProtocolError), failed=failed),
+        allowing_withdrawn(allow_withdrawn),
+    ):
         run = run_evaluation(
             name, protocol, device=device, batch_size=batch_size, limit=limit,
             trust_code=trust_code, progress=progress,
@@ -393,21 +435,27 @@ def train(
     trust_code: bool = False,
     seed: int | None = None,
     track: str | None = None,
+    allow_withdrawn: bool = False,
     progress: Say = None,
 ) -> str:
-    """Train the model of a recipe (the train extra); returns the folder of the model."""
+    """Train the model of a recipe (the train extra); returns the folder of the model. A
+    withdrawn dataset is refused unless `allow_withdrawn`."""
     from pydantic import ValidationError
 
     from tysirai.core.model import UntrustedCodeError
-    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.data.loaders import DataNotFoundError, allowing_withdrawn
     from tysirai.train.losses import LossError
     from tysirai.train.trainer import TrainingError
     from tysirai.train.trainer import train as train_model
 
+    _check_bool("allow_withdrawn", allow_withdrawn)
     try:
-        with _raised(
-            usage=(ValidationError, LossError, TrainingError, ValueError),
-            failed=(DataNotFoundError, UntrustedCodeError, OSError, RuntimeError),
+        with (
+            _raised(
+                usage=(ValidationError, LossError, TrainingError, ValueError),
+                failed=(DataNotFoundError, UntrustedCodeError, OSError, RuntimeError),
+            ),
+            allowing_withdrawn(allow_withdrawn),
         ):
             folder = train_model(
                 recipe, out, resume=resume, device=device, stop_after=stop_after,

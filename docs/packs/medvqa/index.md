@@ -2,6 +2,8 @@
 
 The pack `medvqa` asks a vision-language model a question about a medical image and scores its answer.
 
+**Example.** The [medvqa folder of tysirai/examples](https://github.com/tysirai/examples/tree/main/medvqa) asks three questions about one public chest radiograph to Qwen3-VL-2B on a CPU. It installs a pinned release and opens in Colab.
+
 ## Models
 
 Each model is the VLM blueprint ([VLMs](../../guides/vlm.md)): `vlm.QuestionPrompt@1` asks each image its own question, `vlm.External@1` generates the answer with the weights of the VLM's own repository, and `medvqa.AnswerParser@1` keeps the first non-empty line of the answer. The five models answer zero-shot with the prompt `medvqa_short_v1`:
