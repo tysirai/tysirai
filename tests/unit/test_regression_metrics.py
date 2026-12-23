@@ -10,7 +10,6 @@ import pytest
 from tysirai.eval.metrics.regression import (
     class_of,
     cumulative_score,
-    epsilon_error,
     group_names,
     mae_by_group,
     mae_by_layer,
@@ -27,17 +26,6 @@ def test_mae_and_cumulative_score() -> None:
     assert scores.values == {"mae": 3.0, "cs@5": 0.8, "cs@1": 0.4}
     assert (scores.n, scores.total, scores.no_face, scores.failures) == (5, 5, 0, 0)
     assert cumulative_score(np.array([3.0]), np.array([0.0]), 3) == 1.0  # the bound is included
-
-
-def test_epsilon_error() -> None:
-    # x = mu + sigma: 1 - exp(-1/2); x = mu: 0; sigma = 0 and x != mu: 1
-    value = epsilon_error(
-        np.array([12.0, 20.0, 5.0]), np.array([10.0, 20.0, 4.0]), np.array([2.0, 3.0, 0.0])
-    )
-    assert value == pytest.approx((1 - math.exp(-0.5) + 0 + 1) / 3)
-    assert epsilon_error(np.array([4.0]), np.array([4.0]), np.array([0.0])) == 0.0
-    with pytest.raises(ValueError, match="negative"):
-        epsilon_error(np.array([1.0]), np.array([1.0]), np.array([-1.0]))
 
 
 def test_mae_by_group() -> None:
@@ -92,8 +80,6 @@ def test_clip_bounds_the_predictions() -> None:
 def test_invalid_inputs() -> None:
     with pytest.raises(ValueError, match="one entry per sample"):
         score_numbers([1.0], [1.0, 2.0], metrics=["mae"])
-    with pytest.raises(ValueError, match="standard deviations"):
-        score_numbers([1.0], [1.0], metrics=["epsilon_error"])
     with pytest.raises(ValueError, match="unknown metric"):
         score_numbers([1.0], [1.0], metrics=["rmse"])
 
@@ -103,8 +89,6 @@ def test_non_finite_values() -> None:
     assert (scores.n, scores.failures, scores.values["mae"]) == (1, 2, 2.0)
     with pytest.raises(ValueError, match="finite"):
         score_numbers([1.0], [math.nan], metrics=["mae"])
-    with pytest.raises(ValueError, match="finite"):
-        score_numbers([1.0], [1.0], metrics=["epsilon_error"], stds=[math.inf])
 
 
 def test_class_accuracy_and_one_off() -> None:

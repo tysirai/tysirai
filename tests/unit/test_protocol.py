@@ -167,7 +167,7 @@ def test_age_folds_follow_the_split_repository() -> None:
         (lambda d: d.update(protocol="protocol/1"), "need protocol/2"),
         (lambda d: d.update(clip=[5, 1]), "not an interval"),
         (lambda d: d.update(age_groups=[0, 20, 13]), "must increase"),
-        (lambda d: d.update(metrics=["mae", "cs@0"]), "metrics.1"),
+        (lambda d: d.update(metrics=["mae", "cs@0"]), "no metric of the number family"),
         (lambda d: d["datasets"][0].update(split=["folder8", "folder8"]), "repeats a split"),
         (lambda d: d["datasets"][0].update(label_map={"25": "30"}), "text labels only"),
         (lambda d: d.update(metrics=["mae", "class_accuracy"]), "not mixed with other"),

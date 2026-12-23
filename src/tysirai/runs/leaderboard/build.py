@@ -80,13 +80,13 @@ from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
-from tysirai.eval.metrics.card import card_for, in_family, per_sample_of
+from tysirai.eval.metrics.card import card_for, in_family, pack_values, per_sample_of
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
 from tysirai.eval.metrics.multiclass import fill_missing as fill_multiclass
 from tysirai.eval.metrics.multiclass import quadratic_kappa
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
 from tysirai.eval.metrics.multilabel import fill_missing as fill_multilabel
-from tysirai.eval.protocol import Protocol, load_protocol
+from tysirai.eval.protocol import Protocol, load_protocol, pack_card
 from tysirai.eval.stats import (
     NoCommonSamples,
     mean_of_means_ci,
@@ -619,7 +619,11 @@ def _per_sample(
         ids.append([str(r["sample_id"]) for r in records])
         if len(set(ids[-1])) != len(ids[-1]):  # the pairing by sample id must be unambiguous
             raise BoardError([f"{name}: run {run.id} repeats sample ids in {dataset}"])
-        found, keys = _PER_SAMPLE[part.protocol.family](part.protocol, dataset, records, metric)
+        card = pack_card(part.protocol.family, metric)
+        if card is not None:  # a pack metric: the values of its scorer (decision 62, item 12)
+            found, keys = pack_values(card, part.protocol, records), None
+        else:
+            found, keys = _PER_SAMPLE[part.protocol.family](part.protocol, dataset, records, metric)
         values.append(found)
         if keys is not None:
             ids[-1] = keys

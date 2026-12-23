@@ -71,12 +71,12 @@ def test_cards_of_an_outside_package_are_read(
     monkeypatch.syspath_prepend(str(tmp_path))
     point = EntryPoint(name="outside", value="outside_cards", group="tysirai.metrics")
     monkeypatch.setattr(card, "entry_points", lambda group: [point])
-    card.metric_cards.cache_clear()
+    card._registry.cache_clear()
     try:
         assert "rmse" in card.metric_cards()
         assert "epsilon_error" not in card.metric_cards()  # read from the entry points only
     finally:
-        card.metric_cards.cache_clear()
+        card._registry.cache_clear()
 
 
 def test_a_segmentation_protocol_gets_the_pixel_card() -> None:

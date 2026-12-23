@@ -33,10 +33,9 @@ A pack, or a package outside TysirAI, adds its cards through the entry-point gro
 age = "tysirai.packs.age.metrics"
 ```
 
-A card does not compute anything. A metric is scored only when the code of its kind of
-protocol computes it: a card registered for a name that this code does not know passes the
-check of the protocol and is not scored. The scorer that is registered with its card is the
-next step of [#485](https://github.com/tysirai/tysirai/issues/485).
+A card does not compute anything. A metric of the core is scored by the code of its kind of
+protocol. A metric of a pack is scored by the function that its card names in `scorer`
+(Section 4).
 
 ## 1. A card describes the computation only
 
@@ -67,6 +66,7 @@ next step of [#485](https://github.com/tysirai/tysirai/issues/485).
 | `per_sample` | The per-sample value that a board resamples, when the metric is their mean. |
 | `aggregate` | `mean` of per-sample values, `pooled` counts over the samples, or a `curve` over them. |
 | `missing` | What a sample without a usable prediction scores: `wrong` (an error of the metric: the other class of a binary label, a probability of 1 on the class after the label, an error above every bound of `cs@k`), `lowest` (for AUROC and the verification metrics: 1 below the lowest score of the dataset, -1 for probabilities), `excluded` (left out, and counted next to the metrics: MAE and the epsilon-error) or `scored` (the family has no missing prediction: an empty text, answer, mask or list of boxes is scored as it is). A run reports the samples with a prediction (`n`) and the others (`failures`, `no_face`) either way. |
+| `scorer` | For a card of a pack: the function that scores it, `package.module:function` (Section 4). |
 | `built_on`, `reference` | The package that computes it, and the function or code it follows. |
 | `aliases` | Other names in papers. |
 
@@ -78,7 +78,7 @@ next step of [#485](https://github.com/tysirai/tysirai/issues/485).
 | `word_accuracy` | `word_accuracy` | text | higher | share | yes | scored | the standard library |
 | `class_accuracy` | `class_accuracy` | number | higher | share | no | wrong | numpy |
 | `cs` | `cs@([1-9][0-9]?)` | number | higher | share | no | wrong | numpy |
-| `epsilon_error` | `epsilon_error` | number | lower | score | no | excluded | numpy |
+| `epsilon_error` | `epsilon_error` | number | lower | score | no | excluded | the standard library |
 | `mae` | `mae` | number | lower | target | yes | excluded | numpy |
 | `one_off` | `one_off` | number | higher | share | no | wrong | numpy |
 | `accuracy` | `accuracy` | binary, multiclass | higher | share | no | wrong | numpy |
@@ -111,3 +111,39 @@ next step of [#485](https://github.com/tysirai/tysirai/issues/485).
 
 The modifiers `_closed` and `_open` of the VQA metrics, the subsets of `ap@<subset>` and the
 groups of `mae` are parts of the samples chosen by the protocol ([Protocols](protocols.md)).
+
+## 4. Adding a metric
+
+A pack, or a package outside TysirAI, adds a metric to a family that exists without changing
+the core:
+
+1. Write the card, `<name>.yaml`, in the folder that the package registers in the entry-point
+   group `tysirai.metrics`. The card has `aggregate: mean`, `missing: excluded` or `wrong`, and
+   `scorer: package.module:function`.
+2. Write the scorer. It takes the protocol and the records of one dataset (the dictionaries of
+   the predictions file: `prediction`, `label`, and the other fields of the family) and returns
+   one value per record, or `None` for a record without a usable prediction:
+
+   ```python
+   def squared(protocol, records):
+       return [
+           None if r["prediction"] is None else (r["prediction"] - r["label"]) ** 2 for r in records
+       ]
+   ```
+
+3. Name the metric in a protocol of one of the families of the card, next to at least one
+   metric of the core: `metrics: [mae, squared_error]`.
+
+The metric is the mean of the values. A record with `None`, or a value that is not finite, is
+left out with `missing: excluded` and scores the worst bound of `range` with `missing: wrong`.
+The value joins the other metrics of the run under its name.
+
+The scorer is imported only from the package that registered the card: a card of the group
+`tysirai.metrics` whose `scorer` names a module outside that package is refused when it is
+scored, and a protocol cannot name a function. A protocol that names a metric of no family and
+no card, or a card of another family, is refused.
+
+The boards resample the values of the scorer when the card sets `per_sample`, as for the
+metrics of the core. A card without `per_sample` gets no interval on a board. The
+`epsilon_error` of the age pack ([`tysirai.packs.age.metrics`](https://github.com/tysirai/tysirai/blob/main/src/tysirai/packs/age/metrics/__init__.py))
+is such a metric, and its values are the values of the core function it replaced.

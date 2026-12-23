@@ -1,23 +1,22 @@
-"""Metrics of numeric predictions, for example ages: MAE, CS@k, the epsilon-error, MAE by group.
+"""Metrics of numeric predictions, for example ages: MAE, CS@k, MAE by group.
 
 A sample without a prediction (an image where the protocol prefix found no face, or an answer
 the parser could not read) is counted apart (`no_face`, `failures`) and reported next to the
 metrics, never scored as a guess. Its metric card says what it scores (decision 64): the
-errors (MAE, epsilon-error, MAE by group) leave it out (`missing: excluded`); the shares (CS@k,
+errors (MAE, MAE by group) leave it out (`missing: excluded`); the shares (CS@k,
 class accuracy, one-off accuracy) count it as wrong (`missing: wrong`): their denominator is
 every sample of the dataset.
 
 - MAE: mean absolute error.
 - CS@k (cumulative score): share of samples with an absolute error of at most `k`.
-- Epsilon-error (apparent age, ChaLearn LAP 2015): mean of `1 - exp(-(x - mu)^2 / (2 sigma^2))`,
-  with `mu` and `sigma` the mean and standard deviation of the annotators' votes. A sample with
-  `sigma = 0` scores 0 when `x = mu` and 1 otherwise.
 - MAE by age group: MAE over the samples whose label is in `[edge_i, edge_i+1)`; the last
   group is open (`70+`).
 - Class accuracy (age groups): the label is put in its class, `[edge_i, edge_i+1)` of the class
   edges (the last class is open), and the prediction is a class index; share of samples whose
   predicted class is the class of the label.
 - One-off accuracy: share of samples whose predicted class is at most one class away.
+
+The epsilon-error of apparent age is a metric of the age pack (`tysirai.packs.age.metrics`).
 
 Built on: numpy.
 """
@@ -35,7 +34,6 @@ __all__ = [
     "NumberScores",
     "class_of",
     "cumulative_score",
-    "epsilon_error",
     "group_names",
     "layer_values",
     "mae",
@@ -54,17 +52,6 @@ def mae(predictions: np.ndarray, labels: np.ndarray) -> float:
 
 def cumulative_score(predictions: np.ndarray, labels: np.ndarray, k: float) -> float:
     return float((np.abs(predictions - labels) <= k).mean())
-
-
-def epsilon_error(predictions: np.ndarray, means: np.ndarray, stds: np.ndarray) -> float:
-    if (stds < 0).any():
-        raise ValueError("a standard deviation is negative")
-    diff = predictions - means
-    with np.errstate(divide="ignore", invalid="ignore"):
-        errors = np.where(
-            stds > 0, 1 - np.exp(-(diff**2) / (2 * stds**2)), (diff != 0).astype(float)
-        )
-    return float(errors.mean())
 
 
 def class_of(labels: np.ndarray, edges: list[int]) -> np.ndarray:
@@ -154,31 +141,23 @@ def score_numbers(
     *,
     metrics: list[str],
     found: list[bool] | None = None,
-    stds: list[float] | None = None,
     groups: list[int] | None = None,
     clip: tuple[float, float] | None = None,
     classes: list[int] | None = None,
     layers: dict[str, list[Any]] | None = None,
 ) -> NumberScores:
-    """Score one dataset. `found` marks the samples where the prefix found a face; `stds` are
-    needed by `epsilon_error`; `groups` are the edges of `mae_by_group`; `clip` bounds the
-    predictions before scoring; `classes` are the class edges of `class_accuracy` and
-    `one_off`, whose predictions are class indices; `layers` are the values of the layers of
-    `mae_by_layer`, one per sample."""
+    """Score one dataset. `found` marks the samples where the prefix found a face; `groups`
+    are the edges of `mae_by_group`; `clip` bounds the predictions before scoring; `classes`
+    are the class edges of `class_accuracy` and `one_off`, whose predictions are class indices;
+    `layers` are the values of the layers of `mae_by_layer`, one per sample."""
     total = len(labels)
     if len(predictions) != total or (found is not None and len(found) != total):
         raise ValueError("predictions, labels and found must have one entry per sample")
-    if stds is not None and len(stds) != total:
-        raise ValueError("stds must have one entry per sample")
     if layers and any(len(v) != total for v in layers.values()):
         raise ValueError("layers must have one value per sample")
-    if not np.isfinite(np.array(labels, dtype=float)).all() or (
-        stds is not None and not np.isfinite(np.array(stds, dtype=float)).all()
-    ):
-        raise ValueError("labels and stds must be finite numbers")
+    if not np.isfinite(np.array(labels, dtype=float)).all():
+        raise ValueError("labels must be finite numbers")
     predictions = [None if p is None or not np.isfinite(p) else p for p in predictions]
-    if "epsilon_error" in metrics and stds is None:
-        raise ValueError("epsilon_error needs the standard deviations of the labels")
     if {"class_accuracy", "one_off"} & set(metrics) and not classes:
         raise ValueError("class_accuracy and one_off need the class edges")
     face = found if found is not None else [True] * total
@@ -195,9 +174,6 @@ def score_numbers(
             values[metric] = None
         elif metric == "mae":
             values[metric] = mae(x, y)
-        elif metric == "epsilon_error":
-            assert stds is not None
-            values[metric] = epsilon_error(x, y, np.array([stds[i] for i in keep], dtype=float))
         elif metric in ("class_accuracy", "one_off"):
             assert classes
             label = class_of(y, classes)  # -1: in no class, never right

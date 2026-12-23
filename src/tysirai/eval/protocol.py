@@ -17,8 +17,9 @@ fixes every choice that changes a number:
 - the order of the table and the groups that are averaged.
 
 Text metrics: `word_accuracy`, `one_minus_ned`. Numeric metrics (`tysirai.eval.metrics.
-regression`): `mae`, `cs@k`, `epsilon_error` (needs `target_std`), and MAE by age group when
-`age_groups` is given; for models that predict a class of age (`face/age/group`),
+regression`): `mae`, `cs@k`, and MAE by age group when
+`age_groups` is given (`epsilon_error`, which needs `target_std`, is a metric of the age
+pack); for models that predict a class of age (`face/age/group`),
 `class_accuracy` and `one_off`, with the labels put in the classes of `classes`. Detection
 metrics (`tysirai.eval.metrics.detection`, the evaluation of WIDER FACE): `ap` over every face
 and `ap@<subset>` over the faces of a subset, a layer of the card that lists them; the model
@@ -54,7 +55,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError,
 
 from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
-from tysirai.eval.metrics.card import in_family
+from tysirai.eval.metrics.card import MetricCard, card_for, in_family
 from tysirai.eval.metrics.classification import BinaryScores
 from tysirai.eval.metrics.detection import DetectionScores
 from tysirai.eval.metrics.multiclass import MulticlassScores
@@ -88,20 +89,29 @@ PROTOCOL_SCHEMA: Literal["protocol/2"] = "protocol/2"
 NonEmpty = Annotated[str, Field(min_length=1)]
 Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
 CLASS_METRICS = ("class_accuracy", "one_off")
-Metric = Annotated[
-    str,
-    Field(
-        pattern=(
-            r"^(word_accuracy|one_minus_ned|mae|epsilon_error|cs@[1-9][0-9]?"
-            r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?"
-            r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95"
-            r"|f1|f1_macro_by|balanced_accuracy|f1_macro|auroc|quadratic_kappa"
-            r"|eer|eer_roc|tar@far[1-9][0-9]?"
-            r"|auroc_[a-z0-9_]+"
-            r"|(exact_match|token_recall)(_closed|_open)?)$"
-        )
-    ),
-]
+CORE_METRIC = re.compile(
+    r"(word_accuracy|one_minus_ned|mae|cs@[1-9][0-9]?"
+    r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?"
+    r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95"
+    r"|f1|f1_macro_by|balanced_accuracy|f1_macro|auroc|quadratic_kappa"
+    r"|eer|eer_roc|tar@far[1-9][0-9]?"
+    r"|auroc_[a-z0-9_]+"
+    r"|(exact_match|token_recall)(_closed|_open)?)"
+)
+"""The metrics that the scorers of the families compute; a protocol may add the metrics of a
+pack, whose cards name their scorer (decision 62, item 12)."""
+Metric = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*(@[a-z0-9_.]+)?$")]
+
+
+def pack_card(family: str, name: str) -> MetricCard | None:
+    """The card of a pack metric `name` of `family`, if one names a scorer."""
+    try:
+        card = card_for(family, name)
+    except KeyError:
+        return None
+    return card if card.scorer is not None else None
+
+
 ADDED_FIELDS = (
     "target_std", "prefix", "clip", "age_groups", "classes", "detection", "verification",
     "binary", "multilabel", "vqa", "multiclass", "by_layers",
@@ -306,7 +316,8 @@ class Protocol(_Strict):
     target: NonEmpty
     """Layer of the dataset that holds the label."""
     target_std: NonEmpty | None = None
-    """Layer with the standard deviation of the label (apparent age), for `epsilon_error`."""
+    """Layer with the standard deviation of the label (apparent age), for `epsilon_error` of the
+    age pack, which reads it from the records (`label_std`)."""
     prediction: NonEmpty
     """Output of the model that is scored, for example `text:labels`."""
     preprocessing: Line
@@ -358,7 +369,10 @@ class Protocol(_Strict):
             problems.append(f"version: {exc}")
         if self.primary not in self.metrics:
             problems.append(f"primary: {self.primary!r} is not in metrics")
-        if len({in_family("text", m) for m in self.metrics}) > 1:
+        if not self.core_metrics:  # the family of a protocol is read from its core metrics
+            problems.append("metrics: name at least one metric that the family scores itself")
+            raise _Problems(problems)
+        if len({in_family("text", m) for m in self.core_metrics}) > 1:
             problems.append("metrics: text and numeric metrics are not mixed")
         if self.protocol == "protocol/1" and (
             self.prefix or self.clip or self.age_groups or self.target_std or not self.text
@@ -366,8 +380,8 @@ class Protocol(_Strict):
             problems.append("protocol: prefix, clip, numeric metrics need protocol/2")
         if "epsilon_error" in self.metrics and self.target_std is None:
             problems.append("target_std: epsilon_error needs the layer of the label deviation")
-        kinds = {in_family("detection", m) for m in self.metrics}
-        if any(m.endswith("_weighted") for m in self.metrics):  # the name of the averages
+        kinds = {in_family("detection", m) for m in self.core_metrics}
+        if any(m.endswith("_weighted") for m in self.core_metrics):  # the name of the averages
             problems.append("metrics: a metric name does not end in `_weighted`")
         if len(kinds) > 1:
             problems.append("metrics: detection metrics are not mixed with other metrics")
@@ -383,7 +397,7 @@ class Protocol(_Strict):
             problems.append("clip, age_groups and target_std are for numeric metrics")
         if self.clip is not None and self.clip[0] >= self.clip[1]:
             problems.append(f"clip: {list(self.clip)} is not an interval")
-        if self.by_layers and (self.family != "number" or "mae" not in self.metrics):
+        if self.by_layers and (self.family != "number" or "mae" not in self.core_metrics):
             problems.append("by_layers: only for numeric metrics with mae")
         if len(set(self.by_layers)) != len(self.by_layers):
             problems.append("by_layers: a layer is repeated")
@@ -392,19 +406,19 @@ class Protocol(_Strict):
         if self.classes != sorted(set(self.classes)):
             problems.append("classes: the edges must increase")
         if self.binary is not None:
-            other = sorted(m for m in set(self.metrics) if not in_family("binary", m))
+            other = sorted(m for m in set(self.core_metrics) if not in_family("binary", m))
             if other:
                 problems.append(f"binary: {other} are not binary metrics")
             if self.prefix or self.clip or self.age_groups or self.target_std or self.classes:
                 problems.append("binary: binary metrics take no prefix, clip or class edges")
-            if "f1_macro_by" in self.metrics and self.binary.by is None:
+            if "f1_macro_by" in self.core_metrics and self.binary.by is None:
                 problems.append("binary: f1_macro_by needs `by`")
             if self.binary.values and self.binary.by is None:
                 problems.append("binary: values name the values of `by`")
-        elif set(self.metrics) & {"f1", "f1_macro_by"}:
+        elif set(self.core_metrics) & {"f1", "f1_macro_by"}:
             problems.append("binary: f1 and f1_macro_by need the `binary` section")
         if self.multiclass is not None:
-            other = sorted(m for m in set(self.metrics) if not in_family("multiclass", m))
+            other = sorted(m for m in set(self.core_metrics) if not in_family("multiclass", m))
             if other:
                 problems.append(f"multiclass: {other} are not single-label metrics")
             if self.prefix or self.clip or self.age_groups or self.target_std or self.classes:
@@ -413,7 +427,7 @@ class Protocol(_Strict):
                 problems.append("multiclass: a protocol has `binary` or `multiclass`, not both")
             if len(set(self.multiclass.classes)) != len(self.multiclass.classes):
                 problems.append("multiclass: a class name is repeated")
-        elif set(self.metrics) & {"balanced_accuracy", "f1_macro", "auroc", "quadratic_kappa"}:
+        elif set(self.core_metrics) & {"balanced_accuracy", "f1_macro", "auroc", "quadratic_kappa"}:
             problems.append(
                 "multiclass: balanced_accuracy, f1_macro, auroc and quadratic_kappa need the "
                 "`multiclass` section"
@@ -422,13 +436,13 @@ class Protocol(_Strict):
         by_mask = (
             set()
             if self.binary or self.multiclass
-            else {in_family("segmentation", m) for m in self.metrics}
+            else {in_family("segmentation", m) for m in self.core_metrics}
         )
         if len(by_mask) > 1:
             problems.append("metrics: segmentation metrics are not mixed with other metrics")
         elif by_mask == {True} and (self.prefix or self.clip or self.age_groups or self.target_std):
             problems.append("metrics: segmentation metrics take no prefix, clip or age_groups")
-        by_class = {m in CLASS_METRICS for m in self.metrics}
+        by_class = {m in CLASS_METRICS for m in self.core_metrics}
         if len(by_class) > 1:
             problems.append("metrics: class metrics are not mixed with other metrics")
         elif by_class == {True} and (len(self.classes) < 2 or self.clip or self.age_groups):
@@ -437,7 +451,7 @@ class Protocol(_Strict):
             )
         elif by_class == {False} and self.classes:
             problems.append("classes: only for class_accuracy and one_off")
-        by_trial = {in_family("verification", m) for m in self.metrics}
+        by_trial = {in_family("verification", m) for m in self.core_metrics}
         if len(by_trial) > 1:
             problems.append("metrics: verification metrics are not mixed with other metrics")
         elif by_trial == {True}:
@@ -451,7 +465,7 @@ class Protocol(_Strict):
                 problems.append("datasets: each dataset of a verification protocol has `trials`")
         elif self.verification is not None or any(d.trials for d in self.datasets):
             problems.append("verification: only for the verification metrics (eer, tar@far)")
-        by_auroc = {bool(MULTILABEL_METRIC.match(m)) for m in self.metrics}
+        by_auroc = {bool(MULTILABEL_METRIC.match(m)) for m in self.core_metrics}
         if len(by_auroc) > 1:
             problems.append("metrics: multi-label metrics are not mixed with other metrics")
         elif by_auroc == {True}:
@@ -464,14 +478,14 @@ class Protocol(_Strict):
                     problems.append(
                         "multilabel: two classes give one metric name, or auroc_mean(_interval)"
                     )
-                unknown = sorted(set(self.metrics) - known)
+                unknown = sorted(set(self.core_metrics) - known)
                 if unknown:
                     problems.append(f"multilabel: {unknown} name no class")
             if self.prefix or self.clip or self.age_groups or self.target_std or self.classes:
                 problems.append("multilabel: multi-label metrics take no prefix, clip or edges")
         elif self.multilabel is not None:
             problems.append("multilabel: only for the multi-label metrics (auroc)")
-        by_answer = {in_family("vqa", m) for m in self.metrics}
+        by_answer = {in_family("vqa", m) for m in self.core_metrics}
         if len(by_answer) > 1:
             problems.append("metrics: VQA metrics are not mixed with other metrics")
         elif by_answer == {True}:
@@ -501,9 +515,25 @@ class Protocol(_Strict):
         empty = sorted(set(self.groups) - {d.group for d in self.datasets})
         if empty:
             problems.append(f"groups: {empty} have no dataset")
+        for metric in self.pack_metrics:
+            if pack_card(self.family, metric) is None:
+                problems.append(
+                    f"metrics: {metric!r} is no metric of the {self.family} family, nor a "
+                    "card of a pack with a scorer"
+                )
         if problems:
             raise _Problems(problems)
         return self
+
+    @property
+    def core_metrics(self) -> list[str]:
+        """The metrics that the scorer of the family computes."""
+        return [m for m in self.metrics if CORE_METRIC.fullmatch(m)]
+
+    @property
+    def pack_metrics(self) -> list[str]:
+        """The metrics that the scorer of a pack card computes (decision 62, item 12)."""
+        return [m for m in self.metrics if not CORE_METRIC.fullmatch(m)]
 
     @property
     def family(self) -> str:
@@ -523,12 +553,12 @@ class Protocol(_Strict):
     @property
     def text(self) -> bool:
         """Text metrics (else numeric)."""
-        return in_family("text", self.metrics[0])
+        return in_family("text", self.core_metrics[0])
 
     @property
     def is_detection(self) -> bool:
         """Detection metrics (`ap`, `ap@<subset>`)."""
-        return in_family("detection", self.metrics[0])
+        return in_family("detection", self.core_metrics[0])
 
     @property
     def is_segmentation(self) -> bool:
@@ -536,7 +566,7 @@ class Protocol(_Strict):
         return (
             self.binary is None
             and self.multiclass is None
-            and in_family("segmentation", self.metrics[0])
+            and in_family("segmentation", self.core_metrics[0])
         )
 
     @property
@@ -562,7 +592,7 @@ class Protocol(_Strict):
     @property
     def is_verification(self) -> bool:
         """Verification metrics (`eer`, `tar@far<x>`)."""
-        return in_family("verification", self.metrics[0])
+        return in_family("verification", self.core_metrics[0])
 
     @property
     def subsets(self) -> list[str]:
@@ -641,14 +671,13 @@ class Protocol(_Strict):
         labels: list[float],
         *,
         found: list[bool] | None = None,
-        stds: list[float] | None = None,
         layers: dict[str, list[Any]] | None = None,
     ) -> NumberScores:
         """Scores of one dataset with numeric metrics (see `score_numbers`)."""
         from tysirai.eval.metrics.regression import score_numbers
 
         return score_numbers(
-            predictions, labels, metrics=self.metrics, found=found, stds=stds,
+            predictions, labels, metrics=self.core_metrics, found=found,
             groups=self.age_groups or None, clip=self.clip, classes=self.classes or None,
             layers=layers,
         )  # fmt: skip
@@ -662,7 +691,7 @@ class Protocol(_Strict):
         """Scores of one dataset with detection metrics (see `score_detections`)."""
         from tysirai.eval.metrics.detection import score_detections
 
-        return score_detections(predictions, labels, subsets, metrics=self.metrics)
+        return score_detections(predictions, labels, subsets, metrics=self.core_metrics)
 
     def score_binary(
         self, predictions: list[float | None], labels: list[float], by: list[str] | None = None
@@ -672,7 +701,7 @@ class Protocol(_Strict):
 
         assert self.binary is not None
         return score_binary(
-            predictions, labels, metrics=self.metrics, by=by, names=self.binary.values
+            predictions, labels, metrics=self.core_metrics, by=by, names=self.binary.values
         )
 
     def score_multilabel(
@@ -683,7 +712,7 @@ class Protocol(_Strict):
 
         assert self.multilabel is not None
         return score_multilabel(
-            predictions, labels, names=self.multilabel.classes, metrics=self.metrics
+            predictions, labels, names=self.multilabel.classes, metrics=self.core_metrics
         )
 
     def score_multiclass(
@@ -697,7 +726,7 @@ class Protocol(_Strict):
             predictions,
             labels,
             k=len(self.multiclass.classes),
-            metrics=self.metrics,
+            metrics=self.core_metrics,
             primary=self.primary,
         )
 
@@ -713,20 +742,20 @@ class Protocol(_Strict):
             if unknown:
                 raise ProtocolError([f"vqa: the kinds {unknown} are not in values"], self.ref)
             kinds = [self.vqa.values[k] for k in kinds]
-        return score_answers(answers, labels, metrics=self.metrics, kinds=kinds)
+        return score_answers(answers, labels, metrics=self.core_metrics, kinds=kinds)
 
     def score_trials(self, scores: list[float | None], labels: list[int]) -> VerificationScores:
         """Scores of one dataset with verification metrics (see `score_trials`)."""
         from tysirai.eval.metrics.verification import score_trials
 
-        return score_trials(scores, labels, metrics=self.metrics)
+        return score_trials(scores, labels, metrics=self.core_metrics)
 
     def score_images(self, records: list[dict[str, Any]]) -> SegmentationScores:
         """Scores of one dataset with segmentation metrics, from the records of the images
         (see `tysirai.eval.metrics.segmentation`)."""
         from tysirai.eval.metrics.segmentation import score_images
 
-        return score_images(records, self.metrics)
+        return score_images(records, self.core_metrics)
 
     @property
     def catalog(self) -> str | None:
