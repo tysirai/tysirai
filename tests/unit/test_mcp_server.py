@@ -1,4 +1,4 @@
-"""MCP server (TYSIR.md 7.7): the tools, their refusals, and a call through the SDK client.
+"""MCP server: the tools, their refusals, and a call through the SDK client.
 
 The output of `run` must equal the `eager` output of the same `GraphModel` (7.7, item 8).
 """

@@ -1,4 +1,4 @@
-"""Service functions (TYSIR.md decision 62): plain values, and the two kinds of errors.
+"""Service functions: plain values, and the two kinds of errors.
 
 The commands that print these values are tested through the CLI in the other test files; these
 tests call the functions without the CLI.

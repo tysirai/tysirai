@@ -1,4 +1,4 @@
-# Agreement of the STR board with the predictions of the DTR study (TYSIR.md 10.2; step 0.6).
+# Agreement of the STR board with the predictions of the DTR study.
 # For each model whose weights or setup come from DTR: the share of predictions identical to
 # DTR's (`identical`) and of samples right or wrong in both (`same_result`), over the 63,840
 # samples of str/benchmark@v1, as floors measured on 2026-12-07 and rounded down to 0.1 point.

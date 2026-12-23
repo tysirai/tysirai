@@ -661,7 +661,7 @@ def test_latency_command_checks_its_options() -> None:
     assert result.exit_code == 2 and "n must be at least 2" in result.output
 
 
-# Benchmarks (TYSIR.md 5.4.4): the training data of the model against the tested samples.
+# Benchmarks: the training data of the model against the tested samples.
 
 
 def model_card(dataset: str = "lab/Toy-STR", **item: Any) -> SimpleNamespace:

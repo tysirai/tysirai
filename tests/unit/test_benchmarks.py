@@ -1,4 +1,4 @@
-"""Benchmarks (`TYSIR.md` 5.4.4): the file, its parts, and the leakage check of the evaluator."""
+"""Benchmarks: the file, its parts, and the leakage check of the evaluator."""
 
 from __future__ import annotations
 

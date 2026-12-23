@@ -1,4 +1,4 @@
-"""HTTP API (TYSIR.md decision 62): the token, the errors, the endpoints, and the parity with
+"""HTTP API: the token, the errors, the endpoints, and the parity with
 the command line."""
 
 from __future__ import annotations

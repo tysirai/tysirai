@@ -15,7 +15,19 @@ PRIVATE = re.compile(r"\b(TYSIR|TAXONOMY|PLAN)\.md\b")
 @pytest.mark.skipif(not (ROOT / ".git").exists(), reason="needs the git checkout, not an archive")
 def test_no_reference_to_unpublished_documents() -> None:
     names = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "-z", "--", "src", "scripts", "docs", "README.md"],
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "ls-files",
+            "-z",
+            "--",
+            "src",
+            "scripts",
+            "docs",
+            "tests",
+            "README.md",
+        ],
         check=True,
         capture_output=True,
         text=True,

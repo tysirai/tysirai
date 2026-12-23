@@ -1,5 +1,5 @@
 """Zoo test: every model of every board, from its host at its pinned version, against its
-fidelity set (TYSIR.md 13, step 0.6).
+fidelity set.
 
 A change of the core or of a node that changes an output of a published model fails here.
 The models are downloaded, so the test runs only with `TYSIRAI_ZOO=1` (the `zoo` job of CI,

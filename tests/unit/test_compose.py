@@ -1,4 +1,4 @@
-"""Composition: published graphs attached into a stack (TYSIR.md 5.8)."""
+"""Composition: published graphs attached into a stack."""
 
 from __future__ import annotations
 

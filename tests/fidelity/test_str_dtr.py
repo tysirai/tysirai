@@ -1,4 +1,4 @@
-"""Fidelity of the STR board to the DTR study, sample by sample (TYSIR.md 10.2; step 0.6).
+"""Fidelity of the STR board to the DTR study, sample by sample.
 
 For each model of `str_dtr.yaml`, the latest complete run of `str/benchmark@v1` is compared
 with DTR's predictions: the share of identical predictions and of samples right or wrong in
