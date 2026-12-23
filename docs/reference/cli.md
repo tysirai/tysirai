@@ -11,7 +11,7 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | `tysirai describe PATH` | List the public inputs, outputs and parameters of a saved model folder or a graph file. | [Quickstart](../start/quickstart.md) |
 | `tysirai render GRAPH` | Render a graph as Graphviz DOT, Mermaid, or an image (needs Graphviz). | [Quickstart](../start/quickstart.md) |
 | `tysirai run PIPELINE` | Run a pipeline file: its video source, its graph and its sinks (log, video, window); `--stream` for live mode; `--place NAME=DEVICE`; `--do "COMMAND"` before the start. | [Pipelines](../guides/pipelines.md) |
-| `tysirai doctor STACK` | Check the machine and a stack before a run (device, packages, weights, a dry run with the time per node, input and output); print a fix for each problem. | [Pipelines](../guides/pipelines.md) |
+| `tysirai doctor [STACK]` | Check the machine and a stack before a run (device, packages, weights, a dry run with the time per node, input and output); print a fix for each problem. Without a stack, the machine and the versions only, for a bug report. | [Pipelines](../guides/pipelines.md) |
 | `tysirai models get NAME` | Download a model into the local cache; print its folder and resolved version. | [Using a published model](../start/using-models.md) |
 | `tysirai models check NAME` | Run a model on its fidelity set; exit with 1 and list the outputs that differ. | [Fidelity sets](fidelity.md) |
 | `tysirai export NAME` | Export the network of a model to ONNX or TensorFlow Lite (`--to tflite`) and check it on the fidelity set (needs the `onnx` or `tflite` extra). | [Exporting a model](../guides/export.md) |

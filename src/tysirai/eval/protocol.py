@@ -43,6 +43,7 @@ Built on: pydantic, pyyaml.
 
 from __future__ import annotations
 
+import difflib
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -881,7 +882,13 @@ def load_protocol(name: str) -> Protocol:
     root, catalog = current()  # one state: the name always matches the folder
     path = protocol_path(name, root)
     if not path.is_file():
-        raise ProtocolError([f"protocol {name} not found"])
+        known = [
+            f"{f.parent.name}/{f.stem.rsplit('-', 1)[0]}@{f.stem.rsplit('-', 1)[-1]}"
+            for f in (root / "protocols").glob("*/*.yaml")
+        ]
+        close = difflib.get_close_matches(name, known, n=3)
+        hint = f"; did you mean {', '.join(close)}?" if close else ""
+        raise ProtocolError([f"protocol {name} not found{hint}"])
     protocol = Protocol.load(path)
     if protocol.ref != name:
         raise ProtocolError([f"{path.name} describes {protocol.ref}, not {name}"], str(path))

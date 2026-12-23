@@ -274,8 +274,19 @@ def _output() -> Check:
     return Check("output", "ok", "an MP4 video (mp4v) can be written")
 
 
+def _versions() -> Check:
+    """The versions a bug report needs: tysirai, the catalog in use, the main libraries."""
+    from tysirai import __version__
+    from tysirai.catalog.source import status
+    from tysirai.runs.provenance import LIBRARIES, _version
+
+    catalog = status(latest=False)["in_use"] or "not fetched yet"
+    found = ", ".join(f"{n} {v}" for n in LIBRARIES[1:] if (v := _version(n)) is not None)
+    return Check("versions", "ok", f"tysirai {__version__}, catalog {catalog}; {found}")
+
+
 def diagnose(
-    stack: str | Path | Mapping[str, Any],
+    stack: str | Path | Mapping[str, Any] | None,
     *,
     device: str | None = None,
     slots: Mapping[str, str] | None = None,
@@ -302,6 +313,9 @@ def diagnose(
     else:
         checks = _machine(device)
         usable = checks[-1].status != "fail"
+    checks.append(_versions())
+    if stack is None:
+        return checks
     if isinstance(stack, Mapping):  # a copy: the caller may change its mapping meanwhile
         stack = copy.deepcopy(dict(stack))
     else:  # one read: the graph, the build and the placement agree

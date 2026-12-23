@@ -9,6 +9,7 @@ are wrapped in `ModuleNode` with the default signature.
 
 from __future__ import annotations
 
+import difflib
 import importlib
 import logging
 import re
@@ -193,9 +194,20 @@ class Registry:
             )
         if tname.version is not None:
             known = sorted(self._all().get(tname.name, {}))
-            hint = f"; known versions: {known}" if known else ""
+            hint = f"; known versions: {known}" if known else self.close_names(tname.name)
             raise RegistryError(f"unknown node type {text!r}{hint}")
-        return self._resolve_path(tname.name)
+        try:
+            return self._resolve_path(tname.name)
+        except (ImportError, ValueError) as exc:  # a dotted path that does not import
+            hint = self.close_names(tname.name)
+            if not hint:
+                raise
+            raise RegistryError(f"unknown node type {text!r}{hint}") from exc
+
+    def close_names(self, name: str) -> str:
+        """`; did you mean ...` with the registered names close to `name`, or nothing."""
+        close = difflib.get_close_matches(name, list(self._all()), n=3)
+        return f"; did you mean {', '.join(close)}?" if close else ""
 
     def _all(self) -> dict[str, dict[int, _Entry]]:
         merged: dict[str, dict[int, _Entry]] = {}

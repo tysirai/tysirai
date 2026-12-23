@@ -26,6 +26,7 @@ app = typer.Typer(
     help="TysirAI: validate, describe and run model graphs.",
     no_args_is_help=True,
     add_completion=False,
+    context_settings={"help_option_names": ["-h", "--help"]},
 )
 # No emoji codes and no automatic highlighting: printed values must appear as they are.
 console = Console(emoji=False, highlight=False)
@@ -136,7 +137,10 @@ def render(
     output: Annotated[
         Path | None,
         typer.Option(
-            "--output", "-o", help="Output file; text formats print to stdout if omitted."
+            "--output",
+            "--out",
+            "-o",
+            help="Output file; text formats print to stdout if omitted.",
         ),
     ] = None,
     trust_code: Annotated[
@@ -406,12 +410,14 @@ def evaluate_command(
         key=lambda m: (list(titles).index(m) if m in titles else len(titles), m),
     )
 
+    from tysirai.eval.metrics.card import cards_named
+
     def cell(metric: str, value: float | None) -> str:
         if value is None:
             return "-"
-        if metric in ("mae", "epsilon_error"):  # years, and a fraction kept as it is
-            return f"{value:.3f}"
-        return f"{100 * value:.2f}"  # fractions shown as percentages
+        if any(c.unit == "share" for c in cards_named(metric)):
+            return f"{100 * value:.2f}"  # shares shown as percentages
+        return f"{value:.3f}"  # years, pixels and scores as they are
 
     table = Table("Group", *(titles.get(m, m.upper()) for m in shown))
     for group, values in averages.items():
@@ -604,8 +610,13 @@ def run_command(
 @app.command("doctor")
 def doctor_command(
     stack: Annotated[
-        Path, typer.Argument(exists=True, dir_okay=False, help="Graph file of the stack.")
-    ],
+        Path | None,
+        typer.Argument(
+            exists=True,
+            dir_okay=False,
+            help="Graph file of the stack; without it, the machine only.",
+        ),
+    ] = None,
     device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, npu:0, ...")] = None,
     slot: Annotated[
         list[str] | None, typer.Option("--slot", help="Replace a component: NAME=MODEL.")

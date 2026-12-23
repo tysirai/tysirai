@@ -165,3 +165,56 @@ def test_unregistered_code_is_refused_unless_trusted(
     assert imported == []  # refused before anything is imported
     assert runner.invoke(app, [command, file, "--trust-code"]).exit_code == 0
     assert path in imported
+
+
+def test_short_help_on_root_and_subcommand() -> None:
+    assert runner.invoke(app, ["-h"]).exit_code == 0
+    assert "--out" in runner.invoke(app, ["render", "-h"]).output
+
+
+def test_unknown_device_is_a_usage_error() -> None:
+    result = runner.invoke(
+        app, ["evaluate", "tysirai/none@v1", "--protocol", "x/y@v1", "--device", "gpu"]
+    )
+    assert result.exit_code == 2
+    assert "unknown device" in result.output
+
+
+def test_close_names_for_node_type_and_protocol(tmp_path: Path, classifier_doc: dict) -> None:
+    classifier_doc["nodes"]["head"]["type"] = "cls.LinearHed@1"
+    result = runner.invoke(app, ["validate", "--json", str(write(tmp_path, classifier_doc))])
+    assert "did you mean cls.LinearHead" in result.output
+    from tysirai.eval.protocol import ProtocolError, load_protocol
+
+    with pytest.raises(ProtocolError, match="did you mean str/benchmark@v1"):
+        load_protocol("str/benchmrk@v1")
+
+
+def test_validate_checks_constructor_args(tmp_path: Path, classifier_doc: dict) -> None:
+    args = classifier_doc["nodes"]["head"]["args"]
+    args["num_clases"] = args.pop("num_classes")
+    result = runner.invoke(app, ["validate", "--json", str(write(tmp_path, classifier_doc))])
+    assert result.exit_code == 1
+    assert any("nodes.head.args" in e for e in json.loads(result.output)["errors"])
+
+
+def test_render_out_alias(tmp_path: Path, classifier_doc: dict) -> None:
+    out = tmp_path / "g.dot"
+    result = runner.invoke(app, ["render", str(write(tmp_path, classifier_doc)), "--out", str(out)])
+    assert result.exit_code == 0 and out.read_text(encoding="utf-8").startswith("digraph")
+
+
+def test_doctor_without_stack_prints_versions() -> None:
+    result = runner.invoke(app, ["doctor", "--device", "cpu"])
+    assert result.exit_code == 0
+    assert "versions: tysirai" in result.output
+
+
+def test_evaluate_prints_each_metric_in_its_unit(monkeypatch) -> None:
+    metrics = {"class_accuracy": 0.9123, "hd95": 12.5, "quadratic_kappa": 0.8, "mae": 4.25}
+    result = {"complete": True, "reused": False, "id": "r", "path": "p"}
+    result["metrics"] = {"averages": {"all": metrics}}
+    monkeypatch.setattr("tysirai.cli.main.service.evaluate", lambda *a, **k: result)
+    output = runner.invoke(app, ["evaluate", "m@v1", "--protocol", "x/y@v1"]).output
+    for shown in ("91.23", "12.500", "0.800", "4.250"):
+        assert shown in output

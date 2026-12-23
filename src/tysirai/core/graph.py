@@ -9,6 +9,7 @@ Built on: graphlib (standard library), graphviz (optional, for images).
 from __future__ import annotations
 
 import graphlib
+import inspect
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -268,6 +269,13 @@ class _Builder:
             except (RegistryError, ValueError, ImportError) as exc:
                 self.err(f"nodes.{name}.type: {exc}")
                 continue
+            try:  # the arguments must fit the constructor; nothing is built here
+                inspect.signature(ntype.target).bind_partial(**spec.args)
+            except TypeError as exc:
+                self.err(f"nodes.{name}.args: {exc}")
+                continue
+            except ValueError:  # no signature to check (a built-in)
+                pass
             bound = BoundNode(name, ntype, dict(spec.args), dict(spec.inputs), spec.build)
             bound.sizes = ntype.node_class.resolve_sizes(spec.args)
             try:
