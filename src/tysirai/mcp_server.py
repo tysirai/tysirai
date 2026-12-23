@@ -527,6 +527,7 @@ class Tools:
             raise ToolError(f"{value}: only local files under the roots are read, not URLs")
         _no_network(value, value)
         path = Path(value).expanduser()
+        _no_network(str(path), value)  # a home folder on a share
         path = (path if path.is_absolute() else file.parent / path).resolve()
         if not any(path.is_relative_to(root) for root in self.roots):
             raise ToolError(f"{value}: outside the --root folders")
@@ -783,6 +784,7 @@ class Tools:
             raise ToolError(f"{given}: only local files under the roots are read, not URLs")
         _no_network(given, given)
         path = Path(given).expanduser()
+        _no_network(str(path), given)  # a home folder on a share
         path = (path if path.is_absolute() else self.roots[0] / path).resolve()
         if not any(path.is_relative_to(root) for root in self.roots):
             raise ToolError(f"{given}: outside the --root folders")

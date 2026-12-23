@@ -56,11 +56,11 @@ def write_token(token: str, port: int) -> Path:
     """Write the token, readable by the user only (where the system has such rights)."""
     path = token_path(port)
     path.parent.mkdir(parents=True, exist_ok=True)
-    # created with its mode, so it is never readable by others, even for a moment
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # a new file, created with its mode: an earlier file would keep its own mode at the open
+    path.unlink(missing_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as out:
         out.write(token)
-    os.chmod(path, 0o600)  # a file of an earlier server keeps its mode at the open
     return path
 
 
