@@ -33,3 +33,15 @@ def test_packs_require_declared_extras() -> None:
         assert meta["name"] not in extras, f"extra named after pack {meta['name']}"
         missing = set(meta.get("requires", [])) - extras
         assert not missing, f"{pack}: unknown extras {sorted(missing)}"
+
+
+def test_the_lock_keeps_the_face_extra_on_opencv_5() -> None:
+    # The age board crops faces with cv2.warpAffine, which gives other pixels on OpenCV 4 (#545)
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    (package,) = [p for p in lock["package"] if p["name"] == "tysirai"]
+    versions = [
+        d["version"]
+        for d in package["optional-dependencies"]["face"]
+        if d["name"] == "opencv-python-headless"
+    ]
+    assert versions and all(int(v.split(".")[0]) >= 5 for v in versions), versions
