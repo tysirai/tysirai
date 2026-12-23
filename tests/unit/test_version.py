@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import tomllib
 from pathlib import Path
 
@@ -34,3 +35,23 @@ def test_records_use_the_same_version(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert _framework_version() == _version("tysirai") == _versions()["tysirai"]
     assert _framework_version() == tysirai.__version__
+
+
+def test_the_environment_records_every_installed_direct_dependency() -> None:
+    from importlib.metadata import PackageNotFoundError, requires, version
+
+    from packaging.requirements import Requirement
+
+    from tysirai.runs.provenance import dependencies, environment
+
+    try:
+        names = {Requirement(r).name for r in requires("tysirai") or ()}
+    except PackageNotFoundError:
+        pytest.skip("tysirai is not installed: no metadata to read")
+    expected = {}
+    for name in names:
+        with contextlib.suppress(PackageNotFoundError):  # an extra that is not installed
+            expected[name] = version(name)
+    deps = dependencies()
+    assert deps == expected and "torch" in deps
+    assert environment("cpu")["dependencies"] == deps

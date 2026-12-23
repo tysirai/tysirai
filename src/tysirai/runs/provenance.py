@@ -9,11 +9,11 @@ from __future__ import annotations
 import platform
 import shutil
 import subprocess
-from importlib.metadata import PackageNotFoundError, version
+from importlib.metadata import PackageNotFoundError, requires, version
 from pathlib import Path
 from typing import Any
 
-__all__ = ["code", "environment", "run_codes"]
+__all__ = ["code", "dependencies", "environment", "run_codes"]
 
 LIBRARIES = ("tysirai", "torch", "torchvision", "pillow", "timm", "datasets", "rapidfuzz", "numpy")
 
@@ -29,8 +29,22 @@ def _version(name: str) -> str | None:
         return None
 
 
+def dependencies() -> dict[str, str]:
+    """Version of every direct dependency of tysirai (core and extras) that is installed,
+    by its name in `pyproject.toml` (#546)."""
+    from packaging.requirements import Requirement
+
+    try:
+        names = {Requirement(r).name for r in requires("tysirai") or ()}
+    except PackageNotFoundError:  # the source tree run without an install
+        return {}
+    found = {name: _version(name) for name in sorted(names)}
+    return {name: v for name, v in found.items() if v is not None}
+
+
 def environment(device: str) -> dict[str, Any]:
-    """Python, library versions, operating system, CPU and the device used."""
+    """Python, library versions, operating system, CPU and the device used. `libraries` is the
+    short list of earlier records; `dependencies` has every installed direct dependency."""
     import torch
 
     record: dict[str, Any] = {
@@ -39,6 +53,7 @@ def environment(device: str) -> dict[str, Any]:
         "machine": platform.machine(),
         "processor": platform.processor() or None,
         "libraries": {name: _version(name) for name in LIBRARIES},
+        "dependencies": dependencies(),
         "device": device,
     }
     if torch.device(device).type != "cpu":
