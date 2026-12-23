@@ -13,7 +13,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
-__all__ = ["code", "environment"]
+__all__ = ["code", "environment", "run_codes"]
 
 LIBRARIES = ("tysirai", "torch", "torchvision", "pillow", "timm", "datasets", "rapidfuzz", "numpy")
 
@@ -76,3 +76,9 @@ def code() -> dict[str, Any]:
     commit = ask("rev-parse", "HEAD")
     changes = ask("status", "--porcelain", "--untracked-files=no", "--", ".")
     return {"commit": commit, "dirty": None if changes is None else bool(changes)}
+
+
+def run_codes(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """The `code` of each shard of a run record, or of the run itself (one piece, or older)."""
+    shards = [s.get("code") or {} for s in record.get("shards") or []]
+    return shards or [record.get("code") or {}]

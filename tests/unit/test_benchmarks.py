@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,7 @@ def test_a_validation_split_on_a_test_part_is_refused(
     monkeypatch.setattr(benchmarks, "core_root", lambda: tmp_path)
     assert benchmarks.test_parts("lab/Toy-STR@v1", "b") == ["toy/split@v1"]
     assert benchmarks.test_parts("lab/Toy-STR", "b") == ["toy/split@v1"]  # any version
+    assert benchmarks.test_parts("lab/Toy-STR@latest", "b") == ["toy/split@v1"]
     assert benchmarks.test_parts("lab/Toy-STR@v2", "b") == []
     assert benchmarks.test_parts("lab/Toy-STR@v1", "a") == []
     val = [TrainSplit(dataset="lab/Toy-STR@v1", split="b")]
@@ -81,8 +83,9 @@ def test_the_trainer_and_the_probe_refuse_a_validation_on_a_test_part(
         "loss": {"type": "l1", "logits": "head:out"}, "optimizer": {"name": "adam", "lr": 0.1},
         "steps": 1, "batch_size": 1,
     }  # fmt: skip
-    with pytest.raises(TrainingError, match="is the test part of toy/split@v1"):
-        train(Recipe.model_validate(recipe), tmp_path / "out")
+    if importlib.util.find_spec("accelerate") is not None:  # the trainer needs the train extra
+        with pytest.raises(TrainingError, match="is the test part of toy/split@v1"):
+            train(Recipe.model_validate(recipe), tmp_path / "out")
     probe = ProbeRecipe.model_validate(
         {
             "recipe": "probe/1",

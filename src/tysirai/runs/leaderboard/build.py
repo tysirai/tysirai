@@ -90,6 +90,7 @@ from tysirai.eval.stats import (
 )
 from tysirai.models.cards import ModelCard
 from tysirai.runs.leaderboard.spec import BoardError, BoardProtocol, BoardSpec
+from tysirai.runs.provenance import run_codes
 from tysirai.runs.store import Run, RunError, RunStore, canonical_hash
 
 __all__ = [
@@ -313,9 +314,9 @@ def _choose(
             why.append(f"{r.id} gave {name} the ground truth {r.record['oracles']} (an oracle)")
         elif identity.get("limit"):
             why.append(f"{r.id} is limited to {identity['limit']} samples")
-        elif (r.record.get("code") or {}).get("commit") and (r.record["code"].get("dirty")
-                                                              is not False):  # fmt: skip
-            # code that no commit holds, or a checkout whose state git could not tell (#469)
+        elif any(c.get("commit") and c.get("dirty") is not False for c in run_codes(r.record)):
+            # code that no commit holds, or a checkout whose state git could not tell (#469),
+            # in the run or in any of its shards
             why.append(f"{r.id} was made by a checkout with changed source files")
         elif overrides:
             why.append(f"{r.id} changed node arguments of {name}: {sorted(overrides)}")

@@ -72,7 +72,7 @@ from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import score_records
 from tysirai.nodes import oracle
-from tysirai.runs.provenance import code, environment
+from tysirai.runs.provenance import code, environment, run_codes
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
 __all__ = ["EvaluationError", "evaluate", "model_identity"]
@@ -1030,15 +1030,17 @@ def _reused(
 def _warn_code(rid: str, existing: Run, say: Callable[[str], None]) -> None:
     """The identity has no code, so a changed node gives the stored scores (#469): say so when
     the stored run or the code now is from a changed checkout, or from another commit."""
-    before, now = existing.record.get("code") or {}, code()
-    other = now.get("commit") and before.get("commit") != now.get("commit")
-    if now.get("dirty") or before.get("dirty") or other:
-        made = f"commit {before.get('commit')}{' with changes' if before.get('dirty') else ''}"
-        said = f"{now.get('commit')}{' with changes' if now.get('dirty') else ''}"
-        say(
-            f"warning: run {rid} was made by {made}; the code now is {said}; remove the run "
-            "from the store to evaluate the new code"
-        )
+    now = code()
+    for before in run_codes(existing.record):  # each shard may have run other code (#475)
+        other = now.get("commit") and before.get("commit") != now.get("commit")
+        if now.get("dirty") or before.get("dirty") or other:
+            made = f"commit {before.get('commit')}{' with changes' if before.get('dirty') else ''}"
+            said = f"{now.get('commit')}{' with changes' if now.get('dirty') else ''}"
+            say(
+                f"warning: run {rid} was made by {made}; the code now is {said}; remove the run "
+                "from the store to evaluate the new code"
+            )
+            return
 
 
 def _make_run(
@@ -1072,8 +1074,9 @@ def _make_run(
     if shard is not None:  # each shard may run elsewhere: its own settings go in the run (#475)
         own = work / "shards" / f"{shard[0]}-of-{shard[1]}"
         own.mkdir(parents=True, exist_ok=True)
-        # a retry of a shard with saved predictions keeps the settings that made them
-        if not (own / "settings.json").is_file() or not any(own.glob("*.jsonl")):
+        # shortcut: a shard resumed with other settings records those of its first attempt (the
+        # ones of its saved predictions); record each attempt if mixed shards become common
+        if not (own / "settings.json").is_file() or not any(own.glob("*.jsonl*")):
             write_json(
                 own / "settings.json",
                 {

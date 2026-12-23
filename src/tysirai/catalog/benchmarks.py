@@ -194,7 +194,7 @@ def test_parts(dataset: str, split: str, root: Path | None = None) -> list[str]:
     for path in sorted(((root or core_root()) / "benchmarks").glob("*/*.yaml")):
         benchmark = Benchmark.load(path)
         on, _, on_version = benchmark.dataset.partition("@")
-        if on != name or (version and version != on_version):
+        if on != name or (version not in ("", LATEST) and version != on_version):
             continue
         if any((p := f.parts.get("test")) and p.official == split for f in benchmark.folds):
             found.append(benchmark.ref)
