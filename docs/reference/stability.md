@@ -11,7 +11,7 @@ The public API is what this section lists. Everything else (other modules, funct
 3. HTTP API, since 0.1.6: the endpoints of `tysirai api` under `/api/`, their arguments and the fields of their answers ([Page and HTTP API](../guides/ui.md)).
 4. Files: the graph format `graph/1`, the model card `model-card/3`, the dataset card, `protocol/2`, and the board specification, each with its JSON Schema or its documentation.
 
-`tests/unit/test_stability.py` lists the Python names with their arguments and the commands with their options, so a removal or a rename fails CI. Additions do not.
+`tests/unit/stability.json` lists the Python names and the service functions with their arguments, the commands with their options, and the HTTP endpoints with their arguments. `tests/unit/test_stability.py` compares them with the installed package, so a removal or a rename fails CI. Additions do not; they are written into the file with `TYSIRAI_STABILITY_UPDATE=1 pytest tests/unit/test_stability.py`.
 
 ## 2. Published models
 

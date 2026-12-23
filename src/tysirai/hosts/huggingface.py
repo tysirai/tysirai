@@ -127,7 +127,10 @@ class HuggingFaceHost:
         except _HTTP_ERROR as exc:
             if isinstance(exc, OSError):
                 raise
-            raise HostError(f"{repo}: the Hugging Face Hub cannot be reached") from exc
+            raise HostError(
+                f"{repo}: the Hugging Face Hub cannot be reached; "
+                "set HF_HUB_OFFLINE=1 to use the cached versions"
+            ) from exc
 
     def versions(self, repo: str) -> list[str]:
         """Version tags of the repository, oldest first (cached versions when offline)."""
