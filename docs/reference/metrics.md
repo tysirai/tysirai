@@ -18,7 +18,10 @@ by:
 
 1. the protocol, for the metric names of each kind of protocol;
 2. the boards, for the direction of the ranking and for the per-sample value of the statistics;
-3. the export of a row to a model card, which prints a share in percent.
+3. the export of a row to a model card, which prints a share in percent;
+4. the evaluator, which writes the card and version of each metric of the protocol in the run
+   record (`metric_cards`, for example `"cs@5": "cs@1"`). The field is outside the identity of the
+   run, so the run ids do not change; a run made before it has no such field.
 
 A pack, or a package outside TysirAI, adds its cards through the entry-point group
 `tysirai.metrics`, whose value is the package that holds the YAML files:

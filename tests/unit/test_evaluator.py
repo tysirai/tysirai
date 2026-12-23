@@ -176,6 +176,11 @@ def run(env: dict[str, Any], **kwargs: Any) -> Any:
 def test_end_to_end(env: dict[str, Any]) -> None:
     result = run(env)
     assert not result.reused and result.path.is_dir()
+    assert result.record["metric_cards"] == {  # the card and version of each metric, not hashed
+        "word_accuracy": "word_accuracy@1",
+        "one_minus_ned": "one_minus_ned@1",
+    }
+    assert "metric_cards" not in result.record["identity"]
     a = result.metrics["datasets"]["A"]
     assert a["n"] == 4 and a["word_accuracy"] == 1.0  # case and "!" are normalized away
     b = result.metrics["datasets"]["B"]
