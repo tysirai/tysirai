@@ -4,6 +4,11 @@ The terms of the 13 datasets of the STR catalog, as their official sources state
 sources were read on 2026-12-03. TysirAI hosts none of this data; each card points to the
 official source only.
 
+The cards recognise the parquet copies made for the DTR study. These pages do not yet explain how
+to rebuild those copies from the official sources, so an STR evaluation needs copies made
+elsewhere. A first evaluation that anyone can run is in
+[Using a published model](../../start/using-models.md), Section 4.
+
 "Unstated" means that no terms were found on the pages listed, or that the pages could not be
 reached. It does not mean that the data is free to use or to redistribute. Every card therefore
 lists `no_redistribution` in its allowed uses, and `no_commercial` where the terms, or a part of
