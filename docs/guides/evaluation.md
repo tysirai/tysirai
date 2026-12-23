@@ -99,7 +99,9 @@ else the dataset starts again). A line cut by the interruption is dropped. While
 `<dataset>: <done> of <total> samples, <rate>/s, about <time> left` at the first batch, then at most once a
 minute, and at the end of the dataset. Verification protocols (trials) keep the older rule: a dataset is
 kept only when it is complete. Runs hold no local path or machine name: the environment lists
-the Python and library versions, the operating system, the processor and the GPU.
+the Python and library versions, the operating system, the processor and the GPU. Its field
+`dependencies` gives the version of every installed direct dependency of TysirAI, core and
+extras (`transformers`, `opencv-python-headless`, `scikit-learn`, ...); it is not part of the run id.
 
 Complexity is measured once per model and kept in `<store>/.complexity/`: parameters, bytes of
 the weights, and the FLOPs of one forward pass on the first sample of the protocol, kept per

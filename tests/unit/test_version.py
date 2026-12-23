@@ -34,3 +34,14 @@ def test_records_use_the_same_version(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     assert _framework_version() == _version("tysirai") == _versions()["tysirai"]
     assert _framework_version() == tysirai.__version__
+
+
+def test_the_environment_records_every_installed_direct_dependency() -> None:
+    from importlib.metadata import version
+
+    from tysirai.runs.provenance import dependencies, environment
+
+    deps = dependencies()
+    assert deps["torch"] == version("torch") and deps["typer"] == version("typer")
+    assert all(isinstance(v, str) for v in deps.values())
+    assert environment("cpu")["dependencies"] == deps
