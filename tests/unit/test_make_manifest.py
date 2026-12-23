@@ -72,3 +72,20 @@ def test_splits_assigned_by_the_end_of_the_path(tmp_path: Path) -> None:
     table.write_text("missing.jpg\tfolder0\n")
     with pytest.raises(SystemExit, match="no file matches a key"):
         make_manifest.main([str(root), "--out", str(out), "--assign", str(table)])
+
+
+def test_release_names_that_differ_from_a_key_get_its_split(tmp_path: Path) -> None:
+    root = tmp_path / "copy"
+    names = ["part3/24_0_1_20170116220224657 .jpg", "part3/44_1_4_20170116235150272.pg"]
+    for rel in [*names, "part3/55_0_0_20170116232725357jpg"]:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(rel.encode())
+    table = tmp_path / "assign.tsv"  # as the split files of the UTKFace release name them
+    table.write_text(
+        "24_0_1_20170116220224657.jpg\tfolder3\n44_1_4_20170116235150272.jpg\tfolder3\n"
+        "55_0_0_20170116232725357.jpg\tfolder3\n"
+    )
+    out = tmp_path / "m.tsv"
+    assert make_manifest.main([str(root), "--out", str(out), "--assign", str(table)]) == 0
+    _, splits = read_manifest(out.read_text(encoding="utf-8"))
+    assert splits == {"folder3": names}  # a suffix without its dot is not matched

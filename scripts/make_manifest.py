@@ -12,9 +12,10 @@ Standard library only, so it runs where the data is, without installing tysirai:
 
 `--split NAME=GLOB` gives the files of a split, in path order; a file matched by two splits is
 an error. `--assign FILE` gives the split of each file from a table, one `KEY<tab>SPLIT` per
-line, where KEY is the end of the path (the file name, or `folder/file`): for example the
-folders of a cross-validation split (`python -m tysirai.packs.age.labels AgeDB`). `--other
-GLOB` adds files of no split, such as annotation files. Globs are matched against the path
+line, where KEY is the end of the path (the file name, or `folder/file`; a path that differs
+from one key only in case, spaces or a broken JPEG suffix such as `.pg` gets its split): for
+example the folders of a cross-validation split (`python -m tysirai.packs.age.labels AgeDB`).
+`--other GLOB` adds files of no split, such as annotation files. Globs are matched against the path
 relative to ROOT, with `/` as separator. The script prints the SHA-256 of the manifest, for the
 card, and the number of files of each split.
 
@@ -26,10 +27,16 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import hashlib
+import re
 import sys
 from pathlib import Path
 
 HEADER = "split\tpath\tsha256"
+
+
+def fold(name: str) -> str:
+    """A name without case and spaces, its JPEG suffix written `.jpg` (as `read_labels`)."""
+    return re.sub(r"\.(jpe?g|pg)$", ".jpg", "".join(name.casefold().split()))
 
 
 def sha256(path: Path) -> str:
@@ -70,9 +77,16 @@ def manifest(
                 rows.append((name, rel))
     if assign:
         depths = sorted({key.count("/") + 1 for key in assign})
+        folded: dict[str, str | None] = {}  # folded key to its key, if only one key folds to it
+        for key in assign:
+            folded[fold(key)] = None if fold(key) in folded else key
         found: dict[str, list[str]] = {}
         for rel in paths:
-            hits = {assign[k] for d in depths if (k := "/".join(rel.split("/")[-d:])) in assign}
+            ends = ["/".join(rel.split("/")[-d:]) for d in depths]
+            hits = {assign[k] for k in ends if k in assign}
+            if not hits:  # a release name that differs in case, spaces or a broken JPEG suffix
+                loose = [folded.get(fold(k)) for k in ends]
+                hits = {assign[k] for k in loose if k is not None}
             if len(hits) > 1:
                 raise SystemExit(f"{rel} is assigned to the splits {sorted(hits)}")
             if hits:

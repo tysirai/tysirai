@@ -144,7 +144,7 @@ def _key(path: str, depth: int) -> str:
 
 def _fold(name: str) -> str:
     """A name without case and spaces, its JPEG suffix written `.jpg`, for `read_labels`."""
-    return re.sub(r"\.?(jpe?g|pg)$", ".jpg", "".join(name.casefold().split()))
+    return re.sub(r"\.(jpe?g|pg)$", ".jpg", "".join(name.casefold().split()))
 
 
 def _paplham(dataset: str) -> list[dict[str, Any]]:
