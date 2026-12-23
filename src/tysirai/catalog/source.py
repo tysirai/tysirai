@@ -4,13 +4,17 @@ The core catalog (dataset cards and their manifests, protocols, boards and the g
 configurations of the zoo) is not part of the package. It is the published item
 `tysirai/catalog`, fetched through the configured hosts like a model, or a local folder:
 
-    catalog: tysirai/catalog            # default: the latest version, kept until a refresh
-    catalog: tysirai/catalog@v3         # a pinned version
+    catalog: tysirai/catalog@v9         # default: the version this release was built for
+    catalog: tysirai/catalog            # the latest version, kept until a refresh
+    catalog: tysirai/catalog@v3         # another pinned version
     catalog: file:///path/to/catalog    # a local folder, for example a clone of the repository
 
 `TYSIRAI_CATALOG` replaces the setting of `config.yaml`. The version in use is written to
-`catalog.json` in the TysirAI folder; later sessions use it from the cache, without the network,
-and `tysirai catalog refresh` moves to the latest version. A catalog folder holds `catalog.yaml`
+`catalog.json` in the TysirAI folder; later sessions use it from the cache, without the network.
+`tysirai catalog refresh` fetches the setting again: the latest version for a name without a
+version, the same version for a pinned one. The default is pinned, so that a newer catalog,
+with fields this release does not read, never reaches its users; each release pins the version
+published with it (`scripts/catalog_check.py`). A catalog folder holds `catalog.yaml`
 (`schema: catalog/1`) at its root.
 
 Built on: the host backends and `tysirai.api.fetch`.
@@ -39,7 +43,8 @@ __all__ = [
     "status",
 ]
 
-DEFAULT_CATALOG = "tysirai/catalog"
+DEFAULT_CATALOG = "tysirai/catalog@v9"
+"""The catalog this release was built for; the release pull request moves it (CONTRIBUTING.md)."""
 MARKER = "catalog.yaml"
 STATE_FILE = "catalog.json"
 
