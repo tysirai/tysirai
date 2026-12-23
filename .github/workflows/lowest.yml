@@ -2,14 +2,14 @@ name: Lowest versions
 
 # The unit tests on the lowest versions that pyproject.toml allows for its direct dependencies
 # (#482): a floor that crashes, gives wrong values or misses a feature fails here, while CI runs
-# on the locked versions only. Weekly, by hand, and when this file changes.
+# on the locked versions only. Weekly, by hand, and when this file or the dependencies change.
 
 on:
   schedule:
     - cron: "0 5 * * 1"  # Monday 05:00 UTC
   workflow_dispatch:
   pull_request:
-    paths: [".github/workflows/lowest.yml"]
+    paths: [".github/workflows/lowest.yml", "pyproject.toml", "uv.lock"]
 
 permissions:
   contents: read
@@ -48,3 +48,15 @@ jobs:
           uv pip install --python .venv-lowest pytest httpx soundfile
       - name: Unit tests
         run: .venv-lowest/bin/python -m pytest tests/unit -q -p no:cacheprovider
+      - name: The core alone on its lowest versions (torch 2.6)
+        # the extras above need torchvision 0.23, so torch 2.8; the core alone reaches the torch floor
+        run: |
+          uv pip compile pyproject.toml --resolution lowest-direct --python-version 3.11 \
+            --no-sources --extra-index-url "$CPU_INDEX" --index-strategy unsafe-best-match -o core.txt
+          grep -E '^(torch|numpy|typer)==' core.txt
+          uv venv .venv-core
+          uv pip install --python .venv-core -r core.txt \
+            --extra-index-url "$CPU_INDEX" --index-strategy unsafe-best-match
+          uv pip install --python .venv-core --no-deps -e .
+          .venv-core/bin/tysirai --help
+          .venv-core/bin/python -c "import tysirai, tysirai.runs.provenance as p; print(p.environment('cpu')['libraries'])"
