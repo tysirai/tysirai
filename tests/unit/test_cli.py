@@ -205,10 +205,15 @@ def test_render_out_alias(tmp_path: Path, classifier_doc: dict) -> None:
     assert result.exit_code == 0 and out.read_text(encoding="utf-8").startswith("digraph")
 
 
-def test_doctor_without_stack_prints_versions() -> None:
+def test_doctor_without_stack_prints_versions(monkeypatch) -> None:
     result = runner.invoke(app, ["doctor", "--device", "cpu"])
     assert result.exit_code == 0
     assert "versions: tysirai" in result.output
+    from tysirai.doctor import _versions
+
+    monkeypatch.setenv("TYSIRAI_CATALOG", "bad://user:secret@host/x")
+    check = _versions()
+    assert check.status == "warn" and "secret" not in check.detail
 
 
 def test_evaluate_prints_each_metric_in_its_unit(monkeypatch) -> None:
