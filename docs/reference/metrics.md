@@ -15,8 +15,9 @@ len(metric_cards())  # 34
 
 The cards describe the metrics as they are computed. Version 2 of the cards whose `missing` is
 `wrong` or `lowest` (decision 64, [#474](https://github.com/tysirai/tysirai/issues/474)) changes
-the value of a run with samples without a prediction; version 1 left those samples out. They are
-read by:
+the value of a run with samples without a prediction; version 1 left those samples out. Such a
+card lists 1 in `same_when_answered`, so a run scored with version 1 that answered every sample
+still counts as version 2. They are read by:
 
 1. the protocol, for the metric names of each kind of protocol;
 2. the boards, for the direction of the ranking and for the per-sample value of the statistics;
@@ -67,6 +68,7 @@ next step of [#485](https://github.com/tysirai/tysirai/issues/485).
 | `per_sample` | The per-sample value that a board resamples, when the metric is their mean. |
 | `aggregate` | `mean` of per-sample values, `pooled` counts over the samples, or a `curve` over them. |
 | `missing` | What a sample without a usable prediction scores: `wrong` (an error of the metric: the other class of a binary label, a probability of 1 on the class after the label, an error above every bound of `cs@k`), `lowest` (for AUROC and the verification metrics: 1 below the lowest score of the dataset, -1 for probabilities), `excluded` (left out, and counted next to the metrics: MAE and the epsilon-error) or `scored` (the family has no missing prediction: an empty text, answer, mask or list of boxes is scored as it is). A run reports the samples with a prediction (`n`) and the others (`failures`, `no_face`) either way. |
+| `same_when_answered` | Earlier versions whose value equals this one when every sample of a dataset has a usable answer, because they differ only in `missing`. A run scored with such a version, or made before runs listed their cards, counts as this version on a protocol where it answered every sample; a board refuses it otherwise. |
 | `built_on`, `reference` | The package that computes it, and the function or code it follows. |
 | `aliases` | Other names in papers. |
 

@@ -13,6 +13,8 @@ range:
 - 1
 aggregate: pooled
 missing: wrong
+same_when_answered:
+- 1
 built_on: scikit-learn
 reference: scikit-learn cohen_kappa_score
 aliases:

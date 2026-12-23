@@ -12,5 +12,7 @@ range:
 - 1
 aggregate: pooled
 missing: wrong
+same_when_answered:
+- 1
 built_on: numpy
 reference: scikit-learn balanced_accuracy_score

@@ -167,6 +167,15 @@ function drawSamples() {
   pick.value = id;
   drawTable(part("sample-table"), B.sampleTable(samples, current, id, shown()));
   drawTable(part("errors"), B.errorsTable(samples, shown()));
+  // the confusion of a single-label board, on the pages that have its part
+  const model = document.getElementById("samples-model");
+  const confusion = document.getElementById("samples-confusion");
+  if (!model || !confusion) return;
+  const keys = shown().map((r) => `${r.model}@${r.version}`).filter((k) => samples.models.includes(k));
+  const key = keys.includes(model.value) ? model.value : keys[0];
+  model.replaceChildren(...keys.map((k) => el("option", { value: k }, k)));
+  model.value = key;
+  drawTable(confusion, B.confusionTable(samples, current, key));
 }
 
 function drawDatasets() {
@@ -392,6 +401,8 @@ async function start() {
   if (part("tab")) {
     part("dataset").addEventListener("change", drawSamples);
     part("sample").addEventListener("change", drawSamples);
+    const model = document.getElementById("samples-model");
+    if (model) model.addEventListener("change", drawSamples);
   }
   $("y-axis").addEventListener("change", drawPlot);
   for (const tab of document.querySelectorAll("[role=tab]")) {

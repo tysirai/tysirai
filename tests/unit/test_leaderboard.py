@@ -727,6 +727,56 @@ def test_rows_scored_with_other_metric_cards_are_refused(env: dict[str, Any]) ->
     assert len(_different_cards([old, chosen[1]], [part])) == 1
 
 
+def test_a_run_before_a_missing_only_card_change_counts_when_it_answered_all(
+    env: dict[str, Any],  # noqa: F811
+) -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard import build as module
+
+    card_for = module.card_for
+    datasets = [d.name for d in env["protocol"].datasets]
+
+    def changed(missing_only: bool) -> Any:
+        def card(family: str, name: str) -> Any:  # one_minus_ned at version 2
+            found = card_for(family, name)
+            if name != "one_minus_ned":
+                return found
+            same = (1,) if missing_only else ()
+            return found.model_copy(update={"version": 2, "same_when_answered": same})
+
+        return card
+
+    def of(rid: str, cards: dict[str, str] | None, missing: str | None = None) -> Any:
+        def predictions(name: str) -> list[dict[str, Any]]:
+            return [{"sample_id": "a", "prediction": None if name == missing else "x"}]
+
+        record = {} if cards is None else {"metric_cards": cards}
+        return {"p": SimpleNamespace(id=rid, record=record, predictions=predictions)}
+
+    part = SimpleNamespace(ref="p", protocol=env["protocol"])
+    new = {"word_accuracy": "word_accuracy@1", "one_minus_ned": "one_minus_ned@2"}
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "_UNANSWERED", {})  # the fake run ids are reused by other tests
+        patch.setattr(module, "card_for", changed(missing_only=True))
+        complete = [("lab/a@v1", None, of("r1", new)), ("lab/b@v1", None, of("r2", None))]
+        assert module._different_cards(complete, [part]) == []
+        assert module._old_cards(complete, [part]) == []
+        gap = [complete[0], ("lab/c@v1", None, of("r3", None, missing=datasets[-1]))]
+        assert len(module._different_cards(gap, [part])) == 1
+        (problem,) = module._old_cards(gap, [part])
+        assert problem.startswith("lab/c@v1: run r3 was scored with one_minus_ned@1")
+        assert f"without an answer on {datasets[-1]}" in problem
+        patch.setattr(module, "card_for", changed(missing_only=False))
+        (problem,) = module._old_cards(complete[1:], [part])  # another change: still refused
+        assert "without an answer" not in problem
+        reads: list[str] = []
+        run = SimpleNamespace(id="r4", record={}, predictions=lambda n: reads.append(n) or [])
+        patch.setattr(module, "card_for", changed(missing_only=True))
+        module._old_cards([("lab/d@v1", None, {"p": run})], [part])
+        assert reads == datasets  # each dataset read once, for all the metrics of the protocol
+
+
 def test_resampled_draws_whole_clusters() -> None:
     from tysirai.runs.leaderboard.build import _resampled
 

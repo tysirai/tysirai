@@ -34,6 +34,11 @@ Video clips, augmentation and a validation split with checkpoint selection (all 
     select: {metric: f1, mode: max}     # the epoch whose model is kept
     seeds: [42, 43, 44]                 # one run per seed, in OUT/seed-<seed>/
 
+A head on a frozen backbone (the outputs of the frozen nodes are cached when they are the first
+part of the graph and the rows are not augmented):
+
+    freeze: [backbone]
+
 (*) A relative `ids` file, or graph file, is read from the current folder as before; when it
 is not there, from the folder of the recipe file (a recipe shipped in a pack with its graphs
 and split files). For the graph `model`, only a name that starts with `./` or `../` is looked
@@ -255,6 +260,11 @@ class Recipe(_Strict):
     precision: Literal["no", "fp16", "bf16"] = "no"
     grad_clip: float | None = Field(default=None, gt=0)
     checkpoint_every: int = Field(default=1000, gt=0)
+    freeze: list[str] = Field(default_factory=list)
+    """Graph nodes whose weights are not trained; they run in eval mode. When they are the
+    first part of the graph (they read only the input and each other, and no other node reads
+    the input) and the recipe has no augmentation, their outputs are computed once per
+    training row and cached (`TYSIRAI_CACHE/features/`)."""
 
     @model_validator(mode="after")
     def _check_logits(self) -> Recipe:
