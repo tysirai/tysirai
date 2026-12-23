@@ -521,3 +521,25 @@ def test_rows_of_any_protocol_read_the_same_data(env: dict[str, Any]) -> None:  
     assert problem.startswith("lab/b@v1: run r2 read other data than run r1")
     same = [chosen[0], ("lab/c@v1", None, of("r3", "x"))]
     assert _different_data(same, [part]) == []
+
+
+def test_rows_scored_with_other_metric_cards_are_refused(env: dict[str, Any]) -> None:  # noqa: F811
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard.build import _different_cards
+
+    def of(rid: str, cards: dict[str, str] | None) -> Any:
+        record = {} if cards is None else {"metric_cards": cards}
+        return {"p": SimpleNamespace(id=rid, record=record)}
+
+    part = SimpleNamespace(ref="p", protocol=env["protocol"])
+    one = {"word_accuracy": "word_accuracy@1", "one_minus_ned": "one_minus_ned@1"}
+    two = {**one, "word_accuracy": "word_accuracy@2"}
+    chosen = [("lab/a@v1", None, of("r1", one)), ("lab/b@v1", None, of("r2", two))]
+    (problem,) = _different_cards(chosen, [part])
+    assert problem.startswith("lab/b@v1: run r2 was scored with other metric cards than run r1")
+    assert "word_accuracy (word_accuracy@2, not word_accuracy@1)" in problem
+    # a run made before the record listed the cards counts as version 1 of each
+    old = ("lab/c@v1", None, of("r3", None))
+    assert _different_cards([chosen[0], old], [part]) == []
+    assert len(_different_cards([old, chosen[1]], [part])) == 1

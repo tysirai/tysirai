@@ -9,7 +9,7 @@ pip install tysirai
 tysirai --version
 ```
 
-TysirAI needs Python 3.11 or newer and PyTorch 2.4 or newer. [Installation](installation.md)
+TysirAI needs Python 3.11 or newer and PyTorch 2.6 or newer. [Installation](installation.md)
 gives the extras, the GPU setup and the install from source.
 
 ## 2. Write a graph

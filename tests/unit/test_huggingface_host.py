@@ -176,6 +176,16 @@ def test_head_keeps_only_the_latest_version_files(
     assert (old / "config.json").is_file()
 
 
+def test_gitattributes_is_left_to_the_host(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path
+) -> None:
+    folder = make_folder(tmp_path / "a")
+    (folder / ".gitattributes").write_text("* text=auto\n", encoding="utf-8")
+    published = host.publish(folder, "tysirai/toy", "v1")
+    assert ".gitattributes" not in published.files
+    assert ".gitattributes" not in hub.list_repo_files("tysirai/toy")
+
+
 def test_versions_are_frozen(host: HuggingFaceHost, tmp_path: Path) -> None:
     host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
     with pytest.raises(VersionExistsError):

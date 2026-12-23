@@ -47,7 +47,7 @@ With uv, run `uv sync` instead, and prefix the commands below with `uv run` (for
 `uv run tysirai --version`), or activate `.venv` first. `uv sync` installs the CPU build of
 PyTorch; for a GPU, see [the GPU setup](CONTRIBUTING.md#setup).
 
-Python 3.11 or newer and PyTorch 2.4 or newer.
+Python 3.11 or newer and PyTorch 2.6 or newer.
 
 ## Load a published model
 

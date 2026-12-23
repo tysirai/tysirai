@@ -77,7 +77,7 @@ from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
-from tysirai.eval.metrics.card import in_family, per_sample_of
+from tysirai.eval.metrics.card import card_for, in_family, per_sample_of
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
 from tysirai.eval.metrics.multiclass import quadratic_kappa
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
@@ -787,6 +787,38 @@ def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[A
     return problems
 
 
+def _metric_cards(run: Run, protocol: Protocol) -> dict[str, str]:
+    """The metric cards that scored `run`, as its record lists them. A run made before the
+    record listed them was scored with version 1 of each card: the cards described the code as
+    it was."""
+    return run.record.get("metric_cards") or {
+        name: f"{card_for(protocol.family, name).name}@1" for name in protocol.metrics
+    }
+
+
+def _different_cards(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any]) -> list[str]:
+    """For each protocol, the runs scored with other metric cards (name or version) than the
+    first run: two versions of a card are two computations, and their numbers do not rank
+    against each other."""
+    problems = []
+    for part in parts:
+        if not chosen:
+            continue
+        first_name, _, first = chosen[0]
+        want = _metric_cards(first[part.ref], part.protocol)
+        for name, _, runs in chosen[1:]:
+            own = _metric_cards(runs[part.ref], part.protocol)
+            differ = sorted(f"{m} ({own.get(m)}, not {want.get(m)})" for m in want.keys() | own
+                            if own.get(m) != want.get(m))  # fmt: skip
+            if differ:
+                problems.append(
+                    f"{name}: run {runs[part.ref].id} was scored with other metric cards than "
+                    f"run {first[part.ref].id} of {first_name} on {part.ref}: "
+                    f"{', '.join(differ)}; evaluate again with one version of the cards"
+                )
+    return problems
+
+
 def _prediction_folder(name: str) -> str:
     """`org/name/v1` for `org/name@v1`: distinct for every pinned model."""
     repo, version = name.rsplit("@", 1)
@@ -895,6 +927,7 @@ def build_board(
             chosen.append((name, model, of_model))
     family = _statistic(parts[0].protocol, spec.primary.metric)
     problems += _different_data(chosen, parts)  # rows ranked together read the same data
+    problems += _different_cards(chosen, parts)  # and are scored by the same metric cards
     if problems:
         raise BoardError(problems, spec.name)
     rows = [

@@ -16,6 +16,7 @@ from tysirai.catalog.tiers import CatalogError, catalog_dirs, core_catalog, find
 from tysirai.cli.main import app
 from tysirai.data.loaders import DataNotFoundError, UnpinnedDatasetWarning, load_dataset
 from tysirai.hosts.integrity import sha256_file
+from tysirai.models.cards import CardError
 
 datasets = pytest.importorskip("datasets")
 pa = pytest.importorskip("pyarrow")
@@ -141,6 +142,28 @@ def test_registry_avoids_hashing_again(env: dict[str, Path], monkeypatch) -> Non
     os.utime(env["copy"] / TEST, ns=(1, 1))  # a changed time: hashed again
     (copy,) = scan([env["root"]], [toy_card(env)], again)
     assert len(calls) == 1 and copy.changed == [TEST]
+
+
+def test_registry_index_resolves_the_copy_root(env: dict[str, Path], monkeypatch) -> None:
+    registry = Registry()
+    registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+    (copy,) = registry.copies.values()
+    copy.root = str(Path(copy.root) / ".." / Path(copy.root).name)  # a root not resolved
+    registry._files = None
+    calls = []
+    monkeypatch.setattr(scanner, "sha256_file", lambda p: calls.append(p) or "0" * 64)
+    (copy,) = scan([env["root"]], [toy_card(env)], registry)
+    assert calls == [] and copy.complete
+
+
+def test_find_card_reads_only_its_own_card(env: dict[str, Path]) -> None:
+    broken = env["catalog"] / "Broken"
+    broken.mkdir()
+    (broken / "card.yaml").write_text("name: [not, a, card]\n", encoding="utf-8")
+    assert find_card("lab/Toy-STR@v1").card.name == "lab/Toy-STR"
+    (env["catalog"] / "Toy-STR" / "card.yaml").write_text("name: [broken]\n", encoding="utf-8")
+    with pytest.raises(CardError):  # its own card unreadable: an error, not the next catalog
+        find_card("lab/Toy-STR@v1")
 
 
 def test_registry_update_replaces_copies_under_scanned_roots(env: dict[str, Path]) -> None:

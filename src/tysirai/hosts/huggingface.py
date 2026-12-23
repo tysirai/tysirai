@@ -70,7 +70,8 @@ from tysirai.models.cards import (
 
 MANIFEST = HOST_MANIFEST
 logger = logging.getLogger(__name__)
-KEEP = frozenset({".gitattributes", "README.md"})
+GITATTRIBUTES = ".gitattributes"
+KEEP = frozenset({GITATTRIBUTES, "README.md"})
 """Files of the repository head that publishing never removes (README.md is exported)."""
 _TAG = re.compile(r"v[1-9][0-9]*")
 # the base error of the HTTP library of huggingface_hub (httpx, or httpx2 in 2.x): its
@@ -245,6 +246,10 @@ class HuggingFaceHost:
         if not folder.is_dir():
             raise NotFoundError(f"{folder} is not a folder")
         files = manifest(folder)
+        # The Hub adds LFS lines to its .gitattributes for large files after the commit, so a
+        # hashed copy would not match: the file belongs to the host and is not published.
+        if files.pop(GITATTRIBUTES, None) is not None:
+            logger.info("%s: .gitattributes is left to the host", folder)
         card = _card(folder, files, repo, version)
         readme = export_readme(card[1]) if card is not None else None
         if readme is not None and files.pop(README_NAME, None) is not None:
