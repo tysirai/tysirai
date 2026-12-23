@@ -14,7 +14,9 @@
    "--protocol",
    "--repeats",
    "--trust-code",
-   "--warmup"
+   "--warmup",
+   "-n",
+   "name"
   ],
   "catalog": [],
   "catalog refresh": [],
@@ -27,11 +29,13 @@
    "--json"
   ],
   "data scan": [
-   "--json"
+   "--json",
+   "paths"
   ],
   "describe": [
    "--json",
-   "--trust-code"
+   "--trust-code",
+   "path"
   ],
   "doctor": [
    "--device",
@@ -40,7 +44,8 @@
    "--json",
    "--place",
    "--slot",
-   "--trust-code"
+   "--trust-code",
+   "stack"
   ],
   "evaluate": [
    "--allow-withdrawn",
@@ -52,7 +57,8 @@
    "--protocol",
    "--set",
    "--shard",
-   "--trust-code"
+   "--trust-code",
+   "name"
   ],
   "export": [
    "--atol",
@@ -62,13 +68,15 @@
    "--rtol",
    "--start",
    "--to",
-   "--trust-code"
+   "--trust-code",
+   "name"
   ],
   "leaderboard": [],
   "leaderboard build": [
    "--json",
    "--out",
-   "--runs"
+   "--runs",
+   "spec"
   ],
   "mcp": [
    "--allow-evaluate",
@@ -83,19 +91,25 @@
   "models check": [
    "--json",
    "--trust-code",
-   "--weights"
+   "--weights",
+   "name"
   ],
   "models get": [
-   "--json"
+   "--json",
+   "name"
   ],
   "models rebuild": [
    "--original",
-   "--trust-code"
+   "--trust-code",
+   "name"
   ],
   "render": [
    "--format",
    "--output",
-   "--trust-code"
+   "--trust-code",
+   "-f",
+   "-o",
+   "file"
   ],
   "run": [
    "--device",
@@ -104,21 +118,24 @@
    "--set",
    "--slot",
    "--stream",
-   "--trust-code"
+   "--trust-code",
+   "pipeline"
   ],
   "runs": [],
   "runs list": [
    "--json"
   ],
   "runs merge": [
-   "--json"
+   "--json",
+   "source"
   ],
   "runs show": [
    "--compare",
    "--delete",
    "--port",
    "--rebuild",
-   "--remote"
+   "--remote",
+   "run_id"
   ],
   "train": [
    "--allow-withdrawn",
@@ -128,7 +145,8 @@
    "--seed",
    "--stop-after",
    "--track",
-   "--trust-code"
+   "--trust-code",
+   "recipe"
   ],
   "ui": [
    "--port",
@@ -137,7 +155,8 @@
   "validate": [
    "--json",
    "--migrate",
-   "--trust-code"
+   "--trust-code",
+   "file"
   ]
  },
  "endpoints": {
@@ -196,54 +215,55 @@
   ]
  },
  "python": {
+  "__version__": [],
   "api.rebuild_model": [
    "name",
    "originals",
-   "hosts",
-   "trust_code"
+   "*hosts",
+   "*trust_code"
   ],
   "build": [
    "source",
-   "slots",
-   "hosts",
-   "trust_code"
+   "*slots",
+   "*hosts",
+   "*trust_code"
   ],
   "evaluate": [
    "model",
    "protocol",
-   "device",
-   "batch_size",
-   "limit",
-   "store",
-   "registry",
-   "catalogs",
-   "trust_code",
-   "progress",
-   "datasets",
-   "overrides",
-   "shard"
+   "*device",
+   "*batch_size",
+   "*limit",
+   "*store",
+   "*registry",
+   "*catalogs",
+   "*trust_code",
+   "*progress",
+   "*datasets",
+   "*overrides",
+   "*shard"
   ],
   "fetch": [
    "name",
-   "hosts"
+   "*hosts"
   ],
   "load": [
    "name",
-   "hosts",
-   "strict",
-   "trust_code",
-   "overrides"
+   "*hosts",
+   "*strict",
+   "*trust_code",
+   "*overrides"
   ],
   "load_dataset": [
    "name",
    "split",
-   "registry",
-   "catalogs",
-   "rehash"
+   "*registry",
+   "*catalogs",
+   "*rehash"
   ],
   "train": [
-   "args",
-   "kwargs"
+   "*args",
+   "*kwargs"
   ]
  },
  "service": {
@@ -251,11 +271,11 @@
    "name",
    "protocol",
    "dataset",
-   "n",
-   "warmup",
-   "repeats",
-   "device",
-   "trust_code"
+   "*n",
+   "*warmup",
+   "*repeats",
+   "*device",
+   "*trust_code"
   ],
   "board": [
    "spec"
@@ -268,7 +288,7 @@
   ],
   "catalog_refresh": [],
   "catalog_status": [
-   "latest"
+   "*latest"
   ],
   "data_list": [],
   "data_scan": [
@@ -276,40 +296,40 @@
   ],
   "describe": [
    "path",
-   "trust_code"
+   "*trust_code"
   ],
   "doctor": [
    "stack",
-   "device",
-   "slots",
-   "trust_code",
-   "source",
-   "fps",
-   "place"
+   "*device",
+   "*slots",
+   "*trust_code",
+   "*source",
+   "*fps",
+   "*place"
   ],
   "evaluate": [
    "name",
    "protocol",
-   "device",
-   "batch_size",
-   "limit",
-   "trust_code",
-   "datasets",
-   "overrides",
-   "shard",
-   "allow_withdrawn",
-   "progress"
+   "*device",
+   "*batch_size",
+   "*limit",
+   "*trust_code",
+   "*datasets",
+   "*overrides",
+   "*shard",
+   "*allow_withdrawn",
+   "*progress"
   ],
   "export": [
    "name",
    "out",
-   "to",
-   "start",
-   "ends",
-   "atol",
-   "rtol",
-   "trust_code",
-   "progress"
+   "*to",
+   "*start",
+   "*ends",
+   "*atol",
+   "*rtol",
+   "*trust_code",
+   "*progress"
   ],
   "leaderboard_build": [
    "spec",
@@ -330,8 +350,8 @@
   ],
   "models_check": [
    "name",
-   "weights",
-   "trust_code"
+   "*weights",
+   "*trust_code"
   ],
   "models_get": [
    "name"
@@ -339,25 +359,25 @@
   "models_rebuild": [
    "name",
    "originals",
-   "trust_code"
+   "*trust_code"
   ],
   "render": [
    "file",
    "fmt",
    "output",
-   "trust_code"
+   "*trust_code"
   ],
   "run": [
    "pipeline",
-   "stream",
-   "device",
-   "overrides",
-   "slots",
-   "trust_code",
-   "commands",
-   "do",
-   "place",
-   "stop"
+   "*stream",
+   "*device",
+   "*overrides",
+   "*slots",
+   "*trust_code",
+   "*commands",
+   "*do",
+   "*place",
+   "*stop"
   ],
   "run_details": [
    "run_id"
@@ -374,18 +394,18 @@
   "train": [
    "recipe",
    "out",
-   "resume",
-   "stop_after",
-   "device",
-   "trust_code",
-   "seed",
-   "track",
-   "allow_withdrawn",
-   "progress"
+   "*resume",
+   "*stop_after",
+   "*device",
+   "*trust_code",
+   "*seed",
+   "*track",
+   "*allow_withdrawn",
+   "*progress"
   ],
   "validate": [
    "file",
-   "trust_code"
+   "*trust_code"
   ]
  }
 }

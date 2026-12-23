@@ -101,8 +101,13 @@ jobs:
     name: Tests of the extras audio, ui, mlflow, tflite, monitor
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    services:
+      mongo:  # FiftyOne cannot install its own MongoDB on the runner
+        image: mongo:7.0@sha256:2e7d41a1f44c2298ee549ab9be485f1e09fc80864b39d55b2a738d7bd8651208
+        ports: ["27017:27017"]
     env:
       TYSIRAI_TFLITE_TEST: "1"  # the TFLite export runs onnx2tf with uvx
+      FIFTYONE_DATABASE_URI: mongodb://localhost:27017
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:

@@ -22,16 +22,19 @@ HOW = "for an addition: TYSIRAI_STABILITY_UPDATE=1 pytest tests/unit/test_stabil
 
 
 def _args(function: Any) -> list[str]:
-    return list(inspect.signature(function).parameters)
+    """The parameters in order; a keyword-only one (or `*args`, `**kwargs`) starts with `*`."""
+    positional = (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+    return [
+        name if p.kind in positional else f"*{name}"
+        for name, p in inspect.signature(function).parameters.items()
+    ]
 
 
 def _python() -> dict[str, list[str]]:
     import tysirai
     from tysirai.api import rebuild_model
 
-    names = {
-        n: _args(getattr(tysirai, n)) for n in tysirai.__all__ if callable(getattr(tysirai, n))
-    }
+    names = {n: _args(f) if callable(f := getattr(tysirai, n)) else [] for n in tysirai.__all__}
     return {**names, "api.rebuild_model": _args(rebuild_model)}
 
 
@@ -52,9 +55,7 @@ def _commands() -> dict[str, list[str]]:
 
     def walk(command: Any, prefix: str) -> None:
         # the root and the groups have options too (tysirai --version)
-        found[prefix.strip()] = sorted(
-            o for p in command.params for o in p.opts if o.startswith("--")
-        )
+        found[prefix.strip()] = sorted(o for p in command.params for o in p.opts)
         for name, child in getattr(command, "commands", {}).items():
             walk(child, f"{prefix}{name} ")
 
@@ -67,10 +68,13 @@ def _endpoints() -> dict[str, list[str]]:
 
     from tysirai.http_api import create_app
 
+    # shortcut: names and arguments only, not the fields of the answers; add the response
+    # schemas when an endpoint has a documented response model
     return {
-        f"{sorted(r.methods or ())[0]} {r.path}": sorted(_args(r.endpoint))
+        f"{method} {r.path}": sorted(inspect.signature(r.endpoint).parameters)
         for r in create_app("token").routes
         if isinstance(r, APIRoute) and r.path.startswith("/api/")
+        for method in sorted(r.methods or ())
     }
 
 
@@ -93,33 +97,37 @@ def _removed(kept: dict[str, list[str]], now: dict[str, list[str]]) -> list[str]
     return out
 
 
+def _moved(kept: dict[str, list[str]], now: dict[str, list[str]]) -> list[str]:
+    """Functions whose positional arguments are no longer the first ones, in the same order."""
+    out = []
+    for name, args in kept.items():
+        before = [a for a in args if not a.startswith("*")]
+        after = [a for a in now.get(name, []) if not a.startswith("*")]
+        if name in now and after[: len(before)] != before:
+            out.append(f"{name}: {before} -> {after}")
+    return out
+
+
 def test_the_public_api_stays() -> None:
     pytest.importorskip("fastapi")
     now = _now()
+    kept = json.loads(SNAPSHOT.read_text(encoding="utf-8"))  # checked before an update
+    removed = [f"{part} {line}" for part in kept for line in _removed(kept[part], now[part])]
+    assert not removed, f"removed or renamed: {removed}; {HOW}"
+    moved = [f"{part} {line}" for part in kept for line in _moved(kept[part], now[part])]
+    assert not moved, f"positional arguments moved: {moved}"
     if os.environ.get("TYSIRAI_STABILITY_UPDATE") == "1":
         SNAPSHOT.write_text(
             json.dumps(now, indent=1, sort_keys=True) + "\n", encoding="utf-8", newline="\n"
         )
-    kept = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
-    removed = [f"{part} {line}" for part in kept for line in _removed(kept[part], now[part])]
-    assert not removed, f"removed or renamed: {removed}; {HOW}"
-
-
-def test_the_first_argument_keeps_its_place() -> None:
-    kept = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
-    now = {"python": _python(), "service": _service()}
-    moved = [
-        f"{part} {name}"
-        for part in now
-        for name, args in kept[part].items()
-        if args and name in now[part] and now[part][name][:1] != args[:1]
-    ]
-    assert not moved, f"the first argument changed: {moved}"
 
 
 def test_a_removal_is_reported() -> None:
     assert _removed({"a": ["x", "y"], "b": []}, {"a": ["x"]}) == ["a: ['y'] removed", "b: removed"]
     assert _removed({"a": ["x"]}, {"a": ["x", "z"], "c": []}) == []  # additions are allowed
+    assert _moved({"f": ["a", "b", "*c"]}, {"f": ["a", "b", "x", "*d", "*c"]}) == []
+    assert _moved({"f": ["a", "b"]}, {"f": ["b", "a"]}) == ["f: ['a', 'b'] -> ['b', 'a']"]
+    assert _moved({"f": ["a", "b"]}, {"f": ["a", "x", "b"]}) != []  # inserted before b
 
 
 def test_the_service_errors_stay() -> None:
