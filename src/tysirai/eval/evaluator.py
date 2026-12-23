@@ -6,7 +6,8 @@
 For each dataset of the protocol, the split is found in the local data registry, its files are
 checked against the card, and the model is run on batches of samples. The predictions are
 written per dataset (`predictions/<name>.jsonl`: `sample_id`, `prediction`, `label`; `found`
-with a prefix, `label_std` with `target_std`), then scored by the protocol.
+with a prefix, `label_std` with `target_std`, `layers` with `by_layers`: the values of those
+layers of the sample), then scored by the protocol.
 
 A protocol with a prefix graph (age: face detection and alignment) runs it on the images of
 each batch; its output feeds the model, and its `found` output marks the samples that are

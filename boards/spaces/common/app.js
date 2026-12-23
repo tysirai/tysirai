@@ -126,7 +126,11 @@ function drawGroups(dataset) {
   if (!names.length) return;
   const select = document.getElementById("groups-by");
   const current = names.includes(select.value) ? select.value : names[0];
-  const title = (n) => (n === "age" ? "Age group" : n[0].toUpperCase() + n.slice(1));
+  const title = (n) => {
+    if (n === B.AGE_GROUPS) return "Age group";
+    const layer = n.slice("layer:".length);
+    return layer[0].toUpperCase() + layer.slice(1);
+  };
   select.replaceChildren(...names.map((n) => el("option", { value: n }, title(n))));
   select.value = current;
   drawTable(document.getElementById("groups-table"), B.groupTable(shown(), dataset, current));

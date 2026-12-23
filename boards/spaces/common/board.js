@@ -291,16 +291,23 @@ function datasetTable(rows, dataset) {
   return { headers, rows: cells };
 }
 
-/** The groupings of a dataset that its rows report: `age` (`mae_by_group`, the age groups of
- * the protocol), then each layer of `mae_by_layer` (gender, race, ...). */
+/** The grouping of the age groups of the protocol (`mae_by_group`); a layer of
+ * `mae_by_layer` is named `layer:<name>`, so a layer named `age` is another grouping. */
+const AGE_GROUPS = "age-groups";
+
+/** The groupings of a dataset that its rows report: the age groups, then each layer of
+ * `mae_by_layer` (gender, race, ...) that has a value. */
 function groupings(rows, dataset) {
-  const names = new Set();
+  let age = false;
+  const layers = new Set();
   for (const r of rows) {
     const d = r.datasets[dataset] || {};
-    if (d.mae_by_group) names.add("age");
-    for (const layer of Object.keys(d.mae_by_layer || {})) names.add(layer);
+    if (d.mae_by_group && Object.keys(d.mae_by_group).length) age = true;
+    for (const [layer, values] of Object.entries(d.mae_by_layer || {})) {
+      if (Object.keys(values).length) layers.add(`layer:${layer}`);
+    }
   }
-  return [...names].sort((a, b) => (a === "age" ? -1 : b === "age" ? 1 : a.localeCompare(b)));
+  return [...(age ? [AGE_GROUPS] : []), ...[...layers].sort()];
 }
 
 /** The MAE of each row on each group of a grouping of a dataset; a cell is the MAE and, in
@@ -308,7 +315,9 @@ function groupings(rows, dataset) {
 function groupTable(rows, dataset, grouping) {
   const of = (r) => {
     const d = r.datasets[dataset] || {};
-    return (grouping === "age" ? d.mae_by_group : (d.mae_by_layer || {})[grouping]) || null;
+    const groups = grouping === AGE_GROUPS
+      ? d.mae_by_group : (d.mae_by_layer || {})[grouping.slice("layer:".length)];
+    return groups && Object.keys(groups).length ? groups : null;
   };
   const shownRows = rows.filter(of);
   const names = [];
@@ -434,7 +443,7 @@ function errorsTable(samples, rows) {
 const ASCENDING = ["Rank", "Group", "Board rank", "Read right by"];
 
 const Board = {
-  space, LIVE, ALL, X_AXES, ASCENDING, editions, revision, fileUrl,
+  space, LIVE, ALL, X_AXES, AGE_GROUPS, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
   families, filterRows, table, datasetTable, groupings, groupTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
   datasetsTable, protocolRefs, asShown, readByTable, hardestTable, sampleTable, errorsTable,

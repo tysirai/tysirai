@@ -60,10 +60,14 @@ def test_mae_by_layer() -> None:
         "m": {"n": 2, "mae": 1.5},
     }
     found = [True, True, True, False, True]  # the fourth sample is not scored
-    scores = score_numbers(PRED, TRUE, metrics=["mae"], found=found, layers={"sex": values})
-    assert scores.as_dict()["mae_by_layer"] == {
-        "sex": {"f": {"n": 1, "mae": 5.0}, "m": {"n": 2, "mae": 1.5}}
+    layers = {"sex": values, "eyes": [None] * 5, "skin": ["a", "a", "a", "b", "a"]}
+    scores = score_numbers(PRED, TRUE, metrics=["mae"], found=found, layers=layers)
+    assert scores.as_dict()["mae_by_layer"] == {  # eyes: no value; skin b: not scored, kept
+        "sex": {"f": {"n": 1, "mae": 5.0}, "m": {"n": 2, "mae": 1.5}},
+        "skin": {"a": {"n": 4, "mae": 2.0}, "b": {"n": 0, "mae": None}},
     }
+    with pytest.raises(ValueError, match="share a text"):
+        score_numbers(PRED, TRUE, metrics=["mae"], layers={"sex": [1, "1", None, 1, 1]})
     assert "mae_by_layer" not in score_numbers(PRED, TRUE, metrics=["mae"]).as_dict()
     with pytest.raises(ValueError, match="one value per sample"):
         score_numbers(PRED, TRUE, metrics=["mae"], layers={"sex": values[:2]})

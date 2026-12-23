@@ -34,6 +34,7 @@ __all__ = [
     "cumulative_score",
     "epsilon_error",
     "group_names",
+    "layer_values",
     "mae",
     "mae_by_group",
     "mae_by_layer",
@@ -89,15 +90,27 @@ def mae_by_group(
     return result
 
 
+def layer_values(values: list[Any]) -> list[str]:
+    """The values of a layer as their texts, in text order; `None` is no value. Two values
+    with one text (`1` and `"1"`) are refused, as they would share a group."""
+    kept = {v for v in values if v is not None}
+    names = sorted({str(v) for v in kept})
+    if len(names) != len(kept):
+        raise ValueError(f"layer values {sorted(kept, key=str)} differ but share a text")
+    return names
+
+
 def mae_by_layer(
-    predictions: np.ndarray, labels: np.ndarray, values: list[Any]
+    predictions: np.ndarray, labels: np.ndarray, values: list[Any], names: list[str] | None = None
 ) -> dict[str, dict[str, float | int | None]]:
-    """Per value of a layer (gender, race, ...): its number of samples and its MAE, values in
-    text order. A sample whose value is `None` is in no group."""
+    """Per value of a layer (gender, race, ...): its number of samples and its MAE (`None` for
+    a value with no sample). `names` are the values to report, by default those of `values`
+    (`layer_values`). A sample whose value is `None` is in no group."""
     result: dict[str, dict[str, float | int | None]] = {}
-    for name in sorted({str(v) for v in values if v is not None}):
+    for name in layer_values(values) if names is None else names:
         inside = np.array([v is not None and str(v) == name for v in values], dtype=bool)
-        result[name] = {"n": int(inside.sum()), "mae": mae(predictions[inside], labels[inside])}
+        n = int(inside.sum())
+        result[name] = {"n": n, "mae": mae(predictions[inside], labels[inside]) if n else None}
     return result
 
 
@@ -193,5 +206,10 @@ def score_numbers(
         else:
             raise ValueError(f"unknown metric {metric!r}")
     by_group = mae_by_group(x, y, groups) if groups else {}
-    by_layer = {k: mae_by_layer(x, y, [v[i] for i in keep]) for k, v in (layers or {}).items()}
+    # every value of the dataset is reported, also one whose samples were all left unscored
+    by_layer = {
+        k: mae_by_layer(x, y, [v[i] for i in keep], names)
+        for k, v in (layers or {}).items()
+        if (names := layer_values(v))
+    }
     return NumberScores(len(keep), total, no_face, failures, values, by_group, by_layer)
