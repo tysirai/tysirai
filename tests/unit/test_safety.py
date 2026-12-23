@@ -129,7 +129,7 @@ def test_torch_refuses_what_the_scan_lets_through(
 @safe_torch
 def test_not_a_checkpoint_is_refused(tmp_path: Path) -> None:
     (tmp_path / "junk.pt").write_bytes(b"not a checkpoint")
-    with pytest.raises(UnsafeCheckpointError, match="refused by"):
+    with pytest.raises(UnsafeCheckpointError, match=r"refused by torch\.load"):
         load_checkpoint(tmp_path / "junk.pt")
     (tmp_path / "empty.zip").write_bytes(b"PK\x05\x06" + bytes(18))  # a zip with no pickle
     with pytest.raises(UnsafeCheckpointError, match="cannot be scanned"):
@@ -362,3 +362,13 @@ def test_a_kept_count_of_zero_flops_is_measured_again(tmp_path, monkeypatch):
     (kept,) = tmp_path.rglob("*.json")
     kept.write_text('{"flops": 0}', encoding="utf-8")  # as an earlier version kept it
     assert evaluator._complexity(store, {"m": "x"}, None, inputs, "p")["flops"] == 5
+
+
+@safe_torch
+def test_old_format_meets_the_restricted_unpickler_of_torch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    torch.save({"x": Trap()}, tmp_path / "old.pt", _use_new_zipfile_serialization=False)
+    monkeypatch.setattr(safety, "_scan", lambda data, name, module=False: [])  # the second barrier
+    with pytest.raises(UnsafeCheckpointError, match="refused by torch"):
+        load_checkpoint(tmp_path / "old.pt")

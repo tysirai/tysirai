@@ -5,7 +5,7 @@ TysirAI models ship their weights as `model.safetensors`. Original checkpoints o
 ## 1. How a pickle checkpoint is read
 
 1. `scan_checkpoint` lists the imports of the pickle with [picklescan](https://github.com/mmaitre314/picklescan), without running it. Any import that picklescan does not rate as innocuous (tensor rebuilders, storages, `OrderedDict`) is refused with `UnsafeCheckpointError`, which names the imports.
-2. `torch.load(weights_only=True)` then loads the file with the restricted unpickler of torch. A file it refuses also raises `UnsafeCheckpointError`.
+2. `torch.load(weights_only=True)` then loads the file with the restricted unpickler of torch. A file in the format before torch 1.6 (not a zip file), which torch 2.16 refuses with `weights_only=True`, is loaded with the same restricted unpickler, given to `torch.load` as its `pickle_module`. A file it refuses also raises `UnsafeCheckpointError`.
 
 The file is read once into memory and both steps read those bytes, so it cannot change between the scan and the load. A file larger than `max_bytes` (4 GiB by default) is refused before it is scanned. Pickle checkpoints need torch 2.6 or later: older releases have a bypass of `weights_only` (CVE-2025-32434). Below torch 2.10 they load with a warning, because of a second flaw (CVE-2026-24747): use torch 2.10 or later where your GPU build allows it.
 
