@@ -10,7 +10,9 @@ change between the scan and the load. Pickle checkpoints are refused with torch 
 1. `scan_checkpoint` lists the imports of the pickle with picklescan, without running it, and
    refuses any import that is not on its list of innocuous ones (tensor rebuilders, storages,
    `OrderedDict`) or a numpy scalar;
-2. `torch.load(weights_only=True)` then loads it with the restricted unpickler of torch.
+2. `torch.load(weights_only=True)` then loads it with the restricted unpickler of torch. A
+   file in the format before torch 1.6 (not a zip file), which torch 2.16 refuses in this mode,
+   is loaded with a restricted unpickler of ours that allows the same globals (see below).
 
 Numpy scalars are the one addition to both lists: training checkpoints often hold them in
 their optimizer state or logs (the ABINet release). A numpy scalar is pickled as
@@ -51,7 +53,7 @@ import threading
 import types
 import warnings
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -101,12 +103,17 @@ def _is_torchscript(raw: bytes) -> bool:
         return any(n.rsplit("/", 1)[-1] == "constants.pkl" for n in archive.namelist())
 
 
-def _module_pickle(stubs: set[str]) -> types.SimpleNamespace:
+def _module_pickle(stubs: set[str], extra: Sequence[Any] = ()) -> types.SimpleNamespace:
     """A `pickle_module` for `torch.load` whose unpickler resolves only the globals allowed by
-    the restricted unpickler of torch, and `stubs` to `_Module`."""
+    the restricted unpickler of torch and `extra` (objects, or `(object, name)` pairs, as
+    `torch.serialization.safe_globals` takes them), and `stubs` to `_Module`."""
     from torch._weights_only_unpickler import _get_allowed_globals
 
-    allowed = {**_get_allowed_globals(), "builtins.set": set}
+    named = dict(
+        (g[1], g[0]) if isinstance(g, tuple) else (f"{g.__module__}.{g.__qualname__}", g)
+        for g in extra
+    )
+    allowed = {**_get_allowed_globals(), "builtins.set": set, **named}
 
     class Unpickler(pickle.Unpickler):
         def find_class(self, module: str, name: str) -> Any:
@@ -256,15 +263,19 @@ def load_checkpoint_bytes(
     stubs = _scan(raw, name, module)
     if module and _is_torchscript(raw):
         raise UnsafeCheckpointError(f"{name}: a TorchScript archive, not a pickled network")
+    # torch 2.16 refuses the format before torch 1.6 with weights_only=True: ours reads it
+    ours = module or not zipfile.is_zipfile(io.BytesIO(raw))
     try:
-        if module:
+        if ours:
             with warnings.catch_warnings():  # the saved source of the classes is not checked
                 warnings.simplefilter("ignore")
                 data = torch.load(
                     io.BytesIO(raw),
                     map_location="cpu",
                     weights_only=False,  # the unpickler is ours: `_module_pickle`
-                    pickle_module=_module_pickle(set(stubs)),
+                    pickle_module=_module_pickle(
+                        set(stubs) if module else set(), _numpy_scalar_globals()
+                    ),
                 )
         else:
             # only what the caller has not registered: leaving the context removes these again,
@@ -277,7 +288,7 @@ def load_checkpoint_bytes(
     except Exception as exc:  # the restricted unpicklers raise several types
         raise UnsafeCheckpointError(
             f"{name}: refused by the restricted unpickler ({type(exc).__name__}: {exc})"
-            if module
+            if ours
             else f"{name}: refused by torch.load(weights_only=True) ({type(exc).__name__})"
         ) from exc
     return _select(data, key, name, module)

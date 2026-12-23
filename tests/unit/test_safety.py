@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import builtins
 import collections
+import pickle
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -127,7 +129,7 @@ def test_torch_refuses_what_the_scan_lets_through(
 @safe_torch
 def test_not_a_checkpoint_is_refused(tmp_path: Path) -> None:
     (tmp_path / "junk.pt").write_bytes(b"not a checkpoint")
-    with pytest.raises(UnsafeCheckpointError, match=r"refused by torch\.load"):
+    with pytest.raises(UnsafeCheckpointError, match="refused by"):
         load_checkpoint(tmp_path / "junk.pt")
     (tmp_path / "empty.zip").write_bytes(b"PK\x05\x06" + bytes(18))  # a zip with no pickle
     with pytest.raises(UnsafeCheckpointError, match="cannot be scanned"):
@@ -197,7 +199,10 @@ def test_module_mode_still_refuses_dangerous_imports(tmp_path: Path) -> None:
 
 @safe_torch
 def test_module_mode_refuses_torchscript(tmp_path: Path) -> None:
-    torch.jit.save(torch.jit.script(torch.nn.Linear(2, 3)), tmp_path / "net.pt")
+    # the layout `torch.load` tests for; torch 2.16 has no `torch.jit.save` to write one
+    torch.save({"w": torch.ones(2)}, tmp_path / "net.pt")
+    with zipfile.ZipFile(tmp_path / "net.pt", "a") as archive:
+        archive.writestr("net/constants.pkl", pickle.dumps(()))
     with pytest.raises(UnsafeCheckpointError, match="TorchScript"):
         load_checkpoint(tmp_path / "net.pt", module=True)
 
