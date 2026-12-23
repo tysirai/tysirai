@@ -308,7 +308,9 @@ def test_resampled_auroc_weights_count_samples_and_fill_failures() -> None:
     scored = np.ones(30)
     scored[5] = 0  # a sample without a prediction
     filled = fill_missing(scores, scored.astype(bool))  # as the build does
-    assert (filled[5] == np.nanmin(scores[scored == 1]) - 1).all()
+    assert filled[5] == pytest.approx(np.nanmin(scores[scored == 1]) - 1)
+    huge = fill_missing(np.array([[-(2.0**54), 0.0], [0.0, 0.0]]), np.array([True, False]))
+    assert huge[1, 0] < -(2.0**54)  # strictly below, where 1 is lost
     for column in (None, 1):
         found = build._resampled_auroc((filled, labels, scored, column), counts)
         for value, w in zip(found, counts, strict=True):

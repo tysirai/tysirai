@@ -162,6 +162,14 @@ def test_holm_keeps_together_what_one_test_alone_would_split() -> None:
     assert holm_groups(6, lambda leader, i: 0.03, 0.05) == [1] * 6
 
 
+def test_holm_groups_that_cycle_keep_only_the_splits_of_every_pass() -> None:
+    from tysirai.eval.stats import holm_groups
+
+    # leaders 0, 0: rows 1 and 2 split; then leaders 0, 1: nothing splits; and back again
+    p = {(0, 1): 0.03, (0, 2): 0.0, (1, 2): 0.5}
+    assert holm_groups(3, lambda leader, i: p[(leader, i)], 0.05) == [1, 1, 1]
+
+
 def test_bootstrap_p_value_is_two_sided() -> None:
     from tysirai.eval.stats import _p_value
 

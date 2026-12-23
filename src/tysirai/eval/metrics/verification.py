@@ -6,8 +6,9 @@ paired with several negatives weighs once in the false rejection rate (the conve
 speaker verification: target trials once, non-target trials many-to-one).
 
 A trial without a score (a failed clip) takes the lowest score (metric cards, `missing:
-lowest`, decision 64): 1 below the lowest score of the dataset, so a failed positive trial is
-rejected and a failed negative one is not accepted.
+lowest`, decision 64): below the lowest score of the dataset, so it ranks below every scored
+trial. A threshold at or below that score (`tar_at_far` when the failed trials tie at the
+chosen false acceptance rate) still accepts the failed trials.
 
 - EER: the threshold where the false acceptance rate (negatives at or above it) and the false
   rejection rate (positives below it) are closest, over the scores of the trials; the EER is
@@ -140,7 +141,8 @@ def score_trials(
     """Score one dataset of trials: `scores[i]` of trial `i` (`None` when it failed),
     `labels[i]` 1 for a positive trial, 0 for a negative one."""
     given = [s for s in scores if s is not None]
-    low = min(given) - 1.0 if given else 0.0  # no score at all: no trial, no metric
+    # below the lowest even where 1 is lost (2**54); no score at all: no trial, no metric
+    low = float(np.nextafter(min(given) - 1.0, -np.inf)) if given else 0.0
     kept = [(low if s is None else s, y) for s, y in zip(scores, labels, strict=True) if given]
     pos = np.array([s for s, y in kept if y == 1], dtype=np.float64)
     neg = np.array([s for s, y in kept if y == 0], dtype=np.float64)

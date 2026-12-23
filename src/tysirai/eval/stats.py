@@ -221,7 +221,9 @@ def holm_groups(n: int, p_value: Callable[[int, int], float], alpha: float) -> l
     by Holm's method over the comparisons of the rows at the family-wise level `alpha`.
 
     The leaders depend on the decisions, so the decisions are made again with the p-values of
-    the leaders they give, until two passes agree (at most `n` passes; the last is kept)."""
+    the leaders they give, until a pass repeats an earlier one. When the passes cycle, no
+    grouping agrees with its leaders, and a row starts a group only when every pass of the cycle
+    rejects it (the fewer groups: no difference is claimed that one pass does not support)."""
     if n == 0:
         return []
     cache: dict[tuple[int, int], float] = {}
@@ -231,17 +233,15 @@ def holm_groups(n: int, p_value: Callable[[int, int], float], alpha: float) -> l
             cache[(leader, i)] = p_value(leader, i)
         return cache[(leader, i)]
 
-    rejected = [False] * n  # first pass: no comparison rejected, one group
-    groups: list[int] = []
-    for _ in range(n):
-        leaders = _leaders(rejected)
-        ps = [p(leaders[i], i) for i in range(1, n)]
-        now = [False, *_holm(ps, alpha)]
-        groups = list(np.cumsum(now).astype(int) + 1)
-        if now == rejected:
-            break
-        rejected = now
-    return [int(g) for g in groups]
+    passes = [[False] * n]  # first pass: no comparison rejected, one group
+    while True:  # ends: there are finitely many decisions
+        leaders = _leaders(passes[-1])
+        now = [False, *_holm([p(leaders[i], i) for i in range(1, n)], alpha)]
+        if now in passes:  # a fixed point is a cycle of one pass
+            cycle = passes[passes.index(now) :]
+            final = [all(c[i] for c in cycle) for i in range(n)]
+            return [int(g) for g in np.cumsum(final) + 1]
+        passes.append(now)
 
 
 def _leaders(rejected: list[bool]) -> list[int]:

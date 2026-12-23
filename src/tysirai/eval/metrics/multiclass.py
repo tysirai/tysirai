@@ -186,7 +186,9 @@ def fill_missing(
     if card_for("multiclass", metric).missing == "lowest":
         out[missing] = -1.0
     else:
-        out[missing] = np.eye(k)[(np.asarray(labels)[missing] + 1) % k]
+        rows = np.flatnonzero(missing)
+        out[rows] = 0.0
+        out[rows, (np.asarray(labels)[rows] + 1) % k] = 1.0  # one-hot on a wrong class
     return out
 
 

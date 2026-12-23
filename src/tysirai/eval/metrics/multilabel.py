@@ -155,7 +155,7 @@ def fill_missing(scores: np.ndarray, answered: np.ndarray) -> np.ndarray:
     if not missing.any() or missing.all():
         return scores
     out = np.array(scores, dtype=np.float64)
-    out[missing] = np.nanmin(out[~missing]) - 1.0
+    out[missing] = np.nextafter(np.nanmin(out[~missing]) - 1.0, -np.inf)  # below, even at 2**54
     return out
 
 
