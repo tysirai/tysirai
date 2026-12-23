@@ -51,7 +51,16 @@ def configured(
     return store
 
 
-def test_load_by_name_matches_a_local_load(saved: Path, store: FilesystemHost) -> None:
+def test_load_by_name_matches_a_local_load(
+    saved: Path, store: FilesystemHost, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from tysirai.eval import evaluator
+
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))  # an empty weights cache
+
+    hashed = []
+    real = evaluator.weights_hash
+    monkeypatch.setattr(evaluator, "weights_hash", lambda m: hashed.append(1) or real(m))
     model = load("tysirai/toy@v1", hosts=[store])
     local = GraphModel.from_pretrained(saved)
     x = torch.randn(4, 16)
@@ -59,11 +68,12 @@ def test_load_by_name_matches_a_local_load(saved: Path, store: FilesystemHost) -
     assert model.loaded_from == "tysirai/toy@v1"
     assert model.provenance is not None and model.provenance["host"] == "lab"
     assert set(model.provenance["files"]) == {"config.json", "model.safetensors", "tysirai.json"}
-    from tysirai.eval.evaluator import weights_hash
-
-    assert model.provenance["weights"] == weights_hash(local)  # the published weights (#470)
+    assert model.provenance["weights"] == real(local)  # the published weights (#470)
     again = load("tysirai/toy@v1", hosts=[store])  # read from the cache: the same value
-    assert again.provenance is not None and again.provenance["weights"] == weights_hash(local)
+    assert again.provenance is not None and again.provenance["weights"] == real(local)
+    assert len(hashed) == 1  # hashed once, at the first load
+    partial = load("tysirai/toy@v1", hosts=[store], strict=False)
+    assert partial.provenance is not None and "weights" not in partial.provenance
 
 
 def test_package_level_functions() -> None:

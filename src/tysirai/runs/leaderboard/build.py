@@ -758,6 +758,11 @@ def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[A
         first_name, _, first = chosen[0]
         want = first[part.ref].record["identity"].get("data")
         problems += [
+            f"{name}: run {runs[part.ref].id} records no data (identity.data) on {part.ref}"
+            for name, _, runs in chosen
+            if not runs[part.ref].record["identity"].get("data")
+        ]
+        problems += [
             f"{name}: run {runs[part.ref].id} read other data than run {first[part.ref].id} of "
             f"{first_name} on {part.ref} (card, variant or files); set data_variant"
             for name, _, runs in chosen[1:]

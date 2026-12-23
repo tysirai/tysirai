@@ -464,6 +464,20 @@ def test_a_run_of_weights_changed_after_loading_is_refused(env: dict[str, Any]) 
     assert "ran weights changed after the published lab/toy@v1 was loaded" in problem
 
 
+def test_a_text_board_checks_that_its_rows_read_the_same_data(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tysirai.runs.leaderboard import build as module
+
+    as_published(env)
+    run(env)
+    monkeypatch.setattr(module, "_different_data", lambda chosen, parts: ["checked"])
+    with pytest.raises(BoardError) as caught:  # a text recognition board, not paired
+        build(env, env["tmp"] / "board")
+    assert caught.value.errors == ["checked"]
+
+
 def test_rows_of_any_protocol_read_the_same_data(env: dict[str, Any]) -> None:  # noqa: F811
     from types import SimpleNamespace
 

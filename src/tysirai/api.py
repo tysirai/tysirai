@@ -99,8 +99,9 @@ def load(
             "host": resolved.host,
             "revision": resolved.revision,
             "files": dict(resolved.files),
-            "weights": _published_weights(model, resolved),
         }
+        if strict and not overrides:  # a partial or changed load is not the published model
+            model.provenance["weights"] = _published_weights(model, resolved)
     return model
 
 
@@ -120,10 +121,13 @@ def _published_weights(model: GraphModel, resolved: Resolved) -> str:
     if file.is_file():
         return file.read_text(encoding="ascii").strip()
     value = weights_hash(model)
-    file.parent.mkdir(parents=True, exist_ok=True)
     part = file.with_name(f".{file.name}.{uuid.uuid4().hex}.tmp")
-    part.write_text(value + "\n", encoding="ascii")
-    os.replace(part, file)
+    try:  # the cache saves time only: a read-only cache does not fail the load
+        file.parent.mkdir(parents=True, exist_ok=True)
+        part.write_text(value + "\n", encoding="ascii")
+        os.replace(part, file)
+    except OSError:
+        part.unlink(missing_ok=True)
     return value
 
 
