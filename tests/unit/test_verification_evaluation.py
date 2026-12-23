@@ -306,6 +306,18 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     assert again.path == run.path  # the same model, protocol and data: the run is reused
 
 
+def test_the_trials_of_an_earlier_attempt_are_kept_when_complete(env: dict[str, Any]) -> None:
+    from tysirai.eval.evaluator import _DATASET_RECORDS
+
+    protocol = Protocol.load(env["protocol"])
+    trials = _DATASET_RECORDS[protocol.family]
+    kept = [{"prediction": 0.5}] * 5  # one record per trial: no clip is read, no model is run
+    args = (None, protocol, protocol.datasets[0], None, None, None, 1, None)
+    assert trials(*args, kept)[0] is kept
+    with pytest.raises(TypeError):  # an attempt that stopped early is scored again
+        trials(*args, kept[:4])
+
+
 def test_a_changed_trials_file_is_refused(env: dict[str, Any]) -> None:
     (env["protocol"].parent / "trials" / "kin.csv").write_bytes(
         (TRIALS + "A/first,D/second,0,x\n").encode()
