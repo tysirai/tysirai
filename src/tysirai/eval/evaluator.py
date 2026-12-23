@@ -1071,6 +1071,12 @@ def _make_run(
         except (CatalogUnavailableError, OSError):  # provenance only: the run reads no core catalog
             catalog = None
     place = taxonomy_record(model.graph)  # an unknown term fails before the long part
+    # the metric cards behind the numbers; read before any prediction, so that two installed
+    # cards for one name stop the run here and not after the scoring
+    metric_cards = {
+        name: f"{(card := card_for(protocol.family, name)).name}@{card.version}"
+        for name in protocol.metrics
+    }
     work = store.partial(rid)
     if shard is not None:  # each shard may run elsewhere: its own settings go in the run (#475)
         own = work / "shards" / f"{shard[0]}-of-{shard[1]}"
@@ -1240,11 +1246,7 @@ def _make_run(
         "protocol": protocol.ref,
         "catalog": catalog,  # not hashed: the card hashes of the identity fix the data
         "settings": {"device": device, "batch_size": batch_size},
-        # the metric cards behind the numbers; not hashed: the ids of the published runs stay
-        "metric_cards": {
-            name: f"{(card := card_for(protocol.family, name)).name}@{card.version}"
-            for name in protocol.metrics
-        },
+        "metric_cards": metric_cards,  # not hashed: the ids of the published runs stay
         **({"shards": shards} if shards else {}),  # the call above only completed the run
         # the terms of the data follow the results (#477); not hashed
         "terms": {
