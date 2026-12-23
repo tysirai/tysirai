@@ -28,6 +28,7 @@ PACKS = {  # pack folder: (title, catalog dataset folders)
     ),
     "medvqa": ("Medical VQA", ["VQA-RAD-VQA", "SLAKE-VQA"]),
     "histo": ("Histopathology", ["NCT-CRC-HE-Cls", "PatchCamelyon-Cls"]),
+    "retina": ("Retina", ["IDRiD-Cls", "RFMiD-Cls"]),
     "seg": ("Skin lesion segmentation", ["ISIC-2016-Seg", "ISIC-2017-Seg", "ISIC-2018-Seg"]),
     "blink": ("Eye blink", ["HUST-LBEW-Blink", "Epan-EyeBlink2-Blink"]),
 }

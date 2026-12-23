@@ -89,6 +89,7 @@ nav = [
     ] },
     { "Retina" = [
       "packs/retina/index.md",
+      "packs/retina/dataset-licenses.md",
     ] },
     { "Skin lesion segmentation" = [
       "packs/seg/index.md",

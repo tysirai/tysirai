@@ -56,7 +56,7 @@ answering, histopathology and retina, with voice, skin lesion segmentation and b
 - [Chest X-ray](packs/cxr/index.md): the NIH ChestX-ray14 classifiers, the zero-shot models and RAD-DINO with a linear probe.
 - [Medical VQA](packs/medvqa/index.md): vision-language models on VQA-RAD and SLAKE.
 - [Histopathology](packs/histo/index.md): Midnight-12k, TIAToolbox, QuiltNet and the probes of the gated pathology encoders.
-- [Retina](packs/retina/index.md): FLAIR, RETFound and UrFound as encoders.
+- [Retina](packs/retina/index.md): FLAIR, RETFound and UrFound as encoders; the IDRiD and RFMiD protocols.
 - [Skin lesion segmentation](packs/seg/index.md): binary masks of skin lesions on the ISIC releases of 2016, 2017 and 2018.
 - [Eye blink detection](packs/blink/index.md): short video clips of one eye classified as blink or no blink.
 
@@ -76,6 +76,7 @@ answering, histopathology and retina, with voice, skin lesion segmentation and b
 - [Chest X-ray dataset licenses](packs/cxr/dataset-licenses.md): the terms of the chest x-ray datasets, from their catalog cards.
 - [Medical VQA dataset licenses](packs/medvqa/dataset-licenses.md): the terms of the medical vqa datasets, from their catalog cards.
 - [Histopathology dataset licenses](packs/histo/dataset-licenses.md): the terms of the histopathology datasets, from their catalog cards.
+- [Retina dataset licenses](packs/retina/dataset-licenses.md): the terms of the retina datasets, from their catalog cards.
 - [Skin lesion segmentation dataset licenses](packs/seg/dataset-licenses.md): the terms of the skin lesion segmentation datasets, from their catalog cards.
 - [Eye blink dataset licenses](packs/blink/dataset-licenses.md): the terms of the eye blink datasets, from their catalog cards.
 
