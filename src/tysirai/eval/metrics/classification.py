@@ -4,6 +4,9 @@
   `tp`, `fp`, `tn`, `fn`; a zero denominator gives 0, as scikit-learn with `zero_division=0`.
 - By a layer (`by`): the same metrics per value of the layer (left and right eye), and
   `f1_macro_by`, the mean F1 over the values.
+- A sample without a prediction is wrong (metric cards, `missing: wrong`): it counts as the
+  other class of its label, a false negative or a false positive. With no prediction at all,
+  the metrics are unavailable.
 - `f1_interval`: 95% percentile bootstrap of F1, 2,000 resamples, NumPy `default_rng(0)`.
   Resampling the samples with replacement draws the four counts from a multinomial over the
   cells of the confusion table, so the interval is drawn from the counts directly.
@@ -86,11 +89,11 @@ class BinaryScores:
     """Scores of one dataset of binary predictions."""
 
     n: int
-    """Samples scored."""
+    """Samples with a prediction."""
     total: int
     """Samples of the dataset."""
     failures: int = 0
-    """Samples without a prediction; not scored."""
+    """Samples without a prediction; scored as wrong."""
     counts: dict[str, int] = field(default_factory=dict)
     values: dict[str, float | None] = field(default_factory=dict)
     interval: tuple[float, float] | None = None
@@ -102,8 +105,8 @@ class BinaryScores:
         return self.values[metric]
 
     def as_dict(self) -> dict[str, object]:
-        out: dict[str, object] = {"n": self.n, "total": self.total, "failures": self.failures}
-        out |= {**self.counts, **self.values}
+        out: dict[str, object] = {**self.counts, **self.values}  # counts["n"]: all samples
+        out |= {"n": self.n, "total": self.total, "failures": self.failures}
         if self.interval is not None:
             out["f1_interval"] = list(self.interval)
         if self.by:
@@ -133,15 +136,17 @@ def score_binary(
     bad = sorted({repr(v) for v in given if v not in (0, 1)})
     if bad:  # checked before any conversion: 0.9 is not class 0
         raise ValueError(f"binary metrics take the classes 0 and 1, got {bad[:5]}")
-    pred = np.array([predictions[i] for i in kept], dtype=np.int64)
-    true = np.array([labels[i] for i in kept], dtype=np.int64)
+    true = np.array(labels, dtype=np.int64)
+    pred = np.array(
+        [1 - y if p is None else p for p, y in zip(predictions, true, strict=True)], dtype=np.int64
+    )
     counts = binary_counts(pred, true)
     every = binary_metrics(counts)
     per: dict[str, dict[str, float | int]] = {}
     if by is not None and kept:  # no scored sample: no group, metrics unavailable
-        if any(by[i] is None for i in kept):  # "None" would join the missing values
-            raise ValueError("by: a scored sample has no value of the layer")
-        values = np.array([str(by[i]) for i in kept], dtype=object)
+        if any(v is None for v in by):  # "None" would join the missing values
+            raise ValueError("by: a sample has no value of the layer")
+        values = np.array([str(v) for v in by], dtype=object)
         groups, inverse = np.unique(values, return_inverse=True)
         shown = {g: (names or {}).get(g, g) for g in groups.tolist()}
         clash = sorted(n for n, k in Counter(shown.values()).items() if k > 1)
@@ -161,6 +166,6 @@ def score_binary(
         failures=len(predictions) - len(kept),
         counts=counts,
         values=scored,
-        interval=_f1_interval(counts),
+        interval=_f1_interval(counts) if kept else None,
         by=per,
     )

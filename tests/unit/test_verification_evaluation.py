@@ -101,9 +101,12 @@ def test_tar_at_far_takes_the_negative_of_its_rank_from_the_top() -> None:
 
 def test_score_trials_counts_the_failed_trials_apart() -> None:
     result = score_trials([0.9, None, 0.1, 0.2], [1, 1, 0, 0], metrics=["eer", "tar@far5"])
-    assert (result.n, result.positives, result.negatives, result.failures) == (3, 1, 2, 1)
-    assert result.get("eer") == 0.0 and result.interval is not None
-    assert result.as_dict()["eer_interval"] == [0.0, 0.0]
+    # the failed positive takes the lowest score, 0.1 - 1 (decision 64): it is rejected
+    assert (result.n, result.positives, result.negatives, result.failures) == (3, 2, 2, 1)
+    assert result.get("eer") == 0.5 and result.get("tar@far5") == 0.5
+    assert result.interval is not None
+    nothing = score_trials([None, None], [1, 0], metrics=["eer"])
+    assert nothing.n == 0 and nothing.get("eer") is None
     with pytest.raises(ValueError, match="not a verification metric"):
         score_trials([0.1], [1], metrics=["mae"])
 
@@ -314,6 +317,35 @@ def test_the_trials_of_an_earlier_attempt_are_kept_when_complete(env: dict[str, 
     kept = [{"prediction": 0.5}] * 5  # one record per trial: no clip is read, no model is run
     args = (None, protocol, protocol.datasets[0], None, None, None, 1, None)
     assert trials(*args, kept)[0] is kept
+
+
+def test_a_run_stopped_in_the_middle_of_its_trials_scores_them_all_again(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.eval.evaluator as evaluator
+
+    protocol = Protocol.load(env["protocol"])
+    embed = evaluator._embed_clips
+
+    def stop(*args: Any, **kwargs: Any) -> Any:
+        raise KeyboardInterrupt  # stopped while the clips are embedded
+
+    monkeypatch.setattr(evaluator, "_embed_clips", stop)
+    with pytest.raises(KeyboardInterrupt):
+        evaluate(
+            GraphModel(MODEL), protocol, device="cpu", store=env["store"], catalogs=env["catalogs"]
+        )
+    (work,) = [p for p in env["store"].root.glob(".partial/*") if p.is_dir()]  # not the lock
+    assert not list(work.glob("predictions/*"))  # the trials are written once all are scored
+    # an earlier attempt that kept fewer records than there are trials is scored again
+    (work / "predictions").mkdir(exist_ok=True)
+    (work / "predictions" / "kin.jsonl").write_text('{"prediction": 0.5}\n' * 2, encoding="utf-8")
+    monkeypatch.setattr(evaluator, "_embed_clips", embed)
+    run = evaluate(
+        GraphModel(MODEL), protocol, device="cpu", store=env["store"], catalogs=env["catalogs"]
+    )
+    scores = run.metrics["datasets"]["kin"]
+    assert scores["eer"] == 0.0 and (scores["positives"], scores["negatives"]) == (2, 3)
 
 
 def test_a_changed_trials_file_is_refused(env: dict[str, Any]) -> None:

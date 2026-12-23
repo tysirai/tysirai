@@ -38,6 +38,7 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `multiclass` | Single-label classification only: `classes`, the class names in the order of the model probabilities; the target is the class number. See Section 15. |
 | `vqa` | Visual question answering only: `kind`, a layer with the kind of each question, and `values`, its values mapped to `closed` or `open`; both left out (`vqa: {}`), a question is closed when its answer is yes or no. See Section 14. |
 | `age_groups` | Edges of the age groups of the MAE by group: `[0, 13, 20]` gives 0-12, 13-19 and 20+. |
+| `by_layers` | Layers of the dataset cards whose values split the MAE (`mae_by_layer`), for example `[gender, race]`. Numeric metrics with `mae` only; every dataset must have the layers. The run records the values of each sample (`layers`). |
 | `classes` | Lower edges of the classes of `class_accuracy` and `one_off`: `[0, 3, 10]` gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2. Only with these two metrics, and without `clip` or `age_groups`. |
 | `groups` | Groups of datasets, in table order; `average: false` reports a group without an average. |
 | `datasets` | In table order: `name` (column), `dataset` (card with a pinned version), `split` (one split, or a list read as one set), `group`, `benchmark` (the [benchmark](benchmarks.md) whose `test` part is this split; optional), `label_map` (text labels replaced before scoring; refused with numeric metrics), and `trials` (verification only: the trials file, relative to the protocols folder of the pack, and its SHA-256). |
@@ -89,6 +90,8 @@ Predictions are clipped first when the protocol gives `clip`.
    `1 - exp(-(x - mu)^2 / (2 sigma^2))`, with `mu` and `sigma` the mean and the standard deviation
    of the votes. A sample with `sigma = 0` scores 0 when `x = mu` and 1 otherwise.
 4. **MAE by age group:** the MAE and the number of samples of each group of `age_groups`.
+   **MAE by layer** (`mae_by_layer`): for each layer of `by_layers`, the MAE and the number of
+   samples of each of its values; a sample without a value is in no group.
 5. **Class accuracy** (`class_accuracy`, models of age groups): the exact age of each label is put
    in its class of `classes`, and the prediction is a class number; the share of samples whose
    predicted class is the class of the label.

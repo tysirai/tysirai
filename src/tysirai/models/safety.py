@@ -10,7 +10,9 @@ change between the scan and the load. Pickle checkpoints are refused with torch 
 1. `scan_checkpoint` lists the imports of the pickle with picklescan, without running it, and
    refuses any import that is not on its list of innocuous ones (tensor rebuilders, storages,
    `OrderedDict`) or a numpy scalar;
-2. `torch.load(weights_only=True)` then loads it with the restricted unpickler of torch.
+2. `torch.load(weights_only=True)` then loads it with the restricted unpickler of torch. A
+   file in the format before torch 1.6 (not a zip file), which torch 2.16 refuses in this mode,
+   is loaded with the same restricted unpickler, given to `torch.load` as its `pickle_module`.
 
 Numpy scalars are the one addition to both lists: training checkpoints often hold them in
 their optimizer state or logs (the ABINet release). A numpy scalar is pickled as
@@ -125,6 +127,16 @@ def _module_pickle(stubs: set[str]) -> types.SimpleNamespace:
         return Unpickler(file, **kwargs).load()
 
     return types.SimpleNamespace(__name__=__name__, Unpickler=Unpickler, load=load)
+
+
+def _torch_restricted() -> types.SimpleNamespace:
+    """The restricted unpickler of torch as a `pickle_module`, for a file in the format before
+    torch 1.6: `torch.load` refuses that format when given the module itself (torch 2.16)."""
+    from torch import _weights_only_unpickler as restricted
+
+    return types.SimpleNamespace(
+        __name__=__name__, Unpickler=restricted.Unpickler, load=restricted.load
+    )
 
 
 def _module_state(obj: _Module, prefix: str = "") -> dict[str, Any]:
@@ -273,7 +285,15 @@ def load_checkpoint_bytes(
                 present = torch.serialization.get_safe_globals()
                 added = [g for g in _numpy_scalar_globals() if g not in present]
                 with torch.serialization.safe_globals(added):
-                    data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+                    if zipfile.is_zipfile(io.BytesIO(raw)):
+                        data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
+                    else:  # the same restricted unpickler; torch 2.16 refuses this format
+                        data = torch.load(
+                            io.BytesIO(raw),
+                            map_location="cpu",
+                            weights_only=False,
+                            pickle_module=_torch_restricted(),
+                        )
     except Exception as exc:  # the restricted unpicklers raise several types
         raise UnsafeCheckpointError(
             f"{name}: refused by the restricted unpickler ({type(exc).__name__}: {exc})"

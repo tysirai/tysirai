@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from tysirai.runs.leaderboard import (
     build_board,
     paper_links,
 )
+from tysirai.runs.leaderboard.build import hashed_id
 from tysirai.runs.store import RunStore
 
 FILES = {"config.json": "a" * 64, "model.safetensors": "b" * 64}
@@ -112,7 +114,9 @@ def test_build_writes_rows_and_predictions_without_labels(env: dict[str, Any]) -
         "source": "[CITATION NEEDED]", "license": "unknown", "redistribution": "unstated",
         "commercial": "unstated", "resample_unit": "sample",
     }  # fmt: skip
-    assert board["statistics"]["method"].endswith("no correction for multiple comparisons")
+    assert "corrected with Holm's method" in board["statistics"]["method"]
+    assert board["statistics"]["method"].endswith("is shown but not ranked")
+    assert row["ranked"] is True and row["rank_group"] == 1
     assert row["coverage"] == {"A": [4, 4], "B": [3, 3]}
     low, high = row["ci"]
     assert low <= row["primary"] <= high and row["rank_group"] == 1
@@ -300,6 +304,65 @@ def test_rows_are_ranked_by_the_primary_value(env: dict[str, Any]) -> None:  # n
     ]
 
 
+def test_a_row_below_the_coverage_is_shown_and_not_ranked(env: dict[str, Any]) -> None:  # noqa: F811
+    from tysirai.runs.leaderboard import build as module
+
+    as_published(env)
+    better = run(env)
+    second = {**CARD, "name": "lab/worse"}
+    env["model"].loaded_from = "lab/worse@v1"
+    env["model"].provenance = {**env["model"].provenance, "name": "lab/worse@v1"}
+    with torch.no_grad():
+        env["model"].executor.state_dict()["nodes.reader.shift"].add_(1.0)
+    worse = run(env)
+    cards = {
+        "lab/toy@v1": PublishedModel(ModelCard.parse(CARD), dict(FILES)),
+        "lab/worse@v1": PublishedModel(ModelCard.parse(second), dict(FILES)),
+    }
+    real = module._coverage
+    calls: list[int] = []
+
+    def coverage(family: str, values: Any) -> list[int]:
+        calls.append(1)
+        answered, total = real(family, values)
+        return [answered, total] if len(calls) <= 2 else [answered - 1, total]  # the second row
+
+    card_for = module.card_for
+
+    def excluding(family: str, name: str) -> Any:  # the toy metric scores every sample
+        return card_for(family, name).model_copy(update={"missing": "excluded"})
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "_coverage", coverage)
+        patch.setattr(module, "card_for", excluding)
+        board = spec(models=["lab/worse@v1", "lab/toy@v1"])
+        rows = build(env, env["tmp"] / "board", board, models=cards.__getitem__).rows
+    assert [r["run"] for r in rows] == [better.id, worse.id]
+    assert [(r["ranked"], r["rank"], r["rank_group"]) for r in rows] == [
+        (True, 1, 1),
+        (False, None, None),
+    ]
+    assert len(rows[1]["ci"]) == 2  # shown with its value and interval
+
+
+def test_runs_scored_with_another_card_version_are_refused(env: dict[str, Any]) -> None:  # noqa: F811
+    from tysirai.runs.leaderboard import build as module
+
+    as_published(env)
+    run(env)
+    card_for = module.card_for
+
+    def newer(family: str, name: str) -> Any:  # a later card of a shown metric, not the primary
+        card = card_for(family, name)
+        later = card.model_copy(update={"version": card.version + 1})
+        return later if name == "one_minus_ned" else card
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "card_for", newer)
+        with pytest.raises(BoardError, match="one_minus_ned@1, not the installed one_minus_ned@2"):
+            build(env, env["tmp"] / "board")
+
+
 def test_an_unrelated_output_folder_is_not_replaced(env: dict[str, Any]) -> None:  # noqa: F811
     as_published(env)
     run(env)
@@ -333,6 +396,46 @@ def test_an_unreadable_run_is_skipped(env: dict[str, Any]) -> None:  # noqa: F81
     (env["store"].root / "0123456789abcdef").mkdir()
     report = build(env, env["tmp"] / "board")
     assert len(report.rows) == 1 and report.skipped[0].startswith("0123456789abcdef")
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        {"identity": {"limit": "5"}},  # a text, not a number
+        {"identity": {"limit": True}},
+        {"complexity": {"parameters": "12"}},
+        {"model": {"overrides": ["a"]}},
+        {"shards": [{"code": "abc"}]},
+    ],
+)
+def test_check_record_refuses_a_field_of_another_type(case: dict[str, Any]) -> None:
+    from tysirai.runs.leaderboard.build import _check_record
+
+    record: dict[str, Any] = {"identity": {}, "files": {}}
+    for key, value in case.items():
+        record[key] = value if not isinstance(value, dict) else {**record.get(key, {}), **value}
+    with pytest.raises(ValueError, match=rf"the field {next(iter(case))}\b"):
+        _check_record(record)
+
+
+def test_check_record_refuses_a_reuse_with_another_type() -> None:
+    from tysirai.runs.leaderboard.build import _check_record
+
+    _check_record({"identity": {}, "files": {}}, [{"name": "lab/m@v1", "provenance": {}}])
+    with pytest.raises(ValueError, match="the field provenance of the model section of a reuse"):
+        _check_record({"identity": {}, "files": {}}, [{"provenance": "x"}])
+
+
+def test_a_run_whose_record_has_a_field_of_another_type_is_skipped(
+    env: dict[str, Any],  # noqa: F811
+) -> None:
+    as_published(env)
+    made = run(env)
+    record = json.loads((made.path / "run.json").read_text(encoding="utf-8"))
+    record["metric_cards"] = {name: 1 for name in record.get("metric_cards") or {"x": 1}}
+    (made.path / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(BoardError, match=rf"no run.*skipped {made.id}: the field metric_cards\."):
+        build(env, env["tmp"] / "board")
 
 
 @pytest.mark.parametrize(
@@ -437,6 +540,27 @@ def test_copies_of_one_run_in_two_stores(env: dict[str, Any]) -> None:  # noqa: 
         )
         first = (out / "predictions/lab/toy/v1/A.jsonl").read_text(encoding="utf-8").splitlines()[0]
         assert json.loads(first)["prediction"].endswith("!")  # the later copy, in both orders
+
+
+def test_hashed_sample_ids_replace_the_file_names(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    plain = env["tmp"] / "plain"
+    build(env, plain)
+    assert (
+        "sample_ids" not in json.loads((plain / "board.json").read_text(encoding="utf-8"))["spec"]
+    )
+    out = env["tmp"] / "hashed"
+    build(env, out, spec(sample_ids="sha256"))
+    lines = (out / "predictions/lab/toy/v1/B.jsonl").read_text(encoding="utf-8").splitlines()
+    want = hashlib.sha256(b"Toy-STR/b/2").hexdigest()
+    assert hashed_id("lab/Toy-STR@v1", "b/2") == want
+    assert json.loads(lines[2]) == {"sample_id": want, "prediction": "DOG"}
+    assert "b/2" not in "".join(lines)
+    assert (
+        json.loads((out / "board.json").read_text(encoding="utf-8"))["spec"]["sample_ids"]
+        == "sha256"
+    )
 
 
 def test_two_versions_keep_their_own_predictions(env: dict[str, Any]) -> None:  # noqa: F811

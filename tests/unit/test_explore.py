@@ -141,3 +141,31 @@ def test_boxes_are_given_relative_to_the_image() -> None:
     assert found.detections[0].confidence == 0.9
     flat = _label(None, "detection", [10, 20, 30, 40], (100, 200), truth=True)  # type: ignore[arg-type]
     assert flat.detections[0].bounding_box == [0.1, 0.1, 0.3, 0.2]
+
+
+@pytest.mark.parametrize(
+    ("path", "shown"),
+    [
+        ("age/agedb-v1.yaml", "number"),
+        ("age/agedb-groups-v1.yaml", "groups"),
+        ("str/benchmark-v1.yaml", "text"),
+        ("seg/isic2018-v1.yaml", None),
+    ],
+)
+def test_kind_follows_the_family_of_the_metric_cards(path: str, shown: str | None) -> None:
+    from tysirai.eval.protocol import Protocol
+
+    protocol = Protocol.load(Path(__file__).parents[2] / "catalog" / "protocols" / path)
+    if shown is None:
+        with pytest.raises(ExploreError, match="not shown yet"):
+            kind(protocol)
+    else:
+        assert kind(protocol) == shown
+
+
+def test_kind_reads_the_family_not_the_metric_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.eval.protocol import Protocol
+
+    protocol = Protocol.load(Path(__file__).parents[2] / "catalog/protocols/age/agedb-v1.yaml")
+    monkeypatch.setattr(Protocol, "family", property(lambda self: "text"))
+    assert kind(protocol) == "text"  # `mae` would give `number` by its name

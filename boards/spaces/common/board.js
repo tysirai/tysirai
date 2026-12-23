@@ -58,7 +58,16 @@ function parseJsonl(text) {
     .split("\n")
     .filter((line) => line.trim())
     .map((line) => JSON.parse(line));
-  return rows.sort((a, b) => a.rank - b.rank);
+  // a row below the coverage of the board has no rank: it is shown after the ranked rows
+  const order = (r) => (r.rank === null || r.rank === undefined ? Infinity : r.rank);
+  return rows.sort((a, b) => (order(a) === order(b) ? 0 : order(a) < order(b) ? -1 : 1));
+}
+
+/** The rank of a row, or "unranked" when it answers too few samples to be ranked. */
+function rankCell(r) {
+  return r.rank === null || r.rank === undefined
+    ? { text: "unranked", value: undefined }
+    : { text: String(r.rank), value: r.rank };
 }
 
 function pct(value) {
@@ -245,7 +254,7 @@ function table(board, rows, everyDataset) {
     const c = r.complexity || {};
     const group = r.rank_group ?? null;
     return [
-      { text: String(r.rank), value: r.rank },
+      rankCell(r),
       ...(ci ? [{ text: group === null ? "" : String(group), value: group ?? undefined }] : []),
       modelCell(r),
       ...(typed ? [{ text: typeTitle(typeOf(r)) }] : []),
@@ -272,6 +281,8 @@ function datasetTable(rows, dataset) {
   const sign = space().lowerIsBetter ? -1 : 1;
   const missing = (v) => v === null || v === undefined;
   const ranked = [...rows].sort((a, b) => {
+    const off = (a.rank === null) - (b.rank === null); // unranked rows after the ranked ones
+    if (off) return off;
     const x = a.datasets[dataset][metric];
     const y = b.datasets[dataset][metric];
     if (missing(x) || missing(y)) return missing(x) - missing(y) || a.model.localeCompare(b.model);
@@ -285,10 +296,52 @@ function datasetTable(rows, dataset) {
       modelCell(r),
       ...datasetColumns.map((c) => num(asShown(d[c.key], percentOf(c)))),
       { text: String(d.n), value: d.n },
-      { text: String(r.rank), value: r.rank },
+      rankCell(r),
     ];
   });
   return { headers, rows: cells };
+}
+
+/** The grouping of the age groups of the protocol (`mae_by_group`); a layer of
+ * `mae_by_layer` is named `layer:<name>`, so a layer named `age` is another grouping. */
+const AGE_GROUPS = "age-groups";
+
+/** The groupings of a dataset that its rows report: the age groups, then each layer of
+ * `mae_by_layer` (gender, race, ...) that has a value. */
+function groupings(rows, dataset) {
+  let age = false;
+  const layers = new Set();
+  for (const r of rows) {
+    const d = r.datasets[dataset] || {};
+    if (d.mae_by_group && Object.keys(d.mae_by_group).length) age = true;
+    for (const [layer, values] of Object.entries(d.mae_by_layer || {})) {
+      if (Object.keys(values).length) layers.add(`layer:${layer}`);
+    }
+  }
+  return [...(age ? [AGE_GROUPS] : []), ...[...layers].sort()];
+}
+
+/** The MAE of each row on each group of a grouping of a dataset; a cell is the MAE and, in
+ * brackets, the images scored in the group. */
+function groupTable(rows, dataset, grouping) {
+  const of = (r) => {
+    const d = r.datasets[dataset] || {};
+    const groups = grouping === AGE_GROUPS
+      ? d.mae_by_group : (d.mae_by_layer || {})[grouping.slice("layer:".length)];
+    return groups && Object.keys(groups).length ? groups : null;
+  };
+  const shownRows = rows.filter(of);
+  const names = [];
+  for (const r of shownRows) for (const g of Object.keys(of(r))) if (!names.includes(g)) names.push(g);
+  const cells = shownRows.map((r) => [
+    modelCell(r),
+    ...names.map((g) => {
+      const v = of(r)[g];
+      if (!v || v.mae === null || v.mae === undefined) return { text: v ? `(${v.n})` : "" };
+      return { text: `${v.mae.toFixed(2)} (${v.n})`, value: v.mae };
+    }),
+  ]);
+  return { headers: ["Model", ...names], rows: cells };
 }
 
 const X_AXES = {
@@ -378,7 +431,7 @@ function sampleTable(samples, dataset, sampleId, rows) {
   if (!h) return { headers, rows: [] };
   const cells = rows.filter((r) => keyOf(r) in h.predictions).map((r) => {
     const text = h.predictions[keyOf(r)];
-    return [{ text: String(r.rank), value: r.rank }, modelCell(r), { text: text === "" ? "(nothing)" : text }];
+    return [rankCell(r), modelCell(r), { text: text === "" ? "(nothing)" : text }];
   });
   return { headers, rows: cells };
 }
@@ -390,7 +443,7 @@ function errorsTable(samples, rows) {
     const e = samples.errors[keyOf(r)];
     const total = ERROR_TYPES.reduce((n, [k]) => n + e[k], 0);
     return [
-      { text: String(r.rank), value: r.rank }, modelCell(r), { text: String(total), value: total },
+      rankCell(r), modelCell(r), { text: String(total), value: total },
       ...ERROR_TYPES.map(([k]) => ({ text: String(e[k]), value: e[k] })),
     ];
   });
@@ -401,9 +454,9 @@ function errorsTable(samples, rows) {
 const ASCENDING = ["Rank", "Group", "Board rank", "Read right by"];
 
 const Board = {
-  space, LIVE, ALL, X_AXES, ASCENDING, editions, revision, fileUrl,
+  space, LIVE, ALL, X_AXES, AGE_GROUPS, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
-  families, filterRows, table, datasetTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
+  families, filterRows, table, datasetTable, groupings, groupTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
   datasetsTable, protocolRefs, asShown, readByTable, hardestTable, sampleTable, errorsTable,
 };
 

@@ -53,6 +53,7 @@ def _number(p: Protocol, e: DatasetEntry, r: Records) -> Any:
         [float(x["label"]) for x in r],
         found=_column(r, "found") if p.prefix_found else None,
         stds=[float(x["label_std"]) for x in r] if p.target_std else None,
+        layers={k: [x.get("layers", {}).get(k) for x in r] for k in p.by_layers} or None,
     )
 
 

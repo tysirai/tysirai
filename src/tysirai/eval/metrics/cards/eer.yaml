@@ -1,6 +1,6 @@
 metric: metric/1
 name: eer
-version: 1
+version: 2
 title: Equal error rate
 definition: Mean of the false acceptance and false rejection rates at the threshold where they are closest,
   over the scores of the trials; positives counted once, negatives pooled.
@@ -12,7 +12,7 @@ range:
 - 0
 - 1
 aggregate: curve
-missing: excluded
+missing: lowest
 built_on: numpy
 reference: a speaker verification evaluation code (see NOTICE)
 aliases:

@@ -67,6 +67,7 @@ class FakeHub:
     downloads: int = 0
     listings: int = 0
     private: set[str] = field(default_factory=set)
+    ref_calls: int = 0
 
     def _need(self, repo: str) -> None:
         if repo not in self.repos:
@@ -88,6 +89,7 @@ class FakeHub:
         return f"https://huggingface.co/{repo}"
 
     def list_repo_refs(self, repo: str) -> _Refs:
+        self.ref_calls += 1
         self._need(repo)
         return _Refs([_Tag(n, c) for n, c in self.tags[repo].items()])
 
@@ -166,7 +168,9 @@ def test_publish_resolve_fetch(host: HuggingFaceHost, hub: FakeHub, tmp_path: Pa
     assert published.revision and set(published.files) == {"config.json", "sub/model.bin"}
     host.publish(make_folder(tmp_path / "b", "other"), "tysirai/toy", "v2")
     assert host.versions("tysirai/toy") == ["v1", "v2"]
+    calls = hub.ref_calls
     v1 = host.resolve("tysirai/toy", "v1")
+    assert hub.ref_calls == calls + 1  # one call of the rate-limited refs API per resolve
     assert v1.files == published.files and v1.revision == published.revision
     assert host.resolve("tysirai/toy").version == "v2"
     folder = host.fetch(v1)

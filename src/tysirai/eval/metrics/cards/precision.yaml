@@ -1,6 +1,6 @@
 metric: metric/1
 name: precision
-version: 1
+version: 2
 title: Precision
 definition: TP / (TP + FP) of the positive class 1; 0 for a zero denominator.
 families:
@@ -11,5 +11,5 @@ range:
 - 0
 - 1
 aggregate: pooled
-missing: excluded
+missing: wrong
 built_on: numpy

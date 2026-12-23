@@ -177,12 +177,22 @@ def test_age_folds_follow_the_split_repository() -> None:
             "need 2 or more",
         ),
         (lambda d: d.update(classes=[0, 10, 5]), "must increase"),
+        (lambda d: d.update(by_layers=["gender", "gender"]), "a layer is repeated"),
+        (lambda d: d.update(metrics=["cs@5"], primary="cs@5", by_layers=["gender"]), "with mae"),
     ],
 )
 def test_invalid_age_protocols(change, message: str) -> None:
     data = age_base()
     change(data)
     assert any(message in e for e in errors(data))
+
+
+def test_by_layers_name_layers_of_the_cards() -> None:
+    data = age_base()
+    data["by_layers"] = ["gender"]  # AgeDB has a gender layer
+    assert Protocol.parse(data).check_datasets() == []
+    data["by_layers"] = ["race"]
+    assert any("has no layer 'race'" in e for e in Protocol.parse(data).check_datasets())
 
 
 def test_text_options_are_refused_for_text_metrics() -> None:

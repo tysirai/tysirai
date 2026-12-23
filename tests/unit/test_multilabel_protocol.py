@@ -18,7 +18,7 @@ from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.data.loaders import register_labels
 from tysirai.eval.evaluator import evaluate
-from tysirai.eval.metrics.multilabel import class_aurocs, score_multilabel
+from tysirai.eval.metrics.multilabel import class_aurocs, fill_missing, score_multilabel
 from tysirai.eval.protocol import Protocol, ProtocolError
 from tysirai.hosts.integrity import sha256_file
 from tysirai.runs.store import RunStore
@@ -81,8 +81,10 @@ def test_scores_skip_failures_and_unscored_labels() -> None:
         predictions, given, names=CLASSES, metrics=["auroc_mean", "auroc_red"], resamples=200
     )
     kept = [i for i in range(40) if i != 2]
-    truth = np.array([[np.nan if v is None else v for v in given[i]] for i in kept])
-    want = class_aurocs(scores[kept], truth)
+    truth = np.array([[np.nan if v is None else v for v in row] for row in given])
+    filled = scores.copy()
+    filled[2] = scores[kept].min() - 1  # the failure takes the lowest score (decision 64)
+    want = class_aurocs(filled, truth)
     assert (found.n, found.total, found.failures) == (39, 40, 1)
     assert found.get("auroc_mean") == pytest.approx(want.mean())
     assert found.get("auroc_red") == pytest.approx(want[0])
@@ -295,7 +297,7 @@ def test_a_multilabel_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     assert build._training(other_version, parts)["test_overlap"] is True  # the part is of v1
 
 
-def test_resampled_auroc_weights_count_samples_and_skip_failures() -> None:
+def test_resampled_auroc_weights_count_samples_and_fill_failures() -> None:
     from tysirai.runs.leaderboard import build
 
     rng = np.random.default_rng(1)
@@ -305,11 +307,15 @@ def test_resampled_auroc_weights_count_samples_and_skip_failures() -> None:
     counts = rng.multinomial(30, np.full(30, 1 / 30), size=4).astype(float)
     scored = np.ones(30)
     scored[5] = 0  # a sample without a prediction
+    filled = fill_missing(scores, scored.astype(bool))  # as the build does
+    assert filled[5] == pytest.approx(np.nanmin(scores[scored == 1]) - 1)
+    huge = fill_missing(np.array([[-(2.0**54), 0.0], [0.0, 0.0]]), np.array([True, False]))
+    assert huge[1, 0] < -(2.0**54)  # strictly below, where 1 is lost
     for column in (None, 1):
-        found = build._resampled_auroc((scores, labels, scored, column), counts)
-        for value, w in zip(found, counts * scored, strict=True):
+        found = build._resampled_auroc((filled, labels, scored, column), counts)
+        for value, w in zip(found, counts, strict=True):
             drawn = np.repeat(np.arange(30), w.astype(int))  # the resample, sample by sample
-            aurocs = class_aurocs(scores[drawn], labels[drawn])
+            aurocs = class_aurocs(filled[drawn], labels[drawn])
             want = np.nanmean(aurocs) if column is None else aurocs[column]
             assert value == pytest.approx(want)
 
@@ -336,3 +342,24 @@ def test_a_model_without_one_score_per_class_is_refused() -> None:
     )
     with pytest.raises(EvaluationError, match="not one score per class"):
         _predict_scores(model, spec, [image.new("RGB", (4, 4))], torch.device("cpu"))
+
+
+def test_the_board_scores_a_missing_prediction_as_the_scorer() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard import build
+
+    rng = np.random.default_rng(4)
+    labels = rng.integers(0, 2, (30, 2)).tolist()
+    scores: list[list[float] | None] = rng.random((30, 2)).tolist()
+    scores[2] = scores[17] = None  # two images without a prediction
+    want = score_multilabel(scores, labels, names=["a", "b"], metrics=["auroc_mean"], resamples=0)
+    records = [
+        {"sample_id": f"s{i:02d}", "prediction": p, "label": y}
+        for i, (p, y) in enumerate(zip(scores, labels, strict=True))
+    ]
+    run = SimpleNamespace(id="r", predictions=lambda dataset: records)
+    protocol = SimpleNamespace(multilabel=SimpleNamespace(classes=["a", "b"]))
+    primary = want.values["auroc_mean"]
+    assert primary is not None
+    build._multilabel_scores("lab/a@v1", run, protocol, ["d"], "auroc_mean", primary)  # type: ignore[arg-type]

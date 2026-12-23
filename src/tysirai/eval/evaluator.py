@@ -6,7 +6,8 @@
 For each dataset of the protocol, the split is found in the local data registry, its files are
 checked against the card, and the model is run on batches of samples. The predictions are
 written per dataset (`predictions/<name>.jsonl`: `sample_id`, `prediction`, `label`; `found`
-with a prefix, `label_std` with `target_std`), then scored by the protocol.
+with a prefix, `label_std` with `target_std`, `layers` with `by_layers`: the values of those
+layers of the sample), then scored by the protocol.
 
 A protocol with a prefix graph (age: face detection and alignment) runs it on the images of
 each batch; its output feeds the model, and its `found` output marks the samples that are
@@ -526,6 +527,8 @@ def _records_numbers(b: _Batch) -> _Made:
             record["label_std"] = b.rows[protocol.target_std][i]
         if protocol.binary is not None and protocol.binary.by is not None:
             record["by"] = b.rows[protocol.binary.by][i]
+        if protocol.by_layers:
+            record["layers"] = {layer: b.rows[layer][i] for layer in protocol.by_layers}
         if found is not None:
             record["found"] = found[i]
         records.append(record)

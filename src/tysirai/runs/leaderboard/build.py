@@ -27,7 +27,8 @@ The output folder:
     predictions/<org>/<name>/<version>/<dataset>.jsonl
                                         sample_id, prediction (no label: the labels belong
                                         to the datasets, whose terms do not allow
-                                        redistribution)
+                                        redistribution); with `sample_ids: sha256` the id is
+                                        `hashed_id` of the card and the sample id
 
 A board on several protocols (`protocols` of the specification) takes one such run per model
 and protocol; its rows hold the scores of every dataset of every protocol, `run` maps each
@@ -58,6 +59,7 @@ Built on: the run store, the protocol, the model cards, the hosts and `tysirai.e
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -70,6 +72,7 @@ from typing import Any
 
 from filelock import FileLock
 from packaging.version import InvalidVersion, Version
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 from tysirai.catalog.cards import Cluster, DatasetCard
@@ -79,8 +82,10 @@ from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
 from tysirai.eval.metrics.card import card_for, in_family, per_sample_of
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
+from tysirai.eval.metrics.multiclass import fill_missing as fill_multiclass
 from tysirai.eval.metrics.multiclass import quadratic_kappa
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
+from tysirai.eval.metrics.multilabel import fill_missing as fill_multilabel
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.stats import (
     NoCommonSamples,
@@ -99,6 +104,7 @@ __all__ = [
     "BoardReport",
     "PublishedModel",
     "build_board",
+    "hashed_id",
     "paper_links",
     "published_model",
 ]
@@ -129,9 +135,14 @@ MULTICLASS_METHOD = (
 )
 METHOD_NOTE = (
     "; a dataset whose resample_unit is not sample is resampled by whole clusters of that unit; "
-    "no correction for multiple comparisons"
+    "the comparisons of the board are corrected with Holm's method (family-wise level "
+    "1 - confidence); a sample without an answer is scored by the missing rule of its metric "
+    "card (wrong, lowest score, or excluded); a row that answers less than 95% of a dataset "
+    "is shown but not ranked"
 )
 """Appended to every method text of `board.json`."""
+COVERAGE = 0.95
+"""Share of the samples of each averaged dataset a row must answer to be ranked (decision 64)."""
 
 
 @dataclass(frozen=True)
@@ -272,6 +283,68 @@ def _framework(run: Run) -> Version:
         return Version("0")
 
 
+class _Section(BaseModel):
+    model_config = ConfigDict(extra="allow", strict=True)
+
+
+class _ModelSection(_Section):
+    name: str | None = None
+    provenance: dict[str, Any] | None = None
+    overrides: dict[str, Any] | None = None
+
+
+class _Identity(_Section):
+    tysirai: str | None = None
+    limit: int | None = None
+    protocol: dict[str, Any] | None = None
+    model: dict[str, Any] | None = None
+    data: list[dict[str, Any]] | None = None
+
+
+class _Complexity(_Section):
+    parameters: int | None = None
+    weights_bytes: int | None = None
+    flops: int | float | None = None
+    flops_counter: str | None = None
+
+
+class _Shard(_Section):
+    code: dict[str, Any] | None = None
+
+
+class _Record(_Section):
+    """The fields of a run record that the board build reads, with their types; `check_run`
+    has already checked `identity` and `files` as mappings."""
+
+    identity: _Identity
+    model: _ModelSection | None = None
+    protocol: str | None = None
+    files: dict[str, str]
+    finished: str | None = None
+    oracles: list[str] | None = None
+    complexity: _Complexity | None = None
+    leak_check: dict[str, dict[str, Any]] | None = None
+    metric_cards: dict[str, str] | None = None
+    code: dict[str, Any] | None = None
+    shards: list[_Shard] | None = None
+
+
+def _check_record(record: dict[str, Any], models: Sequence[dict[str, Any]] = ()) -> None:
+    """Raise `ValueError` naming the first field of `record`, or of the model sections of the
+    models that reused the run, that the build cannot read."""
+    checks: list[tuple[type[_Section], dict[str, Any], str]] = [
+        (_Record, record, "run.json"),
+        *((_ModelSection, m, "the model section of a reuse") for m in models),
+    ]
+    for schema, value, where in checks:
+        try:
+            schema.model_validate(value)
+        except ValidationError as exc:
+            error = exc.errors()[0]
+            field = ".".join(str(x) for x in error["loc"])
+            raise ValueError(f"the field {field} of {where}: {error['msg']}") from None
+
+
 def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
     """Every readable run of the stores, and the folders that are not.
 
@@ -286,6 +359,8 @@ def _collect(stores: Sequence[RunStore]) -> tuple[list[Run], list[str]]:
         for rid in store.ids():
             try:
                 run = store.get(rid)
+                if run is not None:
+                    _check_record(run.record, run.models[1:])
             except (RunError, OSError, ValueError) as exc:
                 skipped.append(f"{rid}: {exc}")
                 continue
@@ -593,9 +668,10 @@ def _detection_curves(
 def _multilabel_scores(
     name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
 ) -> tuple[list[list[str]], list[tuple[Any, ...]]]:
-    """Sample ids and `(scores, labels, scored, column)` on each averaged dataset, in sample id
-    order, scored again from the predictions; their mean must be the primary value. `scored`
-    marks the samples with a prediction; `column` is the class of the metric (None: the mean)."""
+    """Sample ids and `(scores, labels, answered, column)` on each averaged dataset, in sample
+    id order, scored again from the predictions; their mean must be the primary value.
+    `answered` marks the samples with a prediction (the others take the lowest score, as the
+    scorer gives them); `column` is the class of the metric (None: the mean)."""
     import numpy as np
 
     assert protocol.multilabel is not None  # a multi-label metric validates only with it
@@ -617,6 +693,7 @@ def _multilabel_scores(
             ]
         )
         scores = np.array([p if ok else [0.0] * k for p, ok in zip(given, scored, strict=True)])
+        scores = fill_multilabel(scores, scored)
         labels = np.array(
             [[np.nan if v is None else v for v in r["label"]] for r in records], dtype=float
         )
@@ -631,15 +708,16 @@ def _multilabel_scores(
 
 def _resampled_auroc(part: tuple[Any, ...], weights: Any) -> Any:
     """`auroc_mean` (or the AUROC of one class) on each resample of `weights`; a sample
-    without a prediction has weight 0, so every row is resampled on the same images."""
+    without a prediction has the lowest score (`_multilabel_scores`), so every row is resampled
+    on the same images."""
     import numpy as np
 
-    scores, labels, scored, column = part
+    scores, labels, _, column = part
     # shortcut: one roc_auc_score per class and resample (minutes for 1000 resamples of the NIH
     # test split); rank the scores once per class if boards get slow
     out = []
     for w in weights:
-        aurocs = class_aurocs(scores, labels, w * scored)
+        aurocs = class_aurocs(scores, labels, w)
         chosen = aurocs if column is None else aurocs[column : column + 1]
         out.append(np.nan if np.isnan(chosen).all() else float(np.nanmean(chosen)))
     return np.array(out)
@@ -648,9 +726,10 @@ def _resampled_auroc(part: tuple[Any, ...], weights: Any) -> Any:
 def _multiclass_scores(
     name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
 ) -> tuple[list[list[str]], list[tuple[Any, ...]]]:
-    """Sample ids and `(probs, labels, scored, metric)` on each averaged dataset, in sample id
-    order, scored again from the predictions; their mean must be the primary value. `scored`
-    marks the samples with a prediction."""
+    """Sample ids and `(probs, labels, answered, metric)` on each averaged dataset, in sample
+    id order, scored again from the predictions; their mean must be the primary value.
+    `answered` marks the samples with a prediction; the others are filled as the card of the
+    metric says (`fill_missing` of the scorer)."""
     import numpy as np
 
     assert protocol.multiclass is not None  # checked by the caller
@@ -673,6 +752,7 @@ def _multiclass_scores(
         labels = np.array([int(r["label"]) for r in records])
         if labels.size and (labels.min() < 0 or labels.max() >= k):
             raise BoardError([f"{name}: run {run.id} has labels outside 0 to {k - 1} in {dataset}"])
+        probs = fill_multiclass(probs, labels, scored, metric)
         parts.append((probs, labels, scored.astype(float), metric))
     ones = [_resampled_multiclass(p, np.ones((1, len(p[0]))))[0] for p in parts]
     again = sum(float(v) for v in ones) / len(parts)
@@ -685,12 +765,12 @@ def _multiclass_scores(
 
 def _resampled_multiclass(part: tuple[Any, ...], weights: Any) -> Any:
     """The single-label metric (`tysirai.eval.metrics.multiclass`) on each resample of
-    `weights`; a sample without a prediction has weight 0. A class without a drawn sample has
-    no recall, as a class that is not a label of the dataset."""
+    `weights`; a sample without a prediction is filled by `_multiclass_scores`. A class without
+    a drawn sample has no recall, as a class that is not a label of the dataset."""
     import numpy as np
 
-    probs, labels, scored, metric = part
-    w = np.asarray(weights, dtype=np.float64) * scored
+    probs, labels, _, metric = part
+    w = np.asarray(weights, dtype=np.float64)
     if metric == "auroc":
         onehot = np.eye(probs.shape[1])[labels]
         out = []
@@ -862,6 +942,8 @@ def _metric_cards(run: Run, protocol: Protocol) -> dict[str, str]:
     """The metric cards that scored `run`, as its record lists them. A run made before the
     record listed them was scored with version 1 of each card: the cards described the code as
     it was."""
+    # shortcut: an absent field means version 1 of each card; look at this again when a card
+    # first reaches version 2 (a run made before the field was then scored with version 1 still)
     return run.record.get("metric_cards") or {
         name: f"{card_for(protocol.family, name).name}@1" for name in protocol.metrics
     }
@@ -888,6 +970,33 @@ def _different_cards(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[
                     f"{', '.join(differ)}; evaluate again with one version of the cards"
                 )
     return problems
+
+
+def _old_cards(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any]) -> list[str]:
+    """The runs scored with a card other than the installed one, for any metric of the board:
+    the build scores the primary again with the installed card, and shows the stored values of
+    the other metrics, so a run scored with another version (a run without `metric_cards` counts
+    as version 1) would not match its own numbers or would show the old ones."""
+    problems = []
+    for part in parts:
+        for metric in part.protocol.metrics:
+            card = card_for(part.protocol.family, metric)
+            want = f"{card.name}@{card.version}"
+            for name, _, runs in chosen:
+                own = _metric_cards(runs[part.ref], part.protocol).get(metric)
+                if own != want:
+                    problems.append(
+                        f"{name}: run {runs[part.ref].id} was scored with {own}, not the "
+                        f"installed {want}, on {part.ref}; evaluate again (a new edition)"
+                    )
+    return problems
+
+
+def hashed_id(dataset: str, sample_id: str) -> str:
+    """The published id of a sample under `sample_ids: sha256`: the SHA-256 (hex) of
+    `<card name>/<sample id>`, the card name without its organization and version."""
+    card = dataset.rsplit("/", 1)[-1].split("@", 1)[0]
+    return hashlib.sha256(f"{card}/{sample_id}".encode()).hexdigest()
 
 
 def _prediction_folder(name: str) -> str:
@@ -1000,8 +1109,9 @@ def build_board(
     family = _statistic(parts[0].protocol, spec.primary.metric)
     problems += _different_data(chosen, parts)  # rows ranked together read the same data
     problems += _different_cards(chosen, parts)  # and are scored by the same metric cards
-    if problems:
-        raise BoardError(problems, spec.name)
+    problems += _old_cards(chosen, parts)  # the ones the build uses
+    if problems:  # a skipped run may be why a model has none
+        raise BoardError(problems + [f"skipped {why}" for why in skipped], spec.name)
     rows = [
         _row(name, model, model_runs, parts, spec, averaged, weights)
         for name, model, model_runs in chosen
@@ -1059,14 +1169,24 @@ def build_board(
     weighted = (
         None if spec.primary.aggregate == "mean_over_datasets" else [weights[d] for d in averaged]
     )
+    # a metric whose card scores every sample (an empty answer is scored) has no missing answer;
+    # its coverage counts the questions of the other part of `_open`, `_closed` as without value
+    first_family = where[averaged[0]].protocol.family  # an averaged protocol lists the metric
+    scores_all = card_for(first_family, spec.primary.metric).missing == "scored"
+    ranked = [
+        i
+        for i, row in enumerate(rows)
+        if scores_all
+        or all(answered >= COVERAGE * total for answered, total in row["coverage"].values())
+    ]
     if resampled_metric:  # AP, AUROC, balanced accuracy: not means of per-sample values
         resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score, ids)
-        groups = resampled_rank_groups(resampled, confidence=stats.confidence)
+        groups = resampled_rank_groups([resampled[i] for i in ranked], confidence=stats.confidence)
         cis = [resampled_ci(r, confidence=stats.confidence) for r in resampled]
     else:
         try:
             groups = rank_groups(
-                samples,
+                [samples[i] for i in ranked],
                 confidence=stats.confidence,
                 resamples=stats.resamples,
                 seed=stats.seed,
@@ -1074,7 +1194,7 @@ def build_board(
                 clusters=ids,
             )
         except NoCommonSamples as exc:
-            a, b = (rows[i]["model"] + "@" + rows[i]["version"] for i in exc.rows)
+            a, b = (rows[ranked[i]]["model"] + "@" + rows[ranked[i]]["version"] for i in exc.rows)
             raise BoardError(
                 [
                     f"{a} and {b} score no common sample on {averaged[exc.dataset]}: no paired "
@@ -1093,17 +1213,23 @@ def build_board(
             )
             for values in samples
         ]
-    for rank, (row, ci, group) in enumerate(zip(rows, cis, groups, strict=True), 1):
-        row["rank"] = rank
-        row["rank_group"] = group
+    group_of = dict(zip(ranked, groups, strict=True))
+    for i, (row, ci) in enumerate(zip(rows, cis, strict=True)):
+        row["ranked"] = i in group_of
+        row["rank"] = ranked.index(i) + 1 if i in group_of else None
+        row["rank_group"] = group_of.get(i)
         row["ci"] = list(ci)
+    rows.sort(key=lambda r: not r["ranked"])  # the unranked rows after the ranked ones
 
     tmp = out.parent / f".{out.name}.{uuid.uuid4().hex}.tmp"
     try:
         tmp.mkdir(parents=True)
         board: dict[str, Any] = {
             "schema": BOARD_RESULTS,
-            "spec": spec.model_dump(mode="json"),
+            # without the option, board.json stays as before it existed
+            "spec": spec.model_dump(
+                mode="json", exclude=None if spec.sample_ids else {"sample_ids"}
+            ),
             **(
                 {"protocol": {"ref": parts[0].ref, "sha256": parts[0].sha}}
                 if spec.protocols is None
@@ -1136,9 +1262,15 @@ def build_board(
                     raise BoardError(
                         [f"{name}: run {run.id} has a wrong number of {item.name} predictions"]
                     )
+                ids = [str(r["sample_id"]) for r in records]
+                if spec.sample_ids == "sha256":
+                    ids = [hashed_id(item.dataset, i) for i in ids]
                 _write_jsonl(
                     folder / f"{item.name}.jsonl",
-                    [{"sample_id": r["sample_id"], "prediction": r["prediction"]} for r in records],
+                    [
+                        {"sample_id": i, "prediction": r["prediction"]}
+                        for i, r in zip(ids, records, strict=True)
+                    ],
                 )
         with FileLock(str(out.parent / f".{out.name}.lock")):  # one writer per output
             _check_out(out)

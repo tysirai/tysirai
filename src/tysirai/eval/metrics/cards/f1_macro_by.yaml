@@ -1,6 +1,6 @@
 metric: metric/1
 name: f1_macro_by
-version: 1
+version: 2
 title: Macro F1 over the values of a layer
 definition: Mean of the F1 of the positive class computed per value of a layer of the card (the `by` of
   the protocol).
@@ -12,5 +12,5 @@ range:
 - 0
 - 1
 aggregate: pooled
-missing: excluded
+missing: wrong
 built_on: numpy

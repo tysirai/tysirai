@@ -36,6 +36,7 @@ models:
 | `protocols` | In place of `protocol`, for a board on several protocols: a list of `{ref, average}`, in table order. `average: false` shows the datasets of a protocol without counting them in the primary value (default `true`). |
 | `primary` | The metric that ranks the rows, and its aggregation. `mean_over_datasets`: the unweighted mean over the datasets of the averaged groups of the averaged protocols. `mean_over_protocols`: the unweighted mean over the averaged protocols of the mean over their averaged datasets, so a protocol with five test sets weighs as one with one. The rows are ranked highest first, or lowest first for an error metric (`mae`, `epsilon_error`). |
 | `data_variant` | Optional: only runs that read every dataset from this variant of its card make rows (for example `release`, the official images). |
+| `sample_ids` | Optional: `sha256` publishes each prediction with the SHA-256 (hex) of `<card name>/<sample id>` in place of the sample id, for datasets whose file names hold labels (`UTKFace-Age/part1/10_0_0_20170104013211746.jpg`). The run store keeps the file names; anyone with the release computes the same ids (`python -m tysirai.packs.age.ids <card> <root>` for the age cards, which prints each path as a JSON string). |
 | `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
 | `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). |
 
@@ -73,7 +74,9 @@ finished last (a run found in several stores is compared copy by copy; the run i
 break ties, so the choice does not depend on the order of `--runs`). When a model has no such
 run, the build fails and lists, for every model, why (no run, runs of other protocols, limited
 runs, runs of other files). A run folder that cannot
-be read is reported and skipped.
+be read, or whose `run.json` has a field of another type than the build reads (for example a
+`metric_cards` value that is not a text), is reported and skipped, with the field; when the
+build fails, the skipped runs are listed with the reasons.
 
 ## 3. Output
 
@@ -87,10 +90,11 @@ be read is reported and skipped.
 ```
 
 `board.json` has the schema `board-results/2` (version 1 had no statistics). A row of
-`results.jsonl` holds: `rank`, `rank_group`, `ci` (Section 4), `model`, `version`, `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
+`results.jsonl` holds: `ranked`, `rank`, `rank_group`, `ci` (Section 4; `rank` and `rank_group`
+are null for a row that is not ranked, item 15), `model`, `version`, `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
 version that made the run), `revision` (the host revision of the model), `primary`, `average`
 (each metric over the averaged datasets, with the weights of the aggregation), `groups` (the group averages of the protocol; on a board with `protocols`, per protocol name the mean of its averaged datasets),
-`datasets` (per dataset: `n` and each metric), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
+`datasets` (per dataset: `n`, each metric, and the groups the run scored: `mae_by_group`, `mae_by_layer`), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
 FLOPs and the counter that measured them), and from the model card: `task`, `type` (the model
 type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
 `year`, `code` and `licenses`. `arxiv` and `year` are read from the free-text `paper` of the
@@ -162,8 +166,8 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
 9. **Multi-label metrics.** AUROC (`auroc_mean`, `auroc_<class>`) is not a mean of per-sample
    values either. The images are resampled in the same way, with the same draws for every row,
    and the AUROCs are computed again on each resample (a drawn image counts as many times as it
-   is drawn). An image without a prediction from a model is left out of that model's
-   resamples. A multi-label board has one protocol.
+   is drawn). An image without a prediction from a model takes the lowest score (item 15), so
+   every row is resampled on the same images. A multi-label board has one protocol.
 10. **VQA metrics.** `exact_match` and `token_recall` are means over the questions: the
    per-sample value is the score of each question (1 or 0 for `exact_match`). For the `_closed`
    and `_open` parts, a question of the other part has no value and is left out, as a sample
@@ -178,7 +182,8 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    kappa are not means of per-sample values (kappa takes the draws as sample weights), so the samples are resampled as the images of item 9, with the same draws
    for every row, and the metric is computed again on each resample; accuracy takes the same
    path. A class without a drawn sample has no recall, as a class that is not a label of the
-   dataset. A sample without a prediction is left out of that model's resamples. With more than
+   dataset. A sample without a prediction is filled as item 15 says (a wrong class, or the
+   lowest score for AUROC), so every row is resampled on the same samples. With more than
    two classes, the AUROC of a resample is the mean over the classes it can score (a class
    without a drawn sample, or with only its own samples, has none); with two classes it is the
    AUROC of class 1. A resample that leaves the metric undefined (no class scored, or no class 1
@@ -195,12 +200,29 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    are too narrow there (on the NIH ChestX-ray14 test set, about 1.4 times, #473). Without a
    cluster the samples are drawn one by one, as before. `board.json` gives the unit of each
    dataset in `resample_unit`, and `statistics.method` says so.
-13. **No multiple-comparison correction.** Each row is compared with the first row of its group
-   at the confidence level of `statistics`, with no correction for the number of rows; with many
-   rows, some splits between groups are expected by chance. `statistics.method` says so.
+13. **Holm's correction.** Each row is compared with the first row of the group before it, and
+   the comparisons of the board (one per ranked row after the first) are corrected with Holm's
+   method at the family-wise level `1 - confidence` of `statistics`: the p-value of a comparison
+   is the two-sided bootstrap p-value of the paired difference, and a row starts a new group
+   when its comparison is rejected. Since the row a row is compared with depends on the earlier
+   decisions, the decisions are made again with the comparisons they give until they no longer
+   change. `statistics.method` says so (decision 64,
+   [#474](https://github.com/tysirai/tysirai/issues/474)).
 14. **No common sample.** When a row and the first row of its group score no common sample on a
    dataset (every sample lacks a value in one of them), there is no paired difference and the
    build stops, naming the two rows and the dataset.
+15. **Missing answers and coverage.** A sample without a usable answer is scored as the card of
+   the metric says (`missing`, [Metrics](metrics.md)): wrong for the accuracy-type metrics, the
+   lowest score for AUROC, left out for MAE. A row that answers less than 95% of the samples of
+   an averaged dataset (`coverage`) is shown with its value and interval, and is not ranked (a
+   metric whose card scores every sample, such as the VQA and text metrics, has no missing
+   answer, so the rule does not apply there):
+   `ranked` is false, `rank` and `rank_group` are null, and `results.jsonl`, the command line and
+   the Spaces put it after the ranked rows.
+16. **Cards of the build.** The build scores the predictions again with the installed metric
+   cards and shows the stored values of the other metrics, so a run scored with another version
+   of the card of any metric of the board (a run without `metric_cards` counts as version 1) is
+   refused: a new version of a card is a new edition.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
 `scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is
@@ -231,7 +253,10 @@ snapshot tag, so a new snapshot appears without a change of code. Its tabs:
    year, paper and license; "Show every test set" adds one column per dataset, whose header
    links to the dataset card.
 2. **Per dataset**: the models ranked on one test set, with the sample count, the board rank
-   and a link to the dataset card.
+   and a link to the dataset card. On the age board, also the MAE by group of the test set,
+   with a selector: the age groups (`mae_by_group` of the row) and each layer of
+   `mae_by_layer` (gender, race), each cell with the images scored in the group. The view is
+   hidden when no row of the test set has groups.
 3. **Datasets**: the test sets of the protocol from `datasets` of `board.json`: name (a link
    to the card on Hugging Face), title, group, split, samples, whether it is averaged, paper,
    year, source, license, and whether the terms allow redistribution and commercial use.

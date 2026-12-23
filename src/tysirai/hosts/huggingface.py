@@ -146,21 +146,17 @@ class HuggingFaceHost:
             base = self.cache / repo
             found = [p.name for p in base.glob("v*") if (p / MANIFEST).is_file()]
             return sorted((v for v in found if _TAG.fullmatch(v)), key=version_number)
+        return sorted(self._tags(repo), key=version_number)
+
+    def _tags(self, repo: str) -> dict[str, str]:
+        """The version tags of the repository and their commits, in one call of the API (its
+        requests are rate limited per address)."""
         try:
             with self._reached(repo):
                 refs = self.api.list_repo_refs(repo)
         except RepositoryNotFoundError:
-            return []
-        tags = [t.name for t in refs.tags if _TAG.fullmatch(t.name)]
-        return sorted(tags, key=version_number)
-
-    def _tag_commit(self, repo: str, version: str) -> str | None:
-        with self._reached(repo):
-            refs = self.api.list_repo_refs(repo)
-        for tag in refs.tags:
-            if tag.name == version:
-                return str(tag.target_commit)
-        return None
+            return {}
+        return {t.name: str(t.target_commit) for t in refs.tags if _TAG.fullmatch(t.name)}
 
     def _cached_case(self, repo: str) -> str:
         """`repo` in the case of the one cached folder whose name differs from it only in case.
@@ -205,7 +201,8 @@ class HuggingFaceHost:
         """Resolve `v1`, `latest` or `None` (latest) to a tagged commit and its files."""
         self._check_repo(repo)
         repo = self._cached_case(repo)
-        known = self.versions(repo)
+        tags = {} if self._offline() else self._tags(repo)
+        known = self.versions(repo) if self._offline() else sorted(tags, key=version_number)
         if not known:
             raise NotFoundError(
                 f"{repo} is not published on host {self.name!r}{self._close_names(repo)}"
@@ -219,9 +216,7 @@ class HuggingFaceHost:
         if self._offline():
             record = _read_manifest(self.cache / repo / version / MANIFEST, version)
             return Resolved(repo, version, self.name, record.get("revision"), record["files"])
-        commit = self._tag_commit(repo, version)
-        if commit is None:
-            raise NotFoundError(f"{repo}@{version} not found on {self.name!r}")
+        commit = tags[version]
         try:
             with self._reached(repo):
                 path = self.api.hf_hub_download(repo, MANIFEST, revision=commit)
