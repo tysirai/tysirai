@@ -951,7 +951,7 @@ def api_command(
             f"[yellow]warning[/]: listening on {escape(host)}: other machines can reach the "
             "API over plain HTTP, where the token can be read on the way; prefer an SSH tunnel"
         )
-    console.print(f"TysirAI API on http://{escape(host)}:{port} (docs at /docs); Ctrl+C stops it")
+    console.print(f"TysirAI API on http://{escape(host)}:{port}; Ctrl+C stops it")
     serve(port=port, host=host, max_jobs=max_jobs)
 
 
@@ -1016,7 +1016,7 @@ def ui_command(
         except OSError:
             errors.print(f"[bold red]error[/]: no token in {escape(str(token_path(port)))}")
             raise typer.Exit(1) from None
-        url = f"http://localhost:{port}/ui?token={token}"
+        url = f"http://127.0.0.1:{port}/ui?token={token}"  # the host that was checked
         # typer.echo: a console would wrap the long link, which then cannot be copied
         if remote:
             typer.echo(f"from your machine: ssh -N -L {port}:localhost:{port} USER@HOST")

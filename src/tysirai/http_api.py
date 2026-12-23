@@ -56,8 +56,11 @@ def write_token(token: str, port: int) -> Path:
     """Write the token, readable by the user only (where the system has such rights)."""
     path = token_path(port)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(token, encoding="utf-8")
-    os.chmod(path, 0o600)
+    # a new file, created with its mode: an earlier file would keep its own mode at the open
+    path.unlink(missing_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write(token)
     return path
 
 
@@ -85,7 +88,10 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
     app = FastAPI(
         title="TysirAI",
         version=__version__,
-        description="The service functions of TysirAI (TYSIR.md decision 62).",
+        description="The service functions of TysirAI.",
+        docs_url=None,  # the pages would load scripts from a CDN on the origin of the token
+        redoc_url=None,
+        openapi_url="/api/openapi.json",  # under /api/: it needs the token
     )
 
     def allowed(given: str | None) -> bool:
@@ -108,6 +114,8 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
         if path.startswith("/api/") and path != "/api/health":
             if not allowed(given_token(request)):
                 return refused(401, "a token is needed: Authorization: Bearer TOKEN")
+            if "transfer-encoding" in request.headers:  # a chunked body has no length to check
+                return refused(411, "send the request body with a Content-Length")
             size = request.headers.get("content-length", "0")
             if not size.isdigit() or int(size) > MAX_BODY:
                 return refused(413, f"a request body is at most {MAX_BODY} bytes")
