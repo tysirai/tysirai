@@ -1,6 +1,6 @@
 # Brain MRI
 
-The `brain` pack classifies the tumor type of 2D brain MRI slices (#586). It holds the label reader of the Figshare brain tumor dataset and the script that lays its copy out by patient; the encoders, their linear probes and the boards follow. The models are research models, not medical devices.
+The `brain` pack classifies the tumor type of 2D brain MRI slices (#586). It holds the label reader of the Figshare brain tumor dataset, the script that lays its copy out by patient, and linear probes of four encoders; the boards follow. The models are research models, not medical devices.
 
 The topic is limited to the tumor type. No open dataset of a neurological disease was found with subject ids, a fixed split and terms that allow a public board: the OASIS and ADNI agreements forbid sharing the data, and the Alzheimer slice sets on Kaggle have no clear source. Volumes (3D) wait for a reader of NIfTI files.
 
@@ -33,3 +33,22 @@ The sample id is then `<patient>/<n>.mat`, so the intervals of a board resample 
 | `brain/figshare@v1` | fold 1: 542 slices of 45 patients | folds 2 to 5 | balanced accuracy (primary), accuracy, macro F1 |
 
 The benchmark `brain/figshare-folds@v1` lists the 5 folds; fold `k` (0 to 4) tests on the split `fold(k+1)` of the card. A model card names each fold it was trained on, and a run on a fold of its training data is refused.
+
+## 4. Linear probes
+
+One recipe `probe/1` ([training](../../guides/training.md), section 7) per encoder: `src/tysirai/packs/brain/recipes/<encoder>-figshare-v1.yaml`, with `<encoder>` one of `dinov2-vitl`, `vitl-in21k`, `rad-dino`, `biomedclip`.
+
+1. Fit. A scikit-learn logistic regression on the standardized features of the frozen encoder, for each `C` of 0.00001 to 10 (one per power of ten). Folds 2 to 5 (2,522 slices) are the training data. The `C` with the best balanced accuracy on 10% of their patients (269 slices, drawn with seed 0; `holdout_group` keeps all slices of a patient on one side) is kept, then the probe is fitted again on all 2,522 slices.
+2. The scores are those of `tysirai evaluate` on fold 1 (542 slices of 45 patients, no patient in the training folds), with the 95% bootstrap interval of the evaluator.
+3. BiomedCLIP. The encoder `tysirai/BiomedCLIP@v1` is the image encoder of `tysirai/BiomedCLIP-ZeroShot-CXR@v2` without its prompt head; on 8 synthetic images its features equal those of the zero-shot model. It was pretrained on PMC-15M, figure and caption pairs of PubMed Central articles; whether Figshare slices are among them is not known.
+
+| Encoder | Balanced accuracy | Accuracy | Macro F1 | C |
+|---|---|---|---|---|
+| `ViT-L-IN21k` | 0.935 [0.912, 0.955] | 0.935 | 0.925 | 0.01 |
+| `BiomedCLIP` | 0.929 [0.905, 0.950] | 0.930 | 0.920 | 0.01 |
+| `RAD-DINO` | 0.900 [0.874, 0.925] | 0.897 | 0.884 | 0.01 |
+| `DINOv2-ViT-L` | 0.891 [0.862, 0.918] | 0.895 | 0.881 | 1 |
+
+1. No fit kept an end of the grid of `C`.
+2. The intervals of the first two rows overlap, and so do those of the last two, so these pairs are not ranked.
+3. Staging. `scripts/brain_models.py encoder STAGING_DIR` writes the BiomedCLIP encoder folder, its fidelity set and its card. `scripts/brain_models.py probe FIT_DIR EVAL_JSON STAGING_DIR` writes the probe folder `<encoder>-Figshare`, its fidelity set and its card, after it checks that the fit is of a brain recipe (folds, holdout by patient, target, classes) and that the run scored that model on `brain/figshare@v1` (its content hash). A fit of the staged BiomedCLIP encoder gives its card with `--encoder-card`. The card names the four benchmark folds the probe was trained on.

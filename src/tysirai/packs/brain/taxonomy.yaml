@@ -1,0 +1,11 @@
+# Taxonomy of the brain pack (#586). A model gives one tumor type per MRI slice: the task
+# medical/classification/multiclass of the histopathology pack, whose roles (vit, resnet; linear)
+# cover the brain models. An encoder alone gives one embedding per slice; a linear probe
+# (probe/1) adds the classifier.
+schema: taxonomy/1
+version: 1
+tasks:
+  medical/brain/embedding:
+    roles:
+      backbone: [vit, resnet]
+methods: []
