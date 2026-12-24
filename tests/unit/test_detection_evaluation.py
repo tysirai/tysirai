@@ -159,6 +159,36 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     assert rows[2]["prediction"] == [] and rows[0]["subsets"] == {"big": [0]}
 
 
+@register_node("dettest.NanDetector@1")
+class NanDetector(Detector):
+    """The detector above, with a score that is not a number on the image b.png."""
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        out = super().forward(**inputs)
+        for b, image in enumerate(inputs["images"]):
+            if int(image[0, 0, 0]) == 90:
+                out["scores"][b, 0] = float("nan")
+        return out
+
+
+def test_a_detection_that_is_not_finite_is_a_failure(env: dict[str, Any]) -> None:
+    model = json.loads(json.dumps(MODEL))
+    model["nodes"]["det"]["type"] = "dettest.NanDetector@1"
+    run = evaluate(
+        GraphModel(model),
+        Protocol.parse(PROTOCOL),
+        device="cpu",
+        store=env["store"],
+        catalogs=env["catalogs"],
+    )
+    # the face of b.png counts as missed, not as a detection with an unordered score
+    assert run.metrics["datasets"]["faces"]["ap@big"] == pytest.approx(1 / 3)
+    rows = [
+        json.loads(x) for x in (run.path / "predictions" / "faces.jsonl").read_text().splitlines()
+    ]
+    assert rows[1]["prediction"] == []
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [

@@ -363,7 +363,8 @@ def _run_prefix(
 def _predict_detections(
     model: GraphModel, protocol: Protocol, images: list[Any], device: torch.device
 ) -> list[list[list[float]]]:
-    """Per image, the kept detections as rows `x, y, w, h, score` (the `valid` slots)."""
+    """Per image, the kept detections as rows `x, y, w, h, score` (the `valid` slots); none
+    when one of them is not finite."""
     (input_name,) = protocol.inputs
     assert protocol.detection is not None
     tensors = [_to_tensor(img).to(device) for img in images]
@@ -382,7 +383,9 @@ def _predict_detections(
             raise EvaluationError("the scores and the valid mask are not (B, N)")
         rows = torch.cat([boxes.float(), scores.float()[..., None]], dim=-1)
         for b, i in enumerate(indices):
-            out[i] = rows[b][valid[b].bool()].tolist()
+            kept = rows[b][valid[b].bool()]
+            # a failure, not scored: its faces count as missed
+            out[i] = kept.tolist() if bool(torch.isfinite(kept).all()) else []
     return out
 
 
@@ -782,7 +785,7 @@ def _score_trials(
             model, protocol, sorted(set(wanted.values())), data, device, batch_size,
             ("left", "right") if head is not None else None,
         )  # fmt: skip
-        values: dict[int, float] = {}
+        values: dict[int, float | None] = {}
         scored = [
             t for t in trials
             if embedded[wanted[t["left"]]] is not None and embedded[wanted[t["right"]]] is not None
@@ -791,7 +794,9 @@ def _score_trials(
             a = torch.stack([embedded[wanted[t["left"]]][0] for t in scored]).to(device)
             b = torch.stack([embedded[wanted[t["right"]]][1] for t in scored]).to(device)
             found = head.score(a, b).float().cpu().tolist()
-            values = {id(t): v for t, v in zip(scored, found, strict=True)}
+            values = {
+                id(t): v if math.isfinite(v) else None for t, v in zip(scored, found, strict=True)
+            }
     groups = data[protocol.target]
     records = []
     for t in trials:
