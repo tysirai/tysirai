@@ -77,6 +77,7 @@ def serve(
     lock = threading.Lock()
     with torch.inference_mode(), Server(model, edges=edges, max_pending=4 * clients) as server:
         server.infer({"images": frames[0]})  # warm-up of the threads
+        synchronize(device)  # the warm-up kernels finish before the clock starts
 
         def client(c: int) -> None:
             try:
@@ -135,6 +136,7 @@ def main() -> None:
     results: dict[str, Any] = {"frames": len(frames), "device": args.device}
     with torch.inference_mode():
         model(images=frames[0])  # warm-up: weights loaded, kernels chosen
+        synchronize(args.device)  # the warm-up kernels finish before the clock starts
         reference, latencies = [], []
         start = time.perf_counter()
         for image in frames:
