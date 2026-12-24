@@ -5,33 +5,45 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TysirAI</title>
 <style>
-  :root { --blue: #2b59c3; --line: #d8dde6; --muted: #5b6475; --bg: #f6f8fb; }
+  /* The tokens of https://tysirai.com/assets/tysirai.css (section 1), copied with their names and values:
+     the page is on the origin of the token and works offline, so it loads nothing from another host. */
+  :root {
+    --bg: #ffffff; --fg: #16181d; --muted: #5b6270; --line: #e3e6ec;
+    --card: #f6f7fa; --accent: #2b59c3; --accent-fg: #ffffff; --code: #eef1f6; --warn: #8a4b00;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1115; --fg: #e8eaee; --muted: #9aa2b1; --line: #262a33;
+      --card: #161920; --accent: #7aa2ff; --accent-fg: #0f1115; --code: #1b1f27; --warn: #f0b860;
+    }
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1c2330; background: var(--bg); }
-  header { background: var(--blue); color: #fff; padding: 10px 20px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--fg); background: var(--card); }
+  header { background: var(--accent); color: var(--accent-fg); padding: 10px 20px; display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
   header h1 { font-size: 18px; margin: 0; letter-spacing: .3px; }
   header .meta { font-size: 12px; opacity: .85; margin-left: auto; }
   nav { display: flex; gap: 4px; flex-wrap: wrap; }
-  nav a { color: #fff; text-decoration: none; padding: 5px 10px; border-radius: 4px; }
+  nav a { color: var(--accent-fg); text-decoration: none; padding: 5px 10px; border-radius: 4px; }
   nav a.on, nav a:hover { background: rgba(255,255,255,.18); }
   main { padding: 16px 20px; max-width: 1300px; }
   .bar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
-  input, select, button { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: #fff; }
+  input, select, button { font: inherit; color: var(--fg); padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); }
   button { cursor: pointer; }
-  table { border-collapse: collapse; width: 100%; background: #fff; border: 1px solid var(--line); }
+  table { border-collapse: collapse; width: 100%; background: var(--bg); border: 1px solid var(--line); }
   th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  th { background: #eef1f6; font-weight: 600; position: sticky; top: 0; }
-  tr.link { cursor: pointer; } tr.link:hover td, tr.link:focus td { background: #f0f4fc; }
+  th { background: var(--code); font-weight: 600; position: sticky; top: 0; }
+  tr.link { cursor: pointer; } tr.link:hover td, tr.link:focus td { background: var(--code); }
   @media (max-width: 700px) { table { display: block; overflow-x: auto; } }
   .num { text-align: right; font-variant-numeric: tabular-nums; }
-  .muted { color: var(--muted); } .error { color: #b3261e; white-space: pre-wrap; }
-  .panel { background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; margin-top: 14px; }
+  .muted { color: var(--muted); } .error { color: var(--warn); white-space: pre-wrap; }
+  .panel { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; margin-top: 14px; }
   .panel h2 { font-size: 16px; margin: 0 0 8px; }
-  pre { background: #f3f5f9; padding: 10px; overflow: auto; max-height: 420px; font-size: 12px; margin: 6px 0 0; }
-  code { background: #eef1f6; padding: 1px 4px; border-radius: 3px; }
-  .tag { display: inline-block; padding: 0 6px; border-radius: 3px; background: #eef1f6; font-size: 12px; }
-  .ok { background: #e3f4e6; } .no { background: #fbe9e7; }
-  a { color: var(--blue); }
+  pre { background: var(--code); padding: 10px; overflow: auto; max-height: 420px; font-size: 12px; margin: 6px 0 0; }
+  code { background: var(--code); padding: 1px 4px; border-radius: 3px; }
+  .tag { display: inline-block; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); font-size: 12px; }
+  .ok { border-color: var(--accent); color: var(--accent); } .no { border-color: var(--warn); color: var(--warn); }
+  a { color: var(--accent); }
   .icon { vertical-align: -3px; margin-right: 5px; flex: none; }
   nav a { display: inline-flex; align-items: center; }
 </style>
