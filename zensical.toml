@@ -95,6 +95,7 @@ nav = [
     ] },
     { "Brain MRI" = [
       "packs/brain/index.md",
+      "packs/brain/results.md",
       "packs/brain/dataset-licenses.md",
     ] },
     { "Skin lesion segmentation" = [

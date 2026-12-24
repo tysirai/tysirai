@@ -72,4 +72,4 @@ Chance is 0.333. The probes of section 4, trained on folds 2 to 5, score 0.29 to
 tysirai leaderboard build brain-figshare --out BOARD_DIR
 ```
 
-The board resamples patients for its intervals, so they are wider than those of `tysirai evaluate` (sections 4 and 5). Its groups: `ViT-L-IN21k` and `BiomedCLIP` (1), `RAD-DINO` and `DINOv2-ViT-L` (2), the zero-shot model (3).
+The board resamples patients for its intervals, so they are wider than those of `tysirai evaluate` (sections 4 and 5). Its groups: `ViT-L-IN21k` and `BiomedCLIP` (1), `RAD-DINO` and `DINOv2-ViT-L` (2), the zero-shot model (3). The Space [tysirai/Brain-Leaderboard](https://huggingface.co/spaces/tysirai/Brain-Leaderboard) shows it; snapshot `2026.1` is in [brain results](results.md).
