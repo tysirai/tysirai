@@ -169,6 +169,31 @@ def test_image_processor_keeps_every_image_and_the_device() -> None:
     assert out[0].max() == 0 and out[1].min() == 1
 
 
+@pytest.mark.parametrize("keep_ratio", [False, True])
+def test_image_processor_takes_a_list_of_sizes_as_each_image_alone(keep_ratio: bool) -> None:
+    build = REGISTRY.resolve("str.ImageProcessor@1").build
+    node = build({"image_size": [8, 20], "channels_size": 3, "keep_ratio": keep_ratio})
+    sizes = [(16, 10), (9, 40), (8, 20)]
+    images = [torch.randint(0, 256, (3, h, w), dtype=torch.uint8) for h, w in sizes]
+    out = node(images=images)["pixels"]  # one call for a batch of mixed sizes (the evaluator)
+    alone = torch.cat([node(images=i[None])["pixels"] for i in images])
+    assert out.shape == (3, 3, 8, 20)
+    torch.testing.assert_close(out, alone, rtol=0, atol=0)
+    with pytest.raises(ValueError, match="list of images"):
+        node(images=[])
+
+
+def test_an_str_graph_takes_a_batch_of_mixed_sizes_in_one_call() -> None:
+    import json
+    from importlib.resources import files
+
+    from tysirai.core.graph import Graph
+
+    for path in files("tysirai.packs.str").joinpath("graphs").iterdir():
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        assert Graph.build(doc.get("graph", doc)).accepts_ragged("images"), path.name
+
+
 def test_image_processor_normalizes_per_channel() -> None:
     build = REGISTRY.resolve("str.ImageProcessor@1").build
     images = torch.rand(2, 3, 4, 6)

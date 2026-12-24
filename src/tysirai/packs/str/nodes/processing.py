@@ -55,19 +55,20 @@ def _as_statistic(value: Any) -> float | torch.Tensor:
 class ImageProcessor(Node):
     """Converts a batch of images to the input of an STR model, as DTR did for a tensor.
 
-    For each image of the batch (`C, H, W`): convert to float32, divide by 255 if its
-    maximum is above 1, convert to a Pillow image (`to_pil_image`), then to mode `L`
-    (`channels_size=1`) or `RGB` (`channels_size=3`), resize to `image_size` (height, width)
-    with the Pillow filter `resize_method`, convert back with `to_tensor`, reverse the
-    channels if `channel_order` is `bgr` and, if `normalize` is `(mean, std)`, compute
-    `(x - mean) / std`. With `keep_ratio`, the image is resized to the input height and the
-    width `min(W, ceil(H * w0 / h0))` (at least 1), then padded on the right up to `W` by
-    repeating its last column, as DTR's `keep_ratio`. `mean` and `std` are numbers, or lists of
-    one number per channel (for example the CLIP statistics). `resize_method="bilinear_cv2"`
-    resizes the 8-bit image as OpenCV's `INTER_LINEAR` does (half-pixel centres, no
-    antialiasing; the pipelines of MMOCR), computed with torch and rounded to 8 bits; it can
-    differ from OpenCV's fixed-point result by one grey level. The output is on the device of
-    the input.
+    For each image of the batch (`C, H, W`): convert to float32, divide by 255 if its maximum is
+    above 1, convert to a Pillow image (`to_pil_image`), then to mode `L` (`channels_size=1`) or
+    `RGB` (`channels_size=3`), resize to `image_size` (height, width) with the Pillow filter
+    `resize_method`, convert back with `to_tensor`, reverse the channels if `channel_order` is
+    `bgr` and, if `normalize` is `(mean, std)`, compute `(x - mean) / std`. The input is a batch
+    tensor `(B, C, H, W)` or a list of images `(C, H, W)` of different sizes (`ragged`), so the
+    evaluator can send a batch of mixed sizes in one call; each image is processed alone either
+    way. With `keep_ratio`, the image is resized to the input height and the width `min(W,
+    ceil(H * w0 / h0))` (at least 1), then padded on the right up to `W` by repeating its last
+    column, as DTR's `keep_ratio`. `mean` and `std` are numbers, or lists of one number per
+    channel (for example the CLIP statistics). `resize_method="bilinear_cv2"` resizes the 8-bit
+    image as OpenCV's `INTER_LINEAR` does (half-pixel centres, no antialiasing; the pipelines of
+    MMOCR), computed with torch and rounded to 8 bits; it can differ from OpenCV's fixed-point
+    result by one grey level. The output is on the device of the input.
 
     Differences from DTR: DTR given a 4D batch tensor processed only its first image; this
     node processes every image of the batch. DTR's `padding` argument was never applied and
@@ -79,6 +80,7 @@ class ImageProcessor(Node):
     inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", "C_in", "H_in", "W_in")}
     outputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", "C", "H", "W", semantic="image")}
     sizes: ClassVar[dict[str, str]] = {"C": "channels_size"}
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})
 
     def __init__(
         self,
@@ -122,15 +124,21 @@ class ImageProcessor(Node):
         self.resize_method = resize_method
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
-        images: torch.Tensor = inputs["images"]
-        if images.dim() != 4:
+        images = inputs["images"]
+        if isinstance(images, list | tuple):
+            if not images or any(not isinstance(i, torch.Tensor) or i.dim() != 3 for i in images):
+                raise ValueError("expected a non-empty list of images (C, H, W)")
+            device = images[0].device
+        elif images.dim() != 4:
             raise ValueError(f"expected a batch of images (B, C, H, W), got {images.dim()}D")
+        else:
+            device = images.device
         pil, functional = _vision()
         cv2_like = self.resize_method == "bilinear_cv2"
         resample = None if cv2_like else getattr(pil.Resampling, self.resize_method.upper())
         height, width = self.image_size
         out = []
-        for image in images.detach().cpu():
+        for image in (i.detach().cpu() for i in images):
             if image.dtype != torch.float32:
                 image = image.float()
             if image.max() > 1.0:
@@ -160,4 +168,4 @@ class ImageProcessor(Node):
                 mean, std = self.normalize
                 x = x.sub_(mean).div_(std)
             out.append(x)
-        return {"pixels": torch.stack(out).to(images.device)}
+        return {"pixels": torch.stack(out).to(device)}
