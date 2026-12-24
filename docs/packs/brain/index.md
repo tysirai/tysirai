@@ -1,6 +1,6 @@
 # Brain MRI
 
-The `brain` pack classifies the tumor type of 2D brain MRI slices (#586). It holds the label reader of the Figshare brain tumor dataset, the script that lays its copy out by patient, and linear probes of four encoders; the boards follow. The models are research models, not medical devices.
+The `brain` pack classifies the tumor type of 2D brain MRI slices (#586). It holds the label reader of the Figshare brain tumor dataset, the script that lays its copy out by patient, linear probes of four encoders and a zero-shot model; the boards follow. The models are research models, not medical devices.
 
 The topic is limited to the tumor type. No open dataset of a neurological disease was found with subject ids, a fixed split and terms that allow a public board: the OASIS and ADNI agreements forbid sharing the data, and the Alzheimer slice sets on Kaggle have no clear source. Volumes (3D) wait for a reader of NIfTI files.
 
@@ -52,3 +52,14 @@ One recipe `probe/1` ([training](../../guides/training.md), section 7) per encod
 1. No fit kept an end of the grid of `C`.
 2. The intervals of the first two rows overlap, and so do those of the last two, so these pairs are not ranked.
 3. Staging. `scripts/brain_models.py encoder STAGING_DIR` writes the BiomedCLIP encoder folder, its fidelity set and its card. `scripts/brain_models.py probe FIT_DIR EVAL_JSON STAGING_DIR` writes the probe folder `<encoder>-Figshare`, its fidelity set and its card, after it checks that the fit is of a brain recipe (folds, holdout by patient, target, classes) and that the run scored that model on `brain/figshare@v1` (its content hash). A fit of the staged BiomedCLIP encoder gives its card with `--encoder-card`. The card names the four benchmark folds the probe was trained on.
+4. Published. The encoder `tysirai/BiomedCLIP@v1` and the probes `tysirai/<encoder>-Figshare@v1` (`DINOv2-ViT-L`, `ViT-L-IN21k`, `RAD-DINO`, `BiomedCLIP`) are on the Hub; each passed `tysirai models check` once loaded from there.
+
+## 5. Zero-shot
+
+`tysirai/BiomedCLIP-ZeroShot-Brain@v1` scores each slice against one prompt per class, "this is a photo of " (the template of the BiomedCLIP README) followed by `meningioma`, `glioma` or `pituitary tumor`, with the image encoder of `tysirai/BiomedCLIP@v1` and the prompt embeddings of the original text encoder. The prompts are ours and were fixed before any score on Figshare was seen. `scripts/brain_biomedclip.py` exports the prompt embeddings with open_clip, stages the model and checks it against the original model (largest difference of the probabilities on the 8 fidelity images: 2.5e-6).
+
+| Model | Balanced accuracy | Accuracy | Macro F1 |
+|---|---|---|---|
+| `BiomedCLIP-ZeroShot-Brain` | 0.599 [0.565, 0.628] | 0.535 | 0.488 |
+
+Chance is 0.333. The probes of section 4, trained on folds 2 to 5, score 0.29 to 0.34 higher.

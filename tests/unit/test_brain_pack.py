@@ -14,9 +14,9 @@ import tysirai.packs.brain
 import tysirai.packs.cxr  # noqa: F401  (the CLIP nodes)
 
 
-def script() -> ModuleType:
-    path = Path(__file__).parents[2] / "scripts" / "brain_models.py"
-    spec = importlib.util.spec_from_file_location("brain_models", path)
+def script(name: str = "brain_models") -> ModuleType:
+    path = Path(__file__).parents[2] / "scripts" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -67,3 +67,13 @@ def test_probe_staging_takes_only_a_fit_of_a_brain_recipe() -> None:
     ):
         with pytest.raises(SystemExit):
             module.check_fit(wrong)
+
+
+def test_the_zero_shot_graph_scores_the_three_tumor_types_in_the_order_of_the_protocol() -> None:
+    import tysirai.packs.histo  # noqa: F401  (histo.ZeroShot@1)
+    from tysirai.core.graph import Graph
+    from tysirai.packs.brain import TUMORS
+
+    module = script("brain_biomedclip")
+    Graph.build(module.graph())  # raises GraphError on any problem
+    assert [c.removesuffix(" tumor") for c in module.CLASSES] == list(TUMORS)
