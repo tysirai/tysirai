@@ -180,8 +180,10 @@ def stage_probe(fit: Path, scores: Path, staging: Path, encoder_card: Path | Non
     if encoder_card is None:
         ref = parse_ref(model_ref)
         source = ModelCard.load(
-            hf_hub_download(ref.name, "tysirai_card.yaml", revision=ref.version)
+            hf_hub_download(ref.repo, "tysirai_card.yaml", revision=ref.version)
         )
+        if (source.name, source.version) != (ref.repo, ref.version):
+            raise SystemExit(f"the card of {ref} is that of {source.name}@{source.version}")
     elif model_ref.startswith("file://"):
         # an encoder staged but not yet published (BiomedCLIP): the fit read its folder
         source = ModelCard.load(encoder_card)
