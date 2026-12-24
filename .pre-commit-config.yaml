@@ -17,3 +17,14 @@ repos:
       - id: ruff
         args: ["--fix"]
       - id: ruff-format
+  - repo: local
+    hooks:
+      - id: page-colors
+        name: pages take their colors from the shared style
+        # Decision of #584: a page links https://tysirai.com/assets/tysirai.css, or copies its tokens.
+        # A hex color is refused unless it is a value of a token (with or without an alpha pair),
+        # and so are rgb() and hsl(); mix a token instead: color-mix(in srgb, var(--fg) 15%, transparent).
+        # shortcut: the token values are listed here, update them when tysirai.css changes its tokens.
+        language: pygrep
+        entry: '(?i)(?<!&)#(?!(?:ffffff|16181d|5b6270|e3e6ec|f6f7fa|2b59c3|eef1f6|8a4b00|0f1115|e8eaee|9aa2b1|262a33|161920|7aa2ff|1b1f27|f0b860)(?:[0-9a-f]{2})?\b)[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\('
+        files: \.(html|css)$
