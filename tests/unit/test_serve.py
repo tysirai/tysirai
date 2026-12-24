@@ -331,6 +331,10 @@ def test_check_input_of_text_ragged_and_dtype() -> None:
         _check_input("i", image, True, [torch.ones(4, 5)])
     with pytest.raises(ValueError, match="expected a tensor"):
         _check_input("i", image, False, [torch.ones(3, 4, 5)])  # not ragged: one tensor
+    with pytest.raises(ValueError, match="empty batch"):
+        _check_input("i", image, True, [])  # refused before the stream, not in a node
+    with pytest.raises(ValueError, match="empty batch"):
+        _check_input("i", image, False, torch.ones(0, 3, 4, 5))
     tokens = Tensor("B", "T", dtype="int64")
     with pytest.raises(ValueError, match="dtype int64"):
         _check_input("t", tokens, False, torch.ones(1, 3))

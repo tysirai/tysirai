@@ -40,7 +40,7 @@ the unweighted averages of the protocol groups.
 | Qwen3-VL-32B-FP8-STR | 96.7 | 90.0 | 94.0 | 93.8 | 78.5 | 80.9 | 94.4 | 51.6 | 64.8 | 88.2 | 89.2 | 81.6 | 74.6 | 80.9 | 59.1 | 90.2 | 71.2 | 99.1 | 89.8 | 68.2 | 78.1 |
 
 The runs of the first 10 models were made with TysirAI 0.0.2, PyTorch 2.9.1 (ROCm 7.2.1) on one
-AMD Radeon RX 7900 XTX, batch size 64. The runs of ASTER-STR and of the first seven VLMs (all but Qwen3-VL-32B-FP8-STR) were made with
+AMD Radeon RX 7900 XTX, batch size 64. Up to v0.1.6 the evaluator split each batch into one forward pass per image size, and most STR test images have a size of their own, so most forward passes of the STR runs on this page held one image: the batch size set how many images were read at a time. Since v0.1.7 `str.ImageProcessor@1` takes a list of images of different sizes, so a batch is one forward pass; on 256 images of 256 sizes, CRNN-STR gives the same texts both ways. The runs of ASTER-STR and of the first seven VLMs (all but Qwen3-VL-32B-FP8-STR) were made with
 TysirAI 0.0.3 (with the VLM nodes of this release), PyTorch 2.15.0 (CUDA 13.2) on one NVIDIA L4
 each; the VLMs use the batch size of their configuration (`max_batch`). The runs of the two
 MGP-STR models were made with the same setup and the code of the next release (the runs record
