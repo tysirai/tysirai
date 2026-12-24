@@ -284,11 +284,11 @@ This product includes icon artwork from the following project:
   CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE
   OR PERFORMANCE OF THIS SOFTWARE.
 
-  Two of the icons (search, and link-horizontal under its earlier name link-2) are derived
-  from the Feather project:
+  Three of the icons (link, search, and link-horizontal under its earlier name link-2) are
+  derived from the Feather project:
   Copyright (c) 2013-present Cole Bemis
   Licensed under the MIT License (the permission notice is the one given above for
   crnn.pytorch, with this copyright line).
 
-  Used in src/tysirai/ui/index.html (three icons: play, search, link-horizontal), with the
-  size set to 16 pixels.
+  Used in src/tysirai/ui/index.html (nine icons: layout-grid, chart-bar, activity, folder,
+  book-bookmark, link, link-horizontal, search, play), with the size set to 16 pixels.
