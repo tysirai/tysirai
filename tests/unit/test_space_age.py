@@ -99,5 +99,6 @@ def test_space_card_and_page() -> None:
     scripts = ("config.js", "board.js", "app.js")
     places = [page.index(f'<script src="{n}"></script>') for n in scripts]
     assert places == sorted(places) and '<script src="http' not in page
+    assert 'href="https://tysirai.com/literature/facial-age-estimation/"' in page  # the papers
     used = set(re.findall(r'\$\("([\w-]+)"\)', (COMMON / "app.js").read_text(encoding="utf-8")))
     assert used and not {n for n in used if f'id="{n}"' not in page}
