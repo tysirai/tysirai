@@ -176,13 +176,20 @@ def stage_probe(fit: Path, scores: Path, staging: Path, encoder_card: Path | Non
         load_protocol(PROTOCOL).identity()
     ):
         raise SystemExit(f"the run {run.id} scored another content of {PROTOCOL}")
-    ref = parse_ref(record["recipe"]["model"])
-    encoder = ref.name.split("/", 1)[1]
-    # an encoder staged but not yet published (BiomedCLIP) gives its card as a file
-    card_file = encoder_card or hf_hub_download(ref.name, "tysirai_card.yaml", revision=ref.version)
-    source = ModelCard.load(card_file)
-    if f"{source.name}@{source.version}" != f"{ref.name}@{ref.version}":
-        raise SystemExit(f"{card_file} is the card of {source.name}, not of {ref.name}")
+    model_ref = record["recipe"]["model"]
+    if encoder_card is None:
+        ref = parse_ref(model_ref)
+        source = ModelCard.load(
+            hf_hub_download(ref.name, "tysirai_card.yaml", revision=ref.version)
+        )
+    elif model_ref.startswith("file://"):
+        # an encoder staged but not yet published (BiomedCLIP): the fit read its folder
+        source = ModelCard.load(encoder_card)
+    else:
+        raise SystemExit(f"--encoder-card is for a fit of a staged encoder, not of {model_ref}")
+    encoder = source.name.split("/", 1)[1]
+    if encoder not in RECIPES:
+        raise SystemExit(f"{source.name} is not an encoder of the brain recipes")
     name = f"{encoder}-Figshare"
     folds = [
         {"dataset": DATASET, "role": "train", "benchmark": BENCHMARK, "fold": TRAIN.index(s) + 1,
@@ -220,8 +227,8 @@ def stage_probe(fit: Path, scores: Path, staging: Path, encoder_card: Path | Non
             },
             external=external,
             notes=[
-                f"The encoder {ref.name}@{ref.version} (unchanged) and a linear head for the tumor "
-                "type (meningioma, glioma, pituitary tumor), fitted by the TysirAI recipe "
+                f"The encoder {source.name}@{source.version} (unchanged) and a linear head for "
+                "the tumor type (meningioma, glioma, pituitary tumor), fitted by the recipe "
                 f"probe/1: src/tysirai/packs/brain/recipes/{RECIPES[encoder]}-figshare-v1.yaml.",
                 "Head: scikit-learn logistic regression on standardized features (the "
                 f"standardization folded into the head), C = {record['C']:g}, chosen by "
