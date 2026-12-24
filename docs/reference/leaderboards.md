@@ -386,6 +386,16 @@ with the results in `tysirai/Retina-IDRiD-DR-Leaderboard-results`,
 python scripts/publish_space.py --folder boards/spaces/retina --space tysirai/Retina-Leaderboard
 ```
 
+The brain Space, from [boards/spaces/brain/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/brain),
+shows the board `brain-figshare` on `brain/figshare@v1` (the tumor type of fold 1 of Figshare,
+ranked by balanced accuracy; the intervals resample whole patients). It is published as
+`tysirai/Brain-Leaderboard`, with the results in `tysirai/Brain-Figshare-Leaderboard-results`,
+with:
+
+```bash
+python scripts/publish_space.py --folder boards/spaces/brain --space tysirai/Brain-Leaderboard
+```
+
 ## 6. Release check
 
 Before a release, the board is built again with the new version, from the same runs, and

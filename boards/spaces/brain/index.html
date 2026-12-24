@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brain Tumor Leaderboard</title>
+  <link rel="icon" type="image/svg+xml" href="logo.svg">
+  <link rel="stylesheet" href="https://tysirai.com/assets/tysirai.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1><img src="logo.svg" alt="TysirAI" width="32" height="32">Brain Tumor Leaderboard</h1>
+  <p>
+    The tumor type of 2D brain MRI slices (meningioma, glioma, pituitary tumor), evaluated by
+    <a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">TysirAI</a>
+    on <code>brain/figshare@v1</code>, fold 1 of the Figshare dataset, ranked by balanced
+    accuracy. Every row is a published model at a pinned version, run by us from its model card;
+    every number comes from the published results and predictions of the board
+    (<a href="https://huggingface.co/datasets/tysirai/Brain-Figshare-Leaderboard-results" target="_blank" rel="noopener">results</a>).
+    The models are research models, not medical devices.
+  </p>
+
+  <div class="controls">
+    <label id="board-control" hidden>Board <select id="board"></select></label>
+    <label>Edition <select id="edition"><option value="live">live</option></select></label>
+    <label id="type-control" hidden>Models <select id="type"></select></label>
+    <label id="family-control" hidden>Prediction <select id="family"></select></label>
+    <span id="status" role="status"></span>
+  </div>
+
+  <div role="tablist" class="tabs">
+    <button role="tab" aria-selected="true" aria-controls="tab-board">Leaderboard</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-dataset">Per dataset</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-datasets">Datasets</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-analysis">Analysis</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-samples">Samples</button>
+    <button role="tab" aria-selected="false" aria-controls="tab-about">About</button>
+  </div>
+
+  <section id="tab-board" role="tabpanel">
+    <div class="controls">
+      <span id="caption"></span>
+      <label hidden><input type="checkbox" id="every"> Show every test set</label>
+    </div>
+    <div id="board-table" class="table-wrap"></div>
+    <p>&dagger; The training data of the model may include images of the test set (see About).</p>
+  </section>
+
+  <section id="tab-dataset" role="tabpanel" hidden>
+    <div class="controls">
+      <label>Test set <select id="dataset"></select></label>
+      <a id="dataset-card" target="_blank" rel="noopener" hidden>Dataset card</a>
+    </div>
+    <div id="dataset-table" class="table-wrap"></div>
+  </section>
+
+  <section id="tab-datasets" role="tabpanel" hidden>
+    <p>
+      The test set of the board, as its dataset card describes it: source, paper and
+      the terms of the data. The name links to its card in the TysirAI catalog.
+    </p>
+    <div id="datasets-table" class="table-wrap"></div>
+  </section>
+
+  <section id="tab-analysis" role="tabpanel" hidden>
+    <div class="controls">
+      <label>X axis <select id="x-axis"></select></label>
+      <label>Y axis <select id="y-axis"></select></label>
+    </div>
+    <div id="plot"></div>
+  </section>
+
+  <section id="tab-samples" role="tabpanel" hidden>
+    <p id="samples-none">This edition has no per-sample views, or they could not be loaded.</p>
+    <div id="samples-body" hidden>
+      <p>
+        Every prediction of the ranked models, scored against the labels of the run records.
+        Only counts and the published predictions are shown: no label and no image. The answer of a model is the class of highest probability.
+      </p>
+      <div class="controls">
+        <label>Test set <select id="samples-dataset"></select></label>
+      </div>
+      <h3>How many models answer each sample right</h3>
+      <div id="samples-read-by" class="table-wrap"></div>
+      <h3>Samples that no model answers right</h3>
+      <p>
+        At most 50 per test set, by sample id. A sample is listed only when its answers cannot
+        give the label away: no model is right, and the wrong classes shown
+        leave more than one class open. On a two-class board no sample is listed.
+      </p>
+      <div id="samples-hardest" class="table-wrap"></div>
+      <div class="controls">
+        <label>Sample <select id="samples-sample"></select></label>
+      </div>
+      <div id="samples-sample-table" class="table-wrap"></div>
+      <h3>Errors by type, over all test sets</h3>
+      <p>No answer (a missing or invalid prediction); a wrong class.</p>
+      <div id="samples-errors" class="table-wrap"></div>
+      <h3>Confusion of one model</h3>
+      <p>
+        A row per label: how many of its samples the model puts in each class, then the samples
+        without an answer.
+      </p>
+      <div class="controls">
+        <label>Model <select id="samples-model"></select></label>
+      </div>
+      <div id="samples-confusion" class="table-wrap"></div>
+    </div>
+  </section>
+
+  <section id="tab-about" role="tabpanel" hidden>
+    <h2>How the board is made</h2>
+    <ol>
+      <li><strong>Protocol.</strong> <code>brain/figshare@v1</code>: fold 1 of the five folds of
+        the Figshare brain tumor dataset (Cheng et al.), 542 T1-weighted contrast-enhanced slices
+        of 45 patients, each with its tumor type (meningioma, glioma or pituitary tumor). No
+        patient of fold 1 is in another fold.</li>
+      <li><strong>Ranking.</strong> Balanced accuracy, the mean of the recall of the three
+        classes, since the classes are not balanced (112 meningioma, 245 glioma, 185 pituitary
+        slices in fold 1). Click a column header to sort.</li>
+      <li><strong>Rows.</strong> Each row is a model of the <code>tysirai</code> organization at a
+        pinned version. Its run must use exactly the published files of that version, the
+        protocol with the same content, and every slice of the test fold.</li>
+      <li><strong>Models.</strong> Four are a frozen encoder with a linear head (a logistic
+        regression, recipe <code>probe/1</code>) fitted on folds 2 to 5; the regularization is
+        chosen on 10% of their patients. Two encoders were pretrained on medical images
+        (BiomedCLIP, RAD-DINO); two are baselines pretrained without them (DINOv2 ViT-L, a
+        supervised ViT-L on ImageNet). The fifth is BiomedCLIP zero-shot, one prompt per class.
+        The resizing and normalization are part of each model, fixed by its card.</li>
+      <li><strong>Training data.</strong> The last column lists the training datasets of each
+        model, as its card states them. A row is marked &dagger; when its training data may
+        include test slices.</li>
+      <li><strong>Uncertainty.</strong> The interval is a 95% percentile bootstrap that resamples
+        whole patients, since the slices of a patient are not independent: the patients are
+        resampled 1,000 times and the metric is computed again on each resample. Rows share a
+        group when the paired bootstrap interval of their difference with the first row of the
+        group contains 0, so a small difference is not shown as a win.</li>
+      <li><strong>Cost.</strong> The parameters, the FLOPs of one image and the size of the
+        weights.</li>
+      <li><strong>Predictions.</strong> Published for every row, without labels: the labels belong
+        to the dataset.</li>
+      <li><strong>Licenses.</strong> The Figshare dataset is under CC BY 4.0; see each model card
+        for the terms of its weights.</li>
+      <li><strong>Editions.</strong> <code>live</code> is the main branch of the results of the
+        board. A snapshot (<code>2026.1</code>, ...) is a tag: it fixes the models, the runs and
+        the predictions, and it is what should be cited.</li>
+    </ol>
+    <h2>Request a model</h2>
+    <p>
+      Open a <a href="https://github.com/tysirai/tysirai/issues/new?template=request-model.yml" target="_blank" rel="noopener">model request</a>
+      on GitHub. We port the model, check it against the original code, publish it in the
+      organization and evaluate it; there are no self-reported results.
+    </p>
+  </section>
+</main>
+<script src="config.js"></script>
+<script src="board.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
