@@ -12,6 +12,7 @@ repo_name = "tysirai/tysirai"
 edit_uri = "edit/main/docs/"
 copyright = "Copyright 2026 TysirAI contributors. Code under Apache-2.0."
 docs_dir = "docs"
+extra_css = ["assets/tysirai-docs.css"]
 site_dir = "site"
 
 nav = [
@@ -156,6 +157,7 @@ nav = [
 language = "en"
 logo = "assets/logo.svg"
 favicon = "assets/logo.svg"
+font = false  # the system fonts of the other TysirAI pages (docs/assets/tysirai-docs.css); no request to a font host
 features = [
   "content.action.edit",
   "content.code.copy",
@@ -172,12 +174,16 @@ features = [
 [[project.theme.palette]]
 media = "(prefers-color-scheme: light)"
 scheme = "default"
+primary = "custom"  # the accent color of the other TysirAI pages (docs/assets/tysirai-docs.css)
+accent = "custom"
 toggle.icon = "lucide/moon"
 toggle.name = "Switch to dark mode"
 
 [[project.theme.palette]]
 media = "(prefers-color-scheme: dark)"
 scheme = "slate"
+primary = "custom"
+accent = "custom"
 toggle.icon = "lucide/sun"
 toggle.name = "Switch to light mode"
 
