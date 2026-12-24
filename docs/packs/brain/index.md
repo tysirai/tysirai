@@ -1,6 +1,6 @@
 # Brain MRI
 
-The `brain` pack classifies the tumor type of 2D brain MRI slices (#586). It holds the label reader of the Figshare brain tumor dataset, the script that lays its copy out by patient, linear probes of four encoders and a zero-shot model; the boards follow. The models are research models, not medical devices.
+The `brain` pack classifies the tumor type of 2D brain MRI slices (#586). It holds the label reader of the Figshare brain tumor dataset, the script that lays its copy out by patient, linear probes of four encoders, a zero-shot model and the board `brain-figshare`. The models are research models, not medical devices.
 
 The topic is limited to the tumor type. No open dataset of a neurological disease was found with subject ids, a fixed split and terms that allow a public board: the OASIS and ADNI agreements forbid sharing the data, and the Alzheimer slice sets on Kaggle have no clear source. Volumes (3D) wait for a reader of NIfTI files.
 
@@ -63,3 +63,13 @@ One recipe `probe/1` ([training](../../guides/training.md), section 7) per encod
 | `BiomedCLIP-ZeroShot-Brain` | 0.599 [0.565, 0.628] | 0.535 | 0.488 |
 
 Chance is 0.333. The probes of section 4, trained on folds 2 to 5, score 0.29 to 0.34 higher.
+
+## 6. Board
+
+`boards/brain-figshare.yaml` of the catalog ranks the five published models on `brain/figshare@v1` by balanced accuracy, from runs that read the variant `by-patient`:
+
+```bash
+tysirai leaderboard build brain-figshare --out BOARD_DIR
+```
+
+The board resamples patients for its intervals, so they are wider than those of `tysirai evaluate` (sections 4 and 5). Its groups: `ViT-L-IN21k` and `BiomedCLIP` (1), `RAD-DINO` and `DINOv2-ViT-L` (2), the zero-shot model (3).
