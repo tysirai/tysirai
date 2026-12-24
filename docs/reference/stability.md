@@ -48,6 +48,7 @@ Every pack has a status. A **maintained** pack is checked again after every brea
 | `medvqa` | maintained | |
 | `histo` | maintained | |
 | `retina` | maintained | |
+| `brain` | maintained | |
 | `voice` | parked | the kinship results wait for the paper |
 | `seg` | parked | the ISIC segmentation models wait for their authors |
 | `blink` | parked | the dataset terms: HUST-LBEW is gated and for research only, Epan-EyeBlink2 is CC BY-NC 4.0 (#373) |

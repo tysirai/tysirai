@@ -1,0 +1,3 @@
+name: brain
+task: medical/classification/multiclass
+requires: [vision, data, report, matlab]  # matlab: h5py, the MATLAB v7.3 slices of the Figshare release
