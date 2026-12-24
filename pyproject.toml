@@ -106,7 +106,8 @@ docs = ["zensical>=0.1.6"]  # the documentation site (zensical.toml)
 packages = ["src/tysirai"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/tysirai", "catalog", "tests", "README.md", "server.json", "LICENSE", "NOTICE", "pyproject.toml"]
+# anchored: an unanchored "README.md" also takes the READMEs of the board Spaces
+include = ["/src/tysirai", "/catalog", "/tests", "/README.md", "/server.json", "/LICENSE", "/NOTICE", "/pyproject.toml"]
 
 # CPU wheels of torch for development and CI; this does not affect users who install from PyPI.
 # GPU machines: see CONTRIBUTING.md, Setup (`uv pip install --no-sources`).
