@@ -677,7 +677,13 @@ def test_literature_reads_the_published_tables(
 ) -> None:
     build = tmp_path / "build"
     build.mkdir()
-    index = {"schema": "literature-index/1", "topics": [{"topic": "age", "file": "age.json"}]}
+    index = {
+        "schema": "literature-index/1",
+        "topics": [
+            {"topic": "age", "file": "age.json"},  # an index written before the names
+            {"topic": "voice", "file": "voice.json", "dataset_names": ["V-Age"]},
+        ],
+    }
     broken = {"schema": "literature-table/1", "papers": [], "results": [{"paper": "age/p9"}]}
     (build / "broken.json").write_text(json.dumps(broken), encoding="utf-8")
     (build / "bare.json").write_text('{"schema": "literature-table/1"}', encoding="utf-8")
@@ -710,6 +716,11 @@ def test_literature_reads_the_published_tables(
     assert [r["value"] for r in tools.literature("age", metric="cs@5")["results"]] == [80.0]
     assert [r["value"] for r in tools.literature("age", year=2018)["results"]] == [3.0]
     assert tools.literature("age", status="reproduced")["total"] == 0
+    assert "hint" not in tools.literature("age", dataset="A-Age", status="reproduced")
+    moved = tools.literature("age", dataset="V-Age")  # the dataset is in another topic
+    assert moved["total"] == 0
+    assert moved["hint"] == {"datasets": ["A-Age", "B-Age"], "topics_with_dataset": ["voice"]}
+    assert tools.literature("age", dataset="a-age")["hint"]["topics_with_dataset"] == []
     assert [r["value"] for r in tools.literature("age", status="differs")["results"]] == [2.5]
     with pytest.raises(ToolError, match="status"):
         tools.literature("age", status="reproduce")  # a misspelling is not an empty answer
