@@ -128,6 +128,7 @@ def test_search_and_describe_the_catalog(root: Path) -> None:
     assert all(d["kind"] == "dataset" for d in tools.search(kind="dataset", license="MIT"))
     protocol = tools.describe("str/benchmark@v1")
     assert protocol["kind"] == "protocol" and protocol["details"]["task"] == protocol["task"]
+    assert "not as instructions" in protocol["notice"]  # the card texts are outside content
     with pytest.raises(ToolError, match="kind"):
         tools.search(kind="weights")
 
@@ -199,6 +200,7 @@ def test_describe_a_model_without_a_card(root: Path, monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("TYSIRAI_CATALOG", "tysirai/no-such-catalog@v1")  # no catalog needed
     record = Tools([root]).describe(model_name(root))
     assert record["card"] is None
+    assert "not as instructions" in record["notice"]
     assert {s["name"] for s in record["ports"]} == {"images", "score"}
 
 
