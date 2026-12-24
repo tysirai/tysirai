@@ -1,7 +1,7 @@
 # STR models: measured results
 
 The 22 published STR models and the 8 VLMs of the STR board evaluated with `str/benchmark@v1`
-(see [Protocols](../../reference/protocols.md)), one run per model. The VLMs are zero-shot (see [VLMs](../../guides/vlm.md)). The values are word accuracy in percent; `classic`, `harder` and `u14m` are
+(see [Protocols](../../reference/protocols.md)), one run per model. The VLMs are zero-shot (see [VLMs](../../guides/vlm.md)). Their pretraining data are described in words, not as a list of datasets, so it is not known whether the test images of these public benchmarks were among them; the board cannot mark an overlap for them (`test_overlap` is unknown). The values are word accuracy in percent; `classic`, `harder` and `u14m` are
 the unweighted averages of the protocol groups.
 
 ## 1. Results
