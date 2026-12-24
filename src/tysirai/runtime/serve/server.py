@@ -129,6 +129,9 @@ def _check_input(name: str, port: Port, ragged: bool, value: Any) -> None:
             _check_tensor(name, port, port.dims[1:], item)
     else:
         _check_tensor(name, port, port.dims, value)
+    # an empty batch would fail in a node, inside the stream that other requests share
+    if port.dims[:1] == ("B",) and len(value) == 0:
+        raise ValueError(f"input {name!r}: expected at least one item, got an empty batch")
 
 
 def _check_tensor(name: str, port: Tensor, dims: tuple[Any, ...], value: Any) -> None:
