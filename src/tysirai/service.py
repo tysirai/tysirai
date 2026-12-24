@@ -932,6 +932,16 @@ def _literature_file(
     return doc
 
 
+def _topics_with(dataset: str) -> list[str]:
+    """The topics whose index entry names the dataset; an index without names gives none."""
+    topics = _literature_file("index.json", "literature-index/1")["topics"]
+    return [
+        t["topic"]
+        for t in topics
+        if isinstance(t, dict) and dataset in (t.get("dataset_names") or ())
+    ]
+
+
 def literature(
     topic: str | None = None,
     dataset: str | None = None,
@@ -943,7 +953,8 @@ def literature(
 ) -> dict[str, Any]:
     """The topics of the literature tables, or the reported results of one topic
     that pass every filter, up to `limit` (at most `MAX_REPORTED`), with their papers; `total`
-    counts all that match."""
+    counts all that match. A `dataset` that the topic does not have adds a `hint`: the datasets
+    of the topic and the topics that have this dataset."""
     if topic is None:
         return _literature_file("index.json", "literature-index/1")
     if not re.fullmatch(r"[a-z0-9-]+", topic):  # the name goes into the address
@@ -964,12 +975,17 @@ def literature(
             and all(w in json.dumps([r, papers[r["paper"]]]).lower() for w in words)
         ]
         shown = found[: max(0, min(limit, MAX_REPORTED))]
-        return {
+        answer = {
             "topic": topic,
             "coverage": table.get("coverage"),
             "total": len(found),
             "results": shown,
             "papers": {i: papers[i] for i in dict.fromkeys(r["paper"] for r in shown)},
         }
+        names = sorted({r["dataset"] for r in table["results"]})
+        if dataset is not None and dataset not in names:
+            # an empty answer would read as "no paper reports this dataset" (issue #592)
+            answer["hint"] = {"datasets": names, "topics_with_dataset": _topics_with(dataset)}
+        return answer
     except (KeyError, TypeError) as exc:  # a row without its paper, a paper without its year
         raise ServiceError(f"the literature table of {topic} misses a field: {exc}") from exc
