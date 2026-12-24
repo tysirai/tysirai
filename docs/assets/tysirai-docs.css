@@ -1,0 +1,23 @@
+/* The accent color and the fonts of the shared style of the TysirAI pages
+   (https://tysirai.com/assets/tysirai.css, tokens --accent and the font lists), set on the theme.
+   The values are copied: a change there is copied here. */
+:root {
+  --md-text-font: system-ui, -apple-system, "Segoe UI", Roboto;
+  --md-code-font: ui-monospace, "Cascadia Code", Consolas;
+}
+[data-md-color-scheme="default"] {
+  --md-primary-fg-color: #2b59c3;
+  --md-primary-fg-color--light: #2b59c3;
+  --md-primary-fg-color--dark: #2b59c3;
+  --md-accent-fg-color: #2b59c3;
+  --md-accent-fg-color--transparent: #2b59c31a;
+  --md-typeset-a-color: #2b59c3;
+}
+[data-md-color-scheme="slate"] {
+  --md-primary-fg-color: #7aa2ff;
+  --md-primary-fg-color--light: #7aa2ff;
+  --md-primary-fg-color--dark: #7aa2ff;
+  --md-accent-fg-color: #7aa2ff;
+  --md-accent-fg-color--transparent: #7aa2ff1a;
+  --md-typeset-a-color: #7aa2ff;
+}
