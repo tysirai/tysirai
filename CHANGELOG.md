@@ -4,6 +4,186 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-24
+
+A release of fixes, of the service layer, of the retina topic and of the second edition of the
+age board. It follows the review of the framework of 2026-12-23.
+
+### Added
+
+- Service layer (#497, #499, TYSIR decision 62): `tysirai.service` holds the logic of every
+  command; the CLI, the MCP server and the HTTP API call it.
+- HTTP API and page (#500, #502, [UI and HTTP API](docs/guides/ui.md)): `tysirai api` serves the service
+  functions on FastAPI with a token (extra `api`); `tysirai ui` opens a page that reads the
+  catalog, boards, runs, datasets, literature and jobs from it. Long commands run as jobs in
+  their own process, with state, log and cancel (`--max-jobs`).
+- Metric cards (#498, #501, #506, #509, #511, #523): every metric has a card (`metric/1`) with its
+  unit and range; protocols and boards read them; a dataset is scored through the scorer of its
+  family; a run records the card version of each metric (`metric_cards`), and a board refuses
+  runs scored with different versions of a card (#537). A verification dataset is scored through
+  the same table by family (#541).
+- Scorers of a pack (#572, closes #485): a metric card can name a scorer of a pack
+  (`scorer: package.module:function`), which returns one value per record; the age pack's
+  epsilon-error moved there. A run scored before a card version that only adds missing-answer
+  rules counts as the new version at full coverage (#569).
+- Runs record more (#519, #520, #522): the code of every shard (commit, dirty), the settings of
+  each shard, the terms of each dataset read, a leak check per training dataset
+  (`checked` or `unknown` with reasons), and the hash of the weights loaded by `tysirai.load`.
+- Evaluation progress (#464): progress lines, and batches saved as they are made; a rerun resumes.
+- Dataset governance (#519): a withdrawn dataset is refused unless allowed
+  (`--allow-withdrawn`), a deprecated one gives a warning; the trainer checks before it writes.
+- `val_on_test` in recipes and probes (#520): a validation split that is a test part of a
+  benchmark is refused unless set.
+- Board statistics (#560): a dataset card can name a cluster (`samples.cluster`: patient, subject,
+  slide or image, and a pattern on the sample id); intervals and rank groups then resample whole
+  clusters. `board.json` gives the unit of resampling of each dataset and says that no
+  multiple-comparison correction is applied; each row gives its coverage (answered and total).
+  On NIH ChestX-ray14 a patient bootstrap gives intervals about 1.4 times wider (#473). The
+  cards and boards adopt it in a later catalog version and edition.
+- Missing answers and multiple comparisons on boards (#568, decision 64): a missing answer is
+  scored as its card says (`wrong` for accuracy-type metrics, `lowest` for AUROC, AP, EER and
+  TAR@FAR, `excluded` for MAE and epsilon error; these cards are now version 2); a row below 95%
+  coverage of a dataset is shown unranked; rank groups use Holm's correction at a family-wise
+  level of 5%.
+- A run scored before version 2 of a card counts as version 2 on a protocol where it answered every
+  sample, when that version changed only the treatment of missing answers (card field
+  `same_when_answered`, #569). The published chest X-ray, histopathology, medical VQA and blink
+  runs stay valid; a run with a missing answer is refused and named.
+- Runs record the version of every installed direct dependency (#552).
+- Hashed sample ids (#566): a board specification can set `sample_ids: sha256`, so its published
+  predictions carry the SHA-256 of `<card name>/<sample id>`; `python -m tysirai.packs.age.ids`
+  gives the ids of a local copy. The age board adopts it in its next edition.
+- Age board (#564): the page shows the MAE of each age group per dataset (from the published
+  results); a protocol can name card layers (`by_layers`, such as gender and race) whose values
+  the run records and scores.
+- Training on several GPUs and machines (#574, closes #395 and #426): `tysirai train` under
+  `accelerate launch` with FSDP2 shards weights, gradients and optimizer state, writes whole
+  checkpoints and resumes exactly (1000 of 1000 steps equal after a kill on 2 GPUs); two
+  accelerate nodes give the steps of two processes on one machine. Runs on separate hosts are not
+  tested yet.
+- Feature cache in training (#570): a recipe can `freeze` its first nodes; their outputs are
+  computed once per row and cached on disk (5.4 times faster on a CPU test).
+- Per-sample views (#571): the VQA and single-label boards write `samples.json` (the hardest
+  samples, errors by type, confusion matrices), shown in a Samples tab of the Spaces; a sample is
+  listed only when the shown answers cannot give its label away.
+- Retina datasets (#573, catalog #32, closes #399): IDRiD (retinopathy and macular edema
+  grades) and RFMiD (release B, 28 labels) with cards, manifests, benchmarks, four protocols,
+  label readers, the pack page and its license page. The IDRiD card lists six pairs of
+  identical images, one of them across the train and test split.
+- Retina probes (#576, closes #400): linear probes of six encoders (RETFound MAE and DINOv2,
+  FLAIR, UrFound, DINOv2 and an ImageNet ViT) on the four retina protocols, with results on the
+  pack page. `probe/1` can select by `quadratic_kappa` and `auroc`; the feature cache handles
+  batches of images of different sizes.
+- Retina boards (#577, catalog #34, closes #401): four boards (IDRiD retinopathy and macular
+  edema grades, RFMiD 28 labels and disease risk), a static Space, a results page and the probe
+  staging script; snapshot `2026.1` on the Hub with 24 probes (links in the docs, #581).
+- CITATION.cff names the released version and its date, checked by a test (#578).
+- The default catalog is pinned to the version published with the release (`tysirai/catalog@v10`,
+  #580, #582), so a newer catalog with fields this release does not read never reaches its users;
+  `catalog: tysirai/catalog` follows the latest version. `scripts/catalog_check.py` checks the
+  pinned version.
+- Tests (#539): a snapshot of the public names that 1.0 freezes, tests for the refusals that had
+  none, and a CI job for the extras (audio, ui, mlflow, tflite, monitor).
+- Release checks (#535, #536): `scripts/catalog_check.py` compares the published catalog with the
+  submodule; the release workflow installs the wheel and requires a green CI run of main on the
+  tagged commit; a release checklist in `CONTRIBUTING.md`.
+- Tests: an independent oracle for the WIDER FACE AP (#556).
+- Docs: every extra on the installation page, and front pages that name every pack (#551);
+  environment variables (#505), dependencies and their licenses (#508), a first evaluation
+  that runs on a CPU and how to work offline (#540), links from the pack pages to
+  tysirai/examples (#510), a README in `examples/` that points to tysirai/examples (#483), three
+  fixes from the review of the v0.1.5 website (#467), the topic of the literature tool named by
+  its task id in the examples (#575), and the age board page saying that the sample ids of
+  snapshot 2026.1 are file names that hold labels (#557).
+- Retina: two baselines without retina data, DINOv2 ViT-L/14 and ImageNet ViT-L/16 (#468).
+
+### Changed
+
+- CLI (#558): `-h` is `--help`; an unknown `--device` stops before any work; a misspelled
+  node type or protocol gets close names; `doctor` runs without a stack and prints the versions;
+  a node argument that the constructor does not take fails validation; `render --out`;
+  `evaluate` prints each metric in the unit of its card (`hd95` and `quadratic_kappa` are no
+  longer multiplied by 100).
+- Models (#567): a misspelled model name gets up to three close names of the namespace (listed
+  only on that error); a name that differs only in case uses the cached folder of the model.
+- **`GraphModel.from_pretrained` defaults to `trust_code=False`** (#516), as `tysirai.load`,
+  `build`, `evaluate` and `train` already did; `validate`, `describe` and `render` (CLI, service,
+  HTTP) refuse a graph that names unregistered code unless `--trust-code` is given.
+- **Boards** (#520, #522): `test_overlap` is `null` when the overlap cannot be decided (a training
+  dataset of another name, or an unknown leak check), `false` only when every training dataset is
+  a declared part of the tested version. A board refuses a run whose weights differ from the
+  published ones, a run made from a dirty checkout, and rows that read different copies of one
+  dataset (for every kind of protocol).
+- Protocols are checked before a run starts (#520); the statistics of a board follow the family of
+  its protocol (#511).
+- Dependency floors (#533): torch 2.6 (pickle checkpoints load from there; below 2.10 they load
+  with a warning that names CVE-2026-24747), pillow 13.0, fsspec 2026.6, onnx 1.22, mlflow 3.18,
+  datasets 5.0.1, accelerate 1.15, filelock 4.3, typer 0.16, onnxscript 0.7 (`onnx`, `tflite`), safetensors 0.8, torchvision 0.23,
+  torchaudio 2.6, scikit-image 0.25. No locked version changes.
+- Evaluation (#559): the weights hash is kept on the model until a weight changes, the check of
+  a run folder is kept within a process, and the next batch is read while the model runs (256
+  JPEG images on a CPU: 1.75 s to 0.96 s).
+- CI (#555): a weekly job runs the unit tests on the lowest direct versions.
+- Locked versions (#565): torch 2.16, huggingface-hub 2.8, transformers 5.27.1 and 14 others;
+  supervision stays at 0.30 (0.34 removed `ByteTrack`). A checkpoint in the format of torch
+  before 1.6 loads on torch 2.16 through the restricted unpickler of torch. The Hub host asks for
+  the version tags of a repository once per download instead of twice.
+- The board build checks every field of a run record that it reads, and names the field of a
+  run it skips (#563); the run explorer takes the kind of a metric from its card.
+- HD95 is computed with scipy; the `seg` extra no longer installs MedPy (GPL-3.0) (#512).
+- Catalog and registry lookups read one card and resolve each copy root once (#534).
+- The Hugging Face publisher leaves `.gitattributes` to the Hub (#535).
+- CI (#513, #536): zoo cache key, Python 3.12, a coverage floor, a pinned DCO checkout; runs of
+  main are no longer cancelled.
+- Board Spaces take their colors and base styles from the shared style of tysirai.com (#579);
+  without it a page still works, unstyled in part.
+- Dependabot watches the Python dependencies of `uv.lock` (#489); soupsieve is updated (#504).
+
+### Fixed
+
+- A board whose two rows share no scored sample on a dataset stops with an error that names the
+  rows and the dataset (#560).
+- The face extra stays on OpenCV 5 in the lock, with a test: the face crops differ between
+  OpenCV 4.14 and 5.1 (#553).
+- Training tests the loss before the optimizer step and never saves weights that are not finite
+  (#515).
+- The executor releases a value after its last reader; `serve` runs the model in eval mode and
+  checks the inputs of a request (#514).
+- The HTTP API (#532): `/docs` and `/redoc` are gone (they loaded scripts from a CDN), and the
+  schema is at `/api/openapi.json`, behind the token; a body without `Content-Length` is refused
+  (411); `tysirai ui` opens the host it checked (`127.0.0.1`); the token file is created
+  restricted to the user. MCP refuses a network path (`\\host\share`) by its text, before
+  resolving it.
+- A FLOP count of 0 is not kept in the complexity cache (#533).
+- Windows: `job.json` is read again while another process replaces it (#521).
+- Small fixes (#538): the dataset license pages say where TysirAI hosts data, public text no longer
+  cites the design documents, the Space tabs wrap on phones, the rows of the `tysirai ui` page
+  work with the keyboard.
+
+- Age labels and `make_manifest.py --assign` match a release name that differs from the split
+  files in case, spaces or a broken JPEG suffix (`24_0_1_20170116220224657 .jpg` and
+  `44_1_4_20170116235150272.pg` of UTKFace): all 24,107 images of the UTKFace split files now
+  get a split and a label (#554, #562).
+
+### Removed
+
+- `LOWER_IS_BETTER` of the board specification: the direction of a metric comes from its card
+  (#501).
+- 61 modules that held only a docstring, and the empty extras (#518).
+
+### Catalog
+
+- `tysirai/catalog@v7` on the Hub: the chest X-ray, medical VQA, histopathology and blink
+  protocols and boards are now reachable from a PyPI install (v6 stays published, but its manifest
+  does not match the `.gitattributes` the Hub wrote, so it fails its check; use v7 or later).
+- The CACD card says that the file names hold the age and the name of the person (catalog #31).
+- Age board edition 2 (catalog #38, closes #473, #542, #543, #544): subject clusters on the
+  FG-NET, CACD and AgeDB cards, so their intervals resample whole people; `age/utkface@v2` and
+  `age/appa-real@v2` with the MAE by gender and race (`age/agedb@v2` by gender); the age board on
+  the v2 protocols with hashed sample ids. All rows were run again on the official releases,
+  which also scores the two UTKFace images of folder 3 left out of snapshot `2026.1`
+  (snapshot `2026.2` of the board, docs and Space #582).
+
 ## [0.1.5] - 2026-12-22
 
 A finishing release (TYSIR decision 58): no new topic. Chest X-ray and medical VQA are finished,
