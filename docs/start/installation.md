@@ -22,6 +22,7 @@ pip install "tysirai[vision,text]"    # STR models and str/benchmark@v1
 | `text` | rapidfuzz | the text metrics of the STR protocols |
 | `face` | OpenCV (4.14 or 5), onnxruntime, SciPy | the face nodes (detection, alignment) and the WIDER FACE labels |
 | `seg` | scipy, Pillow | HD95 of the segmentation metrics and the ISIC label reader |
+| `matlab` | h5py, Pillow | the MATLAB v7.3 slice files of the Figshare brain tumor dataset ([brain pack](../packs/brain/index.md)) |
 | `tracking` | supervision | face tracking in the [face demo](../packs/face/demo.md) |
 | `cxr` | scikit-learn, scikit-image, torchvision, Pillow, timm, transformers | the [chest X-ray pack](../packs/cxr/index.md): multi-label AUROC, the TorchXRayVision resizer, BiomedCLIP, CheXzero |
 | `audio` | scikit-learn, soundfile, SpeechBrain, torchaudio, transformers | the speaker models and kinship heads of the [voice pack](../packs/voice/index.md) |

@@ -19,6 +19,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [fiftyone](https://github.com/voxel51/fiftyone) | Apache; Apache Software License | ui |
 | [filelock](https://github.com/tox-dev/filelock) | MIT | core |
 | [fsspec](https://github.com/fsspec/filesystem_spec) | BSD-3-Clause | core |
+| [h5py](https://www.h5py.org/) | BSD-3-Clause | matlab |
 | [httpx](https://github.com/encode/httpx) | BSD-3-Clause | dev |
 | [huggingface_hub](https://github.com/huggingface/huggingface_hub) | Apache Software License; Apache-2.0 | core |
 | [mcp](https://modelcontextprotocol.io) | MIT; MIT License | mcp |
@@ -31,7 +32,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [opencv-python-headless](https://github.com/opencv/opencv-python) | Apache 2.0; Apache Software License | face |
 | [packaging](https://github.com/pypa/packaging) | Apache-2.0 OR BSD-2-Clause | core |
 | [picklescan](https://github.com/mmaitre314/picklescan) | MIT License | core |
-| [pillow](https://python-pillow.org) | MIT-CMU | vision, seg, cxr, video, vlm, train, mcp |
+| [pillow](https://python-pillow.org) | MIT-CMU | vision, seg, matlab, cxr, video, vlm, train, mcp |
 | [platformdirs](https://github.com/tox-dev/platformdirs) | MIT | core |
 | [pre_commit](https://github.com/pre-commit/pre-commit) | MIT | dev |
 | [pydantic](https://github.com/pydantic/pydantic) | MIT | core |

@@ -12,10 +12,12 @@ media and layer names of the card, and `sample_id` follows the card rule (`{spli
 Three formats are read: `parquet`, `image-folder` (one image per file) and `records`. The
 labels of a folder of images come from the label reader that its variant names (`labels`),
 registered by a pack with `register_labels`: a function of the copy folder and the image files
-that returns the fields of each image. A `records` copy has its rows given by the records
-reader that its variant names (`labels`), registered with `register_records`: a function of
-the copy folder and the files of the split that returns one row per sample (a question about
-an image, for example), whose image fields are files of the split; `sample_id` is
+that returns the fields of each image; for a file that is not an image file (a MATLAB slice,
+for example) it also gives the decoded image under the column of the image. A `records` copy
+has its rows given by the records reader that its variant names (`labels`), registered with
+`register_records`: a function of the copy folder and the files of the split that returns one
+row per sample (a question about an image, for example), whose image fields are files of the
+split; `sample_id` is
 `{split}/{row}`. Audio media of a parquet copy are given undecoded
 (`{"bytes", "path"}`); `tysirai.data.audio.decode_audio` reads them.
 
@@ -53,7 +55,8 @@ __all__ = [
 ]
 
 LabelReader = Callable[[Path, list[str]], dict[str, dict[str, Any]]]
-"""`(copy folder, image files) -> {file: {field: value}}`, one entry per image file."""
+"""`(copy folder, image files) -> {file: {field: value}}`, one entry per image file; a value
+under the column of an image (a PIL image) replaces the file as the image."""
 _label_readers: dict[str, LabelReader] = {}
 RecordsReader = Callable[[Path, list[str]], list[dict[str, Any]]]
 """`(copy folder, files of the split) -> rows`, each `{column: value}`; an image column holds
@@ -263,7 +266,8 @@ def _read_images(source: SplitSource, paths: list[Path]) -> Any:
     }
     for name, column in variant.columns.items():
         if name in card.samples.media:
-            columns[name] = [str(p) for p in paths]
+            given = [labels.get(rel, {}).get(column) for rel in rels]
+            columns[name] = [str(p) if g is None else g for g, p in zip(given, paths, strict=True)]
         else:
             columns[name] = [labels.get(rel, {}).get(column) for rel in rels]
     data = datasets.Dataset.from_dict(columns)

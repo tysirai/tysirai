@@ -3,7 +3,7 @@
 TysirAI is a research framework organized in domain packs. One model graph is trained,
 evaluated, composed into end-to-end stacks and compared on leaderboards. The packs cover scene
 text recognition (STR), age estimation, face detection, chest X-ray, medical visual question
-answering, histopathology and retina, with voice, skin lesion segmentation and blink parked;
+answering, histopathology, retina and brain MRI, with voice, skin lesion segmentation and blink parked;
 [Stability](reference/stability.md), Section 5, gives the status of each pack.
 
 ## Getting started
@@ -57,6 +57,7 @@ answering, histopathology and retina, with voice, skin lesion segmentation and b
 - [Medical VQA](packs/medvqa/index.md): vision-language models on VQA-RAD and SLAKE.
 - [Histopathology](packs/histo/index.md): Midnight-12k, TIAToolbox, QuiltNet and the probes of the gated pathology encoders.
 - [Retina](packs/retina/index.md): FLAIR, RETFound and UrFound as encoders; the IDRiD and RFMiD protocols.
+- [Brain MRI](packs/brain/index.md): tumor type on 2D MRI slices; the Figshare brain tumor dataset by patient.
 - [Skin lesion segmentation](packs/seg/index.md): binary masks of skin lesions on the ISIC releases of 2016, 2017 and 2018.
 - [Eye blink detection](packs/blink/index.md): short video clips of one eye classified as blink or no blink.
 
@@ -77,6 +78,7 @@ answering, histopathology and retina, with voice, skin lesion segmentation and b
 - [Medical VQA dataset licenses](packs/medvqa/dataset-licenses.md): the terms of the medical vqa datasets, from their catalog cards.
 - [Histopathology dataset licenses](packs/histo/dataset-licenses.md): the terms of the histopathology datasets, from their catalog cards.
 - [Retina dataset licenses](packs/retina/dataset-licenses.md): the terms of the retina datasets, from their catalog cards.
+- [Brain MRI dataset licenses](packs/brain/dataset-licenses.md): the terms of the brain MRI datasets, from their catalog cards.
 - [Skin lesion segmentation dataset licenses](packs/seg/dataset-licenses.md): the terms of the skin lesion segmentation datasets, from their catalog cards.
 - [Eye blink dataset licenses](packs/blink/dataset-licenses.md): the terms of the eye blink datasets, from their catalog cards.
 
