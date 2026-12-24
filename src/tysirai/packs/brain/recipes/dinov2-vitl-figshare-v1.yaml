@@ -1,0 +1,24 @@
+# Linear probe of DINOv2-ViT-L on the Figshare brain tumor dataset (#586): trained on folds 2 to 5 of
+# cvind.mat, C chosen by balanced accuracy on 10% of their patients, scored on fold 1 with the
+# protocol brain/figshare-v1.
+recipe: probe/1
+model: tysirai/DINOv2-ViT-L@v1
+features: enc:features
+data:
+  train:
+  - {dataset: tysirai/Figshare-Brain-Tumor-Cls@v1, split: fold2}
+  - {dataset: tysirai/Figshare-Brain-Tumor-Cls@v1, split: fold3}
+  - {dataset: tysirai/Figshare-Brain-Tumor-Cls@v1, split: fold4}
+  - {dataset: tysirai/Figshare-Brain-Tumor-Cls@v1, split: fold5}
+  val: []
+  media: image
+  target: tumor
+classes: 3
+C: [0.00001, 0.0001, 0.001, 0.01, 0.1, 1.0, 10.0]
+select: balanced_accuracy
+holdout: 0.1
+holdout_group: '^([^/]+)/'  # the patient: the folder of the slice
+max_iter: 1000
+seed: 0
+task: medical/classification/multiclass  # the task of the protocol brain/figshare
+batch_size: 32

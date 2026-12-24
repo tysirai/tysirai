@@ -21,10 +21,14 @@ Built on: h5py (the `matlab` extra), numpy, Pillow.
 
 from __future__ import annotations
 
+from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from tysirai.core.taxonomy import register_taxonomy
 from tysirai.data.loaders import register_labels
+
+register_taxonomy(files("tysirai.packs.brain") / "taxonomy.yaml")
 
 __all__ = ["TUMORS", "read_figshare", "read_slice"]
 

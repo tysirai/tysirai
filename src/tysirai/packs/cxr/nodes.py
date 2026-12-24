@@ -299,7 +299,8 @@ class CLIPVision(Node):
     """The image encoder of an open_clip model with a timm trunk: normalized `(B, D)`."""
 
     inputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", 3, "H", "W")}
-    outputs: ClassVar[dict[str, Port]] = {"embeddings": Tensor("B", "D")}
+    # tagged so that an encoder graph can publish the embedding as its `features` (brain pack)
+    outputs: ClassVar[dict[str, Port]] = {"embeddings": Tensor("B", "D", semantic="features")}
     sizes: ClassVar[dict[str, str]] = {"D": "embed_dim"}
 
     def __init__(self, model: str = "vit_base_patch16_224", embed_dim: int = 512) -> None:
