@@ -341,7 +341,10 @@ function groupTable(rows, dataset, grouping) {
       return { text: `${v.mae.toFixed(2)} (${v.n})`, value: v.mae };
     }),
   ]);
-  return { headers: ["Model", ...names], rows: cells };
+  // a layer whose values are codes (UTKFace race 0 to 4) is shown with the names of the card
+  const layer = grouping === AGE_GROUPS ? null : grouping.slice("layer:".length);
+  const shown = (space().layerValueNames || {})[layer] || {};
+  return { headers: ["Model", ...names.map((g) => shown[g] || g)], rows: cells };
 }
 
 const X_AXES = {

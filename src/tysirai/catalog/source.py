@@ -4,7 +4,7 @@ The core catalog (dataset cards and their manifests, protocols, boards and the g
 configurations of the zoo) is not part of the package. It is the published item
 `tysirai/catalog`, fetched through the configured hosts like a model, or a local folder:
 
-    catalog: tysirai/catalog@v9         # default: the version this release was built for
+    catalog: tysirai/catalog@v10         # default: the version this release was built for
     catalog: tysirai/catalog            # the latest version, kept until a refresh
     catalog: tysirai/catalog@v3         # another pinned version
     catalog: file:///path/to/catalog    # a local folder, for example a clone of the repository
@@ -43,7 +43,7 @@ __all__ = [
     "status",
 ]
 
-DEFAULT_CATALOG = "tysirai/catalog@v9"
+DEFAULT_CATALOG = "tysirai/catalog@v10"
 """The catalog this release was built for; the release pull request moves it (CONTRIBUTING.md)."""
 MARKER = "catalog.yaml"
 STATE_FILE = "catalog.json"
