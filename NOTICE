@@ -269,9 +269,26 @@ This product includes software ported from the following projects:
 
 This product includes icon artwork from the following project:
 
-- Rune Icons (https://runeicons.com, https://github.com/Runeicons/runeicons)
-  Copyright (c) 2026 Rune Icons Team
-  The icons are licensed under the Apache License, Version 2.0.
-  Used in src/tysirai/ui/index.html (nine outline icons of public/normal/: layout-grid,
-  chart-bar, activity, folder, book-bookmark, link, link-2, search, play), with the stroke
-  color set to the color of the text and the size to 16 pixels.
+- Lucide (https://lucide.dev, https://github.com/lucide-icons/lucide), version 1.96.0
+  Copyright (c) 2026 Lucide Icons and Contributors
+  Licensed under the ISC License:
+
+  Permission to use, copy, modify, and/or distribute this software for any purpose with or
+  without fee is hereby granted, provided that the above copyright notice and this permission
+  notice appear in all copies.
+
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS
+  SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL
+  THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY
+  DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF
+  CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE
+  OR PERFORMANCE OF THIS SOFTWARE.
+
+  Three of the icons (link, search, and link-horizontal under its earlier name link-2) are
+  derived from the Feather project:
+  Copyright (c) 2013-present Cole Bemis
+  Licensed under the MIT License (the permission notice is the one given above for
+  crnn.pytorch, with this copyright line).
+
+  Used in src/tysirai/ui/index.html (nine icons: layout-grid, chart-bar, activity, folder,
+  book-bookmark, link, link-horizontal, search, play), with the size set to 16 pixels.
