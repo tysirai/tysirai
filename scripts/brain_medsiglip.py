@@ -230,7 +230,7 @@ def stage_zeroshot(staging: str) -> None:
             embeds = torch.nn.functional.normalize(embeds, dim=-1)
         text.append(torch.nn.functional.normalize(embeds.mean(0), dim=-1))
     text_t = torch.stack(text)
-    scale = reference.logit_scale.detach().exp()
+    scale = reference.logit_scale.detach().exp().reshape(())  # stored as one value, (1,)
     model = GraphModel(zeroshot_graph(vision, text_t.shape[1]))
     head = model.executor.node("head")
     head.text.copy_(text_t)
