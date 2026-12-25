@@ -23,6 +23,9 @@ class HostError(RuntimeError):
 class NotFoundError(HostError, LookupError):
     """The name or version does not exist on the host."""
 
+    note: str = ""
+    """What the host adds to the miss for the user, for example that it may be a refusal."""
+
 
 class VersionExistsError(HostError):
     """A version is frozen: it cannot be published twice."""

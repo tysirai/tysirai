@@ -380,3 +380,36 @@ def test_a_damaged_cached_file_is_read_from_the_host(
     folder = host.fetch(v1)
     (folder / "config.json").write_text("damaged", encoding="utf-8")
     assert host.read_file(v1, "config.json") == b'{"a": 1}'
+
+
+def test_a_refused_lookup_is_asked_once_more(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.hosts import huggingface
+
+    monkeypatch.setattr(huggingface, "_RETRY_WAIT", 0)
+    host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    listed, refused = hub.list_repo_refs, [True]
+
+    def refs(repo: str) -> Any:  # the Hub answers a refused request like a missing repository
+        if refused.pop() if refused else False:
+            raise _err(RepositoryNotFoundError, f"{repo} not found")
+        return listed(repo)
+
+    monkeypatch.setattr(hub, "list_repo_refs", refs)
+    assert host.resolve("tysirai/toy").version == "v1"
+
+
+def test_a_miss_without_a_token_names_the_token(
+    host: HuggingFaceHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.hosts import huggingface
+
+    monkeypatch.setattr(huggingface, "_RETRY_WAIT", 0)
+    monkeypatch.setattr(huggingface, "get_token", lambda: None)
+    with pytest.raises(NotFoundError, match="HF_TOKEN"):
+        resolve("tysirai/absent", None, [host])
+    monkeypatch.setattr(huggingface, "get_token", lambda: "a-token")
+    with pytest.raises(NotFoundError) as miss:
+        resolve("tysirai/absent", None, [host])
+    assert "HF_TOKEN" not in str(miss.value)

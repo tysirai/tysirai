@@ -14,3 +14,6 @@ TysirAI reads six environment variables. Each one replaces a default or a settin
 
 The variables of the libraries below TysirAI keep their meaning, for example `HF_TOKEN`,
 `HF_HOME` and `HF_HUB_OFFLINE` for the Hugging Face Hub, and `MLFLOW_TRACKING_URI` for MLflow.
+Public models and the catalog are read without a token, but the Hub limits requests without one
+and can then answer as if the repository did not exist. A token raises that limit (`HF_TOKEN`, a
+read token is enough).

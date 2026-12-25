@@ -53,6 +53,7 @@ def resolve(repo: str, version: str | None, stores: list[Store]) -> tuple[Store,
     """Resolve `repo@version` on the first host, in order, that has it."""
     tried = []
     hints = []
+    notes = []
     for store in stores:
         try:
             return store, store.resolve(repo, version)
@@ -61,6 +62,8 @@ def resolve(repo: str, version: str | None, stores: list[Store]) -> tuple[Store,
             hint = str(exc).partition("; did you mean ")[2]
             if hint:
                 hints.append(hint.rstrip("?"))
+            if exc.note:
+                notes.append(exc.note)
     wanted = f"{repo}@{version}" if version else repo
     found = f"; did you mean {', '.join(hints)}?" if hints else ""
-    raise NotFoundError(f"{wanted} not found on the hosts {tried}{found}")
+    raise NotFoundError(f"{wanted} not found on the hosts {tried}{found}{''.join(notes)}")
