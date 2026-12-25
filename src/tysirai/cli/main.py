@@ -687,12 +687,12 @@ def runs_list(
         typer.echo(json.dumps(rows, indent=2))
         return
     table = Table("Run", "Model", "Protocol", "Limit", "Device", "Finished")
-    for r in rows:
+    for r in rows:  # a run keeps no local path, so a model read from a folder has no name
         if "error" in r:
             table.add_row(escape(r["id"]), f"[bold red]{escape(r['error'])}[/]", "", "", "", "")
             continue
         table.add_row(
-            escape(r["id"]), escape(str(r["model"])), escape(r["protocol"]),
+            escape(r["id"]), escape(r["model"] or "local model"), escape(r["protocol"]),
             escape(str(r["limit"] or "")), escape(r["device"]), escape(r["finished"]),
         )  # fmt: skip
     console.print(table)
