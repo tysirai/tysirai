@@ -121,7 +121,7 @@ tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --device cuda
 tysirai leaderboard build str --out board/
 ```
 
-`leaderboard build` reads the runs of your store, checks one run per model, and writes the rows with their confidence intervals ([leaderboards](../../reference/leaderboards.md)). The data is part of the run id: a copy with other files gives another run, which the board does not take.
+`leaderboard build` reads the runs of your store and writes the rows with their confidence intervals ([leaderboards](../../reference/leaderboards.md)). It needs one run of every model of the board, 30 for `str`, and stops with the list of the missing ones. For a board of your own models, copy [boards/str.yaml](https://github.com/tysirai/catalog/blob/main/boards/str.yaml), keep the models you ran under `models`, and give the file in place of `str`. The data is part of the run id: a copy with other files gives another run, which the board does not take.
 
 ## 5. Results
 
