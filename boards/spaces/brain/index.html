@@ -122,11 +122,14 @@
       <li><strong>Rows.</strong> Each row is a model of the <code>tysirai</code> organization at a
         pinned version. Its run must use exactly the published files of that version, the
         protocol with the same content, and every slice of the test fold.</li>
-      <li><strong>Models.</strong> Four are a frozen encoder with a linear head (a logistic
+      <li><strong>Models.</strong> Six are a frozen encoder with a linear head (a logistic
         regression, recipe <code>probe/1</code>) fitted on folds 2 to 5; the regularization is
-        chosen on 10% of their patients. Two encoders were pretrained on medical images
-        (BiomedCLIP, RAD-DINO); two are baselines pretrained without them (DINOv2 ViT-L, a
-        supervised ViT-L on ImageNet). The fifth is BiomedCLIP zero-shot, one prompt per class.
+        chosen on 10% of their patients. Four encoders were pretrained on medical images
+        (MedSigLIP, BiomedCLIP, RAD-DINO, RadImageNet ResNet-50); two are baselines pretrained
+        without them (DINOv2 ViT-L, a supervised ViT-L on ImageNet). Two are zero-shot
+        (BiomedCLIP, MedSigLIP), one prompt per class. MedSigLIP reads the gated weights of
+        <code>google/medsiglip-448</code>; its pretraining includes CT and MRI slices that its
+        card does not list, so whether Figshare slices are among them is not known.
         The resizing and normalization are part of each model, fixed by its card.</li>
       <li><strong>Training data.</strong> The last column lists the training datasets of each
         model, as its card states them. A row is marked &dagger; when its training data may
