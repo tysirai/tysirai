@@ -36,7 +36,6 @@ from __future__ import annotations
 
 import random
 from collections.abc import Iterator
-from dataclasses import dataclass
 from typing import Any, ClassVar
 
 import numpy as np
@@ -48,6 +47,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, register_tag
 from tysirai.packs.voice.speakers import EMBEDDING
+from tysirai.train.pairs import Triplets
 
 REPRESENTATION = register_tag("kinship.representation")
 _IN = Tensor("B", "D", semantic=EMBEDDING)
@@ -63,20 +63,6 @@ __all__ = [
     "entailment_energy",
     "poincare_distance",
 ]
-
-
-@dataclass
-class Triplets:
-    """Training triplets: embeddings `(N, D)` and integer codes `(N,)`, one row per
-    (positive, negative) pair, in the order of the training file."""
-
-    parent: torch.Tensor
-    child: torch.Tensor
-    negative: torch.Tensor
-    parent_gender: torch.Tensor
-    child_gender: torch.Tensor
-    parent_language: torch.Tensor
-    child_language: torch.Tensor
 
 
 # Poincare ball (hyperbolic.py)

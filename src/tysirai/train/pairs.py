@@ -37,6 +37,7 @@ import hashlib
 import io
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -44,10 +45,24 @@ import torch
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
-__all__ = ["PairsRecipe", "is_pairs_recipe", "train_pairs"]
+__all__ = ["PairsRecipe", "Triplets", "is_pairs_recipe", "train_pairs"]
 
 COLUMNS = ("left", "right", "negative", "left_gender", "right_gender",
            "left_language", "right_language")  # fmt: skip
+
+
+@dataclass
+class Triplets:
+    """Training triplets: embeddings `(N, D)` and integer codes `(N,)`, one row per
+    (positive, negative) pair, in the order of the training file."""
+
+    parent: torch.Tensor
+    child: torch.Tensor
+    negative: torch.Tensor
+    parent_gender: torch.Tensor
+    child_gender: torch.Tensor
+    parent_language: torch.Tensor
+    child_language: torch.Tensor
 
 
 class _Strict(BaseModel):
@@ -132,7 +147,6 @@ def train_pairs(
     from tysirai.data.loaders import read_split, resolve_split
     from tysirai.eval.evaluator import _embed_clips, _embedded
     from tysirai.eval.protocol import Protocol, load_protocol
-    from tysirai.packs.voice.kinship import Triplets
 
     say = progress or (lambda message: None)
     recipe = recipe if isinstance(recipe, PairsRecipe) else PairsRecipe.load(recipe)

@@ -35,7 +35,7 @@ import torch
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
-from tysirai.packs.histo.nodes import _MAX_BIN, _HubEncoder, _timm_kwargs, _timm_vit
+from tysirai.nodes.hub import MAX_BIN, HubEncoder, timm_kwargs, timm_vit
 
 __all__ = ["FLAIRPreprocess", "FLAIRVision", "RETFound"]
 
@@ -87,7 +87,7 @@ _KEYS = ("model", "teacher")
 
 
 @register_node("retina.RETFound@1", roles={"backbone": "vit"})
-class RETFound(_HubEncoder):
+class RETFound(HubEncoder):
     """A timm vision transformer (`arch`, `args`) with the weights of the RETFound checkpoint
     `file` (`.pth`) of the Hub repository `model` at `revision`, under `key` of the checkpoint;
     `sha256` is the SHA-256 of the file. The features are float32 whatever the `dtype` of the
@@ -108,11 +108,11 @@ class RETFound(_HubEncoder):
             raise ValueError(f"file must be a RETFound .pth checkpoint, not {file!r}")
         if key not in _KEYS:
             raise ValueError(f"key must be one of {list(_KEYS)}, not {key!r}")
-        # _HubEncoder takes .bin or .safetensors: a .pth is the same pickle format as .bin
+        # HubEncoder takes .bin or .safetensors: a .pth is the same pickle format as .bin
         super().__init__(model, revision, file[: -len(".pth")] + ".bin", sha256, dtype)
         self.file, self.key = file, key
         self.arch, self.args = arch, dict(args or {})
-        _timm_kwargs(arch, self.args)  # checks the arguments now; the network is built by load
+        timm_kwargs(arch, self.args)  # checks the arguments now; the network is built by load
 
     def weights(self) -> dict[str, torch.Tensor]:
         """The state dict under `key`; the training arguments saved with the MAE checkpoints
@@ -121,10 +121,10 @@ class RETFound(_HubEncoder):
         from tysirai.models.safety import load_checkpoint
 
         path = fetch_hub(self.model_id, self.revision, self.file, self.sha256)
-        return load_checkpoint(path, key=self.key, module=True, max_bytes=_MAX_BIN)
+        return load_checkpoint(path, key=self.key, module=True, max_bytes=MAX_BIN)
 
     def build(self, weights: Any) -> torch.nn.Module:
-        net = _timm_vit(self.arch, self.args)
+        net = timm_vit(self.arch, self.args)
         net.load_state_dict(_converted(weights, net), strict=True)
         return net
 
