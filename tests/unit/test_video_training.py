@@ -374,6 +374,8 @@ def test_a_resume_refuses_changed_ids_files(tmp_path: Path, monkeypatch: Any) ->
     Path("val.txt").write_text("clip/1\n", encoding="utf-8")
     train(recipe, out, device="cpu", resume=True)
     assert json.loads((out / "train.json").read_text(encoding="utf-8"))["ids"] == hashes
+    record = json.loads((out / "model" / "training.json").read_text(encoding="utf-8"))
+    assert record["data"] == [{**split, "ids": hashes["train.txt"]}]  # for the leak check
 
 
 def test_an_undefined_score_is_written_as_null(tmp_path: Path, monkeypatch: Any) -> None:
