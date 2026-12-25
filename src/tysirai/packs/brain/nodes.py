@@ -87,7 +87,7 @@ class HubSigLIPVision(HubEncoder):
             for key in f.keys():  # noqa: SIM118  (safe_open has no iterator)
                 if key.startswith("vision_model."):
                     out[key.removeprefix("vision_model.")] = f.get_tensor(key)
-                elif not key.startswith(("text_model.", "logit_scale", "logit_bias")):
+                elif not key.startswith("text_model.") and key not in ("logit_scale", "logit_bias"):
                     raise ValueError(f"{self.model_id}: unexpected key {key}")
         return out
 

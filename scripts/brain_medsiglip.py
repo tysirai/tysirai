@@ -10,7 +10,9 @@ AI Developer Foundations terms, so the files must be in the Hub cache, or the to
 accepted the terms must be set.
 
 1. `encoder` writes `MedSigLIP-448`: `histo.Preprocess@1` (448 x 448, bicubic, `(x - 127.5) /
-   127.5`, as the `SiglipImageProcessor` of the repository) and the vision tower. The pixels of 8
+   127.5`) and the vision tower. On square images this is the `SiglipImageProcessor` of the
+   repository; on others `histo.Preprocess@1` crops the center and the processor does not (the
+   slices of Figshare are square). The pixels of 8
    synthetic square images must agree with those of the processor within `PIXELS` (the two
    bicubic resizes round differently), and the features must equal `get_image_features` of
    `SiglipModel` (transformers) on our pixels.
@@ -189,8 +191,11 @@ def stage_encoder(staging: str) -> None:
                 "The weights are not hosted by TysirAI: the graph reads model.safetensors of "
                 f"{REPO} at commit {REVISION} and checks its SHA-256. The repository is gated: "
                 "each user accepts the Health AI Developer Foundations terms on the Hub.",
-                f"Input: the image resized to {SIZE} x {SIZE} (bicubic, Pillow) and scaled as "
-                "(x - 127.5) / 127.5, as the SiglipImageProcessor of the repository. The README "
+                f"Input: the shorter side resized to {SIZE} (bicubic, Pillow), the center "
+                f"{SIZE} x {SIZE} cropped, and scaled as (x - 127.5) / 127.5. On a square image "
+                "this is what the SiglipImageProcessor of the repository does; on another image "
+                "the processor resizes the whole image to a square instead, without a crop. The "
+                "slices of Figshare are square. The README "
                 "resizes with tf.image.resize (bilinear, no antialiasing) to reproduce its own "
                 "results; TysirAI has no TensorFlow and uses the resize of the processor, which "
                 "the README names as the other way.",

@@ -155,6 +155,7 @@ def test_the_siglip_node_reads_the_vision_tower_of_a_whole_siglip_file(
         normed = HubSigLIPVision("org/siglip", "0" * 40, "model.safetensors", "0" * 64, vision,
                                  normalize=True)(pixels=pixels)["features"]  # fmt: skip
         assert torch.allclose(normed.norm(dim=-1), torch.ones(2))
-    save_file({"other.weight": torch.zeros(1)}, file)
-    with pytest.raises(ValueError, match=r"unexpected key other\.weight"):
-        HubSigLIPVision("org/siglip", "0" * 40, "model.safetensors", "0" * 64, vision).weights()
+    for key in ("other.weight", "logit_scale_old"):
+        save_file({key: torch.zeros(1)}, file)
+        with pytest.raises(ValueError, match=f"unexpected key {key}"):
+            HubSigLIPVision("org/siglip", "0" * 40, "model.safetensors", "0" * 64, vision).weights()
