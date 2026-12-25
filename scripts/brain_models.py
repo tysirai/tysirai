@@ -48,7 +48,8 @@ PROBE_TOLERANCES = {
 }  # float32: the device changes the last digits; a label flips only at a near tie
 ZERO_SHOT = "tysirai/BiomedCLIP-ZeroShot-CXR@v2"
 RECIPES = {"DINOv2-ViT-L": "dinov2-vitl", "ViT-L-IN21k": "vitl-in21k", "RAD-DINO": "rad-dino",
-           "BiomedCLIP": "biomedclip", "RadImageNet-ResNet50": "radimagenet-resnet50"}  # fmt: skip
+           "BiomedCLIP": "biomedclip", "RadImageNet-ResNet50": "radimagenet-resnet50",
+           "MedSigLIP-448": "medsiglip-448"}  # fmt: skip
 RADIMAGENET_SHA256 = "08629f7e7bd3e29b8ee9522ca3f65ce4d010a7ddf74f0ea3c7e3f3d0bbab0734"
 """`RadImageNet_pytorch/ResNet50.pt` of the PyTorch release of BMEII-AI/RadImageNet (the Google
 Drive file of its README, checked on 2026-12-25; the same bytes as `ResNet50.pt` of

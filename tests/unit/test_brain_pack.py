@@ -126,3 +126,35 @@ def test_the_radimagenet_encoder_graph_builds() -> None:
     from tysirai.core.graph import Graph
 
     assert Graph.build(script().radimagenet_graph()) is not None
+
+
+def test_the_siglip_node_reads_the_vision_tower_of_a_whole_siglip_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import torch
+    from safetensors.torch import save_file
+
+    transformers = pytest.importorskip("transformers")
+    from tysirai.packs.brain.nodes import HubSigLIPVision
+
+    vision = {"hidden_size": 32, "intermediate_size": 64, "num_hidden_layers": 1,
+              "num_attention_heads": 2, "image_size": 28, "patch_size": 14}  # fmt: skip
+    text = {"hidden_size": 32, "intermediate_size": 64, "num_hidden_layers": 1,
+            "num_attention_heads": 2, "vocab_size": 50, "max_position_embeddings": 8}  # fmt: skip
+    config = transformers.SiglipConfig(text_config=text, vision_config=vision)
+    reference = transformers.SiglipModel(config).eval()
+    file = tmp_path / "model.safetensors"
+    save_file({k: v.contiguous() for k, v in reference.state_dict().items()}, file)
+    monkeypatch.setattr("tysirai.hosts.pinned.fetch_hub", lambda *a, **k: file)
+    node = HubSigLIPVision("org/siglip", "0" * 40, "model.safetensors", "0" * 64, vision).eval()
+    pixels = torch.rand(2, 3, 28, 28)
+    with torch.no_grad():
+        expected = reference.get_image_features(pixel_values=pixels)
+        expected = getattr(expected, "pooler_output", expected)  # newer transformers
+        assert torch.allclose(node(pixels=pixels)["features"], expected, atol=1e-6)
+        normed = HubSigLIPVision("org/siglip", "0" * 40, "model.safetensors", "0" * 64, vision,
+                                 normalize=True)(pixels=pixels)["features"]  # fmt: skip
+        assert torch.allclose(normed.norm(dim=-1), torch.ones(2))
+    save_file({"other.weight": torch.zeros(1)}, file)
+    with pytest.raises(ValueError, match=r"unexpected key other\.weight"):
+        HubSigLIPVision("org/siglip", "0" * 40, "model.safetensors", "0" * 64, vision).weights()
