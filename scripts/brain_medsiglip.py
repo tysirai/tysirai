@@ -11,8 +11,9 @@ accepted the terms must be set.
 
 1. `encoder` writes `MedSigLIP-448`: `histo.Preprocess@1` (448 x 448, bicubic, `(x - 127.5) /
    127.5`, as the `SiglipImageProcessor` of the repository) and the vision tower. The pixels of 8
-   synthetic square images must equal those of the processor, and the features must equal
-   `get_image_features` of `SiglipModel` (transformers) on those pixels.
+   synthetic square images must agree with those of the processor within `PIXELS` (the two
+   bicubic resizes round differently), and the features must equal `get_image_features` of
+   `SiglipModel` (transformers) on our pixels.
 2. `zeroshot` writes `MedSigLIP-ZeroShot-Brain`: the encoder and `histo.ZeroShot@1` over one
    normalized text embedding per class, with the logit scale of the model (the softmax of the
    README does not depend on the logit bias). The probabilities must equal the softmax of
@@ -24,8 +25,8 @@ The README of the repository resizes with `tf.image.resize` to reproduce its own
 names the resize of the processor as the other way; TysirAI has no TensorFlow, so the graph uses
 the resize of the processor.
 
-Built on: transformers (SigLIP, check), sentencepiece (the prompts), torch, the nodes of `tysirai.packs.brain` and
-`tysirai.packs.histo`.
+Built on: transformers (SigLIP, check), sentencepiece (the prompts), torch, the nodes of
+`tysirai.packs.brain` and `tysirai.packs.histo`.
 """
 
 from __future__ import annotations
@@ -48,6 +49,8 @@ SIZE = 448
 TOKENS = 64
 TOLERANCE = 1e-4
 """On the features and the probabilities, against transformers (float32, same pixels)."""
+PIXELS = 2 / 127.5 + 1e-6
+"""Two gray levels: on the 8 images, 0.3% of the values differ from the processor, by 1 or 2."""
 LICENSES = {
     "code": "Apache-2.0 (transformers)",
     "weights": "Health AI Developer Foundations terms of use",
@@ -136,8 +139,8 @@ def _check_pixels(model: Any, processor: Any, images: torch.Tensor) -> torch.Ten
     theirs = processor(images=[i.permute(1, 2, 0).numpy() for i in images],
                        return_tensors="pt")["pixel_values"]  # fmt: skip
     gap = float((pixels - theirs).abs().max())
-    if gap > TOLERANCE:
-        raise SystemExit(f"the pixels differ from the processor of {REPO}: {gap}")
+    if gap > PIXELS:
+        raise SystemExit(f"the pixels differ from the processor of {REPO}: {gap * 127.5} levels")
     return pixels
 
 
@@ -185,9 +188,11 @@ def stage_encoder(staging: str) -> None:
                 "resizes with tf.image.resize (bilinear, no antialiasing) to reproduce its own "
                 "results; TysirAI has no TensorFlow and uses the resize of the processor, which "
                 "the README names as the other way.",
-                "Fidelity: on 8 synthetic square images the pixels equal those of the processor "
-                "and the features equal SiglipModel.get_image_features of transformers, both "
-                f"within {TOLERANCE:g} (scripts/brain_medsiglip.py).",
+                "Fidelity: on 8 synthetic square images the pixels agree with those of the "
+                "processor within 2 gray levels (0.3% of the values differ, by 1 or 2: the two "
+                "bicubic resizes round differently), and on those pixels the features equal "
+                "SiglipModel.get_image_features of transformers within "
+                f"{TOLERANCE:g} (scripts/brain_medsiglip.py).",
                 PRETRAIN_NOTE,
                 RESEARCH,
             ],
