@@ -8,6 +8,7 @@
 4. `main` accepts pull requests only. A pull request is merged when CI is green and every review thread is resolved.
 5. Every pull request is reviewed by CodeRabbit and by the code owner.
 6. Every commit is signed off (`git commit -s`), see [Sign-off](#sign-off).
+7. To add a model, follow [Adding a model](docs/guides/adding-a-model.md); to add a dataset, write its card as [Dataset cards](docs/reference/dataset-cards.md) describes, in the [catalog](https://github.com/tysirai/catalog) repository.
 
 ## Sign-off
 
