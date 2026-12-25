@@ -186,3 +186,46 @@ def test_board_and_edition_changes_in_any_order(tmp_path: Path) -> None:
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "ok"
+
+
+# the harness of CHECKS, with an address that names a board and an edition
+LINKS = (
+    CHECKS.split("const { state, start }")[0]
+    + r"""
+const hash = "#board=SLAKE+%28English%29&edition=2026.2";
+globalThis.location = { hash, pathname: "/", search: "" };
+const written = [];
+globalThis.history = { replaceState: (s, t, url) => written.push(url) };
+const { state, start } = require(process.argv[4]);
+(async () => {
+  start();
+  assert.strictEqual(els.board.value, "1");  // the board of the address, not the first
+  await answer(`${repo(slake)}/refs`, { tags: [{ name: "2026.2" }, { name: "2026.1" }] });
+  assert.strictEqual(els.edition.value, "2026.2");
+  await serve(slake, "s2", ["b"], "2026.2");  // the edition of the address, not live
+  assert.strictEqual(state.edition, "2026.2");
+  assert.strictEqual(written.at(-1), "#board=SLAKE+%28English%29&edition=2026.2");
+  edition("live");  // a change writes the address again; live is the default, not written
+  await serve(slake, "s1", ["b"]);
+  assert.strictEqual(written.at(-1), "#board=SLAKE+%28English%29");
+  choose(0);  // the address is used once: a board change shows the live edition
+  await answer(`${repo(rad)}/refs`, { tags: [{ name: "2026.2" }] });
+  await serve(rad, "r1", ["a"]);
+  assert.strictEqual(written.at(-1), "#board=VQA-RAD");
+  console.log("ok");
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+)
+
+
+@pytest.mark.skipif(NODE is None, reason="node is not installed")
+def test_the_address_names_the_board_and_the_edition(tmp_path: Path) -> None:
+    script = tmp_path / "links.js"
+    script.write_text(LINKS, encoding="utf-8")
+    common = SPACES / "common"
+    args = [common / "board.js", SPACES / "medvqa" / "config.js", common / "app.js"]
+    result = subprocess.run(
+        [str(NODE), str(script), *map(str, args)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "ok"
