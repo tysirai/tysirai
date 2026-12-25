@@ -75,6 +75,9 @@ MAX_COMMANDS = 64
 MAX_STACKS = 8
 """Stacks built by `compose` and kept for `run`; the oldest is dropped past this number."""
 
+MAX_FINISHED = 64
+"""Finished jobs kept for `run_status`; the oldest is dropped past this number."""
+
 
 def _local(path: str, given: str) -> Path:
     """`path` with `~` expanded, refused when it is a network path (`\\\\host\\share`,
@@ -218,23 +221,12 @@ class Tools:
         self, path: str | None = None, document: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         """Check a graph without loading any weight: a file under a root, or the document."""
-        from tysirai.core.graph import GraphError
-        from tysirai.core.schema import SchemaError, parse_document, read_raw
-        from tysirai.core.schema.migrate import migrate
-
         if (path is None) == (document is None):
             raise ToolError("give either path or document")
-        source = path or "document"
         file = self._file(path) if path is not None else None  # a refusal is a tool error
-        try:
-            raw = read_raw(file) if file is not None else dict(document or {})
-            migrated, _ = migrate(raw, source=source)
-            _trusted_graph(parse_document(migrated, source=source))
-        except (SchemaError, GraphError) as exc:
-            return {"valid": False, "errors": list(exc.errors)}
-        except ToolError as exc:
-            return {"valid": False, "errors": [str(exc)]}
-        return {"valid": True, "errors": []}
+        with _tool_errors():
+            report = service.validate(file if file is not None else dict(document or {}))
+        return {"valid": report["valid"], "errors": [self._redact(e) for e in report["errors"]]}
 
     # --- compose ---------------------------------------------------------------------------
 
@@ -688,6 +680,11 @@ class Tools:
         self._start(state, self._export, (state, pinned, to, exports / state["job"]))
         return {"job": state["job"], "state": "queued"}
 
+    def _failed(self, state: dict[str, Any], exc: Exception) -> None:
+        """Mark a job failed with its error, the roots given as `<root>`."""
+        text = str(exc) if isinstance(exc, service.ServiceError) else f"{type(exc).__name__}: {exc}"
+        state.update(state="failed", error=self._redact(text))
+
     def _start(self, state: dict[str, Any], target: Callable[..., None], args: tuple) -> None:
         """Run a job in its own thread; if no thread can start, free its slot."""
         try:
@@ -705,6 +702,9 @@ class Tools:
             pending = sum(j["state"] in ("queued", "running") for j in self._jobs.values())
             if pending >= MAX_PENDING:
                 raise ToolError(f"{pending} jobs are queued or running; wait for one to end")
+            finished = [k for k, j in self._jobs.items() if j["state"] in ("done", "failed")]
+            for old in finished[: max(0, len(finished) - MAX_FINISHED + 1)]:  # oldest first
+                del self._jobs[old]
             self._jobs[job] = state
         return state
 
@@ -729,7 +729,6 @@ class Tools:
         limit: int | None,
         datasets: list[str] | None,
     ) -> None:
-        from tysirai.eval.evaluator import evaluate
         from tysirai.models.cards import CARD_NAME, ModelCard
 
         with self._evaluating:
@@ -738,7 +737,7 @@ class Tools:
                 # the card first: a fetch that fails after the run would fail a finished job
                 folder, _ = self._model_folder(pinned)
                 card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
-                run = evaluate(
+                run = service.evaluate(
                     pinned,
                     protocol,
                     limit=limit,
@@ -747,7 +746,7 @@ class Tools:
                     progress=state["progress"].append,
                 )
             except Exception as exc:  # the agent reads the failure through run_status
-                state.update(state="failed", error=f"{type(exc).__name__}: {exc}")
+                self._failed(state, exc)
                 return
             licenses = (
                 "not stated: the model has no card"
@@ -756,33 +755,24 @@ class Tools:
             )
             state.update(
                 state="done",
-                run=run.id,
-                path=str(run.path),
-                metrics=to_json(run.metrics),
+                run=run["id"],
+                path=str(run["path"]),
+                metrics=to_json(run["metrics"]),
                 licenses=licenses,
             )
 
     def _export(self, state: dict[str, Any], pinned: str, to: str, folder: Path) -> None:
-        from tysirai.models.export import export
-
         with self._evaluating:  # one job at a time: they share the device
             state["state"] = "running"
             try:
-                result = export(
-                    pinned,
-                    folder,
-                    to=to,
-                    trust_code=False,
-                    say=state["progress"].append,
+                result = service.export(
+                    pinned, folder, to=to, trust_code=False, progress=state["progress"].append
                 )
             except Exception as exc:  # the agent reads the failure through run_status
-                state.update(state="failed", error=f"{type(exc).__name__}: {exc}")
+                self._failed(state, exc)
                 return
             state.update(
-                state="done",
-                path=str(result.folder),
-                file=str(result.file),
-                manifest=result.manifest,
+                state="done", path=str(folder), file=result["file"], manifest=result["manifest"]
             )
 
     # --- checks ----------------------------------------------------------------------------
