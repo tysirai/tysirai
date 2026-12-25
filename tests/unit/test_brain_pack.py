@@ -77,3 +77,85 @@ def test_the_zero_shot_graph_scores_the_three_tumor_types_in_the_order_of_the_pr
     module = script("brain_biomedclip")
     Graph.build(module.graph())  # raises GraphError on any problem
     assert [c.removesuffix(" tumor") for c in module.CLASSES] == list(TUMORS)
+
+
+def test_the_resnet_encoder_gives_the_pooled_features_of_torchvision() -> None:
+    import torch
+    import torchvision
+
+    from tysirai.packs.brain.nodes import ResNetEncoder
+
+    node = ResNetEncoder("resnet18").eval()
+    reference = torchvision.models.resnet18(weights=None).eval()
+    reference.load_state_dict({**reference.state_dict(), **node.net.state_dict()})
+    pixels = torch.rand(2, 3, 64, 64)
+    with torch.no_grad():
+        expected = torch.nn.Sequential(*list(reference.children())[:9])(pixels).flatten(1)
+        assert torch.equal(node(pixels=pixels)["features"], expected)
+    with pytest.raises(ValueError, match="arch must be one of"):
+        ResNetEncoder("vgg16")
+
+
+def test_the_radimagenet_keys_are_renamed_to_torchvision(tmp_path: Path) -> None:
+    import hashlib
+
+    import torch
+    import torchvision
+
+    module = script()
+    net = torchvision.models.resnet50(weights=None)
+    backbone = torch.nn.Sequential(*list(net.children())[:9])
+    state = {f"backbone.{k}": v for k, v in backbone.state_dict().items()}
+    file = tmp_path / "ResNet50.pt"
+    torch.save(state, file)
+    module.RADIMAGENET_SHA256 = hashlib.sha256(file.read_bytes()).hexdigest()
+    renamed = module.radimagenet_weights(file)
+    net.fc = torch.nn.Identity()
+    assert net.load_state_dict(renamed, strict=True)  # every key of the network, no other
+    torch.save({**state, "fc.weight": torch.zeros(1)}, file)
+    module.RADIMAGENET_SHA256 = hashlib.sha256(file.read_bytes()).hexdigest()
+    with pytest.raises(SystemExit, match=r"unexpected key fc\.weight"):
+        module.radimagenet_weights(file)
+    with pytest.raises(SystemExit, match="SHA-256"):
+        module.RADIMAGENET_SHA256 = "0" * 64
+        module.radimagenet_weights(file)
+
+
+def test_the_radimagenet_encoder_graph_builds() -> None:
+    import tysirai.packs.histo  # noqa: F401  (histo.Preprocess@1)
+    from tysirai.core.graph import Graph
+
+    assert Graph.build(script().radimagenet_graph()) is not None
+
+
+def test_the_siglip_node_reads_the_vision_tower_of_a_whole_siglip_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import torch
+    from safetensors.torch import save_file
+
+    transformers = pytest.importorskip("transformers")
+    from tysirai.packs.brain.nodes import HubSigLIPVision
+
+    vision = {"hidden_size": 32, "intermediate_size": 64, "num_hidden_layers": 1,
+              "num_attention_heads": 2, "image_size": 28, "patch_size": 14}  # fmt: skip
+    text = {"hidden_size": 32, "intermediate_size": 64, "num_hidden_layers": 1,
+            "num_attention_heads": 2, "vocab_size": 50, "max_position_embeddings": 8}  # fmt: skip
+    config = transformers.SiglipConfig(text_config=text, vision_config=vision)
+    reference = transformers.SiglipModel(config).eval()
+    file = tmp_path / "model.safetensors"
+    save_file({k: v.contiguous() for k, v in reference.state_dict().items()}, file)
+    monkeypatch.setattr("tysirai.hosts.pinned.fetch_hub", lambda *a, **k: file)
+    node = HubSigLIPVision("org/siglip", "0" * 40, "model.safetensors", "0" * 64, vision).eval()
+    pixels = torch.rand(2, 3, 28, 28)
+    with torch.no_grad():
+        expected = reference.get_image_features(pixel_values=pixels)
+        expected = getattr(expected, "pooler_output", expected)  # newer transformers
+        assert torch.allclose(node(pixels=pixels)["features"], expected, atol=1e-6)
+        normed = HubSigLIPVision("org/siglip", "0" * 40, "model.safetensors", "0" * 64, vision,
+                                 normalize=True)(pixels=pixels)["features"]  # fmt: skip
+        assert torch.allclose(normed.norm(dim=-1), torch.ones(2))
+    for key in ("other.weight", "logit_scale_old"):
+        save_file({key: torch.zeros(1)}, file)
+        with pytest.raises(ValueError, match=f"unexpected key {key}"):
+            HubSigLIPVision("org/siglip", "0" * 40, "model.safetensors", "0" * 64, vision).weights()

@@ -1,6 +1,6 @@
 """Stage the models of the brain pack (#586).
 
-    python scripts/brain_models.py encoder STAGING_DIR
+    python scripts/brain_models.py encoder STAGING_DIR [--radimagenet CHECKPOINT]
     python scripts/brain_models.py probe FIT_DIR EVAL_JSON STAGING_DIR
 
 1. `encoder` writes `BiomedCLIP`: the image encoder of tysirai/BiomedCLIP-ZeroShot-CXR@v2
@@ -8,6 +8,11 @@
    commit of that card) without its prompt head, so a linear probe reads its normalized image
    embedding (512) as `features`. The features of 8 synthetic images must equal the
    `vis:embeddings` of the zero-shot model, which was checked against open_clip (its card).
+   With `--radimagenet`, it writes `RadImageNet-ResNet50` instead: `histo.Preprocess@1` (224 x
+   224, `(x - 127.5) / 127.5`, the scaling of `pytorch_example.ipynb` of BMEII-AI/RadImageNet)
+   and `brain.ResNetEncoder@1` with the weights of `ResNet50.pt` of the PyTorch release of
+   RadImageNet (its SHA-256 is checked). The features of 8 synthetic images must equal those of
+   the `Backbone` of that notebook (`resnet50` up to the pooling) with the same weights.
 2. `probe` stages a probe fitted by a recipe of `src/tysirai/packs/brain/recipes/`
    (`FIT_DIR/model`, `FIT_DIR/probe.json`) as `<encoder>-Figshare`: the model folder, a
    fidelity set of the same 8 images, and its card, with the scores of `tysirai evaluate --json`
@@ -43,7 +48,15 @@ PROBE_TOLERANCES = {
 }  # float32: the device changes the last digits; a label flips only at a near tie
 ZERO_SHOT = "tysirai/BiomedCLIP-ZeroShot-CXR@v2"
 RECIPES = {"DINOv2-ViT-L": "dinov2-vitl", "ViT-L-IN21k": "vitl-in21k", "RAD-DINO": "rad-dino",
-           "BiomedCLIP": "biomedclip"}  # fmt: skip
+           "BiomedCLIP": "biomedclip", "RadImageNet-ResNet50": "radimagenet-resnet50",
+           "MedSigLIP-448": "medsiglip-448"}  # fmt: skip
+RADIMAGENET_SHA256 = "08629f7e7bd3e29b8ee9522ca3f65ce4d010a7ddf74f0ea3c7e3f3d0bbab0734"
+"""`RadImageNet_pytorch/ResNet50.pt` of the PyTorch release of BMEII-AI/RadImageNet (the Google
+Drive file of its README, checked on 2026-12-25; the same bytes as `ResNet50.pt` of
+Lab-Rasool/RadImageNet on the Hub)."""
+RADIMAGENET_LAYERS = {"0": "conv1", "1": "bn1", "4": "layer1", "5": "layer2", "6": "layer3",
+                      "7": "layer4"}  # fmt: skip
+"""`backbone.<i>` of the checkpoint (the children of a torchvision resnet50) to its names."""
 RESEARCH = "Research use only; not for diagnosis."
 METRIC_NAMES = {"balanced_accuracy": "balanced accuracy", "accuracy": "accuracy",
                 "f1_macro": "macro F1"}  # fmt: skip
@@ -63,6 +76,120 @@ def encoder_graph() -> dict[str, Any]:
         },
         "outputs": {"features": "enc:embeddings"},
     }  # fmt: skip
+
+
+def radimagenet_graph() -> dict[str, Any]:
+    return {
+        "schema": "graph/1",
+        "task": "medical/brain/embedding",
+        "inputs": {"images": "image"},
+        "nodes": {
+            "pre": {"type": "histo.Preprocess@1",
+                    "args": {"size": 224, "mean": [0.5, 0.5, 0.5], "std": [0.5, 0.5, 0.5],
+                             "interpolation": "bilinear"},
+                    "inputs": {"images": "images"}},
+            "enc": {"type": "brain.ResNetEncoder@1", "args": {"arch": "resnet50"},
+                    "inputs": {"pixels": "pre:pixels"}},
+        },
+        "outputs": {"features": "enc:features"},
+    }  # fmt: skip
+
+
+def radimagenet_weights(checkpoint: Path) -> dict[str, torch.Tensor]:
+    """The state dict of `ResNet50.pt`, its keys renamed to those of a torchvision resnet50."""
+    import hashlib
+
+    from tysirai.models.safety import load_checkpoint
+
+    digest = hashlib.sha256(Path(checkpoint).read_bytes()).hexdigest()
+    if digest != RADIMAGENET_SHA256:
+        raise SystemExit(f"{checkpoint}: SHA-256 {digest}, not that of ResNet50.pt")
+    state = load_checkpoint(checkpoint)
+    out = {}
+    for key, value in state.items():
+        head, index, rest = [*key.split(".", 2), "", ""][:3]
+        if head != "backbone" or index not in RADIMAGENET_LAYERS or not rest:
+            raise SystemExit(f"{checkpoint}: unexpected key {key}")
+        out[f"{RADIMAGENET_LAYERS[index]}.{rest}"] = value
+    return out
+
+
+def stage_radimagenet(checkpoint: Path, staging: Path) -> None:
+    import torchvision
+    from cxr_models import staged, synthetic_images
+
+    import tysirai.packs.brain
+    import tysirai.packs.histo  # noqa: F401  (the preprocessing node)
+    from tysirai.core.model import GraphModel
+    from tysirai.models.cards import check_card, make_card
+    from tysirai.models.fidelity import make_fidelity_set
+
+    weights = radimagenet_weights(checkpoint)
+    model = GraphModel(radimagenet_graph())
+    model.executor.node("enc").net.load_state_dict(weights, strict=True)
+    model.eval()
+    # the Backbone of pytorch_example.ipynb: the first 9 children of resnet50, pooling included
+    reference = torchvision.models.resnet50(weights=None)
+    reference.load_state_dict({**reference.state_dict(), **weights})
+    backbone = torch.nn.Sequential(*list(reference.children())[:9]).eval()
+    images = synthetic_images()
+    with torch.no_grad():
+        pixels = model.executor.node("pre")(images=images)["pixels"]
+        ours = model(images=images)["features"]
+        theirs = backbone(pixels).flatten(1)
+    if not torch.equal(ours, theirs):
+        gap = float((ours - theirs).abs().max())
+        raise SystemExit(f"the features differ from the Backbone of the notebook: {gap}")
+    with staged(Path(staging) / "RadImageNet-ResNet50") as partial:
+        folder = model.save_pretrained(partial)
+        make_fidelity_set(model, {"images": images}, folder / FIDELITY)
+        make_card(
+            folder,
+            name="tysirai/RadImageNet-ResNet50",
+            version="v1",
+            licenses={
+                "code": "MIT",
+                "weights": "MIT",
+                "training_data": "RadImageNet (available on request; terms not stated in the "
+                "repository)",
+            },
+            lineage={
+                "paper": 'Mei et al., "RadImageNet: An Open Radiologic Deep Learning Research '
+                'Dataset for Effective Transfer Learning", Radiology: Artificial Intelligence '
+                "4(5): e210315, 2022, https://doi.org/10.1148/ryai.210315",
+                "original_code": "https://github.com/BMEII-AI/RadImageNet",
+                "original_weights": "https://github.com/BMEII-AI/RadImageNet (the PyTorch "
+                "release linked from its README, RadImageNet_pytorch/ResNet50.pt)",
+                "training_data": [{"dataset": "RadImageNet", "role": "pretrain"}],
+            },
+            fidelity={"set": FIDELITY, "tolerances": {"features": {"atol": 1e-4}}},
+            notes=[
+                "An encoder: `features` is the output of the global average pooling of the "
+                "RadImageNet ResNet-50 (2048 values). A linear probe (recipe probe/1) adds the "
+                "classifier.",
+                "Weights: ResNet50.pt of the PyTorch release of RadImageNet (SHA-256 "
+                f"{RADIMAGENET_SHA256}), the keys backbone.0 to backbone.7 renamed to those of a "
+                "torchvision resnet50. License: MIT, the license of the repository "
+                "BMEII-AI/RadImageNet; its README names no other license for the weights.",
+                "Input: the image resized to 224 x 224 (bilinear) and scaled as (x - 127.5) / "
+                "127.5, the scaling of pytorch_example.ipynb of the repository. That notebook "
+                "reads the images with OpenCV (BGR) and resizes them with cv2.resize; this graph "
+                "takes RGB and resizes with Pillow. For gray slices (the same value in the three "
+                "channels) the channel order makes no difference. The model card of "
+                "Lab-Rasool/RadImageNet gives the ImageNet mean and std instead; this graph "
+                "follows the code of the authors.",
+                "Fidelity: on 8 synthetic images the features equal those of the Backbone of "
+                "pytorch_example.ipynb (the first 9 children of a torchvision resnet50) with "
+                "the same weights.",
+                "Pretrained on RadImageNet: 1.35 million annotated CT, MRI and ultrasound images "
+                "(3 modalities, 11 anatomies, 165 pathologic labels, neurologic pathology among "
+                "them; the README of the repository). Whether images of a test set of TysirAI "
+                "are among them is not known.",
+                RESEARCH,
+            ],
+        ).save(folder)
+        check_card(folder)
+    print("RadImageNet-ResNet50", Path(staging) / "RadImageNet-ResNet50")
 
 
 def stage_encoder(staging: Path) -> None:
@@ -260,6 +387,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     enc = sub.add_parser("encoder")
     enc.add_argument("staging", type=Path)
+    enc.add_argument("--radimagenet", type=Path, help="ResNet50.pt of the PyTorch release")
     probe = sub.add_parser("probe")
     probe.add_argument("fit", type=Path)
     probe.add_argument("scores", type=Path)
@@ -267,7 +395,9 @@ def main() -> None:
     probe.add_argument("--encoder-card", type=Path, help="card of an unpublished encoder")
     args = parser.parse_args()
     sys.path.insert(0, str(Path(__file__).parent))  # scripts/cxr_models.py
-    if args.command == "encoder":
+    if args.command == "encoder" and args.radimagenet:
+        stage_radimagenet(args.radimagenet, args.staging)
+    elif args.command == "encoder":
         stage_encoder(args.staging)
     else:
         stage_probe(args.fit, args.scores, args.staging, args.encoder_card)
