@@ -81,9 +81,17 @@ class Primary(_Strict):
     metric: Annotated[str, Field(min_length=1)]
     aggregate: Literal["mean_over_datasets", "mean_over_protocols"] = "mean_over_datasets"
 
+    @field_validator("metric")
+    @classmethod
+    def _has_a_card(cls, metric: str) -> str:
+        # the direction of the ranking comes from the card: without one it would be a guess
+        if not cards_named(metric):
+            raise ValueError(f"{metric!r} has no metric card, so its direction is not known")
+        return metric
+
     @property
     def lower_is_better(self) -> bool:
-        """From the metric card (`direction: lower`); a name without a card ranks highest first."""
+        """From the metric card (`direction: lower`)."""
         return any(c.direction == "lower" for c in cards_named(self.metric))
 
 

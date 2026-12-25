@@ -460,8 +460,10 @@ def test_invalid_specifications(changes: dict[str, Any], message: str) -> None:
 
 
 def test_unknown_primary_metric(env: dict[str, Any]) -> None:  # noqa: F811
-    with pytest.raises(BoardError, match="not a metric"):
+    with pytest.raises(BoardError, match="no metric card"):
         build(env, env["tmp"] / "board", spec(primary={"metric": "cer"}))
+    with pytest.raises(BoardError, match="not a metric of"):  # a card, not in the protocol
+        build(env, env["tmp"] / "board", spec(primary={"metric": "mae"}))
 
 
 @pytest.mark.parametrize(
