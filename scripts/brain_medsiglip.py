@@ -24,7 +24,7 @@ The README of the repository resizes with `tf.image.resize` to reproduce its own
 names the resize of the processor as the other way; TysirAI has no TensorFlow, so the graph uses
 the resize of the processor.
 
-Built on: transformers (SigLIP, check), torch, the nodes of `tysirai.packs.brain` and
+Built on: transformers (SigLIP, check), sentencepiece (the prompts), torch, the nodes of `tysirai.packs.brain` and
 `tysirai.packs.histo`.
 """
 
@@ -114,10 +114,13 @@ def zeroshot_graph(vision: dict[str, Any], dim: int) -> dict[str, Any]:
     return doc
 
 
-def _reference(folder: Path) -> tuple[Any, Any]:
-    from transformers import AutoProcessor, SiglipModel
+def _reference(folder: Path, text: bool = False) -> tuple[Any, Any]:
+    """SiglipModel and its processor; the image processor alone unless `text` (the tokenizer of
+    SigLIP needs sentencepiece, which only the zero-shot staging uses)."""
+    from transformers import AutoImageProcessor, AutoProcessor, SiglipModel
 
-    return SiglipModel.from_pretrained(folder).eval(), AutoProcessor.from_pretrained(folder)
+    processor = (AutoProcessor if text else AutoImageProcessor).from_pretrained(folder)
+    return SiglipModel.from_pretrained(folder).eval(), processor
 
 
 def _square_images() -> torch.Tensor:
@@ -205,7 +208,7 @@ def stage_zeroshot(staging: str) -> None:
     from tysirai.models.fidelity import make_fidelity_set
 
     vision, folder = _files()
-    reference, processor = _reference(folder)
+    reference, processor = _reference(folder, text=True)
     text = []
     for name in CLASSES:
         prompts = [t.format(c=name) for t in TEMPLATES]
