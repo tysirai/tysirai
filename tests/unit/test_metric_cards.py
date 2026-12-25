@@ -41,7 +41,8 @@ def test_the_boards_read_direction_and_per_sample_from_the_cards() -> None:
     assert [Primary(metric=m).lower_is_better for m in ("mae", "eer", "hd95", "cs@5", "ap")] == [
         True, True, True, False, False,
     ]  # fmt: skip
-    assert not Primary(metric="unknown").lower_is_better
+    with pytest.raises(ValueError, match="no metric card"):  # no silent highest-first
+        Primary(metric="unknown")
     assert per_sample_of("word_accuracy") == "correct"  # a field of TextScores
     assert per_sample_of("mae") == "absolute_error"
     assert per_sample_of("exact_match_closed") == "samples"
