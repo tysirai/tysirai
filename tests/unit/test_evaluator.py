@@ -320,6 +320,39 @@ def test_an_interrupted_test_set_resumes_from_its_saved_batches(
     check_run(result.path)
 
 
+def test_a_resumed_run_records_each_attempt(env: dict[str, Any], monkeypatch) -> None:
+    """#475: a whole run resumed with another batch size lists both attempts and says so; a run
+    made in one attempt has no `attempts`."""
+    from tysirai.eval import evaluator
+
+    real = evaluator._predict
+    calls = {"n": 0}
+
+    def failing_once(*args: Any) -> list[str]:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("interrupted")
+        return real(*args)
+
+    monkeypatch.setattr(evaluator, "_predict", failing_once)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        run(env, batch_size=2)
+    seen: list[str] = []
+    result = run(env, batch_size=3, progress=seen.append)
+    attempts = result.record["attempts"]
+    assert [a["settings"]["batch_size"] for a in attempts] == [2, 3]
+    assert all(a["environment"] and a["started"] for a in attempts)
+    assert result.record["settings"]["batch_size"] == 3  # the call that completed it
+    assert any("2 attempts with different settings" in m for m in seen)
+    assert not (env["store"].partial(result.id) / "attempts.jsonl").exists()
+    assert not list(result.path.rglob("attempts.jsonl"))
+    check_run(result.path)
+
+
+def test_a_run_made_in_one_attempt_lists_no_attempts(env: dict[str, Any]) -> None:
+    assert "attempts" not in run(env).record
+
+
 def test_a_part_file_left_next_to_a_finished_dataset_is_removed(
     env: dict[str, Any], monkeypatch
 ) -> None:

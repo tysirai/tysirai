@@ -53,7 +53,10 @@ The device, the batch size and the machine are recorded but not hashed: the same
 made on another machine has the same id. When the store already has a run with that id,
 `evaluate` returns it without running the model again, and says so when the device or the
 batch size asked differ from those of the run. A run made in shards lists the settings, the
-environment and the code of each shard in `shards`.
+environment and the code of each shard in `shards`. A run that was interrupted and resumed
+lists the start, the settings, the environment and the code of each attempt in `attempts`,
+and `evaluate` prints a warning when the attempts used different settings (a model whose
+output depends on the batch then gives predictions of mixed settings).
 
 The code is not hashed either. `run.json` records it as `code`: the git commit and whether the
 source files of the package were changed (`dirty`), when TysirAI runs from a git checkout, and
