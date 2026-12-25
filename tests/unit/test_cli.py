@@ -230,3 +230,19 @@ def test_one_process_is_the_main_process() -> None:
     from tysirai.cli.main import _main_process
 
     assert _main_process()  # the other processes of a launch print no result
+
+
+def test_a_protocol_of_an_extra_catalog_is_found_first(tmp_path: Path) -> None:
+    from tysirai.catalog.source import core_root
+    from tysirai.eval.protocol import load_protocol
+
+    core = core_root() / "protocols" / "str" / "benchmark-v1.yaml"
+    mine = tmp_path / "protocols" / "lab" / "mine-v1.yaml"
+    mine.parent.mkdir(parents=True)
+    mine.write_text(
+        core.read_text(encoding="utf-8").replace("str/benchmark", "lab/mine"), encoding="utf-8"
+    )
+    protocol = load_protocol("lab/mine@v1", [tmp_path])
+    assert protocol.ref == "lab/mine@v1" and protocol.catalog == "local folder"
+    # a name that the extra catalog does not have comes from the core catalog
+    assert load_protocol("str/benchmark@v1", [tmp_path]).ref == "str/benchmark@v1"
