@@ -197,3 +197,17 @@ def test_a_catalog_record_that_cannot_be_read_is_a_service_error(monkeypatch) ->
     monkeypatch.setattr(service, "_details", gone)
     with pytest.raises(service.ServiceError, match="KeyError"):
         service.catalog_item("gone@1")
+
+
+def test_a_catalog_that_cannot_be_fetched_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.eval import evaluator
+
+    def offline(*args: object, **kwargs: object) -> None:
+        raise CatalogUnavailableError("the catalog tysirai/catalog@v10 cannot be fetched")
+
+    monkeypatch.setattr(evaluator, "evaluate", offline)
+    # a service error, which the CLI prints in one line, not a traceback
+    with pytest.raises(ServiceError, match="cannot be fetched") as raised:
+        service.evaluate("tysirai/CRNN-STR@v1", "str/benchmark@v1", device="cpu")
+    assert not isinstance(raised.value, UsageError)

@@ -51,7 +51,11 @@ def _check_bool(name: str, value: Any) -> None:
 def _raised(
     usage: tuple[type[BaseException], ...] = (), failed: tuple[type[BaseException], ...] = ()
 ) -> Iterator[None]:
-    """Turn the errors of a library call into service errors; `usage` is tested first."""
+    """Turn the errors of a library call into service errors; `usage` is tested first. A
+    catalog that cannot be fetched (offline, for example) is a failure of every call."""
+    from tysirai.catalog.source import CatalogUnavailableError
+
+    failed = (*failed, CatalogUnavailableError)
     try:
         yield
     except usage as exc:
