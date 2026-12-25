@@ -32,6 +32,7 @@ import os
 import re
 import shutil
 import threading
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -40,7 +41,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi
+from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi, get_token
 from huggingface_hub import constants as hf_constants
 from huggingface_hub.utils import (
     EntryNotFoundError,
@@ -76,6 +77,7 @@ GITATTRIBUTES = ".gitattributes"
 KEEP = frozenset({GITATTRIBUTES, "README.md"})
 """Files of the repository head that publishing never removes (README.md is exported)."""
 _TAG = re.compile(r"v[1-9][0-9]*")
+_RETRY_WAIT = 1.0  # seconds before the second lookup of a repository reported missing
 # the base error of the HTTP library of huggingface_hub (httpx, or httpx2 in 2.x): its
 # transport errors (connection, timeout) are not an OSError, unlike the HTTP errors of the Hub
 _MAX_LISTED = 2000  # models of a namespace read for the close names of a miss
@@ -151,12 +153,27 @@ class HuggingFaceHost:
     def _tags(self, repo: str) -> dict[str, str]:
         """The version tags of the repository and their commits, in one call of the API (its
         requests are rate limited per address)."""
-        try:
-            with self._reached(repo):
-                refs = self.api.list_repo_refs(repo)
-        except RepositoryNotFoundError:
-            return {}
+        for attempt in range(2):
+            try:
+                with self._reached(repo):
+                    refs = self.api.list_repo_refs(repo)
+                break
+            except RepositoryNotFoundError:
+                # the Hub also answers a refused request this way (no token, rate limit), and a
+                # second request has passed where the first did not: ask once more
+                if attempt:
+                    return {}
+                time.sleep(_RETRY_WAIT)
         return {t.name: str(t.target_commit) for t in refs.tags if _TAG.fullmatch(t.name)}
+
+    def _refused(self) -> str:
+        """A hint for a miss without a token: the Hub may have refused the request."""
+        if getattr(self.api, "token", None) or get_token():
+            return ""
+        return (
+            "; no Hugging Face token is set, and the Hub can answer a refused request like a "
+            "missing repository: retry, or set HF_TOKEN"
+        )
 
     def _cached_case(self, repo: str) -> str:
         """`repo` in the case of the one cached folder whose name differs from it only in case.
@@ -204,9 +221,11 @@ class HuggingFaceHost:
         tags = {} if self._offline() else self._tags(repo)
         known = self.versions(repo) if self._offline() else sorted(tags, key=version_number)
         if not known:
-            raise NotFoundError(
+            miss = NotFoundError(
                 f"{repo} is not published on host {self.name!r}{self._close_names(repo)}"
             )
+            miss.note = "" if self._offline() else self._refused()
+            raise miss
         if version is None or version == LATEST:
             version = known[-1]
         else:
