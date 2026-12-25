@@ -163,7 +163,7 @@ def test_foreign_code_is_refused_before_it_is_imported(root: Path, tmp_path: Pat
         report = Tools([root]).validate(document=foreign)
     finally:
         sys.path.remove(str(tmp_path))
-    assert not report["valid"] and "registered node types" in report["errors"][0]
+    assert not report["valid"] and "names code that building it would run" in report["errors"][0]
     assert not marker.exists()
 
 
@@ -742,3 +742,32 @@ def test_literature_reads_the_published_tables(
         tools.literature("bare")
     with pytest.raises(ToolError, match="not a literature-table/1"):
         tools.literature("old")
+
+
+def test_a_failed_evaluation_gives_no_path_of_the_host(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.eval import evaluator
+
+    def evaluate(model: str, protocol: str, **kwargs: Any) -> Any:
+        raise evaluator.EvaluationError(f"cannot read {root / 'data' / 'x.png'}")
+
+    monkeypatch.setattr(evaluator, "evaluate", evaluate)
+    tools = Tools([root], allow_evaluate=True)
+    failed = _finished(tools, tools.evaluate(model_name(root), "str/benchmark@v1")["job"])
+    assert failed["state"] == "failed" and "<root>" in failed["error"], failed
+    assert str(root) not in failed["error"] and root.as_posix() not in failed["error"]
+
+
+def test_the_oldest_finished_jobs_are_dropped(
+    root: Path, fake_evaluate: list[dict[str, Any]]
+) -> None:
+    from tysirai import mcp_server
+
+    tools = Tools([root], allow_evaluate=True)
+    for i in range(mcp_server.MAX_FINISHED):
+        tools._jobs[f"old{i}"] = {"state": "done" if i % 2 else "failed"}
+    job = tools.evaluate(model_name(root), "str/benchmark@v1")["job"]
+    _finished(tools, job)
+    assert "old0" not in tools._jobs and "old1" in tools._jobs and job in tools._jobs
+    assert len(tools._jobs) == mcp_server.MAX_FINISHED
