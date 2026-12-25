@@ -117,6 +117,12 @@ def zeroshot_graph(vision: dict[str, Any], dim: int) -> dict[str, Any]:
     return doc
 
 
+def _embedding(output: Any) -> torch.Tensor:
+    """The embedding of `get_image_features` or `get_text_features`: a tensor before
+    transformers 5, the `pooler_output` of an output since."""
+    return getattr(output, "pooler_output", output)
+
+
 def _reference(folder: Path, text: bool = False) -> tuple[Any, Any]:
     """SiglipModel and its processor; the image processor alone unless `text` (the tokenizer of
     SigLIP needs sentencepiece, which only the zero-shot staging uses)."""
@@ -161,7 +167,7 @@ def stage_encoder(staging: str) -> None:
     with torch.no_grad():
         pixels = _check_pixels(model, processor, images)
         ours = model(images=images)["features"]
-        theirs = reference.get_image_features(pixel_values=pixels)
+        theirs = _embedding(reference.get_image_features(pixel_values=pixels))
     gap = float((ours - theirs).abs().max())
     if gap > TOLERANCE:
         raise SystemExit(f"the features differ from SiglipModel.get_image_features: {gap}")
@@ -220,7 +226,8 @@ def stage_zeroshot(staging: str) -> None:
         tokens = processor(text=prompts, padding="max_length", max_length=TOKENS,
                            return_tensors="pt")  # fmt: skip
         with torch.no_grad():
-            embeds = torch.nn.functional.normalize(reference.get_text_features(**tokens), dim=-1)
+            embeds = _embedding(reference.get_text_features(**tokens))
+            embeds = torch.nn.functional.normalize(embeds, dim=-1)
         text.append(torch.nn.functional.normalize(embeds.mean(0), dim=-1))
     text_t = torch.stack(text)
     scale = reference.logit_scale.detach().exp()
