@@ -8,7 +8,8 @@ output folder holds:
 2. `log.jsonl`: one line per step (`step`, `loss`, `lr`);
 3. `checkpoints/step-<N>/`: the state for exact resume (`tysirai.train.checkpoint`);
 4. `model/`: the trained model, saved with `save_pretrained` (load it with
-   `GraphModel.from_pretrained` or evaluate it as `file://<out>/model`);
+   `GraphModel.from_pretrained` or evaluate it as `file://<out>/model`); `training.json` in
+   it names the training splits of the recipe, for the leak check of an evaluation;
 5. `train.json`: the model source, the framework version and the environment; for a graph
    file, also its git blob id (`graph_blob`), so the run can be tied to the file at a commit;
 6. `graph.blob`: that blob id (`hosted:<name>` for a hosted model), written when the run
@@ -243,6 +244,8 @@ def train(
     lists = _read_ids(recipe, data, val_data)  # read once: the bytes hashed are those used
     ids = {k: hashlib.sha256(v).hexdigest() for k, v in lists.items()}
     _check_ids(out / "ids.json", ids, resume and checkpoint.latest(ckpt_dir) is not None, main)
+    if data is not None and main:  # no name to record for the leak check, also after a resume
+        (out / "data-in-code").touch()
     (input_name,) = _single_input(model)
     rows = data if data is not None else _data(recipe.data.train, recipe, lists)
     checked = val_data
@@ -470,6 +473,8 @@ def train(
                 weights = ckpt_dir / f"step-{step:09d}" / checkpoint.WEIGHTS
             inner = _plain(inner, recipe, load_file(str(weights)))
         folder = _finish(out, inner, recipe, accelerator.device, blob, total, selected)
+        if not (out / "data-in-code").exists():
+            _record_training(folder, recipe, out)
         accelerator.wait_for_everyone()
         return folder
 
@@ -1120,6 +1125,27 @@ def _cut_log(log: Path, step: int) -> None:
     tmp = log.with_name(log.name + ".tmp")
     tmp.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n")
     os.replace(tmp, log)  # the log is replaced whole or not at all
+
+
+def _record_training(folder: Path, recipe: Recipe, out: Path) -> None:
+    """Write the training splits beside the model, for the leak check of an evaluation of a
+    model that has no card yet (`tysirai.eval.evaluator.TRAINING_RECORD`)."""
+    from tysirai.eval.evaluator import TRAINING_RECORD
+
+    ids = out / "ids.json"
+    hashes = json.loads(ids.read_text(encoding="utf-8")) if ids.is_file() else {}
+    data = [
+        {
+            "dataset": s.dataset,
+            "split": s.split,
+            "ids": hashes.get(s.ids, "unknown") if s.ids else None,
+        }
+        for s in recipe.data.train
+    ]
+    init = recipe.init if isinstance(recipe.init, str) else "pretrained"
+    record = {"training": "training/1", "model": recipe.model, "init": init, "data": data}
+    text = json.dumps(record, indent=2) + "\n"
+    (folder / TRAINING_RECORD).write_text(text, encoding="utf-8")
 
 
 def _finish(

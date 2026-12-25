@@ -73,7 +73,12 @@ its card names it by benchmark and part. When it cannot compare them, `run.json`
 `leak_check` of the dataset as `unknown` with the reasons, and the evaluator prints them: the
 model has no card, its training data is undisclosed, a training dataset is another dataset or
 has no benchmark part, the part is on another version of the dataset, or the variant read has
-no file of its split. Otherwise `leak_check` is `checked`.
+no file of its split. Otherwise `leak_check` is `checked`. A model that `tysirai train` wrote has no
+card yet: the evaluator reads `training.json` in its folder, which names the training splits
+of the recipe. A run that scores a whole training split is refused; a split of the same card
+that is not scored shares no sample with the test; a part of the scored split chosen by an ids
+file is `unknown`, as its ids are not in the record, and so is a training that started from
+other weights (`init` is not `scratch`) or names a dataset without its version.
 
 ## 2. The run folder
 

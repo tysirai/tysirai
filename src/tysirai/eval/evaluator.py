@@ -574,6 +574,36 @@ def _check_masks(entry: Any, srcs: list[SplitSource], masks: list[Any], registry
             raise EvaluationError(f"{entry.name}: {exc}") from exc
 
 
+TRAINING_RECORD = "training.json"
+"""The file that `tysirai train` writes into the model folder: the splits it trained on."""
+
+
+def _training_record(model: GraphModel) -> dict[str, Any] | None:
+    """The record written beside a model read from a folder, for a model without a card: `init`
+    and `data`, the training splits by `dataset`, `split` and `ids` (the hash of an ids file,
+    or None for the whole split). None when there is no record."""
+    name = getattr(model, "loaded_from", None)
+    if getattr(model, "card", None) is not None or not name or not name.startswith("file://"):
+        return None
+    path = Path(name.removeprefix("file://")) / TRAINING_RECORD
+    if not path.is_file():
+        return None
+    record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return record
+
+
+def _trained_on(model: GraphModel) -> list[dict[str, Any]] | None:
+    """The training splits of the record of `model`, or None without a record."""
+    record = _training_record(model)
+    return None if record is None else list(record["data"])
+
+
+def _same_data(item: dict[str, Any], tested: Any) -> bool:
+    """The training split `item` is of the tested card, in its version when it names one."""
+    base, _, version = item["dataset"].partition("@")
+    return bool(base == tested.name and (not version or version == tested.version))
+
+
 def _check_training_data(
     model: GraphModel, entry: Any, srcs: list[SplitSource], ids: list[str]
 ) -> None:
@@ -583,6 +613,14 @@ def _check_training_data(
     from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 
     card = getattr(model, "card", None)
+    for local in _trained_on(model) or []:
+        # a whole split of the tested card: every scored sample of that split was trained on
+        whole = local["ids"] is None and any(s.split == local["split"] for s in srcs)
+        if whole and _same_data(local, srcs[0].card):
+            raise EvaluationError(
+                f"{entry.name}: split {local['split']} is the training data of the model "
+                f"({TRAINING_RECORD} in its folder)"
+            )
     used = [] if card is None else card.lineage.training_data
     for item in used if isinstance(used, list) else []:
         if item.benchmark is None or item.part is None:
@@ -624,9 +662,28 @@ def _leak_check(model: GraphModel, srcs: list[SplitSource]) -> dict[str, Any]:
     used = None if card is None else card.lineage.training_data
     tested = srcs[0].card
     reasons = []
-    if card is None:
+    local = _trained_on(model)
+    if local is not None and (_training_record(model) or {}).get("init", "scratch") != "scratch":
+        reasons.append("the training started from other weights, whose data is not recorded")
+    for split in local or []:  # ids are unique in a card, so another split shares no sample
+        if "@" not in split["dataset"]:  # the version that was read is not in the record
+            reasons.append(f"trained on {split['dataset']}, without a version")
+        elif split["dataset"].partition("@")[0] != tested.name:
+            reasons.append(
+                f"trained on {split['dataset']}, another dataset: its samples are not compared"
+            )
+        elif not _same_data(split, tested):
+            reasons.append(
+                f"trained on {split['dataset']}; the test is on {tested.name}@{tested.version}"
+            )
+        elif split["ids"] is not None and any(s.split == split["split"] for s in srcs):
+            reasons.append(
+                f"trained on a part of split {split['split']} chosen by an ids file: its "
+                "samples are not compared"
+            )
+    if card is None and local is None:
         reasons.append("the model has no card")
-    elif not isinstance(used, list):
+    elif card is not None and not isinstance(used, list):
         reasons.append("the card says its training data is undisclosed")
     for item in used if isinstance(used, list) else []:
         if item.dataset.split("@")[0] != tested.name:
