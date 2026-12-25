@@ -1086,13 +1086,17 @@ def test_a_trained_folder_is_checked_by_its_training_record(env: dict[str, Any])
     folder.mkdir()
     env["model"].loaded_from = "file://" + folder.as_posix()
 
-    def trained_on(split: str, ids: str | None = None) -> None:
+    def trained_on(split: str, ids: str | None = None, init: str = "scratch") -> None:
         data = [{"dataset": "lab/Toy-STR@v1", "split": split, "ids": ids}]
-        (folder / "training.json").write_text(json.dumps({"data": data}), encoding="utf-8")
+        record = json.dumps({"init": init, "data": data})
+        (folder / "training.json").write_text(record, encoding="utf-8")
 
     trained_on("train")  # a split that is not scored: ids are unique in a card
     made = run(env, store=RunStore(env["tmp"] / "s1"))
     assert made.record["leak_check"]["A"] == {"status": "checked"}
+    trained_on("train", init="loaded")  # the data of the starting weights is not known
+    made = run(env, store=RunStore(env["tmp"] / "s4"))
+    assert "started from other weights" in made.record["leak_check"]["A"]["reasons"][0]
     trained_on("a", ids="0f")  # a part of the scored split, by an ids file: not compared
     made = run(env, store=RunStore(env["tmp"] / "s2"))
     assert made.record["leak_check"]["A"]["status"] == "unknown"

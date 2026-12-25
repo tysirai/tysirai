@@ -578,18 +578,24 @@ TRAINING_RECORD = "training.json"
 """The file that `tysirai train` writes into the model folder: the splits it trained on."""
 
 
-def _trained_on(model: GraphModel) -> list[dict[str, Any]] | None:
-    """The training splits recorded beside a model read from a folder, for a model without a
-    card: `dataset`, `split` and `ids` (the hash of an ids file, or None for the whole split).
-    None when there is no record."""
+def _training_record(model: GraphModel) -> dict[str, Any] | None:
+    """The record written beside a model read from a folder, for a model without a card: `init`
+    and `data`, the training splits by `dataset`, `split` and `ids` (the hash of an ids file,
+    or None for the whole split). None when there is no record."""
     name = getattr(model, "loaded_from", None)
     if getattr(model, "card", None) is not None or not name or not name.startswith("file://"):
         return None
     path = Path(name.removeprefix("file://")) / TRAINING_RECORD
     if not path.is_file():
         return None
-    data: list[dict[str, Any]] = json.loads(path.read_text(encoding="utf-8"))["data"]
-    return data
+    record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return record
+
+
+def _trained_on(model: GraphModel) -> list[dict[str, Any]] | None:
+    """The training splits of the record of `model`, or None without a record."""
+    record = _training_record(model)
+    return None if record is None else list(record["data"])
 
 
 def _same_data(item: dict[str, Any], tested: Any) -> bool:
@@ -657,8 +663,12 @@ def _leak_check(model: GraphModel, srcs: list[SplitSource]) -> dict[str, Any]:
     tested = srcs[0].card
     reasons = []
     local = _trained_on(model)
+    if local is not None and (_training_record(model) or {}).get("init", "scratch") != "scratch":
+        reasons.append("the training started from other weights, whose data is not recorded")
     for split in local or []:  # ids are unique in a card, so another split shares no sample
-        if split["dataset"].partition("@")[0] != tested.name:
+        if "@" not in split["dataset"]:  # the version that was read is not in the record
+            reasons.append(f"trained on {split['dataset']}, without a version")
+        elif split["dataset"].partition("@")[0] != tested.name:
             reasons.append(
                 f"trained on {split['dataset']}, another dataset: its samples are not compared"
             )

@@ -376,6 +376,7 @@ def test_a_resume_refuses_changed_ids_files(tmp_path: Path, monkeypatch: Any) ->
     assert json.loads((out / "train.json").read_text(encoding="utf-8"))["ids"] == hashes
     record = json.loads((out / "model" / "training.json").read_text(encoding="utf-8"))
     assert record["data"] == [{**split, "ids": hashes["train.txt"]}]  # for the leak check
+    assert record["init"] == "scratch"
 
 
 def test_an_undefined_score_is_written_as_null(tmp_path: Path, monkeypatch: Any) -> None:

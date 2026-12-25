@@ -77,7 +77,8 @@ no file of its split. Otherwise `leak_check` is `checked`. A model that `tysirai
 card yet: the evaluator reads `training.json` in its folder, which names the training splits
 of the recipe. A run that scores a whole training split is refused; a split of the same card
 that is not scored shares no sample with the test; a part of the scored split chosen by an ids
-file is `unknown`, as its ids are not in the record.
+file is `unknown`, as its ids are not in the record, and so is a training that started from
+other weights (`init` is not `scratch`) or names a dataset without its version.
 
 ## 2. The run folder
 

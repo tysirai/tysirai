@@ -244,6 +244,8 @@ def train(
     lists = _read_ids(recipe, data, val_data)  # read once: the bytes hashed are those used
     ids = {k: hashlib.sha256(v).hexdigest() for k, v in lists.items()}
     _check_ids(out / "ids.json", ids, resume and checkpoint.latest(ckpt_dir) is not None, main)
+    if data is not None and main:  # no name to record for the leak check, also after a resume
+        (out / "data-in-code").touch()
     (input_name,) = _single_input(model)
     rows = data if data is not None else _data(recipe.data.train, recipe, lists)
     checked = val_data
@@ -471,7 +473,7 @@ def train(
                 weights = ckpt_dir / f"step-{step:09d}" / checkpoint.WEIGHTS
             inner = _plain(inner, recipe, load_file(str(weights)))
         folder = _finish(out, inner, recipe, accelerator.device, blob, total, selected)
-        if data is None:  # the splits of the recipe; data given in code has no name to record
+        if not (out / "data-in-code").exists():
             _record_training(folder, recipe, out)
         accelerator.wait_for_everyone()
         return folder
@@ -1140,7 +1142,9 @@ def _record_training(folder: Path, recipe: Recipe, out: Path) -> None:
         }
         for s in recipe.data.train
     ]
-    text = json.dumps({"training": "training/1", "data": data}, indent=2) + "\n"
+    init = recipe.init if isinstance(recipe.init, str) else "pretrained"
+    record = {"training": "training/1", "model": recipe.model, "init": init, "data": data}
+    text = json.dumps(record, indent=2) + "\n"
     (folder / TRAINING_RECORD).write_text(text, encoding="utf-8")
 
 

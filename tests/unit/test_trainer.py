@@ -129,6 +129,7 @@ def test_the_loss_goes_down_and_the_model_reads_the_text(tmp_path: Path) -> None
     ]  # fmt: skip
     record = json.loads((out / "train.json").read_text(encoding="utf-8"))
     assert record["steps"] == 200
+    assert not (folder / "training.json").exists()  # the data was given in code: no name
     assert record["graph_blob"] == git_blob((tmp_path / "graph.json").read_bytes())
 
 
