@@ -174,7 +174,9 @@ def train(
         # the loop splits the global batch itself: the schedule steps once per step, not
         # once per process
         dataloader_config=DataLoaderConfiguration(split_batches=True),
-        # a node off the path of the loss has weights without gradients
+        # a node off the path of the loss has weights without gradients, and a wrapped model can
+        # skip weights in some steps only (layer drop), which no check before training sees; so
+        # the flag is always set, at the cost of one more walk of the autograd graph per step
         kwargs_handlers=[DistributedDataParallelKwargs(find_unused_parameters=True)],
     )
     fsdp = accelerator.distributed_type == DistributedType.FSDP
