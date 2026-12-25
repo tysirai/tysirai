@@ -16,7 +16,9 @@ each file of the release, unchanged, in the folder of its patient (`<PID>/<n>.ma
 the sample id names the patient and the board resamples whole patients. A file whose patient
 is not its folder is refused.
 
-Built on: h5py (the `matlab` extra), numpy, Pillow.
+The encoder node of the RadImageNet ResNet-50 is in `tysirai.packs.brain.nodes`.
+
+Built on: h5py (the `matlab` extra), numpy, Pillow; the node: torchvision, torch.
 """
 
 from __future__ import annotations
@@ -29,6 +31,8 @@ from tysirai.core.taxonomy import register_taxonomy
 from tysirai.data.loaders import register_labels
 
 register_taxonomy(files("tysirai.packs.brain") / "taxonomy.yaml")
+
+from tysirai.packs.brain import nodes as nodes  # noqa: E402  (registers the nodes)
 
 __all__ = ["TUMORS", "read_figshare", "read_slice"]
 
