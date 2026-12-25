@@ -56,6 +56,7 @@ nav = [
   ] },
   { "Packs" = [
     { "Scene text recognition" = [
+      "packs/str/guide.md",
       "packs/str/index.md",
       "packs/str/results.md",
       "packs/str/dataset-licenses.md",

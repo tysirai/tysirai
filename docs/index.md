@@ -49,6 +49,7 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 
 ## Models and nodes
 
+- [Scene text recognition: guide](packs/str/guide.md): the task, the datasets, using and evaluating a model, an example of results, and training.
 - [STR nodes](packs/str/index.md): the `str.*` node types, their ports, arguments, sources and licenses.
 - [Face nodes](packs/face/index.md): YuNet detection and 5-point alignment, the prefix of the age protocols.
 - [Facial age estimation: guide](packs/age/guide.md): the task, the datasets, using and evaluating a model, an example of results, and the state of training.
