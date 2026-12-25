@@ -24,3 +24,15 @@ def test_server_json_matches_the_readme_and_the_registry_rules() -> None:
     assert package["packageArguments"][0] == {"type": "positional", "value": "mcp"}
     root = package["packageArguments"][1]
     assert root["name"] == "--root" and root["isRequired"]  # tysirai mcp needs a root
+
+
+def test_the_pins_of_the_docs_follow_the_version() -> None:
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    version = version["version"]
+    for rel, pattern in (
+        ("action.yml", r"tysirai/tysirai@v([0-9.]+)"),
+        ("docs/guides/github-action.md", r"@v([0-9][0-9.]*[0-9])"),
+        ("docs/start/installation.md", r"tysirai-([0-9.]+)-py3-none-any\.whl"),
+    ):
+        found = set(re.findall(pattern, (ROOT / rel).read_text(encoding="utf-8")))
+        assert found == {version}, f"{rel} pins {sorted(found)}, the version is {version}"

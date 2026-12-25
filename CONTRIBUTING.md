@@ -89,7 +89,7 @@ Every issue has one `type:` label and at least one `area:` label when it touches
 
 Each step is done once per release, in this order.
 
-1. In one pull request: set `version` in `pyproject.toml`, in `server.json` (`version` and `packages[0].version`) and in `CITATION.cff` (with `date-released`, the date of the release; tests check that they agree), write the section of the version in `CHANGELOG.md` from the pull requests merged since the last tag (`git log v<last>..main` gives one subject line per pull request) and move into it the entries left under `[Unreleased]`, which stays empty, and update the status line of `README.md`.
+1. In one pull request: set `version` in `pyproject.toml`, in `server.json` (`version` and `packages[0].version`) in `CITATION.cff` (with `date-released`, the date of the release) and in the pins of the GitHub Action and of the wheel in the docs (`action.yml`, `docs/guides/github-action.md`, `docs/start/installation.md`; tests check that they agree), write the section of the version in `CHANGELOG.md` from the pull requests merged since the last tag (`git log v<last>..main` gives one subject line per pull request) and move into it the entries left under `[Unreleased]`, which stays empty, and update the status line of `README.md`.
 2. At a new minor version during 0.x (0.1 to 0.2) or a new major version after 1.0, move the sections of the previous series from `CHANGELOG.md`, unchanged, into `docs/changelog/<series>.md` (for example `0.0.md`), add the page to the `Changelog` section of `zensical.toml`, and list it under "Older versions" in `CHANGELOG.md`. The section of the version being released stays in `CHANGELOG.md`: the release workflow reads it.
 3. Before the merge, check what users will read with the new version:
    1. The catalog: if the `catalog/` submodule moved since the last release, publish its commit as the next `tysirai/catalog` version, set `DEFAULT_CATALOG` in `src/tysirai/catalog/source.py` to that version (the default of this release), then run `python scripts/catalog_check.py`, which checks the pinned version and must print "same files as the submodule".
@@ -99,7 +99,7 @@ Each step is done once per release, in this order.
 6. Once the release is on PyPI, move the pins of [tysirai/examples](https://github.com/tysirai/examples) to it in a pull request of that repository. In a clone of it, with GNU sed (Linux, Git Bash):
 
    ```bash
-   V=0.1.5   # the version just released
+   V=0.1.6   # the version just released
    git grep -lzE 'tysirai(\[[a-z,]+\])?==[0-9]' \
      | xargs -0 sed -i -E "s/(tysirai(\[[a-z,]+\])?)==[0-9][0-9.]*/\1==$V/g" --
    ```
