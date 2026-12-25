@@ -14,7 +14,7 @@ agents too. This file adds what is easy to miss.
    protocols and boards change there, not here.
 5. `tests/unit/`: fast tests without datasets. A few download a small pinned model from the Hub
    and skip when there is no network. Tests marked `network` need `TYSIRAI_HF_TEST=1` and a
-   Hugging Face token.
+   Hugging Face token; `.github/workflows/network.yml` runs the read-only ones each week.
 
 ## Before a pull request
 
