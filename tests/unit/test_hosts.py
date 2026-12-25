@@ -86,6 +86,15 @@ def test_malformed_names(text: str) -> None:
         parse_ref(text)
 
 
+@pytest.mark.parametrize("text", ["/data/model", "./runs/model", "~/model", "C:\\runs\\m", "a/b/c"])
+def test_a_path_as_name_points_to_file_address(text: str) -> None:
+    with pytest.raises(RefError, match="file://"):
+        parse_ref(text)
+    with pytest.raises(RefError) as err:
+        parse_ref("not a name")
+    assert "file://" not in str(err.value)
+
+
 def test_versions() -> None:
     assert check_version("v7") == "v7"
     assert version_number("v12") == 12

@@ -159,7 +159,7 @@ freeze: [backbone]                  # graph nodes whose weights are not trained
 
 ## 3. Exact resume
 
-The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the random states, so a run stopped and resumed gives the same steps as a run that was never stopped. `--stop-after N` stops after N steps with a checkpoint, for jobs with a time limit; `--resume` continues from the last checkpoint and drops the log and validation lines written after it.
+The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the random states, so a run stopped and resumed gives the same steps as a run that was never stopped. This holds where the computation itself is repeatable: on CPU it is tested, while on a GPU two runs with the same seed can already differ after the first steps (CUDA kernels that are not deterministic), so there a resumed run is as close to the uninterrupted one as a second uninterrupted run is. `--stop-after N` stops after N more steps with a checkpoint, counted from the step where the run starts or resumes, for jobs with a time limit (a resume with `--stop-after 50` runs 50 more steps); `--resume` continues from the last checkpoint and drops the log and validation lines written after it.
 
 ### 3.1 Several GPUs
 
