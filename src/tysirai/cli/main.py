@@ -500,7 +500,8 @@ def train_command(
         bool, typer.Option("--resume", help="Continue from the last checkpoint in --out.")
     ] = False,
     stop_after: Annotated[
-        int | None, typer.Option(help="Stop after this many steps, with a checkpoint.")
+        int | None,
+        typer.Option(help="Stop after this many more steps, with a checkpoint."),
     ] = None,
     device: Annotated[
         str | None, typer.Option(help="cpu, or the default GPU when set to None.")

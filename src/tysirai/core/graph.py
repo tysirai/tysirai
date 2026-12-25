@@ -8,6 +8,7 @@ Built on: graphlib (standard library), graphviz (optional, for images).
 
 from __future__ import annotations
 
+import difflib
 import graphlib
 import inspect
 from collections.abc import Mapping
@@ -244,8 +245,11 @@ class _Builder:
             load_plugins()  # a pack registers its input types when it is imported
         for name, kind in self.doc.inputs.items():
             if kind not in _INPUT_TYPES:
+                close = difflib.get_close_matches(str(kind), sorted(_INPUT_TYPES), n=1)
+                hint = f"; did you mean {close[0]!r}?" if close else ""
                 self.err(
-                    f"inputs.{name}: unknown input type {kind!r}; known: {sorted(_INPUT_TYPES)}"
+                    f"inputs.{name}: unknown input type {kind!r}{hint}; "
+                    f"known: {sorted(_INPUT_TYPES)}"
                 )
         self._resolve_nodes()
         order = self._order()

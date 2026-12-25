@@ -55,6 +55,8 @@ def test_unknown_graph_input_and_type(classifier_doc: dict) -> None:
     classifier_doc["nodes"]["proj"]["inputs"]["x"] = "x"
     classifier_doc["inputs"]["x"] = "hologram"
     assert any("unknown input type 'hologram'" in e for e in errors_of(classifier_doc))
+    classifier_doc["inputs"]["x"] = "images"  # the plural of the port name is the usual slip
+    assert any("did you mean 'image'?" in e for e in errors_of(classifier_doc))
 
 
 def test_type_mismatch(classifier_doc: dict) -> None:

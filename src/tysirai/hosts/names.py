@@ -20,6 +20,7 @@ from typing import Literal
 _PART = r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,94}[A-Za-z0-9])?"
 _LOGICAL = re.compile(rf"(?P<org>{_PART})/(?P<name>{_PART})(?:@(?P<version>[^@/\s]+))?")
 _VERSION = re.compile(r"v[1-9][0-9]*")
+_PATH = re.compile(r"[/.~\\]|[A-Za-z]:[/\\]|[^/\\]*[/\\][^/\\]*[/\\]")  # what a path starts with
 _HF = re.compile(rf"hf://(?P<org>{_PART})/(?P<name>{_PART})(?:@(?P<rev>[^@\s]+))?")
 
 LATEST = "latest"
@@ -89,8 +90,10 @@ def parse_ref(text: str) -> Ref:
         raise RefError(f"{text!r}: unknown address scheme; use hf:// or file://")
     m = _LOGICAL.fullmatch(text)
     if not m:
+        # a filesystem path is the usual wrong form: name the address that takes one
+        path = " (a local folder is written file:// and its path)" if _PATH.match(text) else ""
         raise RefError(
-            f"invalid name {text!r}; expected 'org/name', 'org/name@v1' or 'org/name@latest'"
+            f"invalid name {text!r}; expected 'org/name', 'org/name@v1' or 'org/name@latest'{path}"
         )
     version = m["version"]
     if version is not None and version != LATEST and not _VERSION.fullmatch(version):
