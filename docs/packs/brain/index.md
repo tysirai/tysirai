@@ -36,11 +36,13 @@ The benchmark `brain/figshare-folds@v1` lists the 5 folds; fold `k` (0 to 4) tes
 
 ## 4. Linear probes
 
-One recipe `probe/1` ([training](../../guides/training.md), section 7) per encoder: `src/tysirai/packs/brain/recipes/<encoder>-figshare-v1.yaml`, with `<encoder>` one of `dinov2-vitl`, `vitl-in21k`, `rad-dino`, `biomedclip`.
+One recipe `probe/1` ([training](../../guides/training.md), section 7) per encoder: `src/tysirai/packs/brain/recipes/<encoder>-figshare-v1.yaml`, with `<encoder>` one of `dinov2-vitl`, `vitl-in21k`, `rad-dino`, `biomedclip`, `radimagenet-resnet50`, `medsiglip-448`.
 
 1. Fit. A scikit-learn logistic regression on the standardized features of the frozen encoder, for each `C` of 0.00001 to 10 (one per power of ten). Folds 2 to 5 (2,522 slices) are the training data. The `C` with the best balanced accuracy on 10% of their patients (269 slices, drawn with seed 0; `holdout_group` keeps all slices of a patient on one side) is kept, then the probe is fitted again on all 2,522 slices.
 2. The scores are those of `tysirai evaluate` on fold 1 (542 slices of 45 patients, no patient in the training folds), with the 95% bootstrap interval of the evaluator.
 3. BiomedCLIP. The encoder `tysirai/BiomedCLIP@v1` is the image encoder of `tysirai/BiomedCLIP-ZeroShot-CXR@v2` without its prompt head; on 8 synthetic images its features equal those of the zero-shot model. It was pretrained on PMC-15M, figure and caption pairs of PubMed Central articles; whether Figshare slices are among them is not known.
+4. RadImageNet. The encoder `tysirai/RadImageNet-ResNet50@v1` holds `ResNet50.pt` of the PyTorch release of [BMEII-AI/RadImageNet](https://github.com/BMEII-AI/RadImageNet) (MIT), the keys renamed to those of a torchvision ResNet-50 (node `brain.ResNetEncoder@1`). On 8 synthetic images its features equal those of the `Backbone` of the `pytorch_example.ipynb` of the repository with the same weights. The input is scaled as `(x - 127.5) / 127.5`, as in that notebook; the model card of the Hub copy Lab-Rasool/RadImageNet gives the ImageNet mean and std instead, and the graph follows the code of the authors. RadImageNet holds CT, MRI and ultrasound images, neurologic pathology among them; whether Figshare slices are among them is not known.
+5. MedSigLIP. The encoder `tysirai/MedSigLIP-448@v1` reads the vision tower of [google/medsiglip-448](https://huggingface.co/google/medsiglip-448) at a pinned commit (node `brain.HubSigLIPVision@1`); TysirAI hosts no copy of the weights, and each user accepts the Health AI Developer Foundations terms on the Hub. On 8 synthetic square images its pixels agree with the `SiglipImageProcessor` of the repository within 2 gray levels, and its features equal `get_image_features` of transformers. Google states that MedSigLIP was trained on slices of CT and MRI volumes among other images; whether Figshare slices are among them is not known.
 
 | Encoder | Balanced accuracy | Accuracy | Macro F1 | C |
 |---|---|---|---|---|
@@ -48,10 +50,12 @@ One recipe `probe/1` ([training](../../guides/training.md), section 7) per encod
 | `BiomedCLIP` | 0.929 [0.905, 0.950] | 0.930 | 0.920 | 0.01 |
 | `RAD-DINO` | 0.900 [0.874, 0.925] | 0.897 | 0.884 | 0.01 |
 | `DINOv2-ViT-L` | 0.891 [0.862, 0.918] | 0.895 | 0.881 | 1 |
+| `MedSigLIP-448` | 0.961 [0.943, 0.977] | 0.961 | 0.955 | 1 |
+| `RadImageNet-ResNet50` | 0.896 [0.869, 0.922] | 0.897 | 0.884 | 0.01 |
 
 1. No fit kept an end of the grid of `C`.
-2. The intervals of the first two rows overlap, and so do those of the last two, so these pairs are not ranked.
-3. Staging. `scripts/brain_models.py encoder STAGING_DIR` writes the BiomedCLIP encoder folder, its fidelity set and its card. `scripts/brain_models.py probe FIT_DIR EVAL_JSON STAGING_DIR` writes the probe folder `<encoder>-Figshare`, its fidelity set and its card, after it checks that the fit is of a brain recipe (folds, holdout by patient, target, classes) and that the run scored that model on `brain/figshare@v1` (its content hash). A fit of the staged BiomedCLIP encoder gives its card with `--encoder-card`. The card names the four benchmark folds the probe was trained on.
+2. The intervals of the first two rows overlap, and so do those of the next two, so these pairs are not ranked. The last two rows are staged and not published yet. The interval of MedSigLIP overlaps those of ViT-L-IN21k and BiomedCLIP at their upper ends, and that of RadImageNet overlaps those of RAD-DINO and DINOv2. The board resamples patients and decides the groups.
+3. Staging. `scripts/brain_models.py encoder STAGING_DIR` writes the BiomedCLIP encoder folder, its fidelity set and its card. `scripts/brain_models.py probe FIT_DIR EVAL_JSON STAGING_DIR` writes the probe folder `<encoder>-Figshare`, its fidelity set and its card, after it checks that the fit is of a brain recipe (folds, holdout by patient, target, classes) and that the run scored that model on `brain/figshare@v1` (its content hash). A fit of the staged BiomedCLIP encoder gives its card with `--encoder-card`. `scripts/brain_models.py encoder STAGING_DIR --radimagenet RESNET50_PT` writes the RadImageNet encoder after it checks the SHA-256 of the file; `scripts/brain_medsiglip.py encoder STAGING_DIR` writes the MedSigLIP encoder from the files of the Hub cache. The card names the four benchmark folds the probe was trained on.
 4. Published. The encoder `tysirai/BiomedCLIP@v1` and the probes `tysirai/<encoder>-Figshare@v1` (`DINOv2-ViT-L`, `ViT-L-IN21k`, `RAD-DINO`, `BiomedCLIP`) are on the Hub; each passed `tysirai models check` once loaded from there.
 
 ## 5. Zero-shot
@@ -61,8 +65,11 @@ One recipe `probe/1` ([training](../../guides/training.md), section 7) per encod
 | Model | Balanced accuracy | Accuracy | Macro F1 |
 |---|---|---|---|
 | `BiomedCLIP-ZeroShot-Brain` | 0.599 [0.565, 0.628] | 0.535 | 0.488 |
+| `MedSigLIP-ZeroShot-Brain` | 0.543 [0.512, 0.572] | 0.437 | 0.415 |
 
-Chance is 0.333. The probes of section 4, trained on folds 2 to 5, score 0.29 to 0.34 higher.
+Chance is 0.333. The probes of section 4, trained on folds 2 to 5, score 0.29 to 0.34 higher than the zero-shot BiomedCLIP.
+
+`tysirai/MedSigLIP-ZeroShot-Brain@v1` (staged, not published yet) uses the same prompts, padded to 64 tokens as the README of MedSigLIP does, the normalized image embedding of `tysirai/MedSigLIP-448@v1` and the logit scale of the model; on the 8 fidelity images its probabilities equal the softmax of `logits_per_image` of transformers within 1e-4 (`scripts/brain_medsiglip.py zeroshot STAGING_DIR`). The README resizes with `tf.image.resize` to reproduce its own results; TysirAI has no TensorFlow and resizes as the image processor of the repository does.
 
 ## 6. Board
 
