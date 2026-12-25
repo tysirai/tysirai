@@ -916,12 +916,22 @@ def protocol_path(name: str, root: Path | None = None) -> Path:
     return (root or core_root()) / "protocols" / pack / f"{rest}-{version}.yaml"
 
 
-def load_protocol(name: str) -> Protocol:
-    """Load `<pack>/<name>@<version>`, for example `str/benchmark@v1`."""
-    from tysirai.catalog.source import current
+def load_protocol(name: str, catalogs: list[Path] | None = None) -> Protocol:
+    """Load `<pack>/<name>@<version>`, for example `str/benchmark@v1`.
 
-    root, catalog = current()  # one state: the name always matches the folder
-    path = protocol_path(name, root)
+    The protocol is searched like a dataset card: in `catalogs`, then in the catalogs of the
+    configuration (`protocols/` of each), then in the core catalog.
+    """
+    from tysirai.catalog.source import current
+    from tysirai.catalog.tiers import catalog_dirs
+
+    for root in catalog_dirs(catalogs, core=False):
+        path, catalog = protocol_path(name, root), "local folder"
+        if path.is_file():
+            break
+    else:
+        root, catalog = current()  # one state: the name always matches the folder
+        path = protocol_path(name, root)
     if not path.is_file():
         known = [
             f"{f.parent.name}/{f.stem.rsplit('-', 1)[0]}@{f.stem.rsplit('-', 1)[-1]}"

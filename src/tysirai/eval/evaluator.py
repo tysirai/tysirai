@@ -906,7 +906,7 @@ def evaluate(
     """
     say = progress or (lambda message: None)
     if isinstance(protocol, str):
-        protocol = load_protocol(protocol)
+        protocol = load_protocol(protocol, catalogs)
     if datasets is not None:
         protocol = protocol.subset(datasets)
     problems = protocol.check_datasets(catalogs)  # before a model or a sample is read (#471)
