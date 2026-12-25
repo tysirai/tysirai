@@ -532,7 +532,20 @@ def train_command(
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)
-    typer.echo(folder)
+    if _main_process():
+        typer.echo(folder)
+
+
+def _main_process() -> bool:
+    """False in the other processes of `accelerate launch`: each runs the whole command, and
+    only one prints its result."""
+    import importlib.util
+
+    if importlib.util.find_spec("accelerate") is None:
+        return True
+    from accelerate.state import PartialState
+
+    return bool(PartialState().is_main_process)
 
 
 def _pairs(items: list[str] | None, option: str, form: str) -> dict[str, str]:

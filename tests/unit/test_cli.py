@@ -224,3 +224,9 @@ def test_evaluate_prints_each_metric_in_its_unit(monkeypatch) -> None:
     output = runner.invoke(app, ["evaluate", "m@v1", "--protocol", "x/y@v1"]).output
     for shown in ("91.23", "12.500", "0.800", "4.250"):
         assert shown in output
+
+
+def test_one_process_is_the_main_process() -> None:
+    from tysirai.cli.main import _main_process
+
+    assert _main_process()  # the other processes of a launch print no result
