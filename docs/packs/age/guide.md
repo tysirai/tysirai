@@ -173,7 +173,7 @@ tysirai evaluate $MODEL --protocol age/appa-real@v2
 tysirai leaderboard build age --out board/
 ```
 
-`leaderboard build` reads the runs of your store, checks one run per model and protocol, and writes the rows with their confidence intervals ([leaderboards](../../reference/leaderboards.md)). The data is part of the run id: a copy with other files than the official release gives another run, which the board does not take.
+`leaderboard build` reads the runs of your store and writes the rows with their confidence intervals ([leaderboards](../../reference/leaderboards.md)). It needs one run per protocol of every model of the board, six for `age`, and stops with the list of the missing ones. For a board of your own models, copy [boards/age.yaml](https://github.com/tysirai/catalog/blob/main/boards/age.yaml), keep the models you ran under `models`, and give the file in place of `age`. The data is part of the run id: a copy with other files than the official release gives another run, which the board does not take.
 
 ## 5. Results
 
