@@ -456,6 +456,9 @@ def test_cli_runs(env: dict[str, Any], tmp_path: Path) -> None:
     result = runner.invoke(app, ["runs", "list", "--json"])
     assert result.exit_code == 0
     assert [r["id"] for r in json.loads(result.output)] == [made.id]
+    assert json.loads(result.output)[0]["model"] is None  # built in the test: no name
+    table = runner.invoke(app, ["runs", "list"]).output
+    assert "local" in table and "None" not in table
     assert runner.invoke(app, ["runs", "merge", str(tmp_path / "absent")]).exit_code == 2
 
 
