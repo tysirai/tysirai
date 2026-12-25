@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -50,6 +51,19 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _download(url: str, attempts: int = 3) -> bytes:
+    """The body at `url`; a busy server (HTTP 429 or 5xx) is asked again after 2 s, then 4 s."""
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as response:
+                return response.read()
+        except urllib.error.HTTPError as exc:
+            if attempt == attempts - 1 or not (exc.code == 429 or exc.code >= 500):
+                raise
+        time.sleep(2 ** (attempt + 1))
+    raise AssertionError("unreachable")
+
+
 def _digest(path: Path) -> str:
     with path.open("rb") as file:  # in chunks: a checkpoint may not fit in memory
         return hashlib.file_digest(file, "sha256").hexdigest()
@@ -76,8 +90,7 @@ def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
     try:
-        with urllib.request.urlopen(url, timeout=60) as response:
-            tmp.write_bytes(response.read())
+        tmp.write_bytes(_download(url))
         if _digest(tmp) != sha256:
             raise ValueError(f"{repository}@{revision}/{path} does not match its SHA-256")
         os.replace(tmp, target)

@@ -173,6 +173,32 @@ def test_a_pinned_file_is_checked_before_it_is_cached(
     assert pinned.fetch_pinned("a/b", rev, "f.bin", good).read_bytes() == b"right"
 
 
+def test_a_busy_server_is_asked_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import hashlib
+    import io
+    import urllib.error
+
+    from tysirai.hosts import pinned
+
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path))
+    monkeypatch.setattr(pinned.time, "sleep", lambda seconds: None)
+    answers = [503, 503, b"right"]
+
+    def urlopen(url: str, timeout: float) -> io.BytesIO:
+        answer = answers.pop(0)
+        if isinstance(answer, int):
+            raise urllib.error.HTTPError(url, answer, "busy", {}, None)  # type: ignore[arg-type]
+        return io.BytesIO(answer)
+
+    monkeypatch.setattr(pinned.urllib.request, "urlopen", urlopen)
+    good = hashlib.sha256(b"right").hexdigest()
+    assert pinned.fetch_pinned("a/b", "0" * 40, "f.bin", good).read_bytes() == b"right"
+    answers[:] = [404]  # a missing file is not asked again
+    with pytest.raises(urllib.error.HTTPError, match="busy"):
+        pinned.fetch_pinned("a/b", "1" * 40, "f.bin", good)
+    assert answers == []
+
+
 def test_padding_keeps_every_face_sorted_by_score() -> None:
     out = pad_detections(
         [
