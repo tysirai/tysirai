@@ -51,6 +51,7 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 
 - [STR nodes](packs/str/index.md): the `str.*` node types, their ports, arguments, sources and licenses.
 - [Face nodes](packs/face/index.md): YuNet detection and 5-point alignment, the prefix of the age protocols.
+- [Facial age estimation: guide](packs/age/guide.md): the task, the datasets, using and evaluating a model, an example of results, and the state of training.
 - [Age models](packs/age/index.md): MiVOLO v2 as an age node, with its weights loaded from their own repository.
 - [Voice](packs/voice/index.md): the `audio` input, speaker embeddings and the kinship heads.
 - [Chest X-ray](packs/cxr/index.md): the NIH ChestX-ray14 classifiers, the zero-shot models and RAD-DINO with a linear probe.
