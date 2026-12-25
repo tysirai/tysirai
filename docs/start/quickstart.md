@@ -91,8 +91,8 @@ Published models are loaded by logical name, through the hosts of `~/.tysirai/co
 ```python
 import tysirai
 
-model = tysirai.load("tysirai/<name>@v1")
-print(model.loaded_from)  # tysirai/<name>@v1
+model = tysirai.load("tysirai/CRNN-STR@v1")
+print(model.loaded_from)  # tysirai/CRNN-STR@v1
 ```
 
 A name without a version gives the latest version, with a warning: write the version to keep
