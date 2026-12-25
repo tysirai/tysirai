@@ -11,6 +11,24 @@ const state = {
   samples: null,  // samples.json of the edition shown, if it has one (#423)
 };
 const latest = (request) => request === state.request;
+
+/** The board and the edition named by the address (`#board=<title>&edition=<name>`), so a view
+ * can be linked; each is used once, at the start. */
+const linked = (() => {
+  const params = new URLSearchParams((globalThis.location?.hash || "").slice(1));
+  return { board: params.get("board"), edition: params.get("edition") };
+})();
+
+/** Write the board and the edition shown into the address, without a new history entry. */
+function remember() {
+  if (!globalThis.history?.replaceState) return;
+  const params = new URLSearchParams();
+  if ((globalThis.SPACES || []).length > 1) params.set("board", B.space().title);
+  if (state.edition !== B.LIVE) params.set("edition", state.edition);
+  const hash = params.toString();
+  const { pathname, search } = globalThis.location;
+  globalThis.history.replaceState(null, "", hash ? `#${hash}` : pathname + search);
+}
 /** The rows of the selected model type and prediction family. */
 const shown = () => B.filterRows(state.rows, state.type, state.family);
 const $ = (id) => document.getElementById(id);
@@ -328,6 +346,7 @@ async function load(edition, request = ++state.request, note = "") {
     Object.assign(state, { edition, board, rows: B.parseJsonl(results), space: B.space(), samples });
     $("status").textContent = note;
     drawAll();
+    remember();
   } catch (error) {
     if (!latest(request)) return;
     if (state.space === B.space()) {
@@ -358,7 +377,10 @@ async function loadEditions() {
   if (!latest(request)) return;
   $("edition").replaceChildren(...names.map((n) => el("option", { value: n }, n)));
   $("edition").disabled = false;
-  await load(B.LIVE, request, note);
+  const first = names.includes(linked.edition) ? linked.edition : B.LIVE;
+  linked.edition = null;
+  $("edition").value = first;
+  await load(first, request, note);
 }
 
 /** A Space with several boards (config.js sets globalThis.SPACES): the selector swaps the
@@ -368,6 +390,11 @@ function setBoards() {
   if (boards.length < 2) return;
   $("board").replaceChildren(...boards.map((b, i) => el("option", { value: String(i) }, b.title)));
   $("board-control").hidden = false;
+  const at = boards.findIndex((b) => b.title === linked.board);
+  if (at > 0) {
+    globalThis.SPACE = boards[at];
+    $("board").value = String(at);
+  }
   $("board").addEventListener("change", async (e) => {
     globalThis.SPACE = boards[Number(e.target.value)];
     clearBoard();  // nothing of the earlier board stays under the new selection

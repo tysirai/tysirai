@@ -356,7 +356,10 @@ python scripts/publish_space.py --folder boards/spaces/cxr --space tysirai/Chest
 
 A Space can show several boards. Its `config.js` then sets `globalThis.SPACES`, a list of
 settings with a `title` each, and `globalThis.SPACE` to the first; the page shows a "Board"
-selector that swaps the settings and loads the editions of the chosen board. The histopathology
+selector that swaps the settings and loads the editions of the chosen board. The address of
+the page names the board and the edition shown (`#board=<title>&edition=<name>`, the live
+edition is the default), so a view can be linked; the link works on the address of the Space
+page itself (`https://<space>.static.hf.space/`). The histopathology
 Space, from [boards/spaces/histo/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/histo),
 shows the two single-label boards (Section 4, item 11): `histo-crc` on `histo/crc@v1`
 (CRC-VAL-HE-7K, ranked by balanced accuracy) and `histo-pcam` on `histo/pcam@v1`
