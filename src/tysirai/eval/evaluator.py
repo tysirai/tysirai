@@ -1159,6 +1159,12 @@ def _make_run(
                     "environment": environment(device), "code": code(),
                 },
             )  # fmt: skip
+    else:  # a whole run may resume on another device: each attempt goes in the record (#475)
+        work.mkdir(parents=True, exist_ok=True)
+        attempt = {"started": started, "settings": {"device": device, "batch_size": batch_size},
+                   "environment": environment(device), "code": code()}  # fmt: skip
+        with (work / "attempts.jsonl").open("a", encoding="utf-8") as out:
+            out.write(json.dumps(attempt) + "\n")
     model = model.to(device).eval()
     torch_device = torch.device(device)
     prefix = None if prefix_doc is None else GraphModel(prefix_doc).to(device).eval()
@@ -1320,6 +1326,7 @@ def _make_run(
     shards_file = work / "shards.json"  # the settings of the shards that made the run
     shards = json.loads(shards_file.read_text(encoding="utf-8")) if shards_file.is_file() else None
     shards_file.unlink(missing_ok=True)  # in the record, not a file of the run
+    attempts = _attempts(work, rid, say)
     record = {
         "run": RUN_SCHEMA,
         "identity": identity,
@@ -1330,6 +1337,7 @@ def _make_run(
         "settings": {"device": device, "batch_size": batch_size},
         "metric_cards": metric_cards,  # not hashed: the ids of the published runs stay
         **({"shards": shards} if shards else {}),  # the call above only completed the run
+        **({"attempts": attempts} if len(attempts) > 1 else {}),  # a resumed whole run
         # the terms of the data follow the results (#477); not hashed
         "terms": {
             entry.name: {
@@ -1446,6 +1454,21 @@ def _append_part(part: Path, records: list[dict[str, Any]], saved: int) -> None:
     if len(records) > saved:
         with part.open("a", encoding="utf-8", newline="\n") as f:
             f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records[saved:]))
+
+
+def _attempts(work: Path, rid: str, say: Callable[[str], None]) -> list[dict[str, Any]]:
+    """The attempts of a whole run, read from (and removed from) its work folder; a warning when
+    they used different settings, since a batch-dependent model then gives mixed predictions."""
+    file = work / "attempts.jsonl"
+    if not file.is_file():
+        return []
+    attempts = [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines() if line]
+    file.unlink()
+    used = {json.dumps(a["settings"], sort_keys=True) for a in attempts}
+    if len(used) > 1:
+        say(f"warning: run {rid} was made in {len(attempts)} attempts with different settings: "
+            + "; ".join(sorted(used)))  # fmt: skip
+    return attempts
 
 
 def _resume_part(
