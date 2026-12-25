@@ -225,8 +225,10 @@ def stage_zeroshot(staging: str) -> None:
     with torch.no_grad():
         pixels = _check_pixels(model, processor, images)
         ours = model(images=images)["cls:probs"]
-        tokens = processor(text=[TEMPLATES[0].format(c=c) for c in CLASSES],
-                           padding="max_length", max_length=TOKENS, return_tensors="pt")  # fmt: skip
+        prompts = [TEMPLATES[0].format(c=c) for c in CLASSES]
+        tokens = processor(
+            text=prompts, padding="max_length", max_length=TOKENS, return_tensors="pt"
+        )
         theirs = reference(pixel_values=pixels, **tokens).logits_per_image.softmax(-1)
     gap = float((ours - theirs).abs().max())
     if len(TEMPLATES) == 1 and gap > TOLERANCE:  # one prompt per class: the README's softmax
