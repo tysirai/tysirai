@@ -39,6 +39,14 @@ def test_latest_complete_full_run_of_a_known_graph(tmp_path: Path) -> None:
     assert found["age/fg-net@v1", "Model"]["metrics"] == {"run": "new"}
 
 
+def test_only_the_newest_version_of_a_protocol_counts(tmp_path: Path) -> None:
+    _run(tmp_path, "v1", "2026-12-03", protocol="age/utkface@v1")
+    _run(tmp_path, "v2", "2026-12-02", protocol="age/utkface@v2")
+    _run(tmp_path, "other", "2026-12-01")
+    found = age_results.latest_runs([tmp_path], {"g1": "Model"})
+    assert sorted(found) == [("age/fg-net@v1", "Model"), ("age/utkface@v2", "Model")]
+
+
 def test_only_runs_on_the_variant_count(tmp_path: Path) -> None:
     crops = {"model": {"graph": "g1"}, "data": [{"variant": "crops-2021"}]}
     _run(tmp_path, "crops", "2026-12-02", identity=crops)

@@ -5,8 +5,9 @@
 Reads the complete runs of the age protocols (`age/...`) on the dataset variant `VARIANT`
 (`release` for the official releases) in the run folders, names each run by its graph (the hash
 of the graph document, matched with `catalog/configs/age/<name>/config.json`; a run of another
-graph is left out), keeps the latest run of each model and protocol, and writes one table per
-protocol between the markers `<!-- age-tables:VARIANT:start -->` and
+graph is left out), keeps the latest run of each model and protocol, of the newest version of
+the protocol that has a run (a run on `@v1` is left out when another is on `@v2`), and writes
+one table per protocol between the markers `<!-- age-tables:VARIANT:start -->` and
 `<!-- age-tables:VARIANT:end -->` of the document. Each table gives the average over the test
 sets of the protocol (the unweighted mean, as the protocol defines it), the samples scored, the
 images without a face and the answers without a number, and the dataset variant of the runs.
@@ -73,7 +74,17 @@ def latest_runs(
             run = {"record": record, "metrics": metrics}
             if key not in found or record["finished"] > found[key]["record"]["finished"]:
                 found[key] = run
-    return found
+    # one table per protocol name: runs of an older version (`@v1` next to `@v2`) are left out
+    newest: dict[str, int] = {}
+    for protocol, _ in found:
+        name, _, version = protocol.partition("@v")
+        newest[name] = max(newest.get(name, 0), int(version))
+
+    def is_newest(protocol: str) -> bool:
+        name, _, version = protocol.partition("@v")
+        return int(version) == newest[name]
+
+    return {key: run for key, run in found.items() if is_newest(key[0])}
 
 
 def cell(metric: str, value: float | None) -> str:
