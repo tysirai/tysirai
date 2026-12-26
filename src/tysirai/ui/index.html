@@ -273,7 +273,8 @@ async function literature() {
 
 // --- jobs ------------------------------------------------------------------------------
 const KINDS = ["evaluate", "benchmark_latency", "export", "train", "run", "doctor", "models_get",
-  "models_rebuild", "models_check", "data_scan", "runs_merge", "catalog_refresh", "leaderboard_build"];
+  "models_rebuild", "models_check", "data_scan", "runs_merge", "catalog_refresh", "leaderboard_build",
+  "report"];
 
 async function startJob(kind, args) {
   const job = await api("jobs/" + kind, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(args)});

@@ -57,6 +57,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "runs_merge": ("source",),
     "catalog_refresh": (),
     "leaderboard_build": ("out", "runs"),
+    "report": ("spec", "out", "runs"),
 }
 """The service functions run as jobs, with the arguments that are paths (a path or a list)."""
 PROGRESS = ("evaluate", "export", "train")

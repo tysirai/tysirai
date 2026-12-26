@@ -105,11 +105,17 @@
   ],
   "render": [
    "--format",
+   "--out",
    "--output",
    "--trust-code",
    "-f",
    "-o",
    "file"
+  ],
+  "report": [
+   "--out",
+   "--runs",
+   "spec"
   ],
   "run": [
    "--device",
@@ -366,6 +372,11 @@
    "fmt",
    "output",
    "*trust_code"
+  ],
+  "report": [
+   "spec",
+   "out",
+   "runs"
   ],
   "run": [
    "pipeline",

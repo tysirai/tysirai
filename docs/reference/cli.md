@@ -32,6 +32,7 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | `tysirai runs show RUN` | Open the samples of a run, with labels, predictions and per-sample values, in the FiftyOne app; `--compare RUN2`, `--remote`. | [Prediction explorer](../guides/explorer.md) |
 | `tysirai train RECIPE --out DIR` | Train the model of a recipe (needs the `train` extra). `--track mlflow` also logs the curves to MLflow (the `mlflow` extra). | [Training](../guides/training.md) |
 | `tysirai leaderboard build SPEC` | Build a board: check one run per model, write the results and the predictions. | [Leaderboards](leaderboards.md) |
+| `tysirai report SPEC --out DIR` | Write the LaTeX tables of a paper from its runs. | [Paper tables](report.md) |
 
 ## 3. Agents
 

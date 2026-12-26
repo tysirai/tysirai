@@ -1,0 +1,48 @@
+# The tables of the STR study: the 11 STR models, from runs, and the eight VLMs of the board,
+# from its published predictions. Written with:
+#   tysirai report docs/packs/str/paper-tables.yaml --out tables/
+report: report/1
+protocol: str/benchmark@v1
+published:
+  dataset: tysirai/STR-Leaderboard-results
+  revision: 18c446a3b9e7ef01138643a6ac698dc83f626a57
+tables:
+  - name: str-averages
+    metric: word_accuracy
+    columns:
+      - {name: classic, label: Classic}
+      - {name: harder, label: Harder}
+      - {name: u14m, label: Union14M}
+      - {name: mean, label: Mean}
+    models: &models
+      - tysirai/VGG-CTC-STR@v1
+      - tysirai/CRNN-STR@v1
+      - tysirai/VGG-BiLSTM-CTC-STR@v1
+      - tysirai/ResNet-CTC-STR@v1
+      - tysirai/ResNet-TEncoder-SRN-STR@v1
+      - tysirai/TPS-ResNet-BiLSTM-CTC-STR@v1
+      - tysirai/TPS-ResNet-BiLSTM-Attn-STR@v1
+      - tysirai/TPS-ResNet-BiLSTM-Attn-CS-STR@v1
+      - tysirai/MORAN-STR@v1
+      - tysirai/DAN-STR@v1
+      - tysirai/ASTER-STR@v1
+      - {name: tysirai/Florence-2-large-STR@v1, published: true}
+      - {name: tysirai/GOT-OCR-2.0-STR@v1, published: true}
+      - {name: tysirai/Qwen3-VL-2B-STR@v1, published: true}
+      - {name: tysirai/Qwen3-VL-8B-STR@v2, published: true}
+      - {name: tysirai/Qwen2.5-VL-7B-STR@v2, published: true}
+      - {name: tysirai/LLaVA-NeXT-Mistral-7B-STR@v2, published: true}
+      - {name: tysirai/InternVL3-8B-STR@v2, published: true}
+      - {name: tysirai/Qwen3-VL-32B-FP8-STR@v1, published: true}
+  - name: str-classic
+    metric: word_accuracy
+    columns: [IIIT5K, SVT, IC03, IC13, IC15, SVTP, CUTE80]
+    models: *models
+  - name: str-harder
+    metric: word_accuracy
+    columns: [SVHN, COCO-Text-V2, TextZoom]
+    models: *models
+  - name: str-union14m
+    metric: word_accuracy
+    columns: [curve, multi-oriented, artistic, contextless, salient, multi-words, incomplete]
+    models: *models

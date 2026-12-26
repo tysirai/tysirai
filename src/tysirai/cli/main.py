@@ -892,6 +892,24 @@ def leaderboard_build(
     console.print(f"{len(report['rows'])} rows written to {escape(report['out'])}")
 
 
+@app.command("report")
+def report_command(
+    spec: Annotated[Path, typer.Argument(help="Report specification file (report/1).")],
+    out: Annotated[Path, typer.Option(help="Folder of the .tex files.")],
+    runs: Annotated[
+        list[Path] | None,
+        typer.Option("--runs", help="Run store to read (repeatable); default: the run store."),
+    ] = None,
+) -> None:
+    """Write the LaTeX tables of a paper from its runs."""
+    try:
+        paths = service.report(spec, out, runs or ())
+    except ServiceError as exc:
+        _fail(exc)
+    for path in paths:
+        console.print(f"wrote {escape(path)}")
+
+
 @app.command("mcp")
 def mcp_command(
     root: Annotated[
