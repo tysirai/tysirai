@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -211,3 +212,23 @@ def test_a_catalog_that_cannot_be_fetched_is_a_failure(monkeypatch: pytest.Monke
     with pytest.raises(ServiceError, match="cannot be fetched") as raised:
         service.evaluate("tysirai/CRNN-STR@v1", "str/benchmark@v1", device="cpu")
     assert not isinstance(raised.value, UsageError)
+
+
+def test_search_lists_the_protocols_of_an_extra_catalog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.catalog import tiers
+    from tysirai.catalog.source import core_root
+
+    core = core_root() / "protocols" / "str" / "benchmark-v1.yaml"
+    mine = tmp_path / "protocols" / "lab" / "mine-v1.yaml"
+    mine.parent.mkdir(parents=True)
+    mine.write_text(
+        core.read_text(encoding="utf-8").replace("str/benchmark", "lab/mine"), encoding="utf-8"
+    )
+    config = SimpleNamespace(catalogs=[str(tmp_path)])
+    monkeypatch.setattr(tiers, "load_config", lambda: config)
+    names = [p["name"] for p in service.search(kind="protocol")]
+    assert "lab/mine@v1" in names and "str/benchmark@v1" in names
+    item = service.catalog_item("lab/mine@v1")
+    assert item is not None and item["details"]["protocol"]
