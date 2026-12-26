@@ -25,6 +25,7 @@ Built on: the host backends (`tysirai.hosts`) and `GraphModel.from_pretrained`.
 
 from __future__ import annotations
 
+import re
 import warnings
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -88,7 +89,7 @@ def load(
         rebuilt = WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)
         check_model_files(resolved, rebuild=rebuilt)
         if rebuilt:
-            folder = _rebuilt_weights(resolved, pinned)
+            folder = _rebuilt_weights(resolved, pinned, folder, trust_code=trust_code)
     model = GraphModel.from_pretrained(
         folder, strict=strict, trust_code=trust_code, overrides=overrides
     )
@@ -219,12 +220,42 @@ def _is_rebuild(folder: Path) -> bool:
     return isinstance(data, dict) and data.get("kind") == "rebuild"
 
 
-def _rebuilt_weights(resolved: Resolved, pinned: str) -> Path:
+_HUB_FILE = re.compile(
+    r"https://huggingface\.co/([\w.-]+/[\w.-]+)/resolve/([0-9a-f]{40})/([\w./-]+)"
+)
+
+
+def _hub_originals(folder: Path) -> list[Path] | None:
+    """The original files of a rebuild model, downloaded; None unless every source with a url
+    is a file of a Hugging Face repository at a commit."""
+    from tysirai.hosts.pinned import fetch_hub
+    from tysirai.models.cards import ModelCard
+
+    spec = ModelCard.load(folder).rebuild
+    if spec is None or spec.sources is None:
+        return None
+    sources = [s for s in spec.sources if s.url is not None]
+    found = [_HUB_FILE.fullmatch(str(s.url)) for s in sources]
+    if not all(found):
+        return None
+    return [fetch_hub(m[1], m[2], m[3], s.sha256) for m, s in zip(found, sources, strict=True) if m]
+
+
+def _rebuilt_weights(
+    resolved: Resolved, pinned: str, folder: Path, *, trust_code: bool = False
+) -> Path:
     """The rebuilt folder of `resolved`, when its graph and metadata are the host's files; the
-    weights are checked against the metadata by `GraphModel.from_pretrained`."""
+    weights are checked against the metadata by `GraphModel.from_pretrained`. Weights that are
+    not there yet are made from the originals when these are on Hugging Face."""
     from tysirai.hosts.integrity import sha256_file
+    from tysirai.models.remap import rebuild
+    from tysirai.nodes.hub import MAX_BIN
 
     out = rebuilt_folder(resolved)
+    if not (out / WEIGHTS_NAME).is_file():
+        originals = _hub_originals(folder)
+        if originals is not None:
+            rebuild(folder, originals, out=out, trust_code=trust_code, max_bytes=MAX_BIN)
     if not (out / WEIGHTS_NAME).is_file():
         raise IntegrityError(
             f"{pinned} is a rebuild model: its weights are made on your machine from the "

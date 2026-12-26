@@ -264,9 +264,30 @@
       "description": "One original checkpoint file: its official source, its SHA-256 and a name prefix.",
       "properties": {
         "url": {
-          "minLength": 1,
-          "title": "Url",
-          "type": "string"
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File"
         },
         "sha256": {
           "pattern": "^[0-9a-f]{64}$",
@@ -300,7 +321,6 @@
         }
       },
       "required": [
-        "url",
         "sha256"
       ],
       "title": "Source",

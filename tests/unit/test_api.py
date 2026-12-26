@@ -296,6 +296,56 @@ def test_a_rebuild_model_loads_by_name_once_rebuilt(
         rebuild_model("tysirai/toy@v1", [original], hosts=[_hosted(tmp_path, classifier_doc)])
 
 
+def test_a_rebuild_model_downloads_its_hugging_face_originals(
+    tmp_path: Path, classifier_doc: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import yaml
+    from safetensors.torch import load_file, save_file
+
+    import tysirai.hosts.pinned
+    from tysirai.hosts.integrity import sha256_file
+    from tysirai.models.cards import CardError, check_card, make_card
+
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "user-cache"))
+    _, original, model = _rebuild_store(tmp_path, classifier_doc)
+    folder = tmp_path / "pub"
+    tensors = load_file(original)
+    own = sorted(tensors)[-1]  # the part trained by the publisher: a file of the model folder
+    save_file({own: tensors.pop(own)}, folder / "head.safetensors")
+    save_file(tensors, original)
+    url = f"https://huggingface.co/org/encoder/resolve/{'a' * 40}/model.safetensors"
+    sources = [
+        {"url": url, "sha256": sha256_file(original)},
+        {"file": "head.safetensors", "sha256": sha256_file(folder / "head.safetensors")},
+    ]
+    licenses = {"code": "Apache-2.0", "weights": "MIT", "training_data": "unknown"}
+    rebuild = {"method": "remap", "sources": sources, "map": "weight_map.yaml"}
+    (folder / "tysirai_card.yaml").unlink()
+    make_card(folder, name="tysirai/hub", version="v1", licenses=licenses, rebuild=rebuild).save(
+        folder
+    )
+    calls = []
+
+    def fetch(*pinned: str) -> Path:
+        calls.append(pinned)
+        return original
+
+    monkeypatch.setattr(tysirai.hosts.pinned, "fetch_hub", fetch)
+    host = FilesystemHost("lab", str(tmp_path / "hubstore"), cache=tmp_path / "hubcache")
+    host.publish(folder, "tysirai/hub", "v1")
+    x = torch.randn(3, 16)
+    for _ in range(2):  # the second load reads the weights made by the first
+        loaded = load("tysirai/hub@v1", hosts=[host])
+        assert torch.equal(loaded(x=x)["cls:probs"], model(x=x)["cls:probs"])
+    assert calls == [("org/encoder", "a" * 40, "model.safetensors", sources[0]["sha256"])]
+    card = yaml.safe_load((folder / "tysirai_card.yaml").read_text(encoding="utf-8"))
+    for bad in ({"file": "gone.safetensors"}, {"file": "head.safetensors", "url": url}):
+        card["rebuild"]["sources"][1] = {"sha256": "0" * 64, **bad}
+        (folder / "tysirai_card.yaml").write_text(yaml.safe_dump(card), encoding="utf-8")
+        with pytest.raises(CardError):
+            check_card(folder)
+
+
 def _hosted(tmp_path: Path, classifier_doc: dict) -> FilesystemHost:
     host = FilesystemHost("lab2", str(tmp_path / "store2"), cache=tmp_path / "cache2")
     host.publish(GraphModel(classifier_doc).save_pretrained(tmp_path / "h"), "tysirai/toy", "v1")

@@ -143,7 +143,12 @@ class Fidelity(_Strict):
 class Source(_Strict):
     """One original checkpoint file: its official source, its SHA-256 and a name prefix."""
 
-    url: NonEmpty
+    url: NonEmpty | None = None
+    """The official source. A file of a Hugging Face repository at a full commit SHA
+    (`https://huggingface.co/<org>/<name>/resolve/<commit>/<file>`) is downloaded by `load`."""
+    file: NonEmpty | None = None
+    """A file of the model folder instead of `url`: the parts trained by the publisher, such as
+    the head of a probe."""
     sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
     prefix: NonEmpty | None = None
     """Prepended to every tensor name of this file before the weight map runs (`M0.`), so
@@ -151,6 +156,12 @@ class Source(_Strict):
     module: bool | None = None
     """`true` when the file pickles a whole `torch.nn.Module`: its state dict is read without
     running its classes (`models.safety`, `module=True`). Left out otherwise."""
+
+    @model_validator(mode="after")
+    def _one_place(self) -> Source:
+        if (self.url is None) == (self.file is None):
+            raise ValueError("a source has a url or a file")
+        return self
 
 
 class Rebuild(_Strict):
@@ -415,6 +426,9 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     if card.kind == "hosted" and card.rebuild is not None:
         problems.append("rebuild: a hosted model ships its weights")
     if card.rebuild is not None and card.rebuild.map is not None:
+        for origin in card.rebuild.sources or []:
+            if origin.file is not None and card.files.get(origin.file) != origin.sha256:
+                problems.append(f"rebuild.sources: {origin.file!r} is not a file of the model")
         if card.rebuild.map not in card.files:
             problems.append(f"rebuild.map: {card.rebuild.map!r} is not a file of the model")
         else:

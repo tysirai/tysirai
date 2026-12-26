@@ -325,7 +325,8 @@ def rebuild(
     """Produce `model.safetensors` of a `rebuild` model folder from its original checkpoints.
 
     `checkpoints` lists the original files in the order of `rebuild.sources` in the card, one
-    per source. The card is checked first (`check_card`). Then `config.json`, `tysirai.json`,
+    per source with a `url`; a source with a `file` is read from `folder`. The
+    card is checked first (`check_card`). Then `config.json`, `tysirai.json`,
     the weight map and every checkpoint are each read once, checked against their SHA-256 (in
     the card), and used from those bytes, so a file changed during the call is never used.
     Each checkpoint is read safely, its tensor names get the `prefix` of its source, and the
@@ -342,7 +343,7 @@ def rebuild(
     from tysirai.models.cards import CardError, check_card  # cards imports this module
 
     if isinstance(checkpoints, str | Path):
-        raise TypeError("checkpoints is a list of paths, one per source of the card")
+        raise TypeError("checkpoints is a list of paths, one per source of the card with a url")
     folder, out = Path(folder), Path(out)
     if out.resolve() == folder.resolve() or folder.resolve() in out.resolve().parents:
         raise ValueError(f"{out}: write the weights outside the model folder")
@@ -354,16 +355,16 @@ def rebuild(
         raise NotImplementedError(
             f"{card.name}@{card.version}: rebuild by {spec.method} comes with the trainer"
         )
-    paths = [Path(p) for p in checkpoints]
-    if len(paths) != len(spec.sources):
-        raise RemapError(
-            [f"{len(paths)} checkpoints given, the card lists {len(spec.sources)} sources"]
-        )
+    wanted = sum(source.file is None for source in spec.sources)
+    if len(checkpoints) != wanted:
+        raise RemapError([f"{len(checkpoints)} checkpoints given, the card lists {wanted} sources"])
+    given = iter(checkpoints)
+    paths = [Path(next(given)) if s.file is None else folder / s.file for s in spec.sources]
     raw = {name: _read_checked(folder, name, card.files) for name in (CONFIG_NAME, META_NAME)}
     wmap = WeightMap.parse(yaml.safe_load(_read_checked(folder, spec.map, card.files)), spec.map)
     originals = [read_limited(path, max_bytes) for path in paths]
     wrong = [
-        f"{path.name}: does not match the SHA-256 of {source.url}"
+        f"{path.name}: does not match the SHA-256 of {source.url or 'the card'}"
         for path, data, source in zip(paths, originals, spec.sources, strict=True)
         if hashlib.sha256(data).hexdigest() != source.sha256
     ]

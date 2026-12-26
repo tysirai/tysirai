@@ -1,6 +1,6 @@
 # Rebuild repositories
 
-A model is published in one of two kinds. A `hosted` repository ships its weights. A `rebuild` repository is used when the license of the original weights does not allow redistribution: it ships the graph, the card and a weight map, and the weights are produced on your machine from the original checkpoint files, which you download from their official source.
+A model is published in one of two kinds. A `hosted` repository ships its weights. A `rebuild` repository is used when the license of the original weights does not allow redistribution, or when the weights are already on Hugging Face and need no second copy: it ships the graph, the card and a weight map, and the weights are produced on your machine from the original checkpoint files, from their official source. Files on Hugging Face are downloaded for you; other files you download yourself.
 
 ## 1. The card
 
@@ -25,6 +25,14 @@ Some releases pickle the whole network (`torch.save(model)`), not its state dict
 ```
 
 `method: remake` with a `recipe` is the other way: the weights are trained from a recipe. It is declared in the card format; running it comes with the trainer.
+
+A source can also be a file of the model folder, `file` instead of `url`. It holds the parts trained by the publisher, such as the head of a linear probe on an encoder of another repository:
+
+```yaml
+  sources:
+    - {url: https://huggingface.co/org/encoder/resolve/<commit>/model.safetensors, sha256: <sha256>, prefix: enc.}
+    - {file: head.safetensors, sha256: <sha256>}
+```
 
 ## 2. The weight map
 
@@ -82,11 +90,15 @@ tysirai models rebuild tysirai/ABINet-Synth-STR@v1 --original best-train-abinet.
 
 `tysirai models rebuild` (`tysirai.api.rebuild_model` in Python) fetches the published version
 and runs `rebuild` into the local cache, `<cache>/rebuilt/<host>/<org>/<name>/<version>/`; give
-one `--original` per source of the card, in its order. `tysirai.load` and `tysirai evaluate`
+one `--original` per source of the card with a `url`, in its order. `tysirai.load` and `tysirai evaluate`
 then load the model by its name. They check that the rebuilt `config.json` and `tysirai.json`
 are the host's files, and the weights against the SHA-256 recorded at publication, as for a
 hosted model. `model.provenance` lists the host's files, so a run of a rebuilt model enters a
-board like any other. Without rebuilt weights, the error gives the command to run.
+board like any other.
+
+When every `url` of the card is a file of a Hugging Face repository at a full commit SHA, no
+command is needed: the first `tysirai.load` or `tysirai evaluate` downloads the files, checks
+them and makes the weights. For other sources, the error gives the command to run.
 
 ## 5. Publishing a rebuild repository
 
