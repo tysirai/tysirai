@@ -49,7 +49,7 @@ line and of the fixes found by the review of the framework of 2026-12-23.
 - A resumed run records each attempt (`attempts.json`, #620).
 - A `rebuild` model whose original files are on Hugging Face at a full commit is rebuilt at the
   first `tysirai.load` or `tysirai evaluate`, with the SHA-256 checks of `tysirai models rebuild`
-  (#694).
+  (#694); `tysirai models check` uses the same weights (#700).
 - Spaces: the address names the board and the edition shown (#614).
 - Docs: guide pages for facial age estimation (#612) and scene text recognition (#615).
 - CI: a weekly job for the tests that read real pinned files (#611).
