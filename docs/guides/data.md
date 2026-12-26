@@ -79,8 +79,8 @@ data_roots: [/data/datasets, ~/datasets]
 
 A catalog is a folder of cards (`<name>/card.yaml`, see [Dataset cards](../reference/dataset-cards.md)). A
 catalog of `catalogs` can also hold protocols (`protocols/<pack>/<name>-<version>.yaml`), which
-are found before those of the core catalog; a run on one of them records the catalog as
-`local folder`. The
+are found before those of the core catalog and listed by the search; a run on one of them
+records the catalog as `local folder`. The
 core catalog is not part of the package: it is the published item `tysirai/catalog` (dataset
 cards, protocols, boards and the graph configurations of the zoo), fetched through the hosts at
 the first use and kept in the cache. Each release reads by default the catalog version published

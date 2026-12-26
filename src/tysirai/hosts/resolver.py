@@ -59,7 +59,7 @@ def resolve(repo: str, version: str | None, stores: list[Store]) -> tuple[Store,
             return store, store.resolve(repo, version)
         except NotFoundError as exc:
             tried.append(store.name)
-            hint = str(exc).partition("; did you mean ")[2]
+            hint = str(exc).removesuffix(exc.note).partition("; did you mean ")[2]
             if hint:
                 hints.append(hint.rstrip("?"))
             if exc.note:

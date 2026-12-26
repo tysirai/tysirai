@@ -230,7 +230,8 @@ class HuggingFaceHost:
             miss = NotFoundError(
                 f"{repo} is not published on host {self.name!r}{self._close_names(repo)}"
             )
-            miss.note = "" if self._offline() else self._refused()
+            offline = "; HF_HUB_OFFLINE=1 is set, so only the cached versions are seen"
+            miss.note = offline if self._offline() else self._refused()
             raise miss
         if version is None or version == LATEST:
             version = known[-1]

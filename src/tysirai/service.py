@@ -747,7 +747,7 @@ MAX_REPORTED = 200
 def _items() -> list[dict[str, Any]]:
     """The searchable records of the catalogs: datasets, protocols, boards and board models."""
     from tysirai.catalog.source import core_root
-    from tysirai.catalog.tiers import list_cards
+    from tysirai.catalog.tiers import catalog_dirs, list_cards
     from tysirai.eval.protocol import Protocol, protocol_path
     from tysirai.runs.leaderboard import load_board
 
@@ -765,8 +765,16 @@ def _items() -> list[dict[str, Any]]:
             }
         )
     tasks = {}
-    for path in sorted((root / "protocols").glob("*/*.yaml")):
+    # the extra catalogs first, as `load_protocol` searches: a name is taken from the first
+    files = [
+        path
+        for each in [*catalog_dirs(core=False), root]
+        for path in sorted((each / "protocols").glob("*/*.yaml"))
+    ]
+    for path in files:
         protocol = Protocol.load(path)
+        if protocol.ref in tasks:
+            continue
         tasks[protocol.ref] = protocol.task
         items.append(
             {
@@ -799,15 +807,14 @@ def _items() -> list[dict[str, Any]]:
 
 def _details(item: dict[str, Any]) -> dict[str, Any]:
     """The full record of a catalog item."""
-    from tysirai.catalog.source import core_root
     from tysirai.catalog.tiers import find_card
-    from tysirai.eval.protocol import Protocol, protocol_path
+    from tysirai.eval.protocol import load_protocol
 
     if item["kind"] == "dataset":
         card = find_card(item["name"]).card
         return card.model_dump(mode="json", exclude={"variants"})
     if item["kind"] == "protocol":
-        return Protocol.load(protocol_path(item["name"], core_root())).model_dump(mode="json")
+        return load_protocol(item["name"]).model_dump(mode="json")
     return {}
 
 

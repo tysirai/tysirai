@@ -26,6 +26,9 @@ class NotFoundError(HostError, LookupError):
     note: str = ""
     """What the host adds to the miss for the user, for example that it may be a refusal."""
 
+    def __str__(self) -> str:
+        return super().__str__() + self.note
+
 
 class VersionExistsError(HostError):
     """A version is frozen: it cannot be published twice."""

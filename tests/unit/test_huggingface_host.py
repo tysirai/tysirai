@@ -310,6 +310,11 @@ def test_a_misspelled_model_gets_close_names(
     with pytest.raises(NotFoundError) as caught:
         offline.resolve("tysirai/CRNN-SRT")
     assert "did you mean" not in str(caught.value) and hub.listings == 1
+    # why nothing is found: in the error of the host (an `hf://` address) and of the resolver
+    assert str(caught.value).count("HF_HUB_OFFLINE=1 is set") == 1
+    with pytest.raises(NotFoundError) as caught:
+        resolve("tysirai/CRNN-SRT", None, [offline])
+    assert str(caught.value).count("HF_HUB_OFFLINE=1 is set") == 1
 
 
 def test_a_name_in_another_case_uses_the_cached_folder(
