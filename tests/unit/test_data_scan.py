@@ -224,6 +224,13 @@ def test_cli_scan_and_list(env: dict[str, Path]) -> None:
     rows = {r["name"]: r for r in json.loads(result.output)}
     assert rows["lab/Toy-STR@v1"]["local"] == ["test", "train"]
     assert "tysirai/IIIT5K-STR@v1" in rows
+    away = env["copy"].rename(env["copy"].with_name("away"))  # a disk that is not connected
+    result = runner.invoke(app, ["data", "list", "--json"])
+    rows = {r["name"]: r for r in json.loads(result.output)}
+    assert rows["lab/Toy-STR@v1"]["local"] == [] and len(Registry().copies) == 1
+    with pytest.raises(DataNotFoundError, match="no local copy"):
+        load_dataset("lab/Toy-STR@v1", split="test")
+    away.rename(env["copy"])
     write_parquet(env["copy"] / TEST, ["changed"])
     result = runner.invoke(app, ["data", "scan", str(env["root"])])
     assert result.exit_code == 1

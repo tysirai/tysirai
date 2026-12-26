@@ -172,11 +172,15 @@ class Registry:
         return lost
 
     def find(self, name: str, version: str, split: str) -> list[Copy]:
-        """Copies of `name@version` where `split` is complete."""
+        """Copies of `name@version` where `split` is complete and whose folder is there now (the
+        record of another one is kept: its disk may only be disconnected)."""
         return [
             c
             for c in self.copies.values()
-            if c.name == name and c.version == version and split in c.splits_ok
+            if c.name == name
+            and c.version == version
+            and split in c.splits_ok
+            and Path(c.root).is_dir()
         ]
 
     def save(self) -> Path:

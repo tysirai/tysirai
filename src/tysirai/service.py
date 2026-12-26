@@ -646,9 +646,6 @@ def data_list() -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for name, item in sorted(found.items()):
         card = item.card
-        copies = [
-            c for c in registry.copies.values() if (c.name, c.version) == (name, card.version)
-        ]
         rows.append(
             {
                 "name": f"{name}@{card.version}",
@@ -656,7 +653,7 @@ def data_list() -> list[dict[str, Any]]:
                 "layers": {k: v.type for k, v in card.layers.items()},
                 "license": card.license.name,
                 "allowed_uses": card.governance.allowed_uses,
-                "local": sorted({s for c in copies for s in c.splits_ok}),
+                "local": sorted(s for s in card.splits if registry.find(name, card.version, s)),
             }
         )
     return rows
