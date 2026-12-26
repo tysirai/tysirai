@@ -108,27 +108,30 @@ class TextureHistograms(Node):
         self.register_buffer("luma", torch.tensor([0.299, 0.587, 0.114]), persistent=False)
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
-        images = inputs["images"].to(self.luma.device)
+        home = self.luma.device
+        device = torch.device("cpu") if home.type == "mps" else home  # MPS has no float64
+        images, luma, bits = (t.to(device) for t in (inputs["images"], self.luma, self.bits))
         height, width = images.shape[-2:]
         left, right = round(self.box[0] * width), round(self.box[2] * width)
         top, bottom = round(self.box[1] * height), round(self.box[3] * height)
         # Double precision and a margin at 0: on a flat area the response is 0 plus the rounding
         # of the device, and its sign would make the features those of the device.
         face = images[:, :, top:bottom, left:right].double()
-        gray = (face * self.luma[:, None, None]).sum(1, keepdim=True)
+        gray = (face * luma[:, None, None]).sum(1, keepdim=True)
         found: dict[str, list[torch.Tensor]] = {name: [] for name in self.descriptors}
         with torch.autocast(gray.device.type, enabled=False):  # a code is the sign of a response
             for h, w, rows, columns in self.grids:
                 x = F.interpolate(gray, (h, w), mode="bicubic", antialias=True)
                 x = (x + 0.5 + MARGIN).floor().clamp(0, 255)
                 for name in self.descriptors:
-                    bank = getattr(self, name).double()
+                    bank = getattr(self, name).to(device).double()
                     bank = bank - bank.mean((-2, -1), keepdim=True)
                     pad = bank.shape[-1] // 2
                     z = F.conv2d(F.pad(x, (pad,) * 4, mode="reflect"), bank)
-                    codes = ((z >= -MARGIN).long() * self.bits[:, None, None]).sum(1)
+                    codes = ((z >= -MARGIN).long() * bits[:, None, None]).sum(1)
                     found[name].append(_histograms(codes, rows, columns))
-        return {"features": torch.cat([h for name in self.descriptors for h in found[name]], 1)}
+        features = torch.cat([h for name in self.descriptors for h in found[name]], 1)
+        return {"features": features.to(home)}
 
 
 def _histograms(codes: torch.Tensor, rows: int, columns: int) -> torch.Tensor:

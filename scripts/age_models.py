@@ -187,9 +187,10 @@ def cmd_stage_fit(options: argparse.Namespace) -> None:
     import tysirai.packs.age  # noqa: F401  (the taxonomy)
     from tysirai.core.model import GraphModel
     from tysirai.eval.evaluator import model_identity
+    from tysirai.eval.protocol import load_protocol
     from tysirai.models.cards import check_card, make_card
     from tysirai.models.fidelity import make_fidelity_set
-    from tysirai.runs.store import RunStore
+    from tysirai.runs.store import RunStore, canonical_hash
 
     fit = Path(options.fit)
     record = json.loads((fit / "probe.json").read_text(encoding="utf-8"))
@@ -202,9 +203,12 @@ def cmd_stage_fit(options: argparse.Namespace) -> None:
             raise SystemExit(f"{rid} is not a run of {fit / 'model'} in the run store")
         if run.record["identity"].get("limit") is not None:
             raise SystemExit(f"the run {rid} scored only the first samples")
+        scored = run.record["identity"]["protocol"]
+        if scored["sha256"] != canonical_hash(load_protocol(scored["ref"]).identity()):
+            raise SystemExit(f"the run {rid} scored a part or another content of {scored['ref']}")
         rows = run.metrics["datasets"].values()
         mae = sum(row["mae"] for row in rows) / len(rows)
-        scores.append(f"{mae:.2f} on {run.record['identity']['protocol']['ref']}")
+        scores.append(f"{mae:.2f} on {scored['ref']}")
     splits = [f"{s['dataset']} {s['split']}" for s in record["recipe"]["data"]["train"]]
     folder = Path(options.staging) / spec["name"]
     shutil.copytree(fit / "model", folder)
