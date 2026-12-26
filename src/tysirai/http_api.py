@@ -30,12 +30,16 @@ from __future__ import annotations
 import base64
 import os
 import secrets
+import signal
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from filelock import FileLock
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -353,13 +357,27 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
     return app
 
 
-def serve(port: int = 8000, host: str = "127.0.0.1", max_jobs: int = 1) -> None:
-    """Make a token, write it, and serve the application until stopped."""
+def _stop_when_free(lock: Path) -> None:
+    """Stop this process as Ctrl+C does once `lock` is free: the system frees it when the
+    process that holds it ends, also when that process is killed."""
+    FileLock(str(lock)).acquire(poll_interval=0.5)
+    signal.raise_signal(signal.SIGINT)
+    time.sleep(5)  # a request still open would keep the server: the second Ctrl+C ends it
+    signal.raise_signal(signal.SIGINT)
+
+
+def serve(
+    port: int = 8000, host: str = "127.0.0.1", max_jobs: int = 1, while_locked: Path | None = None
+) -> None:
+    """Make a token, write it, and serve the application until stopped, or until the lock file
+    `while_locked` is free."""
     import uvicorn
 
     token = secrets.token_urlsafe(32)
     path = write_token(token, port)
     try:
+        if while_locked is not None:
+            threading.Thread(target=_stop_when_free, args=(while_locked,), daemon=True).start()
         uvicorn.run(create_app(token, max_jobs), host=host, port=port, log_level="warning")
     finally:
         if path.is_file() and path.read_text(encoding="utf-8") == token:

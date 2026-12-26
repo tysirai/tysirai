@@ -5,6 +5,11 @@ from __future__ import annotations
 
 import json
 import os
+import signal
+import subprocess
+import sys
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -16,7 +21,7 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient
 
-from tysirai import jobs, service
+from tysirai import http_api, jobs, service
 from tysirai.cli.main import app as cli
 from tysirai.http_api import COOKIE, create_app, token_path, write_token
 
@@ -198,6 +203,28 @@ def test_the_page_opens_on_the_checked_host(
     monkeypatch.setattr(webbrowser, "open", opened.append)
     assert CliRunner().invoke(main.app, ["ui"]).exit_code == 0
     assert opened == ["http://127.0.0.1:8000/ui?token=abc"]  # the host of _api_answers
+
+
+def test_the_api_stops_when_the_process_of_the_page_is_killed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = tmp_path / "ui.lock"
+    code = (
+        "import sys, time, filelock; held = filelock.FileLock(sys.argv[1]); held.acquire(); "
+        "print('held', flush=True); time.sleep(60)"
+    )
+    stopped: list[int] = []
+    monkeypatch.setattr(http_api.signal, "raise_signal", stopped.append)
+    monkeypatch.setattr(http_api.time, "sleep", lambda seconds, wait=time.sleep: wait(0.05))
+    with subprocess.Popen([sys.executable, "-c", code, str(lock)], stdout=subprocess.PIPE) as page:
+        assert page.stdout is not None and page.stdout.readline().strip() == b"held"
+        watch = threading.Thread(target=http_api._stop_when_free, args=(lock,), daemon=True)
+        watch.start()
+        watch.join(1)
+        assert watch.is_alive() and not stopped
+        page.kill()
+    watch.join(30)
+    assert stopped == [signal.SIGINT] * 2
 
 
 def test_the_launcher_knows_a_free_port() -> None:

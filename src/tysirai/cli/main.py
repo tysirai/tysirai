@@ -1150,6 +1150,9 @@ def api_command(
         int,
         typer.Option(min=1, help="Jobs that run at once (one GPU job at a time by default)."),
     ] = 1,
+    while_locked: Annotated[
+        Path | None, typer.Option(hidden=True, help="Stop when this lock file is free.")
+    ] = None,
 ) -> None:
     """Serve the HTTP API: every call needs the token written to <home>/api-PORT.token (needs
     the api extra)."""
@@ -1164,7 +1167,7 @@ def api_command(
             "API over plain HTTP, where the token can be read on the way; prefer an SSH tunnel"
         )
     console.print(f"TysirAI API on http://{escape(host)}:{port}; Ctrl+C stops it")
-    serve(port=port, host=host, max_jobs=max_jobs)
+    serve(port=port, host=host, max_jobs=max_jobs, while_locked=while_locked)
 
 
 def _api_answers(port: int) -> bool | None:
@@ -1202,6 +1205,8 @@ def ui_command(
     import time
     import webbrowser
 
+    from filelock import FileLock, Timeout
+
     try:
         from tysirai.http_api import token_path
     except ImportError as exc:
@@ -1212,9 +1217,17 @@ def ui_command(
     if state is None:
         errors.print(f"[bold red]error[/]: another program uses port {port}; give --port")
         raise typer.Exit(2)
+    # held while this command runs; the API it starts stops when it is free, also after a kill
+    held = FileLock(str(token_path(port).with_name(f"ui-{port}.lock")))
     if not state:
+        try:
+            held.acquire(timeout=0)
+        except Timeout:
+            errors.print(f"[bold red]error[/]: another tysirai ui is starting on port {port}")
+            raise typer.Exit(1) from None
         # a fixed argument list, no shell: the port is an int of the option
         command = [sys.executable, "-m", "tysirai", "api", "--port", str(port)]
+        command += ["--while-locked", held.lock_file]
         started = subprocess.Popen(command)  # nosemgrep
     try:
         deadline = time.monotonic() + 60  # the first start imports torch
@@ -1245,3 +1258,4 @@ def ui_command(
         if started is not None and started.poll() is None:  # the API this command started
             started.terminate()
             started.wait()
+        held.release()
