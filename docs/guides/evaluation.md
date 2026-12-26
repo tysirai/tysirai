@@ -247,3 +247,34 @@ first timed pass (the word accuracy for text, the number of images whose scores 
 threads. Measure on a GPU that runs nothing else. On a
 shared machine, set `OMP_NUM_THREADS`: with one thread per core, generation by a VLM can be much
 slower when other jobs use the CPU.
+
+## 5. Comparing runs
+
+`tysirai compare` compares two or more runs of one protocol by pairs, for the text and tables
+of a paper:
+
+```bash
+tysirai compare 0f3a9c2b1d4e5f60 7b8c9d0e1f2a3b4c 5d6e7f8091a2b3c4 --latex compare.tex
+```
+
+1. The runs must be of the same protocol, have read the same data and have the same sample ids;
+   their values are scored again from the predictions and must equal the metrics of each run.
+2. For each pair (the first run minus the second): the difference of the metric (`--metric`,
+   default the primary), as the mean over the averaged datasets, in the unit of the metric. For
+   a metric that is a mean of per-sample values (MAE, word accuracy), it is the mean of the
+   paired differences over the samples that both runs score.
+3. Its interval is a paired percentile bootstrap (`--resamples`, default 2,000, `--seed` and
+   `--confidence`): both runs are scored on the same resamples. A dataset whose card names a
+   cluster (the patient of an X-ray) is resampled by whole clusters, as on the boards.
+4. The p-value is the two-sided bootstrap p-value of a difference of 0; `p_holm` corrects the
+   p-values of one call with Holm's method.
+5. For a metric that is right or wrong per sample (word accuracy, exact match, single-label
+   accuracy), `mcnemar` gives McNemar's exact test: `b` the samples that the first run gets
+   right and the second wrong, `c` the reverse, its p-value and `p_holm`. It treats the samples
+   as independent, also on a dataset with clusters.
+6. Missing answers are treated as on the boards: a per-sample metric leaves the sample out (a
+   text metric scores it), and a classification metric fills it as its card says.
+
+The JSON gives each run with its value and each pair with `difference`, `interval`, `p_value`,
+`p_holm` and `mcnemar`; `--latex` also writes them as a table (booktabs rules). Friedman and
+Wilcoxon tests across datasets are not given: they have little power on one to three datasets.

@@ -1,0 +1,293 @@
+"""Paired comparison of runs of one protocol: differences, intervals and tests (#695).
+
+`compare_runs` takes two or more runs of the same protocol and gives, for each pair:
+
+1. `difference`: the value of the first run minus the value of the second, on the metric (the
+   primary of the protocol by default), as the mean over the averaged datasets. It is the effect
+   size, in the unit of the metric. For a metric that is a mean of per-sample values, it is the
+   mean of the paired differences over the samples that both runs score.
+2. `interval`: its percentile interval by paired bootstrap, the same resamples for both runs;
+   a dataset whose card names a cluster (the patient of an X-ray) is resampled by whole
+   clusters, as on the boards.
+3. `p_value`: the two-sided bootstrap p-value of a difference of 0, and `p_holm` the p-value
+   corrected with Holm's method over the pairs of the call.
+4. `mcnemar`: for a metric that is right or wrong per sample (word accuracy, exact match, the
+   single-label accuracy), McNemar's exact test over the samples of the averaged datasets:
+   `b` the samples the first run gets right and the second wrong, `c` the reverse, the p-value
+   of the binomial test of `b` in `b + c` at 0.5, and `p_holm` over the pairs. It treats the
+   samples as independent, also on a dataset with clusters.
+
+Missing answers are treated as on the boards: a per-sample metric leaves the sample out (a
+text metric scores it), and a single-label or multi-label metric fills it as its card says, so
+both runs keep every sample. The runs must have the same protocol, read the same data and
+have the same sample ids; the values are scored again from the predictions and must equal the
+metrics of each run.
+
+`latex` writes the pairs as the rows of a LaTeX table.
+
+Built on: the board build (`tysirai.runs.leaderboard.build`), `tysirai.eval.stats`, scipy.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from itertools import combinations
+from types import SimpleNamespace
+from typing import Any
+
+import numpy as np
+
+from tysirai.catalog.cards import Cluster
+from tysirai.eval.metrics.card import card_for
+from tysirai.eval.protocol import Protocol, load_protocol
+from tysirai.runs.store import Run
+
+__all__ = ["CompareError", "compare_runs", "holm", "latex", "mcnemar"]
+
+RIGHT_OR_WRONG = {"word_accuracy", "exact_match", "exact_match_closed", "exact_match_open"}
+"""Per-sample metrics whose value is 1 or 0; with the single-label `accuracy`, McNemar's test."""
+
+
+class CompareError(ValueError):
+    """Runs that cannot be compared; `errors` lists every problem."""
+
+    def __init__(self, errors: list[str]) -> None:
+        self.errors = errors
+        super().__init__("; ".join(errors))
+
+
+def holm(ps: Sequence[float]) -> list[float]:
+    """Holm's adjusted p-values: the i-th smallest times (m - i), kept increasing, at most 1."""
+    order = sorted(range(len(ps)), key=lambda j: ps[j])
+    out = [1.0] * len(ps)
+    running = 0.0
+    for step, j in enumerate(order):
+        running = max(running, min(1.0, (len(ps) - step) * ps[j]))
+        out[j] = running
+    return out
+
+
+def mcnemar(a: Sequence[float], b: Sequence[float]) -> dict[str, Any]:
+    """McNemar's exact test of two paired right (1) or wrong (0) lists; a pair with a NaN is
+    left out."""
+    from scipy.stats import binomtest
+
+    x, y = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    kept = ~(np.isnan(x) | np.isnan(y))
+    only_a = int(((x == 1) & (y == 0) & kept).sum())
+    only_b = int(((x == 0) & (y == 1) & kept).sum())
+    p = 1.0 if only_a + only_b == 0 else float(binomtest(only_a, only_a + only_b, 0.5).pvalue)
+    return {"b": only_a, "c": only_b, "p_value": p}
+
+
+def _value(run: Run, protocol: Protocol, averaged: list[str], metric: str) -> float:
+    found = [run.metrics["datasets"][d].get(metric) for d in averaged]
+    if any(v is None for v in found):
+        raise CompareError([f"run {run.id} has no {metric} on every averaged dataset"])
+    return float(sum(found)) / len(found)
+
+
+def _cluster_index(protocol: Protocol, averaged: list[str], run: Run) -> list[Any] | None:
+    """Per averaged dataset, the cluster index of each sample in sample id order, or None."""
+    from tysirai.runs.leaderboard.build import dataset_card
+
+    out: list[Any] = []
+    for name in averaged:
+        entry = next(d for d in protocol.datasets if d.name == name)
+        cluster: Cluster | None = dataset_card(entry.dataset).samples.cluster
+        if cluster is None:
+            out.append(None)
+            continue
+        ids = sorted(str(r["sample_id"]) for r in run.predictions(name))
+        try:
+            found = [cluster.of(i) for i in ids]
+        except ValueError as exc:
+            raise CompareError([f"{name}: {exc}"]) from None
+        out.append(np.unique(found, return_inverse=True)[1])
+    return out if any(c is not None for c in out) else None
+
+
+def _check(runs: Sequence[Run]) -> list[str]:
+    first = runs[0]
+    problems = []
+    for run in runs[1:]:
+        if run.record["protocol"] != first.record["protocol"]:
+            problems.append(
+                f"run {run.id} is of {run.record['protocol']}, run {first.id} of "
+                f"{first.record['protocol']}: runs of one protocol only"
+            )
+        elif run.record["identity"].get("protocol") != first.record["identity"].get("protocol"):
+            problems.append(f"run {run.id} was scored under another copy of the protocol")
+        elif run.record["identity"].get("data") != first.record["identity"].get("data"):
+            problems.append(f"run {run.id} read other data than run {first.id}")
+    return problems
+
+
+def compare_runs(
+    runs: Sequence[Run],
+    *,
+    metric: str | None = None,
+    confidence: float = 0.95,
+    resamples: int = 2000,
+    seed: int = 0,
+) -> dict[str, Any]:
+    """The pairs of `runs` (in the given order, the first of a pair minus the second)."""
+    from tysirai.eval.stats import _cluster_draws, _p_value, resampled_ci
+    from tysirai.runs.leaderboard import build
+
+    if len(runs) < 2:
+        raise CompareError(["give two or more runs"])
+    if len({r.id for r in runs}) != len(runs):
+        raise CompareError(["a run is given twice"])
+    if problems := _check(runs):
+        raise CompareError(problems)
+    protocol = load_protocol(runs[0].record["protocol"])
+    metric = metric or protocol.primary
+    if metric not in protocol.metrics:
+        raise CompareError([f"{metric} is not a metric of {protocol.ref}"])
+    averaged = [d.name for d in protocol.datasets if protocol.groups[d.group].average]
+    kind = build._statistic(protocol, metric)
+    if kind is None:
+        raise CompareError([f"{metric} has no per-sample values and no resampling: no pairing"])
+    values = [_value(r, protocol, averaged, metric) for r in runs]
+    scored: list[tuple[list[list[str]], list[Any]]]
+    try:
+        if kind == "per_sample":
+            # the board reads each dataset from the run of its protocol: here one run, one protocol
+            where: Any = {d: SimpleNamespace(ref="", protocol=protocol) for d in averaged}
+            weights = dict.fromkeys(averaged, 1.0)
+            scored = [
+                build._per_sample(r.id, {"": r}, where, averaged, weights, metric, v)
+                for r, v in zip(runs, values, strict=True)
+            ]
+        else:
+            fn, score, _ = build._RESAMPLED[kind]
+            scored = [
+                fn(r.id, r, protocol, averaged, metric, v)
+                for r, v in zip(runs, values, strict=True)
+            ]
+    except build.BoardError as exc:
+        raise CompareError(exc.errors) from None
+    differ = [
+        f"run {r.id} has other samples than run {runs[0].id} on {d}"
+        for r, (ids, _) in zip(runs, scored, strict=True)
+        for d, own, first in zip(averaged, ids, scored[0][0], strict=True)
+        if own != first
+    ]
+    if differ:
+        raise CompareError(differ)
+    clusters = _cluster_index(protocol, averaged, runs[0])
+    samples = [s for _, s in scored]
+    draws: dict[tuple[int, int], np.ndarray] = {}
+    estimate: dict[tuple[int, int], float] = {}
+    pairs = list(combinations(range(len(runs)), 2))
+    if kind == "per_sample":
+        for i, j in pairs:
+            diff = [
+                np.asarray(a, np.float64) - np.asarray(b, np.float64)
+                for a, b in zip(samples[i], samples[j], strict=True)
+            ]
+            if any(np.isnan(d).all() for d in diff):
+                raise CompareError([f"runs {runs[i].id} and {runs[j].id} share no scored sample"])
+            ids = [None] * len(diff) if clusters is None else clusters
+            draws[(i, j)] = _cluster_draws(diff, ids, None, resamples, seed)
+            estimate[(i, j)] = float(np.mean([np.nanmean(d) for d in diff]))
+    else:
+        resampled = build._resampled(samples, resamples, seed, averaged, score, clusters)
+        for i, j in pairs:
+            draws[(i, j)] = resampled[i] - resampled[j]
+            estimate[(i, j)] = values[i] - values[j]
+    right = _right_or_wrong(kind, metric, samples)
+    rows: list[dict[str, Any]] = []
+    for i, j in pairs:
+        row: dict[str, Any] = {
+            "a": runs[i].id,
+            "b": runs[j].id,
+            "difference": estimate[(i, j)],
+            "interval": list(resampled_ci(draws[(i, j)], confidence=confidence)),
+            "p_value": _p_value(draws[(i, j)]),
+        }
+        if right is not None:
+            row["mcnemar"] = mcnemar(right[i], right[j])
+        rows.append(row)
+    for p, row in zip(holm([r["p_value"] for r in rows]), rows, strict=True):
+        row["p_holm"] = p
+    if right is not None:
+        tests = [r["mcnemar"] for r in rows]
+        for p, test in zip(holm([t["p_value"] for t in tests]), tests, strict=True):
+            test["p_holm"] = p
+    return {
+        "protocol": protocol.ref,
+        "metric": metric,
+        "direction": card_for(protocol.family, metric).direction,
+        "datasets": averaged,
+        "resample_unit": "cluster" if clusters is not None else "sample",
+        "confidence": confidence,
+        "resamples": resamples,
+        "seed": seed,
+        "runs": [
+            {"id": r.id, "model": (r.record.get("model") or {}).get("name"), "value": v}
+            for r, v in zip(runs, values, strict=True)
+        ],
+        "pairs": rows,
+    }
+
+
+def _right_or_wrong(kind: str, metric: str, samples: list[list[Any]]) -> list[list[float]] | None:
+    """Per run, 1 or 0 per sample over the averaged datasets, for McNemar's test; None for a
+    metric that is not right or wrong per sample."""
+    if kind == "per_sample" and metric in RIGHT_OR_WRONG:
+        return [[float(x) for d in row for x in d] for row in samples]
+    if kind == "multiclass" and metric == "accuracy":  # probs filled as the card says
+        return [
+            [float(x) for probs, labels, *_ in row for x in probs.argmax(axis=1) == labels]
+            for row in samples
+        ]
+    return None
+
+
+_ESCAPES = {c: f"\\{c}" for c in "&%$#_{}"} | {
+    "\\": r"\textbackslash{}",
+    "~": r"\textasciitilde{}",
+    "^": r"\textasciicircum{}",
+}
+
+
+def _tex(text: str) -> str:
+    return "".join(_ESCAPES.get(c, c) for c in text)
+
+
+def _p(value: float) -> str:
+    return "$<$0.001" if value < 0.001 else f"{value:.3f}"
+
+
+def latex(result: dict[str, Any], digits: int = 4) -> str:
+    """The pairs of `compare_runs` as a LaTeX table (booktabs rules)."""
+    names = {r["id"]: _tex(r["model"] or r["id"]) for r in result["runs"]}
+    mcnemar_col = any("mcnemar" in r for r in result["pairs"])
+    level = round(100 * result["confidence"])
+    head = ["A", "B", f"{_tex(result['metric'])} A $-$ B", f"{level}\\% interval", "$p$ (Holm)"]
+    if mcnemar_col:
+        head.append("McNemar $p$ (Holm)")
+    lines = [
+        f"% tysirai compare: {_tex(result['protocol'])}, {result['resamples']} paired resamples "
+        f"by {result['resample_unit']}, seed {result['seed']}",
+        "\\begin{tabular}{ll" + "r" * (len(head) - 2) + "}",
+        "\\toprule",
+        " & ".join(head) + " \\\\",
+        "\\midrule",
+    ]
+    for r in result["pairs"]:
+        low, high = r["interval"]
+        cells = [
+            names[r["a"]],
+            names[r["b"]],
+            f"{r['difference']:.{digits}f}",
+            f"[{low:.{digits}f}, {high:.{digits}f}]",
+            _p(r["p_holm"]),
+        ]
+        if mcnemar_col:
+            cells.append(_p(r["mcnemar"]["p_holm"]) if "mcnemar" in r else "")
+        lines.append(" & ".join(cells) + " \\\\")
+    lines += ["\\bottomrule", "\\end{tabular}", ""]
+    return "\n".join(lines)

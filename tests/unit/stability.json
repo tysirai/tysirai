@@ -25,6 +25,15 @@
    "--json",
    "--offline"
   ],
+  "compare": [
+   "--confidence",
+   "--latex",
+   "--metric",
+   "--resamples",
+   "--runs",
+   "--seed",
+   "run_ids"
+  ],
   "data": [],
   "data list": [
    "--json"
@@ -335,6 +344,15 @@
   "catalog_refresh": [],
   "catalog_status": [
    "*latest"
+  ],
+  "compare": [
+   "run_ids",
+   "*metric",
+   "*confidence",
+   "*resamples",
+   "*seed",
+   "*latex",
+   "*runs"
   ],
   "data_list": [],
   "data_scan": [

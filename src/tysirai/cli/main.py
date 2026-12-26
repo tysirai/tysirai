@@ -1025,6 +1025,34 @@ def report_command(
         console.print(f"wrote {escape(path)}")
 
 
+@app.command("compare")
+def compare_command(
+    run_ids: Annotated[list[str], typer.Argument(help="Two or more runs of one protocol.")],
+    metric: Annotated[
+        str | None, typer.Option(help="A metric of the protocol; default: its primary.")
+    ] = None,
+    confidence: Annotated[float, typer.Option(help="Level of the intervals.")] = 0.95,
+    resamples: Annotated[int, typer.Option(help="Paired bootstrap resamples.")] = 2000,
+    seed: Annotated[int, typer.Option(help="Seed of the resamples.")] = 0,
+    latex: Annotated[Path | None, typer.Option(help="Also write the LaTeX table here.")] = None,
+    runs: Annotated[
+        list[Path] | None,
+        typer.Option("--runs", help="Run store to read (repeatable); default: the run store."),
+    ] = None,
+) -> None:
+    """Compare runs of one protocol by pairs: the difference, its paired bootstrap interval,
+    the p-value with Holm's correction and, for right or wrong metrics, McNemar's test; print
+    JSON."""
+    try:
+        result = service.compare(
+            run_ids, metric=metric, confidence=confidence, resamples=resamples, seed=seed,
+            latex=latex, runs=runs or (),
+        )  # fmt: skip
+    except ServiceError as exc:
+        _fail(exc)
+    typer.echo(json.dumps(result, indent=2))
+
+
 @app.command("mcp")
 def mcp_command(
     root: Annotated[

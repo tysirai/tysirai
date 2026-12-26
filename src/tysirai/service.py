@@ -1089,6 +1089,47 @@ def report(spec: Path, out: Path, runs: Sequence[Path] = ()) -> list[str]:
         raise ServiceError(str(exc) or type(exc).__name__) from exc
 
 
+def compare(
+    run_ids: Sequence[str],
+    *,
+    metric: str | None = None,
+    confidence: float = 0.95,
+    resamples: int = 2000,
+    seed: int = 0,
+    latex: Path | None = None,
+    runs: Sequence[Path] = (),
+) -> dict[str, Any]:
+    """Paired differences, intervals and tests between runs of one protocol (#695), from the
+    run store (or the stores of `runs`); with `latex`, the table is also written there."""
+    from tysirai.eval.protocol import ProtocolError
+    from tysirai.runs import compare as module
+    from tysirai.runs.store import RunError, RunStore
+
+    if not 0.5 < confidence < 1 or resamples < 100:
+        raise UsageError("confidence is between 0.5 and 1, and resamples at least 100")
+    stores = [RunStore(p) for p in runs] if runs else [RunStore()]
+    found = []
+    with _raised(failed=(RunError, OSError, ValueError)):
+        for rid in run_ids:
+            run = next((r for s in stores if (r := s.get(rid)) is not None), None)
+            if run is None:
+                raise UsageError(f"no run {rid} in the run store")
+            found.append(run)
+    try:
+        result = module.compare_runs(
+            found, metric=metric, confidence=confidence, resamples=resamples, seed=seed
+        )
+    except module.CompareError as exc:
+        raise UsageError(str(exc), exc.errors) from exc
+    except (ProtocolError, OSError, ValueError) as exc:
+        raise ServiceError(str(exc) or type(exc).__name__) from exc
+    if latex is not None:
+        with _raised(failed=(OSError,)):
+            latex.write_text(module.latex(result), encoding="utf-8", newline="\n")
+        result["latex"] = str(latex)
+    return result
+
+
 # --- catalog ------------------------------------------------------------------------------
 
 

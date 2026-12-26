@@ -31,6 +31,7 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | `tysirai benchmark-latency MODEL` | Time a model on a text or image classification protocol, `--batch-size` images per call; print its latency, throughput and peak memory as JSON. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs list` | List the runs of the run store. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs score RUN METRIC...` | Score a stored run again from its predictions with other metrics of its protocol family, such as `ece` and `brier`, and print JSON; the model does not run. | [Metrics](metrics.md) |
+| `tysirai compare RUN RUN...` | Compare runs of one protocol by pairs: the difference, its paired bootstrap interval, the p-value with Holm's correction and, for right or wrong metrics, McNemar's test; JSON, and a LaTeX table with `--latex`. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs merge STORE` | Copy the complete runs of another store into this one, and the finished shard files of its runs in shards; report conflicts. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs show RUN` | Open the samples of a run, with labels, predictions and per-sample values, in the FiftyOne app; `--compare RUN2`, `--remote`. | [Prediction explorer](../guides/explorer.md) |
 | `tysirai train RECIPE --out DIR` | Train the model of a recipe (needs the `train` extra). `--track mlflow` also logs the curves to MLflow (the `mlflow` extra). | [Training](../guides/training.md) |
