@@ -88,3 +88,20 @@ export function problem(doc) {  // why a file cannot be drawn, or null
     if (!map(n) || typeof n.type !== "string" || (n.inputs && !(map(n.inputs) && Object.values(n.inputs).every((r) => typeof r === "string")))) return `node ${name} is not a node of graph/1`;
   return null;
 }
+
+// the node types for the palette, by group: the parts of a model first, then the others by name
+export function groups(nodes) {
+  const first = ["layers", "backbone", "head"], found = {};
+  for (const n of nodes) (found[n.group === "layer" ? "layers" : n.group || (/Head@/.test(n.type) ? "head" : "other nodes")] ??= []).push(n);
+  const rank = (k) => (first.includes(k) ? first.indexOf(k) : k === "other nodes" ? 99 : 9);
+  return Object.entries(found).sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+export function recipe(f) {  // the fields of the training form, as a recipe/1 without its model
+  const number = (text) => (text.trim() && !Number.isNaN(+text) ? +text : text);  // the server names a wrong value
+  const part = (split) => [{ dataset: f.dataset, split }];
+  return {
+    data: { train: part(f.split), ...(f.val ? { val: part(f.val) } : {}), media: "image", target: f.target, ...(f.resize.trim() ? { resize: f.resize.split(",").map(number) } : {}) },
+    loss: { type: f.loss, logits: f.logits }, optimizer: { name: f.optimizer, lr: number(f.lr) }, epochs: number(f.epochs), batch_size: number(f.batch_size),
+  };
+}

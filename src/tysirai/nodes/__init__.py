@@ -7,9 +7,9 @@ its nodes.
 from importlib.resources import files
 
 from tysirai.core.taxonomy import register_blueprint
-from tysirai.nodes import glue, heads, oracle, video
+from tysirai.nodes import glue, heads, images, oracle, video
 from tysirai.vlm import generate, prompts, score
 
 register_blueprint(files("tysirai.vlm") / "blueprint.yaml")
 
-__all__ = ["generate", "glue", "heads", "oracle", "prompts", "score", "video"]
+__all__ = ["generate", "glue", "heads", "images", "oracle", "prompts", "score", "video"]

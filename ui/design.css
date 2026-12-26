@@ -20,6 +20,10 @@
 .dz-head small, .dz-err { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dz-head small { color: var(--muted); font-size: 10px; }
 .dz-port { position: absolute; font-size: 11px; line-height: 20px; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-port small { color: var(--muted); font-size: 10px; }
+.dz-col code { overflow-wrap: anywhere; }
+.dz-col summary { font-size: 14px; font-weight: 600; margin: 12px 0 6px; cursor: pointer; }
+.bar input[type="number"] { width: 70px; margin-left: 4px; }
 .dz-port.missing, .dz-err { color: var(--warn); }
 .dz-err { position: absolute; bottom: 0; left: 0; right: 0; padding: 0 8px; font-size: 10px; line-height: 18px; }
 .dz .react-flow__handle { width: 10px; height: 10px; } .dz .react-flow__handle.missing { background: var(--warn); }

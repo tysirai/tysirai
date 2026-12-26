@@ -1,0 +1,10 @@
+{
+  "schema": "graph/1",
+  "inputs": {"images": "image"},
+  "nodes": {
+    "prepare": {"type": "cls.ImagePreprocess@1", "args": {"resize": 224, "crop": 224}, "inputs": {"images": "images"}},
+    "backbone": {"type": "cls.TimmBackbone@1", "args": {"model": "resnet18"}, "inputs": {"pixels": "prepare:pixels"}},
+    "head": {"type": "cls.LinearHead@1", "args": {"in_features": 512, "num_classes": 2}, "inputs": {"features": "backbone:features"}}
+  },
+  "outputs": {"cls:logits": "head:logits", "cls:probs": "head:probs", "cls:label": "head:label"}
+}

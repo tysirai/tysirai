@@ -58,3 +58,16 @@ test("a file that is not a graph is refused", () => {
   for (const doc of [null, [], {}, { schema: "graph/1" }, { ...stack(), nodes: { a: 3 } }, { ...stack(), outputs: { a: 1 } }, { ...stack(), inputs: undefined }, { ...stack(), nodes: { a: { type: "x", inputs: { b: 1 } } } }])
     assert.equal(typeof g.problem(doc), "string");
 });
+
+test("the palette puts layers, backbones and heads first", () => {
+  const nodes = [["a.X@1", ""], ["cls.LinearHead@1", ""], ["b.V@1", "backbone"], ["d.C@1", "decoder"], ["torch.nn.Linear", "layer"]].map(([type, group]) => ({ type, group }));
+  assert.deepEqual(g.groups(nodes).map(([k]) => k), ["layers", "backbone", "head", "decoder", "other nodes"]);
+});
+
+test("the training form gives a recipe", () => {
+  const form = { dataset: "a/B@v1", split: "train", val: "", target: "label", loss: "cross_entropy", logits: "head:logits", resize: "32, 48", epochs: "2", batch_size: "8", lr: "1e-3", optimizer: "adam" };
+  const made = g.recipe(form);
+  assert.deepEqual(made.data, { train: [{ dataset: "a/B@v1", split: "train" }], media: "image", target: "label", resize: [32, 48] });
+  assert.deepEqual([made.epochs, made.batch_size, made.optimizer], [2, 8, { name: "adam", lr: 0.001 }]);
+  assert.equal(g.recipe({ ...form, resize: "", epochs: "many", val: "test" }).epochs, "many");
+});

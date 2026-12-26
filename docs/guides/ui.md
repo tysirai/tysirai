@@ -22,7 +22,7 @@ tysirai ui --port 8010          # another port
    `tysirai data scan`.
 5. **Literature**: the results that papers report on a topic, filtered by dataset, metric,
    status or words ([literature tables](https://tysirai.com/literature/)).
-6. **Design**: a canvas for stacks of models (Section 2).
+6. **Design**: a canvas for stacks of models and for new models (Sections 2 and 3).
 7. **Jobs**: start an evaluation (a board links each model without a local run to it) or any
    other long command, follow its log, see its result, cancel it.
 
@@ -55,7 +55,30 @@ example** opens `examples/stacks/face_age.json`.
 The positions on the canvas are not part of the document. The arguments of a published model are
 not listed: set them in the file (`args`, graph format Section 9).
 
-## 3. The HTTP API
+## 3. A new model
+
+The same tab draws a model from blocks and layers, and trains it. **New model example** opens
+`examples/image_classifier.json`: the preprocessing, a ResNet-18 of `timm` and a linear head.
+
+1. **Blocks**: the palette groups the registered nodes by their role (backbone, head and others).
+   `cls.TimmBackbone@1` takes the name of an architecture of `timm` (`resnet18`,
+   `convnext_tiny`) and gives its features for a head; `cls.TimmClassifier@1` has the
+   classifier inside. Both need the `vision` extra.
+2. **Layers**: a short list of `torch.nn` layers with one input and one output. Another
+   `torch.nn` layer is written in the file by its path. A layer has no semantic tag, so an output
+   of the graph comes from a registered node, such as `cls.LinearHead@1`.
+3. **Shapes**: each output shows its shape for one image of the size given above the canvas. The
+   nodes run without weights and without memory (the `meta` device of PyTorch). A width that does
+   not fit is shown on its node; it holds for this size, so the graph can still be valid. A
+   published model inside the graph, and a node that fetches files, have no shape.
+4. **Train**: choose a dataset with a local copy (`tysirai data scan`), its splits, the target,
+   the loss and the settings, and press **Start training**. The server writes `graph.json` and
+   `recipe.json` to `<home>/designs/<id>/` (`TYSIRAI_HOME`, default `~/.tysirai`) and starts a job; it needs the `train` extra. The
+   weights start from random values. For pretrained weights, augmentation or several seeds, add
+   them to the recipe file ([training](training.md)) and run `tysirai train`.
+5. **Use**: the trained model has a `file://` name, which `tysirai evaluate` and the palette take.
+
+## 4. The HTTP API
 
 `tysirai api` serves the API alone, for scripts and other programs.
 
@@ -102,7 +125,7 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
    `POST /api/design` (the errors of a graph and the ports of its nodes, also of an unfinished
    graph) and `POST /api/design/run` (`document`, and `image` as base64 text).
 
-## 4. Another machine
+## 5. Another machine
 
 The server listens on 127.0.0.1. When the runs and the data are on a GPU server, run the page
 there and open it through an SSH tunnel:
