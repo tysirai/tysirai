@@ -119,7 +119,13 @@ class HuggingFaceHost:
         if not sep or not name or "/" in name:
             raise ValueError(f"expected 'org/name', got {repo!r}")
         if org != self.namespace:
-            raise NotFoundError(f"host {self.name!r} serves {self.namespace!r}, not {org!r}")
+            miss = NotFoundError(f"host {self.name!r} serves {self.namespace!r}, not {org!r}")
+            miss.note = (
+                f"; {self.name!r} serves only the TysirAI models of {self.namespace!r}, and a "
+                "model of another library must first be wrapped as a node: "
+                "https://tysirai.com/docs/guides/adding-a-model/"
+            )
+            raise miss
 
     @staticmethod
     def _offline() -> bool:
