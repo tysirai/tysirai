@@ -22,6 +22,9 @@ def test_parse_json_and_yaml(tmp_path: Path, classifier_doc: dict) -> None:
     assert isinstance(a, GraphDocument)
     assert a == b
     assert a.nodes["head"].type == "cls.LinearHead@1"
+    for path in (j, y):  # a byte order mark, as some Windows editors write
+        path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+        assert load_document(path) == a
 
 
 def test_roundtrip(classifier_doc: dict) -> None:

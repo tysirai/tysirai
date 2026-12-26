@@ -99,7 +99,7 @@ def parse_raw(content: bytes, path: str | Path) -> dict[str, Any]:
     """Parse the bytes of the JSON or YAML file `path` into a dict, without validation."""
     p = Path(path)
     try:
-        text = content.decode("utf-8")
+        text = content.decode("utf-8-sig")  # some Windows editors write a byte order mark
     except UnicodeDecodeError as exc:
         raise SchemaError([f"cannot read file: {exc}"], source=str(p)) from exc
     try:
