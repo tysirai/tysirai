@@ -273,8 +273,10 @@ class DatasetEntry(_Strict):
     group: NonEmpty
     benchmark: NonEmpty | None = None
     """The benchmark that defines the scored samples, for example
-    `isic/isic2018-official@v1`: its `test` part of fold 0 must be the official split `split`
-    of `dataset`."""
+    `isic/isic2018-official@v1`: its `test` part of fold `fold` must be the official split
+    `split` of `dataset`."""
+    fold: int | None = Field(default=None, ge=0)
+    """The fold of `benchmark` whose `test` part this split is; fold 0 when it is left out."""
     label_map: dict[str, str] = Field(default_factory=dict)
     """Text labels replaced before scoring, for example `{"10": "0"}` for SVHN; not allowed with
     numeric metrics."""
@@ -291,6 +293,8 @@ class DatasetEntry(_Strict):
             raise ValueError(f"dataset: pin a version, for example {self.dataset}@v1")
         if len(set(self.splits)) != len(self.splits):
             raise ValueError(f"split: {self.splits} repeats a split")
+        if self.fold is not None and self.benchmark is None:
+            raise ValueError("fold: needs a benchmark")
         return self
 
     @property
@@ -622,6 +626,8 @@ class Protocol(_Strict):
         for entry in data["datasets"]:
             if entry["benchmark"] is None:  # added to the entries in tysirai 0.1
                 del entry["benchmark"]
+            if entry["fold"] is None:  # added to the entries after tysirai 0.1.6
+                del entry["fold"]
             if entry["trials"] is None:  # added to the entries after tysirai 0.1.0
                 del entry["trials"]
         return data
@@ -873,14 +879,17 @@ def _benchmark_problems(entry: DatasetEntry) -> list[str]:
     assert entry.benchmark is not None
     try:
         benchmark = load_benchmark(entry.benchmark)
-        test = benchmark.part("test")
+        test = benchmark.part("test", entry.fold or 0)
     except BenchmarkError as exc:
         return [str(exc)]
     problems = []
     if benchmark.dataset != entry.dataset:
         problems.append(f"{benchmark.ref} is a benchmark of {benchmark.dataset}")
     if test.official is None or entry.splits != [test.official]:
-        problems.append(f"the test part of {benchmark.ref} is not the official split {entry.split}")
+        where = "" if not entry.fold else f" fold {entry.fold}"
+        problems.append(
+            f"the test part of {benchmark.ref}{where} is not the official split {entry.split}"
+        )
     return problems
 
 
