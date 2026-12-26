@@ -86,7 +86,7 @@ def benchmark_latency(
 
         model = load(model, trust_code=trust_code)
     if isinstance(protocol, str):
-        protocol = load_protocol(protocol)
+        protocol = load_protocol(protocol, catalogs)
     scores = protocol.multiclass is not None or protocol.multilabel is not None
     if len(protocol.inputs) != 1 or not (scores or protocol.family == "text"):
         raise EvaluationError(
@@ -134,7 +134,8 @@ def benchmark_latency(
         after = _reading(torch_device)
     sizes = [len(batch) for batch in timed_set] * repeats
     calls = [ms for one in passes for ms, _ in one]
-    times = [ms / size for ms, size in zip(calls, sizes, strict=True)]  # ms per image
+    # ms per image, once per image of the call, so a short last batch weighs by its size
+    times = [ms / size for ms, size in zip(calls, sizes, strict=True) for _ in range(size)]
     joules = seconds = None
     if before[0] is not None and after[0] is not None:
         joules, seconds = after[0] - before[0], after[1] - before[1]

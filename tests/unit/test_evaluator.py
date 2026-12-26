@@ -686,13 +686,19 @@ def test_latency_times_one_image_at_a_time(env: dict[str, Any], monkeypatch) -> 
     assert result["mean_power_w"] > 0
     sizes.clear()
     monkeypatch.setattr(latency, "energy_j", lambda device: None)
+    # the warm-up, then 4 ms for 2 images and 4 ms for 1: each image weighs the same
+    clock = iter([0.0, 0.0, 0.0, 0.004, 0.0, 0.004])
+    monkeypatch.setattr(latency, "time", SimpleNamespace(perf_counter=lambda: next(clock)))
     result = latency.benchmark_latency(
         env["model"], env["protocol"], n=3, warmup=1, repeats=1, batch_size=2, device="cpu",
         catalogs=env["catalogs"],
     )  # fmt: skip
     assert sizes == [1, 2, 1]  # the warm-up, then calls of 2 images and the rest
     assert result["dataset"] == "A" and result["batch_size"] == 2  # the first dataset
-    assert result["images_per_second"] > 0 and result["word_accuracy"] == 1.0
+    assert result["images_per_second"] == pytest.approx(3 / 0.008)
+    assert result["ms_per_crop_mean"] == pytest.approx(8 / 3)
+    assert result["ms_per_crop_median"] == pytest.approx(2.0)
+    assert result["word_accuracy"] == 1.0
     with pytest.raises(ValueError, match="fewer than 2 timed calls"):
         latency.benchmark_latency(env["model"], env["protocol"], n=2, repeats=1, batch_size=2)
     with pytest.raises(EvaluationError, match="needed"):
