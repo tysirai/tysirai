@@ -399,6 +399,8 @@ function Design({ api }) {
       <Palette doc={doc} nodes={lists.nodes} models={lists.models || []} modules={lists.modules} edit={edit} show={setSel} />
       <div className="dz-canvas">
         <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.2} onNodesChange={onNodesChange} onSelectionChange={take} onEdgesChange={onEdgesChange}
+          deleteKeyCode={["Backspace", "Delete"]} onKeyDown={(e) => {  // a node that has the focus opens as on a click
+            if (e.target.classList.contains("react-flow__node") && ["Enter", " ", "Escape"].includes(e.key)) setSel(e.key === "Escape" ? null : e.target.dataset.id); }}
           onNodeClick={(_, n) => setSel(n.id)} onPaneClick={() => setSel(null)} onNodeDragStop={(_, n) => setState((s) => ({ ...s, pos: { ...s.pos, [n.id]: n.position } }))}
           onConnect={(c) => edit((d) => g.connect(d, c.source, c.sourceHandle, c.target, c.targetHandle))}
           onDelete={({ nodes: gone, edges: cut }) => edit((d) => { for (const n of gone) g.removeNode(d, n.id); for (const e of cut) g.disconnect(d, ...JSON.parse(e.id)); })}>
