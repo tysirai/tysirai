@@ -152,7 +152,7 @@ function Selected({ id, doc, drawn, edit, types, models, modules, files, openMod
       <button aria-label={`remove ${k}`} onClick={() => edit((d) => g.removeInput(d, k))}>remove</button></div>
       {given[k] && <>
         {inputTypes[type].dims ? inputTypes[type].dims.map((dim, i) => { const [label, common] = g.dimension(type, dim); return typeof dim === "string" && <Size key={dim} label={`${label} of ${k}`} value={given[k].shape[i]} common={common} onSave={(v) => setSize(k, type, { ...given[k], shape: given[k].shape.map((old, j) => (j === i ? v : old)) })} />; })
-          : <label>shape of {k}, without the batch<Field label={`shape of ${k}`} value={given[k].shape.join(", ")} onSave={(t) => { const shape = g.shape(t); if (!shape) { say(`${t}: write sizes from 1, such as 64, 28, 28`); return false; } setSize(k, type, { ...given[k], shape }); }} /></label>}
+          : <label>shape of {k}, without the batch<Field label={`shape of ${k}`} value={given[k].shape.join(", ")} placeholder="empty: one value for each item" onSave={(t) => { const shape = g.shape(t); if (!shape) { say(`${t}: write sizes from 1, such as 64, 28, 28`); return false; } setSize(k, type, { ...given[k], shape }); }} /></label>}
         {inputTypes[type].dtype ? <p className="muted">dtype {given[k].dtype}, fixed by the type</p>
           : <label>dtype of {k}<select aria-label={`dtype of ${k}`} value={given[k].dtype} onChange={(e) => setSize(k, type, { ...given[k], dtype: e.target.value })}>{dtypes.map((t) => <option key={t}>{t}</option>)}</select></label>}</>}</div>)}
     <p className="muted">The sizes serve the shapes on the nodes. They stay in this browser and are not written in the graph.</p>

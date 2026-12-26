@@ -71,7 +71,7 @@ test("each input has the size of its type, or the one chosen for it", () => {
   const sizes = { a: { type: "tensor", shape: [7] }, b: { type: "tensor", shape: [64, 28, 28], dtype: "float16" }, d: { type: "features", dtype: "bool" } };
   const now = g.given(doc, sizes, kinds);  // the size chosen for another type of `a` is not used
   assert.deepEqual([now.a.shape, now.b, now.d], [[3, 224, 224], { shape: [64, 28, 28], dtype: "float16" }, { shape: [512], dtype: "bool" }]);
-  assert.deepEqual([g.shape("64, 28,28"), g.shape("3x32x32"), g.shape("8"), g.shape(""), g.shape("0"), g.shape("a, 2"), g.shape("2.5")], [[64, 28, 28], [3, 32, 32], [8], null, null, null, null]);
+  assert.deepEqual([g.shape("64, 28,28"), g.shape("3x32x32"), g.shape("8"), g.shape(""), g.shape("[]"), g.shape("[4, 2]"), g.shape("0"), g.shape("a, 2"), g.shape("2.5")], [[64, 28, 28], [3, 32, 32], [8], [], [], [4, 2], null, null, null]);
   assert.deepEqual([g.dimension("video", "T")[0], g.dimension("tokens", "T")[0], g.dimension("odd", "N")], ["frames", "length", ["N", []]]);
 });
 

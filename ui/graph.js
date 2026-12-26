@@ -166,8 +166,9 @@ export function given(doc, sizes, kinds) {
   return all;
 }
 
-export function shape(text) {  // "3, 224, 224" or "3x224x224"; null when it is not a shape
-  const all = text.trim().split(/\s*[,x\s]\s*/).map(Number);
+export function shape(text) {  // "3, 224, 224", "3x224x224" or "[3, 224]"; empty: one value for each item; null: not a shape
+  text = text.replace(/[[\]]/g, " ").trim(); if (!text) return [];
+  const all = text.split(/\s*[,x\s]\s*/).map(Number);
   return all.length <= 8 && all.every((v) => Number.isInteger(v) && v >= 1 && v <= 2 ** 20) ? all : null;
 }
 
