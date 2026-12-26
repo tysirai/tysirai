@@ -217,8 +217,6 @@ def literature_command(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Show the results that papers report on a topic, copied from the papers and not run here."""
-    if topic is None and (dataset or metric or year is not None or status or query):
-        _fail(UsageError("a filter needs a topic; tysirai literature lists the topics"))
     try:
         answer = service.literature(topic, dataset, metric, year, status, query, limit)
     except ServiceError as exc:

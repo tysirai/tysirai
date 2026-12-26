@@ -711,6 +711,8 @@ def test_literature_reads_the_published_tables(
     monkeypatch.setenv("TYSIRAI_LITERATURE", build.as_uri())
     tools = Tools([root])
     assert tools.literature() == index
+    with pytest.raises(ToolError, match="needs a topic"):
+        tools.literature(dataset="A-Age")
     everything = tools.literature("age")
     assert everything["total"] == 3 and set(everything["papers"]) == {"age/p1", "age/p2"}
     assert everything["coverage"] == {"papers": 3}
