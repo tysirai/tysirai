@@ -32,6 +32,7 @@ from typing import Any
 from urllib.parse import quote
 
 from tysirai.core.model import CONFIG_NAME, META_NAME, WEIGHTS_NAME, GraphModel, IntegrityError
+from tysirai.core.schema import GraphDocument
 from tysirai.hosts import resolver
 from tysirai.hosts.base import Resolved, Store
 from tysirai.hosts.config import cache_dir
@@ -103,6 +104,26 @@ def load(
         if strict and not overrides:  # a partial or changed load is not the published model
             model.provenance["weights"] = _published_weights(model, resolved)
     return model
+
+
+def read_graph(name: str, *, hosts: Sequence[Store] | None = None) -> GraphDocument:
+    """The graph of a model by logical name or address, read without its weights (a host that
+    serves whole versions only fetches them)."""
+    from tysirai.core.schema import load_document
+    from tysirai.core.schema.graph import parse_raw
+    from tysirai.hosts.base import FileReader
+
+    ref = parse_ref(name)
+    if ref.kind == "file":
+        assert ref.path is not None
+        data = (Path(ref.path).expanduser() / CONFIG_NAME).read_bytes()
+    else:
+        store, resolved = resolve_ref(ref, hosts)
+        if isinstance(store, FileReader):
+            data = store.read_file(resolved, CONFIG_NAME)
+        else:
+            data = (store.fetch(resolved) / CONFIG_NAME).read_bytes()
+    return load_document(parse_raw(data, CONFIG_NAME))
 
 
 def _published_weights(model: GraphModel, resolved: Resolved) -> str:

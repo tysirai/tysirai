@@ -12,6 +12,7 @@ Imports are made in the functions, so `import tysirai.service` stays light.
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import threading
@@ -99,10 +100,20 @@ def _untrusted(doc: Any, trust_code: bool) -> str | None:
     )
 
 
-def validate(file: Path | dict[str, Any], *, trust_code: bool = False) -> dict[str, Any]:
+def validate(
+    file: Path | dict[str, Any],
+    *,
+    trust_code: bool = False,
+    guard: Callable[[str], None] | None = None,
+) -> dict[str, Any]:
     """Check a graph without loading any weight, given by its file or as the document:
     `valid`, `errors`, and `document`, the document migrated to the current schema when it is
-    valid. Unless `trust_code`, a graph that names unregistered code is invalid."""
+    valid. Unless `trust_code`, a graph that names unregistered code is invalid.
+
+    The components of a stack are read by their graph alone; one that cannot be read (offline,
+    or not found) is a service error, since the stack is then neither valid nor invalid.
+    `guard` is called with the name of each component before it is read, and may refuse it."""
+    from tysirai.core.compose import check_stack
     from tysirai.core.graph import Graph, GraphError
     from tysirai.core.schema import SchemaError, parse_document, read_raw
     from tysirai.core.schema.migrate import migrate
@@ -116,12 +127,37 @@ def validate(file: Path | dict[str, Any], *, trust_code: bool = False) -> dict[s
         refused = _untrusted(doc, trust_code)
         if refused:
             return {"file": source, "valid": False, "errors": [refused], "document": None}
-        Graph.build(doc)
+        if any(spec.type == "graph" for spec in doc.nodes.values()):
+            check_stack(doc, functools.partial(_component, guard=guard), trust_code=trust_code)
+        else:
+            Graph.build(doc)
     except (SchemaError, GraphError) as exc:
         return {"file": source, "valid": False, "errors": list(exc.errors), "document": None}
     except OSError as exc:
         raise ServiceError(f"cannot read {file}: {exc}") from exc
     return {"file": source, "valid": True, "errors": [], "document": doc.to_dict()}
+
+
+def _component(name: str, guard: Callable[[str], None] | None) -> Any:
+    """The graph of a component of a stack, without its weights."""
+    from tysirai.api import read_graph
+    from tysirai.core.graph import GraphError
+    from tysirai.core.model import IntegrityError
+    from tysirai.core.schema import SchemaError
+    from tysirai.hosts.base import HostError
+    from tysirai.hosts.base import NotFoundError as NotOnHost
+    from tysirai.hosts.names import RefError
+
+    if guard is not None:
+        guard(name)
+    try:
+        return read_graph(name)
+    except RefError as exc:
+        raise GraphError([str(exc)]) from None
+    except (NotOnHost, FileNotFoundError) as exc:
+        raise NotFoundError(f"the component {name} cannot be read: {exc}") from exc
+    except (HostError, IntegrityError, SchemaError, OSError) as exc:
+        raise ServiceError(f"the component {name} cannot be read: {exc}") from exc
 
 
 def describe(path: Path, *, trust_code: bool = False) -> dict[str, Any]:

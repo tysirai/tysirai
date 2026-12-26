@@ -15,6 +15,11 @@ Slots (`"slots": {"detector": "tysirai/YuNet-Face@v1"}`) name the components tha
 replace (`compose(doc, open_model, slots={"detector": ...})`); a replacement whose ports do not
 fit the stack fails when the flat graph is built.
 
+The `args` of a component node set the public parameters of the component (`params` of its
+graph): `"args": {"crop_size": 112}`. A value its weights do not fit is an error.
+
+`check_stack` makes the same checks on the graphs alone, without weights (`tysirai validate`).
+
 Built on: the graph builder and `GraphModel`.
 """
 
@@ -22,11 +27,12 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from tysirai.core.graph import GraphError
-from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
+from tysirai.core.graph import Graph, GraphError
+from tysirai.core.model import GraphModel, UntrustedCodeError, override_args, untrusted_types
 from tysirai.core.schema import GraphDocument, load_document
 from tysirai.core.schema.nodes import NodeSpec
 from tysirai.core.types import PortTypeError, Tensor, check_compatible
@@ -68,13 +74,112 @@ def compose(
             f"the graph names code that building it would run: {risky}; "
             "build with trust_code=True if you trust it"
         )
+    opened: dict[str, GraphModel] = {}
+
+    def open_graph(name: str, given: str) -> Graph:
+        opened[name] = open_model(given)
+        return opened[name].graph
+
+    stack = _inline(doc, open_graph, slots)
+    doc, components = stack.document, {n: opened[n] for n in stack.parts}
+    model = GraphModel(stack.flat)
+    _check_inputs(doc, stack.parts, model.graph)
+    _check_runtime(model.graph)
+    for name, component in components.items():
+        for inner in component.executor.keys:
+            outer = f"{name}{SEP}{inner}"
+            if outer in model.executor.keys:  # a node the stack does not use is not built
+                state = component.executor.node(inner).state_dict()
+                try:
+                    model.executor.node(outer).load_state_dict(state)
+                except RuntimeError as exc:
+                    if not doc.nodes[name].args:
+                        raise
+                    raise GraphError(
+                        [f"nodes.{name}.args: the weights of the component do not fit: {exc}"]
+                    ) from None
+    model.components = stack.sources
+    model.oracle_nodes = frozenset(stack.oracles)  # never inferred from a source string
+    model.component_provenance = {
+        name: component.provenance
+        if not doc.nodes[name].args  # changed by the stack: not the published component alone
+        else {**component.provenance, "args": dict(doc.nodes[name].args)}
+        for name, component in components.items()
+        if component.provenance is not None  # a local folder has none
+    }
+    return model
+
+
+def check_stack(
+    doc: GraphDocument, open_document: Callable[[str], GraphDocument], *, trust_code: bool = False
+) -> Graph:
+    """The checks of `compose` on the graphs alone: no node is built and no weight is read.
+    `open_document` gives the graph of a component by its name. Raises `GraphError`, whose
+    messages name the nodes of the stack; the flat graph is returned."""
+
+    def open_graph(name: str, given: str) -> Graph:
+        part = open_document(given)
+        risky = [] if trust_code else untrusted_types(part)
+        if risky:  # before the build, which imports the types it names
+            raise GraphError(
+                [f"nodes.{name}.source: {given} names code that building it would run: {risky}"]
+            )
+        try:
+            return Graph.build(part)
+        except GraphError as exc:
+            raise GraphError([f"nodes.{name}.source: {given}: {e}" for e in exc.errors]) from None
+
+    stack = _inline(doc, open_graph, None)
+    try:
+        flat = Graph.build(stack.flat)
+    except GraphError as exc:
+        raise GraphError([_outer_name(e, stack.parts) for e in exc.errors]) from None
+    _check_inputs(stack.document, stack.parts, flat)
+    _check_runtime(flat)
+    return flat
+
+
+def _outer_name(error: str, parts: Mapping[str, Graph]) -> str:
+    """An error of the flat graph (`nodes.age__vit.inputs.x: ...`) on the node of the stack that
+    causes it (`nodes.age.inputs.images: ...`), when it is about an input of a component."""
+    where, sep, text = error.partition(": ")
+    for name, part in parts.items():
+        prefix = f"nodes.{name}{SEP}"
+        if sep and where.startswith(prefix):
+            inner, _, port = where.removeprefix(prefix).partition(".inputs.")
+            node = part.document.nodes.get(inner)
+            ref = node.inputs.get(port, "") if node is not None and port else ""
+            if ref in part.document.inputs:
+                return f"nodes.{name}.inputs.{ref}: {text}"
+            return f"nodes.{name}: {error}"
+    return error
+
+
+@dataclass(frozen=True)
+class _Stack:
+    """A document with its components inlined."""
+
+    document: GraphDocument
+    """The document, with the oracle nodes in place of the components they replace."""
+    flat: GraphDocument
+    parts: dict[str, Graph]
+    """The graph of each component, with the arguments that the stack gives it."""
+    sources: dict[str, str]
+    oracles: dict[str, NodeSpec]
+
+
+def _inline(
+    doc: GraphDocument, open_graph: Callable[[str, str], Graph], slots: Mapping[str, str] | None
+) -> _Stack:
+    """Fill the slots, open the graph of each component (by node name and source) and inline
+    them."""
     filled = {**doc.slots, **(slots or {})}
     unknown = set(slots or {}) - set(doc.slots)
     if unknown:
         raise GraphError(
             [f"slots: {sorted(unknown)} are not slots of the graph {sorted(doc.slots)}"]
         )
-    components: dict[str, GraphModel] = {}
+    parts: dict[str, Graph] = {}
     sources: dict[str, str] = {}
     oracles: dict[str, NodeSpec] = {}
     errors: list[str] = []
@@ -89,48 +194,59 @@ def compose(
                 errors.append(f"nodes.{name}.source: the slot {slot!r} is not filled")
                 continue
             given = filled[slot]
-        if slot is not None and given.startswith(ORACLE):  # only a slot value asks for one
-            default = doc.slots.get(slot)
-            if not default or default.startswith(ORACLE):
+        sources[name] = given
+        oracle = slot is not None and given.startswith(ORACLE)  # only a slot value asks for one
+        opened = given
+        if oracle:
+            assert slot is not None
+            opened = doc.slots.get(slot) or ORACLE
+            if opened.startswith(ORACLE):
                 errors.append(
                     f"nodes.{name}.source: an oracle takes the port types of the default "
                     "component of its slot, and this node has none"
                 )
                 continue
-            try:
-                oracles[name] = _oracle(given, open_model(default))
-            except ValueError as exc:
-                errors.append(f"nodes.{name}.source: {exc}")
-            sources[name] = given
+        try:
+            part = _with_args(name, spec, open_graph(name, opened))
+        except GraphError as exc:
+            errors += exc.errors
             continue
-        sources[name] = given
-        components[name] = open_model(given)
+        if not oracle:
+            parts[name] = part
+            continue
+        try:
+            oracles[name] = _oracle(given, part)
+        except ValueError as exc:
+            errors.append(f"nodes.{name}.source: {exc}")
     if errors:
         raise GraphError(errors)
     if oracles:  # the component nodes become oracle nodes, which read no input
         doc = doc.model_copy(update={"nodes": {**doc.nodes, **oracles}})
-    flat = flatten(doc, {n: m.document for n, m in components.items()})
-    model = GraphModel(flat)
-    _check_inputs(doc, components, model)
-    _check_runtime(model)
-    for name, component in components.items():
-        for inner in component.executor.keys:
-            outer = f"{name}{SEP}{inner}"
-            if outer in model.executor.keys:  # a node the stack does not use is not built
-                model.executor.node(outer).load_state_dict(
-                    component.executor.node(inner).state_dict()
-                )
-    model.components = sources
-    model.oracle_nodes = frozenset(oracles)  # never inferred from a source string
-    model.component_provenance = {
-        name: component.provenance
-        for name, component in components.items()
-        if component.provenance is not None  # a local folder has none
-    }
-    return model
+    flat = flatten(doc, {n: g.document for n, g in parts.items()})
+    return _Stack(doc, flat, parts, sources, oracles)
 
 
-def _oracle(value: str, component: GraphModel) -> NodeSpec:
+def _with_args(name: str, spec: NodeSpec, part: Graph) -> Graph:
+    """The graph of a component with the `args` of its node: they set its public parameters."""
+    if not spec.args:
+        return part
+    params = part.document.params
+    unknown = sorted(set(spec.args) - set(params))
+    if unknown:
+        raise GraphError(
+            [
+                f"nodes.{name}.args: the component has no parameters {unknown}; "
+                f"parameters: {sorted(params)}"
+            ]
+        )
+    doc = override_args(part.document, {params[k]: v for k, v in spec.args.items()})
+    try:
+        return Graph.build(doc)
+    except GraphError as exc:
+        raise GraphError([f"nodes.{name}.args: {e}" for e in exc.errors]) from None
+
+
+def _oracle(value: str, component: Graph) -> NodeSpec:
     """The `eval.Oracle@1` node of a slot value `oracle:<public output>=<field>,...`, with the
     port types of the same outputs of `component`."""
     outputs = {}
@@ -144,16 +260,14 @@ def _oracle(value: str, component: GraphModel) -> NodeSpec:
                 f"the component has no output {public!r}; outputs: "
                 f"{sorted(component.document.outputs)}"
             )
-        port = (
-            component.graph.output_port(ref) if ":" in ref else component.graph.input_port(ref)[0]
-        )
+        port = component.output_port(ref) if ":" in ref else component.input_port(ref)[0]
         if not isinstance(port, Tensor):
             raise ValueError(f"an oracle gives tensors only; {public!r} is {port.kind}")
         node, _, _ = ref.partition(":")
-        unit = component.graph.units.get(node) if ":" in ref else component.graph.input_port(ref)[1]
+        unit = component.units.get(node) if ":" in ref else component.input_port(ref)[1]
         if unit is not None:  # an oracle reads no input, so it cannot carry a unit
             raise ValueError(f"an oracle cannot give {public!r}, whose unit is {unit!r}")
-        sizes = component.graph.nodes[ref.partition(":")[0]].sizes if ":" in ref else {}
+        sizes = component.nodes[ref.partition(":")[0]].sizes if ":" in ref else {}
         outputs[public] = {
             "field": field,
             "dims": [sizes.get(d, d) if isinstance(d, str) else d for d in port.dims],
@@ -163,10 +277,10 @@ def _oracle(value: str, component: GraphModel) -> NodeSpec:
     return NodeSpec(type="eval.Oracle@1", args={"outputs": outputs})
 
 
-def _check_runtime(model: GraphModel) -> None:
+def _check_runtime(graph: Graph) -> None:
     """Each producer key of `runtime.edges` and `runtime.taps` must be a graph input or an
     output of a node of the flat graph."""
-    runtime = model.document.runtime
+    runtime = graph.document.runtime
     if runtime is None:
         return
     errors = []
@@ -174,8 +288,8 @@ def _check_runtime(model: GraphModel) -> None:
     keys += [(f"runtime.taps.{i}", t) for i, t in enumerate(runtime.taps)]
     for where, key in keys:
         node, sep, port = key.partition(":")
-        if key in model.document.inputs or (
-            sep and node in model.graph.nodes and port in model.graph.nodes[node].outputs
+        if key in graph.document.inputs or (
+            sep and node in graph.nodes and port in graph.nodes[node].outputs
         ):
             continue
         errors.append(f"{where}: {key!r} is not a graph input or an output of a node")
@@ -183,14 +297,12 @@ def _check_runtime(model: GraphModel) -> None:
         raise GraphError(errors)
 
 
-def _check_inputs(
-    doc: GraphDocument, components: Mapping[str, GraphModel], stack: GraphModel
-) -> None:
+def _check_inputs(doc: GraphDocument, components: Mapping[str, Graph], graph: Graph) -> None:
     """Each binding of a component input must fit the public input type of the component, not
     only the nodes inside it (a `features` input may feed a node that takes any tensor)."""
     parts = {n: m.document for n, m in components.items()}
     errors = []
-    first = {n: i for i, n in enumerate(stack.graph.order)}
+    first = {n: i for i, n in enumerate(graph.order)}
 
     def position(name: str) -> int:  # components in execution order, so units flow forward
         return min(
@@ -206,7 +318,6 @@ def _check_inputs(
             if flat_ref is None or port_name not in component.document.inputs:
                 continue  # reported by flatten
             where = f"nodes.{name}.inputs.{port_name}"
-            graph = stack.graph
             if ":" in flat_ref:
                 node, port = flat_ref.split(":", 1)
                 bound = graph.nodes.get(node)
@@ -219,13 +330,13 @@ def _check_inputs(
                     # the unit the component knew (from its public input type) is lost once
                     # it is inlined behind a stack input without one
                     inner = components[owner].document.outputs[public].partition(":")[0]
-                    unit = components[owner].graph.units.get(inner) or carried.get(owner)
+                    unit = components[owner].units.get(inner) or carried.get(owner)
             elif flat_ref in graph.document.inputs:
                 (producer, unit), sizes = graph.input_port(flat_ref), {}
             else:
                 errors.append(f"{where}: unknown graph input {ref!r}")
                 continue
-            consumer, consumer_unit = component.graph.input_port(port_name)
+            consumer, consumer_unit = component.input_port(port_name)
             carried[name] = carried.get(name) or consumer_unit or unit
             try:
                 check_compatible(
@@ -318,7 +429,7 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
                 inputs[p] = f"{name}{SEP}{n}:{port}" if sep else bindings.get(r, r)
             add(f"{name}{SEP}{inner_name}", inner.model_copy(update={"inputs": inputs}))
     outputs = {k: outer(v, f"outputs.{k}") for k, v in doc.outputs.items()}
-    params = dict(doc.params)  # they name nodes of the stack: a graph node has no arguments
+    params = dict(doc.params)  # they name nodes of the stack: those of a component are added below
     for name, part in parts.items():
         for public, ref in part.params.items():
             key = f"{name}.{public}"

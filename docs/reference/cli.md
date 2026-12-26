@@ -7,7 +7,7 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 
 | Command | What it does | Page |
 |---|---|---|
-| `tysirai validate GRAPH` | Validate a graph file without loading any weights. | [Quickstart](../start/quickstart.md) |
+| `tysirai validate GRAPH` | Validate a graph file, or a stack of components, without loading any weights. | [Quickstart](../start/quickstart.md) |
 | `tysirai describe PATH` | List the public inputs, outputs and parameters of a saved model folder or a graph file. | [Quickstart](../start/quickstart.md) |
 | `tysirai render GRAPH` | Render a graph as Graphviz DOT, Mermaid, or an image (needs Graphviz). | [Quickstart](../start/quickstart.md) |
 | `tysirai run PIPELINE` | Run a pipeline file: its video source, its graph and its sinks (log, video, window); `--stream` for live mode; `--place NAME=DEVICE`; `--do "COMMAND"` before the start. | [Pipelines](../guides/pipelines.md) |

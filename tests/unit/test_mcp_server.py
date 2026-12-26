@@ -771,3 +771,17 @@ def test_the_oldest_finished_jobs_are_dropped(
     _finished(tools, job)
     assert "old0" not in tools._jobs and "old1" in tools._jobs and job in tools._jobs
     assert len(tools._jobs) == mcp_server.MAX_FINISHED
+
+
+def test_validate_reads_no_component_outside_the_roots(root: Path, tmp_path: Path) -> None:
+    def stack(source: str) -> dict[str, Any]:
+        node = {"type": "graph", "source": source, "inputs": {"images": "images"}}
+        return {**GRAPH, "nodes": {"c": node}, "outputs": {"score": "c:score"}}
+
+    tools = Tools([root])
+    assert tools.validate(document=stack(model_name(root))) == {"valid": True, "errors": []}
+    outside = GraphModel(GRAPH).save_pretrained(tmp_path / "outside")
+    with pytest.raises(ToolError, match="outside the --root folders"):
+        tools.validate(document=stack("file://" + outside.as_posix()))
+    with pytest.raises(ToolError, match="pinned version"):
+        tools.validate(document=stack("tysirai/CRNN-STR"))
