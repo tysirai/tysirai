@@ -14,6 +14,7 @@ from tysirai import modules, service
 from tysirai.service import NotFoundError, UsageError
 
 SETTINGS = {"width": ["conv.out_channels", "norm.num_features"], "entry": ["conv.in_channels"]}
+SMALL = {"images": {"shape": [3, 20, 20], "dtype": "uint8"}}
 
 
 @pytest.fixture(autouse=True)
@@ -87,17 +88,17 @@ def test_a_module_is_used_twice_with_its_own_weights_and_settings(tmp_path: Path
 def test_the_design_tab_sees_ports_shapes_and_the_flat_graph() -> None:
     pytest.importorskip("torch")
     graph = design()
-    drawn = service.design(graph, (20, 20))
+    drawn = service.design(graph, SMALL)
     assert drawn["valid"], drawn["errors"]
     assert drawn["nodes"]["two"]["shapes"] == {"out": [16, 8, 8]}
     assert list(drawn["nodes"]["one"]["inputs"]) == ["x"]
     assert "two__norm" in drawn["flat"]["nodes"] and "module://" not in json.dumps(drawn["flat"])
 
     graph["nodes"]["two"]["args"]["entry"] = 5
-    seen = service.design(graph, (20, 20))["nodes"]["two"]
+    seen = service.design(graph, SMALL)["nodes"]["two"]
     assert seen["note"].startswith("conv: ") and seen["shapes"] == {}
     del graph["nodes"]["two"]["inputs"]  # unfinished: the ports are still known
-    seen = service.design(graph, (20, 20))
+    seen = service.design(graph, SMALL)
     assert seen["nodes"]["two"]["known"] and "x: input of the component" in seen["errors"][0]
 
 

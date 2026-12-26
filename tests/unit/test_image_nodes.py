@@ -64,19 +64,56 @@ def test_the_role_follows_the_model() -> None:
     assert cls.roles_for({"model": "convnext_tiny"}) == {}
 
 
+def pixels(height: int, width: int, name: str = "images") -> dict[str, dict[str, list[int]]]:
+    return {name: {"shape": [3, height, width]}}
+
+
 def test_the_shape_preview() -> None:
-    drawn = service.design(example(), (50, 300))["nodes"]
+    drawn = service.design(example(), pixels(50, 300))["nodes"]
     assert drawn["prepare"]["shapes"] == {"pixels": [3, 224, 224]}  # declared: PIL needs values
     assert drawn["backbone"]["shapes"] == {"features": [512]}  # from a run on `meta`
+    assert drawn["prepare"]["dtypes"] == {"pixels": "float32"}
+    assert drawn["head"]["dtypes"]["label"] == "int64"
     assert drawn["head"]["shapes"] == {"logits": [2], "probs": [2], "label": []}
     assert "shapes" not in service.design(example())["nodes"]["head"]
 
-    wide = service.design(example(model="resnet50"), (224, 224))
+    wide = service.design(example(model="resnet50"), pixels(224, 224))
     assert wide["valid"] and "2048 but 512 is required" in wide["nodes"]["head"]["note"]
-    wrong = service.design(example(model="hf-hub:a/b"), (224, 224))["nodes"]
+    wrong = service.design(example(model="hf-hub:a/b"), pixels(224, 224))["nodes"]
     assert "architecture name" in wrong["backbone"]["note"] and "shapes" not in wrong["head"]
-    with pytest.raises(service.UsageError, match="size"):
-        service.design(example(), (0, 224))
+    for given, why in (
+        ({"shape": [3, 0, 224]}, "size"),
+        ({"shape": [224, 224]}, "dimensions"),
+        ({"shape": [3, 8, 8], "dtype": "float32"}, "dtype"),
+    ):
+        with pytest.raises(service.UsageError, match=why):
+            service.design(example(), {"images": given})
+
+
+def test_the_shapes_for_an_input_of_any_size_and_dtype() -> None:
+    line = {"type": "torch.nn.Linear", "args": {"in_features": 8, "out_features": 4}}
+    graph = {"schema": "graph/1", "inputs": {"x": "tensor"}, "nodes": {"line": line}}
+    line["inputs"] = {"x": "x"}
+    seen = service.design(graph, {"x": {"shape": [5, 8]}}, part=True)["nodes"]["line"]
+    assert seen["shapes"] == {"out": [5, 4]} and seen["dtypes"] == {"out": "float32"}
+    for spec in (
+        line,
+        {"type": "torch.nn.BatchNorm1d", "args": {"num_features": 8}},
+        {"type": "cls.LinearHead@1", "args": {"in_features": 8, "num_classes": 2}},
+    ):  # `meta` alone takes any dtype here
+        port = "features" if "Head" in spec["type"] else "x"
+        graph["nodes"] = {"n": {**spec, "inputs": {port: "x"}}}
+        for dtype, fits in (("int64", False), ("float32", True)):
+            seen = service.design(graph, {"x": {"shape": [8], "dtype": dtype}})["nodes"]["n"]
+            assert (seen["note"] is None) == fits, seen
+    graph["nodes"] = {"line": line}
+    assert "shapes" not in service.design(graph, {})["nodes"]["line"]
+    with pytest.raises(service.UsageError, match="dtype"):
+        service.design(graph, {"x": {"shape": [8], "dtype": "load"}})
+    kinds = service.nodes_list()["inputs"]
+    assert kinds["tensor"] == {"dims": None, "dtype": None} and kinds["text"] is None
+    assert kinds["image"] == {"dims": ["C", "H", "W"], "dtype": "uint8"}
+    assert kinds["tokens"] == {"dims": ["T"], "dtype": "int64"}
 
 
 def test_the_shapes_of_an_unfinished_graph_of_layers() -> None:
@@ -89,11 +126,13 @@ def test_the_shapes_of_an_unfinished_graph_of_layers() -> None:
     }
     pre = {"type": "cls.ImagePreprocess@1", "args": {"crop": 10}, "inputs": {"images": "i"}}
     graph = {"schema": "graph/1", "inputs": {"i": "image"}, "nodes": {"pre": pre, **layers}}
-    assert "shapes" not in service.design(graph, (20, 20))["nodes"]["conv"]  # untrusted code
+    assert (
+        "shapes" not in service.design(graph, pixels(20, 20, "i"))["nodes"]["conv"]
+    )  # untrusted code
     del graph["nodes"]["code"]
     huge = {"in_features": 10**9, "out_features": 10**6, "device": "cpu"}  # nothing is allocated
     graph["nodes"]["huge"] = {"type": "torch.nn.Linear", "args": huge, "inputs": {"x": "flat:out"}}
-    drawn = service.design(graph, (20, 20))["nodes"]
+    drawn = service.design(graph, pixels(20, 20, "i"))["nodes"]
     assert drawn["huge"]["shapes"] == {} and "1000000000" in drawn["huge"]["note"]
     assert drawn["conv"]["shapes"] == {"out": [8, 8, 8]}
     assert drawn["flat"]["shapes"] == {"out": [512]} and "shapes" not in drawn["alone"]

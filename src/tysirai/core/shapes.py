@@ -1,5 +1,5 @@
-"""Shape preview of a graph that is being drawn: the output shapes of its nodes for an image of
-a given size, by a dry run of each node on the `meta` device (no weights, no memory).
+"""Shape preview of a graph that is being drawn: the output shapes and dtypes of its nodes for
+inputs of given sizes, by a dry run of each node on the `meta` device (no weights, no memory).
 
 1. The nodes run one by one, so an unfinished graph has the shapes of the nodes that are linked
    up to an input. The answer of a node is kept, so a change runs only the nodes after it.
@@ -7,7 +7,7 @@ a given size, by a dry run of each node on the `meta` device (no weights, no mem
 3. A node that needs real values (a decoder, a resize through PIL) cannot run on `meta`: its
    shapes come from its declared ports, when their dimensions are known.
 4. What stops a node (a size that does not fit, a wrong argument) is its `note`. It holds for
-   this image size, so it is not an error of the graph.
+   these sizes, so it is not an error of the graph.
 
 Built on: torch.
 """
@@ -26,25 +26,61 @@ from tysirai.core.graph import input_types
 from tysirai.core.node import Node
 from tysirai.core.registry import REGISTRY
 from tysirai.core.schema import GraphDocument, NodeSpec
-from tysirai.core.types import PortTypeError, Tensor, check_compatible
+from tysirai.core.types import ELLIPSIS, PortTypeError, Tensor, check_compatible
 
 BATCH = 2
 Value = tuple[tuple[int, ...], str]
 """A shape and the name of its dtype."""
+DTYPES = ("float32", "float16", "bfloat16", "float64", "uint8", "int64", "bool")
+MAX_DIMS, MAX_SIZE = 8, 2**20
+"""Largest number of dimensions of an input without the batch, and largest size of one."""
+
+
+def input_spec(kind: str) -> dict[str, Any] | None:
+    """What the size of a graph input of this type needs: `dims`, its dimensions without the
+    batch (null: any), and `dtype`, null when it is free. Images, faces and videos arrive as
+    `uint8`. Null for a type that is not a tensor."""
+    port = input_types()[kind][0]
+    if not isinstance(port, Tensor):
+        return None
+    pixels = port.semantic in ("image", "face", "video")
+    dims = None if ELLIPSIS in port.dims else list(port.dims[1:])
+    return {"dims": dims, "dtype": port.dtype or ("uint8" if pixels else None)}
+
+
+def _given(doc: GraphDocument, inputs: Mapping[str, Mapping[str, Any]]) -> dict[str, Value]:
+    """The values of the graph inputs. Raises `ValueError` for a size or a dtype that the type
+    of the input does not take."""
+    known: dict[str, Value] = {}
+    for name, kind in doc.inputs.items():
+        spec = input_spec(kind) if name in inputs and kind in input_types() else None
+        if spec is None:
+            continue
+        shape, dims = tuple(inputs[name]["shape"]), spec["dims"]
+        dtype = inputs[name].get("dtype") or spec["dtype"] or "float32"
+        if dims is not None and len(shape) != len(dims):
+            raise ValueError(f"size of input {name!r}: {kind} has the dimensions {dims}")
+        if len(shape) > MAX_DIMS or not all(1 <= side <= MAX_SIZE for side in shape):
+            raise ValueError(
+                f"size of input {name!r}: at most {MAX_DIMS} dimensions, each from 1 to {MAX_SIZE}"
+            )
+        if dtype not in ((spec["dtype"],) if spec["dtype"] else DTYPES):
+            raise ValueError(f"dtype of input {name!r}: {kind} does not take {dtype!r}")
+        known[name] = ((BATCH, *shape), dtype)
+    return known
 
 
 def preview(
-    doc: GraphDocument, size: tuple[int, int], parts: Mapping[str, GraphDocument] | None = None
+    doc: GraphDocument,
+    inputs: Mapping[str, Mapping[str, Any]],
+    parts: Mapping[str, GraphDocument] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """For each node that could be tried: `shapes`, its output shapes without the batch, and
-    `note`, what stopped it. `parts` gives the graph of each node that is a module. The
-    documents name trusted types only (`untrusted_types`)."""
-    known: dict[str, Value] = {}
-    for name, kind in doc.inputs.items():
-        port = input_types()[kind][0] if kind in input_types() else None
-        if port is not None and port.dims == ("B", "C", "H", "W"):
-            known[name] = ((BATCH, 3, *size), "uint8")
-    return _walk(doc, known, parts or {})
+    """For each node that could be tried: `shapes`, its output shapes without the batch,
+    `dtypes`, and `note`, what stopped it. `inputs` gives the `shape` (without the batch) and
+    the `dtype` of the graph inputs; the nodes after an input without them are not tried.
+    `parts` gives the graph of each node that is a module. The documents name trusted types
+    only (`untrusted_types`)."""
+    return _walk(doc, _given(doc, inputs), parts or {})
 
 
 def _walk(
@@ -66,7 +102,8 @@ def _walk(
                 outputs, note = _dry_run(spec.type, json.dumps(spec.args), given, ports)
             known |= {f"{name}:{port}": value for port, value in outputs.items()}
             shapes = {port: list(shape[1:]) for port, (shape, _) in outputs.items()}
-            found[name] = {"shapes": shapes, "note": note}
+            dtypes = {port: dtype for port, (_, dtype) in outputs.items()}
+            found[name] = {"shapes": shapes, "dtypes": dtypes, "note": note}
     return found
 
 
@@ -112,6 +149,9 @@ def _dry_run(
     try:
         with torch.device("meta"), torch.no_grad():
             node = node_type.build(kwargs).eval()
+            for layer in node.modules():
+                if isinstance(layer, (torch.nn.Linear, torch.nn.modules.batchnorm._BatchNorm)):
+                    layer.register_forward_pre_hook(_check_dtype)
             ports = cls.outputs_for(kwargs)
             node.wanted = frozenset(k for k, p in ports.items() if not p.optional or k in read)
             tensors = {k: torch.empty(s, dtype=getattr(torch, d)) for k, (s, d) in given}
@@ -127,6 +167,17 @@ def _dry_run(
         for k, v in outputs.items()
         if isinstance(v, torch.Tensor)
     }, None
+
+
+def _check_dtype(layer: torch.nn.Module, args: tuple[Any, ...]) -> None:
+    """These layers take any dtype on `meta`, and a real run refuses it."""
+    given, weight = args[0].dtype, layer.weight
+    if weight is None:  # a normalization without weights
+        return
+    linear = isinstance(layer, torch.nn.Linear)
+    if given != weight.dtype if linear else not given.is_floating_point:
+        names = [str(d).removeprefix("torch.") for d in (given, weight.dtype)]
+        raise TypeError(f"the input is {names[0]} and the weights are {names[1]}")
 
 
 def _declared(

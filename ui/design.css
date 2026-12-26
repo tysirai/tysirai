@@ -20,8 +20,8 @@
 .dz-head { height: 40px; padding: 4px 8px; border-bottom: 1px solid var(--line); overflow: hidden; }
 .dz-head small, .dz-err { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dz-head small { color: var(--muted); font-size: 10px; }
-.dz-port { position: absolute; font-size: 11px; line-height: 20px; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dz-port small { color: var(--muted); font-size: 10px; }
+.dz-port { position: absolute; font-size: 11px; line-height: 20px; max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-out { max-width: 62%; } .dz-port small { color: var(--muted); font-size: 10px; }
 .dz-col code { overflow-wrap: anywhere; }
 .dz-col summary { font-size: 14px; font-weight: 600; margin: 12px 0 6px; cursor: pointer; }
 .bar input[type="number"] { width: 70px; margin-left: 4px; }

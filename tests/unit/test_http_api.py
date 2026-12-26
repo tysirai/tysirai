@@ -277,7 +277,11 @@ def test_the_design_tab_saves_and_lists_modules(client: TestClient) -> None:
         "outputs": {"out": "fc:out"},
     }
     assert client.post("/api/design", json={"document": graph}).json()["valid"] is False
-    assert client.post("/api/design", json={"document": graph, "part": True}).json()["valid"]
+    sized = {"document": graph, "part": True, "inputs": {"x": {"shape": [7, 4]}}}
+    drawn = client.post("/api/design", json=sized).json()
+    assert drawn["valid"] and drawn["nodes"]["fc"]["shapes"] == {"out": [7, 2]}
+    sized["inputs"]["x"]["dtype"] = "nothing"
+    assert client.post("/api/design", json=sized).status_code == 400
     body = {"name": "layer", "graph": graph, "settings": {"width": ["fc.out_features"]}}
     saved = client.post("/api/modules", json=body)
     assert saved.status_code == 201 and saved.json()["source"] == "module://layer@v1"

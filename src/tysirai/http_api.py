@@ -87,10 +87,17 @@ class Design(BaseModel):
     document: dict[str, Any]
 
 
-class Drawn(Design):
-    """A graph, and the height and width of the image of its shape preview."""
+class InputSize(BaseModel):
+    """The size of a graph input without the batch, and its dtype when its type has none."""
 
-    size: tuple[int, int] | None = None
+    shape: list[int]
+    dtype: str | None = None
+
+
+class Drawn(Design):
+    """A graph, and the sizes of its inputs for the shape preview."""
+
+    inputs: dict[str, InputSize] | None = None
     part: bool = False
     """The graph is a module that is being edited."""
 
@@ -256,7 +263,8 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
 
     @app.post("/api/design")
     def design(body: Drawn) -> Any:
-        return service.design(body.document, body.size, part=body.part)
+        inputs = body.model_dump()["inputs"]
+        return service.design(body.document, inputs, part=body.part)
 
     @app.get("/api/modules")
     def modules() -> Any:
