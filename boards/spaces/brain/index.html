@@ -14,10 +14,13 @@
   <p>
     The tumor type of 2D brain MRI slices (meningioma, glioma, pituitary tumor), evaluated by
     <a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">TysirAI</a>
-    on <code>brain/figshare@v1</code>, fold 1 of the Figshare dataset, ranked by balanced
-    accuracy. Every row is a published model at a pinned version, run by us from its model card;
-    every number comes from the published results and predictions of the board
-    (<a href="https://huggingface.co/datasets/tysirai/Brain-Figshare-Leaderboard-results" target="_blank" rel="noopener">results</a>).
+    on two boards, both ranked by balanced accuracy: <code>brain/figshare@v1</code>, fold 1 of
+    the Figshare dataset, and <code>brain/bdneuro@v1</code>, an external test on the BDNeuro-MRI
+    images that are no Figshare slice. Every row is a published model at a pinned version, run by
+    us from its model card; every number comes from the published results and predictions of the
+    board (results of
+    <a href="https://huggingface.co/datasets/tysirai/Brain-Figshare-Leaderboard-results" target="_blank" rel="noopener">Figshare</a>
+    and <a href="https://huggingface.co/datasets/tysirai/Brain-BDNeuro-Leaderboard-results" target="_blank" rel="noopener">BDNeuro</a>).
     The models are research models, not medical devices.
   </p>
 
@@ -116,6 +119,14 @@
         the Figshare brain tumor dataset (Cheng et al.), 542 T1-weighted contrast-enhanced slices
         of 45 patients, each with its tumor type (meningioma, glioma or pituitary tumor). No
         patient of fold 1 is in another fold.</li>
+      <li><strong>External test.</strong> <code>brain/bdneuro@v1</code>: the 412 tumor images of
+        BDNeuro-MRI (121 glioma, 167 meningioma, 124 pituitary tumor) that are no slice of
+        Figshare; 4,742 of its 5,154 tumor images are Figshare slices, often mirrored, rotated or
+        with another contrast, and were left out by <code>scripts/brain_bdneuro.py</code>. The
+        same models are tested; none was trained or tuned on BDNeuro. Several kept images look
+        like T2-weighted or FLAIR slices, while Figshare holds T1-weighted contrast-enhanced
+        slices. The release has no patient ids, so its intervals resample images, and they may
+        be too narrow.</li>
       <li><strong>Ranking.</strong> Balanced accuracy, the mean of the recall of the three
         classes, since the classes are not balanced (112 meningioma, 245 glioma, 185 pituitary
         slices in fold 1). Click a column header to sort.</li>
