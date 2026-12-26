@@ -207,7 +207,21 @@ Where the rest is:
 
 ## 6. Train a model
 
-No age model is trained with TysirAI yet: the models above are existing models, evaluated only, and the pack ships no recipe. This section says what the trainer already gives for this task and what is missing, so that the first recipe can be written against it.
+Two recipes of the pack train a classical model, handcrafted texture features and a linear support vector regression, with the face crops of the protocols ([linear probe](../../guides/training.md), Section 7):
+
+| Recipe | Features | Method |
+|---|---|---|
+| `lbp-bsif-svr.yaml` | LBP and BSIF histograms, whole face and 4 x 3 blocks (6,656 values) | features of Bekhouche et al. (2014, arXiv:1601.01876) |
+| `pml-svr.yaml` | BSIF and LPQ histograms, pyramid of 7 levels (71,680 values, the best 5% kept) | Bekhouche et al. (2017, doi:10.1016/j.eswa.2017.03.030), without its ethnicity and gender stages |
+
+```bash
+tysirai train src/tysirai/packs/age/recipes/pml-svr.yaml --out runs/pml-svr
+tysirai evaluate runs/pml-svr/model --protocol age/utkface@v2
+```
+
+They are not reproductions of the papers: the BSIF filters are our own (`scripts/texture_bsif_filters.py`), and the training faces are other ones. They train on folders 6 and 7 of UTKFace, which no test set of `age/utkface@v2` uses, and on the validation part of CACD.
+
+No deep age model is trained with TysirAI yet: the models above are existing models, evaluated only. The rest of this section says what the trainer already gives for this task and what is missing.
 
 What exists ([training](../../guides/training.md)):
 
@@ -220,7 +234,7 @@ What exists ([training](../../guides/training.md)):
 What is missing:
 
 1. A trainable age graph in the catalog (a backbone and a regression head on the face crop). MiVOLO v2 and the FairFace model load their weights from their own repositories and are not trained here.
-2. The face crop in training. The trainer feeds the stored images to the graph; it does not run the prefix of the protocols. A recipe therefore needs crops made beforehand with the same detector and alignment, or a graph that starts with them.
+2. The face crop in training. A `recipe/1` recipe feeds the stored images to the graph; only `probe/1` runs the prefix of a protocol (`data.prefix`). A `recipe/1` recipe therefore needs crops made beforehand with the same detector and alignment, or a graph that starts with them.
 3. A board for models trained per split. `--datasets split0` evaluates one test set of a protocol, but it gives a run of its own that a board refuses.
 
-Until a recipe is added, a model trained elsewhere can be ported as a node ([adding a model](../../guides/adding-a-model.md)) and evaluated as in Section 4.
+A model trained elsewhere can be ported as a node ([adding a model](../../guides/adding-a-model.md)) and evaluated as in Section 4.

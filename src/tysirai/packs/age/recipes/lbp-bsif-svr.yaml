@@ -1,0 +1,27 @@
+# LBP and BSIF histograms of the whole face and of 4 x 3 blocks, with a linear SVR: the features of
+# Bekhouche et al. (2014, arXiv:1601.01876).
+# The BSIF filters are not those of the papers. The training rows are in no test set of the age
+# protocols: folders 6 and 7 of UTKFace and the validation part of CACD.
+# Run it with:
+#   tysirai train lbp-bsif-svr.yaml --out runs/lbp-bsif-svr
+recipe: probe/1
+model: ../graphs/texture-lbp-bsif.json
+features: texture:features
+task: face/age/real
+labels: number
+output: age:years
+semantic: age.real
+data:
+  train:
+    - {dataset: tysirai/UTKFace-Age@v1, split: folder6}
+    - {dataset: tysirai/UTKFace-Age@v1, split: folder7}
+    - {dataset: tysirai/CACD-Age@v1, split: valid}
+  prefix: age/utkface@v2  # the faces are detected and aligned as in the protocols
+  media: image
+  target: age
+keep: 1.0
+epsilon: 1.0
+C: [0.001, 0.01, 0.1, 1.0]
+select: mae
+holdout: 0.2
+seed: 0

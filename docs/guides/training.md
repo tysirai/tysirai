@@ -306,7 +306,7 @@ tysirai evaluate file://runs/affine/model --protocol voice/kinship-matched@v1
 
 ## 7. Linear probe (`probe/1`)
 
-A `probe/1` recipe fits a logistic regression on the features of a frozen encoder, the
+A `probe/1` recipe fits a logistic regression, or a linear support vector regression for numbers, on the features of a frozen encoder, the
 evaluation of pathology foundation models ([protocols](../reference/protocols.md), Section 15). It needs
 scikit-learn (`pip install "tysirai[train,report]"`) and runs with `tysirai train`:
 
@@ -334,4 +334,19 @@ task: medical/classification/multiclass  # of the saved graph; default: the enco
 2. Fit. The features are standardized with the mean and standard deviation of the training rows, then scikit-learn `LogisticRegression` (L-BFGS) is fitted for each `C` on the training rows without the validation rows: the `val` splits, or `holdout` of the training rows drawn with `seed`. With `holdout_group`, a regex on the sample id, the holdout takes whole groups (the first group of the regex names the group of a row; `(\d{8})_` gives the patient of an NIH ChestX-ray14 image), drawn until they hold `holdout` of the rows, so no group is on both sides; a sample id without a match stops the fit. A `val` row that is also a training row (same card and version, split and sample id), or a row read twice, stops the fit. The `C` with the best `select` on the validation rows is kept (the first on ties), and the head is fitted again with it on all training rows. `select` is scored as the multiclass protocols score it ([protocols](../reference/protocols.md)): `quadratic_kappa` is Cohen's kappa with quadratic weights of the class of highest probability, for ordered grades; `auroc` is, with two classes, the AUROC of the probability of class 1, and with more the mean of the AUROCs of the classes.
 3. Model. The standardization is folded into the linear layer, so `OUT/model` is the encoder graph and one `cls.LinearHead@1` node (`probe`) reading the raw features, with the outputs `cls:logits`, `cls:probs` and `cls:label`, and the task `task` when the recipe gives one (an encoder graph usually has an embedding task); it is evaluated and published as any graph model. `OUT/probe.json` records the recipe, the score of each `C`, the `C` kept, the cache keys of the features and the environment. Both are written in a staging folder next to `OUT`, which is then renamed to `OUT`, so a stopped fit leaves no model without its record. An unreadable cache file is computed again.
 4. Multi-label targets (`labels: multilabel`, for example the 14 findings of NIH ChestX-ray14). Each target is a list of `classes` values 0 or 1. One binary `LogisticRegression` per class is fitted on the same standardized features (a class with one value in the training rows gets the constant logit of that value), `C` is chosen by `auroc_mean`, the mean of the per-class AUROCs on the validation rows (`select: auroc_mean` is required, and allowed only here), and the head is `cls.MultiLabelHead@1`, with the outputs `multilabel:logits` and `multilabel:probs` (the sigmoid of each logit).
-5. There is no augmentation and no resume: the features are those of the images as stored. Tests: `tests/unit/test_probe.py`.
+5. Number targets (`labels: number`, for example an age). The head is a linear support vector regression (scikit-learn `LinearSVR` with the squared epsilon-insensitive loss), saved as `reg.LinearHead@1` with one output. `classes` is not given, `select: mae` is required and allowed only here (the lowest error is kept), and these fields are added:
+
+   ```yaml
+   labels: number
+   output: age:years         # the output of the saved graph
+   semantic: age.real        # and its tag
+   epsilon: 1.0              # errors below it cost nothing, in units of the target
+   keep: 0.05                # share of the features kept, by their Fisher score; default 1.0, all
+   interval: 5               # width of the classes of the Fisher score
+   select: mae
+   ```
+
+   The features kept are chosen and scaled to [0, 1] on the rows of each fit, so the validation rows have no part in it. Both steps are folded into the linear layer: a feature left out has the weight 0, and the model stores no training row, as a kernel machine would.
+6. Prefix of a protocol (`data.prefix: age/utkface@v2`, for any kind of labels). The prefix graph of that protocol, for example the face detector and the alignment, runs on the images first, and the encoder reads its output, as in an evaluation. The prefix is part of the cache key. A row where the prefix finds nothing is left out of the fit, and `OUT/probe.json` records their number (`rows_without_prefix_output`).
+7. Handcrafted encoders. The encoder can be a graph without weights to learn: `texture.Histograms@1` gives histograms of LBP, LPQ and BSIF codes in the blocks of an image pyramid. The recipes `lbp-bsif-svr.yaml` and `pml-svr.yaml` of the age pack use it. `model` can be a graph file given relative to the recipe.
+8. There is no augmentation and no resume: the features are those of the images as stored. Tests: `tests/unit/test_probe.py` and `tests/unit/test_texture.py`.

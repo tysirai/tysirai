@@ -5,6 +5,7 @@ Built on: torch.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
 import torch
@@ -98,3 +99,27 @@ class MultiLabelHead(Node):
         if "probs" in self.wanted:
             out["probs"] = torch.sigmoid(logits)
         return out
+
+
+@register_node("reg.LinearHead@1", roles={"head": "regression"})
+class LinearRegressionHead(Node):
+    """Linear regression head: one number per sample. `semantic` is the tag of the output
+    (`age.real`, for example)."""
+
+    inputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"value": Tensor("B")}
+    sizes: ClassVar[dict[str, str]] = {"D": "in_features"}
+
+    def __init__(self, in_features: int, semantic: str) -> None:
+        super().__init__()
+        self.semantic = semantic
+        self.fc = nn.Linear(in_features, 1)
+
+    @classmethod
+    def outputs_for(cls, args: Mapping[str, Any]) -> dict[str, Port]:
+        if not isinstance(args.get("semantic"), str):
+            raise ValueError("reg.LinearHead@1 needs `semantic`, the tag of its output")
+        return {"value": Tensor("B", semantic=args["semantic"])}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"value": self.fc(inputs["features"])[:, 0]}

@@ -1,0 +1,43 @@
+{
+  "schema": "graph/1",
+  "inputs": {
+    "images": "face"
+  },
+  "nodes": {
+    "texture": {
+      "type": "texture.Histograms@1",
+      "args": {
+        "descriptors": [
+          "lbp",
+          "bsif"
+        ],
+        "grids": [
+          [
+            176,
+            128,
+            1,
+            1
+          ],
+          [
+            176,
+            128,
+            4,
+            3
+          ]
+        ],
+        "box": [
+          0.277,
+          0.246,
+          0.723,
+          0.866
+        ]
+      },
+      "inputs": {
+        "images": "images"
+      }
+    }
+  },
+  "outputs": {
+    "features": "texture:features"
+  }
+}

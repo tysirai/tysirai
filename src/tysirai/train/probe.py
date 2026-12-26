@@ -1,5 +1,6 @@
-"""Linear probe: a logistic regression on the features of a frozen encoder, saved as a plain
-graph model (the encoder, then `cls.LinearHead@1`).
+"""Linear probe: a logistic regression, or a linear support vector regression (SVR) for numbers,
+on the features of a frozen encoder, saved as a plain graph model (the encoder, then
+`cls.LinearHead@1`).
 
     recipe: probe/1
     model: tysirai/Midnight-12k@v1     # the encoder: a model name, a file:// folder, a graph file
@@ -37,6 +38,22 @@ graph model (the encoder, then `cls.LinearHead@1`).
    `LogisticRegression` per class is fitted on the same standardized features, `C` is chosen
    by `auroc_mean` (the mean of the per-class AUROCs of the validation rows), and the head is
    `cls.MultiLabelHead@1`, with the outputs `multilabel:logits` and `multilabel:probs`.
+
+5. `labels: number`: each target is a number (an age), and the head is a linear SVR (LIBLINEAR,
+   squared epsilon-insensitive loss) saved as `reg.LinearHead@1`:
+
+       labels: number
+       output: age:years      # the output of the saved graph
+       semantic: age.real     # and its tag
+       epsilon: 1.0           # errors below it cost nothing
+       keep: 0.05             # share of the features kept, by their Fisher score; default: all
+       interval: 5            # width of the classes of that score, in units of the target
+       select: mae
+       data: {prefix: age/utkface@v2, ...}  # run the prefix of this protocol (face crops) first
+
+   The features kept are chosen and scaled to [0, 1] on the rows of the fit only; both steps are
+   folded into the linear layer, so the model holds one weight per feature and no training row.
+   A row where the prefix finds nothing is left out and counted.
 
 `OUT/model` is the model folder; `OUT/probe.json` records the recipe, the score of each `C`,
 the `C` kept, the feature cache keys, the environment and the code (git commit and `dirty`).
@@ -79,6 +96,8 @@ class ProbeData(_Strict):
     recorded with the model, marks the run."""
     media: str = "image"
     target: str = "label"
+    prefix: str | None = None
+    """A protocol whose prefix graph runs on the images before the encoder."""
 
 
 class ProbeRecipe(_Strict):
@@ -87,11 +106,12 @@ class ProbeRecipe(_Strict):
     features: str
     """`node:port` of the encoder output read as features."""
     data: ProbeData
-    classes: int = Field(ge=2)
-    labels: Literal["multiclass", "multilabel"] = "multiclass"
+    classes: int | None = Field(default=None, ge=2)
+    """Needed for classes, not allowed with `labels: number`."""
+    labels: Literal["multiclass", "multilabel", "number"] = "multiclass"
     C: list[float] = Field(default=[1.0], min_length=1)
     select: Literal[
-        "balanced_accuracy", "accuracy", "f1_macro", "quadratic_kappa", "auroc", "auroc_mean"
+        "balanced_accuracy", "accuracy", "f1_macro", "quadratic_kappa", "auroc", "auroc_mean", "mae"
     ] = "balanced_accuracy"
     """`quadratic_kappa` for ordered grades; `auroc`, with two classes the AUROC of class 1, as
     the multiclass protocols score it."""
@@ -102,6 +122,11 @@ class ProbeRecipe(_Strict):
     max_iter: int = Field(default=1000, gt=0)
     seed: int = 0
     batch_size: int = Field(default=64, gt=0)
+    output: str | None = None
+    semantic: str | None = None
+    epsilon: float = Field(default=1.0, ge=0)
+    keep: float = Field(default=1.0, gt=0, le=1)
+    interval: float = Field(default=5.0, gt=0)
     task: str | None = None
     """Task of the saved graph, for example `medical/classification/multiclass`; by default the
     task of the encoder graph."""
@@ -123,6 +148,15 @@ class ProbeRecipe(_Strict):
                 raise ValueError("holdout_group: the regex needs a group, for example '(\\d+)_'")
         if (self.labels == "multilabel") != (self.select == "auroc_mean"):
             raise ValueError("select: auroc_mean for multilabel labels, and only for them")
+        number = self.labels == "number"
+        if number != (self.select == "mae"):
+            raise ValueError("select: mae for number labels, and only for them")
+        if number != (self.classes is None):
+            raise ValueError("classes: for multiclass and multilabel labels, and only for them")
+        if number != (self.output is not None) or number != (self.semantic is not None):
+            raise ValueError("output and semantic: for number labels, and only for them")
+        if not number and self.model_fields_set & {"epsilon", "keep", "interval"}:
+            raise ValueError("epsilon, keep and interval: only for number labels")
         return self
 
 
@@ -136,7 +170,13 @@ def is_probe_recipe(path: str | Path) -> bool:
 
 
 def load_probe_recipe(path: str | Path) -> ProbeRecipe:
-    return ProbeRecipe.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+    """The recipe at `path`; a graph file is given relative to the recipe or to the current
+    folder."""
+    recipe = ProbeRecipe.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+    beside = Path(path).parent / recipe.model
+    if beside.is_file():
+        recipe.model = str(beside)
+    return recipe
 
 
 def fit_probe(
@@ -160,6 +200,7 @@ def fit_probe(
     if target.exists() and any(target.iterdir()):
         raise FileExistsError(f"{target} is not empty")
     encoder = _encoder(recipe.model, trust_code)
+    number, unread = recipe.labels == "number", 0
 
     def read(
         splits: list[TrainSplit],
@@ -175,19 +216,27 @@ def fit_probe(
                 batch_size=recipe.batch_size,
                 device=device,
                 catalogs=catalogs,
+                prefix=recipe.data.prefix,
             )
             for s in splits
         ]
         x = np.concatenate([p.features for p in parts])
         targets = np.concatenate([p.targets for p in parts])
-        if recipe.labels == "multilabel":
-            y = _multilabels(targets, recipe.classes)
+        if number:
+            y = _numbers(targets)
+        elif recipe.labels == "multilabel":
+            y = _multilabels(targets, _classes(recipe))
         else:
-            y = _labels(targets, recipe.classes)
+            y = _labels(targets, _classes(recipe))
         rows = [(p.source, s.split, i) for s, p in zip(splits, parts, strict=True) for i in p.ids]
         ids = set(rows)  # by resolved card, so `name` and `name@v1` are one dataset
         if len(ids) != len(rows):
             raise ValueError(f"{len(rows) - len(ids)} rows are read twice")
+        if recipe.data.prefix is not None:  # NaN: the prefix found nothing
+            nonlocal unread
+            seen = ~np.isnan(x[:, 0])
+            unread += int((~seen).sum())
+            x, y, rows = x[seen], y[seen], [r for r, s in zip(rows, seen, strict=True) if s]
         return x, y, [p.key for p in parts], ids, [r[2] for r in rows]
 
     x, y, keys, train_ids, train_rows = read(recipe.data.train)
@@ -200,20 +249,22 @@ def fit_probe(
         held, kept = _holdout(train_rows, recipe)
         fx, fy, vx, vy, val_keys = x[kept], y[kept], x[held], y[held], []
     scores = []
-    fit = _fit_multilabel if recipe.labels == "multilabel" else _fit
+    fit = {"multilabel": _fit_multilabel, "number": _fit_number}.get(recipe.labels, _fit)
     for c in recipe.C:
         weights, bias = fit(fx, fy, recipe, c)
         z = vx @ weights.T + bias
-        if recipe.labels == "multilabel":
+        if number:
+            scores.append(float(np.abs(z[:, 0] - vy).mean()))
+        elif recipe.labels == "multilabel":
             scores.append(float(np.nanmean(class_aurocs(1 / (1 + np.exp(-z)), vy))))
         else:
             scores.append(multiclass_scores(_softmax(z), vy, [recipe.select])[recipe.select])
-    chosen = recipe.C[int(np.nanargmax(scores))]
+    chosen = recipe.C[int(np.argmin(scores) if number else np.nanargmax(scores))]
     weights, bias = fit(x, y, recipe, chosen)
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
     record = {
-        "recipe": recipe.model_dump(mode="json"),
+        "recipe": {**recipe.model_dump(mode="json"), "model": _named(recipe.model)},
         "select": {
             "metric": recipe.select,
             "rows": len(vx),
@@ -221,6 +272,7 @@ def fit_probe(
         },
         "C": chosen,
         "train_rows": len(x),
+        **({"rows_without_prefix_output": unread} if recipe.data.prefix is not None else {}),
         "features": {"train": keys, "val": val_keys},
         "tysirai": __version__,
         "environment": environment(str(device)),
@@ -236,6 +288,11 @@ def fit_probe(
         shutil.rmtree(staging, ignore_errors=True)
         raise
     return target / "model"
+
+
+def _named(model: str) -> str:
+    """The encoder as the record gives it: a graph file by its name, without a local folder."""
+    return Path(model).name if Path(model).is_file() else model
 
 
 def _holdout(ids: list[str], recipe: ProbeRecipe) -> tuple[np.ndarray, np.ndarray]:
@@ -295,6 +352,18 @@ def _labels(values: np.ndarray, classes: int) -> np.ndarray:
     return y
 
 
+def _classes(recipe: ProbeRecipe) -> int:
+    assert recipe.classes is not None  # checked by the recipe
+    return recipe.classes
+
+
+def _numbers(values: np.ndarray) -> np.ndarray:
+    y = np.asarray(values, dtype=np.float64)
+    if y.ndim != 1 or not np.isfinite(y).all():
+        raise ValueError("the targets are one finite number per row")
+    return y
+
+
 def _multilabels(values: np.ndarray, classes: int) -> np.ndarray:
     y = np.asarray(values)
     if y.ndim != 2 or y.shape[1] != classes:
@@ -317,6 +386,43 @@ def _classifier(recipe: ProbeRecipe, c: float) -> Any:
     return LogisticRegression(**strength, max_iter=recipe.max_iter, random_state=recipe.seed)
 
 
+def _fisher(x: np.ndarray, y: np.ndarray, interval: float) -> np.ndarray:
+    """The Fisher score of each feature: the variance between the classes over the variance
+    within them; a class is an interval of the target."""
+    classes = np.floor(y / interval)
+    mean, between, within = x.mean(axis=0), np.zeros(x.shape[1]), np.zeros(x.shape[1])
+    for k in np.unique(classes):
+        rows = x[classes == k]
+        between += len(rows) * (rows.mean(axis=0) - mean) ** 2
+        within += len(rows) * rows.var(axis=0)
+    return between / np.where(within > 0, within, np.inf)
+
+
+def _fit_number(
+    x: np.ndarray, y: np.ndarray, recipe: ProbeRecipe, c: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """A linear SVR: weights `(1, D)` and bias `(1,)` on the raw features, 0 for the features
+    that `keep` drops, the scaling to [0, 1] folded in."""
+    from sklearn.svm import LinearSVR
+
+    kept = np.arange(x.shape[1])
+    if recipe.keep < 1:
+        order = np.argsort(-_fisher(x, y, recipe.interval), kind="stable")
+        kept = np.sort(order[: max(1, round(recipe.keep * x.shape[1]))])
+    z = x[:, kept].astype(np.float64)
+    low = z.min(axis=0)
+    span = np.where(z.max(axis=0) > low, z.max(axis=0) - low, 1.0)
+    centre = y.mean()  # LIBLINEAR regularizes the bias: it is fitted on centered targets
+    svr = LinearSVR(
+        C=c, epsilon=recipe.epsilon, loss="squared_epsilon_insensitive", dual=False,
+        max_iter=recipe.max_iter, random_state=recipe.seed,
+    ).fit((z - low) / span, y - centre)  # fmt: skip
+    weights = np.zeros((1, x.shape[1]))
+    weights[0, kept] = svr.coef_.ravel() / span
+    bias = centre + np.ravel(svr.intercept_) - weights[:, kept] @ low
+    return weights, bias
+
+
 def _fit_multilabel(
     x: np.ndarray, y: np.ndarray, recipe: ProbeRecipe, c: float
 ) -> tuple[np.ndarray, np.ndarray]:
@@ -325,8 +431,9 @@ def _fit_multilabel(
     the constant logit of that value."""
     mean, std = _standardized(x)
     z = (x - mean) / std
-    w, b = np.zeros((recipe.classes, x.shape[1])), np.zeros(recipe.classes)
-    for k in range(recipe.classes):
+    classes = _classes(recipe)
+    w, b = np.zeros((classes, x.shape[1])), np.zeros(classes)
+    for k in range(classes):
         if len(np.unique(y[:, k])) < 2:
             b[k] = 1e4 if y[0, k] else -1e4
             continue
@@ -347,7 +454,7 @@ def _fit(
     clf.fit((x - mean) / std, y)
     w, b = clf.coef_, clf.intercept_
     if len(clf.classes_) != recipe.classes or w.shape[0] == 1:
-        w, b = _full(clf, recipe.classes)
+        w, b = _full(clf, _classes(recipe))
     weights = w / std
     return weights, b - weights @ mean
 
@@ -383,12 +490,20 @@ def _save(
     if HEAD in doc.nodes:
         raise ValueError(f"the encoder graph already has a node {HEAD!r}")
     multilabel = recipe.labels == "multilabel"
+    kind = "cls.LinearHead@1"
+    args: dict[str, Any] = {"num_classes": recipe.classes}
+    if multilabel:
+        kind = "cls.MultiLabelHead@1"
+    elif recipe.labels == "number":
+        kind, args = "reg.LinearHead@1", {"semantic": recipe.semantic}
     doc.nodes[HEAD] = NodeSpec(
-        type="cls.MultiLabelHead@1" if multilabel else "cls.LinearHead@1",
-        args={"in_features": int(weights.shape[1]), "num_classes": recipe.classes},
+        type=kind,
+        args={"in_features": int(weights.shape[1]), **args},
         inputs={"features": recipe.features},
     )
-    if multilabel:
+    if recipe.output is not None:
+        doc.outputs = {recipe.output: f"{HEAD}:value"}
+    elif multilabel:
         doc.outputs = {f"multilabel:{p}": f"{HEAD}:{p}" for p in ("logits", "probs")}
     else:
         doc.outputs = {f"cls:{p}": f"{HEAD}:{p}" for p in ("logits", "probs", "label")}

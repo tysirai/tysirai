@@ -4,9 +4,12 @@ dataset split, computed once and kept as a NumPy file.
 The key of a cached split is the SHA-256 of the model identity (graph and weights,
 `tysirai.eval.evaluator.model_identity`), the output read (`node:port`), the card and the files
 of the split, and the media and target read. A change of any of them gives a new file; nothing
-is ever overwritten in place. The file holds `ids` (the sample ids) and `features` `(N, D)`
-float32. The split is read on every call, so the copy check runs and the ids and targets come
-from the reader as it is now; the cached features are used only when their ids match.
+is ever overwritten in place. With the prefix of a protocol (face detection and alignment), the
+model reads the output of the prefix, as in an evaluation; the prefix is then part of the key, and
+the features of a sample where it finds nothing are NaN. The file holds `ids` (the sample ids) and
+`features` `(N, D)` float32. The split is read on every call, so the copy check runs and the ids
+and targets come from the reader as it is now; the cached features are used only when their ids
+match.
 
 Files: `TYSIRAI_CACHE/features/<key>.npz`.
 
@@ -59,15 +62,17 @@ def split_features(
     batch_size: int = 64,
     device: str | torch.device = "cpu",
     catalogs: list[Path] | None = None,
+    prefix: str | None = None,
 ) -> SplitFeatures:
     """The `output` (`node:port`, a `(B, D)` tensor) of `model` on every sample of a split,
-    from the cache when the same model, output and files were seen before."""
+    from the cache when the same model, output and files were seen before. `prefix` is a protocol
+    whose prefix graph runs before the model."""
     from torchvision.transforms.functional import pil_to_tensor
 
     from tysirai.catalog.scanner import Registry
     from tysirai.core.executor import Executor
     from tysirai.data.loaders import read_split, resolve_split
-    from tysirai.eval.evaluator import _by_shape, model_identity
+    from tysirai.eval.evaluator import _by_shape, _run_prefix, model_identity
     from tysirai.hosts.config import cache_dir
     from tysirai.runs.store import canonical_hash
 
@@ -77,7 +82,7 @@ def split_features(
     (input_name,) = model.document.inputs  # one image input
     registry = Registry()
     source = resolve_split(dataset, split, registry=registry, catalogs=catalogs)
-    data_id = {
+    data_id: dict[str, Any] = {
         "card": canonical_hash(source.card.model_dump(mode="json")),
         "variant": source.copy.variant,
         "split": split,
@@ -104,6 +109,15 @@ def split_features(
         **model_identity(model),
         "types": canonical_hash({n: b.node_type.name for n, b in model.graph.nodes.items()}),
     }
+    protocol, before = (None, None) if prefix is None else _prefix(prefix)
+    if protocol is not None and before is not None and protocol.prefix is not None:
+        data_id["prefix"] = {
+            **model_identity(before),
+            "types": canonical_hash({n: b.node_type.name for n, b in before.graph.nodes.items()}),
+            "output": protocol.prefix.output,
+            "found": protocol.prefix.found,
+        }
+        before.to(device).eval()
     key = feature_key(identity, output, data_id)
     source_name = f"{source.card.name}@{source.card.version}"
     path = cache_dir() / "features" / f"{key}.npz"
@@ -121,6 +135,12 @@ def split_features(
         for start in range(0, len(rows), batch_size):
             batch = rows[start : start + batch_size]
             tensors = [pil_to_tensor(v.convert("RGB")) for v in batch[media]]
+            flags = None
+            if before is not None and protocol is not None:
+                images, flags = _run_prefix(
+                    before, protocol, [t.to(device) for t in tensors], None, None
+                )
+                tensors = list(images)
             order, parts = [], []
             # one stacked run per image size, as the evaluator does, unless the graph is ragged
             for idx, images in _by_shape(model, input_name, tensors):
@@ -133,7 +153,10 @@ def split_features(
                     raise ValueError(f"{output!r} is not a (B, D) tensor of features")
                 order += idx
                 parts.append(out.detach().float().cpu().numpy())
-            chunks.append(np.concatenate(parts)[np.argsort(order)])
+            block = np.concatenate(parts)[np.argsort(order)]
+            if flags is not None:
+                block[~np.asarray(flags)] = np.nan
+            chunks.append(block)
     found = SplitFeatures(
         ids, np.concatenate(chunks).astype(np.float32), targets, key, False, source_name
     )
@@ -147,3 +170,19 @@ def split_features(
         Path(tmp).unlink(missing_ok=True)
         raise
     return found
+
+
+def _prefix(name: str) -> tuple[Any, Any]:
+    """The protocol `name` and its prefix graph; only registered node types are built."""
+    from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
+    from tysirai.core.schema.graph import load_document
+    from tysirai.eval.protocol import load_protocol
+
+    protocol = load_protocol(name)
+    path = protocol.prefix_path()
+    if path is None:
+        raise ValueError(f"the protocol {name} has no prefix")
+    document = load_document(path)
+    if risky := untrusted_types(document):
+        raise UntrustedCodeError(f"the prefix graph {path.name} names code: {risky}")
+    return protocol, GraphModel(document)

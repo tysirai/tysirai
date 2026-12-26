@@ -5,7 +5,7 @@ version: 1
 tasks:
   face/age/real: &age
     roles:
-      backbone: [cnn, vit, face_pretrained, foundation_encoder]
+      backbone: [cnn, vit, face_pretrained, foundation_encoder, handcrafted]
       neck: [pool, mlp]
       head: [regression, expectation, ldl, mean_variance, ordinal, ranking, lightweight]
       prompt: [chat]

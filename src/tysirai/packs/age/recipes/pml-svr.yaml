@@ -1,0 +1,28 @@
+# Pyramid multi-level BSIF and LPQ histograms (7 levels), the 5% best by Fisher score, with a linear
+# SVR: the method of Bekhouche et al. (2017, doi:10.1016/j.eswa.2017.03.030), without its ethnicity and
+# gender stages.
+# The BSIF filters are not those of the papers. The training rows are in no test set of the age
+# protocols: folders 6 and 7 of UTKFace and the validation part of CACD.
+# Run it with:
+#   tysirai train pml-svr.yaml --out runs/pml-svr
+recipe: probe/1
+model: ../graphs/texture-pml7-bsif-lpq.json
+features: texture:features
+task: face/age/real
+labels: number
+output: age:years
+semantic: age.real
+data:
+  train:
+    - {dataset: tysirai/UTKFace-Age@v1, split: folder6}
+    - {dataset: tysirai/UTKFace-Age@v1, split: folder7}
+    - {dataset: tysirai/CACD-Age@v1, split: valid}
+  prefix: age/utkface@v2  # the faces are detected and aligned as in the protocols
+  media: image
+  target: age
+keep: 0.05
+epsilon: 1.0
+C: [0.001, 0.01, 0.1, 1.0]
+select: mae
+holdout: 0.2
+seed: 0
