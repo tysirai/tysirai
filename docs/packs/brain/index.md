@@ -1,6 +1,6 @@
 # Brain MRI
 
-The `brain` pack classifies the tumor type of 2D brain MRI slices (#586). It holds the label reader of the Figshare brain tumor dataset, the script that lays its copy out by patient, linear probes of six encoders, three zero-shot models and the board `brain-figshare`. The models are research models, not medical devices.
+The `brain` pack classifies the tumor type of 2D brain MRI slices (#586). It holds the label readers of the Figshare brain tumor dataset and of BDNeuro-MRI, the script that lays the Figshare copy out by patient, the script that finds the Figshare slices in BDNeuro-MRI, linear probes of six encoders, three zero-shot models and the board `brain-figshare`. The models are research models, not medical devices.
 
 The topic is limited to the tumor type. No open dataset of a neurological disease was found with subject ids, a fixed split and terms that allow a public board: the OASIS and ADNI agreements forbid sharing the data, and the Alzheimer slice sets on Kaggle have no clear source. Volumes (3D) wait for a reader of NIfTI files.
 
@@ -15,6 +15,7 @@ pip install "tysirai[vision,data,report,matlab]"   # matlab: h5py, the MATLAB v7
 | Card | Slices | Patients | Classes | Splits | License |
 |---|---|---|---|---|---|
 | `tysirai/Figshare-Brain-Tumor-Cls@v1` | 3,064 | 233 | meningioma 708, glioma 1,426, pituitary tumor 930 | the 5 folds of `cvind.mat`, by patient | CC BY 4.0 |
+| `tysirai/BDNeuro-Brain-Tumor-Cls@v1`, variant `without-figshare` | 412 images | not known | meningioma 167, glioma 121, pituitary tumor 124 | `all` (not official) | CC BY 4.0 |
 
 The release of Cheng et al. (figshare, version 8) holds one MATLAB v7.3 file per slice. The label reader `brain.figshare` reads the slice, its tumor type and its patient from each file; the image is the slice converted to 8 bits as the README of the release does it (`uint8(255/(max-min)*(im-min))`, MATLAB rounding), in the three channels of an RGB image. The card reads a copy in which each file of the release, unchanged, is in the folder of its patient:
 
@@ -26,11 +27,25 @@ tysirai data scan OUT
 
 The sample id is then `<patient>/<n>.mat`, so the intervals of a board resample whole patients (the card, `samples.cluster`). No patient is in two folds of `cvind.mat`, when slice `n.mat` is entry `n` of the file (checked on the copy; the README does not state the order). Many papers split the slices at random, so slices of one patient fall on both sides of the split; their scores are not comparable with the folds.
 
+BDNeuro-MRI (Mendeley Data, version 9) is said by its record to come from a hospital in Bangladesh, with no duplicates across its splits. 4,742 of its 5,154 tumor images (92%) are slices of the Figshare dataset, often mirrored, rotated or with another contrast. `scripts/brain_bdneuro.py` finds them and writes the manifest of the variant `without-figshare`, the 412 tumor images that are no Figshare slice:
+
+1. Four scores of each image against its closest Figshare slice: the pixel correlation at 128 x 128; the same after cropping to the head, over the 8 flips and rotations by 90 degrees; the same after histogram equalization; and the ORB keypoint inliers of a RANSAC similarity transform with the 5 closest slices by DINOv2-base embeddings.
+2. Figshare has no slice without a tumor, so the 787 images of class `no_tumor` show how high an image that is no Figshare slice can score. A tumor image is kept when each of its four scores is at most 0.93 of the largest score of those images.
+3. The kept images were looked at once (the 16 closest and 16 at random, each beside its closest Figshare slice): none was a Figshare slice. Copies with heavier changes may remain.
+
+```bash
+# RELEASE: Brain_Tumor_MRI_Dataset_Final.zip unzipped (train, val, test)
+tysirai data scan RELEASE
+```
+
+The label reader `brain.bdneuro` reads the class from the folder of each image and the image as RGB. The release has no patient ids, so several images may be of one patient.
+
 ## 3. Protocols
 
 | Protocol | Test set | Training data of a model | Metrics |
 |---|---|---|---|
 | `brain/figshare@v1` | fold 1: 542 slices of 45 patients | folds 2 to 5 | balanced accuracy (primary), accuracy, macro F1 |
+| `brain/bdneuro@v1` | the 412 BDNeuro images of `without-figshare` (external) | Figshare, never BDNeuro | the same |
 
 The benchmark `brain/figshare-folds@v1` lists the 5 folds; fold `k` (0 to 4) tests on the split `fold(k+1)` of the card. A model card names each fold it was trained on, and a run on a fold of its training data is refused.
 
@@ -116,3 +131,24 @@ tysirai leaderboard build brain-figshare --out BOARD_DIR
 ```
 
 The board resamples patients for its intervals, so they are wider than those of `tysirai evaluate` (sections 4 and 5). Its groups in snapshot `2026.3`: the six probes (1) and the three zero-shot models (2). The Space [tysirai/Brain-Leaderboard](https://huggingface.co/spaces/tysirai/Brain-Leaderboard) shows it; the snapshot is in [brain results](results.md).
+
+## 7. External test: BDNeuro-MRI
+
+The published models, by their Hub names, on `brain/bdneuro@v1`: the 412 tumor images of BDNeuro-MRI that are no Figshare slice (section 2). No model was trained or tuned on BDNeuro. The interval is the 95% bootstrap interval of `tysirai evaluate`, which resamples images (the release has no patient ids).
+
+| Model | Balanced accuracy | Accuracy | Macro F1 | Fold 1 of Figshare |
+|---|---|---|---|---|
+| `BiomedCLIP-Figshare` (probe) | 0.727 [0.684, 0.769] | 0.718 | 0.718 | 0.929 |
+| `BiomedCLIP-ZeroShot-Brain` | 0.669 [0.622, 0.714] | 0.670 | 0.667 | 0.599 |
+| `MedSigLIP-448-Figshare` (probe) | 0.666 [0.622, 0.705] | 0.667 | 0.649 | 0.961 |
+| `MedSigLIP-ZeroShot-Brain` | 0.631 [0.596, 0.664] | 0.665 | 0.595 | 0.543 |
+| `ViT-L-IN21k-Figshare` (probe) | 0.527 [0.480, 0.567] | 0.498 | 0.485 | 0.935 |
+| `RadImageNet-ResNet50-Figshare` (probe) | 0.499 [0.465, 0.535] | 0.485 | 0.442 | 0.896 |
+| `RAD-DINO-Figshare` (probe) | 0.465 [0.427, 0.501] | 0.437 | 0.404 | 0.900 |
+| `DINOv2-ViT-L-Figshare` (probe) | 0.444 [0.411, 0.479] | 0.420 | 0.371 | 0.891 |
+| `MedGemma-4B-ZeroShot-Brain` | 0.395 [0.365, 0.425] | 0.350 | 0.293 | 0.460 |
+
+1. Every probe loses 0.20 to 0.45 of balanced accuracy from fold 1 of Figshare to BDNeuro. The two zero-shot CLIP models, which never saw Figshare labels, score higher on BDNeuro than on Figshare; BiomedCLIP zero-shot is level with the MedSigLIP probe (0.669 against 0.666) and above the other four probes.
+2. The probes of the two encoders pretrained on image and text pairs of medical papers (BiomedCLIP, MedSigLIP) hold up best; the probes of the encoders pretrained on images alone (ViT-L-IN21k, RadImageNet, RAD-DINO, DINOv2) fall to 0.44 to 0.53 (chance is 0.333).
+3. BDNeuro mixes sources, sequences and sizes (the card), while Figshare holds T1-weighted contrast-enhanced slices of two hospitals; the drop measures the shift between the two, not a single cause.
+4. These are local runs; BDNeuro has no board yet.
