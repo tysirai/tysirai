@@ -21,9 +21,11 @@ Built on: the metric modules of `tysirai.eval.metrics`.
 
 from __future__ import annotations
 
+import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -31,9 +33,39 @@ import numpy as np
 if TYPE_CHECKING:
     from tysirai.eval.protocol import DatasetEntry, Protocol
 
-__all__ = ["SCORERS", "PackScores", "Scorer", "score_records"]
+__all__ = ["SCORERS", "PackScores", "RecordFile", "Scorer", "count_records", "score_records"]
 
-Records = list[dict[str, Any]]
+Records = Collection[dict[str, Any]]
+"""The records of one dataset: a list, or a `RecordFile`."""
+
+
+def count_records(path: Path) -> int:
+    """The records of a predictions file, counted without parsing them."""
+    with path.open(encoding="utf-8") as f:
+        return sum(1 for line in f if line.strip())
+
+
+class RecordFile(Collection[dict[str, Any]]):
+    """The records of a predictions file, read again at each pass: a scorer builds only the
+    columns it needs, and no list of records of the dataset is kept (#621)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._len: int | None = None
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        with self.path.open(encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    yield json.loads(line)
+
+    def __len__(self) -> int:
+        if self._len is None:
+            self._len = count_records(self.path)
+        return self._len
+
+    def __contains__(self, record: object) -> bool:
+        return any(r == record for r in self)
 
 
 @dataclass(frozen=True)
@@ -152,7 +184,8 @@ def _pack_value(protocol: Protocol, metric: str, records: Records) -> float | No
 
     card = pack_card(protocol.family, metric)
     assert card is not None  # the protocol checked it
-    kept = [v for v in pack_values(card, protocol, records) if not math.isnan(v)]
+    # a scorer of a pack takes a list (decision 62, item 12): made here, for its pass only
+    kept = [v for v in pack_values(card, protocol, list(records)) if not math.isnan(v)]
     return float(np.mean(kept)) if kept else None
 
 

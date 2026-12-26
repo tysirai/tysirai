@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import difflib
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -763,7 +763,7 @@ class Protocol(_Strict):
 
         return score_trials(scores, labels, metrics=self.core_metrics)
 
-    def score_images(self, records: list[dict[str, Any]]) -> SegmentationScores:
+    def score_images(self, records: Collection[dict[str, Any]]) -> SegmentationScores:
         """Scores of one dataset with segmentation metrics, from the records of the images
         (see `tysirai.eval.metrics.segmentation`)."""
         from tysirai.eval.metrics.segmentation import score_images

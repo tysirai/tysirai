@@ -25,6 +25,7 @@ Built on: numpy, scipy.
 from __future__ import annotations
 
 import math
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -98,7 +99,7 @@ class SegmentationScores:
         return np.asarray(_per_image(*counts.T)[metric], dtype=float)
 
 
-def score_images(records: list[dict[str, Any]], metrics: list[str]) -> SegmentationScores:
+def score_images(records: Collection[dict[str, Any]], metrics: list[str]) -> SegmentationScores:
     """The metrics over the records of `image_counts`; NaN for every metric without an image."""
     counts = np.array([r["counts"] for r in records], dtype=float).reshape(-1, 4)
     tp, fp, fn, tn = counts.T

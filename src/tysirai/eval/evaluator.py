@@ -54,6 +54,7 @@ import time
 import weakref
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,7 +75,7 @@ from tysirai.eval.complexity import complexity
 from tysirai.eval.metrics.card import card_for
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
-from tysirai.eval.scorers import score_records
+from tysirai.eval.scorers import RecordFile, count_records, score_records
 from tysirai.nodes import oracle
 from tysirai.runs.provenance import code, environment, run_codes
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
@@ -1300,17 +1301,17 @@ def _make_run(
             target.parent.mkdir(parents=True, exist_ok=True)
             data = data.select(range(index - 1, n, count))
             n = len(data)
-        if target.is_file() and len(_read_jsonl(target)) == n:
-            records = _read_jsonl(target)
+        if target.is_file() and count_records(target) == n:
             say(f"{entry.name}: {n} predictions kept from an earlier attempt")
             # stopped after the dataset file was written: the part file is not part of the run
             target.with_name(f"{target.name}.part").unlink(missing_ok=True)
         else:
             # every batch is appended to `part`, so an interrupted attempt resumes from it
+            # only the batch being made is in memory: the records are scored from the file
             part = target.with_name(f"{target.name}.part")
-            records = _resume_part(part, list(data["sample_id"][:n]), entry.name, say)
-            progress = _Progress(entry.name, n, len(records), say)
-            starts = range(len(records), n, batch_size)
+            done = _resume_part(part, data["sample_id"][:n], entry.name, say)
+            progress = _Progress(entry.name, n, done, say)
+            starts = range(done, n, batch_size)
             # the next batch is read and decoded in a thread while the model runs on this one
             with ThreadPoolExecutor(max_workers=1) as reader:
                 ahead = (
@@ -1319,42 +1320,39 @@ def _make_run(
                     else None
                 )
                 for start in starts:
-                    try:
-                        assert ahead is not None
-                        rows, media = ahead.result()
-                        nxt = start + batch_size
-                        ahead = (
-                            reader.submit(_read_rows, data, nxt, n, batch_size, media_name)
-                            if nxt < n
-                            else None
-                        )
-                        oracle.feed(model, rows)  # the fields the oracles give, if any
-                        with torch.inference_mode():
-                            made, batch = _RECORDS[protocol.family](
-                                _Batch(
-                                    model,
-                                    prefix,
-                                    protocol,
-                                    torch_device,
-                                    rows,
-                                    media,
-                                    srcs[0].card,
-                                    cache,
-                                )
+                    assert ahead is not None
+                    rows, media = ahead.result()
+                    nxt = start + batch_size
+                    ahead = (
+                        reader.submit(_read_rows, data, nxt, n, batch_size, media_name)
+                        if nxt < n
+                        else None
+                    )
+                    oracle.feed(model, rows)  # the fields the oracles give, if any
+                    with torch.inference_mode():
+                        made, batch = _RECORDS[protocol.family](
+                            _Batch(
+                                model,
+                                prefix,
+                                protocol,
+                                torch_device,
+                                rows,
+                                media,
+                                srcs[0].card,
+                                cache,
                             )
-                        records += made
-                        if sample_input is None and start == 0 and batch is not None and len(batch):
-                            sample_input = {input_name: batch[:1].clone()}
-                    finally:  # the batch made is saved at once, also when the next one fails
-                        _append_part(part, records, progress.saved)
-                        progress.update(len(records))
+                        )
+                    _append_part(part, made)  # saved at once, also when the next batch fails
+                    done += len(made)
+                    progress.update(done)
+                    if sample_input is None and start == 0 and batch is not None and len(batch):
+                        sample_input = {input_name: batch[:1].clone()}
             # the part file holds every record now: it becomes the file of the dataset
-            _append_part(part, records, progress.saved)
-            if records:
+            if part.is_file():
                 part.replace(target)
             else:
-                _write_jsonl(target, records)
-            progress.update(len(records), final=True)
+                _write_jsonl(target, [])
+            progress.update(done, final=True)
         if shard is not None:
             say(f"{entry.name}: {n} predictions of shard {shard[0]}/{shard[1]}")
             continue
@@ -1367,7 +1365,7 @@ def _make_run(
                     crops = prefix(**{input_name: [first]})[protocol.prefix.output]
                 if isinstance(crops, torch.Tensor) and len(crops):
                     sample_input = {input_name: crops[:1].to(torch_device).clone()}
-        scores[entry.name], line = score_records(protocol, entry, records)
+        scores[entry.name], line = score_records(protocol, entry, RecordFile(target))
         say(f"{entry.name}: {line}")
     if shard is not None:
         return None
@@ -1432,30 +1430,43 @@ def _combine_shards(
         sizes[entry.name] = size if limit is None else min(limit, size)
     full = [work / "predictions" / f"{name}.jsonl" for name in sizes]
     if all(f.is_file() for f in full) and all(
-        len(_read_jsonl(f)) == n for f, n in zip(full, sizes.values(), strict=True)
+        count_records(f) == n for f, n in zip(full, sizes.values(), strict=True)
     ):
         shutil.rmtree(root, ignore_errors=True)  # combined by an earlier attempt
         return True
     if not root.is_dir():
         return False
-    combined = {}
+    combined: dict[str, list[Path]] = {}
     for entry, _ in sources:
         n = sizes[entry.name]
-        parts = []
+        files = []
         for index in range(1, min(count, n) + 1):  # a shard past the n-th has no sample here
             file = root / f"{index}-of-{count}" / f"{entry.name}.jsonl"
-            records = _read_jsonl(file) if file.is_file() else []
-            if len(records) != len(range(index - 1, n, count)):
+            if (count_records(file) if file.is_file() else 0) != len(range(index - 1, n, count)):
                 return False
-            parts.append(records)
-        combined[entry.name] = [parts[p % count][p // count] for p in range(n)]  # p % count < n
+            files.append(file)
+        combined[entry.name] = files
     made = sorted(root.glob("*-of-*/settings.json"), key=lambda f: int(f.parent.name.split("-")[0]))
     # first: the shortcut above, after an interrupted combine, finds it written
     write_json(work / "shards.json", [json.loads(f.read_text(encoding="utf-8")) for f in made])
-    for name, records in combined.items():
-        _write_jsonl(work / "predictions" / f"{name}.jsonl", records)
+    for name, files in combined.items():
+        _interleave(files, sizes[name], work / "predictions" / f"{name}.jsonl")
     shutil.rmtree(root)  # the run holds the files of a run made in one piece, no more
     return True
+
+
+def _interleave(files: list[Path], n: int, target: Path) -> None:
+    """Write the `n` records of the shard `files` in protocol order (sample `p` is in shard
+    `p % len(files)`) line by line, then move the file in place (#621)."""
+    tmp = target.with_suffix(".tmp")
+    with ExitStack() as stack, tmp.open("w", encoding="utf-8", newline="\n") as out:
+        lines = [
+            (line for line in stack.enter_context(f.open(encoding="utf-8")) if line.strip())
+            for f in files
+        ]
+        for p in range(n):
+            out.write(next(lines[p % len(files)]).rstrip("\n") + "\n")
+    tmp.replace(target)
 
 
 def _claim_count(root: Path, count: int) -> None:
@@ -1509,11 +1520,11 @@ def _duration(seconds: float) -> str:
     return f"{s // 60} min" if s >= 60 else f"{s} s"
 
 
-def _append_part(part: Path, records: list[dict[str, Any]], saved: int) -> None:
-    """Append the records not yet in `part` (the batches made since the last call)."""
-    if len(records) > saved:
+def _append_part(part: Path, records: list[dict[str, Any]]) -> None:
+    """Append the records of a batch to `part`."""
+    if records:
         with part.open("a", encoding="utf-8", newline="\n") as f:
-            f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records[saved:]))
+            f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records))
 
 
 def _attempts(work: Path, rid: str, say: Callable[[str], None]) -> list[dict[str, Any]]:
@@ -1531,30 +1542,37 @@ def _attempts(work: Path, rid: str, say: Callable[[str], None]) -> list[dict[str
     return attempts
 
 
-def _resume_part(
-    part: Path, ids: list[Any], name: str, say: Callable[[str], None]
-) -> list[dict[str, Any]]:
-    """The records of an interrupted attempt, if they are the first samples of the set in
-    order; else none (the file is then removed). Only lines that end with a newline are
-    complete: a line cut by the interruption (maybe inside a UTF-8 character) is cut off."""
+def _resume_part(part: Path, ids: Sequence[Any], name: str, say: Callable[[str], None]) -> int:
+    """The number of records of an interrupted attempt, if they are the first samples of the set
+    in order; else 0 (the file is then removed). Only lines that end with a newline are complete:
+    a line cut by the interruption (maybe inside a UTF-8 character) is cut off. The file is read
+    line by line: no list of its records is kept (#621)."""
     if not part.is_file():
-        return []
-    data = part.read_bytes()
-    end = data.rfind(b"\n") + 1  # 0 when no line is complete
-    try:
-        records = [json.loads(line) for line in data[:end].decode("utf-8").splitlines()]
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        records = None  # not written by `_append_part`
-    if records is None or [r.get("sample_id") for r in records] != ids[: len(records)]:
+        return 0
+    count, end, same = 0, 0, True
+    with part.open("rb") as f:
+        for raw in f:
+            if not raw.endswith(b"\n"):
+                break  # the line cut by the interruption
+            try:
+                record = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                same = False  # not written by `_append_part`
+                break
+            if count >= len(ids) or record.get("sample_id") != ids[count]:
+                same = False
+                break
+            count, end = count + 1, end + len(raw)
+    if not same:
         say(f"{name}: the saved predictions are of other samples; starting again")
         part.unlink()
-        return []
-    if end < len(data):
+        return 0
+    if end < part.stat().st_size:
         with part.open("r+b") as f:
             f.truncate(end)
-    if records:
-        say(f"{name}: {len(records)} predictions kept from an interrupted attempt")
-    return records
+    if count:
+        say(f"{name}: {count} predictions kept from an interrupted attempt")
+    return count
 
 
 def _write_jsonl(target: Path, records: list[dict[str, Any]]) -> None:

@@ -406,18 +406,13 @@ def test_saved_batches_of_other_samples_or_a_cut_line(tmp_path: Path) -> None:
     part = tmp_path / "A.jsonl.part"
     seen: list[str] = []
     part.write_text('{"sample_id": "a/0"}\n{"sample_id": "a/1"}\n{"sample_', encoding="utf-8")
-    assert [
-        r["sample_id"] for r in _resume_part(part, ["a/0", "a/1", "a/2"], "A", seen.append)
-    ] == [
-        "a/0",
-        "a/1",
-    ]
+    assert _resume_part(part, ["a/0", "a/1", "a/2"], "A", seen.append) == 2  # a count (#621)
     assert part.read_text(encoding="utf-8").endswith("}\n")  # the cut line is gone
     # cut inside a UTF-8 character: the complete lines are kept
     part.write_bytes('{"sample_id": "a/0"}\n{"sample_id": "a/1", "prediction": "é'.encode()[:-1])
-    assert len(_resume_part(part, ["a/0", "a/1"], "A", seen.append)) == 1
+    assert _resume_part(part, ["a/0", "a/1"], "A", seen.append) == 1
     assert part.read_bytes() == b'{"sample_id": "a/0"}\n'
-    assert _resume_part(part, ["b/0", "b/1"], "A", seen.append) == []
+    assert _resume_part(part, ["b/0", "b/1"], "A", seen.append) == 0
     assert not part.exists() and "other samples" in seen[-1]
 
 
