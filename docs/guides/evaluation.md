@@ -301,9 +301,10 @@ The file has one JSON object per line, as `predictions/<name>.jsonl` of a run:
    (single-label protocols), or a text (text protocols). `null` is no answer. Single-label
    classification and text protocols are accepted in this version.
 3. The labels are read from the local copy, never from the file. A sample that the file does
-   not name is a missing answer, scored as on the boards (wrong; an empty text). A repeated id
-   or an id that the dataset does not have stops the scoring, with their numbers.
+   not name is a missing answer, scored as on the boards (wrong; an empty text). A repeated id,
+   an id that the dataset does not have, or a dataset with no line at all stops the scoring,
+   with their numbers.
 4. The result is a run of the run store, with the SHA-256 of the file and the number of
-   missing answers in `scored_from_file`; `tysirai compare` and `tysirai report` read it. No
-   model ran, so `leaderboard build` never ranks it, and the same file on the same data reuses
-   the run.
+   missing answers (samples not named and `null` predictions) in `scored_from_file`;
+   `tysirai compare` reads it. No model ran, so `leaderboard build` and `tysirai report` never
+   take it. The same file with the same `--name` on the same data reuses the run.

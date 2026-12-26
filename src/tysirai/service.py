@@ -1136,9 +1136,11 @@ def score_file(
     """Score a prediction file made outside TysirAI on a single-label or text protocol (#705),
     with the labels of the local copies; the run goes to the run store."""
     from tysirai.catalog.scanner import ScanError
+    from tysirai.eval.evaluator import EvaluationError
     from tysirai.eval.from_file import FileScoringError
     from tysirai.eval.from_file import score_file as score
     from tysirai.eval.protocol import ProtocolError
+    from tysirai.runs.store import RunError
 
     if not path.is_file():
         raise UsageError(f"no file {path}")
@@ -1146,7 +1148,9 @@ def score_file(
         run = score(path, protocol, name=name, say=progress or (lambda _: None))
     except FileScoringError as exc:
         raise UsageError(str(exc), exc.errors) from exc
-    except (ProtocolError, ScanError, LookupError, OSError, ValueError) as exc:
+    except (
+        ProtocolError, ScanError, EvaluationError, RunError, LookupError, OSError, ValueError
+    ) as exc:  # fmt: skip
         raise ServiceError(str(exc) or type(exc).__name__) from exc
     return {"id": run.id, "reused": run.reused, **run.metrics}
 

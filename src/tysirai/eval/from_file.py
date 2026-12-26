@@ -12,11 +12,11 @@ protocol without writing nodes, a graph or a card:
    or a text (text protocols); `null` is no answer.
 2. The labels come from the local copy of each dataset (`tysirai data scan`), never from the
    file. A sample of the dataset that the file does not name is a missing answer, scored as on
-   the boards; a repeated id or an id that the dataset does not have stops the scoring, with
-   their numbers.
-3. The result is a run of the run store, so `tysirai compare` and `tysirai report` read it. Its
-   record has `scored_from_file` (the SHA-256 of the file and its counts) and no model files: no
-   model ran, and `leaderboard build` never ranks it.
+   the boards; a repeated id, an id that the dataset does not have, or a dataset with no line
+   at all stops the scoring, with their numbers.
+3. The result is a run of the run store, so `tysirai compare` reads it. Its record has
+   `scored_from_file` (the SHA-256 of the file and its counts) and no model files: no model
+   ran, and `leaderboard build` and `tysirai report` never take it.
 
 Single-label classification and text protocols only; trials, detections and masks need a file
 format of their own.
@@ -26,6 +26,7 @@ Built on: the protocol scorers, the run store.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -36,9 +37,8 @@ from typing import Any
 from tysirai.catalog.scanner import Registry
 from tysirai.data.loaders import resolve_split
 from tysirai.eval.metrics.card import card_for
-from tysirai.eval.protocol import Protocol, load_protocol
+from tysirai.eval.protocol import Protocol, _benchmark_problems, load_protocol
 from tysirai.eval.scorers import score_records
-from tysirai.hosts.integrity import sha256_file
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
 __all__ = ["FileScoringError", "read_prediction_file", "score_file"]
@@ -55,12 +55,30 @@ class FileScoringError(ValueError):
         super().__init__("; ".join(errors))
 
 
-def read_prediction_file(path: Path, protocol: Protocol) -> dict[str, list[dict[str, Any]]]:
-    """The lines of `path` by dataset of `protocol`, checked for their fields."""
+def _prediction_problem(prediction: Any, family: str) -> str | None:
+    if prediction is None:
+        return None
+    if family == "text":
+        return None if isinstance(prediction, str) else "a text or null"
+    numbers = isinstance(prediction, list) and all(
+        isinstance(p, int | float) and not isinstance(p, bool) for p in prediction
+    )
+    return None if numbers else "a list of probabilities or null"
+
+
+def read_prediction_file(
+    path: Path | str, protocol: Protocol, *, text: str | None = None
+) -> dict[str, list[dict[str, Any]]]:
+    """The lines of `path` (or of `text`, the content already read) by dataset of `protocol`,
+    checked for their fields; at most 20 problems are listed."""
     names = [d.name for d in protocol.datasets]
     out: dict[str, list[dict[str, Any]]] = {n: [] for n in names}
     problems: list[str] = []
-    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    content = text if text is not None else Path(path).read_text(encoding="utf-8")
+    for number, line in enumerate(content.splitlines(), start=1):
+        if len(problems) >= 20:
+            problems.append("stopped after 20 problems")
+            break
         if not line.strip():
             continue
         try:
@@ -71,16 +89,25 @@ def read_prediction_file(path: Path, protocol: Protocol) -> dict[str, list[dict[
         if not isinstance(row, dict) or "sample_id" not in row or "prediction" not in row:
             problems.append(f"line {number}: an object with sample_id and prediction is needed")
             continue
-        dataset = row.get("dataset", names[0] if len(names) == 1 else None)
+        sample_id, dataset = row["sample_id"], row.get("dataset")
+        if not isinstance(sample_id, str | int) or isinstance(sample_id, bool):
+            problems.append(f"line {number}: sample_id must be a text or a number")
+            continue
+        if dataset is not None and not isinstance(dataset, str):
+            problems.append(f"line {number}: dataset must be a text")
+            continue
+        wrong = _prediction_problem(row["prediction"], protocol.family)
+        if wrong is not None:
+            problems.append(f"line {number}: prediction must be {wrong}")
+            continue
+        if dataset is None and len(names) == 1:
+            dataset = names[0]
         if dataset is None:
             problems.append(f"line {number}: the protocol has several datasets; give `dataset`")
         elif dataset not in out:
             problems.append(f"line {number}: {protocol.ref} has no dataset {dataset!r}")
         else:
             out[dataset].append(row)
-        if len(problems) >= 20:
-            problems.append("stopped after 20 problems")
-            break
     if problems:
         raise FileScoringError(problems)
     return out
@@ -91,6 +118,8 @@ def _records(
 ) -> tuple[list[dict[str, Any]], int]:
     """The records of one dataset in the order of the dataset, and the number of missing
     answers; repeated and unknown ids are refused with their numbers."""
+    if not rows:
+        raise FileScoringError([f"{name}: the file has no line for this dataset"])
     given = Counter(str(r["sample_id"]) for r in rows)
     known = set(ids)
     repeated = sum(1 for c in given.values() if c > 1)
@@ -106,7 +135,7 @@ def _records(
     ]
     if protocol.family == "text":  # a text metric scores a missing answer: an empty text
         records = [{**r, "prediction": r["prediction"] or ""} for r in records]
-    return records, len(ids) - len(by_id)
+    return records, sum(1 for i in ids if by_id.get(i) is None)
 
 
 def score_file(
@@ -136,7 +165,17 @@ def score_file(
              f"single-label classification and text protocols"]
         )  # fmt: skip
     listed = list(catalogs) if catalogs else None
-    by_dataset = read_prediction_file(path, protocol)
+    benchmark = [
+        f"{entry.name}: {p}"
+        for entry in protocol.datasets
+        if entry.benchmark is not None
+        for p in _benchmark_problems(entry)
+    ]
+    if benchmark:
+        raise FileScoringError(benchmark)
+    raw = Path(path).read_bytes()  # one read: the digest is that of the lines scored
+    file_sha = hashlib.sha256(raw).hexdigest()
+    by_dataset = read_prediction_file(path, protocol, text=raw.decode("utf-8"))
     registry = registry if registry is not None else Registry()
     store = store if store is not None else RunStore()
     sources = []
@@ -146,9 +185,9 @@ def score_file(
             for s in entry.splits
         ]
         sources.append((entry, srcs))
-    file_sha = sha256_file(path)
     identity: dict[str, Any] = {
         "model": None,
+        "name": name,
         "scored_from_file": file_sha,
         "protocol": {"ref": protocol.ref, "sha256": canonical_hash(protocol.identity())},
         "data": [

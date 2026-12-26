@@ -329,8 +329,17 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     assert from_file.metrics["datasets"] == run.metrics["datasets"]  # the same records
     assert from_file.record["scored_from_file"]["datasets"]["test"] == {"samples": 5, "missing": 0}
     assert from_file.record["model"] == {"name": "Paper X"} and from_file.id != run.id
-    again_file = score_file(exported, spec, store=files_store, catalogs=[catalog])
+    again_file = score_file(exported, spec, name="Paper X", store=files_store, catalogs=[catalog])
     assert again_file.id == from_file.id and again_file.reused
+    unnamed = score_file(exported, spec, store=files_store, catalogs=[catalog])
+    assert unnamed.id != from_file.id and unnamed.record["model"] == {"name": None}
+    # a null prediction is a missing answer too
+    nulled = tmp_path / "nulled.jsonl"
+    nulled.write_text(json.dumps({"sample_id": rows[0]["sample_id"], "prediction": None}) + "\n"
+                      + "".join(exported.read_text(encoding="utf-8").splitlines(True)[1:]),
+                      encoding="utf-8")  # fmt: skip
+    missing = score_file(nulled, spec, store=files_store, catalogs=[catalog])
+    assert missing.record["scored_from_file"]["datasets"]["test"] == {"samples": 5, "missing": 1}
     # two lines left out: missing answers, scored as wrong
     short = tmp_path / "short.jsonl"
     short.write_text("".join(exported.read_text(encoding="utf-8").splitlines(True)[2:]),
@@ -348,6 +357,17 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
         score_file(bad, spec, store=files_store, catalogs=[catalog])
     bad.write_text('{"sample_id": "x"}\nnot json\n', encoding="utf-8")
     with pytest.raises(FileScoringError, match=r"line 1: .*line 2: not JSON"):
+        score_file(bad, spec, store=files_store, catalogs=[catalog])
+    bad.write_text('{"dataset": [], "sample_id": "x", "prediction": null}\n'
+                   '{"sample_id": "x", "prediction": "cat"}\n', encoding="utf-8")  # fmt: skip
+    with pytest.raises(FileScoringError, match=r"dataset must be a text; line 2: prediction must"):
+        score_file(bad, spec, store=files_store, catalogs=[catalog])
+    bad.write_text("not json\n" * 30, encoding="utf-8")
+    with pytest.raises(FileScoringError) as many:
+        score_file(bad, spec, store=files_store, catalogs=[catalog])
+    assert len(many.value.errors) == 21 and many.value.errors[-1] == "stopped after 20 problems"
+    bad.write_text("", encoding="utf-8")
+    with pytest.raises(FileScoringError, match="test: the file has no line for this dataset"):
         score_file(bad, spec, store=files_store, catalogs=[catalog])
     from tysirai.runs.leaderboard import build as board_build
 
