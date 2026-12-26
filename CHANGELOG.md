@@ -4,6 +4,104 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-26
+
+A release of the brain MRI topic, of the Design tab of `tysirai ui`, of search from the command
+line and of the fixes found by the review of the framework of 2026-12-23.
+
+### Added
+
+- Brain MRI pack (#587, #589, #590, #594, #595, #597, #622, #623, #647, #655, #670, #691;
+  [brain MRI](docs/packs/brain/index.md)): the tumor type (meningioma, glioma, pituitary tumor) of
+  2D slices.
+  - Datasets: the Figshare brain tumor dataset, laid out by patient (label reader
+    `brain.figshare`, extra `matlab`), and BDNeuro-MRI without the slices it shares with Figshare
+    (reader `brain.bdneuro`, `scripts/brain_bdneuro.py`). 4,742 of the 5,154 tumor images of
+    BDNeuro-MRI are Figshare slices, often mirrored, rotated or with another contrast.
+  - Models: linear probes of six encoders (DINOv2-ViT-L, ViT-L-IN21k, RAD-DINO, BiomedCLIP,
+    RadImageNet ResNet-50, MedSigLIP-448), zero-shot BiomedCLIP and MedSigLIP, and MedGemma 4B
+    zero-shot. New nodes: `brain.ResNetEncoder@1`, `brain.HubSigLIPVision@1`.
+  - Two boards, `brain-figshare` (fold 1, snapshot `2026.3`) and the external test
+    `brain-bdneuro` (snapshot `2026.1`), shown by one Space (#640, #649, #650, #675).
+  - The five-fold mean of the probes, from published fold protocols.
+- Multiple-choice scoring of a VLM (#647): `vlm.ChoiceScore@1` lists the classes as lettered
+  options and gives the probability of each class from the log-probabilities of its letter; no
+  text is generated.
+- Design tab of `tysirai ui` (#663, #665, #668, #671, #673, #674, #676; TYSIR decisions 81 to
+  84): a canvas that writes `graph/1` documents.
+  - Combine published models and registered nodes into a stack, checked after each change.
+  - Draw a new model and train it.
+  - Save a part of a graph as a module with versions (`module://NAME@vN`).
+  - Set the size and dtype of each input.
+  - New nodes `cls.ImagePreprocess@1`, `cls.TimmBackbone@1` and `cls.TimmClassifier@1` (#668),
+    and `cls.HubTimmClassifier@1`, a timm classifier with pinned Hub weights (#690).
+  - `tysirai validate` checks a stack by inlining the graphs of its components (#663).
+- `tysirai search WORDS` finds models, datasets, protocols and boards in the catalogs, and
+  `tysirai literature [TOPIC]` shows the results that papers report (#678).
+- `tysirai report SPEC --out DIR` writes the LaTeX tables of a paper from its runs
+  (`report/1`, #648); the STR tables give each family its own tables (#651).
+- Protocols name the fold of their benchmark (`fold` in a dataset entry, #679), so a protocol can
+  test any fold of a cross-validation benchmark. A protocol without the field keeps its hash.
+- Protocols are searched in the extra catalogs before the core catalog (#637), and search lists
+  them (#644).
+- `tysirai train` writes `training.json` beside the model, the training splits that the leak
+  check reads for a model without a card (#639, TYSIR decision 80).
+- A resumed run records each attempt (`attempts.json`, #620).
+- A `rebuild` model whose original files are on Hugging Face at a full commit is rebuilt at the
+  first `tysirai.load` or `tysirai evaluate`, with the SHA-256 checks of `tysirai models rebuild`
+  (#694).
+- Spaces: the address names the board and the edition shown (#614).
+- Docs: guide pages for facial age estimation (#612) and scene text recognition (#615).
+- CI: a weekly job for the tests that read real pinned files (#611).
+
+### Changed
+
+- The training data of the model is checked before a shard claims the run, and every dataset of
+  a protocol before the first one is predicted (#653).
+- A board refuses a primary metric without a metric card, which it ranked as higher is better
+  (#619).
+- MCP: `validate`, `evaluate` and `export` go through the service layer (#616), and `describe`
+  marks card texts as data (#602).
+- Layering: the framework imports no pack; `Triplets` moved to `tysirai.train.pairs` and is still
+  exported by the voice pack (#617).
+- STR: one forward pass per batch of images of mixed sizes (#599).
+- The chest X-ray board resamples whole patients from snapshot `2026.3` on (#610).
+- The `tysirai ui` page and the documentation take the colors, fonts and icons of the shared style
+  (#585, #588, #591), and a pre-commit hook checks the colors of the pages (#596).
+- Request forms list every board and ask for the task (#654).
+- Docs: the age results at snapshot `2026.2` (#613), the unknown VLM test overlap of the age and
+  STR boards (#605), the quickstart loads a real model (#608), CONTRIBUTING links the model and
+  dataset card steps (#603), the README says how to ask for the removal of hosted weights (#607),
+  the pins of the action and the wheel follow the version (#604), the age Space links to the
+  literature tables (#598).
+- CI: the zoo job has 25 minutes (#664). `types-pyyaml` 6.0.12.20261223 (#667).
+
+### Fixed
+
+- A literature filter without a topic is refused by the service, the MCP tool and the HTTP API
+  (`400`); before, the filter was ignored (#681). A topic without the asked dataset gives a hint
+  (#593).
+- A model of another organization says why it is not found (#645); a path given as a model name
+  says how to write a folder, an unknown input type names the closest type, and the help of
+  `--stop-after` and of exact resume is clearer (#634).
+- The Hub host asks once more before a repository is reported missing, and names the token in the
+  miss (#636); `fetch_pinned` asks a busy server again (#606).
+- A catalog that cannot be fetched is a plain error, not a traceback (#609).
+- A detection or a trial score that is not finite is a failure (#600).
+- Multi-GPU training prints the model folder once (#635); `tysirai runs list` shows a model read
+  from a folder as `local model` (#638).
+- Serve benchmark waits for the warm-up; the sdist includes are anchored at the root (#601).
+- Tests: WIDER FACE AP against a plain-loop reference of the original evaluation (#618).
+- Windows: `import tysirai` waits for pending GPU work at the exit, so a process on the ROCm
+  build of PyTorch ends (#692).
+
+### Catalog
+
+- This release pins `tysirai/catalog@v11` (tysirai/catalog#44 to #51, #693): the brain boards and
+  their rows, the BDNeuro-MRI card variant `without-figshare` and `brain/bdneuro@v1`,
+  `brain/figshare-fold2@v1` to `fold5@v1`, the ImageNet-1K, CIFAR-10 and CIFAR-100 cards and
+  protocols, and the actions of its CI pinned by commit.
+
 ## [0.1.6] - 2026-12-24
 
 A release of fixes, of the service layer, of the retina topic and of the second edition of the
