@@ -1,0 +1,120 @@
+"""Sweeps (#657) and the fields a recipe gets by `--set`."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+from tysirai.cli.main import app
+from tysirai.train.recipe import Recipe, set_fields
+from tysirai.train.sweep import SweepError, config_name, configurations, run_sweep
+
+RECIPE = {
+    "recipe": "recipe/1",
+    "model": "./graph.json",
+    "data": {
+        "train": [{"dataset": "toy/Text@v1", "split": "train", "ids": "train.txt"}],
+        "id": "sample_id",
+    },
+    "loss": {"type": "cross_entropy", "logits": "head:logits"},
+    "optimizer": {"name": "adam", "lr": 0.1},
+    "steps": 10,
+    "batch_size": 4,
+}
+
+
+def _sweep(tmp_path: Path, grid: dict[str, list[Any]], retries: int = 1) -> Path:
+    (tmp_path / "recipe.yaml").write_text(yaml.safe_dump(RECIPE), encoding="utf-8")
+    file = tmp_path / "sweep.yaml"
+    spec = {"sweep": "sweep/1", "recipe": "recipe.yaml", "grid": grid, "retries": retries}
+    file.write_text(yaml.safe_dump(spec, sort_keys=False), encoding="utf-8")
+    return file
+
+
+def _trainer(fail: set[str] | None = None) -> tuple[list[list[str]], Any]:
+    """A runner that writes `train.json` as a finished training does, or fails for the
+    configurations whose `--set` values are in `fail`."""
+    calls: list[list[str]] = []
+
+    def run(command: list[str], log: Path) -> int:
+        calls.append(command)
+        folder = Path(command[command.index("--out") + 1])
+        folder.mkdir(parents=True, exist_ok=True)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("log\n", encoding="utf-8")
+        assert log.parent != folder
+        if fail and any(v in command for v in fail):
+            (folder / "log.jsonl").write_text("", encoding="utf-8")  # a run that stopped
+            return 1
+        (folder / "train.json").write_text("{}", encoding="utf-8")
+        return 0
+
+    return calls, run
+
+
+def test_fields_are_set_by_their_dotted_names() -> None:
+    data = set_fields(
+        RECIPE, {"optimizer.lr": 0.01, "data.train.0.ids": "b.txt", "select.metric": "f1"}
+    )
+    assert data["optimizer"]["lr"] == 0.01 and data["data"]["train"][0]["ids"] == "b.txt"
+    assert data["select"] == {"metric": "f1"} and RECIPE["optimizer"]["lr"] == 0.1  # a copy
+    with pytest.raises(ValueError, match="not an index of a list of 1"):
+        set_fields(RECIPE, {"data.train.3.ids": "x"})
+    with pytest.raises(ValueError, match="inside a value"):
+        set_fields(RECIPE, {"steps.x": 1})
+
+
+def test_a_recipe_with_fields_set_reads_its_files_next_to_it(tmp_path: Path) -> None:
+    (tmp_path / "recipe.yaml").write_text(yaml.safe_dump(RECIPE), encoding="utf-8")
+    (tmp_path / "train.txt").write_text("a\n", encoding="utf-8")
+    recipe = Recipe.load(tmp_path / "recipe.yaml", {"batch_size": 8})
+    assert recipe.batch_size == 8 and recipe.file("train.txt") == tmp_path / "train.txt"
+
+
+def test_a_sweep_trains_each_configuration_once(tmp_path: Path) -> None:
+    file = _sweep(tmp_path, {"optimizer.lr": [0.1, 0.01], "batch_size": [4, 8]})
+    calls, run = _trainer()
+    summary = run_sweep(file, tmp_path / "out", runner=run)
+    rows = summary["configurations"]
+    assert [r["status"] for r in rows] == ["done"] * 4 and len(calls) == 4
+    assert rows[1]["values"] == {"optimizer.lr": 0.1, "batch_size": 8}
+    assert json.loads((tmp_path / "out" / "sweep.json").read_text(encoding="utf-8")) == summary
+    assert calls[1][-4:] == ["--set", "optimizer.lr=0.1", "--set", "batch_size=8"]
+    # again: every configuration is complete, nothing runs
+    calls.clear()
+    again = run_sweep(file, tmp_path / "out", runner=run)
+    assert calls == [] and {r["status"] for r in again["configurations"]} == {"skipped"}
+
+
+def test_a_failed_configuration_is_reported_and_the_others_complete(tmp_path: Path) -> None:
+    file = _sweep(tmp_path, {"optimizer.lr": [0.1, 0.01], "batch_size": [4, 0]}, retries=2)
+    calls, run = _trainer(fail={"optimizer.lr=0.01"})
+    rows = run_sweep(file, tmp_path / "out", runner=run, devices=["cpu", "cpu"])["configurations"]
+    by = {(r["values"]["optimizer.lr"], r["values"]["batch_size"]): r for r in rows}
+    assert by[0.1, 4]["status"] == "done" and by[0.1, 4]["attempts"] == 1
+    assert by[0.01, 4]["status"] == "failed" and by[0.01, 4]["attempts"] == 3  # 1 + 2 retries
+    assert by[0.1, 0]["status"] == "failed" and by[0.1, 0]["attempts"] == 0  # not a valid recipe
+    assert "batch_size" in by[0.1, 0]["error"] and len(calls) == 4
+    retried = [c for c in calls if "optimizer.lr=0.01" in c]
+    assert "--resume" not in retried[0] and "--resume" in retried[1]  # its folder has files
+    assert all(c[c.index("--device") + 1] == "cpu" for c in calls)
+
+
+def test_the_folder_of_a_configuration_does_not_depend_on_the_order() -> None:
+    assert config_name({"a": 1, "b": 2}) == config_name({"b": 2, "a": 1})
+    assert configurations({"a": [1, 2], "b": [3]}) == [{"a": 1, "b": 3}, {"a": 2, "b": 3}]
+    with pytest.raises(SweepError, match="no values"):
+        configurations({"a": []})
+
+
+def test_set_needs_a_field_and_a_value(tmp_path: Path) -> None:
+    (tmp_path / "recipe.yaml").write_text(yaml.safe_dump(RECIPE), encoding="utf-8")
+    result = CliRunner().invoke(
+        app, ["train", str(tmp_path / "recipe.yaml"), "--out", str(tmp_path / "o"), "--set", "lr"]
+    )
+    assert result.exit_code == 2 and "expected FIELD=VALUE" in result.output

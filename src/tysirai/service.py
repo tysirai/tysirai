@@ -17,7 +17,7 @@ import json
 import re
 import threading
 import warnings
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -813,10 +813,12 @@ def train(
     seed: int | None = None,
     track: str | None = None,
     allow_withdrawn: bool = False,
+    overrides: Mapping[str, Any] | None = None,
     progress: Say = None,
 ) -> str:
     """Train the model of a recipe (the train extra); returns the folder of the model. A
-    withdrawn dataset is refused unless `allow_withdrawn`."""
+    withdrawn dataset is refused unless `allow_withdrawn`. `overrides` sets fields of a
+    `recipe/1` recipe by their dotted names (`{"optimizer.lr": 0.001}`)."""
     _check_device(device)
     from pydantic import ValidationError
 
@@ -835,14 +837,58 @@ def train(
             ),
             allowing_withdrawn(allow_withdrawn),
         ):
+            given: Any = recipe if not overrides else _recipe_with(recipe, overrides)
             folder = train_model(
-                recipe, out, resume=resume, device=device, stop_after=stop_after,
+                given, out, resume=resume, device=device, stop_after=stop_after,
                 trust_code=trust_code, progress=progress, seed=seed, track=track,
             )  # fmt: skip
     except ImportError as exc:
         extra = "mlflow" if "mlflow" in str(exc) else "train"
         raise UsageError(f"{exc}; install 'tysirai[{extra}]'") from exc
     return str(folder)
+
+
+def sweep(
+    path: Path,
+    out: Path,
+    *,
+    devices: Sequence[str] | None = None,
+    trust_code: bool = False,
+    progress: Say = None,
+) -> dict[str, Any]:
+    """Train every configuration of a sweep file (`sweep/1`: a recipe and the values of some
+    of its fields) into `out`, one process per configuration and one at a time per device;
+    complete configurations are skipped. Gives the summary of `out/sweep.json`."""
+    from tysirai.train.sweep import SweepError, run_sweep
+
+    for device in devices or ():
+        _check_device(device)
+    if not path.is_file():
+        raise UsageError(f"no file {path}")
+    try:
+        return run_sweep(
+            path, out, devices=list(devices) if devices else [None], trust_code=trust_code,
+            say=progress or (lambda _: None),
+        )  # fmt: skip
+    except SweepError as exc:
+        raise UsageError(str(exc)) from exc
+    except OSError as exc:
+        raise ServiceError(str(exc)) from exc
+
+
+def _recipe_with(path: Path, overrides: Mapping[str, Any]) -> Any:
+    """The `recipe/1` recipe of `path` with `overrides` set; a usage error for another kind."""
+    import yaml
+
+    from tysirai.train.recipe import Recipe
+
+    try:
+        kind = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("recipe")
+    except (OSError, yaml.YAMLError, AttributeError) as exc:
+        raise UsageError(f"{path}: not a recipe ({exc})") from exc
+    if kind != "recipe/1":
+        raise UsageError(f"{path}: fields are set on a recipe/1 recipe only, not {kind!r}")
+    return Recipe.load(path, overrides)
 
 
 def save_design(document: dict[str, Any], recipe: dict[str, Any]) -> dict[str, str]:

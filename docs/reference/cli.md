@@ -35,7 +35,8 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | `tysirai score FILE --protocol P` | Score a prediction file made outside TysirAI on a single-label or text protocol, with the labels of the local copies; the run never ranks on a board. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs merge STORE` | Copy the complete runs of another store into this one, and the finished shard files of its runs in shards; report conflicts. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs show RUN` | Open the samples of a run, with labels, predictions and per-sample values, in the FiftyOne app; `--compare RUN2`, `--remote`. | [Prediction explorer](../guides/explorer.md) |
-| `tysirai train RECIPE --out DIR` | Train the model of a recipe (needs the `train` extra). `--track mlflow` also logs the curves to MLflow (the `mlflow` extra). | [Training](../guides/training.md) |
+| `tysirai train RECIPE --out DIR` | Train the model of a recipe (needs the `train` extra). `--track mlflow` also logs the curves to MLflow (the `mlflow` extra); `--set FIELD=VALUE` changes a field of a `recipe/1` recipe for this run. | [Training](../guides/training.md) |
+| `tysirai sweep FILE --out DIR` | Train every combination of values of a sweep file (`sweep/1`), one process per configuration; complete ones are skipped, `--device` (repeatable) runs one per device. | [Training](../guides/training.md), Section 3.3 |
 | `tysirai leaderboard build SPEC` | Build a board: check one run per model, write the results and the predictions. | [Leaderboards](leaderboards.md) |
 | `tysirai report SPEC --out DIR` | Write the LaTeX tables of a paper from its runs. | [Paper tables](report.md) |
 

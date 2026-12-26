@@ -225,6 +225,36 @@ mlflow ui --port 5000 --backend-store-uri sqlite:///$HOME/.tysirai/mlflow.db   #
 4. Not logged: checkpoints, models, samples and images. The output folder keeps them, and the MLflow server gets only numbers and the recipe.
 5. The values are sent in batches, so a remote server does not slow each step. The curves are a side record: when MLflow fails (no server, a server that stops answering), the run warns once and trains on without them. In a run on several GPUs, only the main process logs. `pairs/1` and `probe/1` recipes have no curves to log: `--track` is refused for them.
 
+### 3.3 Fields on the command line, and sweeps
+
+`--set FIELD=VALUE` changes a field of a `recipe/1` recipe for one run, by its dotted name; a number in the name indexes a list, and the value is read as YAML. The recipe file is not changed, so the files it names are read next to it as before, and `recipe.json` of the run holds the values used:
+
+```bash
+tysirai train recipe.yaml --out runs/lr-1e-3 --set optimizer.lr=0.001 --set data.train.0.ids=splits/2/train.txt
+```
+
+A sweep trains every combination of values of some fields. The sweep file names the recipe (relative to the sweep file) and the values:
+
+```yaml
+sweep: sweep/1
+recipe: recipe.yaml
+grid:
+  optimizer.lr: [0.003, 0.01]
+  batch_size: [8, 16]
+retries: 1        # a failed configuration is tried again this many times (default 1)
+```
+
+```bash
+tysirai sweep sweep.yaml --out runs/sweep                               # one run at a time
+tysirai sweep sweep.yaml --out runs/sweep --device cuda:0 --device cuda:1   # one run per GPU
+```
+
+1. Each configuration is a `tysirai train RECIPE --set ...` in a process of its own, into `OUT/cfg-<hash>/`, the hash of its values; its output goes to `OUT/logs/cfg-<hash>.log`.
+2. A configuration whose run is complete (`train.json`, or one in each `seed-<seed>/` with `seeds`) is skipped, so the same command continues a stopped sweep. A run that stopped in the middle resumes from its last checkpoint.
+3. A configuration that fails is tried again `retries` times, from its last checkpoint, then reported as `failed`; a configuration that is not a valid recipe is reported at once. The others go on. `OUT/sweep.json` lists every configuration with its values, its status (`done`, `skipped`, `failed`), its attempts and its log; the command exits with 1 when one failed.
+4. With several `--device`, as many runs go at once, each on its device. Recipes of other kinds (`pairs/1`, `probe/1`) have no resume and are not swept in this version. For a scheduler such as SLURM, write one job per configuration with `tysirai train --set`.
+5. Checked on CPU: four configurations of a small CNN (two learning rates, two batch sizes, 20 steps each) gave four complete runs in 39 s, and a second call skipped all four. Tests: `tests/unit/test_sweep.py`.
+
 ## 4. Limits of this version
 
 1. Several GPUs run data parallel (DDP) or sharded with FSDP2 (Section 3.1.1). Several machines were checked only as two accelerate nodes on one machine (Section 3.1.2): runs on separate hosts are untested.

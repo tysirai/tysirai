@@ -49,6 +49,8 @@ Built on: pydantic, PyYAML.
 
 from __future__ import annotations
 
+import copy
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -310,13 +312,49 @@ class Recipe(_Strict):
         return path
 
     @classmethod
-    def load(cls, path: str | Path) -> Recipe:
-        """Read a recipe from a YAML or JSON file."""
+    def load(cls, path: str | Path, overrides: Mapping[str, Any] | None = None) -> Recipe:
+        """Read a recipe from a YAML or JSON file; `overrides` sets fields of it by their dotted
+        names (`optimizer.lr`, `data.train.0.ids`), as `tysirai train --set` and sweeps do. The
+        files it names are still read next to the file."""
         text = Path(path).read_text(encoding="utf-8")
         try:
             data: Any = yaml.safe_load(text)
         except yaml.YAMLError as exc:
             raise ValueError(f"{path}: not a valid YAML or JSON recipe: {exc}") from None
+        if overrides:
+            data = set_fields(data, overrides)
         recipe = cls.model_validate(data)
         recipe._folder = Path(path).resolve().parent
         return recipe
+
+
+def set_fields(data: Any, overrides: Mapping[str, Any]) -> Any:
+    """A copy of the recipe `data` with each field of `overrides` set: a key is a dotted path
+    (`optimizer.lr`), a number in it indexes a list (`data.train.0.ids`), and a missing mapping
+    on the path is made."""
+    if not isinstance(data, dict):
+        raise ValueError("a recipe is a mapping")
+    out = copy.deepcopy(data)
+    for key, value in overrides.items():
+        *path, last = key.split(".")
+        node: Any = out
+        for part in path:
+            if isinstance(node, list):
+                node = node[_index(node, part, key)]
+            elif isinstance(node, dict):
+                node = node.setdefault(part, {})
+            else:
+                raise ValueError(f"{key}: {part!r} is inside a value, not a mapping or a list")
+        if isinstance(node, list):
+            node[_index(node, last, key)] = value
+        elif isinstance(node, dict):
+            node[last] = value
+        else:
+            raise ValueError(f"{key}: {last!r} is inside a value, not a mapping or a list")
+    return out
+
+
+def _index(items: list[Any], part: str, key: str) -> int:
+    if not part.isdigit() or int(part) >= len(items):
+        raise ValueError(f"{key}: {part!r} is not an index of a list of {len(items)}")
+    return int(part)

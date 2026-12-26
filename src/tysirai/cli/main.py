@@ -623,18 +623,79 @@ def train_command(
         bool,
         typer.Option("--allow-withdrawn", help="Read a dataset that its card marks withdrawn."),
     ] = False,
+    fields: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--set",
+            help="FIELD=VALUE: set a field of a recipe/1 recipe by its dotted name "
+            "(optimizer.lr=0.001); the value is read as YAML. Repeatable.",
+        ),
+    ] = None,
 ) -> None:
     """Train the model of a recipe (needs the train extra); the model is written to OUT/model."""
     try:
         folder = service.train(
             recipe, out, resume=resume, device=device, stop_after=stop_after,
             trust_code=trust_code, progress=lambda m: errors.print(escape(m)), seed=seed,
-            track=track, allow_withdrawn=allow_withdrawn,
+            track=track, allow_withdrawn=allow_withdrawn, overrides=_fields(fields or []),
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)
     if _main_process():
         typer.echo(folder)
+
+
+def _fields(given: list[str]) -> dict[str, Any]:
+    """`FIELD=VALUE` options as a mapping, each value read as YAML."""
+    import yaml
+
+    out: dict[str, Any] = {}
+    for item in given:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            _fail(service.UsageError(f"--set {item!r}: expected FIELD=VALUE"))
+        try:
+            out[key] = yaml.safe_load(value)
+        except yaml.YAMLError as exc:
+            _fail(service.UsageError(f"--set {item!r}: the value is not YAML ({exc})"))
+    return out
+
+
+@app.command("sweep")
+def sweep_command(
+    file: Annotated[
+        Path, typer.Argument(exists=True, dir_okay=False, help="Sweep file (sweep/1).")
+    ],
+    out: Annotated[Path, typer.Option("--out", help="Folder of the sweep.")],
+    device: Annotated[
+        list[str] | None,
+        typer.Option(help="A device for one run at a time (cuda:0); repeat it to run several."),
+    ] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+    json_out: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Train every configuration of a sweep file (a recipe and values of its fields); a
+    complete configuration is skipped, so the same command continues a stopped sweep."""
+    try:
+        summary = service.sweep(
+            file, out, devices=device, trust_code=trust_code,
+            progress=lambda m: errors.print(escape(m)),
+        )  # fmt: skip
+    except ServiceError as exc:
+        _fail(exc)
+    if json_out:
+        typer.echo(json.dumps(summary, indent=2))
+        return
+    rows = summary["configurations"]
+    for row in rows:
+        values = ", ".join(f"{k}={v}" for k, v in row["values"].items())
+        typer.echo(f"{row['name']}  {row['status']:<8} {values}")
+    failed = sum(r["status"] == "failed" for r in rows)
+    typer.echo(f"{len(rows) - failed} of {len(rows)} configurations complete; {out / 'sweep.json'}")
+    if failed:
+        raise typer.Exit(1)
 
 
 def _main_process() -> bool:

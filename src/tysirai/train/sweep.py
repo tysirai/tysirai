@@ -1,0 +1,182 @@
+"""Sweeps: one recipe trained with several sets of values (#657).
+
+A sweep file names a `recipe/1` recipe and, under `grid`, the values of some of its fields; every
+combination is one configuration, trained by `tysirai train RECIPE --set FIELD=VALUE ...` in a
+process of its own:
+
+    sweep: sweep/1
+    recipe: recipe.yaml            # next to the sweep file
+    grid:
+      optimizer.lr: [0.001, 0.0003]
+      batch_size: [32, 64]
+    retries: 1                     # a failed configuration is tried again this many times
+
+1. Each configuration trains into `OUT/cfg-<hash>/`, the hash of its values, so the folder of a
+   configuration does not depend on the order of the grid. The recipe stays where it is, so
+   the files it names are read as for `tysirai train`.
+2. A configuration whose run is complete (`train.json`, or one per seed with `seeds`) is skipped,
+   so a sweep that was stopped is started again with the same command. One that stopped in the
+   middle resumes from its last checkpoint.
+3. A failed configuration is tried again `retries` times, then reported; the others go on.
+   `OUT/sweep.json` lists every configuration with its values, its status (`done`, `skipped`,
+   `failed`) and its log, `OUT/logs/cfg-<hash>.log` (outside the folder of the run, which the
+   trainer wants empty or resumable).
+4. The runs go one at a time, or one per device of `devices` at once (`cuda:0`, `cuda:1`).
+
+Built on: `itertools.product` for the grid and a local queue of processes; schedulers such as
+SLURM run `tysirai train --set` themselves. Hydra's multirun does the same expansion, but it
+takes over the configuration and the command line of the program it runs.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import json
+import queue
+import subprocess
+import sys
+from collections.abc import Callable, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+__all__ = ["SweepError", "SweepFile", "configurations", "run_sweep"]
+
+SUMMARY = "sweep.json"
+
+
+class SweepError(ValueError):
+    """A sweep file that cannot be run."""
+
+
+class SweepFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sweep: Literal["sweep/1"]
+    recipe: str
+    """The `recipe/1` recipe, relative to the sweep file."""
+    grid: dict[str, list[Any]] = Field(min_length=1)
+    """Field of the recipe (dotted, as `--set`) to its values; every combination is run."""
+    retries: int = Field(default=1, ge=0)
+
+
+def configurations(grid: dict[str, list[Any]]) -> list[dict[str, Any]]:
+    """Every combination of the values of `grid`, in the order of its fields."""
+    if empty := [k for k, v in grid.items() if not v]:
+        raise SweepError(f"grid: no values for {empty}")
+    keys = list(grid)
+    return [dict(zip(keys, values, strict=True)) for values in itertools.product(*grid.values())]
+
+
+def config_name(values: dict[str, Any]) -> str:
+    """The folder of a configuration: a hash of its values, whatever their order."""
+    text = json.dumps(values, sort_keys=True, default=str)
+    return "cfg-" + hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
+
+
+def _first_error(exc: Exception) -> str:
+    if isinstance(exc, ValidationError):
+        e = exc.errors()[0]
+        return f"{'.'.join(str(p) for p in e['loc']) or 'recipe'}: {e['msg']}"
+    return str(exc).splitlines()[0]
+
+
+def _complete(folder: Path, seeds: list[int] | None) -> bool:
+    if seeds:
+        return all((folder / f"seed-{s}" / "train.json").is_file() for s in seeds)
+    return (folder / "train.json").is_file()
+
+
+def _command(recipe: Path, folder: Path, values: dict[str, Any], device: str | None,
+             trust_code: bool) -> list[str]:  # fmt: skip
+    command = [sys.executable, "-m", "tysirai", "train", str(recipe), "--out", str(folder)]
+    for key, value in values.items():
+        command += ["--set", f"{key}={json.dumps(value)}"]  # JSON is YAML: read back as given
+    if device is not None:
+        command += ["--device", device]
+    if trust_code:
+        command.append("--trust-code")
+    if folder.is_dir() and any(folder.iterdir()):
+        command.append("--resume")
+    return command
+
+
+def _run(command: list[str], log: Path) -> int:
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("a", encoding="utf-8") as out:
+        out.write("$ " + " ".join(command[1:]) + "\n")
+        out.flush()
+        return subprocess.run(command, stdout=out, stderr=subprocess.STDOUT, check=False).returncode
+
+
+def run_sweep(
+    path: Path,
+    out: Path,
+    *,
+    devices: Sequence[str | None] = (None,),
+    trust_code: bool = False,
+    say: Callable[[str], None] = lambda _: None,
+    runner: Callable[[list[str], Path], int] = _run,
+) -> dict[str, Any]:
+    """Run the sweep of `path` into `out`; returns the summary written to `out/sweep.json`.
+    `runner` runs one command into its log and gives its exit code (a test replaces it)."""
+    from tysirai.train.recipe import Recipe
+
+    try:
+        spec = SweepFile.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+    except (OSError, yaml.YAMLError) as exc:
+        raise SweepError(f"{path}: not readable ({exc})") from exc
+    except ValidationError as exc:
+        raise SweepError(f"{path}: {exc}") from exc
+    recipe = (path.parent / spec.recipe).resolve()
+    if not devices:
+        raise SweepError("devices: give at least one")
+    rows: list[dict[str, Any]] = []
+    todo: list[tuple[dict[str, Any], list[int] | None]] = []
+    for values in configurations(spec.grid):
+        row: dict[str, Any] = {"name": config_name(values), "values": values}
+        rows.append(row)
+        try:
+            seeds = Recipe.load(recipe, values).seeds
+        except (OSError, ValueError, ValidationError) as exc:  # this one only: the rest goes on
+            row |= {"status": "failed", "attempts": 0, "error": _first_error(exc)}
+            say(f"{row['name']}: not a valid recipe: {row['error']}")
+            continue
+        if _complete(out / row["name"], seeds):
+            row |= {"status": "skipped", "attempts": 0}
+            say(f"{row['name']}: complete; skipped")
+        else:
+            todo.append((row, seeds))
+    free: queue.Queue[str | None] = queue.Queue()
+    for device in devices:
+        free.put(device)
+
+    def work(item: tuple[dict[str, Any], list[int] | None]) -> None:
+        row, seeds = item
+        folder, device = out / row["name"], free.get()
+        try:
+            for attempt in range(1, spec.retries + 2):
+                say(f"{row['name']}: attempt {attempt} on {device or 'the default device'}")
+                code = runner(_command(recipe, folder, row["values"], device, trust_code),
+                              out / "logs" / f"{row['name']}.log")  # fmt: skip
+                if code == 0 and _complete(folder, seeds):
+                    row |= {"status": "done", "attempts": attempt}
+                    return
+            row |= {"status": "failed", "attempts": spec.retries + 1}
+            say(f"{row['name']}: failed; see {out / 'logs' / (row['name'] + '.log')}")
+        finally:
+            free.put(device)
+
+    with ThreadPoolExecutor(max_workers=len(devices)) as pool:
+        list(pool.map(work, todo))
+    for row in rows:
+        if (out / "logs" / f"{row['name']}.log").is_file():
+            row["log"] = f"logs/{row['name']}.log"
+    summary = {"sweep": path.name, "recipe": spec.recipe, "configurations": rows}
+    out.mkdir(parents=True, exist_ok=True)
+    (out / SUMMARY).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return summary
