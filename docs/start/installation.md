@@ -108,6 +108,66 @@ gh attestation verify tysirai-0.1.7-py3-none-any.whl --repo tysirai/tysirai \
   --signer-workflow tysirai/tysirai/.github/workflows/release.yml
 ```
 
+## 6. The same installation on a cluster
+
+A cluster job often runs on a node without network, and a result is only comparable when it
+was made with the same versions. The steps below were followed on Linux with an NVIDIA L4, from
+an empty environment to a `tysirai evaluate` without network, whose metrics were those of the
+published board run.
+
+1. **A fixed version with its extras.** Name the version and every extra the job needs: on
+   Linux, the PyTorch wheels of PyPI are CUDA builds. A pack that reads local copies needs
+   `data`, and some packs need more (the brain pack reads MATLAB files with `matlab`); a missing
+   extra is named in the error.
+
+   ```bash
+   python -m venv venv && . venv/bin/activate
+   pip install "tysirai[vision,data,matlab]==0.1.7"
+   python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
+   pip freeze > requirements-lock.txt   # the same packages for the next environment
+   ```
+
+2. **Shared cache folders.** Put the settings, the models, the catalog and the Hugging Face
+   files on a disk that the nodes see, and set the same variables in the job:
+
+   ```bash
+   export TYSIRAI_HOME=/shared/tysirai/home TYSIRAI_CACHE=/shared/tysirai/cache
+   export HF_HOME=/shared/tysirai/hf
+   ```
+
+3. **Downloads before the job,** on a machine with network: the catalog of the release, each
+   model of the job, and the scan of the local copies of the datasets.
+
+   ```bash
+   tysirai catalog refresh
+   tysirai models get tysirai/RadImageNet-ResNet50-Figshare@v1
+   tysirai data scan /shared/data/figshare-by-patient
+   ```
+
+4. **The job without network.** `HF_HUB_OFFLINE=1` makes every read come from the caches; a
+   file that is missing fails at once instead of waiting for the network.
+
+   ```bash
+   export HF_HUB_OFFLINE=1
+   tysirai evaluate tysirai/RadImageNet-ResNet50-Figshare@v1 --protocol brain/figshare@v1 \
+     --device cuda --json
+   ```
+
+5. **The versions of a record.** From 0.1.8 on, `environment.packages` of `run.json` and
+   `train.json` has the version of every installed package that TysirAI depends on, directly
+   or not; `environment.libraries.tysirai` is the version of TysirAI and `catalog` the catalog
+   that the run read. To install them again:
+
+   ```bash
+   python -c "import json, sys; p = json.load(open(sys.argv[1]))['environment']['packages']
+   print('\n'.join(f'{n}=={v}' for n, v in sorted(p.items())))" run.json > requirements-run.txt
+   pip install "tysirai[vision,data]==<version>" -r requirements-run.txt
+   ```
+
+   The list names no package of your own, so a package that only your job uses must be added
+   by hand. PyTorch is recorded without its build (`2.16.0`, not `2.16.0+cu132`): on Windows,
+   install it first from the index of Section 2.
+
 ## Next
 
 - [Quickstart](quickstart.md): write, validate, run and save a graph.
