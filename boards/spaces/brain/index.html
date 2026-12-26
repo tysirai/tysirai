@@ -127,9 +127,13 @@
         chosen on 10% of their patients. Four encoders were pretrained on medical images
         (MedSigLIP, BiomedCLIP, RAD-DINO, RadImageNet ResNet-50); two are baselines pretrained
         without them (DINOv2 ViT-L, a supervised ViT-L on ImageNet). Two are zero-shot
-        (BiomedCLIP, MedSigLIP), one prompt per class. MedSigLIP reads the gated weights of
+        CLIP models (BiomedCLIP, MedSigLIP), one prompt per class. MedSigLIP reads the gated weights of
         <code>google/medsiglip-448</code>; its pretraining includes CT and MRI slices that its
         card does not list, so whether Figshare slices are among them is not known.
+        MedGemma 4B, a vision-language model with the gated weights of
+        <code>google/medgemma-4b-it</code>, is asked one multiple-choice question per slice; the
+        probability of a class is that of its option letter, and no text is generated. With the
+        options in the reverse order its balanced accuracy is 0.522 instead of 0.460.
         The resizing and normalization are part of each model, fixed by its card.</li>
       <li><strong>Training data.</strong> The last column lists the training datasets of each
         model, as its card states them. A row is marked &dagger; when its training data may
