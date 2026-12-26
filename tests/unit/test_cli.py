@@ -246,3 +246,51 @@ def test_a_protocol_of_an_extra_catalog_is_found_first(tmp_path: Path) -> None:
     assert protocol.ref == "lab/mine@v1" and protocol.catalog == "local folder"
     # a name that the extra catalog does not have comes from the core catalog
     assert load_protocol("str/benchmark@v1", [tmp_path]).ref == "str/benchmark@v1"
+
+
+def test_search_joins_the_words_and_shows_unknown_licenses(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked = []
+    items = [
+        {"kind": "dataset", "name": "a/D@v1", "title": "D", "tasks": ["t"], "license": "MIT"},
+        {"kind": "model", "name": "a/M@v1", "board": "b", "task": None, "licenses_unknown": "gone"},
+    ]
+    monkeypatch.setattr("tysirai.service.search", lambda *args: asked.append(args) or items)
+    result = runner.invoke(app, ["search", "face", "age", "--license", "MIT"])
+    assert result.exit_code == 0 and asked == [("face age", None, "MIT")]
+    assert "a/D@v1" in result.output and "a/M@v1" in result.output and "2 found" in result.output
+    assert "license not checked: gone" in result.output
+    shown = runner.invoke(app, ["search", "--json"])
+    assert json.loads(shown.output) == items and asked[-1] == ("", None, None)
+
+
+def test_search_refuses_a_wrong_kind() -> None:
+    assert runner.invoke(app, ["search", "--kind", "paper"]).exit_code == 2
+
+
+def test_literature(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    index = {
+        "schema": "literature-index/1",
+        "topics": [{"topic": "age", "papers": 1, "values": 2, "dataset_names": ["A-Age"]}],
+    }
+    row = {"paper": "age/p", "method": "M", "dataset": "A-Age", "metric": "mae", "value": 2.5}
+    row |= {"status": "no_board", "checked": False}
+    table = {
+        "schema": "literature-table/1",
+        "papers": [{"id": "age/p", "title": "T", "year": 2020}],
+        "results": [row, {**row, "method": None, "value": 3.0, "checked": True}],
+    }
+    write(tmp_path, index, "index.json")
+    write(tmp_path, table, "age.json")
+    monkeypatch.setenv("TYSIRAI_LITERATURE", tmp_path.as_uri())
+    topics = runner.invoke(app, ["literature"])
+    assert topics.exit_code == 0 and "age" in topics.output
+    shown = runner.invoke(app, ["literature", "age"])
+    assert shown.exit_code == 0 and "2.5" in shown.output
+    assert "2 of 2 results, 1 not yet compared" in shown.output
+    cut = runner.invoke(app, ["literature", "age", "--limit", "1", "--json"])
+    assert json.loads(cut.output)["total"] == 2 and len(json.loads(cut.output)["results"]) == 1
+    other = runner.invoke(app, ["literature", "age", "--dataset", "B"])
+    assert other.exit_code == 0 and "it has: A-Age" in other.output
+    # a filter without a topic would be ignored
+    assert runner.invoke(app, ["literature", "--dataset", "A-Age"]).exit_code == 2
+    assert runner.invoke(app, ["literature", "../age"]).exit_code == 2

@@ -23,7 +23,7 @@ from tysirai.service import ServiceError, UsageError
 
 app = typer.Typer(
     name="tysirai",
-    help="TysirAI: validate, describe and run model graphs.",
+    help="TysirAI: find, run, train, evaluate and compare models built as graphs.",
     no_args_is_help=True,
     add_completion=False,
     context_settings={"help_option_names": ["-h", "--help"]},  # sub-apps inherit it
@@ -162,7 +162,105 @@ def render(
     console.print(f"written: {escape(result['written'])}")
 
 
-models_app = typer.Typer(help="Find, download and check published models.", no_args_is_help=True)
+@app.command("search")
+def search_command(
+    words: Annotated[
+        list[str] | None, typer.Argument(help="Words that must all appear; none lists everything.")
+    ] = None,
+    kind: Annotated[str | None, typer.Option(help=f"One of: {', '.join(service.KINDS)}.")] = None,
+    license: Annotated[
+        str | None,
+        typer.Option(help="Exact license name; for a model, that of its weights."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Find models, datasets, protocols and boards in the catalogs."""
+    try:
+        items = service.search(" ".join(words or ()), kind, license)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(items, indent=2))
+        return
+    table = Table("Kind", Column("Name", overflow="fold"), "Task", "Title or board")
+    for item in items:
+        task = item.get("task") or ", ".join(item.get("tasks", ()))
+        title = item.get("title") or item.get("board") or ""
+        table.add_row(item["kind"], escape(item["name"]), escape(task), escape(title))
+    console.print(table)
+    console.print(f"{len(items)} found")
+    _warn(
+        [
+            f"{item['name']}: license not checked: {item['licenses_unknown']}"
+            for item in items
+            if "licenses_unknown" in item
+        ]
+    )
+
+
+@app.command("literature")
+def literature_command(
+    topic: Annotated[
+        str | None,
+        typer.Argument(help="Topic, e.g. facial-age-estimation; without it, the topics."),
+    ] = None,
+    dataset: Annotated[str | None, typer.Option(help="Dataset, e.g. MORPH-II-Age.")] = None,
+    metric: Annotated[str | None, typer.Option(help="Metric, e.g. mae or cs@5.")] = None,
+    year: Annotated[int | None, typer.Option(help="Year of the paper.")] = None,
+    status: Annotated[
+        str | None, typer.Option(help=f"One of: {', '.join(service.STATUSES)}.")
+    ] = None,
+    query: Annotated[str, typer.Option(help="Words that must all appear.")] = "",
+    limit: Annotated[
+        int, typer.Option(min=1, max=service.MAX_REPORTED, help="Most results to show.")
+    ] = 50,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Show the results that papers report on a topic, copied from the papers and not run here."""
+    if topic is None and (dataset or metric or year is not None or status or query):
+        _fail(UsageError("a filter needs a topic; tysirai literature lists the topics"))
+    try:
+        answer = service.literature(topic, dataset, metric, year, status, query, limit)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(answer, indent=2))
+        return
+    if topic is None:
+        topics = Table(
+            Column("Topic", overflow="fold"),
+            Column("Papers", justify="right"),
+            Column("Values", justify="right"),
+        )
+        for row in answer["topics"]:
+            topics.add_row(escape(row["topic"]), str(row["papers"]), str(row["values"]))
+        console.print(topics)
+        return
+    table = Table(
+        "Year", "Method", "Dataset", "Metric", Column("Value", justify="right"), "Status", "Paper"
+    )
+    for row in answer["results"]:
+        paper = answer["papers"][row["paper"]]
+        table.add_row(
+            str(paper["year"]), escape(str(row["method"] or "")), escape(row["dataset"]),
+            escape(row["metric"]), str(row["value"]), row["status"], escape(paper["title"]),
+        )  # fmt: skip
+    console.print(table)
+    unchecked = sum(not row["checked"] for row in answer["results"])
+    console.print(
+        f"{len(answer['results'])} of {answer['total']} results, {unchecked} not yet compared "
+        "with the paper by a person"
+    )
+    console.print("Values under different protocols are not comparable; --json shows them.")
+    if "hint" in answer:
+        hint = answer["hint"]
+        message = f"no dataset {dataset} in {topic}; it has: {', '.join(hint['datasets'])}"
+        if hint["topics_with_dataset"]:
+            message += f"; topics with this dataset: {', '.join(hint['topics_with_dataset'])}"
+        _warn([message])
+
+
+models_app = typer.Typer(help="Download, rebuild and check published models.", no_args_is_help=True)
 app.add_typer(models_app, name="models")
 
 
