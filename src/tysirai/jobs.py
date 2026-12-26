@@ -56,6 +56,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "models_check": ("weights",),
     "data_scan": ("paths",),
     "runs_merge": ("source",),
+    "runs_score": (),
     "catalog_refresh": (),
     "leaderboard_build": ("out", "runs"),
     "report": ("spec", "out", "runs"),

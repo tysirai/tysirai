@@ -38,7 +38,7 @@ JOBS = {  # long commands: jobs (POST /api/jobs/{kind})
     "evaluate": "evaluate", "benchmark-latency": "benchmark_latency", "export": "export",
     "train": "train", "run": "run", "doctor": "doctor", "models get": "models_get",
     "models rebuild": "models_rebuild", "models check": "models_check", "data scan": "data_scan",
-    "runs merge": "runs_merge", "catalog refresh": "catalog_refresh",
+    "runs merge": "runs_merge", "runs score": "runs_score", "catalog refresh": "catalog_refresh",
     "leaderboard build": "leaderboard_build", "report": "report",
 }  # fmt: skip
 LAUNCHERS = {"mcp", "runs show", "api", "ui"}
