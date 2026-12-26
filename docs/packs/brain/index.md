@@ -45,9 +45,10 @@ The label reader `brain.bdneuro` reads the class from the folder of each image a
 | Protocol | Test set | Training data of a model | Metrics |
 |---|---|---|---|
 | `brain/figshare@v1` | fold 1: 542 slices of 45 patients | folds 2 to 5 | balanced accuracy (primary), accuracy, macro F1 |
+| `brain/figshare-fold2@v1` to `-fold5@v1` | fold 2 (679 slices), 3 (572), 4 (628) or 5 (643) | the other four folds | the same |
 | `brain/bdneuro@v1` | the 412 BDNeuro images of `without-figshare` (external) | Figshare, never BDNeuro | the same |
 
-The benchmark `brain/figshare-folds@v1` lists the 5 folds; fold `k` (0 to 4) tests on the split `fold(k+1)` of the card. A model card names each fold it was trained on, and a run on a fold of its training data is refused.
+The benchmark `brain/figshare-folds@v1` lists the 5 folds; fold `k` (0 to 4) tests on the split `fold(k+1)` of the card. Each Figshare protocol names its fold of this benchmark, so the five protocols give the five-fold mean. A model card names each fold it was trained on, and a run on a fold of its training data is refused.
 
 ## 4. Linear probes
 
@@ -75,7 +76,7 @@ One recipe `probe/1` ([training](../../guides/training.md), section 7) per encod
 
 ### 4.1 Five folds
 
-The papers that keep the patients of Figshare apart report the mean over the 5 folds of `cvind.mat`, not fold 1 alone. The same recipes were fitted on each set of four folds and scored on the fifth; fold 1 is the run of the table above, folds 2 to 5 use protocols that differ from `brain/figshare@v1` only in the test split and are not in the published catalog. These folds are not on the board.
+The papers that keep the patients of Figshare apart report the mean over the 5 folds of `cvind.mat`, not fold 1 alone. The same recipes were fitted on each set of four folds and scored on the fifth; fold 1 is the run of the table above, and folds 2 to 5 are scored on `brain/figshare-fold2@v1` to `brain/figshare-fold5@v1` of the catalog. These differ from `brain/figshare@v1` only in the test split, which each names as its fold of the benchmark `brain/figshare-folds@v1` (field `fold`, [protocols](../../reference/protocols.md)). These folds are not on the board.
 
 | Encoder | Balanced accuracy, folds 1 to 5 | Mean (SD) | Accuracy | Macro F1 |
 |---|---|---|---|---|
