@@ -181,6 +181,18 @@ def test_unknown_device_is_a_usage_error() -> None:
     assert "unknown device" in result.output
 
 
+@pytest.mark.parametrize(
+    ("command", "option", "value"),
+    [("evaluate", "--limit", "0"), ("evaluate", "--limit", "-1"),
+     ("evaluate", "--batch-size", "0"), ("benchmark-latency", "--batch-size", "0")],
+)  # fmt: skip
+def test_a_count_below_one_is_a_usage_error(command: str, option: str, value: str) -> None:
+    # refused before the model is looked up: the name does not exist (#688)
+    result = runner.invoke(app, [command, "tysirai/none@v1", "--protocol", "x/y@v1", option, value])
+    assert result.exit_code == 2, result.output
+    assert "must be at least 1" in result.output
+
+
 def test_close_names_for_node_type_and_protocol(tmp_path: Path, classifier_doc: dict) -> None:
     classifier_doc["nodes"]["head"]["type"] = "cls.LinearHed@1"
     result = runner.invoke(app, ["validate", "--json", str(write(tmp_path, classifier_doc))])

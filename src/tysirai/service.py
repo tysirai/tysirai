@@ -680,6 +680,14 @@ def _check_device(device: str | None) -> None:
         ) from exc
 
 
+def _check_positive(**values: int | None) -> None:
+    """Refuse a count below 1 (`limit=0`, `batch_size=-1`) as a usage error, before any model
+    is loaded (#688); `None` is no value."""
+    wrong = [k for k, v in values.items() if v is not None and v < 1]
+    if wrong:
+        raise UsageError(f"{' and '.join(wrong)} must be at least 1")
+
+
 def evaluate(
     name: str,
     protocol: str,
@@ -698,6 +706,7 @@ def evaluate(
     `id`, `reused`, `path` and `metrics`, or `complete: false` for a shard of a run not complete
     yet. A withdrawn dataset is refused unless `allow_withdrawn`."""
     _check_device(device)
+    _check_positive(batch_size=batch_size, limit=limit)
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import ScanError
     from tysirai.catalog.tiers import CatalogError
@@ -747,6 +756,7 @@ def benchmark_latency(
     """Time a model on a text or image classification protocol: latency, throughput and peak
     memory."""
     _check_device(device)
+    _check_positive(batch_size=batch_size, repeats=repeats)
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import ScanError
     from tysirai.catalog.tiers import CatalogError
