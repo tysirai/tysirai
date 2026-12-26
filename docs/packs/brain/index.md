@@ -95,8 +95,16 @@ Chance is 0.333. The probes of section 4, trained on folds 2 to 5, score 0.29 to
 
 Notes:
 
-1. With the options in the reverse order (A. pituitary tumor, B. glioma, C. meningioma; `scripts/brain_medgemma.py order`), the balanced accuracy is 0.522 and 472 of the 542 slices (87.1%) get the same class. The scores depend on the position of an option, not only on its name. The board keeps the protocol order, fixed before the scores were seen.
-2. The model answers glioma for 330 of the 542 slices (245 are glioma). Glioma is option B in both orders, so a preference for the middle letter and one for glioma cannot be told apart.
+1. Two other orders of the options (`scripts/brain_medgemma.py stage --order` and `order`), on the same 542 slices:
+
+   | Options | Balanced accuracy | Same class as the protocol order | Slices answered meningioma, glioma, pituitary tumor |
+   |---|---|---|---|
+   | A. meningioma, B. glioma, C. pituitary tumor (protocol) | 0.460 | | 113, 330, 99 |
+   | A. pituitary tumor, B. glioma, C. meningioma | 0.522 | 472 (87.1%) | 83, 344, 115 |
+   | A. glioma, B. pituitary tumor, C. meningioma | 0.512 | 454 (83.8%) | 74, 337, 131 |
+
+   The scores depend on the position of an option, not only on its name. The board keeps the protocol order, fixed before the scores were seen.
+2. Fold 1 holds 112 meningioma, 245 glioma and 185 pituitary tumor slices. The model answers glioma for 330 to 344 slices whether glioma is option A or B, so the excess of glioma is a preference for that class, not for the middle letter.
 3. The README of MedGemma lists no brain MRI dataset among its training data, and part of the data is not published, so whether Figshare slices are among it is not known.
 
 ## 6. Board

@@ -1,19 +1,21 @@
 """Stage MedGemma 4B, zero-shot, for the tumor type of the brain pack (#586).
 
-    python scripts/brain_medgemma.py stage STAGING_DIR [--device cuda] [--reversed]
+    python scripts/brain_medgemma.py stage STAGING_DIR [--device cuda] [--order 2,1,0]
     python scripts/brain_medgemma.py check STAGED_DIR [--device cuda]
-    python scripts/brain_medgemma.py order PREDICTIONS PREDICTIONS_REVERSED
+    python scripts/brain_medgemma.py order PREDICTIONS PREDICTIONS_OTHER --order 2,1,0
 
 1. `stage` writes `MedGemma-4B-ZeroShot-Brain`: a graph of one node, `vlm.ChoiceScore@1`, over
    google/medgemma-4b-it at a pinned commit (its weights stay in that repository), the fidelity
-   set of 8 synthetic images and the card. `--reversed` writes the same model with the options
-   in the reverse order (`MedGemma-4B-ZeroShot-Brain-reversed`, not published), for `order`.
+   set of 8 synthetic images and the card. `--order` writes the same model with the options in
+   another order, given as the indices of `CLASSES` (`2,1,0`: reversed), as
+   `MedGemma-4B-ZeroShot-Brain-order210` (not published), for `order`.
 2. `check` asks the model of transformers directly (greedy `generate`, the same conversations)
    on the fidelity images and counts the answers whose letter is the class of highest
    probability of ours.
 3. `order` compares two prediction files of `brain/figshare@v1` (the `predictions/Figshare.jsonl`
-   of the two runs): the balanced accuracy of each and the share of slices given the same class.
-   A large difference means the scores depend on the position of an option, not only its name.
+   of the protocol order and of the order `--order`): the balanced accuracy of each, the number
+   of slices given each class and the share of slices given the same class. A large difference
+   means the scores depend on the position of an option, not only its name.
 
 The prompt is ours, fixed before any score on Figshare was seen and not tuned: the system message
 of the examples of the MedGemma README and one question listing the three classes, with the class
@@ -86,6 +88,14 @@ def graph(classes: list[str] = CLASSES) -> dict[str, Any]:
     }
 
 
+def permutation(text: str) -> list[int]:
+    """`2,1,0` as `[2, 1, 0]`, checked to hold each class index once."""
+    order = [int(i) for i in text.split(",")]
+    if sorted(order) != list(range(len(CLASSES))):
+        raise SystemExit(f"--order: each of 0 to {len(CLASSES) - 1} once, not {text!r}")
+    return order
+
+
 def cmd_stage(options: argparse.Namespace) -> None:
     from brain_models import FIDELITY, RESEARCH
     from cxr_models import staged, synthetic_images
@@ -94,8 +104,9 @@ def cmd_stage(options: argparse.Namespace) -> None:
     from tysirai.models.cards import check_card, make_card
     from tysirai.models.fidelity import make_fidelity_set
 
-    name = NAME + ("-reversed" if options.reversed else "")
-    classes = CLASSES[::-1] if options.reversed else CLASSES
+    order = permutation(options.order)
+    name = NAME + ("" if order == [0, 1, 2] else "-order" + "".join(map(str, order)))
+    classes = [CLASSES[i] for i in order]
     model = GraphModel(graph(classes))
     with staged(Path(options.staging) / name) as partial:
         folder = model.save_pretrained(partial)
@@ -169,22 +180,28 @@ def cmd_check(options: argparse.Namespace) -> None:
 def cmd_order(options: argparse.Namespace) -> None:
     from sklearn.metrics import balanced_accuracy_score
 
-    def read(path: str, flip: bool) -> dict[str, tuple[int, int]]:
+    def read(path: str, order: list[int]) -> dict[str, tuple[int, int]]:
         rows = {}
         for line in Path(path).read_text("utf-8").splitlines():
             row = json.loads(line)
-            probs = row["prediction"][::-1] if flip else row["prediction"]
+            probs = [0.0] * 3
+            for position, label in enumerate(order):  # option `position` is class `label`
+                probs[label] = row["prediction"][position]
             rows[row["sample_id"]] = (row["label"], max(range(3), key=probs.__getitem__))
         return rows
 
-    first, second = read(options.first, False), read(options.second, True)
+    order = permutation(options.order)
+    first, second = read(options.first, [0, 1, 2]), read(options.second, order)
     if set(first) != set(second):
         raise SystemExit("the two runs are of other slices")
     ids = sorted(first)
     labels = [first[i][0] for i in ids]
-    for name, rows in (("protocol order", first), ("reversed order", second)):
-        score = balanced_accuracy_score(labels, [rows[i][1] for i in ids])
-        print(f"{name}: balanced accuracy {score:.4f}")
+    other = ", ".join(f"{'ABC'[k]}. {CLASSES[c]}" for k, c in enumerate(order))
+    for name, rows in (("protocol order", first), (other, second)):
+        found = [rows[i][1] for i in ids]
+        counts = ", ".join(f"{CLASSES[c]} {found.count(c)}" for c in range(3))
+        score = balanced_accuracy_score(labels, found)
+        print(f"{name}: balanced accuracy {score:.4f}; predicted {counts}")
     same = sum(first[i][1] == second[i][1] for i in ids)
     print(f"same class for {same} of {len(ids)} slices ({same / len(ids):.1%})")
 
@@ -196,13 +213,14 @@ def main() -> None:
     p.add_argument("staging")
     p.add_argument("--device", default="cuda")
     p.add_argument("--device-name", help="name of the device for the card note")
-    p.add_argument("--reversed", action="store_true", help="the options in the reverse order")
+    p.add_argument("--order", default="0,1,2", help="the options as indices of CLASSES")
     p = sub.add_parser("check")
     p.add_argument("staged")
     p.add_argument("--device", default="cuda")
     p = sub.add_parser("order")
     p.add_argument("first")
     p.add_argument("second")
+    p.add_argument("--order", default="2,1,0", help="the order of the second run")
     options = parser.parse_args()
     {"stage": cmd_stage, "check": cmd_check, "order": cmd_order}[options.command](options)
 

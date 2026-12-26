@@ -90,6 +90,31 @@ def test_the_medgemma_graph_builds_with_the_protocol_classes() -> None:
     assert choices == ["pituitary tumor", "glioma", "meningioma"]
 
 
+def test_the_order_check_maps_the_options_back_to_the_classes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import argparse
+    import json
+
+    module = script("brain_medgemma")
+    probs = {"a": ([0.7, 0.2, 0.1], 0), "b": ([0.1, 0.8, 0.1], 1), "c": ([0.2, 0.5, 0.3], 2)}
+    order = [1, 2, 0]  # option A is class 1, B class 2, C class 0
+    for name, permuted in (("first", [0, 1, 2]), ("second", order)):
+        lines = [
+            json.dumps({"sample_id": k, "label": y, "prediction": [p[c] for c in permuted]})
+            for k, (p, y) in probs.items()
+        ]
+        (tmp_path / f"{name}.jsonl").write_text("\n".join(lines), encoding="utf-8")
+    first, second = tmp_path / "first.jsonl", tmp_path / "second.jsonl"
+    module.cmd_order(argparse.Namespace(first=str(first), second=str(second), order="1,2,0"))
+    out = capsys.readouterr().out
+    assert "same class for 3 of 3 slices (100.0%)" in out
+    assert "A. glioma, B. pituitary tumor, C. meningioma: balanced accuracy 0.6667" in out
+    assert "predicted meningioma 1, glioma 2, pituitary tumor 0" in out
+    with pytest.raises(SystemExit, match="once"):
+        module.permutation("0,0,1")
+
+
 def test_the_resnet_encoder_gives_the_pooled_features_of_torchvision() -> None:
     import torch
     import torchvision
