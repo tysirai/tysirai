@@ -91,7 +91,10 @@ def test_the_shapes_of_an_unfinished_graph_of_layers() -> None:
     graph = {"schema": "graph/1", "inputs": {"i": "image"}, "nodes": {"pre": pre, **layers}}
     assert "shapes" not in service.design(graph, (20, 20))["nodes"]["conv"]  # untrusted code
     del graph["nodes"]["code"]
+    huge = {"in_features": 10**9, "out_features": 10**6, "device": "cpu"}  # nothing is allocated
+    graph["nodes"]["huge"] = {"type": "torch.nn.Linear", "args": huge, "inputs": {"x": "flat:out"}}
     drawn = service.design(graph, (20, 20))["nodes"]
+    assert drawn["huge"]["shapes"] == {} and "1000000000" in drawn["huge"]["note"]
     assert drawn["conv"]["shapes"] == {"out": [8, 8, 8]}
     assert drawn["flat"]["shapes"] == {"out": [512]} and "shapes" not in drawn["alone"]
 
@@ -117,6 +120,8 @@ def test_a_drawn_model_is_saved_with_its_recipe_and_trains(
     made = service.save_design(graph, recipe)
     images = [image.new("RGB", (32, 32), (v, v, v)) for v in (20, 240) * 8]
     rows = datasets.Dataset.from_dict({"image": images, "label": [0, 1] * 8})
+    (tmp_path / "graph.json").write_text("{}", encoding="utf-8")  # not the graph of the design
+    monkeypatch.chdir(tmp_path)
     model = train(made["recipe"], made["out"], data=rows, device="cpu")
     log = (Path(made["out"]) / "log.jsonl").read_text(encoding="utf-8").splitlines()
     losses = [json.loads(line)["loss"] for line in log]
@@ -136,6 +141,7 @@ def test_a_drawn_model_is_saved_with_its_recipe_and_trains(
         (graph, {**recipe, "model": "x"}, "written by"),
         (graph, {**recipe, "steps": "many"}, "recipe is not valid"),
         (graph, no_port, "no output"),
+        (graph, {**recipe, "loss": {"type": "l1", "logits": "head:gone"}}, "no output"),
     ]
     for document, bad, why in refused:
         with pytest.raises(service.UsageError, match=why):

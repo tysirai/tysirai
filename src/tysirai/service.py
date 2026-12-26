@@ -748,6 +748,7 @@ def save_design(document: dict[str, Any], recipe: dict[str, Any]) -> dict[str, s
 
     from pydantic import ValidationError
 
+    from tysirai.core.graph import Graph
     from tysirai.hosts.config import home
 
     if taken := sorted({"recipe", "model"} & set(recipe)):
@@ -759,7 +760,9 @@ def save_design(document: dict[str, Any], recipe: dict[str, Any]) -> dict[str, s
         raise UsageError(
             "a graph with a published model inside is not trained; draw it from blocks and layers"
         )
-    whole = {"recipe": "recipe/1", "model": "./graph.json", **recipe}
+    folder = home() / "designs" / f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{uuid4().hex[:6]}"
+    # absolute: a relative name would first be looked for in the folder of the server
+    whole = {"recipe": "recipe/1", "model": str((folder / "graph.json").resolve()), **recipe}
     try:
         from tysirai.train.recipe import Recipe
 
@@ -770,9 +773,9 @@ def save_design(document: dict[str, Any], recipe: dict[str, Any]) -> dict[str, s
         problems = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()]
         raise UsageError("the recipe is not valid", problems) from exc
     node, _, port = parsed.loss.logits.partition(":")
-    if node not in document["nodes"]:
+    nodes = Graph.build(document).nodes
+    if node not in nodes or port not in nodes[node].outputs:
         raise UsageError(f"loss.logits: the graph has no output {node}:{port}")
-    folder = home() / "designs" / f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{uuid4().hex[:6]}"
     folder.mkdir(parents=True)
     for name, content in (("graph.json", document), ("recipe.json", whole)):
         (folder / name).write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")

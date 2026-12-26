@@ -260,8 +260,8 @@ function Design({ api }) {
     let current = true;
     setReport((r) => ({ ...r, checking: true }));
     const wait = setTimeout(() => api("design", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document: doc, size }) }).then(
-      (r) => { if (current) setReport({ ...r, of: doc }); },
-      (e) => { if (current) setReport((r) => ({ ...r, valid: null, errors: [e.message], checking: false, of: doc })); }), 250);
+      (r) => { if (current) setReport({ ...r, of: doc, size }); },
+      (e) => { if (current) setReport((r) => ({ ...r, valid: null, errors: [e.message], checking: false, of: doc, size })); }), 250);
     return () => { current = false; clearTimeout(wait); };
   }, [api, doc, size]);
 
@@ -305,7 +305,7 @@ function Design({ api }) {
     a.download = "graph.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const types = useMemo(() => Object.fromEntries(lists.nodes.map((n) => [n.type, n])), [lists.nodes]);
-  const fresh = report.of === doc, state_ = empty ? "empty: add a model or a node" : !fresh ? "checking..." : report.valid ? "valid" : report.valid === null ? "cannot be checked" : `${report.errors.length} problem${report.errors.length > 1 ? "s" : ""}`;
+  const fresh = report.of === doc && report.size === size, state_ = empty ? "empty: add a model or a node" : !fresh ? "checking..." : report.valid ? "valid" : report.valid === null ? "cannot be checked" : `${report.errors.length} problem${report.errors.length > 1 ? "s" : ""}`;
   const chosen = sel && drawn.by[sel] ? sel : null;
   return <>
     <div className="bar">

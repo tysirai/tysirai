@@ -73,6 +73,8 @@ def _dry_run(
     """The outputs of a node for these inputs, and what stopped it."""
     node_type = REGISTRY.resolve(type_)
     cls, kwargs = node_type.node_class, json.loads(args)
+    if node_type.wraps:  # an explicit device of a layer would allocate its weights
+        kwargs.pop("device", None)
     try:
         declared = _declared(cls, kwargs, given)
     except PortTypeError as exc:

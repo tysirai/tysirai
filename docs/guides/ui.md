@@ -73,7 +73,7 @@ The same tab draws a model from blocks and layers, and trains it. **New model ex
    published model inside the graph, and a node that fetches files, have no shape.
 4. **Train**: choose a dataset with a local copy (`tysirai data scan`), its splits, the target,
    the loss and the settings, and press **Start training**. The server writes `graph.json` and
-   `recipe.json` to `~/.tysirai/designs/<id>/` and starts a job; it needs the `train` extra. The
+   `recipe.json` to `<home>/designs/<id>/` (`TYSIRAI_HOME`, default `~/.tysirai`) and starts a job; it needs the `train` extra. The
    weights start from random values. For pretrained weights, augmentation or several seeds, add
    them to the recipe file ([training](training.md)) and run `tysirai train`.
 5. **Use**: the trained model has a `file://` name, which `tysirai evaluate` and the palette take.
