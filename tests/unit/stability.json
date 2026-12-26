@@ -78,6 +78,16 @@
    "--runs",
    "spec"
   ],
+  "literature": [
+   "--dataset",
+   "--json",
+   "--limit",
+   "--metric",
+   "--query",
+   "--status",
+   "--year",
+   "topic"
+  ],
   "mcp": [
    "--allow-evaluate",
    "--allow-export",
@@ -143,6 +153,12 @@
    "--remote",
    "run_id"
   ],
+  "search": [
+   "--json",
+   "--kind",
+   "--license",
+   "words"
+  ],
   "train": [
    "--allow-withdrawn",
    "--device",
@@ -193,6 +209,12 @@
    "topic",
    "year"
   ],
+  "GET /api/modules": [],
+  "GET /api/modules/{name}/{version}": [
+   "name",
+   "version"
+  ],
+  "GET /api/nodes": [],
   "GET /api/runs": [],
   "GET /api/runs/{run_id}": [
    "run_id"
@@ -205,6 +227,15 @@
   "POST /api/describe": [
    "body"
   ],
+  "POST /api/design": [
+   "body"
+  ],
+  "POST /api/design/run": [
+   "body"
+  ],
+  "POST /api/design/train": [
+   "body"
+  ],
   "POST /api/jobs/{job_id}/commands": [
    "body",
    "job_id"
@@ -212,6 +243,9 @@
   "POST /api/jobs/{kind}": [
    "args",
    "kind"
+  ],
+  "POST /api/modules": [
+   "body"
   ],
   "POST /api/render": [
    "body"
@@ -304,6 +338,11 @@
    "path",
    "*trust_code"
   ],
+  "design": [
+   "document",
+   "inputs",
+   "*part"
+  ],
   "doctor": [
    "stack",
    "*device",
@@ -367,6 +406,22 @@
    "originals",
    "*trust_code"
   ],
+  "module_get": [
+   "name",
+   "version"
+  ],
+  "module_save": [
+   "name",
+   "graph",
+   "settings",
+   "doc"
+  ],
+  "modules_list": [],
+  "nodes_list": [],
+  "read_image": [
+   "path",
+   "*upright"
+  ],
   "render": [
    "file",
    "fmt",
@@ -393,14 +448,26 @@
   "run_details": [
    "run_id"
   ],
+  "run_image": [
+   "document",
+   "image",
+   "*device"
+  ],
   "runs_list": [],
   "runs_merge": [
    "source"
+  ],
+  "save_design": [
+   "document",
+   "recipe"
   ],
   "search": [
    "query",
    "kind",
    "license"
+  ],
+  "to_json": [
+   "value"
   ],
   "train": [
    "recipe",
@@ -416,7 +483,9 @@
   ],
   "validate": [
    "file",
-   "*trust_code"
+   "*trust_code",
+   "*guard",
+   "*part"
   ]
  }
 }

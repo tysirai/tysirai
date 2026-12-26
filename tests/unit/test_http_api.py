@@ -28,6 +28,8 @@ ENDPOINTS = {
     "validate": "POST /api/validate",
     "describe": "POST /api/describe",
     "render": "POST /api/render",
+    "search": "GET /api/search",
+    "literature": "GET /api/literature",
     "data list": "GET /api/datasets",
     "runs list": "GET /api/runs",
     "catalog status": "GET /api/catalog",

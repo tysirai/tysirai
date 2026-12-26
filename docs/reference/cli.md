@@ -21,6 +21,8 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 
 | Command | What it does | Page |
 |---|---|---|
+| `tysirai search WORDS` | Find models, datasets, protocols and boards in the catalogs; `--kind`, `--license`. | [Datasets](../guides/data.md) |
+| `tysirai literature [TOPIC]` | Show the results that papers report on a topic, not run here; without a topic, the list of topics. `--dataset`, `--metric`, `--year`, `--status`, `--query`, `--limit`. | [Literature tables](https://tysirai.com/literature/) |
 | `tysirai data scan FOLDERS` | Recognize local copies of the catalog datasets, check their files, record them. | [Datasets](../guides/data.md) |
 | `tysirai data list` | List the datasets of the catalogs, their terms, and the splits available locally. | [Datasets](../guides/data.md) |
 | `tysirai catalog status` | Show the catalog setting, the version in use and the latest version. | [Datasets](../guides/data.md) |
