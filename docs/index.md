@@ -41,6 +41,7 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 - [Protocols](reference/protocols.md): `protocol/2`, prefix graphs, the text and numeric metrics, `str/benchmark@v1` and the age protocols.
 - [Taxonomy](reference/taxonomy.md): `taxonomy.yaml` of a pack, node declarations and the taxonomy record of a model.
 - [Leaderboards](reference/leaderboards.md): board specifications, `tysirai leaderboard build`, and the files of a built board.
+- [Paper tables](reference/report.md): `tysirai report`, the LaTeX tables of a paper from its runs.
 - [Fidelity sets](reference/fidelity.md): published inputs and expected outputs, and `tysirai models check`.
 - [Stability](reference/stability.md): the public API from v0.1.0, frozen node types, the zoo test, deprecation and the release checks.
 - [Environment variables](reference/environment.md): the `TYSIRAI_*` variables and the library variables that TysirAI reads.

@@ -632,6 +632,27 @@ def leaderboard_build(spec: str, out: Path, runs: Sequence[Path] = ()) -> dict[s
     }
 
 
+def report(spec: Path, out: Path, runs: Sequence[Path] = ()) -> list[str]:
+    """Write the LaTeX tables of a report specification from the runs of `runs` (default: the
+    run store); returns the paths of the files."""
+    from tysirai.eval.protocol import ProtocolError
+    from tysirai.hosts.names import RefError
+    from tysirai.runs.report import ReportError, build_report, load_report
+    from tysirai.runs.store import RunStore
+
+    with _raised(usage=(ReportError,)):
+        loaded = load_report(spec)
+    stores = [RunStore(p) for p in runs] if runs else [RunStore()]
+    try:
+        return [str(p) for p in build_report(loaded, stores, out)]
+    except ReportError as exc:  # a ValueError: caught first, with its list of problems
+        raise ServiceError(str(exc), exc.errors) from exc
+    except ImportError as exc:  # rapidfuzz, when published predictions are scored again
+        raise ServiceError(f'{exc}: pip install "tysirai[report]"') from exc
+    except (ProtocolError, RefError, OSError, RuntimeError, ValueError) as exc:
+        raise ServiceError(str(exc) or type(exc).__name__) from exc
+
+
 # --- catalog ------------------------------------------------------------------------------
 
 

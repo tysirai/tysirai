@@ -50,6 +50,7 @@ nav = [
     "reference/metrics.md",
     "reference/taxonomy.md",
     "reference/leaderboards.md",
+    "reference/report.md",
     "reference/fidelity.md",
     "reference/stability.md",
     "reference/dependencies.md",
