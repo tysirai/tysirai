@@ -26,6 +26,7 @@ from typing import Any
 
 from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import IntegrityError, check_relative
+from tysirai.hosts.names import redact
 
 __all__ = ["fetch_hub", "fetch_pinned", "fetch_url"]
 
@@ -45,7 +46,7 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
     ) -> Any:
         if not newurl.startswith("https://"):
             raise urllib.error.HTTPError(
-                newurl, code, f"redirect to a non-https address: {newurl}", headers, fp
+                newurl, code, f"redirect to a non-https address: {redact(newurl)}", headers, fp
             )
         fp.close()  # the stdlib then reads the redirect body whole; a closed one reads b""
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -106,9 +107,9 @@ def fetch_url(url: str, sha256: str) -> Path:
     download is streamed and hashed on the way, up to 64 GiB."""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https" or not parts.hostname:
-        raise ValueError(f"url must start with https://, got {url!r}")
+        raise ValueError(f"url must start with https://, got {redact(url)!r}")
     if parts.query or parts.fragment or parts.username or parts.password:
-        raise ValueError(f"url must have no query, fragment or user part, got {url!r}")
+        raise ValueError(f"url must have no query, fragment or user part, got {redact(url)!r}")
     if not _SHA256.match(sha256):
         raise ValueError(f"sha256 must be 64 hex characters, got {sha256!r}")
     name = PurePosixPath(urllib.parse.unquote(parts.path)).name

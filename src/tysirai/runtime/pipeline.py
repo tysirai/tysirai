@@ -28,7 +28,7 @@ from typing import Any
 import torch
 
 from tysirai.core.schema.runtime import EdgeSpec
-from tysirai.data.readers.video import redact
+from tysirai.hosts.names import redact
 
 __all__ = [
     "COMMANDS",

@@ -23,15 +23,18 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from tysirai.hosts.names import redact_text
+
 Say = Callable[[str], None] | None
 
 
 class ServiceError(Exception):
-    """A request that failed. `problems` lists the errors when there are several."""
+    """A request that failed. `problems` lists the errors when there are several. The text shows
+    no credentials of a URL, whatever library wrote it."""
 
     def __init__(self, message: str, problems: Sequence[str] = ()) -> None:
-        super().__init__(message)
-        self.problems = list(problems)
+        super().__init__(redact_text(message))
+        self.problems = [redact_text(p) for p in problems]
 
 
 class UsageError(ServiceError):

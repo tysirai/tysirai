@@ -347,11 +347,12 @@ def train(
     tracker = None
     if main and track == "mlflow":
         from tysirai.hosts.mlflow_tracker import MLflowTracker
+        from tysirai.hosts.names import redact_text
 
         try:
             tracker = MLflowTracker(out, recipe.model_dump(mode="json"), say)
         except Exception as exc:
-            say(f"MLflow: {exc}; training goes on without the curves")
+            say(f"MLflow: {redact_text(str(exc))}; training goes on without the curves")
     failed = False
     try:
         with opened as lines:

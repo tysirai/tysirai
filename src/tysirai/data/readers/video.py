@@ -5,14 +5,14 @@ Built on: OpenCV (`cv2.VideoCapture`), torch.
 
 from __future__ import annotations
 
-import os
-import re
-from collections.abc import Generator, Mapping
+from collections.abc import Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import torch
+
+from tysirai.hosts.names import redact
 
 __all__ = ["Frame", "read_video", "redact"]
 
@@ -25,24 +25,6 @@ class Frame:
     index: int
     time: float
     image: torch.Tensor
-
-
-def redact(value: object) -> object:
-    """`value` without the user and password of a URL (`rtsp://user:pass@host`), and without
-    its query and fragment, which can hold a token too."""
-    if isinstance(value, Mapping):  # a structured argument: every value in it
-        return {key: redact(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [redact(item) for item in value]
-    if isinstance(value, os.PathLike):  # a path is written as its text, masked as one
-        value = os.fsdecode(value)
-    if not isinstance(value, str):
-        return value
-    # every authority, also one nested in another URL (`concat:rtsp://user:pass@host`), and
-    # without parsing, which fails on some URLs (`http://[`)
-    # URL parsers drop tabs and line breaks (`rtsp:/\t/user:pass@host` still opens)
-    value = re.sub(r"//[^/?#]*@", "//***@", re.sub(r"[\t\r\n]", "", value))
-    return re.split(r"[?#]", value, maxsplit=1)[0] if "://" in value else value
 
 
 def read_video(source: str | Path | int | Any, every: int = 1) -> Generator[Frame, None, None]:

@@ -30,7 +30,7 @@ from typing import Any
 import yaml
 
 from tysirai.hosts.config import home, load_config
-from tysirai.hosts.names import LATEST, parse_ref
+from tysirai.hosts.names import LATEST, parse_ref, redact
 
 __all__ = [
     "DEFAULT_CATALOG",
@@ -112,7 +112,7 @@ def status(*, latest: bool = True) -> dict[str, Any]:
     parsed = parse_ref(ref)
     saved = _read_state()
     state = saved if saved.get("ref") == ref else {}
-    report: dict[str, Any] = {"setting": ref, "in_use": state.get("name")}
+    report: dict[str, Any] = {"setting": redact(ref), "in_use": state.get("name")}
     if parsed.kind == "file":
         report["in_use"] = "local folder"
     elif latest:
@@ -135,10 +135,10 @@ def status(*, latest: bool = True) -> dict[str, Any]:
 def _checked(folder: Path, ref: str) -> Path:
     marker = folder / MARKER
     if not marker.is_file():
-        raise CatalogUnavailableError(f"{ref}: {folder.name or folder} has no {MARKER}")
+        raise CatalogUnavailableError(f"{redact(ref)}: {folder.name or folder} has no {MARKER}")
     data = yaml.safe_load(marker.read_text(encoding="utf-8")) or {}
     if not isinstance(data, dict) or data.get("schema") != "catalog/1":
-        raise CatalogUnavailableError(f"{ref}: {MARKER} must have 'schema: catalog/1'")
+        raise CatalogUnavailableError(f"{redact(ref)}: {MARKER} must have 'schema: catalog/1'")
     return folder
 
 

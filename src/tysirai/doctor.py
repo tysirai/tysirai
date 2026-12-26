@@ -149,7 +149,7 @@ def _graph(stack: str | Path | Mapping[str, Any], trust_code: bool) -> list[Chec
 def _inputs(kinds: Mapping[str, str], source: str | None) -> tuple[dict[str, Any] | None, Check]:
     """One frame of `source` (a file, or a camera number), else a synthetic one."""
     if source is not None:
-        from tysirai.data.readers.video import redact
+        from tysirai.hosts.names import redact
         from tysirai.runtime.sources import Video1
 
         shown = str(redact(source))  # a stream URL can hold a user, a password or a token

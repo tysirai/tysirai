@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.hosts.config import home
+from tysirai.hosts.names import redact_text
 
 EXPERIMENT = "tysirai"
 _MAX_VALUE = 6000  # the longest parameter value MLflow stores
@@ -123,7 +124,9 @@ class MLflowTracker:
 
     def _break(self, exc: Exception) -> None:
         self.broken, self.pending = True, []
-        self.say(f"MLflow: {exc}; the curves are no longer logged, training goes on")
+        self.say(
+            f"MLflow: {redact_text(str(exc))}; the curves are no longer logged, training goes on"
+        )
 
 
 def _flat(value: Any, prefix: str = "") -> dict[str, Any]:

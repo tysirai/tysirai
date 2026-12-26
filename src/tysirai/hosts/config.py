@@ -32,6 +32,8 @@ import yaml
 from platformdirs import user_cache_dir
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from tysirai.hosts.names import redact_text
+
 CONFIG_FILE = "config.yaml"
 
 
@@ -117,7 +119,9 @@ def load_config(path: str | Path | None = None) -> UserConfig:
     try:
         data = yaml.safe_load(file.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
-        raise ConfigError(f"{file}: cannot read the configuration: {exc}") from None
+        raise ConfigError(
+            f"{file}: cannot read the configuration: {redact_text(str(exc))}"
+        ) from None
     if data is None:  # an empty file
         data = {}
     if not isinstance(data, dict):

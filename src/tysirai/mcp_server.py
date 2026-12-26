@@ -57,6 +57,7 @@ from typing import Any
 
 from tysirai import service
 from tysirai.core.model import CONFIG_NAME, GraphModel, graph_slots
+from tysirai.hosts.names import redact
 from tysirai.service import read_image, to_json
 
 MAX_PENDING = 8
@@ -529,7 +530,7 @@ class Tools:
         """A file named by a pipeline file, read from its folder when relative; under the roots.
         Errors give the path as the pipeline wrote it, not where the roots are."""
         if "://" in value:
-            raise ToolError(f"{value}: only local files under the roots are read, not URLs")
+            raise ToolError(f"{redact(value)}: only local files under the roots are read, not URLs")
         path = _local(value, value)
         path = (path if path.is_absolute() else file.parent / path).resolve()
         if not any(path.is_relative_to(root) for root in self.roots):
@@ -781,7 +782,7 @@ class Tools:
     def _file(self, given: str) -> Path:
         """A file under a root; a relative path is read from the first root."""
         if "://" in given:
-            raise ToolError(f"{given}: only local files under the roots are read, not URLs")
+            raise ToolError(f"{redact(given)}: only local files under the roots are read, not URLs")
         path = _local(given, given)
         path = (path if path.is_absolute() else self.roots[0] / path).resolve()
         if not any(path.is_relative_to(root) for root in self.roots):

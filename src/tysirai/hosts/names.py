@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 
@@ -66,38 +67,67 @@ class Ref:
         return f"{prefix}{self.org}/{self.name}{suffix}"
 
 
+def redact(value: object) -> object:
+    """`value` without the user and password of a URL (`rtsp://user:pass@host`), and without
+    its query and fragment, which can hold a token too (a `file://` path has neither)."""
+    if isinstance(value, Mapping):  # a structured argument: every value in it
+        return {key: redact(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [redact(item) for item in value]
+    if isinstance(value, os.PathLike):  # a path is written as its text, masked as one
+        value = os.fsdecode(value)
+    if not isinstance(value, str):
+        return value
+    # every authority, also one nested in another URL (`concat:rtsp://user:pass@host`), and
+    # without parsing, which fails on some URLs (`http://[`)
+    # URL parsers drop tabs and line breaks (`rtsp:/\t/user:pass@host` still opens)
+    value = re.sub(r"//[^/?#]*@", "//***@", re.sub(r"[\t\r\n]", "", value))
+    if "://" not in value or value.startswith("file://"):
+        return value
+    return re.split(r"[?#]", value, maxsplit=1)[0]
+
+
+def redact_text(text: str) -> str:
+    """A message, for example the error of a library, without the user and password of the
+    URLs in it, also of a URL that was read as a path (`https:/user:pass@host`)."""
+    text = re.sub(r"//[^\s/?#]*@", "//***@", text)
+    return re.sub(r"(?<=\w\w:)([/\\])[^\s/\\?#]*@", r"\1***@", text)
+
+
 def parse_ref(text: str) -> Ref:
     """Parse a logical name or an explicit address.
 
-    Raises `RefError` with a message that shows the expected forms.
+    Raises `RefError` with a message that shows the expected forms, and no credentials of an
+    address: the text can end in a log or a report.
     """
     if not isinstance(text, str) or not text or text != text.strip():
-        raise RefError(f"invalid name {text!r}")
+        raise RefError(f"invalid name {redact(text)!r}: empty, or with spaces around it")
+    shown = redact(text)
     if text.startswith("file://"):
         path = text[len("file://") :]
         # file:///C:/x is the drive path C:/x on Windows (RFC 8089); elsewhere /C:/x is a path
         if os.name == "nt" and re.match(r"/[A-Za-z]:[/\\]", path):
             path = path[1:]
         if not path:
-            raise RefError(f"{text!r}: a file address needs a path, e.g. file:///data/model")
+            raise RefError(f"{shown!r}: a file address needs a path, e.g. file:///data/model")
         return Ref("file", path=path)
     if text.startswith("hf://"):
         m = _HF.fullmatch(text)
         if not m:
-            raise RefError(f"{text!r}: expected hf://org/repo or hf://org/repo@revision")
+            raise RefError(f"{shown!r}: expected hf://org/repo or hf://org/repo@revision")
         return Ref("hf", m["org"], m["name"], m["rev"])
     if "://" in text:
-        raise RefError(f"{text!r}: unknown address scheme; use hf:// or file://")
+        raise RefError(f"{shown!r}: unknown address scheme; use hf:// or file://")
     m = _LOGICAL.fullmatch(text)
     if not m:
         # a filesystem path is the usual wrong form: name the address that takes one
         path = " (a local folder is written file:// and its path)" if _PATH.match(text) else ""
         raise RefError(
-            f"invalid name {text!r}; expected 'org/name', 'org/name@v1' or 'org/name@latest'{path}"
+            f"invalid name {shown!r}; expected 'org/name', 'org/name@v1' or 'org/name@latest'{path}"
         )
     version = m["version"]
     if version is not None and version != LATEST and not _VERSION.fullmatch(version):
-        raise RefError(f"{text!r}: a version is 'v1', 'v2', ... or 'latest', got {version!r}")
+        raise RefError(f"{shown!r}: a version is 'v1', 'v2', ... or 'latest', got {version!r}")
     return Ref("logical", m["org"], m["name"], version)
 
 

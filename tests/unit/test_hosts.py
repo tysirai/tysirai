@@ -18,7 +18,7 @@ from tysirai.hosts import (
     parse_ref,
 )
 from tysirai.hosts.config import ConfigError, default_config
-from tysirai.hosts.names import RefError, check_version, version_number
+from tysirai.hosts.names import RefError, check_version, redact_text, version_number
 
 WINDOWS = os.name == "nt"  # file:///C:/x is a drive path only on Windows
 
@@ -84,6 +84,29 @@ def test_logical_parts() -> None:
 def test_malformed_names(text: str) -> None:
     with pytest.raises(RefError):
         parse_ref(text)
+
+
+@pytest.mark.parametrize("scheme", ["bad", "https", "hf", " bad"])
+def test_an_error_shows_no_credentials_of_an_address(scheme: str) -> None:
+    with pytest.raises(RefError) as err:
+        parse_ref(f"{scheme}://user:secret@host/x?token=secret")
+    assert "secret" not in str(err.value) and f"{scheme}://***@host/x" in str(err.value)
+
+
+def test_a_message_shows_no_credentials_of_its_urls() -> None:
+    text = "GET http://u:secret@h/x failed? see https://u:secret@h\nand mail a@b.c"
+    assert redact_text(text) == "GET http://***@h/x failed? see https://***@h\nand mail a@b.c"
+    assert redact_text("not a folder: https:\\u:secret@h\\x") == "not a folder: https:\\***@h\\x"
+    for kept in ("tysirai/CRNN-STR@v1", "hf://org/name@v1", "C:\\a@b\\x", "file:///data/a@b"):
+        assert redact_text(kept) == kept
+
+
+def test_a_broken_configuration_shows_no_credentials(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text("catalog: 'https://u:secret@h/x\n", encoding="utf-8")
+    with pytest.raises(ConfigError) as err:
+        load_config(path)
+    assert "secret" not in str(err.value) and "https://***@h/x" in str(err.value)
 
 
 @pytest.mark.parametrize("text", ["/data/model", "./runs/model", "~/model", "C:\\runs\\m", "a/b/c"])

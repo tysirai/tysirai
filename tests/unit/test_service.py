@@ -77,6 +77,14 @@ def test_data_functions(tmp_path: Path) -> None:
     rows = service.data_list()
     assert rows and {"name", "splits", "license", "allowed_uses", "local"} <= set(rows[0])
     assert all(row["local"] == [] for row in rows)  # nothing scanned in this home
+
+
+def test_a_recipe_error_shows_no_credentials(tmp_path: Path) -> None:
+    recipe = tmp_path / "r.yaml"  # pydantic repeats the refused value
+    recipe.write_text("init: {from: {url: 'https://u:secret@h/x'}}\n", encoding="utf-8")
+    with pytest.raises(service.UsageError) as err:
+        service.train(recipe, tmp_path / "out")
+    assert "secret" not in str(err.value) and "https://***@h/x" in str(err.value)
     found = service.data_scan([tmp_path])
     assert found["copies"] == []
     assert json.loads(Path(found["registry"]).read_text(encoding="utf-8"))["copies"] == []
