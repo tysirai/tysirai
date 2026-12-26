@@ -40,7 +40,7 @@ on the features of a frozen encoder, saved as a plain graph model (the encoder, 
    `cls.MultiLabelHead@1`, with the outputs `multilabel:logits` and `multilabel:probs`.
 
 5. `labels: number`: each target is a number (an age), and the head is a linear SVR (LIBLINEAR,
-   squared epsilon-insensitive loss) saved as `reg.LinearHead@1`:
+   squared epsilon-insensitive loss) saved as `reg.LinearSVR@1`:
 
        labels: number
        output: age:years      # the output of the saved graph
@@ -495,7 +495,7 @@ def _save(
     if multilabel:
         kind = "cls.MultiLabelHead@1"
     elif recipe.labels == "number":
-        kind, args = "reg.LinearHead@1", {"semantic": recipe.semantic}
+        kind, args = "reg.LinearSVR@1", {"semantic": recipe.semantic}
     doc.nodes[HEAD] = NodeSpec(
         type=kind,
         args={"in_features": int(weights.shape[1]), **args},

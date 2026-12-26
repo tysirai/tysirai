@@ -216,7 +216,7 @@ def cmd_stage_fit(options: argparse.Namespace) -> None:
     make_card(
         folder,
         name=f"tysirai/{spec['name']}",
-        version="v1",
+        version=options.version,
         model_type="classical",
         licenses={
             "code": "Apache-2.0",
@@ -266,6 +266,7 @@ def main() -> None:
     p.add_argument("fit", help="output folder of tysirai train")
     p.add_argument("--staging", required=True, help="folder of the model folders")
     p.add_argument("--run", action="append", required=True, help="id of a run of this model")
+    p.add_argument("--version", default="v1", help="version of the card")
     p.add_argument("--note", action="append", help="a line for the notes of the card")
     options = parser.parse_args()
     {"stage": cmd_stage, "stage-fit": cmd_stage_fit}[options.command](options)

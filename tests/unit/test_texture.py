@@ -171,5 +171,6 @@ def test_a_number_probe_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert str(record["C"]) == min(scores, key=scores.get)  # the lowest error, not the highest
     model = GraphModel.from_pretrained(folder)
     assert set(model.document.outputs) == {"age:years"}
+    assert model.document.nodes["probe"].type == "reg.LinearSVR@1"
     out = model(images=torch.full((2, 3, 8, 8), 120, dtype=torch.uint8))["age:years"]
     assert out.shape == (2,) and torch.isfinite(out).all()

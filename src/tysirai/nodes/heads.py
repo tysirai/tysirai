@@ -101,10 +101,10 @@ class MultiLabelHead(Node):
         return out
 
 
-@register_node("reg.LinearHead@1", roles={"head": "regression"})
-class LinearRegressionHead(Node):
-    """Linear regression head: one number per sample. `semantic` is the tag of the output
-    (`age.real`, for example)."""
+@register_node("reg.LinearSVR@1", roles={"head": "svm"})
+class LinearSVR(Node):
+    """Linear support vector regression: one number per sample, `w x + b`. The loss of the SVR is
+    in the fit (`probe/1`), not here. `semantic` is the tag of the output (`age.real`)."""
 
     inputs: ClassVar[dict[str, Port]] = {"features": Tensor("B", "D")}
     outputs: ClassVar[dict[str, Port]] = {"value": Tensor("B")}
@@ -118,7 +118,7 @@ class LinearRegressionHead(Node):
     @classmethod
     def outputs_for(cls, args: Mapping[str, Any]) -> dict[str, Port]:
         if not isinstance(args.get("semantic"), str):
-            raise ValueError("reg.LinearHead@1 needs `semantic`, the tag of its output")
+            raise ValueError("reg.LinearSVR@1 needs `semantic`, the tag of its output")
         return {"value": Tensor("B", semantic=args["semantic"])}
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
