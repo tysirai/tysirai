@@ -1,5 +1,7 @@
 # Brain MRI results
 
+## 1. Figshare
+
 The board `brain-figshare` of the catalog ([leaderboards](../../reference/leaderboards.md), section 5) ranks the nine brain models ([brain MRI](index.md), sections 4 and 5) on `brain/figshare@v1`, fold 1 of Figshare (542 slices of 45 patients). The Space [tysirai/Brain-Leaderboard](https://huggingface.co/spaces/tysirai/Brain-Leaderboard) shows it, and the collection [TysirAI brain](https://huggingface.co/collections/tysirai/tysirai-brain-6b2d7ba950d3a314fea1bd3d) lists the Space, the results, the encoders and the models. The table gives snapshot `2026.3`: balanced accuracy in percent, with its 95% bootstrap interval, from the runs of the models read from the Hub. The results are in [Brain-Figshare-Leaderboard-results](https://huggingface.co/datasets/tysirai/Brain-Figshare-Leaderboard-results).
 
 | Rank | Group | Model | Balanced accuracy |
@@ -19,3 +21,23 @@ The board `brain-figshare` of the catalog ([leaderboards](../../reference/leader
 3. MedGemma 4B is scored by its option letters (`vlm.ChoiceScore@1`). With the options in two other orders its balanced accuracy is 0.522 and 0.512 instead of 0.460, and it answers glioma for 330 to 344 of the 542 slices in all three ([brain MRI](index.md), section 5); the row keeps the protocol order.
 4. `test_overlap` is unknown for every row: the encoders name their pretraining data in words. No patient of fold 1 is in the training folds of the probes.
 5. Snapshots: `2026.1` (five rows), `2026.2` (eight: MedSigLIP and RadImageNet added), `2026.3` (nine: MedGemma 4B added).
+
+## 2. BDNeuro-MRI, external test
+
+The board `brain-bdneuro` ranks the same nine models on `brain/bdneuro@v1`, the 412 tumor images of BDNeuro-MRI that are no Figshare slice ([brain MRI](index.md), sections 2 and 7). No model was trained or tuned on BDNeuro. The Space shows it as its second board. The table gives snapshot `2026.1`; the results are in [Brain-BDNeuro-Leaderboard-results](https://huggingface.co/datasets/tysirai/Brain-BDNeuro-Leaderboard-results).
+
+| Rank | Group | Model | Balanced accuracy |
+|---|---|---|---|
+| 1 | 1 | BiomedCLIP probe | 72.69 (68.13 to 76.97) |
+| 2 | 1 | BiomedCLIP zero-shot | 66.89 (62.27 to 71.33) |
+| 3 | 1 | MedSigLIP-448 probe | 66.58 (62.56 to 70.67) |
+| 4 | 2 | MedSigLIP zero-shot | 63.10 (60.13 to 66.20) |
+| 5 | 3 | ViT-L-IN21k probe | 52.67 (48.19 to 57.12) |
+| 6 | 3 | RadImageNet-ResNet50 probe | 49.90 (46.42 to 53.41) |
+| 7 | 4 | RAD-DINO probe | 46.47 (42.85 to 50.33) |
+| 8 | 4 | DINOv2-ViT-L probe | 44.44 (41.10 to 47.66) |
+| 9 | 5 | MedGemma 4B zero-shot | 39.46 (36.57 to 42.66) |
+
+1. The release has no patient ids, so the intervals resample images (1,000 resamples, seed 0); several images may be of one patient, and the intervals may be too narrow.
+2. Rank groups. Five groups, against two on Figshare: the BiomedCLIP probe, BiomedCLIP zero-shot and the MedSigLIP probe are not ranked apart, and the four probes of encoders pretrained on images alone fall below both zero-shot CLIP models.
+3. The kept images are those whose four matching scores stay below 0.93 of the highest score of a `no_tumor` image; copies with heavier changes may remain.

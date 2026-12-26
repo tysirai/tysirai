@@ -1,6 +1,6 @@
 # Brain MRI
 
-The `brain` pack classifies the tumor type of 2D brain MRI slices (#586). It holds the label readers of the Figshare brain tumor dataset and of BDNeuro-MRI, the script that lays the Figshare copy out by patient, the script that finds the Figshare slices in BDNeuro-MRI, linear probes of six encoders, three zero-shot models and the board `brain-figshare`. The models are research models, not medical devices.
+The `brain` pack classifies the tumor type of 2D brain MRI slices (#586). It holds the label readers of the Figshare brain tumor dataset and of BDNeuro-MRI, the script that lays the Figshare copy out by patient, the script that finds the Figshare slices in BDNeuro-MRI, linear probes of six encoders, three zero-shot models and the boards `brain-figshare` and `brain-bdneuro`. The models are research models, not medical devices.
 
 The topic is limited to the tumor type. No open dataset of a neurological disease was found with subject ids, a fixed split and terms that allow a public board: the OASIS and ADNI agreements forbid sharing the data, and the Alzheimer slice sets on Kaggle have no clear source. Volumes (3D) wait for a reader of NIfTI files.
 
@@ -151,4 +151,4 @@ The published models, by their Hub names, on `brain/bdneuro@v1`: the 412 tumor i
 1. Every probe loses 0.20 to 0.45 of balanced accuracy from fold 1 of Figshare to BDNeuro. The two zero-shot CLIP models, which never saw Figshare labels, score higher on BDNeuro than on Figshare; BiomedCLIP zero-shot is level with the MedSigLIP probe (0.669 against 0.666) and above the other four probes.
 2. The probes of the two encoders pretrained on image and text pairs of medical papers (BiomedCLIP, MedSigLIP) hold up best; the probes of the encoders pretrained on images alone (ViT-L-IN21k, RadImageNet, RAD-DINO, DINOv2) fall to 0.44 to 0.53 (chance is 0.333).
 3. BDNeuro mixes sources, sequences and sizes (the card), while Figshare holds T1-weighted contrast-enhanced slices of two hospitals; the drop measures the shift between the two, not a single cause.
-4. These are local runs; BDNeuro has no board yet.
+4. The board `brain-bdneuro` of the catalog ranks the same nine models from runs of the models read from the Hub; the Space shows it beside `brain-figshare`, and its snapshot `2026.1` is in [brain results](results.md), section 2.
