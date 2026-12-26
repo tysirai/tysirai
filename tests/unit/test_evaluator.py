@@ -875,6 +875,22 @@ def test_merged_shards_of_another_count_or_bytes_conflict(
     assert not (fresh.root / ".partial" / rid / "shards").exists()  # no unused claim is left
 
 
+def test_a_shard_refused_for_its_training_data_leaves_nothing(env: dict[str, Any]) -> None:
+    folder = env["tmp"] / "trained"
+    folder.mkdir()
+    env["model"].loaded_from = "file://" + folder.as_posix()
+    data = [{"dataset": "lab/Toy-STR@v1", "split": "b", "ids": None}]  # the second dataset
+    record = folder / "training.json"
+    record.write_text(json.dumps({"init": "scratch", "data": data}), encoding="utf-8")
+    for shard in ((1, 2), None):  # in one piece: the same reason, not "shards in progress"
+        with pytest.raises(EvaluationError, match="B: split b is the training data"):
+            run(env, shard=shard)
+        partial = env["store"].root / ".partial"
+        assert not partial.exists() or not [p for p in partial.iterdir() if p.is_dir()]
+    record.unlink()
+    assert not run(env).reused  # the run id is free
+
+
 def test_shards_of_another_count_are_refused(env: dict[str, Any]) -> None:
     assert run(env, shard=(1, 2)) is None
     with pytest.raises(EvaluationError, match="shards of another count"):
