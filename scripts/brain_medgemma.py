@@ -183,7 +183,8 @@ def cmd_order(options: argparse.Namespace) -> None:
     ids = sorted(first)
     labels = [first[i][0] for i in ids]
     for name, rows in (("protocol order", first), ("reversed order", second)):
-        print(f"{name}: balanced accuracy {balanced_accuracy_score(labels, [rows[i][1] for i in ids]):.4f}")
+        score = balanced_accuracy_score(labels, [rows[i][1] for i in ids])
+        print(f"{name}: balanced accuracy {score:.4f}")
     same = sum(first[i][1] == second[i][1] for i in ids)
     print(f"same class for {same} of {len(ids)} slices ({same / len(ids):.1%})")
 

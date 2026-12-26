@@ -19,7 +19,7 @@ at the first answer token. The probabilities of the classes sum to 1.
 
     "score": {"type": "vlm.ChoiceScore@1",
               "args": {"model": "google/medgemma-4b-it", "revision": "<commit>",
-                       "question": "Which tumor does this MRI show?\n{options}\nAnswer with the letter.",
+                       "question": "Which tumor is it?\n{options}\nAnswer with the letter.",
                        "choices": ["meningioma", "glioma", "pituitary tumor"]},
               "inputs": {"images": "images"}}
 
@@ -188,7 +188,9 @@ class ChoiceScore(YesNoScore):
         if self._letters is None:
             letters = []
             for letter in LETTERS[: len(self.choices)]:
-                ids = [tokenizer.encode(w, add_special_tokens=False) for w in (letter, " " + letter)]
+                ids = [
+                    tokenizer.encode(w, add_special_tokens=False) for w in (letter, " " + letter)
+                ]
                 letters.append(sorted({i[0] for i in ids if len(i) == 1}))
             if not all(letters):
                 raise ValueError(f"{self.model_id}: an option letter is not one token")
