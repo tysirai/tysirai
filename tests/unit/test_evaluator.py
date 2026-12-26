@@ -745,6 +745,33 @@ def test_protocol_benchmark_field(
         evaluate(env["model"], changed, device="cpu", catalogs=env["catalogs"], store=env["store"])
 
 
+def test_protocol_fold_field(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, write_benchmark: Any
+) -> None:
+    root = env["tmp"] / "core"
+    folds = [{"parts": {"test": {"official": s, "size": n}}} for s, n in (("b", 3), ("a", 4))]
+    write_benchmark(root, ["a/0"], kind="official", folds=folds)
+    monkeypatch.setattr(benchmarks, "core_root", lambda: root)
+    data = env["protocol"].model_dump(mode="json")
+    assert all("fold" not in d for d in env["protocol"].identity()["datasets"])  # same old hash
+    data["datasets"][0].update(benchmark="toy/split@v1", fold=1)  # A is the split a: right
+    data["datasets"][1].update(benchmark="toy/split@v1")  # B is the split b of fold 0: right
+    changed = type(env["protocol"]).parse(data)
+    assert changed.identity()["datasets"][0]["fold"] == 1
+    assert changed.check_datasets(env["catalogs"]) == []
+    data["datasets"][1]["fold"] = 1
+    assert type(env["protocol"]).parse(data).check_datasets(env["catalogs"]) == [
+        "B: the test part of toy/split@v1 fold 1 is not the official split b"
+    ]
+    data["datasets"][1]["fold"] = 2
+    assert type(env["protocol"]).parse(data).check_datasets(env["catalogs"]) == [
+        "B: toy/split@v1 has 2 folds, not fold 2"
+    ]
+    data["datasets"][1].update(benchmark=None, fold=1)
+    with pytest.raises(ValueError, match="fold: needs a benchmark"):
+        type(env["protocol"]).parse(data)
+
+
 def test_a_split_of_another_size_than_its_card_is_refused(env: dict[str, Any]) -> None:
     path = env["catalogs"][0] / "Toy-STR" / "card.yaml"
     text = path.read_text(encoding="utf-8")
