@@ -150,3 +150,111 @@ def test_the_cxr_questions_follow_the_findings_of_the_protocol() -> None:
     assert len(questions) == len(NIH14_FINDINGS) == 14
     assert questions[0] == "Does this chest X-ray show atelectasis? Answer with yes or no."
     assert "show pleural thickening?" in questions[12]
+
+
+LETTER_VOCAB = {"A": 1, " A": 2, "B": 3, "C": 4, " C": 5}  # " B" is two tokens here
+
+
+class _LetterTokenizer:
+    def encode(self, word: str, add_special_tokens: bool) -> list[int]:
+        return [LETTER_VOCAB[word]] if word in LETTER_VOCAB else [8, 9]
+
+
+class _LetterModel(_Model):
+    """Logits whose letter tokens give option `k` of conversation `i` the mass `WANT[i, k]`."""
+
+    def __call__(self, index: torch.Tensor) -> Any:
+        self.batches.append(len(index))
+        logits = torch.full((len(index), 2, 10), -30.0)
+        p = self.want[index] * 0.5  # half the mass on other tokens: the softmax renormalizes
+        logits[:, -1, 1] = logits[:, -1, 2] = (p[:, 0] / 2).log()
+        logits[:, -1, 3] = p[:, 1].log()
+        logits[:, -1, 4] = logits[:, -1, 5] = (p[:, 2] / 2).log()
+        logits[:, -1, 7] = (0.5 * torch.ones(len(index))).log()
+        return type("Out", (), {"logits": logits})()
+
+
+CHOICE_QUESTION = "Which animal is it?\n{options}\nAnswer with the letter."
+
+
+def test_the_choice_score_is_the_softmax_over_the_option_letters() -> None:
+    from tysirai.vlm.score import ChoiceScore
+
+    want = torch.tensor([[0.7, 0.2, 0.1], [0.1, 0.1, 0.8], [0.3, 0.4, 0.3]])
+    node = ChoiceScore(TINY, TINY_REVISION, CHOICE_QUESTION, ["cat", "dog", "bird"], max_batch=2)
+    processor = _Processor()
+    processor.tokenizer = _LetterTokenizer()  # type: ignore[assignment]
+    model = _LetterModel(want)
+    node._loaded = (model, processor)
+    images = torch.randint(0, 256, (3, 3, 20, 30), dtype=torch.uint8)
+    probs = node(images=images)["probs"]
+    torch.testing.assert_close(probs, want, atol=1e-4, rtol=0)
+    assert model.batches == [2, 1]  # one conversation per image
+    text = processor.chats[0][-1]["content"][1]["text"]
+    assert text == "Which animal is it?\nA. cat\nB. dog\nC. bird\nAnswer with the letter."
+    assert node.letter_ids(processor.tokenizer) == [[1, 2], [3], [4, 5]]
+    assert node(images=images[:0])["probs"].shape == (0, 3)
+
+
+@pytest.mark.parametrize(
+    ("args", "match"),
+    [
+        ({"question": "No options here.", "choices": ["a", "b"]}, "options"),
+        ({"question": "{options} {options}", "choices": ["a", "b"]}, "options"),
+        ({"question": CHOICE_QUESTION, "choices": ["a"]}, "choices"),
+        ({"question": CHOICE_QUESTION, "choices": ["a", " "]}, "choices"),
+        ({"question": CHOICE_QUESTION, "choices": ["a", "b"], "system": ""}, "system"),
+    ],
+)
+def test_the_choice_arguments_are_checked(args: dict[str, Any], match: str) -> None:
+    from tysirai.vlm.score import ChoiceScore
+
+    with pytest.raises(ValueError, match=match):
+        ChoiceScore(**({"model": TINY, "revision": TINY_REVISION} | args))
+
+
+def test_option_letters_must_be_distinct_single_tokens() -> None:
+    from tysirai.vlm.score import ChoiceScore
+
+    class Split:
+        def encode(self, word: str, add_special_tokens: bool) -> list[int]:
+            return [1, 2]
+
+    class Same:
+        def encode(self, word: str, add_special_tokens: bool) -> list[int]:
+            return [7]
+
+    with pytest.raises(ValueError, match="not one token"):
+        ChoiceScore(TINY, TINY_REVISION, CHOICE_QUESTION, ["a", "b"]).letter_ids(Split())
+    with pytest.raises(ValueError, match="share a token"):
+        ChoiceScore(TINY, TINY_REVISION, CHOICE_QUESTION, ["a", "b"]).letter_ids(Same())
+
+
+def test_tiny_vlm_scores_choices_on_cpu() -> None:
+    pytest.importorskip("transformers")
+    from huggingface_hub import snapshot_download
+
+    try:
+        snapshot_download(TINY, revision=TINY_REVISION)
+    except Exception as exc:  # no network: the rest of the suite still runs
+        pytest.skip(f"cannot download {TINY}: {type(exc).__name__}")
+    graph = {
+        "schema": "graph/1",
+        "task": "medical/classification/multiclass",
+        "inputs": {"images": "image"},
+        "nodes": {
+            "score": {
+                "type": "vlm.ChoiceScore@1",
+                "args": {"model": TINY, "revision": TINY_REVISION, "question": CHOICE_QUESTION,
+                         "choices": ["cat", "dog", "bird"], "image_size": 56},
+                "inputs": {"images": "images"},
+            }
+        },
+        "outputs": {"cls:probs": "score:probs"},
+    }  # fmt: skip
+    model = GraphModel(graph).eval()
+    images = torch.randint(0, 256, (2, 3, 64, 64), dtype=torch.uint8)
+    with torch.inference_mode():
+        probs = model(images=images)["cls:probs"]
+    assert probs.shape == (2, 3)
+    torch.testing.assert_close(probs.sum(-1), torch.ones(2), atol=1e-5, rtol=0)

@@ -79,6 +79,17 @@ def test_the_zero_shot_graph_scores_the_three_tumor_types_in_the_order_of_the_pr
     assert [c.removesuffix(" tumor") for c in module.CLASSES] == list(TUMORS)
 
 
+def test_the_medgemma_graph_builds_with_the_protocol_classes() -> None:
+    from tysirai.core.graph import Graph
+    from tysirai.packs.brain import TUMORS
+
+    module = script("brain_medgemma")
+    Graph.build(module.graph())  # raises GraphError on any problem
+    assert [c.removesuffix(" tumor") for c in module.CLASSES] == list(TUMORS)
+    choices = module.graph(module.CLASSES[::-1])["nodes"]["score"]["args"]["choices"]
+    assert choices == ["pituitary tumor", "glioma", "meningioma"]
+
+
 def test_the_resnet_encoder_gives_the_pooled_features_of_torchvision() -> None:
     import torch
     import torchvision

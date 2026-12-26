@@ -1,4 +1,4 @@
-"""Yes/no scoring node: a VLM scores one question per class of a multi-label task.
+"""Scoring nodes: a VLM scores the classes of a task from its next-token probabilities.
 
     "score": {"type": "vlm.YesNoScore@1",
               "args": {"model": "Qwen/Qwen2.5-VL-7B-Instruct", "revision": "<commit>",
@@ -13,7 +13,17 @@ score of a class is the probability of the answer "yes" against "no" at the firs
 are one token (`Yes`, `yes`, ...). A ranking metric such as AUROC needs such a score; a
 generated yes or no would give only two values.
 
-The model is loaded as by `vlm.External@1`: a repository at a pinned commit, safetensors only,
+`vlm.ChoiceScore@1` is the multiclass case: one question lists the classes as lettered options,
+and the probability of a class is the softmax, over the options, of the probability of its letter
+at the first answer token. The probabilities of the classes sum to 1.
+
+    "score": {"type": "vlm.ChoiceScore@1",
+              "args": {"model": "google/medgemma-4b-it", "revision": "<commit>",
+                       "question": "Which tumor is it?\n{options}\nAnswer with the letter.",
+                       "choices": ["meningioma", "glioma", "pituitary tumor"]},
+              "inputs": {"images": "images"}}
+
+The models are loaded as by `vlm.External@1`: a repository at a pinned commit, safetensors only,
 no code of the repository run.
 
 Built on: transformers (through `vlm.External@1`), torch, torchvision (`to_pil_image`).
@@ -29,7 +39,7 @@ from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.vlm.generate import External
 
-__all__ = ["NO", "YES", "YesNoScore"]
+__all__ = ["NO", "YES", "ChoiceScore", "YesNoScore"]
 
 YES = ("Yes", "yes", "YES", " Yes", " yes")
 NO = ("No", "no", "NO", " No", " no")
@@ -97,33 +107,108 @@ class YesNoScore(External):
             self._answers = (yes, no)
         return self._answers
 
-    def forward(self, **inputs: Any) -> dict[str, Any]:
+    def _pictures(self, images: Any) -> list[Any]:
+        """The images as RGB PIL images, resized to `image_size` if it is set."""
         from torchvision.transforms.functional import to_pil_image
 
         pictures = []
-        for image in inputs["images"]:
+        for image in images:
             picture = to_pil_image(image.detach().cpu())
             if self.image_size is not None:
                 picture = picture.resize((self.image_size, self.image_size))
             pictures.append(picture.convert("RGB"))
+        return pictures
+
+    def _next_log_probs(self, model: Any, processor: Any, chats: list[Any]) -> torch.Tensor:
+        """The log-probabilities of the first answer token of each conversation, `(N, V)`."""
+        size = self.max_batch or len(chats)
+        # only the logits of the last position are needed: the others are not computed
+        last = {"logits_to_keep": 1} if _keeps_logits(model) else {}
+        out = []
+        for start in range(0, len(chats), size):
+            batch = self._batch(processor, chats[start : start + size]).to(model.device)
+            with torch.no_grad():
+                logits = model(**batch, **last).logits[:, -1, :].float()  # left padding
+            out.append(logits.log_softmax(-1))
+        return torch.cat(out)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        pictures = self._pictures(inputs["images"])
         if not pictures:
             return {"probs": torch.zeros(0, len(self.questions))}
         model, processor = self.load()
         yes, no = self.answer_ids(processor.tokenizer)
         chats = [self._conversation(p, q) for p in pictures for q in self.questions]
-        size = self.max_batch or len(chats)
-        # only the logits of the last position are needed: the others are not computed
-        last = {"logits_to_keep": 1} if _keeps_logits(model) else {}
-        scores = []
-        for start in range(0, len(chats), size):
-            batch = self._batch(processor, chats[start : start + size]).to(model.device)
-            with torch.no_grad():
-                out = model(**batch, **last)
-                logits = out.logits[:, -1, :].float()  # left padding: the last token
-            log_p = logits.log_softmax(-1)
-            scores.append(log_p[:, yes].logsumexp(-1) - log_p[:, no].logsumexp(-1))
-        probs = torch.cat(scores).sigmoid().view(len(pictures), len(self.questions))
+        log_p = self._next_log_probs(model, processor, chats)
+        scores = log_p[:, yes].logsumexp(-1) - log_p[:, no].logsumexp(-1)
+        probs = scores.sigmoid().view(len(pictures), len(self.questions))
         return {"probs": probs.cpu()}
+
+
+LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+@register_node("vlm.ChoiceScore@1", roles={"backbone": "vlm", "head": "zero_shot"})
+class ChoiceScore(YesNoScore):
+    """One probability per class, `(B, K)` for `K` choices, summing to 1 over the classes.
+
+    `question` holds `{options}` once; it is replaced by one line per class, `A. <choice>`,
+    with the letters in the order of `choices` (the order of the task). The probability of a
+    class is the softmax over the options of `log P(letter)` at the first answer token, where
+    each letter sums its spellings that are one token (`A`, ` A`). The other arguments are those
+    of `vlm.YesNoScore@1`.
+    """
+
+    outputs: ClassVar[dict[str, Port]] = {"probs": Tensor("B", "K", semantic="cls.probs")}
+
+    def __init__(
+        self,
+        model: str,
+        revision: str,
+        question: str,
+        choices: list[str],
+        dtype: str = "float32",
+        image_size: int | None = None,
+        system: str | None = None,
+        max_batch: int | None = None,
+        device_map: str | None = None,
+    ) -> None:
+        if question.count("{options}") != 1:
+            raise ValueError("question: put {options} once, where the lettered options go")
+        if not 2 <= len(choices) <= len(LETTERS) or any(not c.strip() for c in choices):
+            raise ValueError(f"choices: 2 to {len(LETTERS)} non-empty class names")
+        options = "\n".join(f"{LETTERS[i]}. {c}" for i, c in enumerate(choices))
+        text = question.replace("{options}", options)
+        super().__init__(model, revision, [text], dtype, image_size, system, max_batch, device_map)
+        self.choices = list(choices)
+        self._letters: list[list[int]] | None = None
+
+    def letter_ids(self, tokenizer: Any) -> list[list[int]]:
+        """The token ids of the spellings of each option letter that are one token."""
+        if self._letters is None:
+            letters = []
+            for letter in LETTERS[: len(self.choices)]:
+                ids = [
+                    tokenizer.encode(w, add_special_tokens=False) for w in (letter, " " + letter)
+                ]
+                letters.append(sorted({i[0] for i in ids if len(i) == 1}))
+            if not all(letters):
+                raise ValueError(f"{self.model_id}: an option letter is not one token")
+            if len({i for ids in letters for i in ids}) != sum(map(len, letters)):
+                raise ValueError(f"{self.model_id}: two option letters share a token")
+            self._letters = letters
+        return self._letters
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        pictures = self._pictures(inputs["images"])
+        if not pictures:
+            return {"probs": torch.zeros(0, len(self.choices))}
+        model, processor = self.load()
+        letters = self.letter_ids(processor.tokenizer)
+        chats = [self._conversation(p, self.questions[0]) for p in pictures]
+        log_p = self._next_log_probs(model, processor, chats)
+        scores = torch.stack([log_p[:, ids].logsumexp(-1) for ids in letters], dim=-1)
+        return {"probs": scores.softmax(-1).cpu()}
 
 
 def _keeps_logits(model: Any) -> bool:
