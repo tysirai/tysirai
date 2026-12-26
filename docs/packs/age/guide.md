@@ -212,7 +212,7 @@ No age model is trained with TysirAI yet: the models above are existing models, 
 What exists ([training](../../guides/training.md)):
 
 1. The losses `l1` and `mse` read one number per sample and a numeric target such as an age; `cross_entropy` reads class scores, for a model of age classes.
-2. With these losses, the validation after each epoch scores the MAE, and `select: {metric: mae}` keeps the best epoch.
+2. With `l1` or `mse`, the validation after each epoch scores the MAE, and `select: {metric: mae}` keeps the best epoch. With `cross_entropy` it scores the class metrics, so a model of age classes selects by one of them, for example `select: {metric: accuracy}`; a recipe that pairs `mae` with `cross_entropy` is refused.
 3. The folders of a card are splits, so a recipe can name the training folders of one split of Paplham and Franc under `data.train` and a part of them under `data.val`.
 4. A validation split that is the test part of a benchmark is refused unless the recipe says `data.val_on_test: true`, so the epoch is not chosen on the test faces by mistake.
 5. The evaluator refuses a run whose test samples are in the training data named by the model card. With 5 splits, a model trained on the training folders of split `k` must be evaluated on the test set of split `k` only.
