@@ -220,12 +220,15 @@ class Tools:
     def validate(
         self, path: str | None = None, document: dict[str, Any] | None = None
     ) -> dict[str, Any]:
-        """Check a graph without loading any weight: a file under a root, or the document."""
+        """Check a graph without loading any weight: a file under a root, or the document. The
+        components of a stack are held to the rules of `compose`."""
         if (path is None) == (document is None):
             raise ToolError("give either path or document")
         file = self._file(path) if path is not None else None  # a refusal is a tool error
         with _tool_errors():
-            report = service.validate(file if file is not None else dict(document or {}))
+            report = service.validate(
+                file if file is not None else dict(document or {}), guard=self._reference
+            )
         return {"valid": report["valid"], "errors": [self._redact(e) for e in report["errors"]]}
 
     # --- compose ---------------------------------------------------------------------------

@@ -570,3 +570,85 @@ def test_local_folders_refuse_unregistered_code_unless_trusted(
     assert path in imported
     with pytest.raises(UntrustedCodeError, match=re.escape(path)):  # in the stack itself
         compose(classifier_doc)
+
+
+def _filled(detector: str, head: str) -> dict[str, Any]:
+    return {**json.loads(json.dumps(STACK)), "slots": {"detector": detector, "head": head}}
+
+
+def test_a_stack_is_checked_without_weights(parts: dict[str, str]) -> None:
+    from tysirai import service
+
+    for name in parts:
+        (Path(parts[name].removeprefix("file://")) / "model.safetensors").unlink()
+    good = _filled(parts["det2"], parts["head"])
+    report = service.validate(good)
+    assert report["valid"] and report["document"]["nodes"]["det"]["type"] == "graph"  # as given
+    # the errors name the nodes of the stack, not the inlined ones
+    [error] = service.validate(_filled(parts["det2"], parts["words"]))["errors"]
+    assert error.startswith("nodes.head.inputs.x: ") and "cannot feed" in error
+    [error] = service.validate(_filled(parts["det2"], ""))["errors"]
+    assert "the slot 'head' is not filled" in error
+    [error] = service.validate(_filled(parts["det2"], "no name"))["errors"]
+    assert "invalid name 'no name'" in error
+    with pytest.raises(service.NotFoundError, match="absent cannot be read"):
+        service.validate(_filled(parts["det2"], parts["head"] + "-absent"))
+
+
+def test_a_component_with_unregistered_code_is_refused_before_its_import(
+    parts: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.core.registry as registry
+    from tysirai import service
+
+    file = Path(parts["head"].removeprefix("file://")) / "config.json"
+    text = file.read_text(encoding="utf-8")
+    file.write_text(text.replace("composetest.Score@1", "some_package.Score"), encoding="utf-8")
+    monkeypatch.setattr(registry, "import_string", lambda path: pytest.fail(f"imported {path}"))
+    [error] = service.validate(_filled(parts["det2"], parts["head"]))["errors"]
+    assert "nodes.head.source" in error and "some_package.Score" in error
+
+
+def test_the_graph_of_a_hosted_component_is_read_alone(
+    parts: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.api import read_graph
+    from tysirai.hosts.filesystem import FilesystemHost
+
+    host = FilesystemHost("lab", str(tmp_path / "host"))
+    host.publish(Path(parts["head"].removeprefix("file://")), "lab/Head", "v1")
+    monkeypatch.setattr(host, "fetch", lambda resolved: pytest.fail("the whole version is read"))
+    assert list(read_graph("lab/Head@v1", hosts=[host]).nodes) == ["n"]
+
+
+def test_the_args_of_a_component_set_its_public_parameters(tmp_path: Path) -> None:
+    def component(channels: int) -> dict[str, Any]:
+        return {
+            "schema": "graph/1",
+            "inputs": {"x": "features"},
+            "nodes": {
+                "drop": {"type": "torch.nn.Dropout", "args": {"p": 0.5}, "inputs": {"x": "x"}},
+                "fc": {"type": "torch.nn.Linear", "inputs": {"x": "drop:out"},
+                       "args": {"in_features": 3, "out_features": channels}},
+                "head": {"type": "cls.LinearHead@1", "inputs": {"features": "fc:out"},
+                         "args": {"in_features": 4, "num_classes": 2}},
+            },
+            "outputs": {"cls:probs": "head:probs"},
+            "params": {"drop": "drop.p", "width": "fc.out_features"},
+        }  # fmt: skip
+
+    folder = GraphModel(component(4)).save_pretrained(tmp_path / "m")
+
+    def stack(**args: Any) -> dict[str, Any]:
+        node = {"type": "graph", "source": "file://" + folder.as_posix(), "args": args,
+                "inputs": {"x": "x"}}  # fmt: skip
+        return {"schema": "graph/1", "inputs": {"x": "features"}, "nodes": {"m": node},
+                "outputs": {"probs": "m:cls:probs"}}  # fmt: skip
+
+    model = compose(stack(drop=0.0))
+    assert model.document.nodes["m__drop"].args == {"p": 0.0}
+    assert compose(stack()).document.nodes["m__drop"].args == {"p": 0.5}  # the saved value
+    with pytest.raises(GraphError, match=r"nodes\.m\.args: .*\['size'\]; .*\['drop', 'width'\]"):
+        compose(stack(size=1))
+    with pytest.raises(GraphError, match=r"nodes\.m\.args: the weights of the component do not"):
+        compose(stack(width=8))
