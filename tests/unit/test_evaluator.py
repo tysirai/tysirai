@@ -686,8 +686,9 @@ def test_latency_times_one_image_at_a_time(env: dict[str, Any], monkeypatch) -> 
     assert result["mean_power_w"] > 0
     sizes.clear()
     monkeypatch.setattr(latency, "energy_j", lambda device: None)
-    # the warm-up, then 4 ms for 2 images and 4 ms for 1: each image weighs the same
-    clock = iter([0.0, 0.0, 0.0, 0.004, 0.0, 0.004])
+    # the warm-up, an energy reading, 4 ms for 2 images and 4 ms for 1, an energy reading:
+    # each image weighs the same
+    clock = iter([0.0, 0.0, 0.0, 0.0, 0.0, 0.004, 0.0, 0.004, 0.0, 0.0])
     monkeypatch.setattr(latency, "time", SimpleNamespace(perf_counter=lambda: next(clock)))
     result = latency.benchmark_latency(
         env["model"], env["protocol"], n=3, warmup=1, repeats=1, batch_size=2, device="cpu",
