@@ -68,15 +68,21 @@ The same tab draws a model from blocks and layers, and trains it. **New model ex
 2. **Layers**: a short list of `torch.nn` layers with one input and one output. Another
    `torch.nn` layer is written in the file by its path. A layer has no semantic tag, so an output
    of the graph comes from a registered node, such as `cls.LinearHead@1`.
-3. **Shapes**: each output shows its shape for one image of the size given above the canvas. The
-   nodes run without weights and without memory (the `meta` device of PyTorch). A width that does
-   not fit is shown on its node; it holds for this size, so the graph can still be valid. A
-   published model inside the graph, and a node that fetches files, have no shape.
+3. **Shapes**: each output shows its shape and its dtype for inputs of a chosen size. Select the
+   box of the inputs to choose it: the channels, height and width of an image, the length of
+   tokens, or any shape for an input of type `tensor`. The dtype is chosen where the type does
+   not fix it (`tensor`, `features`, `volume`, `audio`); images, faces and videos are `uint8`.
+   The sizes stay in the browser and are not written in the graph. The nodes run without weights
+   and without memory (the `meta` device of PyTorch). A width or a dtype that does not fit is
+   shown on its node; it holds for these inputs, so the graph can still be valid. A published
+   model inside the graph, and a node that fetches files, have no shape.
 4. **Train**: choose a dataset with a local copy (`tysirai data scan`), its splits, the target,
-   the loss and the settings, and press **Start training**. The server writes `graph.json` and
-   `recipe.json` to `<home>/designs/<id>/` (`TYSIRAI_HOME`, default `~/.tysirai`) and starts a job; it needs the `train` extra. The
-   weights start from random values. For pretrained weights, augmentation or several seeds, add
-   them to the recipe file ([training](training.md)) and run `tysirai train`.
+   the loss and the settings, and press **Start training**. **Precision** is that of the recipe:
+   `fp16` and `bf16` train in mixed precision. The server writes `graph.json` and `recipe.json`
+   to `<home>/designs/<id>/` (`TYSIRAI_HOME`, default `~/.tysirai`) and starts a job; it needs
+   the `train` extra. The weights start from random values. For pretrained weights, augmentation
+   or several seeds, add them to the recipe file ([training](training.md)) and run
+   `tysirai train`.
 5. **Use**: the trained model has a `file://` name, which `tysirai evaluate` and the palette take.
 
 ## 4. My modules
@@ -99,7 +105,7 @@ example a convolution, a normalization and an activation.
 
 A design names a module as `module://block@v1` ([graph format](../reference/graph-format.md),
 Section 9.2). The page does not delete modules: a design that uses a deleted one is not valid any
-more. While a module is on the canvas, the shapes are not shown for an input of type `tensor`.
+more.
 
 ## 5. The HTTP API
 
@@ -146,7 +152,8 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
 
 7. The Design tab uses `GET /api/nodes` (the node types, with ports and arguments),
    `POST /api/design` (the errors of a graph and the ports of its nodes, also of an unfinished
-   graph) and `POST /api/design/run` (`document`, and `image` as base64 text).
+   graph; with `inputs`, `{"images": {"shape": [3, 224, 224]}}`, also the shapes and dtypes of
+   their outputs) and `POST /api/design/run` (`document`, and `image` as base64 text).
 
 ## 6. Another machine
 

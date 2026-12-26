@@ -173,10 +173,6 @@ LAYERS = (
 """The `torch.nn` layers that the Design tab lists; a graph may name any other one."""
 
 
-MAX_SIDE = 4096
-"""Largest height or width of the image of a shape preview."""
-
-
 def nodes_list() -> dict[str, Any]:
     """The node types for the Design tab: `nodes`, the registered ones and the `LAYERS`, with
     their ports, arguments, taxonomy role and first line of documentation, and `inputs`, the
@@ -186,6 +182,7 @@ def nodes_list() -> dict[str, Any]:
 
     from tysirai.core.graph import input_types
     from tysirai.core.registry import REGISTRY, RegistryError
+    from tysirai.core.shapes import DTYPES, input_spec
 
     nodes = []
     for text in [*REGISTRY.names(), *(f"torch.nn.{name}" for name in LAYERS)]:
@@ -219,7 +216,8 @@ def nodes_list() -> dict[str, Any]:
                 "args": args,
             }
         )
-    return {"nodes": nodes, "inputs": sorted(input_types())}
+    inputs = {name: input_spec(name) for name in sorted(input_types())}
+    return {"nodes": nodes, "inputs": inputs, "dtypes": list(DTYPES)}
 
 
 def _ports(ports: Any) -> dict[str, dict[str, Any]]:
@@ -227,12 +225,16 @@ def _ports(ports: Any) -> dict[str, dict[str, Any]]:
 
 
 def design(
-    document: dict[str, Any], size: tuple[int, int] | None = None, *, part: bool = False
+    document: dict[str, Any],
+    inputs: dict[str, dict[str, Any]] | None = None,
+    *,
+    part: bool = False,
 ) -> dict[str, Any]:
     """A graph that is being drawn: `valid` and `errors`, as `validate` gives them, and `nodes`,
     the ports of each node. The ports are given for an unfinished graph too. `valid` is null
-    when a component cannot be read (offline, or not found). With `size`, the height and width
-    of an image, a node has `shapes`, its output shapes for it, and `note`, what does not fit
+    when a component cannot be read (offline, or not found). With `inputs`, the
+    `shape` (without the batch) and the `dtype` of the graph inputs by name, a node has
+    `shapes` and `dtypes`, those of its outputs, and `note`, what does not fit
     (`tysirai.core.shapes`). `part` is for a module that is being edited: its outputs need no
     semantic tag. A valid graph with modules has `flat`, the graph without them."""
     try:
@@ -246,8 +248,8 @@ def design(
         str(name): _node_ports(spec, slots)
         for name, spec in (nodes.items() if isinstance(nodes, dict) else ())
     }
-    if size is not None:
-        for name, seen in _shapes(document, size).items():
+    if inputs is not None:
+        for name, seen in _shapes(document, inputs).items():
             ports[name].update(seen)
     answer = {"valid": valid, "errors": errors, "nodes": ports}
     if valid and '"module://' in json.dumps(document):
@@ -263,7 +265,9 @@ def _flat(document: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     return expand(load_document(document))
 
 
-def _shapes(document: dict[str, Any], size: tuple[int, int]) -> dict[str, dict[str, Any]]:
+def _shapes(
+    document: dict[str, Any], inputs: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
     """The shape preview of a graph that names trusted types only; nothing for another."""
     from tysirai.core.graph import GraphError
     from tysirai.core.model import untrusted_types
@@ -272,16 +276,19 @@ def _shapes(document: dict[str, Any], size: tuple[int, int]) -> dict[str, dict[s
     from tysirai.core.shapes import preview
     from tysirai.modules import is_module, part
 
-    if not all(1 <= side <= MAX_SIDE for side in size):
-        raise UsageError(f"size: height and width from 1 to {MAX_SIDE}")
     try:  # a graph without an output yet has shapes too
         doc = parse_document({**document, "outputs": document.get("outputs") or {"y": "x:y"}})
         parts = {name: part(name, spec) for name, spec in doc.nodes.items() if is_module(spec)}
         if any(untrusted_types(d) for d in (doc, *parts.values())):
             return {}
-        return preview(doc, size, parts)
     except (SchemaError, GraphError, RegistryError, ImportError):  # the errors of `validate` say it
         return {}
+    try:
+        return preview(doc, inputs, parts)
+    except (SchemaError, GraphError, RegistryError, ImportError):
+        return {}
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
 
 
 def _node_ports(spec: Any, slots: dict[str, Any]) -> dict[str, Any]:

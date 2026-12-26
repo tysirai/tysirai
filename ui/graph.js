@@ -147,11 +147,35 @@ export function groups(nodes) {
   return Object.entries(found).sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
 }
 
+// --- the sizes of the inputs, for the shape preview ---------------------------------------
+const START = { video: [16, 3, 224, 224], volume: [1, 64, 128, 128], features: [512], tokens: [128], audio: [16000] };
+const DIMS = { C: ["channels", [1, 3, 4]], H: ["height", [32, 64, 112, 224, 256, 384, 512]], W: ["width", [32, 64, 112, 224, 256, 384, 512]], T: ["length", [16, 32, 64, 128, 256, 512]], D: ["dimension", [128, 256, 512, 768, 1024, 2048]] };
+const SPECIAL = { "video.T": ["frames", [8, 16, 32, 64]], "volume.D": ["depth", [32, 64, 128]], "audio.T": ["samples", [16000, 32000, 48000]] };
+
+// the name of a dimension of an input type, and its common values
+export const dimension = (type, dim) => SPECIAL[`${type}.${dim}`] || DIMS[dim] || [dim, []];
+
+// the shape and dtype of each input of the graph: what was chosen for it while it has this type,
+// or a usual size. `kinds` describes the input types; a type that is not a tensor has none.
+export function given(doc, sizes, kinds) {
+  const all = {};
+  for (const [name, type] of Object.entries(doc.inputs)) {
+    const kind = kinds[type], own = sizes[name]?.type === type ? sizes[name] : {};
+    if (kind) all[name] = { shape: own.shape || START[type] || (kind.dims ? kind.dims.map((d) => (typeof d === "number" ? d : { C: 3, H: 224, W: 224 }[d] ?? 16)) : [3, 224, 224]), dtype: kind.dtype || own.dtype || "float32" };
+  }
+  return all;
+}
+
+export function shape(text) {  // "3, 224, 224" or "3x224x224"; null when it is not a shape
+  const all = text.trim().split(/\s*[,x\s]\s*/).map(Number);
+  return all.length <= 8 && all.every((v) => Number.isInteger(v) && v >= 1 && v <= 2 ** 20) ? all : null;
+}
+
 export function recipe(f) {  // the fields of the training form, as a recipe/1 without its model
   const number = (text) => (text.trim() && !Number.isNaN(+text) ? +text : text);  // the server names a wrong value
   const part = (split) => [{ dataset: f.dataset, split }];
   return {
     data: { train: part(f.split), ...(f.val ? { val: part(f.val) } : {}), media: "image", target: f.target, ...(f.resize.trim() ? { resize: f.resize.split(",").map(number) } : {}) },
-    loss: { type: f.loss, logits: f.logits }, optimizer: { name: f.optimizer, lr: number(f.lr) }, epochs: number(f.epochs), batch_size: number(f.batch_size),
+    loss: { type: f.loss, logits: f.logits }, optimizer: { name: f.optimizer, lr: number(f.lr) }, epochs: number(f.epochs), batch_size: number(f.batch_size), precision: f.precision,
   };
 }

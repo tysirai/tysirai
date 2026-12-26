@@ -64,11 +64,22 @@ test("the palette puts layers, backbones and heads first", () => {
   assert.deepEqual(g.groups(nodes).map(([k]) => k), ["layers", "backbone", "head", "decoder", "other nodes"]);
 });
 
+test("each input has the size of its type, or the one chosen for it", () => {
+  const kinds = { image: { dims: ["C", "H", "W"], dtype: "uint8" }, tensor: { dims: null, dtype: null }, features: { dims: ["D"], dtype: null }, text: null, odd: { dims: ["N", 4], dtype: "int64" } };
+  const doc = { inputs: { a: "image", b: "tensor", c: "text", d: "features", e: "odd" } };
+  assert.deepEqual(g.given(doc, {}, kinds), { a: { shape: [3, 224, 224], dtype: "uint8" }, b: { shape: [3, 224, 224], dtype: "float32" }, d: { shape: [512], dtype: "float32" }, e: { shape: [16, 4], dtype: "int64" } });
+  const sizes = { a: { type: "tensor", shape: [7] }, b: { type: "tensor", shape: [64, 28, 28], dtype: "float16" }, d: { type: "features", dtype: "bool" } };
+  const now = g.given(doc, sizes, kinds);  // the size chosen for another type of `a` is not used
+  assert.deepEqual([now.a.shape, now.b, now.d], [[3, 224, 224], { shape: [64, 28, 28], dtype: "float16" }, { shape: [512], dtype: "bool" }]);
+  assert.deepEqual([g.shape("64, 28,28"), g.shape("3x32x32"), g.shape("8"), g.shape(""), g.shape("0"), g.shape("a, 2"), g.shape("2.5")], [[64, 28, 28], [3, 32, 32], [8], null, null, null, null]);
+  assert.deepEqual([g.dimension("video", "T")[0], g.dimension("tokens", "T")[0], g.dimension("odd", "N")], ["frames", "length", ["N", []]]);
+});
+
 test("the training form gives a recipe", () => {
-  const form = { dataset: "a/B@v1", split: "train", val: "", target: "label", loss: "cross_entropy", logits: "head:logits", resize: "32, 48", epochs: "2", batch_size: "8", lr: "1e-3", optimizer: "adam" };
+  const form = { dataset: "a/B@v1", split: "train", val: "", target: "label", loss: "cross_entropy", logits: "head:logits", resize: "32, 48", epochs: "2", batch_size: "8", lr: "1e-3", optimizer: "adam", precision: "bf16" };
   const made = g.recipe(form);
   assert.deepEqual(made.data, { train: [{ dataset: "a/B@v1", split: "train" }], media: "image", target: "label", resize: [32, 48] });
-  assert.deepEqual([made.epochs, made.batch_size, made.optimizer], [2, 8, { name: "adam", lr: 0.001 }]);
+  assert.deepEqual([made.epochs, made.batch_size, made.optimizer, made.precision], [2, 8, { name: "adam", lr: 0.001 }, "bf16"]);
   assert.equal(g.recipe({ ...form, resize: "", epochs: "many", val: "test" }).epochs, "many");
 });
 
