@@ -105,6 +105,7 @@ def validate(
     *,
     trust_code: bool = False,
     guard: Callable[[str], None] | None = None,
+    part: bool = False,
 ) -> dict[str, Any]:
     """Check a graph without loading any weight, given by its file or as the document:
     `valid`, `errors`, and `document`, the document migrated to the current schema when it is
@@ -112,11 +113,14 @@ def validate(
 
     The components of a stack are read by their graph alone; one that cannot be read (offline,
     or not found) is a service error, since the stack is then neither valid nor invalid.
-    `guard` is called with the name of each component before it is read, and may refuse it."""
+    `guard` is called with the name of each component before it is read, and may refuse it; with
+    a guard, the modules of this machine (`tysirai.modules`) are not read. The outputs of a
+    `part` of a graph (a module) may have no semantic tag."""
     from tysirai.core.compose import check_stack
     from tysirai.core.graph import Graph, GraphError
     from tysirai.core.schema import SchemaError, parse_document, read_raw
     from tysirai.core.schema.migrate import migrate
+    from tysirai.modules import expand
 
     given = isinstance(file, dict)
     source = "document" if given else str(file)
@@ -124,13 +128,15 @@ def validate(
         raw = dict(file) if isinstance(file, dict) else read_raw(file)
         migrated, _ = migrate(raw, source=source)
         doc = parse_document(migrated, source=source)
-        refused = _untrusted(doc, trust_code)
+        flat = doc if guard is not None else expand(doc)[0]
+        refused = _untrusted(flat, trust_code)
         if refused:
             return {"file": source, "valid": False, "errors": [refused], "document": None}
-        if any(spec.type == "graph" for spec in doc.nodes.values()):
-            check_stack(doc, functools.partial(_component, guard=guard), trust_code=trust_code)
+        if any(spec.type == "graph" for spec in flat.nodes.values()):
+            opened = functools.partial(_component, guard=guard)
+            check_stack(flat, opened, trust_code=trust_code, part=part)
         else:
-            Graph.build(doc)
+            Graph.build(flat, part=part)
     except (SchemaError, GraphError) as exc:
         return {"file": source, "valid": False, "errors": list(exc.errors), "document": None}
     except OSError as exc:
@@ -220,14 +226,17 @@ def _ports(ports: Any) -> dict[str, dict[str, Any]]:
     return {k: {"type": p.describe(), "optional": p.optional} for k, p in ports.items()}
 
 
-def design(document: dict[str, Any], size: tuple[int, int] | None = None) -> dict[str, Any]:
+def design(
+    document: dict[str, Any], size: tuple[int, int] | None = None, *, part: bool = False
+) -> dict[str, Any]:
     """A graph that is being drawn: `valid` and `errors`, as `validate` gives them, and `nodes`,
     the ports of each node. The ports are given for an unfinished graph too. `valid` is null
     when a component cannot be read (offline, or not found). With `size`, the height and width
     of an image, a node has `shapes`, its output shapes for it, and `note`, what does not fit
-    (`tysirai.core.shapes`)."""
+    (`tysirai.core.shapes`). `part` is for a module that is being edited: its outputs need no
+    semantic tag. A valid graph with modules has `flat`, the graph without them."""
     try:
-        report = validate(document)
+        report = validate(document, part=part)
         valid, errors = report["valid"], report["errors"]
     except ServiceError as exc:
         valid, errors = None, [str(exc)]
@@ -240,22 +249,38 @@ def design(document: dict[str, Any], size: tuple[int, int] | None = None) -> dic
     if size is not None:
         for name, seen in _shapes(document, size).items():
             ports[name].update(seen)
-    return {"valid": valid, "errors": errors, "nodes": ports}
+    answer = {"valid": valid, "errors": errors, "nodes": ports}
+    if valid and '"module://' in json.dumps(document):
+        answer["flat"] = _flat(document)[0].to_dict()
+    return answer
+
+
+def _flat(document: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+    """A valid document without its modules, and the graph of each module node."""
+    from tysirai.core.schema import load_document
+    from tysirai.modules import expand
+
+    return expand(load_document(document))
 
 
 def _shapes(document: dict[str, Any], size: tuple[int, int]) -> dict[str, dict[str, Any]]:
     """The shape preview of a graph that names trusted types only; nothing for another."""
+    from tysirai.core.graph import GraphError
     from tysirai.core.model import untrusted_types
     from tysirai.core.registry import RegistryError
     from tysirai.core.schema import SchemaError, parse_document
     from tysirai.core.shapes import preview
+    from tysirai.modules import is_module, part
 
     if not all(1 <= side <= MAX_SIDE for side in size):
         raise UsageError(f"size: height and width from 1 to {MAX_SIDE}")
     try:  # a graph without an output yet has shapes too
         doc = parse_document({**document, "outputs": document.get("outputs") or {"y": "x:y"}})
-        return {} if untrusted_types(doc) else preview(doc, size)
-    except (SchemaError, RegistryError, ImportError):  # the errors of `validate` say it
+        parts = {name: part(name, spec) for name, spec in doc.nodes.items() if is_module(spec)}
+        if any(untrusted_types(d) for d in (doc, *parts.values())):
+            return {}
+        return preview(doc, size, parts)
+    except (SchemaError, GraphError, RegistryError, ImportError):  # the errors of `validate` say it
         return {}
 
 
@@ -265,7 +290,8 @@ def _node_ports(spec: Any, slots: dict[str, Any]) -> dict[str, Any]:
     from tysirai.core.graph import Graph, GraphError
     from tysirai.core.model import untrusted_types
     from tysirai.core.registry import REGISTRY, RegistryError
-    from tysirai.core.schema import SchemaError, parse_document
+    from tysirai.core.schema import NodeSpec, SchemaError, parse_document
+    from tysirai.modules import is_module, part
 
     unknown = {"known": False, "inputs": {}, "outputs": {}}
     if not isinstance(spec, dict):
@@ -274,12 +300,15 @@ def _node_ports(spec: Any, slots: dict[str, Any]) -> dict[str, Any]:
         if spec.get("type") == "graph":
             slot = re.fullmatch(r"\$\{(\w+)\}", str(spec.get("source", "")))
             source = slots.get(slot[1]) if slot else spec.get("source")
-            part = _component(str(source or ""), None)
-            if untrusted_types(part):
+            used = NodeSpec(type="graph", source=str(source or "?"), args=spec.get("args") or {})
+            if is_module(used):
+                return _module_ports(part("n", used))
+            inner = _component(str(source or ""), None)
+            if untrusted_types(inner):
                 return unknown
-            graph = Graph.build(part)
-            inputs = {k: graph.input_port(k)[0] for k in part.inputs}
-            outputs = {k: graph.output_port(ref) for k, ref in part.outputs.items()}
+            graph = Graph.build(inner)
+            inputs = {k: graph.input_port(k)[0] for k in inner.inputs}
+            outputs = {k: graph.output_port(ref) for k, ref in inner.outputs.items()}
         else:  # alone in a document, so that the schema and the trust rule are the usual ones
             alone = parse_document(
                 {
@@ -298,6 +327,75 @@ def _node_ports(spec: Any, slots: dict[str, Any]) -> dict[str, Any]:
     except (KeyError, TypeError, ValueError):  # arguments that do not fit yet
         return unknown
     return {"known": True, "inputs": _ports(inputs), "outputs": _ports(outputs)}
+
+
+def _module_ports(inner: Any) -> dict[str, Any]:
+    """The ports of a module: those of its nodes that read its inputs and give its outputs."""
+    nodes = {name: _node_ports(spec.model_dump(), {}) for name, spec in inner.nodes.items()}
+    blank = {"type": "", "optional": False}
+    inputs = {k: {"type": kind, "optional": False} for k, kind in inner.inputs.items()}
+    for name, spec in inner.nodes.items():
+        for port, ref in spec.inputs.items():
+            if ref in inputs and port in nodes[name]["inputs"]:
+                inputs[ref] = {**nodes[name]["inputs"][port], "optional": False}
+    outputs = {}
+    for public, ref in inner.outputs.items():
+        name, _, port = ref.partition(":")
+        outputs[public] = nodes[name]["outputs"].get(port, blank)
+    return {"known": True, "inputs": inputs, "outputs": outputs}
+
+
+def modules_list() -> list[dict[str, Any]]:
+    """The modules of this machine: their versions, and the source, documentation and settings
+    (with their default values) of the latest one. A file that cannot be read has `error`."""
+    from tysirai import modules
+
+    rows: list[dict[str, Any]] = []
+    base = modules.root()
+    for folder in sorted(base.iterdir()) if base.is_dir() else ():
+        if not (numbers := modules.versions(folder.name)):
+            continue
+        row: dict[str, Any] = {"name": folder.name, "versions": numbers}
+        row["source"] = f"{modules.SCHEME}{folder.name}@v{numbers[-1]}"
+        try:
+            module = modules.read(row["source"])
+            row.update(doc=module.doc, settings=module.defaults())
+        except modules.ModuleError as exc:
+            row["error"] = str(exc)
+        rows.append(row)
+    return rows
+
+
+def module_get(name: str, version: int) -> dict[str, Any]:
+    """One version of a module: its file, and `defaults`, the values of its settings."""
+    from tysirai import modules
+
+    try:
+        module = modules.read(f"{modules.SCHEME}{name}@v{version}")
+    except modules.ModuleError as exc:
+        raise NotFoundError(str(exc)) from exc
+    return {**module.to_dict(), "source": module.source, "defaults": module.defaults()}
+
+
+def module_save(
+    name: str, graph: dict[str, Any], settings: dict[str, list[str]], doc: str = ""
+) -> dict[str, Any]:
+    """Save a graph as the next version of a module (`tysirai.modules`); returns it as
+    `module_get`. The slots are filled by their models; parameters and runtime are left out."""
+    from tysirai import modules
+    from tysirai.core.schema import load_document
+
+    report = validate(graph, part=True)
+    if not report["valid"]:
+        raise UsageError("the module is not valid", report["errors"])
+    document = load_document(graph)
+    for spec in document.nodes.values():
+        if slot := re.fullmatch(r"\$\{(\w+)\}", spec.source or ""):
+            spec.source = document.slots[slot[1]]
+    kept = document.model_copy(update={"slots": {}, "params": {}, "runtime": None, "task": None})
+    with _raised(usage=(modules.ModuleError,), failed=(OSError,)):
+        saved = modules.write(name, kept, settings, doc)
+    return module_get(saved.name, saved.version)
 
 
 def run_image(
@@ -741,13 +839,14 @@ def train(
 def save_design(document: dict[str, Any], recipe: dict[str, Any]) -> dict[str, str]:
     """Write a drawn graph and the recipe that trains it into a new folder
     `<home>/designs/<id>/` (`TYSIRAI_HOME`): `graph.json` and `recipe.json`. `recipe` is a
-    `recipe/1` without `recipe` and `model`. Returns the arguments of `train`: `recipe`, and
-    `out`, a folder beside it."""
+    `recipe/1` without `recipe` and `model`. The modules of the graph are inlined. Returns
+    the arguments of `train`: `recipe`, and `out`, a folder beside it."""
     from datetime import UTC, datetime
     from uuid import uuid4
 
     from pydantic import ValidationError
 
+    from tysirai.core.compose import resolve
     from tysirai.core.graph import Graph
     from tysirai.hosts.config import home
 
@@ -756,7 +855,8 @@ def save_design(document: dict[str, Any], recipe: dict[str, Any]) -> dict[str, s
     report = validate(document)
     if not report["valid"]:
         raise UsageError("the graph is not valid", report["errors"])
-    if any(spec["type"] == "graph" for spec in document["nodes"].values()):
+    flat, parts = _flat(document)
+    if any(spec.type == "graph" for spec in flat.nodes.values()):
         raise UsageError(
             "a graph with a published model inside is not trained; draw it from blocks and layers"
         )
@@ -772,12 +872,17 @@ def save_design(document: dict[str, Any], recipe: dict[str, Any]) -> dict[str, s
     except ValidationError as exc:
         problems = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()]
         raise UsageError("the recipe is not valid", problems) from exc
-    node, _, port = parsed.loss.logits.partition(":")
-    nodes = Graph.build(document).nodes
+    logits = resolve(parsed.loss.logits, parts)  # an output of a module is that of a node inside
+    node, _, port = (logits or "").partition(":")
+    nodes = Graph.build(flat.to_dict()).nodes
     if node not in nodes or port not in nodes[node].outputs:
-        raise UsageError(f"loss.logits: the graph has no output {node}:{port}")
+        raise UsageError(f"loss.logits: the graph has no output {parsed.loss.logits}")
+    whole["loss"] = {**whole["loss"], "logits": logits}
     folder.mkdir(parents=True)
-    for name, content in (("graph.json", document), ("recipe.json", whole)):
+    for name, content in (
+        ("graph.json", flat.to_dict() if parts else document),
+        ("recipe.json", whole),
+    ):
         (folder / name).write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
     return {"recipe": str(folder / "recipe.json"), "out": str(folder / "train")}
 

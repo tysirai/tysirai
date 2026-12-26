@@ -71,3 +71,32 @@ test("the training form gives a recipe", () => {
   assert.deepEqual([made.epochs, made.batch_size, made.optimizer], [2, 8, { name: "adam", lr: 0.001 }]);
   assert.equal(g.recipe({ ...form, resize: "", epochs: "many", val: "test" }).epochs, "many");
 });
+
+const chain = () => ({
+  schema: "graph/1", inputs: { images: "image" },
+  nodes: { pre: { type: "cls.ImagePreprocess@1", inputs: { images: "images" } }, conv: { type: "torch.nn.Conv2d", inputs: { x: "pre:pixels" } }, act: { type: "torch.nn.ReLU", inputs: { x: "conv:out" } }, head: { type: "cls.LinearHead@1", inputs: { features: "act:out" } } },
+  outputs: { y: "head:logits" },
+});
+const drawnBy = { pre: { inputs: { images: { type: "Tensor(B, 3, H, W) uint8 [image]" } }, outputs: { pixels: {} } }, conv: { inputs: { x: { type: "Tensor(B, ...)" } }, outputs: { out: {} } }, act: { inputs: { x: {} }, outputs: { out: {} } }, head: { inputs: { features: {} }, outputs: { logits: {}, probs: { optional: true } } } };
+
+test("nodes become a module and its node takes their place", () => {
+  const doc = chain(), made = g.extract(doc, ["conv", "act"], drawnBy, ["image"]);
+  assert.deepEqual([made.graph.inputs, made.graph.outputs, made.bind], [{ x: "tensor" }, { out: "act:out" }, { x: "pre:pixels" }]);
+  assert.equal(made.graph.nodes.conv.inputs.x, "x");
+  const name = g.replace(doc, ["conv", "act"], made, "module://block@v2");
+  assert.deepEqual(doc.nodes[name], { type: "graph", source: "module://block@v2", inputs: { x: "pre:pixels" } });
+  assert.deepEqual([Object.keys(doc.nodes), doc.nodes.head.inputs.features], [["pre", "head", name], `${name}:out`]);
+  assert.deepEqual(g.moduleOf(doc.nodes[name]), { name: "block", version: 2 });
+});
+
+test("a module of the ends of a graph has their inputs and outputs", () => {
+  const doc = chain();
+  assert.deepEqual(g.extract(doc, ["pre"], drawnBy, ["image"]).graph.inputs, { images: "image" });
+  delete doc.outputs.y;
+  assert.deepEqual(g.extract(doc, ["head"], drawnBy, []).graph.outputs, { logits: "head:logits" });
+});
+
+test("settings are grouped by name, and an error inside a module goes to its node", () => {
+  assert.deepEqual(g.bySetting({ "a.x": "width", "b.y": " width ", "b.z": "" }), { width: ["a.x", "b.y"] });
+  assert.deepEqual(Object.keys(g.byBox(["nodes.conv__inner.args: wrong"], chain())), ["conv"]);
+});

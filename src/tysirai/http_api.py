@@ -20,6 +20,7 @@
    a graph and the ports of its nodes, `POST /api/design/run` starts a job that runs the graph
    on an uploaded image; the image is deleted when the job ends. `POST /api/design/train` writes
    the graph and a recipe to `<home>/designs/` and starts a job that trains it.
+   `/api/modules` lists, gives and saves the modules of this machine (`tysirai.modules`).
 
 Built on: FastAPI, uvicorn (the `api` extra).
 """
@@ -90,6 +91,17 @@ class Drawn(Design):
     """A graph, and the height and width of the image of its shape preview."""
 
     size: tuple[int, int] | None = None
+    part: bool = False
+    """The graph is a module that is being edited."""
+
+
+class NewModule(BaseModel):
+    """A graph to save as the next version of a module, and the arguments of its settings."""
+
+    name: str
+    graph: dict[str, Any]
+    settings: dict[str, list[str]] = {}
+    doc: str = ""
 
 
 class DesignTraining(Design):
@@ -244,7 +256,19 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
 
     @app.post("/api/design")
     def design(body: Drawn) -> Any:
-        return service.design(body.document, body.size)
+        return service.design(body.document, body.size, part=body.part)
+
+    @app.get("/api/modules")
+    def modules() -> Any:
+        return service.modules_list()
+
+    @app.get("/api/modules/{name}/{version}")
+    def module(name: str, version: int) -> Any:
+        return service.module_get(name, version)
+
+    @app.post("/api/modules", status_code=201)
+    def save_module(body: NewModule) -> Any:
+        return service.module_save(body.name, body.graph, body.settings, body.doc)
 
     @app.post("/api/design/train", status_code=202)
     def design_train(body: DesignTraining) -> Any:

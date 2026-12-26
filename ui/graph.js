@@ -47,6 +47,55 @@ export function addModel(doc, model) {  // in a slot, so it can be replaced from
   doc.nodes[name] = { type: "graph", source: `\${${name}}`, inputs: {} };
   return name;
 }
+const MODULE = /^module:\/\/([a-z][a-z0-9_-]*)@v(\d+)$/;
+export function moduleOf(spec) {  // { name, version } of a node that uses a module, or null
+  const m = spec?.type === "graph" && MODULE.exec(spec.source || "");
+  return m ? { name: m[1], version: +m[2] } : null;
+}
+export function addModule(doc, source) {  // not in a slot: a module is a structure, not a trained model
+  const name = free(MODULE.exec(source)[1], { ...doc.nodes, ...doc.inputs });
+  doc.nodes[name] = { type: "graph", source, inputs: {} };
+  return name;
+}
+
+// The nodes `names` as a graph of their own: `graph`, what feeds its inputs (`bind`), and the name
+// of each output by "node:port" (`out`). `boxes` are the drawn nodes, with their ports.
+export function extract(doc, names, boxes, inputTypes) {
+  const inside = new Set(names), nodes = {}, inputs = {}, bind = {}, given = {}, out = {}, outputs = {};
+  for (const n of names) {
+    nodes[n] = structuredClone(doc.nodes[n]);
+    if (nodes[n].type === "graph") nodes[n].source = modelOf(doc, nodes[n]);
+  }
+  for (const l of links(doc)) if (inside.has(l.to) && !inside.has(l.from)) {
+    const ref = join(l.from, l.fromPort);
+    if (!(ref in given)) {  // one input for each value that comes from outside
+      const name = given[ref] = free(l.toPort, { ...inputs, ...nodes }), tag = /\[([\w.]+)\]/.exec(boxes[l.to]?.inputs[l.toPort]?.type || "")?.[1];
+      inputs[name] = inputTypes.includes(tag) ? tag : "tensor"; bind[name] = ref;
+    }
+    nodes[l.to].inputs[l.toPort] = given[ref];
+  }
+  const add = (ref, port) => { if (!(ref in out)) { out[ref] = port in outputs ? free(ref, outputs) : port; outputs[out[ref]] = ref; } };
+  for (const l of links(doc)) if (inside.has(l.from) && !inside.has(l.to)) add(join(l.from, l.fromPort), l.fromPort);
+  if (!Object.keys(outputs).length) {  // nothing reads them yet: the outputs that no node inside reads
+    const read = new Set(links(doc).map((l) => join(l.from, l.fromPort)));
+    for (const n of names) for (const [port, p] of Object.entries(boxes[n]?.outputs || {})) if (!p.optional && !p.missing && !read.has(join(n, port))) add(join(n, port), port);
+  }
+  return { graph: { schema: "graph/1", inputs, nodes, outputs }, bind, out };
+}
+export function replace(doc, names, made, source) {  // the nodes `names` become one node of the module
+  const outside = links(doc).filter((l) => names.includes(l.from) && !names.includes(l.to));
+  for (const n of names) removeNode(doc, n);
+  const name = addModule(doc, source);
+  doc.nodes[name].inputs = { ...made.bind };
+  for (const l of outside) connect(doc, name, made.out[join(l.from, l.fromPort)], l.to, l.toPort);
+  return name;
+}
+export function bySetting(names) {  // { "node.arg": setting } to { setting: ["node.arg"] }
+  const found = {};
+  for (const [ref, name] of Object.entries(names)) if (name.trim()) (found[name.trim()] ??= []).push(ref);
+  return found;
+}
+
 export function setModel(doc, name, model) {
   const slot = slotOf(doc.nodes[name]);
   if (slot) (doc.slots ??= {})[slot] = model; else doc.nodes[name].source = model;
@@ -73,7 +122,8 @@ export function byBox(errors, doc) {
   const found = {};
   for (const text of errors) {
     const name = /^nodes\.(\w+)/.exec(text)?.[1];
-    const box = name && name in doc.nodes ? name : /^outputs\b/.test(text) ? OUT : /^inputs\b/.test(text) ? IN : "";
+    const inner = name && Object.keys(doc.nodes).find((n) => name === n || name.startsWith(n + "__"));  // a node inside a module
+    const box = inner ? (name in doc.nodes ? name : inner) : /^outputs\b/.test(text) ? OUT : /^inputs\b/.test(text) ? IN : "";
     (found[box] ??= []).push(text);
   }
   return found;

@@ -161,15 +161,17 @@ def build(
 ) -> GraphModel:
     """A model from a graph document (a file or a mapping). Its sub-graph nodes (stacks of
     published components) are loaded with `load` and inlined, and `slots`
-    fills or replaces the components named by the slots of the document.
+    fills or replaces the components named by the slots of the document. Its modules
+    (`tysirai.modules`) are inlined first.
 
     Unless `trust_code=True`, the document and every component may name only registered node
     types and plain `torch.nn` classes (`UntrustedCodeError` otherwise).
     """
     from tysirai.core.compose import compose
     from tysirai.core.schema import load_document
+    from tysirai.modules import expand
 
-    doc = load_document(source if not isinstance(source, Mapping) else dict(source))
+    doc, _ = expand(load_document(source if not isinstance(source, Mapping) else dict(source)))
     return compose(
         doc,
         lambda name: load(name, hosts=hosts, trust_code=trust_code),

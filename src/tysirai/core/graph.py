@@ -106,10 +106,13 @@ class Graph:
         cls,
         source: GraphDocument | str | Path | Mapping[str, Any],
         registry: Registry | None = None,
+        *,
+        part: bool = False,
     ) -> Graph:
-        """Load, bind and validate a graph. Raises `GraphError` listing every problem."""
+        """Load, bind and validate a graph. Raises `GraphError` listing every problem. The
+        outputs of a `part` of a graph (a module) may have no semantic tag."""
         doc = source if isinstance(source, GraphDocument) else load_document(source)
-        return _Builder(doc, registry or REGISTRY).run()
+        return _Builder(doc, registry or REGISTRY, part).run()
 
     def accepts_ragged(self, name: str) -> bool:
         """True if every node input bound to the graph input `name` accepts a list of items
@@ -229,8 +232,9 @@ class Graph:
 
 
 class _Builder:
-    def __init__(self, doc: GraphDocument, registry: Registry) -> None:
+    def __init__(self, doc: GraphDocument, registry: Registry, part: bool = False) -> None:
         self.doc = doc
+        self.part = part
         self.registry = registry
         self.errors: list[str] = []
         self.nodes: dict[str, BoundNode] = {}
@@ -419,7 +423,7 @@ class _Builder:
             if src is None:
                 continue
             port = src[0]
-            if not port.semantic:
+            if not port.semantic and not self.part:
                 self.err(
                     f"outputs.{public}: {ref} has no semantic tag; graph outputs must be tagged "
                     "so that metrics and sinks know what they are"
