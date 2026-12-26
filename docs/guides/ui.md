@@ -41,7 +41,8 @@ example** opens `examples/stacks/face_age.json`.
    server). A model is placed in a slot, so it can be replaced later.
 2. **Link**: drag from an output to an input, or choose the source of each input in the panel of
    the node. An output dragged to `+ new output` becomes an output of the graph. Select a link or
-   a node and press Backspace to remove it.
+   a node and press Backspace or Delete to remove it. With the keyboard, Tab reaches a node and
+   Enter shows its settings.
 3. **Change**: select a node to rename it, replace its model, or set its arguments (JSON values;
    an empty field is the default). A replaced model that lacks a port keeps the link, on a port
    in the warning color.
