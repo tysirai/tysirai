@@ -257,6 +257,14 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     lines = (run.path / "predictions" / "test.jsonl").read_text(encoding="utf-8").splitlines()
     first = json.loads(lines[0])
     assert isinstance(first["label"], int) and len(first["prediction"]) == 3
+    from tysirai.eval.latency import benchmark_latency  # #699: a classification protocol
+
+    timed = benchmark_latency(
+        model, spec, n=4, warmup=1, repeats=1, batch_size=2, device="cpu", catalogs=[catalog]
+    )
+    assert timed["dataset"] == "test" and timed["batch_size"] == 2 and timed["failures"] == 0
+    assert timed["ms_per_image_median"] > 0 and timed["images_per_second"] > 0
+    assert "word_accuracy" not in timed and "ms_per_crop_mean" not in timed
 
     # the board: the metric is computed again on sample resamples
     from tysirai.models.cards import ModelCard

@@ -9,6 +9,7 @@
    "--port"
   ],
   "benchmark-latency": [
+   "--batch-size",
    "--dataset",
    "--device",
    "--protocol",
@@ -314,6 +315,7 @@
    "*n",
    "*warmup",
    "*repeats",
+   "*batch_size",
    "*device",
    "*trust_code"
   ],

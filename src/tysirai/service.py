@@ -735,15 +735,17 @@ def evaluate(
 def benchmark_latency(
     name: str,
     protocol: str = "str/benchmark@v1",
-    dataset: str = "IIIT5K",
+    dataset: str | None = None,
     *,
     n: int = 200,
     warmup: int = 10,
     repeats: int = 2,
+    batch_size: int = 1,
     device: str | None = None,
     trust_code: bool = False,
 ) -> dict[str, Any]:
-    """Time a model one image at a time: latency and peak memory."""
+    """Time a model on a text or image classification protocol: latency, throughput and peak
+    memory."""
     _check_device(device)
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import ScanError
@@ -761,8 +763,8 @@ def benchmark_latency(
     )  # fmt: skip
     with _raised(usage=(RefError, ProtocolError, ValueError), failed=failed):
         result: dict[str, Any] = time_model(
-            name, protocol, dataset, n=n, warmup=warmup, repeats=repeats, device=device,
-            trust_code=trust_code,
+            name, protocol, dataset, n=n, warmup=warmup, repeats=repeats,
+            batch_size=batch_size, device=device, trust_code=trust_code,
         )  # fmt: skip
     return result
 

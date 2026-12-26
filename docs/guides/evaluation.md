@@ -189,7 +189,7 @@ tysirai evaluate MODEL --protocol cxr/nih14@v1 --shard 1/4     # completes the r
    shard running on the target is skipped: merge again when it is done.
 5. Not yet: verification protocols and oracle stacks.
 
-## 4. Latency and peak memory
+## 4. Latency, throughput and peak memory
 
 ```bash
 OMP_NUM_THREADS=4 CUDA_VISIBLE_DEVICES=0 tysirai benchmark-latency tysirai/CRNN-STR@v1 --device cuda
@@ -201,13 +201,23 @@ from tysirai.eval.latency import benchmark_latency
 result = benchmark_latency("tysirai/CRNN-STR@v1", device="cuda")
 ```
 
+An image classification model is timed on its single-label or multi-label protocol, here 32
+images per call:
+
+```bash
+tysirai benchmark-latency tysirai/MedSigLIP-448-Figshare@v1 --protocol brain/figshare@v1 \
+  --batch-size 32 --device cuda
+```
+
 The setting is that of the STR study (DTR `scripts/latency.py`):
 
-1. Batch size 1, on the first 210 images of IIIT5K (`--protocol str/benchmark@v1 --dataset
-   IIIT5K`), read from the local copy as `evaluate` reads it.
+1. Batch size 1 (`--batch-size`), on the first 210 images of the first dataset of the protocol,
+   IIIT5K for `str/benchmark@v1` (`--dataset` names another), read from the local copy as
+   `evaluate` reads it. Text protocols and single-label and multi-label protocols with one
+   input are accepted.
 2. The first 10 images (`--warmup`) are run once and not timed; the next 200 (`-n`) are timed
    2 times (`--repeats`).
-3. Each image is timed around the call that `evaluate` makes: the conversion to a tensor, the
+3. Each call of `batch_size` images is timed around the call that `evaluate` makes: the conversion to a tensor, the
    copy to the device, and the model with its preprocessing and decoding (generation for a VLM).
    Reading the dataset is not timed. On a GPU the time is taken after the device synchronizes (`tysirai.devices.synchronize`).
 4. Peak memory is the memory allocated by PyTorch on the device over the timed passes, weights
@@ -224,9 +234,13 @@ The setting is that of the STR study (DTR `scripts/latency.py`):
    device is found once, by its UUID. `null` on the CPU, without xpustat, or on a device
    without a counter (xpustat 0.8 reads one for NVIDIA, AMD, Intel and Apple GPUs).
 
-The JSON gives the mean, median and 90th percentile in milliseconds per image, the peak memory in
-GiB, the energy per image and mean power, the word accuracy of the first timed pass (a check that
-the model works), the device name,
-the torch version and the number of torch threads. Measure on a GPU that runs nothing else. On a
+The JSON gives the protocol, the dataset and the batch size; the mean, median and 90th
+percentile in milliseconds per image (the time of a call divided by its images: `ms_per_crop_*`
+for text, `ms_per_image_*` for classification); the throughput (`images_per_second`, the timed
+images over the time of the timed calls); the peak memory in GiB; the energy per image
+(`joules_per_crop` or `joules_per_image`) and mean power; a check that the model works on the
+first timed pass (the word accuracy for text, the number of images whose scores are not finite,
+`failures`, for classification); the device name, the torch version and the number of torch
+threads. Measure on a GPU that runs nothing else. On a
 shared machine, set `OMP_NUM_THREADS`: with one thread per core, generation by a VLM can be much
 slower when other jobs use the CPU.

@@ -527,20 +527,24 @@ def evaluate_command(
 def benchmark_latency_command(
     name: Annotated[str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1.")],
     protocol: Annotated[str, typer.Option(help="Protocol of the dataset.")] = "str/benchmark@v1",
-    dataset: Annotated[str, typer.Option(help="Dataset of the protocol.")] = "IIIT5K",
+    dataset: Annotated[
+        str | None, typer.Option(help="Dataset of the protocol (default: its first).")
+    ] = None,
     n: Annotated[int, typer.Option("-n", help="Images timed.")] = 200,
     warmup: Annotated[int, typer.Option(help="Images run before timing.")] = 10,
     repeats: Annotated[int, typer.Option(help="Timed passes over the images.")] = 2,
+    batch_size: Annotated[int, typer.Option(help="Images per call.")] = 1,
     device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, ...")] = None,
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
 ) -> None:
-    """Time a model one image at a time and print its latency and peak memory as JSON."""
+    """Time a model on a text or image classification protocol; print its latency, throughput
+    and peak memory as JSON."""
     try:
         result = service.benchmark_latency(
-            name, protocol, dataset, n=n, warmup=warmup, repeats=repeats, device=device,
-            trust_code=trust_code,
+            name, protocol, dataset, n=n, warmup=warmup, repeats=repeats,
+            batch_size=batch_size, device=device, trust_code=trust_code,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)
