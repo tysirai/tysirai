@@ -1053,6 +1053,31 @@ def compare_command(
     typer.echo(json.dumps(result, indent=2))
 
 
+@app.command("score")
+def score_command(
+    file: Annotated[Path, typer.Argument(help="Prediction file: one JSON object per line.")],
+    protocol: Annotated[
+        str, typer.Option(help="Single-label or text protocol, e.g. brain/figshare@v1.")
+    ],
+    name: Annotated[
+        str | None, typer.Option(help="Label of the predictions in the record (a method name).")
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Score a prediction file made outside TysirAI on a protocol, with the labels of the
+    local copies; the run is written to the run store and never ranks on a board."""
+    try:
+        result = service.score_file(
+            file, protocol, name=name, progress=None if as_json else console.print
+        )
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+    else:
+        console.print(f"run {result['id']}{' (reused)' if result['reused'] else ''}")
+
+
 @app.command("mcp")
 def mcp_command(
     root: Annotated[

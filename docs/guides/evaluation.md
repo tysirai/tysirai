@@ -278,3 +278,32 @@ tysirai compare 0f3a9c2b1d4e5f60 7b8c9d0e1f2a3b4c 5d6e7f8091a2b3c4 --latex compa
 The JSON gives each run with its value and each pair with `difference`, `interval`, `p_value`,
 `p_holm` and `mcnemar`; `--latex` also writes them as a table (booktabs rules). Friedman and
 Wilcoxon tests across datasets are not given: they have little power on one to three datasets.
+
+## 6. Scoring a prediction file
+
+Predictions made by other code (PyTorch, Lightning, an API) are scored on a protocol without a
+TysirAI model, with the labels of the local copies of its datasets:
+
+```bash
+tysirai score predictions.jsonl --protocol brain/figshare@v1 --name "Our method"
+```
+
+The file has one JSON object per line, as `predictions/<name>.jsonl` of a run:
+
+```json
+{"dataset": "Figshare", "sample_id": "100360/1.mat", "prediction": [0.10, 0.75, 0.15]}
+{"dataset": "Figshare", "sample_id": "100360/2.mat", "prediction": null}
+```
+
+1. `sample_id` is the id of the sample in the dataset card; `dataset` is the name of the
+   dataset in the protocol, and may be left out when the protocol has one dataset.
+2. A prediction is one probability per class, in the order of the classes of the protocol
+   (single-label protocols), or a text (text protocols). `null` is no answer. Single-label
+   classification and text protocols are accepted in this version.
+3. The labels are read from the local copy, never from the file. A sample that the file does
+   not name is a missing answer, scored as on the boards (wrong; an empty text). A repeated id
+   or an id that the dataset does not have stops the scoring, with their numbers.
+4. The result is a run of the run store, with the SHA-256 of the file and the number of
+   missing answers in `scored_from_file`; `tysirai compare` and `tysirai report` read it. No
+   model ran, so `leaderboard build` never ranks it, and the same file on the same data reuses
+   the run.

@@ -61,6 +61,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "leaderboard_build": ("out", "runs"),
     "report": ("spec", "out", "runs"),
     "compare": ("latex", "runs"),
+    "score_file": ("path",),
 }
 """The service functions run as jobs, with the arguments that are paths (a path or a list)."""
 PROGRESS = ("evaluate", "export", "train")

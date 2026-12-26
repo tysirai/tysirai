@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import numpy as np
@@ -315,6 +316,49 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
         service.runs_score(run.id, ["mae"])
     with pytest.raises(service.UsageError, match="no run"):
         service.runs_score("0" * 16, ["ece"])
+    # #705: the predictions of the run, scored again from a file, give its metrics
+    from tysirai.eval.from_file import FileScoringError, score_file
+
+    exported = tmp_path / "predictions.jsonl"
+    exported.write_text(
+        "".join(json.dumps({"sample_id": r["sample_id"], "prediction": r["prediction"]}) + "\n"
+                for r in rows), encoding="utf-8",
+    )  # fmt: skip
+    files_store = RunStore(tmp_path / "file-runs")
+    from_file = score_file(exported, spec, name="Paper X", store=files_store, catalogs=[catalog])
+    assert from_file.metrics["datasets"] == run.metrics["datasets"]  # the same records
+    assert from_file.record["scored_from_file"]["datasets"]["test"] == {"samples": 5, "missing": 0}
+    assert from_file.record["model"] == {"name": "Paper X"} and from_file.id != run.id
+    again_file = score_file(exported, spec, store=files_store, catalogs=[catalog])
+    assert again_file.id == from_file.id and again_file.reused
+    # two lines left out: missing answers, scored as wrong
+    short = tmp_path / "short.jsonl"
+    short.write_text("".join(exported.read_text(encoding="utf-8").splitlines(True)[2:]),
+                     encoding="utf-8")  # fmt: skip
+    partial = score_file(short, spec, store=files_store, catalogs=[catalog])
+    scored = partial.metrics["datasets"]["test"]
+    assert scored["failures"] == 2 and scored["accuracy"] == pytest.approx(
+        sum(r["label"] == int(np.argmax(r["prediction"])) for r in rows[2:]) / 5
+    )
+    bad = tmp_path / "bad.jsonl"
+    lines_ = exported.read_text(encoding="utf-8").splitlines(True)
+    unknown = json.dumps({"sample_id": "test/nope.png", "prediction": [1, 0, 0]}) + "\n"
+    bad.write_text("".join([lines_[0], *lines_, unknown]), encoding="utf-8")
+    with pytest.raises(FileScoringError, match="1 repeated and 1 unknown sample ids"):
+        score_file(bad, spec, store=files_store, catalogs=[catalog])
+    bad.write_text('{"sample_id": "x"}\nnot json\n', encoding="utf-8")
+    with pytest.raises(FileScoringError, match=r"line 1: .*line 2: not JSON"):
+        score_file(bad, spec, store=files_store, catalogs=[catalog])
+    from tysirai.runs.leaderboard import build as board_build
+
+    chosen, why = board_build._choose(
+        "Paper X",
+        SimpleNamespace(files={}),
+        [from_file],
+        spec.ref,
+        "x",  # type: ignore[arg-type]
+    )
+    assert chosen is None and "scored from a prediction file" in str(why)
 
     # the board: the metric is computed again on sample resamples
     from tysirai.models.cards import ModelCard

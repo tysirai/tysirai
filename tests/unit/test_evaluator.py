@@ -349,6 +349,28 @@ def test_a_resumed_run_records_each_attempt(env: dict[str, Any], monkeypatch) ->
     check_run(result.path)
 
 
+def test_a_text_prediction_file_gives_the_metrics_of_its_run(
+    env: dict[str, Any], tmp_path: Path
+) -> None:
+    from tysirai.eval.from_file import score_file
+
+    result = run(env)
+    lines = []
+    for d in env["protocol"].datasets:
+        for r in result.predictions(d.name)[1:]:  # the first sample of each: no answer
+            lines.append(json.dumps({"dataset": d.name, **r, "label": "ignored"}) + "\n")
+    path = tmp_path / "texts.jsonl"
+    path.write_text("".join(lines), encoding="utf-8")
+    scored = score_file(path, env["protocol"], store=RunStore(tmp_path / "files"),
+                        catalogs=env["catalogs"])  # fmt: skip
+    for d in env["protocol"].datasets:
+        records = result.predictions(d.name)
+        answers = [""] + [r["prediction"] for r in records[1:]]  # an empty text: wrong
+        expected = env["protocol"].score(d, answers, [r["label"] for r in records])
+        assert scored.metrics["datasets"][d.name]["word_accuracy"] == expected.word_accuracy
+        assert scored.record["scored_from_file"]["datasets"][d.name]["missing"] == 1
+
+
 def test_a_run_made_in_one_attempt_lists_no_attempts(env: dict[str, Any]) -> None:
     assert "attempts" not in run(env).record
 

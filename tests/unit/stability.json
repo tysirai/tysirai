@@ -167,6 +167,12 @@
    "--remote",
    "run_id"
   ],
+  "score": [
+   "--json",
+   "--name",
+   "--protocol",
+   "file"
+  ],
   "search": [
    "--json",
    "--kind",
@@ -488,6 +494,12 @@
   "save_design": [
    "document",
    "recipe"
+  ],
+  "score_file": [
+   "path",
+   "protocol",
+   "*name",
+   "*progress"
   ],
   "search": [
    "query",
