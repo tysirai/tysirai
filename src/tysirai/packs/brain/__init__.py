@@ -1,6 +1,6 @@
 """Brain pack: tumor type on 2D MRI slices (#586).
 
-One label reader, for the copy of the catalog card `tysirai/Figshare-Brain-Tumor-Cls`:
+Two label readers. The first is for the copy of the catalog card `tysirai/Figshare-Brain-Tumor-Cls`:
 `brain.figshare` reads the slices of the brain tumor dataset of Cheng et al. (figshare,
 version 8, 2024; PLoS ONE 2015). Each slice is a MATLAB v7.3 file (HDF5) with a struct
 `cjdata`: `image` (int16, 512 x 512 for most slices), `label` (1 meningioma, 2 glioma,
@@ -15,6 +15,11 @@ The card reads the copy made by `python -m tysirai.packs.brain.layout RELEASE OU
 each file of the release, unchanged, in the folder of its patient (`<PID>/<n>.mat`), so that
 the sample id names the patient and the board resamples whole patients. A file whose patient
 is not its folder is refused.
+
+The second, `brain.bdneuro`, is for the copy of `tysirai/BDNeuro-Brain-Tumor-Cls`, the release of
+BDNeuro-MRI (Mendeley Data, version 9): `<split>/<class>/<file>.jpg`. It gives `image`, the file as
+an RGB image (the release mixes gray, RGB and RGBA files), and `tumor`, the class folder as an
+index into `TUMORS`. Images of the folder `no_tumor` have no labels.
 
 The encoder node of the RadImageNet ResNet-50 is in `tysirai.packs.brain.nodes`.
 
@@ -34,7 +39,7 @@ register_taxonomy(files("tysirai.packs.brain") / "taxonomy.yaml")
 
 from tysirai.packs.brain import nodes as nodes  # noqa: E402  (registers the nodes)
 
-__all__ = ["TUMORS", "read_figshare", "read_slice"]
+__all__ = ["TUMORS", "read_bdneuro", "read_figshare", "read_slice"]
 
 TUMORS = ("meningioma", "glioma", "pituitary")
 """The classes of `tumor`, in the order of the `label` of the release (1, 2, 3)."""
@@ -98,3 +103,21 @@ def read_figshare(root: Path, rels: list[str]) -> dict[str, dict[str, Any]]:
 
 
 register_labels("brain.figshare", read_figshare)
+
+
+def read_bdneuro(root: Path, rels: list[str]) -> dict[str, dict[str, Any]]:
+    """The label reader `brain.bdneuro`: the image and the tumor type of each file
+    `<split>/<class>/<file>` of a BDNeuro-MRI copy; the class folder `no_tumor` has no labels."""
+    from PIL import Image
+
+    index = {name: i for i, name in enumerate(TUMORS)}
+    out: dict[str, dict[str, Any]] = {}
+    for rel in rels:
+        folder = PurePosixPath(rel).parent.name
+        if folder in index:
+            with Image.open(root / rel) as image:
+                out[rel] = {"image": image.convert("RGB"), "tumor": index[folder]}
+    return out
+
+
+register_labels("brain.bdneuro", read_bdneuro)

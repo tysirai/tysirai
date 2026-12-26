@@ -137,6 +137,23 @@ def test_bdneuro_keeps_the_tumor_images_below_the_no_tumor_maxima() -> None:
         module.keep(rows[2:])
 
 
+def test_the_bdneuro_reader_gives_rgb_images_and_the_class_of_the_folder(tmp_path: Path) -> None:
+    from PIL import Image
+
+    from tysirai.packs.brain import read_bdneuro
+
+    for rel, mode in (("test/glioma/a.jpg", "L"), ("val/pituitary/b.jpg", "RGB"),
+                      ("train/no_tumor/c.jpg", "L")):  # fmt: skip
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        Image.new(mode, (8, 6)).save(tmp_path / rel)
+    rels = ["test/glioma/a.jpg", "val/pituitary/b.jpg", "train/no_tumor/c.jpg"]
+    found = read_bdneuro(tmp_path, rels)
+    assert sorted(found) == ["test/glioma/a.jpg", "val/pituitary/b.jpg"]
+    assert found["test/glioma/a.jpg"]["tumor"] == 1 and found["val/pituitary/b.jpg"]["tumor"] == 2
+    assert found["test/glioma/a.jpg"]["image"].mode == "RGB"
+    assert found["test/glioma/a.jpg"]["image"].size == (8, 6)
+
+
 def test_the_resnet_encoder_gives_the_pooled_features_of_torchvision() -> None:
     import torch
     import torchvision
