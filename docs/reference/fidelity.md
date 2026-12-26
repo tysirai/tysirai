@@ -47,7 +47,12 @@ The command runs the model on CPU. On a GPU the outputs can differ by more than 
 torch.backends.cudnn.allow_tf32 = False
 ```
 
-A `rebuild` model has no weights in its repository: produce them with `rebuild` (see [Rebuild repositories](../guides/rebuild.md)) and pass the output folder with `--weights`.
+A `rebuild` model has no weights in its repository (see [Rebuild repositories](../guides/rebuild.md)). Checked by name, it uses the same weights as `tysirai.load`:
+
+1. When all the original files are on Hugging Face, the first use downloads them and makes the weights.
+2. Otherwise, make the weights once with `tysirai models rebuild NAME --original FILE`; the check then finds them in the cache.
+
+`--weights FOLDER` checks the weights of another folder made by `rebuild`. A local model folder without weights needs it.
 
 From Python:
 
