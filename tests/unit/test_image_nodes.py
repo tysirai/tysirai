@@ -56,6 +56,60 @@ def test_an_architecture_name_fetches_nothing() -> None:
         TimmClassifier("resnet18", 0)
 
 
+def test_the_hub_classifier_loads_pinned_weights_and_saves_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from safetensors.torch import save_file
+
+    import tysirai.hosts.pinned
+    from tysirai.nodes.images import HubTimmClassifier
+
+    nn = torch.nn
+    resnet = timm.create_model("resnet18", num_classes=10)
+    resnet.conv1, resnet.maxpool = nn.Conv2d(3, 64, 3, padding=1, bias=False), nn.Identity()
+    dense = timm.create_model("densenet121", num_classes=10, growth_rate=12)
+    dense.features.conv0 = nn.Conv2d(3, 24, 3, padding=1, bias=False)
+    dense.features.norm0 = dense.features.pool0 = nn.Identity()
+    plain = timm.create_model("resnet18", num_classes=10)
+    calls: list[tuple[str, ...]] = []
+
+    def fetch(*pinned: str) -> Path:
+        calls.append(pinned)
+        return tmp_path / "model.safetensors"
+
+    monkeypatch.setattr(tysirai.hosts.pinned, "fetch_hub", fetch)
+    source = ("someone/classifier", "a" * 40, "model.safetensors", "b" * 64)
+    pixels = torch.rand(2, 3, 32, 32)
+    for original, args in (
+        (resnet, {"arch": "resnet18", "stem": "cifar"}),
+        (dense, {"arch": "densenet121", "stem": "cifar", "growth_rate": 12}),
+        (plain, {"arch": "resnet18"}),
+    ):
+        save_file(original.state_dict(), str(tmp_path / "model.safetensors"))
+        calls.clear()
+        node = HubTimmClassifier(*source, num_classes=10, **args).eval()
+        assert calls == []  # nothing is fetched before the first batch
+        node.wanted = frozenset({"logits", "probs", "label"})
+        with torch.inference_mode():
+            want, got = original.eval()(pixels), node(pixels=pixels)
+            node(pixels=pixels)
+        assert torch.allclose(got["logits"], want, atol=1e-5)
+        assert torch.allclose(got["probs"], want.softmax(-1), atol=1e-5)
+        assert torch.equal(got["label"], want.argmax(-1))
+        assert calls == [source] and node.state_dict() == {}
+    with pytest.raises(RuntimeError, match="conv1"), torch.inference_mode():
+        HubTimmClassifier(*source, "resnet18", 10, stem="cifar").eval()(pixels=pixels)
+    for bad, match in (
+        ({"arch": "hf-hub:a/b"}, "timm architecture name"),
+        ({"arch": "vit_small_patch16_224", "stem": "cifar"}, "ResNet or a DenseNet"),
+        ({"stem": "small"}, "stem"),
+        ({"num_classes": 0}, "at least 1"),
+    ):
+        with pytest.raises(ValueError, match=match):
+            HubTimmClassifier(*source, **{"arch": "resnet18", "num_classes": 10, **bad})
+    assert HubTimmClassifier.roles_for({"arch": "resnet18"}) == {"backbone": "resnet"}
+
+
 def test_the_role_follows_the_model() -> None:
     graph = GraphModel(example()).graph
     cls = graph.nodes["backbone"].cls
