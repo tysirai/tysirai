@@ -31,11 +31,12 @@ __all__ = ["ImagePreprocess", "TimmBackbone", "TimmClassifier"]
 @register_node("cls.ImagePreprocess@1")
 class ImagePreprocess(Node):
     """Images `(B, 3, H, W)` uint8 to normalized pixels `(B, 3, crop, crop)`: the shorter side
-    is resized to `resize`, then the center is cropped."""
+    is resized to `resize`, then the center is cropped. Images of different sizes come as a list."""
 
     inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
     outputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", 3, "S", "S")}
     sizes: ClassVar[dict[str, str]] = {"S": "crop"}
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})
 
     def __init__(
         self,
@@ -60,15 +61,15 @@ class ImagePreprocess(Node):
         from torchvision.transforms import InterpolationMode
         from torchvision.transforms import functional as F
 
-        images = inputs["images"]
+        images = inputs["images"]  # a tensor, or a list of images of different sizes
         out = []
-        for image in images.detach().cpu():
+        for image in images.cpu() if isinstance(images, torch.Tensor) else images:
             mode = InterpolationMode(self.interpolation)
-            picture = F.resize(F.to_pil_image(image), self.resize_to, mode)
+            picture = F.resize(F.to_pil_image(image.detach().cpu()), self.resize_to, mode)
             picture = F.center_crop(picture, [self.crop_to, self.crop_to])
             x = F.pil_to_tensor(picture).float().div(255)
             out.append(F.normalize(x, self.mean, self.std))
-        return {"pixels": torch.stack(out).to(images.device)}
+        return {"pixels": torch.stack(out).to(images[0].device)}
 
 
 def _timm(model: str, num_classes: int) -> torch.nn.Module:

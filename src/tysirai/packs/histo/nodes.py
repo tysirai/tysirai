@@ -62,6 +62,7 @@ class Preprocess(ImagePreprocess):
     """Images `(B, 3, H, W)` uint8 to normalized pixels `(B, 3, size, size)`."""
 
     sizes: ClassVar[dict[str, str]] = {}
+    ragged: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(
         self,
@@ -79,6 +80,7 @@ class PreprocessCrop(ImagePreprocess):
     side), then `CenterCrop(crop)`, as Prov-GigaPath (`Resize(256)`, `CenterCrop(224)`)."""
 
     sizes: ClassVar[dict[str, str]] = {}
+    ragged: ClassVar[frozenset[str]] = frozenset()
 
 
 @register_node("histo.DINOv2@1", roles={"backbone": "vit"})

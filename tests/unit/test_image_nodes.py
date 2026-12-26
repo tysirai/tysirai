@@ -35,6 +35,9 @@ def test_the_nodes_give_the_outputs_of_the_libraries() -> None:
     steps = [T.ToPILImage(), T.Resize(36, bicubic), T.CenterCrop(32), T.ToTensor(),
              T.Normalize((0.4, 0.5, 0.6), (0.2, 0.2, 0.3))]  # fmt: skip
     assert torch.allclose(pixels, torch.stack([T.Compose(steps)(i) for i in images]))
+    wide = torch.randint(0, 256, (3, 40, 70), dtype=torch.uint8)  # another size: a list
+    listed = prepare(images=[images[0], wide])["pixels"]
+    assert torch.equal(listed[0], pixels[0]) and listed.shape == pixels.shape
     for node, classes in ((TimmBackbone("resnet18"), 0), (TimmClassifier("resnet18", 3), 3)):
         original = timm.create_model("resnet18", num_classes=classes).eval()
         original.load_state_dict(node.net.state_dict())
