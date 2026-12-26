@@ -652,3 +652,18 @@ def test_the_args_of_a_component_set_its_public_parameters(tmp_path: Path) -> No
         compose(stack(size=1))
     with pytest.raises(GraphError, match=r"nodes\.m\.args: the weights of the component do not"):
         compose(stack(width=8))
+
+
+def test_describe_and_render_take_a_stack_that_validate_accepts(
+    parts: dict[str, str], tmp_path: Path
+) -> None:
+    from tysirai import service
+
+    file = tmp_path / "stack.json"
+    file.write_text(
+        json.dumps({**STACK, "slots": {"detector": parts["det2"], "head": parts["head"]}})
+    )
+    assert service.validate(file)["valid"]
+    slots = {(s["kind"], s["name"]) for s in service.describe(file)["slots"]}
+    assert {("In", "images"), ("Out", "score"), ("Out", "features")} <= slots  # #683
+    assert "det__n" in service.render(file, "mermaid")["text"]

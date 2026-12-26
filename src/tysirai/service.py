@@ -144,6 +144,27 @@ def validate(
     return {"file": source, "valid": True, "errors": [], "document": doc.to_dict()}
 
 
+def _flat_graph(doc: Any, trust_code: bool) -> Any:
+    """The graph of a document as `validate` checks it: modules expanded, and a stack inlined
+    with the graphs of its components, without any weight (#683). Raises `ServiceError` for
+    unregistered code unless `trust_code`."""
+    from tysirai.core.compose import check_stack
+    from tysirai.core.graph import Graph, GraphError
+    from tysirai.core.schema import SchemaError
+    from tysirai.modules import expand
+
+    with _raised(failed=(SchemaError, GraphError)):
+        flat = expand(doc)[0]
+    refused = _untrusted(flat, trust_code)
+    if refused:
+        raise ServiceError(refused)
+    with _raised(failed=(SchemaError, GraphError)):
+        if any(spec.type == "graph" for spec in flat.nodes.values()):
+            opened = functools.partial(_component, guard=None)
+            return check_stack(flat, opened, trust_code=trust_code)
+        return Graph.build(flat)
+
+
 def _component(name: str, guard: Callable[[str], None] | None) -> Any:
     """The graph of a component of a stack, without its weights."""
     from tysirai.api import read_graph
@@ -479,7 +500,7 @@ def describe(path: Path, *, trust_code: bool = False) -> dict[str, Any]:
     """The public inputs, outputs and parameters of a saved model folder or a graph file:
     `config`, the graph file read, and `slots`. Unless `trust_code`, a graph that names
     unregistered code is refused."""
-    from tysirai.core.graph import Graph, GraphError
+    from tysirai.core.graph import GraphError
     from tysirai.core.model import CONFIG_NAME, IntegrityError, graph_slots, verify_folder
     from tysirai.core.schema import SchemaError, load_document
 
@@ -488,11 +509,7 @@ def describe(path: Path, *, trust_code: bool = False) -> dict[str, Any]:
         if path.is_dir():
             verify_folder(path)  # checksums only; no node is built and no weight is read
         doc = load_document(config)
-    refused = _untrusted(doc, trust_code)
-    if refused:
-        raise ServiceError(refused)
-    with _raised(failed=(SchemaError, GraphError)):
-        graph = Graph.build(doc)
+    graph = _flat_graph(doc, trust_code)
     return {"config": str(config), "slots": [asdict(s) for s in graph_slots(graph)]}
 
 
@@ -502,18 +519,14 @@ def render(
     """Render a graph: `dot` and `mermaid` give `text` (and write it to `output` when given);
     `png` and `svg` need graphviz and give `written`, the image file. Unless `trust_code`, a
     graph that names unregistered code is refused."""
-    from tysirai.core.graph import Graph, GraphError
+    from tysirai.core.graph import GraphError
     from tysirai.core.schema import SchemaError, load_document
 
     if fmt not in ("dot", "mermaid", "png", "svg"):
         raise UsageError(f"format: expected dot, mermaid, png or svg, got {fmt!r}")
     with _raised(failed=(SchemaError, GraphError)):
         doc = load_document(file)
-    refused = _untrusted(doc, trust_code)
-    if refused:
-        raise ServiceError(refused)
-    with _raised(failed=(SchemaError, GraphError)):
-        graph = Graph.build(doc)
+    graph = _flat_graph(doc, trust_code)
     if fmt in ("dot", "mermaid"):
         text = graph.to_dot() if fmt == "dot" else graph.to_mermaid()
         if output is not None:
