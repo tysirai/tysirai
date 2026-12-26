@@ -1,6 +1,7 @@
 """Model folders, fidelity sets and cards of the existing age models (issue 116).
 
     python scripts/age_models.py stage --staging DIR [--device cuda]
+    python scripts/age_models.py stage-fit FIT_DIR --staging DIR --run RUN_ID [--run RUN_ID ...]
 
 Each model has its graph in `catalog/configs/age/<name>/config.json`. `stage` saves the graph as
 a model folder `DIR/<name>`, runs it on the 8 drawn faces of `age_vlms.py` (no photograph of a
@@ -11,6 +12,9 @@ person) and writes the fidelity set, then the card, checked with `check_card`.
 2. `FairFace-ViT-Groups-Age`: the 9 FairFace age groups (`age.ImageClassifier@1`), the ViT-B/16
    of `dima806/fairface_age_image_detection` at a pinned commit, Apache-2.0, loaded from that
    repository and not copied.
+
+`stage-fit` stages a classical model fitted by a recipe of the age pack (`FIT_DIR/model`,
+`FIT_DIR/probe.json`), with the scores of runs of the run store, which must be runs of this model.
 
 Built on: tysirai (GraphModel, make_fidelity_set, make_card), torch.
 """
@@ -88,6 +92,32 @@ MODELS: dict[str, dict[str, Any]] = {
 }
 
 
+FITS: dict[str, dict[str, str]] = {
+    "texture-lbp-bsif.json": {
+        "name": "LBP-BSIF-SVR-Age",
+        "recipe": "lbp-bsif-svr.yaml",
+        "paper": "Bekhouche et al., 2014, arXiv:1601.01876 (the features)",
+        "method": "Histograms of LBP and BSIF codes of the whole face and of 4 x 3 blocks, and a "
+        "linear support vector regression.",
+        "differs": "It is not a reproduction of the paper: the BSIF filters are other ones, "
+        "learned from public domain and CC0 photographs, the regression is linear, and the "
+        "training faces are other ones.",
+    },
+    "texture-pml7-bsif-lpq.json": {
+        "name": "PML-SVR-Age",
+        "recipe": "pml-svr.yaml",
+        "paper": "Bekhouche et al., Expert Systems with Applications, 2017, "
+        "doi:10.1016/j.eswa.2017.03.030",
+        "method": "Histograms of BSIF and LPQ codes in a pyramid of 7 levels, the 5% of the "
+        "features with the best Fisher score, and a linear support vector regression.",
+        "differs": "It is not a reproduction of the paper: the ethnicity and gender stages are "
+        "left out, the BSIF filters are other ones, learned from public domain and CC0 "
+        "photographs, the regression is linear, and the training faces are other ones.",
+    },
+}
+"""The classical models, by the encoder graph of their recipe."""
+
+
 def _drawn_faces() -> Any:
     spec = importlib.util.spec_from_file_location("age_vlms", ROOT / "scripts" / "age_vlms.py")
     assert spec is not None and spec.loader is not None
@@ -151,6 +181,75 @@ def cmd_stage(options: argparse.Namespace) -> None:
         print(f"{name}: {expected[spec['output']].tolist()}")
 
 
+def cmd_stage_fit(options: argparse.Namespace) -> None:
+    import shutil
+
+    import tysirai.packs.age  # noqa: F401  (the taxonomy)
+    from tysirai.core.model import GraphModel
+    from tysirai.eval.evaluator import model_identity
+    from tysirai.models.cards import check_card, make_card
+    from tysirai.models.fidelity import make_fidelity_set
+    from tysirai.runs.store import RunStore
+
+    fit = Path(options.fit)
+    record = json.loads((fit / "probe.json").read_text(encoding="utf-8"))
+    spec = FITS[record["recipe"]["model"]]
+    model = GraphModel.from_pretrained(fit / "model").eval()
+    scores = []
+    for rid in options.run:
+        run = RunStore().get(rid)
+        if run is None or run.record["identity"]["model"] != model_identity(model):
+            raise SystemExit(f"{rid} is not a run of {fit / 'model'} in the run store")
+        if run.record["identity"].get("limit") is not None:
+            raise SystemExit(f"the run {rid} scored only the first samples")
+        rows = run.metrics["datasets"].values()
+        mae = sum(row["mae"] for row in rows) / len(rows)
+        scores.append(f"{mae:.2f} on {run.record['identity']['protocol']['ref']}")
+    splits = [f"{s['dataset']} {s['split']}" for s in record["recipe"]["data"]["train"]]
+    folder = Path(options.staging) / spec["name"]
+    shutil.copytree(fit / "model", folder)
+    make_fidelity_set(model, {"images": _drawn_faces()}, folder / FIDELITY)
+    make_card(
+        folder,
+        name=f"tysirai/{spec['name']}",
+        version="v1",
+        model_type="classical",
+        licenses={
+            "code": "Apache-2.0",
+            "weights": "CC-BY-NC-4.0",
+            "training_data": "UTKFace: non-commercial research only; CACD: academic research only",
+        },
+        lineage={
+            "paper": spec["paper"],
+            "training_data": [
+                {"dataset": d}
+                for d in dict.fromkeys(s["dataset"] for s in record["recipe"]["data"]["train"])
+            ],
+        },
+        fidelity={"set": FIDELITY, "tolerances": {"age:years": {"atol": 1e-2}}},
+        notes=[
+            "For academic, non-commercial research only: the terms of the training data (UTKFace "
+            "and CACD) allow no other use, whatever the license of the weights says.",
+            spec["method"] + " No neural network is trained.",
+            spec["differs"],
+            f"Trained with TysirAI on {record['train_rows']} faces ({', '.join(splits)}) by the "
+            f"recipe src/tysirai/packs/age/recipes/{spec['recipe']}, C = {record['C']:g}.",
+            *(options.note or []),
+            f"Mean absolute error in years: {', '.join(scores)}. It is a classical baseline, far "
+            "behind the deep models of the age board.",
+            "The input is the aligned face crop of the protocol prefix (YuNet and 5-point "
+            "alignment, 224 x 224), not a whole photograph. The output is not limited to possible "
+            "ages: on an image without a face it can be negative.",
+            "Do not use it for decisions about people. The weights hold one number per texture "
+            "feature and no training image.",
+            "It needs TysirAI after v0.1.7 (texture.Histograms@1).",
+            "The fidelity inputs are drawn faces.",
+        ],
+    ).save(folder)
+    check_card(folder)
+    print(folder, scores)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -159,8 +258,13 @@ def main() -> None:
     p.add_argument("--staging", required=True, help="folder of the model folders")
     p.add_argument("--device", default="cpu", help="device of the fidelity outputs")
     p.add_argument("--device-name", help="name of the device for the card note")
+    p = sub.add_parser("stage-fit")
+    p.add_argument("fit", help="output folder of tysirai train")
+    p.add_argument("--staging", required=True, help="folder of the model folders")
+    p.add_argument("--run", action="append", required=True, help="id of a run of this model")
+    p.add_argument("--note", action="append", help="a line for the notes of the card")
     options = parser.parse_args()
-    {"stage": cmd_stage}[options.command](options)
+    {"stage": cmd_stage, "stage-fit": cmd_stage_fit}[options.command](options)
 
 
 if __name__ == "__main__":

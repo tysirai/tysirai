@@ -2,7 +2,8 @@
 # SVR: the method of Bekhouche et al. (2017, doi:10.1016/j.eswa.2017.03.030), without its ethnicity and
 # gender stages.
 # The BSIF filters are not those of the papers. The training rows are in no test set of the age
-# protocols: folders 6 and 7 of UTKFace and the validation part of CACD.
+# protocols: folders 6 and 7 of UTKFace and the validation part of CACD (some of
+# their photographs are also there under another name, see the age guide).
 # Run it with:
 #   tysirai train pml-svr.yaml --out runs/pml-svr
 recipe: probe/1

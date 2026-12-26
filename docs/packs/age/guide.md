@@ -219,7 +219,7 @@ tysirai train src/tysirai/packs/age/recipes/pml-svr.yaml --out runs/pml-svr
 tysirai evaluate runs/pml-svr/model --protocol age/utkface@v2
 ```
 
-They are not reproductions of the papers: the BSIF filters are our own (`scripts/texture_bsif_filters.py`), and the training faces are other ones. They train on folders 6 and 7 of UTKFace, which no test set of `age/utkface@v2` uses, and on the validation part of CACD.
+They are not reproductions of the papers: the BSIF filters are our own (`scripts/texture_bsif_filters.py`), and the training faces are other ones. They train on folders 6 and 7 of UTKFace, which no test set of `age/utkface@v2` uses, and on the validation part of CACD. Both datasets hold some photographs twice under different names: 116 of the 19,288 test images of UTKFace and 2 of the 10,571 of CACD have the same pixels as a training image.
 
 No deep age model is trained with TysirAI yet: the models above are existing models, evaluated only. The rest of this section says what the trainer already gives for this task and what is missing.
 

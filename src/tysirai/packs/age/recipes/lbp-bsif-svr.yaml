@@ -1,7 +1,8 @@
 # LBP and BSIF histograms of the whole face and of 4 x 3 blocks, with a linear SVR: the features of
 # Bekhouche et al. (2014, arXiv:1601.01876).
 # The BSIF filters are not those of the papers. The training rows are in no test set of the age
-# protocols: folders 6 and 7 of UTKFace and the validation part of CACD.
+# protocols: folders 6 and 7 of UTKFace and the validation part of CACD (some of
+# their photographs are also there under another name, see the age guide).
 # Run it with:
 #   tysirai train lbp-bsif-svr.yaml --out runs/lbp-bsif-svr
 recipe: probe/1
