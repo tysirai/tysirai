@@ -17,9 +17,22 @@ body:
         - STR (scene text recognition)
         - Age (facial age estimation)
         - Face detection
-        - Other (name the task in Notes)
+        - Chest X-ray
+        - Medical VQA
+        - Histopathology
+        - Retina
+        - Brain MRI
+        - Other (name it in Task)
     validations:
       required: true
+  - type: input
+    id: task
+    attributes:
+      label: Task
+      description: >-
+        With Other, the name of the task in the
+        [task list](https://github.com/tysirai/catalog/blob/main/tasks.yaml), for example
+        `head-pose-estimation`, or a few words if it is not listed.
   - type: input
     id: dataset
     attributes:
@@ -63,4 +76,4 @@ body:
       label: Notes
       description: >-
         Anything that helps (file formats, known issues, overlaps with other datasets). With
-        Other, the task and the models usually evaluated on it.
+        Other, the models usually evaluated on it.
