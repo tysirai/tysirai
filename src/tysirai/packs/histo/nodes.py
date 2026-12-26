@@ -42,6 +42,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.nodes.hub import HubEncoder, check_pool, pooled, timm_kwargs, timm_vit
+from tysirai.nodes.images import ImagePreprocess
 
 __all__ = [
     "CLIPVision",
@@ -57,11 +58,10 @@ __all__ = [
 
 
 @register_node("histo.Preprocess@1")
-class Preprocess(Node):
+class Preprocess(ImagePreprocess):
     """Images `(B, 3, H, W)` uint8 to normalized pixels `(B, 3, size, size)`."""
 
-    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
-    outputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", 3, "S", "S")}
+    sizes: ClassVar[dict[str, str]] = {}
 
     def __init__(
         self,
@@ -70,47 +70,15 @@ class Preprocess(Node):
         std: tuple[float, float, float] = (0.5, 0.5, 0.5),
         interpolation: str = "bilinear",
     ) -> None:
-        super().__init__()
-        if interpolation not in ("bilinear", "bicubic"):
-            raise ValueError(
-                f"interpolation must be 'bilinear' or 'bicubic', not {interpolation!r}"
-            )
-        self.size, self.mean, self.std = size, list(mean), list(std)
-        self.interpolation = interpolation
-        self.resize_to, self.crop_to = size, size
-
-    def forward(self, **inputs: Any) -> dict[str, Any]:
-        from torchvision.transforms import InterpolationMode
-        from torchvision.transforms import functional as F
-
-        images = inputs["images"]
-        out = []
-        for image in images.detach().cpu():
-            mode = InterpolationMode(self.interpolation)
-            picture = F.resize(F.to_pil_image(image), self.resize_to, mode)
-            picture = F.center_crop(picture, [self.crop_to, self.crop_to])
-            x = F.pil_to_tensor(picture).float().div(255)
-            out.append(F.normalize(x, self.mean, self.std))
-        return {"pixels": torch.stack(out).to(images.device)}
+        super().__init__(size, size, mean, std, interpolation)
 
 
 @register_node("histo.Preprocess@2")
-class PreprocessCrop(Preprocess):
+class PreprocessCrop(ImagePreprocess):
     """`histo.Preprocess@1` with the resize and the crop apart: `Resize(resize)` (the shorter
     side), then `CenterCrop(crop)`, as Prov-GigaPath (`Resize(256)`, `CenterCrop(224)`)."""
 
-    def __init__(
-        self,
-        resize: int = 224,
-        crop: int = 224,
-        mean: tuple[float, float, float] = (0.5, 0.5, 0.5),
-        std: tuple[float, float, float] = (0.5, 0.5, 0.5),
-        interpolation: str = "bilinear",
-    ) -> None:
-        super().__init__(crop, mean, std, interpolation)
-        if resize < crop:
-            raise ValueError(f"resize must be at least crop, not {resize} < {crop}")
-        self.resize_to = resize
+    sizes: ClassVar[dict[str, str]] = {}
 
 
 @register_node("histo.DINOv2@1", roles={"backbone": "vit"})

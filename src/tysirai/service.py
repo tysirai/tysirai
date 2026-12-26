@@ -160,9 +160,21 @@ def _component(name: str, guard: Callable[[str], None] | None) -> Any:
         raise ServiceError(f"the component {name} cannot be read: {exc}") from exc
 
 
+LAYERS = (
+    "Linear", "Conv2d", "BatchNorm2d", "LayerNorm", "ReLU", "GELU", "Sigmoid", "Dropout",
+    "MaxPool2d", "AdaptiveAvgPool2d", "Upsample", "Flatten",
+)  # fmt: skip
+"""The `torch.nn` layers that the Design tab lists; a graph may name any other one."""
+
+
+MAX_SIDE = 4096
+"""Largest height or width of the image of a shape preview."""
+
+
 def nodes_list() -> dict[str, Any]:
-    """The registered node types for the Design tab: `nodes`, with their ports, arguments and
-    first line of documentation, and `inputs`, the types that an input of a graph may have.
+    """The node types for the Design tab: `nodes`, the registered ones and the `LAYERS`, with
+    their ports, arguments, taxonomy role and first line of documentation, and `inputs`, the
+    types that an input of a graph may have.
     Every version is given: `face.Align5@1` (one face) is not an older `face.Align5@2`."""
     import inspect
 
@@ -170,25 +182,32 @@ def nodes_list() -> dict[str, Any]:
     from tysirai.core.registry import REGISTRY, RegistryError
 
     nodes = []
-    for text in REGISTRY.names():
+    for text in [*REGISTRY.names(), *(f"torch.nn.{name}" for name in LAYERS)]:
         try:
-            cls = REGISTRY.resolve(text).node_class
+            found = REGISTRY.resolve(text)
         except RegistryError:  # removed
             continue
+        cls = found.node_class
+        roles = [*found.roles, *cls.roles_for({})]
         args = [
             {
                 "name": p.name,
-                "type": str(p.annotation),
+                "type": p.annotation
+                if isinstance(p.annotation, str)
+                else inspect.formatannotation(p.annotation),
                 "required": p.default is p.empty,
                 "default": None if p.default is p.empty else to_json(p.default),
             }
-            for p in inspect.signature(cls.__init__).parameters.values()
-            if p.name != "self" and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+            for p in inspect.signature(found.target.__init__).parameters.values()
+            if p.name != "self"
+            and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+            and not (found.wraps and p.name in ("device", "dtype"))
         ]
         nodes.append(
             {
                 "type": text,
-                "doc": (inspect.getdoc(cls) or "").partition("\n\n")[0].replace("\n", " "),
+                "doc": (inspect.getdoc(found.target) or "").partition("\n\n")[0].replace("\n", " "),
+                "group": "layer" if found.wraps else sorted(roles)[0] if roles else "",
                 "inputs": _ports(cls.inputs),
                 "outputs": _ports(cls.outputs),
                 "args": args,
@@ -201,10 +220,12 @@ def _ports(ports: Any) -> dict[str, dict[str, Any]]:
     return {k: {"type": p.describe(), "optional": p.optional} for k, p in ports.items()}
 
 
-def design(document: dict[str, Any]) -> dict[str, Any]:
+def design(document: dict[str, Any], size: tuple[int, int] | None = None) -> dict[str, Any]:
     """A graph that is being drawn: `valid` and `errors`, as `validate` gives them, and `nodes`,
     the ports of each node. The ports are given for an unfinished graph too. `valid` is null
-    when a component cannot be read (offline, or not found)."""
+    when a component cannot be read (offline, or not found). With `size`, the height and width
+    of an image, a node has `shapes`, its output shapes for it, and `note`, what does not fit
+    (`tysirai.core.shapes`)."""
     try:
         report = validate(document)
         valid, errors = report["valid"], report["errors"]
@@ -216,7 +237,26 @@ def design(document: dict[str, Any]) -> dict[str, Any]:
         str(name): _node_ports(spec, slots)
         for name, spec in (nodes.items() if isinstance(nodes, dict) else ())
     }
+    if size is not None:
+        for name, seen in _shapes(document, size).items():
+            ports[name].update(seen)
     return {"valid": valid, "errors": errors, "nodes": ports}
+
+
+def _shapes(document: dict[str, Any], size: tuple[int, int]) -> dict[str, dict[str, Any]]:
+    """The shape preview of a graph that names trusted types only; nothing for another."""
+    from tysirai.core.model import untrusted_types
+    from tysirai.core.registry import RegistryError
+    from tysirai.core.schema import SchemaError, parse_document
+    from tysirai.core.shapes import preview
+
+    if not all(1 <= side <= MAX_SIDE for side in size):
+        raise UsageError(f"size: height and width from 1 to {MAX_SIDE}")
+    try:  # a graph without an output yet has shapes too
+        doc = parse_document({**document, "outputs": document.get("outputs") or {"y": "x:y"}})
+        return {} if untrusted_types(doc) else preview(doc, size)
+    except (SchemaError, RegistryError, ImportError):  # the errors of `validate` say it
+        return {}
 
 
 def _node_ports(spec: Any, slots: dict[str, Any]) -> dict[str, Any]:
@@ -508,6 +548,7 @@ def data_list() -> list[dict[str, Any]]:
             {
                 "name": f"{name}@{card.version}",
                 "splits": {k: v.size for k, v in card.splits.items()},
+                "layers": {k: v.type for k, v in card.layers.items()},
                 "license": card.license.name,
                 "allowed_uses": card.governance.allowed_uses,
                 "local": sorted({s for c in copies for s in c.splits_ok}),
@@ -695,6 +736,47 @@ def train(
         extra = "mlflow" if "mlflow" in str(exc) else "train"
         raise UsageError(f"{exc}; install 'tysirai[{extra}]'") from exc
     return str(folder)
+
+
+def save_design(document: dict[str, Any], recipe: dict[str, Any]) -> dict[str, str]:
+    """Write a drawn graph and the recipe that trains it into a new folder
+    `<home>/designs/<id>/` (`TYSIRAI_HOME`): `graph.json` and `recipe.json`. `recipe` is a
+    `recipe/1` without `recipe` and `model`. Returns the arguments of `train`: `recipe`, and
+    `out`, a folder beside it."""
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from pydantic import ValidationError
+
+    from tysirai.hosts.config import home
+
+    if taken := sorted({"recipe", "model"} & set(recipe)):
+        raise UsageError(f"recipe: {taken} are written by the Design tab")
+    report = validate(document)
+    if not report["valid"]:
+        raise UsageError("the graph is not valid", report["errors"])
+    if any(spec["type"] == "graph" for spec in document["nodes"].values()):
+        raise UsageError(
+            "a graph with a published model inside is not trained; draw it from blocks and layers"
+        )
+    whole = {"recipe": "recipe/1", "model": "./graph.json", **recipe}
+    try:
+        from tysirai.train.recipe import Recipe
+
+        parsed = Recipe.model_validate(whole)
+    except ImportError as exc:
+        raise UsageError(f"{exc}; install 'tysirai[train]'") from exc
+    except ValidationError as exc:
+        problems = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()]
+        raise UsageError("the recipe is not valid", problems) from exc
+    node, _, port = parsed.loss.logits.partition(":")
+    if node not in document["nodes"]:
+        raise UsageError(f"loss.logits: the graph has no output {node}:{port}")
+    folder = home() / "designs" / f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{uuid4().hex[:6]}"
+    folder.mkdir(parents=True)
+    for name, content in (("graph.json", document), ("recipe.json", whole)):
+        (folder / name).write_text(json.dumps(content, indent=2) + "\n", encoding="utf-8")
+    return {"recipe": str(folder / "recipe.json"), "out": str(folder / "train")}
 
 
 # --- pipelines ----------------------------------------------------------------------------

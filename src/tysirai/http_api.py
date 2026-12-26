@@ -18,7 +18,8 @@
 
 5. The Design tab: `GET /api/nodes` lists the node types, `POST /api/design` gives the errors of
    a graph and the ports of its nodes, `POST /api/design/run` starts a job that runs the graph
-   on an uploaded image; the image is deleted when the job ends.
+   on an uploaded image; the image is deleted when the job ends. `POST /api/design/train` writes
+   the graph and a recipe to `<home>/designs/` and starts a job that trains it.
 
 Built on: FastAPI, uvicorn (the `api` extra).
 """
@@ -83,6 +84,19 @@ class GraphFile(BaseModel):
 
 class Design(BaseModel):
     document: dict[str, Any]
+
+
+class Drawn(Design):
+    """A graph, and the height and width of the image of its shape preview."""
+
+    size: tuple[int, int] | None = None
+
+
+class DesignTraining(Design):
+    """A graph and the recipe that trains it, without its `recipe` and `model`."""
+
+    recipe: dict[str, Any]
+    device: str | None = None
 
 
 class ImageRun(Design):
@@ -229,8 +243,15 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
         return service.nodes_list()
 
     @app.post("/api/design")
-    def design(body: Design) -> Any:
-        return service.design(body.document)
+    def design(body: Drawn) -> Any:
+        return service.design(body.document, body.size)
+
+    @app.post("/api/design/train", status_code=202)
+    def design_train(body: DesignTraining) -> Any:
+        from tysirai import jobs
+
+        args = {**service.save_design(body.document, body.recipe), "device": body.device}
+        return jobs.start("train", args, slots=max_jobs)
 
     @app.post("/api/design/run", status_code=202)
     def design_run(body: ImageRun) -> Any:

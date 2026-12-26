@@ -7,14 +7,16 @@ import "@xyflow/react/dist/style.css";
 import "./design.css";
 import dagre from "@dagrejs/dagre";
 import example from "../examples/stacks/face_age.json";
+import classifier from "../examples/image_classifier.json";
 import * as g from "./graph.js";
 
 const EMPTY = { schema: "graph/1", inputs: { images: "image" }, nodes: {}, outputs: {} };
 const KEEP = "tysirai-design", W = 230, HEAD = 46, ROW = 20;
+const SIZE = [224, 224];  // height and width of the image of the shape preview
 const UNKNOWN = { known: false, inputs: {}, outputs: {} };
 
 function saved() {
-  try { const s = JSON.parse(localStorage.getItem(KEEP)); return s && !g.problem(s.doc) ? { doc: s.doc, pos: s.pos || {}, tidy: s.tidy || null } : null; } catch { return null; }
+  try { const s = JSON.parse(localStorage.getItem(KEEP)); return s && !g.problem(s.doc) ? { doc: s.doc, pos: s.pos || {}, tidy: s.tidy || null, size: s.size || SIZE } : null; } catch { return null; }
 }
 
 // --- what is drawn ----------------------------------------------------------------------
@@ -28,7 +30,8 @@ function boxes(doc, ports, errors) {
     by[l.from].outputs[l.fromPort] ??= { type: by[l.from].known ? "no such output" : "", missing: by[l.from].known };
     by[l.to].inputs[l.toPort] ??= { type: by[l.to].known ? "no such input" : "", missing: by[l.to].known };
   }
-  for (const b of Object.values(by)) b.h = HEAD + ROW * Math.max(Object.keys(b.inputs).length + (b.id === g.OUT), Object.keys(b.outputs).length, 1) + (b.errors.length ? 20 : 6);
+  for (const b of Object.values(by)) for (const [k, shape] of Object.entries(b.shapes || {})) if (b.outputs[k]) b.outputs[k] = { ...b.outputs[k], shape: shape.join("x") || "1" };
+  for (const b of Object.values(by)) b.h = HEAD + ROW * Math.max(Object.keys(b.inputs).length + (b.id === g.OUT), Object.keys(b.outputs).length, 1) + (b.errors.length || b.note ? 20 : 6);
   return { by, edges };
 }
 
@@ -52,7 +55,7 @@ function Port({ side, name, id = name, port, i }) {
   const top = HEAD + ROW * i, input = side === "in";
   return <>
     <Handle id={id} type={input ? "target" : "source"} position={input ? Position.Left : Position.Right} className={port.missing ? "missing" : ""} style={{ top: top + 10 }} aria-label={`${input ? "input" : "output"} ${name}`} />
-    <span className={"dz-port" + (port.missing ? " missing" : "")} title={`${name}: ${port.type}`} style={{ top, [input ? "left" : "right"]: 10 }}>{name}{port.optional ? "?" : ""}</span>
+    <span className={"dz-port" + (port.missing ? " missing" : "")} title={`${name}: ${port.type}${port.shape ? `, ${port.shape} per image` : ""}`} style={{ top, [input ? "left" : "right"]: 10 }}>{port.shape && <small>{port.shape} </small>}{name}{port.optional ? "?" : ""}</span>
   </>;
 }
 
@@ -60,12 +63,13 @@ const Box = memo(function Box({ id, data: b }) {
   const refresh = useUpdateNodeInternals(), names = JSON.stringify([Object.keys(b.inputs), Object.keys(b.outputs)]);
   useEffect(() => { refresh(id); }, [id, names, refresh]);  // the links find the new ports
   const inputs = Object.entries(b.inputs);
-  return <div className={"dz-box" + (b.errors.length ? " bad" : "")} style={{ width: W, height: b.h }}>
+  return <div className={"dz-box" + (b.errors.length || b.note ? " bad" : "")} style={{ width: W, height: b.h }}>
     <div className="dz-head"><b>{b.title}</b><small title={b.sub}>{b.sub}</small></div>
     {inputs.map(([k, p], i) => <Port key={k} side="in" name={k} port={p} i={i} />)}
     {id === g.OUT && <Port side="in" name="+ new output" key={g.NEW} port={{ type: "drag an output here" }} id={g.NEW} i={inputs.length} />}
     {Object.entries(b.outputs).map(([k, p], i) => <Port key={k} side="out" name={k} port={p} i={i} />)}
     {b.errors.length > 0 && <span className="dz-err" title={b.errors.join("\n")}>{b.errors.length > 1 ? `${b.errors.length} problems` : b.errors[0].replace(/^nodes\.\w+\.?/, "")}</span>}
+    {!b.errors.length && b.note && <span className="dz-err" title={b.note}>{b.note}</span>}
   </div>;
 });
 
@@ -98,14 +102,13 @@ function Palette({ doc, nodes, models, edit, show }) {
   const add = (fn, what) => { show(fn(structuredClone(doc), what)); edit((d) => { fn(d, what); }); };
   return <div className="dz-col">
     <input aria-label="search models and nodes" placeholder="search, or org/name@v1" value={q} onChange={(e) => setQ(e.target.value)} />
-    <h2>Models ({foundModels.length})</h2>
-    <div className="dz-list">
+    <details key={"models" + !!words.length} open={!!words.length}><summary>models ({foundModels.length})</summary><div className="dz-list">
       {typed && <button onClick={() => add(g.addModel, q.trim())}>+ {q.trim()}</button>}
       {foundModels.slice(0, 40).map((m) => <button key={m.name} title={m.task} onClick={() => add(g.addModel, m.name)}>{m.name}</button>)}
       {foundModels.length > 40 && <span className="muted">40 of {foundModels.length} shown: search for the others</span>}
-    </div>
-    <h2>Nodes ({foundNodes.length})</h2>
-    <div className="dz-list">{foundNodes.map((n) => <button key={n.type} title={n.doc} onClick={() => add(g.addNode, n.type)}>{n.type}</button>)}</div>
+    </div></details>
+    {g.groups(foundNodes).map(([group, found]) => <details key={group + !!words.length} open={!!words.length}><summary>{group} ({found.length})</summary>
+      <div className="dz-list">{found.map((n) => <button key={n.type} title={n.doc} onClick={() => add(g.addNode, n.type)}>{n.type.replace(/^torch\.nn\./, "")}</button>)}</div></details>)}
   </div>;
 }
 
@@ -145,6 +148,7 @@ function Selected({ id, doc, drawn, edit, types, models, inputTypes, setSel, say
   const rename = (t) => { if (!NAME.test(t) || t in doc.nodes) { say(`${t}: use letters, digits and _, and a new name`); return false; } edit((d) => g.renameNode(d, id, t), [id, t]); setSel(t); };
   return <><h2>{id}</h2>
     {box.errors.map((e) => <p className="error" key={e}>{e}</p>)}
+    {box.note && <p className="error">For an image of this size: {box.note}</p>}
     <label>name<Field label="name" value={id} onSave={rename} /></label>
     {spec.type === "graph"
       ? <label>model<Field label="model" list="dz-models" value={g.modelOf(doc, spec)} onSave={(t) => edit((d) => g.setModel(d, id, t.trim()))} /><datalist id="dz-models">{models.map((m) => <option key={m.name} value={m.name} />)}</datalist></label>
@@ -154,16 +158,15 @@ function Selected({ id, doc, drawn, edit, types, models, inputTypes, setSel, say
     <button onClick={() => { edit((d) => g.removeNode(d, id)); setSel(null); }}>Remove the node</button></>;
 }
 
-function Run({ api, doc, ready }) {
-  const [file, setFile] = useState(null), [url, setUrl] = useState(null), [job, setJob] = useState(null), [error, setError] = useState(""), alive = useRef(true), asked = useRef(0);
-  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  useEffect(() => { if (!file) return setUrl(null); const u = URL.createObjectURL(file); setUrl(u); return () => URL.revokeObjectURL(u); }, [file]);
-  const start = async () => {
-    const mine = ++asked.current, current = () => alive.current && mine === asked.current;
+function useJob(api) {  // start a job and follow it; the last one started wins
+  const [job, setJob] = useState(null), [error, setError] = useState(""), asked = useRef(0);
+  const reset = useCallback(() => { asked.current++; setJob(null); }, []);
+  useEffect(() => () => { asked.current++; }, []);
+  const start = async (path, body) => {
+    const mine = ++asked.current, current = () => mine === asked.current;
     setError(""); setJob({ state: "sending" });
     try {
-      const bytes = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(file); });
-      let j = await api("design/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document: doc, image: bytes.slice(bytes.indexOf(",") + 1) }) });
+      let j = await api(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(await body()) });
       while (current()) {
         setJob(j);
         if (j.state !== "queued" && j.state !== "running") return;
@@ -172,24 +175,69 @@ function Run({ api, doc, ready }) {
       }
     } catch (e) { if (current()) { setJob(null); setError(e.message); } }
   };
-  const active = job && ["sending", "queued", "running"].includes(job.state), end = job?.result;
+  return { job, error, start, reset, active: !!job && ["sending", "queued", "running"].includes(job.state) };
+}
+
+function JobState({ job, error, wait }) {
+  return <>{error && <p className="error">{error}</p>}
+    {job && <p>{job.state} {job.id && <a href={"#jobs/" + job.id}>job {job.id}</a>}{job.state === "queued" && <span className="muted"> jobs run one at a time{wait}</span>}</p>}
+    {job?.error && <p className="error">{[job.error, ...(job.problems || [])].join("; ")}</p>}</>;
+}
+
+function Run({ api, doc, ready }) {
+  const [file, setFile] = useState(null), [url, setUrl] = useState(null), { job, error, start, reset, active } = useJob(api);
+  useEffect(() => { if (!file) return setUrl(null); const u = URL.createObjectURL(file); setUrl(u); return () => URL.revokeObjectURL(u); }, [file]);
+  const body = async () => {
+    const bytes = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(file); });
+    return { document: doc, image: bytes.slice(bytes.indexOf(",") + 1) };
+  };
+  const end = job?.result;
   return <><h2>Run on an image</h2>
-    <input type="file" accept="image/*" aria-label="image" onChange={(e) => { setFile(e.target.files[0] || null); setJob(null); asked.current++; }} />
+    <input type="file" accept="image/*" aria-label="image" onChange={(e) => { setFile(e.target.files[0] || null); reset(); }} />
     {url && <img className="dz-preview" src={url} alt="the image to run on" />}
-    <button disabled={!file || !ready || active} onClick={start}>Run</button>
+    <button disabled={!file || !ready || active} onClick={() => start("design/run", body)}>Run</button>
     {!ready && <span className="muted"> the graph has problems</span>}
-    {error && <p className="error">{error}</p>}
-    {job && <p>{job.state} {job.id && <a href={"#jobs/" + job.id}>job {job.id}</a>}{job.state === "queued" && <span className="muted"> jobs run one at a time; the first run downloads the models</span>}</p>}
-    {job?.error && <p className="error">{job.error}</p>}
+    <JobState job={job} error={error} wait="; the first run downloads the models" />
     {end && <><p className="muted">image {end.size[1]} x {end.size[0]}, on {end.device}</p>
       {Object.entries(end.outputs).map(([k, v]) => <div key={k}><b>{k}</b><pre>{JSON.stringify(v)}</pre></div>)}</>}</>;
+}
+
+const LOSS = { "multilabel.labels": "bce", "text.labels": "ctc", "age.real": "l1" };  // by the type of the target
+function Train({ api, doc, drawn, ready }) {
+  const [data, setData] = useState(null), [said, say] = useState(""), { job, error, start, active } = useJob(api);
+  const [form, setForm] = useState({ epochs: "10", batch_size: "32", lr: "0.001", optimizer: "adamw", resize: "224, 224" });
+  const load = () => { if (!data) api("datasets").then((all) => setData(all.filter((d) => d.local.length)), (e) => say(e.message)); };
+  const scores = drawn.edges.length ? Object.values(drawn.by).filter((b) => b.id !== g.IN && b.id !== g.OUT).flatMap((b) => Object.keys(b.outputs).map((k) => g.join(b.id, k))) : [];
+  const card = data?.find((d) => d.name === form.dataset) || data?.[0], pick = (value, from) => (from.includes(value) ? value : from[0] || "");
+  const target = pick(form.target, Object.keys(card?.layers || {})), split = pick(form.split, [...(card?.local || [])].sort((a, b) => /^train/.test(b) - /^train/.test(a)));
+  const now = { ...form, dataset: card?.name, split, target, val: (card?.local || []).includes(form.val) ? form.val : "", loss: form.loss || LOSS[card?.layers[target]] || "cross_entropy", logits: pick(form.logits, [...scores.filter((s) => s.endsWith(":logits")), ...scores]) };
+  const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value, ...(k === "dataset" ? { split: "", val: "", target: "", loss: "" } : k === "target" ? { loss: "" } : {}) }));
+  const choose = (k, label, from) => <label>{label}<select aria-label={label} value={now[k]} onChange={set(k)}>{from.map((v) => <option key={v} value={v}>{v || "none"}</option>)}</select></label>;
+  const write = (k, label, more) => <label>{label}<input aria-label={label} value={form[k]} onChange={set(k)} {...more} /></label>;
+  return <details onToggle={(e) => { if (e.target.open) load(); }}><summary>Train</summary>
+    {said && <p className="error">{said}</p>}
+    {data && !data.length && <p className="muted">No dataset is found on this machine: run tysirai data scan on its folder.</p>}
+    {card && <>
+      {choose("dataset", "dataset", data.map((d) => d.name))}{choose("split", "training split", card.local)}{choose("val", "validation split", ["", ...card.local])}
+      {choose("target", "target", Object.keys(card.layers))}{choose("loss", "loss", ["cross_entropy", "bce", "l1", "mse", "ctc"])}{choose("logits", "output that the loss reads", scores)}
+      {write("resize", "height and width of the images (empty: as they are)")}{write("epochs", "epochs", { inputMode: "numeric" })}{write("batch_size", "batch size", { inputMode: "numeric" })}
+      {choose("optimizer", "optimizer", ["adamw", "adam", "sgd", "adadelta"])}{write("lr", "learning rate", { inputMode: "decimal" })}
+      <p className="muted">The weights start from random values.</p>
+      <button disabled={!ready || active || !now.logits} onClick={() => start("design/train", () => ({ document: doc, recipe: g.recipe(now) }))}>Start training</button>
+      {!ready && <span className="muted"> the graph has problems</span>}
+    </>}
+    <JobState job={job} error={error} wait="" />
+    {active && job.log?.length > 0 && <pre>{job.log.slice(-3).join("\n")}</pre>}
+    {job?.args?.recipe && <p className="muted">Recipe: <code>{job.args.recipe}</code></p>}
+    {job?.result && <p>The trained model is <code>file://{job.result}</code>. Search this name to add it to a stack.</p>}
+  </details>;
 }
 
 // --- the tab --------------------------------------------------------------------------------
 function Design({ api }) {
   // tidy: the last arrangement, { pos, routes }; a link keeps its route while its ends stay there
-  const [state, setState] = useState(() => ({ ...(saved() || { doc: EMPTY, pos: {}, tidy: null }), past: [] }));
-  const { doc, pos, tidy } = state;
+  const [state, setState] = useState(() => ({ ...(saved() || { doc: EMPTY, pos: {}, tidy: null, size: SIZE }), past: [] }));
+  const { doc, pos, tidy, size } = state;
   const [report, setReport] = useState({ valid: null, errors: [], nodes: {}, checking: true });
   const [lists, setLists] = useState({ nodes: [], inputs: [], models: null }), [sel, setSel] = useState(null), [said, say] = useState("");
   const [nodes, setNodes, onNodesChange] = useNodesState([]), [edges, setEdges, onEdgesChange] = useEdgesState([]);
@@ -201,21 +249,21 @@ function Design({ api }) {
     const pos = names ? Object.fromEntries(Object.entries(s.pos).map(([k, v]) => [k === names[0] ? names[1] : k, v])) : s.pos;
     return { ...s, doc, pos, past: [...s.past.slice(-49), s.doc] };
   }); }, []);
-  const open = (doc) => { say(""); setSel(null); setState((s) => ({ doc, pos: {}, tidy: null, past: [...s.past.slice(-49), s.doc] })); };
+  const open = (doc) => { say(""); setSel(null); setState((s) => ({ ...s, doc, pos: {}, tidy: null, past: [...s.past.slice(-49), s.doc] })); };
 
   useEffect(() => {
     api("nodes").then((r) => setLists((l) => ({ ...l, ...r })), (e) => say(e.message));
     api("search?kind=model").then((models) => setLists((l) => ({ ...l, models })), (e) => say(e.message));
   }, [api]);
-  useEffect(() => { try { localStorage.setItem(KEEP, JSON.stringify({ doc, pos, tidy })); } catch { /* no storage: the design lives with the page */ } }, [doc, pos, tidy]);
+  useEffect(() => { try { localStorage.setItem(KEEP, JSON.stringify({ doc, pos, tidy, size })); } catch { /* no storage: the design lives with the page */ } }, [doc, pos, tidy, size]);
   useEffect(() => {  // the last change wins
     let current = true;
     setReport((r) => ({ ...r, checking: true }));
-    const wait = setTimeout(() => api("design", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document: doc }) }).then(
+    const wait = setTimeout(() => api("design", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document: doc, size }) }).then(
       (r) => { if (current) setReport({ ...r, of: doc }); },
       (e) => { if (current) setReport((r) => ({ ...r, valid: null, errors: [e.message], checking: false, of: doc })); }), 250);
     return () => { current = false; clearTimeout(wait); };
-  }, [api, doc]);
+  }, [api, doc, size]);
 
   const empty = !Object.keys(doc.nodes).length, errors = useMemo(() => (empty ? {} : g.byBox(report.errors, doc)), [report.errors, doc, empty]);
   const drawn = useMemo(() => boxes(doc, report.nodes, errors), [doc, report.nodes, errors]);
@@ -263,11 +311,13 @@ function Design({ api }) {
     <div className="bar">
       <button onClick={() => open(structuredClone(EMPTY))}>New</button>
       <button onClick={() => open(structuredClone(example))}>Face and age example</button>
+      <button onClick={() => open(structuredClone(classifier))}>New model example</button>
       <button onClick={() => file.current.click()}>Open a file</button>
       <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => { load(e.target.files[0]); e.target.value = ""; }} />
       <button onClick={download} disabled={empty}>Download</button>
       <button disabled={!state.past.length} onClick={() => { say(""); setState((s) => ({ ...s, doc: s.past.at(-1), past: s.past.slice(0, -1) })); }}>Undo</button>
       <button onClick={layout}>Arrange</button>
+      <label title="The shapes on the nodes are those for an image of this size">image {["height", "width"].map((side, i) => <input key={side} type="number" min="1" max="4096" aria-label={`${side} of the image`} value={size[i]} onChange={(e) => { const v = Math.min(4096, Math.max(1, Math.round(+e.target.value) || 1)); setState((s) => ({ ...s, size: s.size.map((old, j) => (j === i ? v : old)) })); }} />)}</label>
       <span role="status" className={"tag" + (empty || !fresh ? "" : report.valid ? " ok" : " no")}>{state_}</span>
       {said && <span className="muted">{said}</span>}
     </div>
@@ -285,6 +335,7 @@ function Design({ api }) {
         {chosen ? <Selected key={chosen} id={chosen} doc={doc} drawn={drawn} edit={edit} types={types} models={lists.models || []} inputTypes={lists.inputs} setSel={setSel} say={say} /> : <p className="muted">Select a node to see its settings.</p>}
         {(errors[""] || []).map((e) => <p className="error" key={e}>{e}</p>)}
         <Run api={api} doc={doc} ready={fresh && report.valid === true} />
+        <Train api={api} doc={doc} drawn={drawn} ready={fresh && report.valid === true} />
       </div>
     </div></>;
 }

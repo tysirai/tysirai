@@ -261,6 +261,38 @@ def test_the_design_tab_has_its_nodes_and_ports(client: TestClient) -> None:
     drawn = client.post("/api/design", json={"document": graph}).json()
     assert drawn["valid"] is False and drawn["errors"]  # unfinished, and still drawn
     assert "faces" in drawn["nodes"]["a"]["outputs"]
+    linear = types["torch.nn.Linear"]
+    assert linear["group"] == "layer" and ("in_features", "int") in [
+        (a["name"], a["type"]) for a in linear["args"]
+    ]
+    assert types["cls.TimmBackbone@1"]["group"] == "backbone"
+
+
+def test_the_design_tab_starts_a_training(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("accelerate")
+    monkeypatch.setattr(jobs, "start", lambda kind, args, **more: {"id": kind, "args": args})
+    graph = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {"head": {"type": "cls.LinearHead@1", "inputs": {"features": "x"},
+                           "args": {"in_features": 4, "num_classes": 2}}},
+        "outputs": {"y": "head:logits"},
+    }  # fmt: skip
+    recipe = {
+        "data": {"train": [{"dataset": "a/B@v1", "split": "train"}], "target": "label"},
+        "loss": {"type": "cross_entropy", "logits": "head:logits"},
+        "optimizer": {"lr": 0.1}, "epochs": 1, "batch_size": 2,
+    }  # fmt: skip
+    answer = client.post("/api/design/train", json={"document": graph, "recipe": recipe})
+    assert answer.status_code == 202 and answer.json()["id"] == "train"
+    written = Path(answer.json()["args"]["recipe"])
+    assert json.loads((written.parent / "graph.json").read_text(encoding="utf-8")) == graph
+    refused = client.post(
+        "/api/design/train", json={"document": graph, "recipe": {**recipe, "epochs": 0}}
+    )
+    assert refused.status_code == 400 and "epochs" in refused.json()["problems"][0]
 
 
 def test_the_design_tab_starts_a_run_with_its_image(
