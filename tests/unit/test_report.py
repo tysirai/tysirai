@@ -167,5 +167,7 @@ def test_a_wrong_specification_names_the_field(tmp_path: Path) -> None:
 def test_the_str_specification_is_valid() -> None:
     root = Path(__file__).resolve().parents[2]
     loaded = load_report(root / "docs/packs/str/paper-tables.yaml")
-    assert all(len(t.models) == 19 and sum(m.published for m in t.models) == 8
-               for t in loaded.tables)  # fmt: skip
+    assert len(loaded.tables) == 8
+    for table in loaded.tables:  # one family per table: 11 STR models from runs, 8 VLMs
+        published = [m.published for m in table.models]
+        assert published == ([True] * 8 if table.name.endswith("-vlm") else [False] * 11)
