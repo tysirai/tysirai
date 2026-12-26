@@ -6,11 +6,13 @@
 2. `cls.TimmBackbone@1`: a timm model without its classifier; the features are its pooled
    output, the input of a head such as `cls.LinearHead@1`.
 3. `cls.TimmClassifier@1`: a timm model with a classifier of `num_classes` outputs.
+4. `cls.HubTimmClassifier@1`: the same with the weights of one file of a Hub repository at a
+   commit, checked against its SHA-256; the model folder holds no copy of them.
 
-The timm models are built from an architecture name, without weights: a graph cannot fetch a
-file through them. The weights are trained, or given by the `init` of a recipe.
+The timm models of 2 and 3 are built from an architecture name, without weights: a graph cannot
+fetch a file through them. The weights are trained, or given by the `init` of a recipe.
 
-Built on: timm, torchvision (PIL for the resize), torch.
+Built on: timm, torchvision (PIL for the resize), huggingface_hub (through `HubEncoder`), torch.
 """
 
 from __future__ import annotations
@@ -24,8 +26,9 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.nodes.heads import LinearHead
+from tysirai.nodes.hub import HubEncoder
 
-__all__ = ["ImagePreprocess", "TimmBackbone", "TimmClassifier"]
+__all__ = ["HubTimmClassifier", "ImagePreprocess", "TimmBackbone", "TimmClassifier"]
 
 
 @register_node("cls.ImagePreprocess@1")
@@ -72,7 +75,7 @@ class ImagePreprocess(Node):
         return {"pixels": torch.stack(out).to(images[0].device)}
 
 
-def _timm(model: str, num_classes: int) -> torch.nn.Module:
+def _timm(model: str, num_classes: int, **kwargs: Any) -> torch.nn.Module:
     try:
         import timm
     except ImportError as exc:  # pragma: no cover - depends on the environment
@@ -81,8 +84,19 @@ def _timm(model: str, num_classes: int) -> torch.nn.Module:
     # a name of timm only: hf-hub:, local-dir: and the like fetch a config or weights
     if not timm.is_model(model) or ":" in model or "/" in model:
         raise ValueError(f"model must be a timm architecture name, not {model!r}")
-    net: torch.nn.Module = timm.create_model(model, pretrained=False, num_classes=num_classes)
+    net: torch.nn.Module = timm.create_model(
+        model, pretrained=False, num_classes=num_classes, **kwargs
+    )
     return net
+
+
+def _outputs(logits: torch.Tensor, wanted: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {"logits": logits}
+    if "probs" in wanted:
+        out["probs"] = torch.softmax(logits, dim=-1)
+    if "label" in wanted:
+        out["label"] = logits.argmax(dim=-1)
+    return out
 
 
 def _family(args: Mapping[str, Any]) -> dict[str, str]:
@@ -134,10 +148,76 @@ class TimmClassifier(Node):
         self.net = _timm(model, num_classes)
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
-        logits = self.net(inputs["pixels"])
-        out: dict[str, Any] = {"logits": logits}
-        if "probs" in self.wanted:
-            out["probs"] = torch.softmax(logits, dim=-1)
-        if "label" in self.wanted:
-            out["label"] = logits.argmax(dim=-1)
-        return out
+        return _outputs(self.net(inputs["pixels"]), self.wanted)
+
+
+def _cifar_stem(net: torch.nn.Module) -> None:
+    """The first layers of a ResNet or DenseNet for 32 x 32 images: a 3 x 3 convolution with
+    stride 1, no max pooling, and for a DenseNet no first norm."""
+    from torch import nn
+
+    layers: Any = getattr(net, "features", net)
+    first, pool = ("conv0", "pool0") if hasattr(layers, "conv0") else ("conv1", "maxpool")
+    if not (isinstance(getattr(layers, first, None), nn.Conv2d) and hasattr(layers, pool)):
+        raise ValueError("stem 'cifar' is for a ResNet or a DenseNet of timm")
+    setattr(layers, first, nn.Conv2d(3, getattr(layers, first).out_channels, 3, 1, 1, bias=False))
+    setattr(layers, pool, nn.Identity())
+    if first == "conv0":
+        layers.norm0 = nn.Identity()
+
+
+@register_node("cls.HubTimmClassifier@1", roles={"head": "linear"})
+class HubTimmClassifier(HubEncoder):
+    """`cls.TimmClassifier@1` (architecture `arch`, `num_classes` outputs) with the weights of
+    `file` in the Hub repository `model` at `revision` (a full commit SHA) instead of the graph;
+    `sha256` is the SHA-256 of the file. Every key of the file must match the network.
+
+    `stem` is `cifar` for the first layers of a ResNet or DenseNet made for 32 x 32 images, or
+    `default` for those of timm; `growth_rate` is the one of a DenseNet when it is not the one
+    of timm. The outputs are float32 whatever the `dtype` of the autocast."""
+
+    outputs: ClassVar[dict[str, Port]] = LinearHead.outputs
+    sizes: ClassVar[dict[str, str]] = {"C": "num_classes"}
+
+    @classmethod
+    def roles_for(cls, args: Mapping[str, Any]) -> dict[str, str]:
+        return _family({"model": args.get("arch", "resnet")})
+
+    def __init__(
+        self,
+        model: str,
+        revision: str,
+        file: str,
+        sha256: str,
+        arch: str,
+        num_classes: int,
+        stem: str = "default",
+        growth_rate: int | None = None,
+        dtype: str = "float32",
+    ) -> None:
+        super().__init__(model, revision, file, sha256, dtype)
+        if num_classes < 1:
+            raise ValueError(f"num_classes must be at least 1, not {num_classes}")
+        if stem not in ("default", "cifar"):
+            raise ValueError(f"stem must be 'default' or 'cifar', not {stem!r}")
+        self.arch, self.num_classes, self.stem = arch, num_classes, stem
+        self.kwargs = {} if growth_rate is None else {"growth_rate": growth_rate}
+        with torch.device("meta"):  # checks the arguments now, without memory for the weights
+            self._network()
+
+    def _network(self) -> torch.nn.Module:
+        net = _timm(self.arch, self.num_classes, **self.kwargs)
+        if self.stem == "cifar":
+            _cifar_stem(net)
+        return net
+
+    def build(self, weights: Any) -> torch.nn.Module:
+        net = self._network()
+        net.load_state_dict(weights, strict=True)
+        return net
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        net = self.load()
+        with self.autocast():
+            logits = net(inputs["pixels"].to(self.anchor.device))
+        return _outputs(logits.float(), self.wanted)

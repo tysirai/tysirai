@@ -65,7 +65,9 @@ The same tab draws a model from blocks and layers, and trains it. **New model ex
 1. **Blocks**: the palette groups the registered nodes by their role (backbone, head and others).
    `cls.TimmBackbone@1` takes the name of an architecture of `timm` (`resnet18`,
    `convnext_tiny`) and gives its features for a head; `cls.TimmClassifier@1` has the
-   classifier inside. Both need the `vision` extra.
+   classifier inside. `cls.HubTimmClassifier@1` is that classifier with the weights of one file
+   of a Hugging Face repository, given by its commit and its SHA-256: the file is downloaded at
+   the first run and is not copied into the saved model. All three need the `vision` extra.
 2. **Layers**: a short list of `torch.nn` layers with one input and one output. Another
    `torch.nn` layer is written in the file by its path. A layer has no semantic tag, so an output
    of the graph comes from a registered node, such as `cls.LinearHead@1`.
