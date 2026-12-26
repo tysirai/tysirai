@@ -43,6 +43,12 @@ def test_the_codes_of_lbp() -> None:
     assert np.allclose(found[2].numpy(), want)
 
 
+def test_a_flat_area_does_not_depend_on_rounding() -> None:
+    flat = torch.tensor([37, 101, 203], dtype=torch.uint8)[None, :, None, None].expand(1, 3, 50, 50)
+    found = TextureHistograms(["lbp", "bsif", "lpq"], pyramid(3))(images=flat)["features"]
+    assert torch.equal(found.view(-1, 256)[:, 255], torch.ones(42))  # every response counts as 0
+
+
 def test_the_box_is_a_crop() -> None:
     grids = [[32, 32, 1, 1]]
     part = TextureHistograms(["bsif"], grids, box=(0.25, 0.0, 0.75, 0.5))(images=images())

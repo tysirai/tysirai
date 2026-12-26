@@ -20,6 +20,7 @@ from tysirai.core.types import Port, Tensor
 __all__ = ["TextureHistograms", "pyramid"]
 
 BINS = 256
+MARGIN = 1e-6
 
 
 def _lbp() -> np.ndarray:
@@ -111,18 +112,21 @@ class TextureHistograms(Node):
         height, width = images.shape[-2:]
         left, right = round(self.box[0] * width), round(self.box[2] * width)
         top, bottom = round(self.box[1] * height), round(self.box[3] * height)
-        face = images[:, :, top:bottom, left:right].float()
+        # Double precision and a margin at 0: on a flat area the response is 0 plus the rounding
+        # of the device, and its sign would make the features those of the device.
+        face = images[:, :, top:bottom, left:right].double()
         gray = (face * self.luma[:, None, None]).sum(1, keepdim=True)
         found: dict[str, list[torch.Tensor]] = {name: [] for name in self.descriptors}
         with torch.autocast(gray.device.type, enabled=False):  # a code is the sign of a response
             for h, w, rows, columns in self.grids:
                 x = F.interpolate(gray, (h, w), mode="bicubic", antialias=True)
-                x = x.round().clamp(0, 255)
+                x = (x + 0.5 + MARGIN).floor().clamp(0, 255)
                 for name in self.descriptors:
-                    bank = getattr(self, name)
+                    bank = getattr(self, name).double()
+                    bank = bank - bank.mean((-2, -1), keepdim=True)
                     pad = bank.shape[-1] // 2
                     z = F.conv2d(F.pad(x, (pad,) * 4, mode="reflect"), bank)
-                    codes = ((z >= 0).long() * self.bits[:, None, None]).sum(1)
+                    codes = ((z >= -MARGIN).long() * self.bits[:, None, None]).sum(1)
                     found[name].append(_histograms(codes, rows, columns))
         return {"features": torch.cat([h for name in self.descriptors for h in found[name]], 1)}
 
