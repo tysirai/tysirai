@@ -49,7 +49,8 @@ Packages can add types with `tysirai.core.graph.register_input_type`.
    - a dotted path to a `torch.nn.Module` class or a factory function, for example
      `torch.nn.Linear` or `timm.create_model` (with `"build": "factory"`). Plain modules get
      the default signature: one input `x`, one output `out`;
-   - `graph`, with a `source`, for a published component (Section 9).
+   - `graph`, with a `source`, for a published component (Section 9) or a
+     module of this machine (Section 9.2).
 2. `args` are the constructor arguments.
 3. `inputs` binds each input port of the node to a graph input name or to `node:port`.
 4. The execution order is derived from the bindings; there is no `order` field.
@@ -323,3 +324,18 @@ run = tysirai.evaluate(model, protocol)  # the true boxes of the samples in plac
 5. Only the caller chooses an oracle: `compose` records the nodes its slots replaced (`GraphModel.oracle_nodes`), and the evaluator refuses a graph with any other oracle node (a published graph cannot ask for the ground truth). An oracle reads no input, so it cannot replace an output that has a unit (per face, for example). The run records the fields it gave (`oracles`), and leaderboards never rank such a run.
 6. The complexity of an oracle stack is not measured, and its identity names the oracle, so its runs are never mixed with the runs of the stack. The values are cleared after the run, also when it fails.
 7. The values must stack into one tensor per call: a field with one value per sample of fixed size (one box per image), not a list of a varying length.
+
+### 9.2 Modules
+
+A module is a part of a graph without weights, saved on this machine by the Design tab ([page](../guides/ui.md)) and used as one node. The node has the type `graph`, the source `module://NAME@vN`, and its `args` are the settings of the module:
+
+```json
+{"type": "graph", "source": "module://block@v1", "args": {"width": 16}, "inputs": {"x": "one:out"}}
+```
+
+1. The file is `<home>/modules/<name>/v<N>.json` (`TYSIRAI_HOME`, default `~/.tysirai`), schema `module/1`: `name`, `version`, `doc`, `settings` and `graph`, a `graph/1` document. A setting names one or more arguments (`"width": ["conv.out_channels", "norm.num_features"]`), and its default is their value in the graph.
+2. `tysirai validate`, `tysirai.build` and the Design tab inline the modules first: the nodes of `one` become `one__<node>`. Each use gets its own new weights. A saved model is the flat graph, so it does not need the module files.
+3. The outputs of a module may have no semantic tag; those of the whole graph need one.
+4. A module may use other modules and published components, but not itself.
+5. A version is never changed. A graph names the exact version; there is no `latest`.
+6. The trainer and the MCP server do not read modules. The Design tab gives the trainer the flat graph.

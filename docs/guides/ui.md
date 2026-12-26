@@ -22,7 +22,8 @@ tysirai ui --port 8010          # another port
    `tysirai data scan`.
 5. **Literature**: the results that papers report on a topic, filtered by dataset, metric,
    status or words ([literature tables](https://tysirai.com/literature/)).
-6. **Design**: a canvas for stacks of models and for new models (Sections 2 and 3).
+6. **Design**: a canvas for stacks of models and for new models and for reusable
+   modules (Sections 2 to 4).
 7. **Jobs**: start an evaluation (a board links each model without a local run to it) or any
    other long command, follow its log, see its result, cancel it.
 
@@ -78,7 +79,29 @@ The same tab draws a model from blocks and layers, and trains it. **New model ex
    them to the recipe file ([training](training.md)) and run `tysirai train`.
 5. **Use**: the trained model has a `file://` name, which `tysirai evaluate` and the palette take.
 
-## 4. The HTTP API
+## 4. My modules
+
+A module is a part of a graph that is saved once and used as one node in later designs, for
+example a convolution, a normalization and an activation.
+
+1. **Save**: press Shift and drag on the canvas to select nodes, or choose them under **Save as a
+   module**. Give the module a name, and name the arguments that each use can change: its
+   settings. One name on several arguments sets them together (`width` for `conv.out_channels`
+   and `norm.num_features`). The selected nodes are replaced by one node of the module.
+2. **Use**: the palette lists the modules under **my modules**. Each use has its own settings and
+   its own new weights. A module can be used inside another module.
+3. **Versions**: **Open the module** puts it on the canvas, and **Save as the next version** makes
+   `v2`. A saved version is not changed, and a design keeps the version it uses until you choose
+   another one in the panel of the node.
+4. **Share**: a module is a file of this machine (`~/.tysirai/modules/<name>/v1.json`). **Download
+   without modules** gives the graph with the nodes of the modules in place, for another machine.
+   A model that is trained or saved has no link to the module files.
+
+A design names a module as `module://block@v1` ([graph format](../reference/graph-format.md),
+Section 9.2). The page does not delete modules: a design that uses a deleted one is not valid any
+more. While a module is on the canvas, the shapes are not shown for an input of type `tensor`.
+
+## 5. The HTTP API
 
 `tysirai api` serves the API alone, for scripts and other programs.
 
@@ -125,7 +148,7 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
    `POST /api/design` (the errors of a graph and the ports of its nodes, also of an unfinished
    graph) and `POST /api/design/run` (`document`, and `image` as base64 text).
 
-## 5. Another machine
+## 6. Another machine
 
 The server listens on 127.0.0.1. When the runs and the data are on a GPU server, run the page
 there and open it through an SSH tunnel:

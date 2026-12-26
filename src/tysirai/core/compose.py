@@ -111,27 +111,32 @@ def compose(
 
 
 def check_stack(
-    doc: GraphDocument, open_document: Callable[[str], GraphDocument], *, trust_code: bool = False
+    doc: GraphDocument,
+    open_document: Callable[[str], GraphDocument],
+    *,
+    trust_code: bool = False,
+    part: bool = False,
 ) -> Graph:
     """The checks of `compose` on the graphs alone: no node is built and no weight is read.
     `open_document` gives the graph of a component by its name. Raises `GraphError`, whose
-    messages name the nodes of the stack; the flat graph is returned."""
+    messages name the nodes of the stack; the flat graph is returned. `part` as in
+    `Graph.build`."""
 
     def open_graph(name: str, given: str) -> Graph:
-        part = open_document(given)
-        risky = [] if trust_code else untrusted_types(part)
+        opened = open_document(given)
+        risky = [] if trust_code else untrusted_types(opened)
         if risky:  # before the build, which imports the types it names
             raise GraphError(
                 [f"nodes.{name}.source: {given} names code that building it would run: {risky}"]
             )
         try:
-            return Graph.build(part)
+            return Graph.build(opened)
         except GraphError as exc:
             raise GraphError([f"nodes.{name}.source: {given}: {e}" for e in exc.errors]) from None
 
     stack = _inline(doc, open_graph, None)
     try:
-        flat = Graph.build(stack.flat)
+        flat = Graph.build(stack.flat, part=part)
     except GraphError as exc:
         raise GraphError([_outer_name(e, stack.parts) for e in exc.errors]) from None
     _check_inputs(stack.document, stack.parts, flat)
@@ -314,7 +319,7 @@ def _check_inputs(doc: GraphDocument, components: Mapping[str, Graph], graph: Gr
     for name in sorted(components, key=position):
         component = components[name]
         for port_name, ref in doc.nodes[name].inputs.items():
-            flat_ref = _resolve(ref, parts)
+            flat_ref = resolve(ref, parts)
             if flat_ref is None or port_name not in component.document.inputs:
                 continue  # reported by flatten
             where = f"nodes.{name}.inputs.{port_name}"
@@ -354,7 +359,7 @@ def _check_inputs(doc: GraphDocument, components: Mapping[str, Graph], graph: Gr
         raise GraphError(errors)
 
 
-def _resolve(ref: str, parts: Mapping[str, GraphDocument]) -> str | None:
+def resolve(ref: str, parts: Mapping[str, GraphDocument]) -> str | None:
     """A binding of the stack in the flat graph: a read of a component output becomes its
     producing node (`det:face:boxes` to `det__yunet:boxes`); None for an unknown output."""
     node, _, public = ref.partition(":")
@@ -385,7 +390,7 @@ def flatten(doc: GraphDocument, parts: Mapping[str, GraphDocument]) -> GraphDocu
             # an inlined name such as det__hidden is not a node of the stack
             errors.append(f"{where}: {ref!r} names no input or node of the stack")
             return ref
-        flat = _resolve(ref, parts)
+        flat = resolve(ref, parts)
         if flat is None:
             node, _, public = ref.partition(":")
             errors.append(

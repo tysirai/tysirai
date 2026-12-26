@@ -33,32 +33,62 @@ Value = tuple[tuple[int, ...], str]
 """A shape and the name of its dtype."""
 
 
-def preview(doc: GraphDocument, size: tuple[int, int]) -> dict[str, dict[str, Any]]:
+def preview(
+    doc: GraphDocument, size: tuple[int, int], parts: Mapping[str, GraphDocument] | None = None
+) -> dict[str, dict[str, Any]]:
     """For each node that could be tried: `shapes`, its output shapes without the batch, and
-    `note`, what stopped it. The document names trusted types only (`untrusted_types`)."""
+    `note`, what stopped it. `parts` gives the graph of each node that is a module. The
+    documents name trusted types only (`untrusted_types`)."""
     known: dict[str, Value] = {}
     for name, kind in doc.inputs.items():
         port = input_types()[kind][0] if kind in input_types() else None
         if port is not None and port.dims == ("B", "C", "H", "W"):
             known[name] = ((BATCH, 3, *size), "uint8")
+    return _walk(doc, known, parts or {})
+
+
+def _walk(
+    doc: GraphDocument, known: dict[str, Value], parts: Mapping[str, GraphDocument]
+) -> dict[str, dict[str, Any]]:
+    """The preview of the nodes that the `known` values reach; their outputs are added to it."""
     found: dict[str, dict[str, Any]] = {}
     read = {ref for spec in doc.nodes.values() for ref in spec.inputs.values()}
     read |= set(doc.outputs.values())
     waiting = dict(doc.nodes)
-    while ready := [n for n, s in waiting.items() if _ready(s, known)]:
+    while ready := [n for n, s in waiting.items() if _ready(n, s, known, parts)]:
         for name in ready:
             spec = waiting.pop(name)
             given = tuple((port, known[ref]) for port, ref in sorted(spec.inputs.items()))
             ports = frozenset(r.partition(":")[2] for r in read if r.startswith(f"{name}:"))
-            outputs, note = _dry_run(spec.type, json.dumps(spec.args), given, ports)
+            if name in parts:
+                outputs, note = _module(parts[name], dict(given))
+            else:
+                outputs, note = _dry_run(spec.type, json.dumps(spec.args), given, ports)
             known |= {f"{name}:{port}": value for port, value in outputs.items()}
             shapes = {port: list(shape[1:]) for port, (shape, _) in outputs.items()}
             found[name] = {"shapes": shapes, "note": note}
     return found
 
 
-def _ready(spec: NodeSpec, known: Mapping[str, Value]) -> bool:
-    if spec.type == "graph" or not spec.inputs or not set(spec.inputs.values()) <= set(known):
+def _module(part: GraphDocument, known: dict[str, Value]) -> tuple[dict[str, Value], str | None]:
+    """The outputs of a module for these inputs, and what stopped the first of its nodes."""
+    found = _walk(part, known, {})
+    notes = [f"{name}: {seen['note']}" for name, seen in found.items() if seen["note"]]
+    outputs = {public: known[ref] for public, ref in part.outputs.items() if ref in known}
+    return outputs, notes[0] if notes else None
+
+
+def _ready(
+    name: str,
+    spec: NodeSpec,
+    known: Mapping[str, Value],
+    parts: Mapping[str, GraphDocument],
+) -> bool:
+    if not spec.inputs or not set(spec.inputs.values()) <= set(known):
+        return False
+    if name in parts:
+        return set(spec.inputs) == set(parts[name].inputs)
+    if spec.type == "graph":
         return False
     cls = REGISTRY.resolve(spec.type).node_class
     required = {port for port, p in cls.inputs.items() if not p.optional}

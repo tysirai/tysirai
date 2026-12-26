@@ -16,13 +16,13 @@ const SIZE = [224, 224];  // height and width of the image of the shape preview
 const UNKNOWN = { known: false, inputs: {}, outputs: {} };
 
 function saved() {
-  try { const s = JSON.parse(localStorage.getItem(KEEP)); return s && !g.problem(s.doc) ? { doc: s.doc, pos: s.pos || {}, tidy: s.tidy || null, size: s.size || SIZE } : null; } catch { return null; }
+  try { const s = JSON.parse(localStorage.getItem(KEEP)); return s && !g.problem(s.doc) ? { doc: s.doc, pos: s.pos || {}, tidy: s.tidy || null, size: s.size || SIZE, editing: s.editing || null } : null; } catch { return null; }
 }
 
 // --- what is drawn ----------------------------------------------------------------------
 function boxes(doc, ports, errors) {
   const all = [{ id: g.IN, title: "inputs", sub: "of the graph", inputs: {}, outputs: Object.fromEntries(Object.entries(doc.inputs).map(([k, type]) => [k, { type }])), known: true }];
-  for (const [name, spec] of Object.entries(doc.nodes)) all.push({ id: name, title: name, sub: spec.type === "graph" ? g.modelOf(doc, spec) : spec.type, ...(ports[name] || UNKNOWN) });
+  for (const [name, spec] of Object.entries(doc.nodes)) all.push({ id: name, title: name, sub: spec.type === "graph" ? g.modelOf(doc, spec).replace(/^module:\/\//, "module ") : spec.type, ...(ports[name] || UNKNOWN) });
   all.push({ id: g.OUT, title: "outputs", sub: "of the graph", inputs: Object.fromEntries(Object.keys(doc.outputs).map((k) => [k, { type: "" }])), outputs: {}, known: true });
   const by = Object.fromEntries(all.map((b) => [b.id, { ...b, inputs: { ...b.inputs }, outputs: { ...b.outputs }, errors: errors[b.id] || [] }]));
   const edges = g.links(doc).filter((l) => l.from in by);
@@ -94,10 +94,11 @@ function Field({ label, value, onSave, ...rest }) {  // written on Enter and on 
   return <input aria-label={label} value={text} onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === "Enter") save(); }} {...rest} />;
 }
 
-function Palette({ doc, nodes, models, edit, show }) {
+function Palette({ doc, nodes, models, modules, edit, show }) {
   const [q, setQ] = useState("");
   const words = q.toLowerCase().split(/\s+/).filter(Boolean), has = (...t) => words.every((w) => t.join(" ").toLowerCase().includes(w));
   const typed = /^(\S+\/\S+@\S+|file:\/\/\S+)$/.test(q.trim()) && !models.some((m) => m.name === q.trim());
+  const foundModules = modules.filter((m) => has(m.name, m.doc || ""));
   const foundModels = models.filter((m) => has(m.name, m.task || "")), foundNodes = nodes.filter((n) => has(n.type, n.doc));
   const add = (fn, what) => { show(fn(structuredClone(doc), what)); edit((d) => { fn(d, what); }); };
   return <div className="dz-col">
@@ -107,6 +108,8 @@ function Palette({ doc, nodes, models, edit, show }) {
       {foundModels.slice(0, 40).map((m) => <button key={m.name} title={m.task} onClick={() => add(g.addModel, m.name)}>{m.name}</button>)}
       {foundModels.length > 40 && <span className="muted">40 of {foundModels.length} shown: search for the others</span>}
     </div></details>
+    {modules.length > 0 && <details key={"modules" + !!words.length} open={!!words.length}><summary>my modules ({foundModules.length})</summary>
+      <div className="dz-list">{foundModules.map((m) => <button key={m.name} title={m.error || m.doc} disabled={!!m.error} onClick={() => add(g.addModule, m.source)}>{m.name} v{m.versions.at(-1)}</button>)}</div></details>}
     {g.groups(foundNodes).map(([group, found]) => <details key={group + !!words.length} open={!!words.length}><summary>{group} ({found.length})</summary>
       <div className="dz-list">{found.map((n) => <button key={n.type} title={n.doc} onClick={() => add(g.addNode, n.type)}>{n.type.replace(/^torch\.nn\./, "")}</button>)}</div></details>)}
   </div>;
@@ -122,6 +125,7 @@ function Bindings({ box, drawn, edit }) {  // the links of a node by keyboard
     </select></label>);
 }
 
+const settingsOf = (file) => Object.entries(file.defaults).map(([name, value]) => ({ name, type: "", required: false, default: value }));
 function Args({ name, spec, args, edit }) {
   const known = args || Object.keys(spec.args || {}).map((k) => ({ name: k, type: "", required: false, default: null }));
   if (!known.length) return null;
@@ -134,7 +138,7 @@ function Args({ name, spec, args, edit }) {
     <Field label={a.name} value={spec.args && a.name in spec.args ? JSON.stringify(spec.args[a.name]) : ""} placeholder={a.required ? "" : JSON.stringify(a.default)} onSave={save(a.name)} /></label>)}</>;
 }
 
-function Selected({ id, doc, drawn, edit, types, models, inputTypes, setSel, say }) {
+function Selected({ id, doc, drawn, edit, types, models, modules, files, openModule, inputTypes, setSel, say }) {
   const box = drawn.by[id], NAME = /^[A-Za-z_]\w*$/;
   if (id === g.IN) return <><h2>Inputs of the graph</h2>
     {Object.entries(doc.inputs).map(([k, type]) => <div className="dz-row" key={k}><code>{k}</code>
@@ -144,17 +148,20 @@ function Selected({ id, doc, drawn, edit, types, models, inputTypes, setSel, say
   if (id === g.OUT) return <><h2>Outputs of the graph</h2><p className="muted">Drag an output of a node to "+ new output".</p>
     {Object.entries(doc.outputs).map(([k, ref]) => <div className="dz-row" key={k}><Field label={`name of ${ref}`} value={k} onSave={(t) => { if (!t.trim() || t in doc.outputs) { say(`${t}: give a new name`); return false; } edit((d) => g.renameOutput(d, k, t.trim())); }} /><code title={ref}>{ref}</code>
       <button aria-label={`remove ${k}`} onClick={() => edit((d) => g.disconnect(d, g.OUT, k))}>remove</button></div>)}</>;
-  const spec = doc.nodes[id];
+  const spec = doc.nodes[id], used = g.moduleOf(spec), file = used && files[spec.source], all = used && (modules.find((m) => m.name === used.name)?.versions || [used.version]);
   const rename = (t) => { if (!NAME.test(t) || t in doc.nodes) { say(`${t}: use letters, digits and _, and a new name`); return false; } edit((d) => g.renameNode(d, id, t), [id, t]); setSel(t); };
   return <><h2>{id}</h2>
     {box.errors.map((e) => <p className="error" key={e}>{e}</p>)}
     {box.note && <p className="error">For an image of this size: {box.note}</p>}
     <label>name<Field label="name" value={id} onSave={rename} /></label>
-    {spec.type === "graph"
+    {used ? <><p>{file?.doc || "A module"}</p>
+      <label>version of {used.name}{all.at(-1) > used.version && <span className="muted"> (v{all.at(-1)} is the latest)</span>}<select aria-label="version" value={used.version} onChange={(e) => edit((d) => { d.nodes[id].source = `module://${used.name}@v${e.target.value}`; })}>{all.map((v) => <option key={v} value={v}>v{v}</option>)}</select></label>
+      <button disabled={!file} onClick={() => openModule(file)}>Open the module</button></>
+    : spec.type === "graph"
       ? <label>model<Field label="model" list="dz-models" value={g.modelOf(doc, spec)} onSave={(t) => edit((d) => g.setModel(d, id, t.trim()))} /><datalist id="dz-models">{models.map((m) => <option key={m.name} value={m.name} />)}</datalist></label>
       : <p><code>{spec.type}</code> <span className="muted">{types[spec.type]?.doc}</span></p>}
     <h2>Inputs</h2><Bindings box={box} drawn={drawn} edit={edit} />
-    <Args name={id} spec={spec} args={types[spec.type]?.args} edit={edit} />
+    <Args name={id} spec={spec} args={file ? settingsOf(file) : types[spec.type]?.args} edit={edit} />
     <button onClick={() => { edit((d) => g.removeNode(d, id)); setSel(null); }}>Remove the node</button></>;
 }
 
@@ -233,13 +240,47 @@ function Train({ api, doc, drawn, ready }) {
   </details>;
 }
 
+// save nodes as a module; while a module is edited, all of the canvas is the module
+function SaveModule({ api, doc, drawn, files, inputTypes, picked, setPicked, editing, onSaved }) {
+  const file = editing && files[editing.source], [name, setName] = useState(editing?.name || ""), [about, setAbout] = useState(file?.doc || "");
+  const [names, setNames] = useState(() => Object.fromEntries(Object.entries(file?.settings || {}).flatMap(([k, refs]) => refs.map((r) => [r, k]))));
+  const [error, setError] = useState(""), [busy, setBusy] = useState(false), [open, setOpen] = useState(false);
+  useEffect(() => { if (picked.length > 1) setOpen(true); }, [picked]);  // nodes selected on the canvas open the form
+  const chosen = Object.keys(doc.nodes).filter((n) => editing || picked.includes(n));
+  const values = {};  // what can be a setting: the arguments that are set, and the settings of the modules inside
+  for (const n of chosen) for (const [k, v] of Object.entries({ ...files[doc.nodes[n].source]?.defaults, ...doc.nodes[n].args })) values[`${n}.${k}`] = v;
+  const save = async () => {
+    setError(""); setBusy(true);
+    try {
+      const made = editing ? { graph: structuredClone(doc) } : g.extract(doc, chosen, drawn.by, inputTypes);
+      const settings = g.bySetting(Object.fromEntries(Object.entries(names).filter(([ref]) => ref in values)));
+      for (const ref of Object.values(settings).flat()) { const [n, k] = ref.split("."); (made.graph.nodes[n].args ??= {})[k] = values[ref]; }
+      const saved = await api("modules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: name.trim(), doc: about.trim(), graph: made.graph, settings }) });
+      onSaved(saved, chosen, made); if (!editing) { setName(""); setAbout(""); setNames({}); }
+    } catch (e) { setError(e.message); }
+    setBusy(false);
+  };
+  const form = <>
+    {!editing && <><p className="muted">Shift and drag on the canvas to select nodes, or choose them here.</p>
+      {Object.keys(doc.nodes).map((n) => <label className="dz-check" key={n}><input type="checkbox" checked={picked.includes(n)} onChange={(e) => setPicked((p) => (e.target.checked ? [...p, n] : p.filter((k) => k !== n)))} /> {n}</label>)}
+      <label>name of the module<input aria-label="name of the module" placeholder="lowercase letters, digits, - and _" value={name} onChange={(e) => setName(e.target.value)} /></label></>}
+    <label>what it does<input aria-label="what it does" value={about} onChange={(e) => setAbout(e.target.value)} /></label>
+    {Object.keys(values).length > 0 && <><p className="muted">Settings: name the arguments that each use can change. One name on several arguments sets them together.</p>
+      {Object.entries(values).map(([ref, v]) => <label className="dz-row" key={ref}><code>{ref} = {JSON.stringify(v)}</code><input aria-label={`setting of ${ref}`} placeholder="fixed" value={names[ref] || ""} onChange={(e) => setNames((s) => ({ ...s, [ref]: e.target.value }))} /></label>)}</>}
+    <button disabled={busy || !chosen.length || !name.trim()} onClick={save}>{editing ? "Save as the next version" : "Save the module"}</button>
+    {error && <p className="error">{error}</p>}</>;
+  return editing ? <><h2>Module {editing.name}</h2>{form}</> : <details open={open} onToggle={(e) => setOpen(e.target.open)}><summary>Save as a module</summary>{form}</details>;
+}
+
 // --- the tab --------------------------------------------------------------------------------
+const view = ({ doc, pos, tidy, editing }) => ({ doc, pos, tidy, editing });  // what Undo and the way back restore
+const before = (s) => [...s.past.slice(-49), view(s)];
 function Design({ api }) {
   // tidy: the last arrangement, { pos, routes }; a link keeps its route while its ends stay there
-  const [state, setState] = useState(() => ({ ...(saved() || { doc: EMPTY, pos: {}, tidy: null, size: SIZE }), past: [] }));
-  const { doc, pos, tidy, size } = state;
+  const [state, setState] = useState(() => ({ ...(saved() || { doc: EMPTY, pos: {}, tidy: null, size: SIZE, editing: null }), past: [] }));
+  const { doc, pos, tidy, size, editing } = state;  // editing: the module on the canvas, and the design to go back to
   const [report, setReport] = useState({ valid: null, errors: [], nodes: {}, checking: true });
-  const [lists, setLists] = useState({ nodes: [], inputs: [], models: null }), [sel, setSel] = useState(null), [said, say] = useState("");
+  const [lists, setLists] = useState({ nodes: [], inputs: [], models: null, modules: [] }), [files, setFiles] = useState({}), [picked, setPicked] = useState([]), [sel, setSel] = useState(null), [said, say] = useState("");
   const [nodes, setNodes, onNodesChange] = useNodesState([]), [edges, setEdges, onEdgesChange] = useEdgesState([]);
   const { fitBounds } = useReactFlow(), file = useRef(null);
 
@@ -247,23 +288,40 @@ function Design({ api }) {
   const edit = useCallback((change, names) => { say(""); setState((s) => {
     const doc = structuredClone(s.doc); change(doc);
     const pos = names ? Object.fromEntries(Object.entries(s.pos).map(([k, v]) => [k === names[0] ? names[1] : k, v])) : s.pos;
-    return { ...s, doc, pos, past: [...s.past.slice(-49), s.doc] };
+    return { ...s, doc, pos, past: before(s) };
   }); }, []);
-  const open = (doc) => { say(""); setSel(null); setState((s) => ({ ...s, doc, pos: {}, tidy: null, past: [...s.past.slice(-49), s.doc] })); };
+  const open = (doc) => { say(""); setSel(null); setPicked([]); setState((s) => ({ ...s, doc, pos: {}, tidy: null, editing: null, past: before(s) })); };
+  const openModule = (file) => { say(""); setSel(null); setPicked([]); setState((s) => ({ ...s, doc: file.graph, pos: {}, tidy: null, editing: { name: file.name, source: file.source, back: view(s) }, past: before(s) })); };
+  const leave = () => { say(""); setSel(null); setState((s) => ({ ...s, ...s.editing.back, past: before(s) })); };
+  const saved_ = (file, names, made) => {
+    setFiles((f) => ({ ...f, [file.source]: file })); listModules();
+    if (editing) { leave(); say(`${file.name} v${file.version} is saved; a node keeps its version until you change it`); return; }
+    const fresh = structuredClone(doc), name = g.replace(fresh, names, made, file.source);
+    edit((d) => { g.replace(d, names, made, file.source); }); setPicked([]); setSel(name);
+  };
 
+  const listModules = useCallback(() => api("modules").then((modules) => setLists((l) => ({ ...l, modules })), (e) => say(e.message)), [api]);
   useEffect(() => {
+    listModules();
     api("nodes").then((r) => setLists((l) => ({ ...l, ...r })), (e) => say(e.message));
     api("search?kind=model").then((models) => setLists((l) => ({ ...l, models })), (e) => say(e.message));
-  }, [api]);
-  useEffect(() => { try { localStorage.setItem(KEEP, JSON.stringify({ doc, pos, tidy, size })); } catch { /* no storage: the design lives with the page */ } }, [doc, pos, tidy, size]);
+  }, [api, listModules]);
+  useEffect(() => {  // the files of the modules that the design uses
+    for (const spec of Object.values(doc.nodes)) {
+      const used = g.moduleOf(spec);
+      if (used && !(spec.source in files)) { setFiles((f) => ({ ...f, [spec.source]: null })); api(`modules/${used.name}/${used.version}`).then((file) => setFiles((f) => ({ ...f, [spec.source]: file })), () => { /* the check of the graph says it */ }); }
+    }
+  }, [api, doc, files]);
+  const take = useCallback(({ nodes: all }) => { const ids = all.map((n) => n.id).filter((id) => id !== g.IN && id !== g.OUT); if (ids.length > 1) setPicked(ids); }, []);
+  useEffect(() => { try { localStorage.setItem(KEEP, JSON.stringify({ doc, pos, tidy, size, editing })); } catch { /* no storage: the design lives with the page */ } }, [doc, pos, tidy, size, editing]);
   useEffect(() => {  // the last change wins
     let current = true;
     setReport((r) => ({ ...r, checking: true }));
-    const wait = setTimeout(() => api("design", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document: doc, size }) }).then(
+    const wait = setTimeout(() => api("design", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ document: doc, size, part: !!editing }) }).then(
       (r) => { if (current) setReport({ ...r, of: doc, size }); },
       (e) => { if (current) setReport((r) => ({ ...r, valid: null, errors: [e.message], checking: false, of: doc, size })); }), 250);
     return () => { current = false; clearTimeout(wait); };
-  }, [api, doc, size]);
+  }, [api, doc, size, editing]);
 
   const empty = !Object.keys(doc.nodes).length, errors = useMemo(() => (empty ? {} : g.byBox(report.errors, doc)), [report.errors, doc, empty]);
   const drawn = useMemo(() => boxes(doc, report.nodes, errors), [doc, report.nodes, errors]);
@@ -300,8 +358,8 @@ function Design({ api }) {
     if (!f) return;
     try { const d = JSON.parse(await f.text()), why = g.problem(d); if (why) throw new Error(why); open(d); } catch (e) { say(`${f.name}: ${e.message}`); }
   };
-  const download = () => {
-    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(doc, null, 2) + "\n"], { type: "application/json" }));
+  const download = (what) => {
+    const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(what, null, 2) + "\n"], { type: "application/json" }));
     a.download = "graph.json"; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
   const types = useMemo(() => Object.fromEntries(lists.nodes.map((n) => [n.type, n])), [lists.nodes]);
@@ -314,17 +372,19 @@ function Design({ api }) {
       <button onClick={() => open(structuredClone(classifier))}>New model example</button>
       <button onClick={() => file.current.click()}>Open a file</button>
       <input ref={file} type="file" accept=".json,application/json" hidden onChange={(e) => { load(e.target.files[0]); e.target.value = ""; }} />
-      <button onClick={download} disabled={empty}>Download</button>
-      <button disabled={!state.past.length} onClick={() => { say(""); setState((s) => ({ ...s, doc: s.past.at(-1), past: s.past.slice(0, -1) })); }}>Undo</button>
+      <button onClick={() => download(doc)} disabled={empty}>Download</button>
+      {fresh && report.flat && !editing && <button title="The graph without its modules, for another machine" onClick={() => download(report.flat)}>Download without modules</button>}
+      <button disabled={!state.past.length} onClick={() => { say(""); setState((s) => ({ ...s, ...s.past.at(-1), past: s.past.slice(0, -1) })); }}>Undo</button>
       <button onClick={layout}>Arrange</button>
       <label title="The shapes on the nodes are those for an image of this size">image {["height", "width"].map((side, i) => <input key={side} type="number" min="1" max="4096" aria-label={`${side} of the image`} value={size[i]} onChange={(e) => { const v = Math.min(4096, Math.max(1, Math.round(+e.target.value) || 1)); setState((s) => ({ ...s, size: s.size.map((old, j) => (j === i ? v : old)) })); }} />)}</label>
       <span role="status" className={"tag" + (empty || !fresh ? "" : report.valid ? " ok" : " no")}>{state_}</span>
+      {editing && <><span className="tag">module {editing.name}</span><button onClick={leave}>Back to the design</button></>}
       {said && <span className="muted">{said}</span>}
     </div>
     <div className="dz">
-      <Palette doc={doc} nodes={lists.nodes} models={lists.models || []} edit={edit} show={setSel} />
+      <Palette doc={doc} nodes={lists.nodes} models={lists.models || []} modules={lists.modules} edit={edit} show={setSel} />
       <div className="dz-canvas">
-        <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.2} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
+        <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} minZoom={0.2} onNodesChange={onNodesChange} onSelectionChange={take} onEdgesChange={onEdgesChange}
           onNodeClick={(_, n) => setSel(n.id)} onPaneClick={() => setSel(null)} onNodeDragStop={(_, n) => setState((s) => ({ ...s, pos: { ...s.pos, [n.id]: n.position } }))}
           onConnect={(c) => edit((d) => g.connect(d, c.source, c.sourceHandle, c.target, c.targetHandle))}
           onDelete={({ nodes: gone, edges: cut }) => edit((d) => { for (const n of gone) g.removeNode(d, n.id); for (const e of cut) g.disconnect(d, ...JSON.parse(e.id)); })}>
@@ -332,10 +392,11 @@ function Design({ api }) {
         </ReactFlow>
       </div>
       <div className="dz-col">
-        {chosen ? <Selected key={chosen} id={chosen} doc={doc} drawn={drawn} edit={edit} types={types} models={lists.models || []} inputTypes={lists.inputs} setSel={setSel} say={say} /> : <p className="muted">Select a node to see its settings.</p>}
+        {chosen ? <Selected key={chosen} id={chosen} doc={doc} drawn={drawn} edit={edit} types={types} models={lists.models || []} modules={lists.modules} files={files} openModule={openModule} inputTypes={lists.inputs} setSel={setSel} say={say} /> : <p className="muted">Select a node to see its settings.</p>}
         {(errors[""] || []).map((e) => <p className="error" key={e}>{e}</p>)}
-        <Run api={api} doc={doc} ready={fresh && report.valid === true} />
-        <Train api={api} doc={doc} drawn={drawn} ready={fresh && report.valid === true} />
+        {(!editing || files[editing.source]) && <SaveModule key={editing?.source || ""} api={api} doc={doc} drawn={drawn} files={files} inputTypes={lists.inputs} picked={picked} setPicked={setPicked} editing={editing} onSaved={saved_} />}
+        {!editing && <><Run api={api} doc={doc} ready={fresh && report.valid === true} />
+        <Train api={api} doc={doc} drawn={drawn} ready={fresh && report.valid === true} /></>}
       </div>
     </div></>;
 }

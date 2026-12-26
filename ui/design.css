@@ -3,6 +3,7 @@
 .dz-col { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 10px; overflow: auto; }
 .dz-col h2 { font-size: 14px; margin: 12px 0 6px; } .dz-col h2:first-child { margin-top: 0; }
 .dz-col label { display: block; margin: 8px 0; font-size: 12px; } .dz-col input:not([type="file"]), .dz-col select { width: 100%; }
+.dz-col .dz-check { margin: 4px 0; } .dz-col .dz-check input { width: auto; } .dz-col label.dz-row { display: flex; } .dz-row > code { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dz-list { display: flex; flex-direction: column; gap: 4px; }
 .dz-list button { text-align: left; font-size: 12px; overflow-wrap: anywhere; }
 .dz-row { display: flex; gap: 6px; align-items: center; margin: 4px 0; } .dz-row > input, .dz-row > select { flex: 1; min-width: 0; }

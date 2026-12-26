@@ -268,6 +268,25 @@ def test_the_design_tab_has_its_nodes_and_ports(client: TestClient) -> None:
     assert types["cls.TimmBackbone@1"]["group"] == "backbone"
 
 
+def test_the_design_tab_saves_and_lists_modules(client: TestClient) -> None:
+    layer = {"type": "torch.nn.Linear", "args": {"in_features": 4, "out_features": 2}}
+    graph = {
+        "schema": "graph/1",
+        "inputs": {"x": "tensor"},
+        "nodes": {"fc": {**layer, "inputs": {"x": "x"}}},
+        "outputs": {"out": "fc:out"},
+    }
+    assert client.post("/api/design", json={"document": graph}).json()["valid"] is False
+    assert client.post("/api/design", json={"document": graph, "part": True}).json()["valid"]
+    body = {"name": "layer", "graph": graph, "settings": {"width": ["fc.out_features"]}}
+    saved = client.post("/api/modules", json=body)
+    assert saved.status_code == 201 and saved.json()["source"] == "module://layer@v1"
+    assert client.get("/api/modules").json()[0]["settings"] == {"width": 2}
+    assert client.get("/api/modules/layer/1").json() == saved.json()
+    assert client.get("/api/modules/layer/2").status_code == 404
+    assert client.post("/api/modules", json={**body, "name": "No name"}).status_code == 400
+
+
 def test_the_design_tab_starts_a_training(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
