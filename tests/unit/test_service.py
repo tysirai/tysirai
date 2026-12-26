@@ -140,6 +140,14 @@ def test_literature_refuses_a_wrong_topic_or_status() -> None:
         service.literature("age", status="reproduce")
 
 
+@pytest.mark.parametrize(
+    "wanted", [{"dataset": "A"}, {"metric": "mae"}, {"year": 2020}, {"status": "x"}, {"query": "a"}]
+)
+def test_literature_refuses_a_filter_without_a_topic(wanted: dict) -> None:
+    with pytest.raises(UsageError, match="a filter needs a topic"):
+        service.literature(**wanted)
+
+
 def test_a_run_and_a_board_that_do_not_exist() -> None:
     with pytest.raises(service.NotFoundError):
         service.run_details("0123456789abcdef")

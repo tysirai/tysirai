@@ -145,6 +145,8 @@ def test_wrong_requests_have_the_error_shape(client: TestClient) -> None:
     wrong = client.get("/api/literature", params={"year": "soon"})
     assert wrong.status_code == 400 and wrong.json()["error"] == "invalid request"
     assert any("year" in p for p in wrong.json()["problems"])
+    alone = client.get("/api/literature", params={"dataset": "A-Age"})  # no topic
+    assert alone.status_code == 400 and "needs a topic" in alone.json()["error"]
     big = client.post("/api/validate", content=b"{}", headers={"Content-Length": "999999999"})
     assert big.status_code == 413
 

@@ -1388,9 +1388,11 @@ def literature(
 ) -> dict[str, Any]:
     """The topics of the literature tables, or the reported results of one topic
     that pass every filter, up to `limit` (at most `MAX_REPORTED`), with their papers; `total`
-    counts all that match. A `dataset` that the topic does not have adds a `hint`: the datasets
-    of the topic and the topics that have this dataset."""
+    counts all that match. A filter without a topic is refused. A `dataset` that the topic does
+    not have adds a `hint`: the datasets of the topic and the topics that have this dataset."""
     if topic is None:
+        if dataset or metric or year is not None or status or query:
+            raise UsageError("a filter needs a topic; without topic and filters: the topics")
         return _literature_file("index.json", "literature-index/1")
     if not re.fullmatch(r"[a-z0-9-]+", topic):  # the name goes into the address
         raise UsageError(f"topic: expected a name like 'facial-age-estimation', got {topic!r}")
