@@ -24,4 +24,4 @@
 .dz-err { position: absolute; bottom: 0; left: 0; right: 0; padding: 0 8px; font-size: 10px; line-height: 18px; }
 .dz .react-flow__handle { width: 10px; height: 10px; } .dz .react-flow__handle.missing { background: var(--warn); }
 .dz-preview { max-width: 100%; max-height: 180px; display: block; margin: 6px 0; }
-@media (max-width: 1000px) { .dz { grid-template-columns: 1fr; height: auto; } .dz-canvas { height: 60vh; } }
+@media (max-width: 1000px) { .dz { grid-template-columns: 1fr; height: auto; } .dz-canvas { height: 60vh; } .dz-col:first-child { max-height: 240px; } }
