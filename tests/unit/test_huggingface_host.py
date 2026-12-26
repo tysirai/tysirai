@@ -285,6 +285,11 @@ def test_a_misspelled_model_gets_close_names(
     with pytest.raises(NotFoundError) as caught:
         host.resolve("tysirai/zzzzzz")
     assert "did you mean" not in str(caught.value)
+    host.publish(make_folder(tmp_path / "b"), "tysirai/Virchow", "v1")
+    fresh = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "far", api=hub)
+    with pytest.raises(NotFoundError) as caught:  # the organization does not count as close
+        fresh.resolve("tysirai/NoSuchModel")
+    assert "did you mean" not in str(caught.value)
     hub.private.add("tysirai/CRNN-STR")  # a private model is never named in an error
     hub.create_repo("tysirai/CRNN-ST")  # nor a repository without a version
     fresh = HuggingFaceHost("hf", "tysirai", cache=tmp_path / "fresh", api=hub)

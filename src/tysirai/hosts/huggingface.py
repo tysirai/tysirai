@@ -210,8 +210,10 @@ class HuggingFaceHost:
                     found = self.api.list_models(author=self.namespace, limit=_MAX_LISTED)
                     self._models = [str(m.id) for m in found if not getattr(m, "private", False)]
                 models = self._models
-            by_fold = {m.casefold(): m for m in models}
-            close = difflib.get_close_matches(repo.casefold(), list(by_fold), n=_MAX_CHECKED)
+            # without the organization, which all of them share and which raises every ratio
+            by_fold = {m.rpartition("/")[2].casefold(): m for m in models}
+            short = repo.rpartition("/")[2].casefold()
+            close = difflib.get_close_matches(short, list(by_fold), n=_MAX_CHECKED)
             published: list[str] = []
             for name in (by_fold[c] for c in close):  # at most _MAX_CHECKED version lookups
                 if len(published) < 3 and self.versions(name):
