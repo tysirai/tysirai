@@ -1,7 +1,9 @@
 """Packaging checks: version, command line entry point, extras declared by packs."""
 
+import sys
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -22,6 +24,27 @@ def test_cli_version() -> None:
     result = CliRunner().invoke(app, ["--version"])
     assert result.exit_code == 0
     assert result.output.strip() == f"tysirai {tysirai.__version__}"
+
+
+def test_the_exit_waits_for_the_gpu_that_was_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    waited, used = [], False
+
+    def synchronize(device: int) -> None:
+        waited.append(device)
+        if device == 0:
+            raise RuntimeError("a device in error")
+
+    cuda = SimpleNamespace(
+        is_initialized=lambda: used, device_count=lambda: 2, synchronize=synchronize
+    )
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=cuda))
+    tysirai._wait_for_gpu()
+    assert waited == []  # a process that did not use the GPU does not start it at the exit
+    used = True
+    tysirai._wait_for_gpu()
+    assert waited == [0, 1]
+    monkeypatch.delitem(sys.modules, "torch")
+    tysirai._wait_for_gpu()
 
 
 def test_packs_require_declared_extras() -> None:

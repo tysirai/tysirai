@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import atexit
+import contextlib
+import sys
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
@@ -36,6 +39,20 @@ def _version() -> str:
 __version__ = _version()
 
 __all__ = ["__version__", "build", "evaluate", "fetch", "load", "load_dataset", "train"]
+
+
+def _wait_for_gpu() -> None:
+    """Wait for the pending GPU work. On the ROCm build of PyTorch for Windows a process that
+    ends while an output nobody read is still computed never ends (#689)."""
+    torch = sys.modules.get("torch")  # not imported here: nothing to wait for without it
+    if torch is not None and torch.cuda.is_initialized():
+        for device in range(torch.cuda.device_count()):
+            with contextlib.suppress(RuntimeError):  # a device in error has nothing to wait for
+                torch.cuda.synchronize(device)
+
+
+if sys.platform == "win32":
+    atexit.register(_wait_for_gpu)
 
 
 def __getattr__(name: str) -> Any:
