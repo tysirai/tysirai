@@ -1053,6 +1053,10 @@ def evaluate(
         say(f"run {rid} exists; reused")
         _reused(rid, existing, say, device, batch_size)
         return existing
+    if protocol.family not in _DATASET_RECORDS:  # those check the samples of their trials
+        for entry, srcs in sources:  # before any file: a refused shard would block the run id
+            ids = _read_all(srcs, registry)["sample_id"][:limit]
+            _check_training_data(model, entry, srcs, list(ids))
     if shard is not None:
         index, count = shard
         with store.lock(rid):  # the count is chosen once, before any shard predicts
@@ -1266,7 +1270,6 @@ def _make_run(
         by = None if protocol.binary is None else protocol.binary.by
         if by is not None and (by not in srcs[0].card.layers or by not in data.column_names):
             raise EvaluationError(f"{entry.name}: the dataset has no layer {by!r} (binary.by)")
-        _check_training_data(model, entry, srcs, list(ids))
         if protocol.is_segmentation:
             _check_masks(entry, srcs, list(data[protocol.target][:n]), registry)
         if prefix_doc is not None and protocol.prefix is not None and len(set(ids)) < len(ids):
