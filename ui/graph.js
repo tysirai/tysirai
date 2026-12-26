@@ -161,9 +161,20 @@ export function given(doc, sizes, kinds) {
   const all = {};
   for (const [name, type] of Object.entries(doc.inputs)) {
     const kind = kinds[type], own = sizes[name]?.type === type ? sizes[name] : {};
-    if (kind) all[name] = { shape: own.shape || START[type] || (kind.dims ? kind.dims.map((d) => (typeof d === "number" ? d : { C: 3, H: 224, W: 224 }[d] ?? 16)) : [3, 224, 224]), dtype: kind.dtype || own.dtype || "float32" };
+    const shape = !kind?.dims || own.shape?.length === kind.dims.length ? own.shape : null;
+    if (kind) all[name] = { shape: shape || START[type] || (kind.dims ? kind.dims.map((d) => (typeof d === "number" ? d : { C: 3, H: 224, W: 224 }[d] ?? 16)) : [3, 224, 224]), dtype: kind.dtype || own.dtype || "float32" };
   }
   return all;
+}
+
+// the sizes that reach the node `id` in the design, for the inputs of the module it uses
+export function sizesAt(doc, id, boxes, inputs) {
+  const sizes = {};
+  for (const l of links(doc)) {
+    const from = boxes[l.from], shape = l.to === id && from?.shapes?.[l.fromPort];
+    if (shape && l.toPort in inputs) sizes[l.toPort] = { type: inputs[l.toPort], shape, dtype: from.dtypes[l.fromPort] };
+  }
+  return sizes;
 }
 
 export function shape(text) {  // "3, 224, 224", "3x224x224" or "[3, 224]"; empty: one value for each item; null: not a shape

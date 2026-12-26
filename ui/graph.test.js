@@ -75,6 +75,15 @@ test("each input has the size of its type, or the one chosen for it", () => {
   assert.deepEqual([g.dimension("video", "T")[0], g.dimension("tokens", "T")[0], g.dimension("odd", "N")], ["frames", "length", ["N", []]]);
 });
 
+test("a module on the canvas has the sizes that reach its node", () => {
+  const doc = { inputs: { a: "image" }, nodes: { one: { inputs: { x: "a", y: "pre:out", z: "pre:none" } }, pre: { inputs: { x: "a" } } }, outputs: {} };
+  const boxes = { [g.IN]: { shapes: { a: [3, 8, 9] }, dtypes: { a: "uint8" } }, pre: { shapes: { out: [] }, dtypes: { out: "int64" } }, one: {} };
+  const sizes = g.sizesAt(doc, "one", boxes, { x: "tensor", y: "features", z: "tensor" });
+  assert.deepEqual(sizes, { x: { type: "tensor", shape: [3, 8, 9], dtype: "uint8" }, y: { type: "features", shape: [], dtype: "int64" } });
+  const now = g.given({ inputs: { x: "tensor", y: "features" } }, sizes, { tensor: { dims: null, dtype: null }, features: { dims: ["D"], dtype: null } });
+  assert.deepEqual([now.x.shape, now.y.shape], [[3, 8, 9], [512]]);  // a size that the type does not take is left out
+});
+
 test("the training form gives a recipe", () => {
   const form = { dataset: "a/B@v1", split: "train", val: "", target: "label", loss: "cross_entropy", logits: "head:logits", resize: "32, 48", epochs: "2", batch_size: "8", lr: "1e-3", optimizer: "adam", precision: "bf16" };
   const made = g.recipe(form);

@@ -168,7 +168,7 @@ function Selected({ id, doc, drawn, edit, types, models, modules, files, openMod
     <label>name<Field label="name" value={id} onSave={rename} /></label>
     {used ? <><p>{file?.doc || "A module"}</p>
       <label>version of {used.name}{all.at(-1) > used.version && <span className="muted"> (v{all.at(-1)} is the latest)</span>}<select aria-label="version" value={used.version} onChange={(e) => edit((d) => { d.nodes[id].source = `module://${used.name}@v${e.target.value}`; })}>{all.map((v) => <option key={v} value={v}>v{v}</option>)}</select></label>
-      <button disabled={!file} onClick={() => openModule(file)}>Open the module</button></>
+      <button disabled={!file} onClick={() => openModule(file, id)}>Open the module</button></>
     : spec.type === "graph"
       ? <label>model<Field label="model" list="dz-models" value={g.modelOf(doc, spec)} onSave={(t) => edit((d) => g.setModel(d, id, t.trim()))} /><datalist id="dz-models">{models.map((m) => <option key={m.name} value={m.name} />)}</datalist></label>
       : <p><code>{spec.type}</code> <span className="muted">{types[spec.type]?.doc}</span></p>}
@@ -304,7 +304,7 @@ function Design({ api }) {
     return { ...s, doc, pos, past: before(s) };
   }); }, []);
   const open = (doc) => { say(""); setSel(null); setPicked([]); setState((s) => ({ ...s, doc, pos: {}, tidy: null, sizes: {}, editing: null, past: before(s) })); };
-  const openModule = (file) => { say(""); setSel(null); setPicked([]); setState((s) => ({ ...s, doc: file.graph, pos: {}, tidy: null, sizes: {}, editing: { name: file.name, source: file.source, back: view(s) }, past: before(s) })); };
+  const openModule = (file, id) => { say(""); setSel(null); setPicked([]); setState((s) => ({ ...s, doc: file.graph, pos: {}, tidy: null, sizes: g.sizesAt(s.doc, id, drawn.by, file.graph.inputs), editing: { name: file.name, source: file.source, back: view(s) }, past: before(s) })); };
   const leave = () => { say(""); setSel(null); setState((s) => ({ ...s, ...s.editing.back, past: before(s) })); };
   const saved_ = (file, names, made) => {
     setFiles((f) => ({ ...f, [file.source]: file })); listModules();

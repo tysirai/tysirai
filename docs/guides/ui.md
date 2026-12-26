@@ -103,6 +103,9 @@ example a convolution, a normalization and an activation.
    without modules** gives the graph with the nodes of the modules in place, for another machine.
    A model that is trained or saved has no link to the module files.
 
+A module that is opened starts with the sizes that reach its node in the design, so its shapes are
+those of this use.
+
 A design names a module as `module://block@v1` ([graph format](../reference/graph-format.md),
 Section 9.2). The page does not delete modules: a design that uses a deleted one is not valid any
 more.
