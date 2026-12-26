@@ -1,5 +1,6 @@
 # The tables of the STR study: the 11 STR models, from runs, and the eight VLMs of the board,
-# from its published predictions. Written with:
+# from its published predictions. Each family has its own tables, so the best and second best
+# values are marked within the family. Written with:
 #   tysirai report docs/packs/str/paper-tables.yaml --out tables/
 report: report/1
 protocol: str/benchmark@v1
@@ -7,14 +8,14 @@ published:
   dataset: tysirai/STR-Leaderboard-results
   revision: 18c446a3b9e7ef01138643a6ac698dc83f626a57
 tables:
-  - name: str-averages
+  - name: averages-str
     metric: word_accuracy
-    columns:
+    columns: &averages
       - {name: classic, label: Classic}
       - {name: harder, label: Harder}
       - {name: u14m, label: Union14M}
       - {name: mean, label: Mean}
-    models: &models
+    models: &str
       - tysirai/VGG-CTC-STR@v1
       - tysirai/CRNN-STR@v1
       - tysirai/VGG-BiLSTM-CTC-STR@v1
@@ -26,6 +27,23 @@ tables:
       - tysirai/MORAN-STR@v1
       - tysirai/DAN-STR@v1
       - tysirai/ASTER-STR@v1
+  - name: classic-str
+    metric: word_accuracy
+    columns: &classic [IIIT5K, SVT, IC03, IC13, IC15, SVTP, CUTE80]
+    models: *str
+  - name: harder-str
+    metric: word_accuracy
+    columns: &harder [SVHN, COCO-Text-V2, TextZoom]
+    models: *str
+  - name: union14m-str
+    metric: word_accuracy
+    columns: &union14m
+      [curve, multi-oriented, artistic, contextless, salient, multi-words, incomplete]
+    models: *str
+  - name: averages-vlm
+    metric: word_accuracy
+    columns: *averages
+    models: &vlm
       - {name: tysirai/Florence-2-large-STR@v1, published: true}
       - {name: tysirai/GOT-OCR-2.0-STR@v1, published: true}
       - {name: tysirai/Qwen3-VL-2B-STR@v1, published: true}
@@ -34,15 +52,15 @@ tables:
       - {name: tysirai/LLaVA-NeXT-Mistral-7B-STR@v2, published: true}
       - {name: tysirai/InternVL3-8B-STR@v2, published: true}
       - {name: tysirai/Qwen3-VL-32B-FP8-STR@v1, published: true}
-  - name: str-classic
+  - name: classic-vlm
     metric: word_accuracy
-    columns: [IIIT5K, SVT, IC03, IC13, IC15, SVTP, CUTE80]
-    models: *models
-  - name: str-harder
+    columns: *classic
+    models: *vlm
+  - name: harder-vlm
     metric: word_accuracy
-    columns: [SVHN, COCO-Text-V2, TextZoom]
-    models: *models
-  - name: str-union14m
+    columns: *harder
+    models: *vlm
+  - name: union14m-vlm
     metric: word_accuracy
-    columns: [curve, multi-oriented, artistic, contextless, salient, multi-words, incomplete]
-    models: *models
+    columns: *union14m
+    models: *vlm
