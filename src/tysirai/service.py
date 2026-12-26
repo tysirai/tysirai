@@ -992,8 +992,9 @@ def runs_list() -> list[dict[str, Any]]:
 
 def runs_score(run_id: str, metrics: list[str]) -> dict[str, Any]:
     """Score a stored run again from its predictions with `metrics` of the family of its
-    protocol, for example `ece` and `brier` (#696); the model does not run again. The first
-    metric gets the bootstrap interval, as a primary does."""
+    protocol, for example `ece` and `brier` (#696); the model does not run again. The intervals
+    are those of the family, as in an evaluation with the first metric as primary (multi-label
+    protocols: always the interval of `auroc_mean`, which takes minutes on a large split)."""
     from tysirai.eval.protocol import Protocol, ProtocolError, load_protocol
     from tysirai.eval.scorers import score_records
     from tysirai.runs.store import RunError, RunStore
