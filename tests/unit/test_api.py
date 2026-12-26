@@ -305,6 +305,7 @@ def test_a_rebuild_model_downloads_its_hugging_face_originals(
     import tysirai.hosts.pinned
     from tysirai.hosts.integrity import sha256_file
     from tysirai.models.cards import CardError, check_card, make_card
+    from tysirai.models.fidelity import check_model, make_fidelity_set
 
     monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "user-cache"))
     _, original, model = _rebuild_store(tmp_path, classifier_doc)
@@ -321,9 +322,13 @@ def test_a_rebuild_model_downloads_its_hugging_face_originals(
     licenses = {"code": "Apache-2.0", "weights": "MIT", "training_data": "unknown"}
     rebuild = {"method": "remap", "sources": sources, "map": "weight_map.yaml"}
     (folder / "tysirai_card.yaml").unlink()
-    make_card(folder, name="tysirai/hub", version="v1", licenses=licenses, rebuild=rebuild).save(
-        folder
-    )
+    x = torch.randn(4, 16)
+    make_fidelity_set(model, {"x": x}, folder / "fidelity")
+    fidelity = {"set": "fidelity", "tolerances": {"cls:probs": {"atol": 1e-6, "rtol": 0.0}}}
+    make_card(
+        folder, name="tysirai/hub", version="v1", licenses=licenses, rebuild=rebuild,
+        fidelity=fidelity,
+    ).save(folder)  # fmt: skip
     calls = []
 
     def fetch(*pinned: str) -> Path:
@@ -333,8 +338,8 @@ def test_a_rebuild_model_downloads_its_hugging_face_originals(
     monkeypatch.setattr(tysirai.hosts.pinned, "fetch_hub", fetch)
     host = FilesystemHost("lab", str(tmp_path / "hubstore"), cache=tmp_path / "hubcache")
     host.publish(folder, "tysirai/hub", "v1")
-    x = torch.randn(3, 16)
-    for _ in range(2):  # the second load reads the weights made by the first
+    assert check_model("tysirai/hub@v1", hosts=[host])[1].ok
+    for _ in range(2):  # both read the weights made by the check
         loaded = load("tysirai/hub@v1", hosts=[host])
         assert torch.equal(loaded(x=x)["cls:probs"], model(x=x)["cls:probs"])
     assert calls == [("org/encoder", "a" * 40, "model.safetensors", sources[0]["sha256"])]

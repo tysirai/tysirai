@@ -312,17 +312,21 @@ def check_model(
 
     `name` is a logical name, an `hf://` address or a folder. The card is checked first
     (`check_card`, which also checks the files of the set). `weights` is a folder made by
-    `rebuild`, for a `rebuild` model whose repository has no weights.
+    `rebuild`, for a `rebuild` model whose repository has no weights; without it, a model
+    given by name uses the weights that `load` makes or finds.
     """
-    from tysirai.api import _fetch, check_model_files
+    from tysirai.api import _fetch, _is_rebuild, _rebuilt_weights, check_model_files
     from tysirai.core.model import WEIGHTS_NAME, GraphModel
     from tysirai.models.cards import check_card
 
     folder = Path(name)
     if not folder.is_dir():
-        folder, resolved, _pinned = _fetch(name, hosts, stacklevel=3)
+        folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
         if resolved is not None and weights is None:
-            check_model_files(resolved)
+            rebuilt = WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)
+            check_model_files(resolved, rebuild=rebuilt)
+            if rebuilt:  # as `load`: made from the originals, once
+                weights = _rebuilt_weights(resolved, pinned, folder, trust_code=trust_code)
     card = check_card(folder, trust_code=trust_code)
     if card.fidelity is None:
         raise FidelityError(f"{card.name}@{card.version}: the card names no fidelity set")
