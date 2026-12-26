@@ -232,3 +232,78 @@ def test_search_lists_the_protocols_of_an_extra_catalog(
     assert "lab/mine@v1" in names and "str/benchmark@v1" in names
     item = service.catalog_item("lab/mine@v1")
     assert item is not None and item["details"]["protocol"]
+
+
+def test_the_ports_of_a_graph_being_drawn(monkeypatch: pytest.MonkeyPatch) -> None:
+    import tysirai.core.registry as registry
+
+    monkeypatch.setattr(registry, "import_string", lambda path: pytest.fail(f"imported {path}"))
+    nodes = {
+        "keep": {"type": "face.KeepOne@1"},
+        "code": {"type": "some_package.Layer"},
+        "gone": {"type": "graph", "source": "${m}"},
+        "odd": 3,
+    }
+    drawn = service.design(
+        {"schema": "graph/1", "slots": {"m": "file:///no/folder"}, "nodes": nodes}
+    )
+    assert {k: v["known"] for k, v in drawn["nodes"].items()} == {
+        "keep": True, "code": False, "gone": False, "odd": False,
+    }  # fmt: skip
+    assert drawn["valid"] is False
+    assert service.design({"nodes": [1]})["nodes"] == {}
+
+
+def test_a_component_that_cannot_be_read_is_not_an_invalid_graph() -> None:
+    stack = {
+        "schema": "graph/1",
+        "inputs": {"images": "image"},
+        "nodes": {"m": {"type": "graph", "source": "file:///no/folder", "inputs": {}}},
+        "outputs": {"y": "m:y"},
+    }
+    drawn = service.design(stack)
+    assert drawn["valid"] is None and "cannot be read" in drawn["errors"][0]
+
+
+def test_a_graph_runs_on_an_image(tmp_path: Path) -> None:
+    image = pytest.importorskip("PIL.Image")
+    from typing import ClassVar
+
+    import torch
+
+    from tysirai.core.node import Node
+    from tysirai.core.registry import register_node
+    from tysirai.core.types import Port, Tensor
+
+    @register_node("servicetest.Look@1")
+    class Look(Node):
+        inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", semantic="image")}
+        outputs: ClassVar[dict[str, Port]] = {
+            "features": Tensor("B", 2, semantic="features"),
+            "copy": Tensor("B", 3, "H", "W", semantic="image"),
+        }
+
+        def forward(self, **inputs: object) -> dict[str, object]:
+            x = inputs["images"]
+            assert isinstance(x, torch.Tensor)
+            first = x[0, 0, 0, 0].float()
+            return {"features": torch.stack([first, first / 0 - first / 0])[None], "copy": x}
+
+    photo = image.new("RGB", (60, 40), (9, 0, 0))
+    exif = photo.getexif()
+    exif[0x0112] = 6  # a phone held upright
+    photo.save(tmp_path / "a.png", exif=exif)
+    graph = {
+        "schema": "graph/1",
+        "inputs": {"images": "image"},
+        "nodes": {"n": {"type": "servicetest.Look@1", "inputs": {"images": "images"}}},
+        "outputs": {"features": "n:features", "copy": "n:copy"},
+    }
+    ran = service.run_image(graph, tmp_path / "a.png", device="cpu")
+    assert ran["size"] == [60, 40]  # turned as the page shows it
+    assert ran["outputs"]["features"] == [[9.0, None]]  # NaN is not JSON
+    assert ran["outputs"]["copy"]["shape"] == [1, 3, 60, 40]  # large: its shape
+    with pytest.raises(service.UsageError, match="one input, of type image"):
+        service.run_image({**graph, "inputs": {"x": "text"}}, tmp_path / "a.png")
+    with pytest.raises(service.ServiceError):
+        service.run_image(graph, tmp_path / "missing.png")

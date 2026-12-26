@@ -65,7 +65,8 @@ def test_every_command_has_its_place() -> None:
 def test_every_job_kind_is_a_job() -> None:
     from tysirai import jobs
 
-    assert set(JOBS.values()) == set(jobs.KINDS)
+    # run_image is the job of the Design tab; on the command line, tysirai run reads files
+    assert set(JOBS.values()) | {"run_image"} == set(jobs.KINDS)
     assert all(callable(getattr(service, kind)) for kind in jobs.KINDS)
 
 
@@ -238,3 +239,40 @@ def test_the_other_answers_equal_the_service_functions(
     monkeypatch.setattr(service, "literature", lambda *a: {"args": list(a)})  # no network
     answer = client.get("/api/literature", params={"topic": "age", "year": 2020}).json()
     assert answer == {"args": ["age", None, None, 2020, None, "", 50]}
+
+
+def test_the_canvas_files_need_the_token(client: TestClient) -> None:
+    for name, kind in (("design.js", "text/javascript"), ("design.css", "text/css")):
+        answer = client.get(f"/ui/{name}")
+        assert answer.status_code == 200 and answer.headers["content-type"].startswith(kind)
+        assert TestClient(client.app).get(f"/ui/{name}").status_code == 401
+    assert client.get("/ui/index.html").status_code == 404
+    assert client.get("/ui/..%2Fhttp_api.py").status_code == 404
+
+
+def test_the_design_tab_has_its_nodes_and_ports(client: TestClient) -> None:
+    listed = client.get("/api/nodes").json()
+    types = {n["type"]: n for n in listed["nodes"]}
+    assert "image" in listed["inputs"] and {"face.Align5@1", "face.Align5@2"} <= set(types)
+    align = types["face.Align5@1"]
+    assert align["doc"] and "landmarks" in align["inputs"]
+    assert {"name": "crop_size", "type": "int", "required": False, "default": 112} in align["args"]
+    graph = {"schema": "graph/1", "nodes": {"a": {"type": "face.Align5@1"}}}
+    drawn = client.post("/api/design", json={"document": graph}).json()
+    assert drawn["valid"] is False and drawn["errors"]  # unfinished, and still drawn
+    assert "faces" in drawn["nodes"]["a"]["outputs"]
+
+
+def test_the_design_tab_starts_a_run_with_its_image(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given = {}
+    monkeypatch.setattr(
+        jobs, "start", lambda kind, args, **more: given.update(more) or {"id": kind}
+    )
+    body = {"document": {"nodes": {}}, "image": "aW1hZ2U="}
+    answer = client.post("/api/design/run", json=body)
+    assert answer.status_code == 202 and answer.json() == {"id": "run_image"}
+    assert given["upload"] == ("image", b"image")
+    refused = client.post("/api/design/run", json={**body, "image": "no base64"})
+    assert refused.status_code == 400 and "base64" in refused.json()["error"]

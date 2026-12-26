@@ -187,3 +187,16 @@ def test_a_file_held_by_another_process_is_tried_again(monkeypatch: pytest.Monke
     with pytest.raises(PermissionError):
         jobs._retried(always)
     assert len(calls) == jobs._ATTEMPTS  # tried to the last attempt
+
+
+def test_an_uploaded_file_is_deleted_when_its_job_ends(home: Path) -> None:
+    args = {"document": {"inputs": {"images": "image"}}}
+    failed = jobs.start("run_image", args, upload=("image", b"not an image"))
+    failed = wait(failed["id"], ("done", "failed"))
+    assert failed["state"] == "failed" and failed["error"]
+    with FileLock(str(home / "jobs" / "queue.lock")):  # another job runs
+        waiting = jobs.start("run_image", args, upload=("image", b"photo"))
+        kept = Path(waiting["args"]["image"])
+        assert kept.read_bytes() == b"photo" and kept.parent.name == waiting["id"]
+        assert jobs.cancel(waiting["id"])["state"] == "cancelled"
+    assert list((home / "jobs").rglob("upload")) == []

@@ -65,6 +65,19 @@ uv run pytest
 
 CI runs `pytest` on Linux and Windows with Python 3.11 and 3.13, and runs `ruff`, `mypy` and the pre-commit hooks once, on Linux with Python 3.13.
 
+## Canvas
+
+The Design tab of `tysirai ui` is built from `ui/` (React Flow) into `src/tysirai/ui/design.*`, and the built files are committed, so using or testing TysirAI needs no Node. After a change in `ui/`, or of `examples/stacks/face_age.json`, which the tab holds:
+
+```bash
+cd ui
+npm ci --ignore-scripts
+npm test
+npm run build      # commit src/tysirai/ui/design.* with the change
+```
+
+CI builds it again and fails if the result differs.
+
 ## Rules
 
 1. **Existing libraries first.** Our code is a thin adapter over a maintained package whenever one exists. A pull request that adds our own implementation says why no package does the job.

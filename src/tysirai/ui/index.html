@@ -26,7 +26,7 @@
   nav { display: flex; gap: 4px; flex-wrap: wrap; }
   nav a { color: var(--accent-fg); text-decoration: none; padding: 5px 10px; border-radius: 4px; }
   nav a.on, nav a:hover { background: color-mix(in srgb, var(--accent-fg) 18%, transparent); }
-  main { padding: 16px 20px; max-width: 1300px; }
+  main { padding: 16px 20px; max-width: 1300px; } main.wide { max-width: none; }
   .bar { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; align-items: center; }
   input, select, button { font: inherit; color: var(--fg); padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--bg); }
   button { cursor: pointer; }
@@ -57,6 +57,7 @@
     <a href="#runs"><svg width="16" height="16" aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>Runs</a>
     <a href="#datasets"><svg width="16" height="16" aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>Datasets</a>
     <a href="#literature"><svg width="16" height="16" aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M10 2v7.751a.25.25 0 0 0 .407.195l2.28-1.834a.5.5 0 0 1 .627 0l2.28 1.834A.25.25 0 0 0 16 9.751V2"/><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>Literature</a>
+    <a href="#design"><svg width="16" height="16" aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/></svg>Design</a>
     <a href="#jobs"><svg width="16" height="16" aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/></svg>Jobs</a>
     <a href="#links"><svg width="16" height="16" aria-hidden="true" class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"/><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"/><path d="m9 15 6-6"/></svg>Links</a>
   </nav>
@@ -271,6 +272,27 @@ async function literature() {
   run();
 }
 
+// --- design ----------------------------------------------------------------------------
+// The canvas is built from ui/ of the repository into design.js, loaded when it is first shown.
+let canvas = null;
+function loadCanvas() {
+  return canvas ||= new Promise((ok, no) => {
+    document.head.append(el("link", {rel: "stylesheet", href: "/ui/design.css"}));
+    document.head.append(el("script", {src: "/ui/design.js", on: {load: () => ok(TysirAIDesign), error: () => { canvas = null; no(new Error("the canvas cannot be loaded")); }}}));
+  });
+}
+async function design() {
+  const show = painter(), mine = shown;
+  show(loading());
+  try {
+    const {mount} = await loadCanvas();
+    if (mine !== shown) return;
+    const root = el("div", {});
+    show(root);
+    window.addEventListener("hashchange", mount(root, api), {once: true});
+  } catch (e) { show(failed(e)); }
+}
+
 // --- jobs ------------------------------------------------------------------------------
 const KINDS = ["evaluate", "benchmark_latency", "export", "train", "run", "doctor", "models_get",
   "models_rebuild", "models_check", "data_scan", "runs_merge", "catalog_refresh", "leaderboard_build",
@@ -391,12 +413,13 @@ function links() {
 
 // --- routing ---------------------------------------------------------------------------
 let routeQuery = new URLSearchParams();
-const views = {catalog, boards, runs, datasets, literature, jobs, links};
+const views = {catalog, boards, runs, datasets, literature, design, jobs, links};
 function route() {
   shown++;
   const [path, query] = (location.hash.slice(1) || "catalog").split("?");
   const [view, ...rest] = path.split("/");
   routeQuery = new URLSearchParams(query || "");
+  main.classList.toggle("wide", view === "design");
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("on", a.getAttribute("href") === "#" + view);
   const decode = s => { try { return decodeURIComponent(s); } catch { return s; } };  // a hand-typed % is kept
   (views[view] || catalog)(rest.map(decode).join("/"));

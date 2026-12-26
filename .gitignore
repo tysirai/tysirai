@@ -14,3 +14,4 @@ dist/
 *.ckpt
 /.zoo-cache/
 /site/
+node_modules/

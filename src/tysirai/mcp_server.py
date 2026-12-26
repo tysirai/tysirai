@@ -57,9 +57,7 @@ from typing import Any
 
 from tysirai import service
 from tysirai.core.model import CONFIG_NAME, GraphModel, graph_slots
-
-MAX_VALUES = 4096
-"""A tensor output with more values is returned as its shape and type only (7.7, item 5.2)."""
+from tysirai.service import read_image, to_json
 
 MAX_PENDING = 8
 STREAM_SINKS = frozenset({"io.JSONL@1", "io.VideoWriter@1"})
@@ -204,7 +202,7 @@ class Tools:
 
         results = []
         for given, path in zip(files, paths, strict=True):
-            image = _read_image(path)
+            image = read_image(path)
             # the SDK runs tools in threads; a model and its nodes (an OpenCV detector) are not
             # safe to call from two threads at once
             with lock, torch.no_grad():
@@ -843,34 +841,6 @@ def _pinned(name: str) -> str:
     if ref.version is None or ref.version == LATEST:
         raise ToolError(f"{name}: give a pinned version, for example {ref.repo}@v1")
     return name
-
-
-def to_json(value: Any) -> Any:
-    """An output as a JSON value: tensors as lists (or their shape when large)."""
-    import torch
-
-    if isinstance(value, torch.Tensor):
-        if value.numel() > MAX_VALUES:
-            return {"shape": list(value.shape), "dtype": str(value.dtype).removeprefix("torch.")}
-        return value.detach().cpu().tolist()
-    if isinstance(value, dict):
-        return {str(k): to_json(v) for k, v in value.items()}
-    if isinstance(value, list | tuple):
-        return [to_json(v) for v in value]
-    if value is None or isinstance(value, str | int | float | bool):
-        return value
-    return str(value)
-
-
-def _read_image(path: Path) -> Any:
-    """An image file as a uint8 tensor (1, 3, H, W), the input of the image ports."""
-    import numpy as np
-    import torch
-    from PIL import Image
-
-    with Image.open(path) as image:
-        array = np.asarray(image.convert("RGB"), dtype=np.uint8)
-    return torch.from_numpy(array.copy()).permute(2, 0, 1).unsqueeze(0)
 
 
 def _provenance(model: GraphModel, card: Any) -> dict[str, Any]:
