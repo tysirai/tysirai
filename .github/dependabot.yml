@@ -11,6 +11,15 @@ updates:
       actions:
         patterns:
           - "*"
+  # The canvas of the Design tab: rebuild it in the pull request (CONTRIBUTING.md, Canvas).
+  - package-ecosystem: npm
+    directory: /ui
+    schedule:
+      interval: monthly
+    groups:
+      canvas:
+        patterns:
+          - "*"
   # The Python dependencies of pyproject.toml and uv.lock (#488): one grouped pull request a week.
   - package-ecosystem: uv
     directory: /

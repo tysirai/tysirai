@@ -1,0 +1,27 @@
+/* The colors are the tokens of the page (index.html). */
+.dz { display: grid; grid-template-columns: 250px minmax(0, 1fr) 320px; gap: 12px; height: calc(100vh - 130px); min-height: 420px; }
+.dz-col { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 10px; overflow: auto; }
+.dz-col h2 { font-size: 14px; margin: 12px 0 6px; } .dz-col h2:first-child { margin-top: 0; }
+.dz-col label { display: block; margin: 8px 0; font-size: 12px; } .dz-col input:not([type="file"]), .dz-col select { width: 100%; }
+.dz-list { display: flex; flex-direction: column; gap: 4px; }
+.dz-list button { text-align: left; font-size: 12px; overflow-wrap: anywhere; }
+.dz-row { display: flex; gap: 6px; align-items: center; margin: 4px 0; } .dz-row > input, .dz-row > select { flex: 1; min-width: 0; }
+.dz-canvas {
+  border: 1px solid var(--line); border-radius: 4px; overflow: hidden;
+  --xy-background-color: var(--bg); --xy-edge-stroke: var(--muted); --xy-edge-stroke-selected: var(--accent); --xy-edge-stroke-width: 1.5;
+  --xy-connectionline-stroke: var(--accent); --xy-handle-background-color: var(--accent); --xy-handle-border-color: var(--bg);
+  --xy-controls-button-background-color: var(--bg); --xy-controls-button-background-color-hover: var(--card); --xy-controls-button-color: var(--fg);
+  --xy-controls-button-color-hover: var(--fg); --xy-controls-button-border-color: var(--line);
+  --xy-attribution-background-color: var(--bg);
+}
+.dz-box { position: relative; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 4px; font-size: 12px; }
+.dz-box.bad { border-color: var(--warn); } .selected > .dz-box { outline: 2px solid var(--accent); }
+.dz-head { height: 40px; padding: 4px 8px; border-bottom: 1px solid var(--line); overflow: hidden; }
+.dz-head small, .dz-err { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dz-head small { color: var(--muted); font-size: 10px; }
+.dz-port { position: absolute; font-size: 11px; line-height: 20px; max-width: 48%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dz-port.missing, .dz-err { color: var(--warn); }
+.dz-err { position: absolute; bottom: 0; left: 0; right: 0; padding: 0 8px; font-size: 10px; line-height: 18px; }
+.dz .react-flow__handle { width: 10px; height: 10px; } .dz .react-flow__handle.missing { background: var(--warn); }
+.dz-preview { max-width: 100%; max-height: 180px; display: block; margin: 6px 0; }
+@media (max-width: 1000px) { .dz { grid-template-columns: 1fr; height: auto; } .dz-canvas { height: 60vh; } }

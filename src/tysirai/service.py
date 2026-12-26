@@ -160,6 +160,176 @@ def _component(name: str, guard: Callable[[str], None] | None) -> Any:
         raise ServiceError(f"the component {name} cannot be read: {exc}") from exc
 
 
+def nodes_list() -> dict[str, Any]:
+    """The registered node types for the Design tab: `nodes`, with their ports, arguments and
+    first line of documentation, and `inputs`, the types that an input of a graph may have.
+    Every version is given: `face.Align5@1` (one face) is not an older `face.Align5@2`."""
+    import inspect
+
+    from tysirai.core.graph import input_types
+    from tysirai.core.registry import REGISTRY, RegistryError
+
+    nodes = []
+    for text in REGISTRY.names():
+        try:
+            cls = REGISTRY.resolve(text).node_class
+        except RegistryError:  # removed
+            continue
+        args = [
+            {
+                "name": p.name,
+                "type": str(p.annotation),
+                "required": p.default is p.empty,
+                "default": None if p.default is p.empty else to_json(p.default),
+            }
+            for p in inspect.signature(cls.__init__).parameters.values()
+            if p.name != "self" and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+        ]
+        nodes.append(
+            {
+                "type": text,
+                "doc": (inspect.getdoc(cls) or "").partition("\n\n")[0].replace("\n", " "),
+                "inputs": _ports(cls.inputs),
+                "outputs": _ports(cls.outputs),
+                "args": args,
+            }
+        )
+    return {"nodes": nodes, "inputs": sorted(input_types())}
+
+
+def _ports(ports: Any) -> dict[str, dict[str, Any]]:
+    return {k: {"type": p.describe(), "optional": p.optional} for k, p in ports.items()}
+
+
+def design(document: dict[str, Any]) -> dict[str, Any]:
+    """A graph that is being drawn: `valid` and `errors`, as `validate` gives them, and `nodes`,
+    the ports of each node. The ports are given for an unfinished graph too. `valid` is null
+    when a component cannot be read (offline, or not found)."""
+    try:
+        report = validate(document)
+        valid, errors = report["valid"], report["errors"]
+    except ServiceError as exc:
+        valid, errors = None, [str(exc)]
+    nodes, slots = document.get("nodes"), document.get("slots")
+    slots = slots if isinstance(slots, dict) else {}
+    ports = {
+        str(name): _node_ports(spec, slots)
+        for name, spec in (nodes.items() if isinstance(nodes, dict) else ())
+    }
+    return {"valid": valid, "errors": errors, "nodes": ports}
+
+
+def _node_ports(spec: Any, slots: dict[str, Any]) -> dict[str, Any]:
+    """The ports of one node; `known` is false when they cannot be told, and `validate` gives
+    the reason. No unregistered code is imported."""
+    from tysirai.core.graph import Graph, GraphError
+    from tysirai.core.model import untrusted_types
+    from tysirai.core.registry import REGISTRY, RegistryError
+    from tysirai.core.schema import SchemaError, parse_document
+
+    unknown = {"known": False, "inputs": {}, "outputs": {}}
+    if not isinstance(spec, dict):
+        return unknown
+    try:
+        if spec.get("type") == "graph":
+            slot = re.fullmatch(r"\$\{(\w+)\}", str(spec.get("source", "")))
+            source = slots.get(slot[1]) if slot else spec.get("source")
+            part = _component(str(source or ""), None)
+            if untrusted_types(part):
+                return unknown
+            graph = Graph.build(part)
+            inputs = {k: graph.input_port(k)[0] for k in part.inputs}
+            outputs = {k: graph.output_port(ref) for k, ref in part.outputs.items()}
+        else:  # alone in a document, so that the schema and the trust rule are the usual ones
+            alone = parse_document(
+                {
+                    "schema": "graph/1",
+                    "inputs": {"x": "tensor"},
+                    "nodes": {"n": {**spec, "inputs": {}}},
+                    "outputs": {"y": "n:y"},
+                }
+            )
+            if untrusted_types(alone):
+                return unknown
+            cls = REGISTRY.resolve(alone.nodes["n"].type).node_class
+            inputs, outputs = dict(cls.inputs), dict(cls.outputs_for(alone.nodes["n"].args))
+    except (ServiceError, GraphError, SchemaError, RegistryError, ImportError):
+        return unknown
+    except (KeyError, TypeError, ValueError):  # arguments that do not fit yet
+        return unknown
+    return {"known": True, "inputs": _ports(inputs), "outputs": _ports(outputs)}
+
+
+def run_image(
+    document: dict[str, Any], image: Path, *, device: str | None = None
+) -> dict[str, Any]:
+    """Run a graph or a stack on one image file: `outputs` (a large tensor is given by its
+    shape), the `size` of the image (height, width), the `device`, and the `models` of the
+    components. The graph has one input, of type `image`."""
+    _check_device(device)
+    import torch
+
+    from tysirai.api import build
+    from tysirai.core.graph import GraphError
+    from tysirai.core.model import UntrustedCodeError
+    from tysirai.core.schema import SchemaError
+    from tysirai.devices import as_device, default_device
+    from tysirai.runtime.sinks import plain
+
+    kinds = document.get("inputs")
+    if not isinstance(kinds, dict) or list(kinds.values()) != ["image"]:
+        raise UsageError(f"the graph needs one input, of type image, not {kinds}")
+    with _raised(
+        usage=(SchemaError, GraphError, ValueError),
+        failed=(UntrustedCodeError, OSError, RuntimeError, ImportError),
+    ):
+        pixels = read_image(image, upright=True)
+        on = as_device(device or default_device())
+        model = build(document).eval().to(on)
+        with torch.inference_mode():
+            outputs = model(**{next(iter(kinds)): pixels.to(on)})
+    return {
+        "outputs": {k: plain(to_json(v)) for k, v in outputs.items()},  # NaN is no JSON
+        "size": list(pixels.shape[2:]),
+        "device": str(on),
+        "models": dict(model.components),
+    }
+
+
+MAX_VALUES = 4096
+"""A tensor output with more values is returned as its shape and type only (7.7, item 5.2)."""
+
+
+def to_json(value: Any) -> Any:
+    """An output as a JSON value: tensors as lists (or their shape when large)."""
+    import torch
+
+    if isinstance(value, torch.Tensor):
+        if value.numel() > MAX_VALUES:
+            return {"shape": list(value.shape), "dtype": str(value.dtype).removeprefix("torch.")}
+        return value.detach().cpu().tolist()
+    if isinstance(value, dict):
+        return {str(k): to_json(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [to_json(v) for v in value]
+    if value is None or isinstance(value, str | int | float | bool):
+        return value
+    return str(value)
+
+
+def read_image(path: Path, *, upright: bool = False) -> Any:
+    """An image file as a uint8 tensor (1, 3, H, W), the input of the image ports; `upright`
+    turns a photo as its EXIF orientation says, as a browser shows it."""
+    import numpy as np
+    import torch
+    from PIL import Image, ImageOps
+
+    with Image.open(path) as image:
+        turned = ImageOps.exif_transpose(image) if upright else image
+        array = np.asarray(turned.convert("RGB"), dtype=np.uint8)
+    return torch.from_numpy(array.copy()).permute(2, 0, 1).unsqueeze(0)
+
+
 def describe(path: Path, *, trust_code: bool = False) -> dict[str, Any]:
     """The public inputs, outputs and parameters of a saved model folder or a graph file:
     `config`, the graph file read, and `slots`. Unless `trust_code`, a graph that names

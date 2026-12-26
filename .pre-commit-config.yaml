@@ -8,7 +8,8 @@ repos:
       - id: check-toml
       - id: check-added-large-files
         args: ["--maxkb=500", "--enforce-all"]
-        exclude: ^uv\.lock$  # the lock file grows with the extras; it is text, not a blob
+        # the lock file grows with the extras, the canvas of `tysirai ui` holds React; both are text
+        exclude: ^(uv\.lock|src/tysirai/ui/design\.js)$
       - id: mixed-line-ending
         args: ["--fix=lf"]
   - repo: https://github.com/astral-sh/ruff-pre-commit
@@ -28,3 +29,4 @@ repos:
         language: pygrep
         entry: '(?i)(?<!&)#(?!(?:ffffff|16181d|5b6270|e3e6ec|f6f7fa|2b59c3|eef1f6|8a4b00|0f1115|e8eaee|9aa2b1|262a33|161920|7aa2ff|1b1f27|f0b860)(?:[0-9a-f]{2})?\b)[0-9a-f]{3,8}\b|\b(?:rgb|hsl)a?\('
         files: \.(html|css)$
+        exclude: ^src/tysirai/ui/design\.css$  # built; the style of React Flow, set to the tokens in ui/design.css

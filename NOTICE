@@ -290,5 +290,9 @@ This product includes icon artwork from the following project:
   Licensed under the MIT License (the permission notice is the one given above for
   crnn.pytorch, with this copyright line).
 
-  Used in src/tysirai/ui/index.html (nine icons: layout-grid, chart-bar, activity, folder,
-  book-bookmark, link, link-horizontal, search, play), with the size set to 16 pixels.
+  Used in src/tysirai/ui/index.html (ten icons: layout-grid, chart-bar, activity, folder,
+  book-bookmark, workflow, link, link-horizontal, search, play), with the size set to 16 pixels.
+
+The canvas of `tysirai ui` (src/tysirai/ui/design.js and design.css) contains React, React Flow,
+dagre and the packages they need, under the MIT, ISC and BSD-3-Clause licenses. Their notices are
+in src/tysirai/ui/design.LICENSES.txt.

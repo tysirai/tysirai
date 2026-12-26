@@ -62,6 +62,20 @@ jobs:
           done
           exit $missing
 
+  canvas:
+    name: Canvas of the Design tab
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: npm ci --ignore-scripts
+        working-directory: ui
+      - run: npm test
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
+      - name: The committed build is the build of the source
+        run: git diff --exit-code --stat -- src/tysirai/ui
+
   docs:
     name: Documentation site
     runs-on: ubuntu-latest

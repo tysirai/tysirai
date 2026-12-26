@@ -49,6 +49,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "export": ("out",),
     "train": ("recipe", "out"),
     "run": ("pipeline",),
+    "run_image": ("image",),
     "doctor": ("stack",),
     "models_get": (),
     "models_rebuild": ("originals",),
@@ -66,6 +67,8 @@ MAX_WAITING = 16
 """Jobs queued or running at once; `start` refuses more."""
 LOG_TAIL = 200
 """Lines of the log given by `get`."""
+UPLOAD = "upload"
+"""The file in the folder of a job that came with its request; deleted when the job ends."""
 START_GRACE = 120
 """Seconds a queued job may take to start its process (imports) before it is read as failed."""
 ACTIVE = ("queued", "running")
@@ -123,6 +126,9 @@ def _update(
         new = change(job)
         if new is not None:
             _write(folder, new)
+            if new["state"] not in ACTIVE:
+                with contextlib.suppress(OSError):
+                    (folder / UPLOAD).unlink(missing_ok=True)
         return new if new is not None else job
 
 
@@ -157,13 +163,21 @@ def _strings(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
-def start(kind: str, args: dict[str, Any] | None = None, slots: int = 1) -> dict[str, Any]:
+def start(
+    kind: str,
+    args: dict[str, Any] | None = None,
+    slots: int = 1,
+    upload: tuple[str, bytes] | None = None,
+) -> dict[str, Any]:
     """Start a job of `kind` with the keyword arguments of its service function; returns the
     job as `get` gives it. At most `slots` jobs run at once (one GPU job at a time by default);
-    the others wait."""
+    the others wait. `upload` is an argument given as the bytes of its file: they are kept in
+    the folder of the job until it ends."""
     if slots < 1:
         raise UsageError("slots: at least 1")
     args = dict(args or {})
+    if upload is not None:
+        args[upload[0]] = UPLOAD
     _check(kind, args)
     base = root()
     base.mkdir(parents=True, exist_ok=True, mode=0o700)  # the arguments may hold a credential
@@ -174,6 +188,9 @@ def start(kind: str, args: dict[str, Any] | None = None, slots: int = 1) -> dict
         job_id = f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
         folder = base / job_id
         folder.mkdir(mode=0o700)
+        if upload is not None:
+            (folder / UPLOAD).write_bytes(upload[1])
+            args[upload[0]] = str(folder / UPLOAD)
         job: dict[str, Any] = {"id": job_id, "kind": kind, "args": args, "slots": slots}
         job.update(state="queued", created=_now())
         _write(folder, job)

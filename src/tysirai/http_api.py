@@ -16,11 +16,16 @@
    /api/jobs/{id}` gives its state, log and result, `DELETE /api/jobs/{id}` cancels it. A stream
    session (`run` with `stream: true`) takes live commands by `POST /api/jobs/{id}/commands`.
 
+5. The Design tab: `GET /api/nodes` lists the node types, `POST /api/design` gives the errors of
+   a graph and the ports of its nodes, `POST /api/design/run` starts a job that runs the graph
+   on an uploaded image; the image is deleted when the job ends.
+
 Built on: FastAPI, uvicorn (the `api` extra).
 """
 
 from __future__ import annotations
 
+import base64
 import os
 import secrets
 from pathlib import Path
@@ -41,6 +46,8 @@ MAX_BODY = 10 * 1024 * 1024
 SERVICE = "tysirai"
 """The name in the health answer, so `tysirai ui` knows the server is ours."""
 PAGE = Path(__file__).parent / "ui" / "index.html"
+CANVAS = {"design.js": "text/javascript", "design.css": "text/css"}
+"""The files of the Design tab beside the page, built from `ui/` of the repository."""
 
 
 def token_path(port: int) -> Path:
@@ -72,6 +79,17 @@ class Document(BaseModel):
 
 class GraphFile(BaseModel):
     path: str
+
+
+class Design(BaseModel):
+    document: dict[str, Any]
+
+
+class ImageRun(Design):
+    """A graph and the image to run it on, as base64 text."""
+
+    image: str
+    device: str | None = None
 
 
 class Command(BaseModel):
@@ -206,6 +224,25 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
             raise UsageError("format: dot or mermaid (images are written by the command line)")
         return service.render(Path(body.path), body.format)
 
+    @app.get("/api/nodes")
+    def nodes() -> Any:
+        return service.nodes_list()
+
+    @app.post("/api/design")
+    def design(body: Design) -> Any:
+        return service.design(body.document)
+
+    @app.post("/api/design/run", status_code=202)
+    def design_run(body: ImageRun) -> Any:
+        from tysirai import jobs
+
+        try:
+            image = base64.b64decode(body.image, validate=True)
+        except ValueError as exc:
+            raise UsageError(f"image: not base64 text ({exc})") from None
+        args = {"document": body.document, "device": body.device}
+        return jobs.start("run_image", args, slots=max_jobs, upload=("image", image))
+
     @app.post("/api/jobs/{kind}", status_code=202)
     def start_job(kind: str, args: dict[str, Any] | None = None) -> Any:
         from tysirai import jobs
@@ -248,6 +285,17 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
         if not allowed(given_token(request)):
             raise HTTPException(401, "open the link that tysirai ui prints")
         return FileResponse(PAGE, media_type="text/html")
+
+    @app.get("/ui/{name}", include_in_schema=False)
+    def canvas(name: str, request: Request) -> Any:
+        if not allowed(given_token(request)):
+            raise HTTPException(401, "open the link that tysirai ui prints")
+        if name not in CANVAS:
+            raise HTTPException(404, f"no file {name}")
+        # asked again at each load: a new version of the package has a new file
+        return FileResponse(
+            PAGE.with_name(name), media_type=CANVAS[name], headers={"Cache-Control": "no-cache"}
+        )
 
     return app
 

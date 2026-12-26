@@ -22,13 +22,40 @@ tysirai ui --port 8010          # another port
    `tysirai data scan`.
 5. **Literature**: the results that papers report on a topic, filtered by dataset, metric,
    status or words ([literature tables](https://tysirai.com/literature/)).
-6. **Jobs**: start an evaluation (a board links each model without a local run to it) or any
+6. **Design**: a canvas for stacks of models (Section 2).
+7. **Jobs**: start an evaluation (a board links each model without a local run to it) or any
    other long command, follow its log, see its result, cancel it.
 
-The page shows no dataset image. The samples of a run are shown by the
+The page shows no dataset image; the Design tab shows the image that you choose. The samples of a run are shown by the
 [prediction explorer](explorer.md) (`tysirai runs show RUN`).
 
-## 2. The HTTP API
+## 2. The Design tab
+
+The tab draws a [`graph/1` document](../reference/graph-format.md): published models and the nodes
+between them, the inputs of the graph on the left and its outputs on the right. **Face and age
+example** opens `examples/stacks/face_age.json`.
+
+1. **Add**: search the models of the catalogs and the registered nodes, and click one. A model
+   that is not in the list is added by its name (`org/name@v1`, or `file://` and a folder of the
+   server). A model is placed in a slot, so it can be replaced later.
+2. **Link**: drag from an output to an input, or choose the source of each input in the panel of
+   the node. An output dragged to `+ new output` becomes an output of the graph. Select a link or
+   a node and press Backspace to remove it.
+3. **Change**: select a node to rename it, replace its model, or set its arguments (JSON values;
+   an empty field is the default). A replaced model that lacks a port keeps the link, on a port
+   in the warning color.
+4. **Check**: the graph is checked after each change with the rules of `tysirai validate`, without
+   weights, and an error is shown on its node.
+5. **Download** the document (JSON), for `tysirai validate` and `tysirai.build`. **Open a file**
+   reads one. The design is also kept in the browser until the next one.
+6. **Run on an image**: a graph with one input, of type `image`, runs as a job on an image of at
+   most about 7 MB. The first run downloads the models. The server deletes the image when the job
+   ends; the outputs stay in the record of the job. A large output is given by its shape.
+
+The positions on the canvas are not part of the document. The arguments of a published model are
+not listed: set them in the file (`args`, graph format Section 9).
+
+## 3. The HTTP API
 
 `tysirai api` serves the API alone, for scripts and other programs.
 
@@ -71,7 +98,11 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
    `POST /api/jobs/ID/commands` with `{"line": "pause"}`; their answers come in its log. The
    page shows these controls on the page of the session.
 
-## 3. Another machine
+7. The Design tab uses `GET /api/nodes` (the node types, with ports and arguments),
+   `POST /api/design` (the errors of a graph and the ports of its nodes, also of an unfinished
+   graph) and `POST /api/design/run` (`document`, and `image` as base64 text).
+
+## 4. Another machine
 
 The server listens on 127.0.0.1. When the runs and the data are on a GPU server, run the page
 there and open it through an SSH tunnel:

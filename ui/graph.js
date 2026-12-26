@@ -1,0 +1,90 @@
+// Edits of a graph/1 document. Every function changes the document it is given (a copy).
+export const IN = "$in", OUT = "$out";  // the two boxes that are not nodes; no node can have these names
+export const NEW = "$new";  // the port of OUT that makes a new output
+
+export function cut(ref) {  // "node:port", or the name of a graph input
+  const i = ref.indexOf(":");
+  return i < 0 ? [IN, ref] : [ref.slice(0, i), ref.slice(i + 1)];
+}
+export const join = (node, port) => (node === IN ? port : `${node}:${port}`);
+export const slotOf = (spec) => /^\$\{(\w+)\}$/.exec(spec.source || "")?.[1];
+export const modelOf = (doc, spec) => (slotOf(spec) ? doc.slots?.[slotOf(spec)] ?? "" : spec.source);
+
+export function free(base, taken) {
+  const name = base.replace(/\W+/g, "_").replace(/^(?=\d)/, "_") || "node";
+  let i = 2, found = name;
+  while (found in taken) found = `${name}_${i++}`;
+  return found;
+}
+
+export function links(doc) {
+  const found = [];
+  const add = (ref, to, toPort) => { const [from, fromPort] = cut(ref); found.push({ id: JSON.stringify([to, toPort]), from, fromPort, to, toPort }); };
+  for (const [name, spec] of Object.entries(doc.nodes)) for (const [port, ref] of Object.entries(spec.inputs || {})) add(ref, name, port);
+  for (const [name, ref] of Object.entries(doc.outputs)) add(ref, OUT, name);
+  return found;
+}
+export function connect(doc, from, fromPort, to, toPort) {
+  const ref = join(from, fromPort);
+  if (to !== OUT) (doc.nodes[to].inputs ??= {})[toPort] = ref;
+  else doc.outputs[toPort !== NEW ? toPort : fromPort in doc.outputs ? free(`${from}_${fromPort}`, doc.outputs) : fromPort] = ref;
+}
+export function disconnect(doc, to, port) {
+  if (to === OUT) delete doc.outputs[port]; else delete doc.nodes[to]?.inputs?.[port];
+}
+// a link that starts at a removed node or input goes with it
+function drop(doc, gone) { for (const l of links(doc)) if (gone(l)) disconnect(doc, l.to, l.toPort); }
+
+export function addNode(doc, type) {
+  const name = free(type.split("@")[0].split(".").pop().toLowerCase(), doc.nodes);
+  doc.nodes[name] = { type, inputs: {} };
+  return name;
+}
+export function addModel(doc, model) {  // in a slot, so it can be replaced from outside
+  const base = model.split("@")[0].split("/").pop().toLowerCase();
+  const name = free(base, { ...doc.nodes, ...doc.slots });
+  (doc.slots ??= {})[name] = model;
+  doc.nodes[name] = { type: "graph", source: `\${${name}}`, inputs: {} };
+  return name;
+}
+export function setModel(doc, name, model) {
+  const slot = slotOf(doc.nodes[name]);
+  if (slot) (doc.slots ??= {})[slot] = model; else doc.nodes[name].source = model;
+}
+export function removeNode(doc, name) {
+  const slot = slotOf(doc.nodes[name]);
+  delete doc.nodes[name];
+  if (slot && !Object.values(doc.nodes).some((n) => slotOf(n) === slot)) delete doc.slots?.[slot];
+  drop(doc, (l) => l.from === name);
+  for (const [k, ref] of Object.entries(doc.params || {})) if (ref.startsWith(name + ".")) delete doc.params[k];
+}
+export function removeInput(doc, name) { delete doc.inputs[name]; drop(doc, (l) => l.from === IN && l.fromPort === name); }
+
+const renamed = (o, from, to) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k === from ? to : k, v]));
+export function renameNode(doc, from, to) {
+  for (const l of links(doc)) if (l.from === from) connect(doc, to, l.fromPort, l.to, l.toPort);
+  doc.nodes = renamed(doc.nodes, from, to);
+  for (const [k, ref] of Object.entries(doc.params || {})) if (ref.startsWith(from + ".")) doc.params[k] = to + ref.slice(from.length);
+}
+export function renameOutput(doc, from, to) { doc.outputs = renamed(doc.outputs, from, to); }
+
+// the text of what is wrong, by the box it belongs to; "" for the graph as a whole
+export function byBox(errors, doc) {
+  const found = {};
+  for (const text of errors) {
+    const name = /^nodes\.(\w+)/.exec(text)?.[1];
+    const box = name && name in doc.nodes ? name : /^outputs\b/.test(text) ? OUT : /^inputs\b/.test(text) ? IN : "";
+    (found[box] ??= []).push(text);
+  }
+  return found;
+}
+
+export function problem(doc) {  // why a file cannot be drawn, or null
+  const map = (v) => v && typeof v === "object" && !Array.isArray(v);
+  if (!map(doc) || doc.schema !== "graph/1") return 'not a graph/1 document ("schema": "graph/1")';
+  if (!map(doc.nodes) || !map(doc.outputs) || !Object.values(doc.outputs).every((r) => typeof r === "string")) return "nodes and outputs must be objects";
+  if (!map(doc.inputs)) return "no inputs: a pipeline with a source node is run by tysirai run, not drawn here";
+  for (const [name, n] of Object.entries(doc.nodes))
+    if (!map(n) || typeof n.type !== "string" || (n.inputs && !(map(n.inputs) && Object.values(n.inputs).every((r) => typeof r === "string")))) return `node ${name} is not a node of graph/1`;
+  return null;
+}
