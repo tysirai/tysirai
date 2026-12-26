@@ -9,11 +9,12 @@ from __future__ import annotations
 import platform
 import shutil
 import subprocess
+from functools import cache
 from importlib.metadata import PackageNotFoundError, requires, version
 from pathlib import Path
 from typing import Any
 
-__all__ = ["code", "dependencies", "environment", "run_codes"]
+__all__ = ["code", "dependencies", "environment", "packages", "run_codes"]
 
 LIBRARIES = ("tysirai", "torch", "torchvision", "pillow", "timm", "datasets", "rapidfuzz", "numpy")
 
@@ -42,9 +43,45 @@ def dependencies() -> dict[str, str]:
     return {name: v for name, v in found.items() if v is not None}
 
 
+@cache
+def _closure() -> tuple[tuple[str, str], ...]:
+    from importlib.metadata import distributions
+
+    from packaging.requirements import InvalidRequirement, Requirement
+    from packaging.utils import canonicalize_name
+
+    installed: dict[str, tuple[str, list[str]]] = {}  # one pass over sys.path, first one wins
+    for dist in distributions():
+        name = dist.metadata["Name"]
+        if name and (key := canonicalize_name(name)) not in installed:
+            installed[key] = (dist.version, list(dist.requires or ()))
+    found: dict[str, str] = {}
+    todo = ["tysirai"]
+    while todo:
+        name = canonicalize_name(todo.pop())
+        if name in found or name not in installed:  # not installed: an unused extra or marker
+            continue
+        found[name], wanted = installed[name]
+        for text in wanted:
+            try:
+                todo.append(Requirement(text).name)
+            except InvalidRequirement:
+                continue
+    found.pop("tysirai", None)  # its version is in `libraries`
+    return tuple(sorted(found.items()))
+
+
+def packages() -> dict[str, str]:
+    """Version of every installed package that tysirai depends on, directly or not, through
+    its core and extras (#697). Only these: a package of the user, which may be private, is not
+    named. Read once per process."""
+    return dict(_closure())
+
+
 def environment(device: str) -> dict[str, Any]:
     """Python, library versions, operating system, CPU and the device used. `libraries` is the
-    short list of earlier records; `dependencies` has every installed direct dependency."""
+    short list of earlier records; `dependencies` has every installed direct dependency, and
+    `packages` every installed package that tysirai depends on, directly or not."""
     import torch
 
     record: dict[str, Any] = {
@@ -54,6 +91,7 @@ def environment(device: str) -> dict[str, Any]:
         "processor": platform.processor() or None,
         "libraries": {name: _version(name) for name in LIBRARIES},
         "dependencies": dependencies(),
+        "packages": packages(),
         "device": device,
     }
     if torch.device(device).type != "cpu":

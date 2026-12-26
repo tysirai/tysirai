@@ -55,3 +55,29 @@ def test_the_environment_records_every_installed_direct_dependency() -> None:
     deps = dependencies()
     assert deps == expected and "torch" in deps
     assert environment("cpu")["dependencies"] == deps
+
+
+def test_packages_are_those_that_tysirai_depends_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.metadata
+    from types import SimpleNamespace
+
+    from tysirai.runs import provenance
+
+    def dist(name: str, version: str, *requires: str) -> SimpleNamespace:
+        return SimpleNamespace(metadata={"Name": name}, version=version, requires=list(requires))
+
+    fake = [
+        dist("tysirai", "0.1.7", "torch>=2", 'timm; extra == "vision"', 'onnx; extra == "onnx"'),
+        dist("torch", "2.9.1", "filelock", "sympy"),
+        dist("timm", "1.0", "torch"),
+        dist("Filelock", "3.0"),
+        dist("sympy", "1.13", "mpmath"),
+        dist("my-private-lab-tools", "0.0.1", "torch"),  # installed, but tysirai does not need it
+    ]  # onnx and mpmath are not installed
+    monkeypatch.setattr(importlib.metadata, "distributions", lambda: iter(fake))
+    provenance._closure.cache_clear()
+    try:
+        found = provenance.packages()
+    finally:
+        provenance._closure.cache_clear()
+    assert found == {"filelock": "3.0", "sympy": "1.13", "timm": "1.0", "torch": "2.9.1"}

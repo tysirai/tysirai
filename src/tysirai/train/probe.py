@@ -39,7 +39,7 @@ graph model (the encoder, then `cls.LinearHead@1`).
    `cls.MultiLabelHead@1`, with the outputs `multilabel:logits` and `multilabel:probs`.
 
 `OUT/model` is the model folder; `OUT/probe.json` records the recipe, the score of each `C`,
-the `C` kept, the feature cache keys and the environment.
+the `C` kept, the feature cache keys, the environment and the code (git commit and `dirty`).
 
 Built on: scikit-learn, numpy, torch.
 """
@@ -151,7 +151,7 @@ def fit_probe(
     from tysirai import __version__
     from tysirai.eval.metrics.multiclass import multiclass_scores
     from tysirai.eval.metrics.multilabel import class_aurocs
-    from tysirai.runs.provenance import environment
+    from tysirai.runs.provenance import code, environment
     from tysirai.train.features import split_features
 
     if (refused := val_on_test(recipe.data.val, recipe.data.val_on_test)) is not None:
@@ -224,6 +224,7 @@ def fit_probe(
         "features": {"train": keys, "val": val_keys},
         "tysirai": __version__,
         "environment": environment(str(device)),
+        "code": code(),
     }
     try:  # the model and its record appear together, or not at all
         _save(encoder, recipe, weights, bias, staging / "model")

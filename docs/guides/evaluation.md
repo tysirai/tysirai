@@ -109,7 +109,10 @@ minute, and at the end of the dataset. Verification protocols (trials) keep the 
 kept only when it is complete. Runs hold no local path or machine name: the environment lists
 the Python and library versions, the operating system, the processor and the GPU. Its field
 `dependencies` gives the version of every installed direct dependency of TysirAI, core and
-extras (`transformers`, `opencv-python-headless`, `scikit-learn`, ...); it is not part of the run id.
+extras (`transformers`, `opencv-python-headless`, `scikit-learn`, ...), and `packages` the
+version of every installed package that TysirAI depends on, directly or not (`numpy`,
+`safetensors`, ...). A package that TysirAI does not depend on, a package of your own for
+example, is not named. Neither field is part of the run id.
 
 Complexity is measured once per model and kept in `<store>/.complexity/`: parameters, bytes of
 the weights, and the FLOPs of one forward pass on the first sample of the protocol, kept per

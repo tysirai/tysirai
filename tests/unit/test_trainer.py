@@ -145,6 +145,26 @@ def test_a_stopped_run_resumes_exactly(tmp_path: Path) -> None:
     assert all(torch.equal(a[k], b[k]) for k in a)
 
 
+def test_train_json_records_the_code_of_each_attempt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.runs import provenance
+
+    recipe = _recipe(tmp_path, steps=6, checkpoint_every=100)
+    monkeypatch.setattr(provenance, "code", lambda: {"commit": "a" * 40, "dirty": True})
+    train(recipe, tmp_path / "run", data=_data(), device="cpu", stop_after=3)
+    monkeypatch.setattr(provenance, "code", lambda: {"commit": "b" * 40, "dirty": False})
+    train(recipe, tmp_path / "run", data=_data(), device="cpu", resume=True)
+    record = json.loads((tmp_path / "run" / "train.json").read_text(encoding="utf-8"))
+    assert record["code"] == {"commit": "b" * 40, "dirty": False}  # the code that finished
+    assert [a["code"]["dirty"] for a in record["attempts"]] == [True, False]
+    assert all(a["started"] for a in record["attempts"])
+    assert "packages" in record["environment"]
+    train(recipe, tmp_path / "run2", data=_data(), device="cpu")  # one attempt, from step 0
+    record = json.loads((tmp_path / "run2" / "train.json").read_text(encoding="utf-8"))
+    assert len(record["attempts"]) == 1 and record["code"]["dirty"] is False
+
+
 def test_resume_refuses_a_changed_graph_file(tmp_path: Path) -> None:
     recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
     out = tmp_path / "run"

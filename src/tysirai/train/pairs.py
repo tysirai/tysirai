@@ -24,8 +24,8 @@ The triplets file has one row per training triplet: `left`, `right`, `negative` 
 `fit(triplets, seed=..., **settings)`, which reads only the embeddings, with `threads` CPU
 threads (the thread count changes the trained weights in the last bits, and 8 is what the
 KinshipVoice paper used). The output folder
-holds `recipe.json`, `train.json` (the model source, the framework version, what `fit`
-returned) and `model/` (`save_pretrained`).
+holds `recipe.json`, `train.json` (the model source, the framework version, the environment,
+the code, what `fit` returned) and `model/` (`save_pretrained`).
 
 Built on: torch, PyYAML, the evaluator (clip lookup and embedding).
 """
@@ -238,11 +238,11 @@ def train_pairs(
     )
     folder_out = model.save_pretrained(out / "model")
     from tysirai import __version__
-    from tysirai.runs.provenance import environment
+    from tysirai.runs.provenance import code, environment
 
     meta = {"model": recipe.model, "slots": filled, "seed": seed, "tysirai": __version__,
-            "environment": environment("cpu"), "triplets": {"file": file, "sha256": sha256},
-            "fit": info}  # fmt: skip
+            "environment": environment("cpu"), "code": code(),
+            "triplets": {"file": file, "sha256": sha256}, "fit": info}  # fmt: skip
     (out / "train.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
     say(f"model written to {folder_out}")
     return folder_out

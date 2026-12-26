@@ -10,8 +10,11 @@ output folder holds:
 4. `model/`: the trained model, saved with `save_pretrained` (load it with
    `GraphModel.from_pretrained` or evaluate it as `file://<out>/model`); `training.json` in
    it names the training splits of the recipe, for the leak check of an evaluation;
-5. `train.json`: the model source, the framework version and the environment; for a graph
-   file, also its git blob id (`graph_blob`), so the run can be tied to the file at a commit;
+5. `train.json`: the model source, the framework version, the environment and the code
+   (`code`: the git commit and whether the source was changed, `null` for a wheel); for a
+   graph file, also its git blob id (`graph_blob`), so the run can be tied to the file at a
+   commit. `attempts` gives the start time and the code of each attempt of a resumed run,
+   kept in `attempts.jsonl` until the run ends;
 6. `graph.blob`: that blob id (`hosted:<name>` for a hosted model), written when the run
    starts, so a resume after the graph file changed, or now resolves to another source, is
    refused;
@@ -221,6 +224,17 @@ def train(
     with accelerator.main_process_first():
         model, blob = _model(recipe, trust_code, pretrained=not restoring)
     drawn_file = out / "init_drawn.json"  # kept for train.json, also across a resume
+    if main:  # the code of each attempt (#697); a start from step 0 drops the earlier ones
+        from datetime import UTC, datetime
+
+        from tysirai.runs.provenance import code
+
+        attempts = out / "attempts.jsonl"
+        if not restoring:
+            attempts.unlink(missing_ok=True)
+        started = datetime.now(UTC).isoformat(timespec="seconds")
+        with attempts.open("a", encoding="utf-8", newline="\n") as attempt_log:
+            attempt_log.write(json.dumps({"started": started, "code": code()}) + "\n")
     if main and not restoring:
         drawn_file.unlink(missing_ok=True)  # the counts of an earlier failed attempt
         if (drawn := getattr(model, "init_drawn", None)) is not None:
@@ -1159,12 +1173,12 @@ def _finish(
 ) -> Path:
     """Save the trained model (as a plain graph model) and the record of the run."""
     from tysirai import __version__
-    from tysirai.runs.provenance import environment
+    from tysirai.runs.provenance import code, environment
 
     final = GraphModel(model.document)
     _copy_nodes(model.executor, final.executor)
     folder = final.save_pretrained(out / "model")
-    record = {
+    record: dict[str, Any] = {
         "model": recipe.model,
         "init": recipe.init
         if isinstance(recipe.init, str)
@@ -1172,7 +1186,11 @@ def _finish(
         "steps": total,
         "tysirai": __version__,
         "environment": environment(str(device)),
+        "code": code(),
     }
+    if (attempts := out / "attempts.jsonl").is_file():
+        lines = attempts.read_text(encoding="utf-8").splitlines()
+        record["attempts"] = [json.loads(line) for line in lines if line.strip()]
     if (drawn_file := out / "init_drawn.json").is_file():
         record["init_drawn"] = json.loads(drawn_file.read_text(encoding="utf-8"))
     if recipe.epochs is not None:
