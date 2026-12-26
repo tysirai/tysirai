@@ -171,19 +171,29 @@ HUB_VARIANTS = {
     # original releases, which give no clips
     "tysirai/HUST-LBEW-Blink",
     "tysirai/Epan-EyeBlink2-Blink",
+    # parquet copies on the Hub pinned by revision and SHA-256 (tysirai/catalog#49)
+    "tysirai/CIFAR-10",
+    "tysirai/CIFAR-100",
 }
+IMAGE_CLASSIFICATION = {"tysirai/ImageNet-1K", "tysirai/CIFAR-10", "tysirai/CIFAR-100"}
+"""Cards of the literature topic image-classification: named as the literature tables name them,
+without a task suffix."""
 
 
 def test_catalog() -> None:
     """The cards of the catalog (STR, age, face detection, segmentation, kinship from voice,
-    medical classification and VQA, eye blinks) are valid and follow the rules."""
+    medical classification and VQA, eye blinks, image classification) are valid and follow the
+    rules."""
     cards = load_catalog(ROOT / "catalog" / "datasets")
     assert sum(n.endswith("-STR") for n in cards) == 13
     assert sum(n.endswith("-Age") for n in cards) >= 7
     for name, card in cards.items():
         suffixes = ("-STR", "-Age", "-Detection", "-Seg", "-Kinship", "-Cls", "-VQA", "-Blink")
-        assert name.startswith("tysirai/") and name.endswith(suffixes), name
-        if name.endswith("-STR"):
+        assert name.startswith("tysirai/"), name
+        assert name.endswith(suffixes) or name in IMAGE_CLASSIFICATION, name
+        if name in IMAGE_CLASSIFICATION:
+            assert card.tasks == ["image-classification"], name
+        elif name.endswith("-STR"):
             assert card.tasks == ["str/recognition"], name
         elif name.endswith("-Detection"):
             assert card.tasks == ["face/detection"], name
