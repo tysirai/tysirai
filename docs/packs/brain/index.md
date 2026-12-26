@@ -101,10 +101,10 @@ Notes:
 
 ## 6. Board
 
-`boards/brain-figshare.yaml` of the catalog ranks the five published models on `brain/figshare@v1` by balanced accuracy, from runs that read the variant `by-patient`:
+`boards/brain-figshare.yaml` of the catalog ranks the nine published models on `brain/figshare@v1` by balanced accuracy, from runs that read the variant `by-patient`:
 
 ```bash
 tysirai leaderboard build brain-figshare --out BOARD_DIR
 ```
 
-The board resamples patients for its intervals, so they are wider than those of `tysirai evaluate` (sections 4 and 5). Its groups: `ViT-L-IN21k` and `BiomedCLIP` (1), `RAD-DINO` and `DINOv2-ViT-L` (2), the zero-shot model (3). The Space [tysirai/Brain-Leaderboard](https://huggingface.co/spaces/tysirai/Brain-Leaderboard) shows it; snapshot `2026.1` is in [brain results](results.md).
+The board resamples patients for its intervals, so they are wider than those of `tysirai evaluate` (sections 4 and 5). Its groups in snapshot `2026.3`: the six probes (1) and the three zero-shot models (2). The Space [tysirai/Brain-Leaderboard](https://huggingface.co/spaces/tysirai/Brain-Leaderboard) shows it; the snapshot is in [brain results](results.md).
