@@ -173,11 +173,11 @@ tysirai evaluate $MODEL --protocol age/appa-real@v2
 tysirai leaderboard build age --out board/
 ```
 
-`leaderboard build` reads the runs of your store and writes the rows with their confidence intervals ([leaderboards](../../reference/leaderboards.md)). It needs one run per protocol of every model of the board, six for `age`, and stops with the list of the missing ones. For a board of your own models, copy [boards/age.yaml](https://github.com/tysirai/catalog/blob/main/boards/age.yaml), keep the models you ran under `models`, and give the file in place of `age`. The data is part of the run id: a copy with other files than the official release gives another run, which the board does not take.
+`leaderboard build` reads the runs of your store and writes the rows with their confidence intervals ([leaderboards](../../reference/leaderboards.md)). It needs one run per protocol of every model of the board, eight for `age`, and stops with the list of the missing ones. For a board of your own models, copy [boards/age.yaml](https://github.com/tysirai/catalog/blob/main/boards/age.yaml), keep the models you ran under `models`, and give the file in place of `age`. The data is part of the run id: a copy with other files than the official release gives another run, which the board does not take.
 
 ## 5. Results
 
-Snapshot `2026.2` of the board, on the official releases. MAE in years, lower is better; the interval is the 95% bootstrap interval of the mean MAE.
+Snapshot `2026.3` of the board, on the official releases. MAE in years, lower is better; the interval is the 95% bootstrap interval of the mean MAE.
 
 | Rank | Model | Mean MAE | 95% interval | Rank group | FG-NET | UTKFace | CACD | APPA-REAL (not averaged) |
 |---:|---|---:|---|---:|---:|---:|---:|---:|
@@ -187,14 +187,17 @@ Snapshot `2026.2` of the board, on the official releases. MAE in years, lower is
 | 4 | Qwen3-VL-2B-Age | 5.09 | 4.80 to 5.43 | 4 | 4.81 | 5.41 | 5.05 | 5.83 |
 | 5 | Qwen3-VL-8B-Age | 5.22 | 4.97 to 5.49 | 4 | 3.94 | 5.41 | 6.33 | 4.83 |
 | 6 | Qwen2.5-VL-7B-Age | 5.26 | 5.00 to 5.54 | 4 | 4.56 | 5.53 | 5.68 | 4.35 |
+| 7 | PML-SVR-Age | 9.28 | 9.00 to 9.56 | 5 | 11.96 | 8.76 | 7.13 | 9.82 |
+| 8 | LBP-BSIF-SVR-Age | 9.37 | 9.05 to 9.69 | 5 | 11.74 | 8.95 | 7.43 | 10.27 |
 
 How to read it:
 
-1. **Rank groups.** Rows of the same rank group are not significantly different: the three last models share group 4, so their order among themselves says little.
+1. **Rank groups.** Rows of the same rank group are not significantly different: Qwen3-VL-2B, Qwen3-VL-8B and Qwen2.5-VL share group 4, and the two classical models group 5, so their order within a group says little.
 2. **One dataset is not the board.** LLaVA-NeXT has the lowest MAE on FG-NET (3.06), and MiVOLO v2 the lowest on UTKFace, CACD and APPA-REAL. A claim on one dataset does not carry to the others.
 3. **VLMs and seen images.** The five VLMs are zero-shot, and their pretraining data is not listed, so it is not known whether they have seen the test images of these public datasets. A low error of a VLM may come in part from that.
-4. **Published values.** The models are not trained on the training folders of each split here, and the face crops are ours, so these numbers are not those of the papers. The comparison, dataset by dataset, is in [age results](results.md), Section 3.
-5. **License of the rows.** The weights of MiVOLO v2 are CC BY-NC 4.0, and most datasets forbid commercial use: the board is a research comparison.
+4. **Classical models.** `PML-SVR-Age` and `LBP-BSIF-SVR-Age` (Section 6) have about 2.5 times the error of MiVOLO v2. They show what texture features and a linear model reach with 12,413 training faces.
+5. **Published values.** The deep models are not trained on the training folders of each split here, and the face crops are ours, so these numbers are not those of the papers. The comparison, dataset by dataset, is in [age results](results.md), Section 3.
+6. **License of the rows.** The weights of MiVOLO v2 and of the classical models are CC BY-NC 4.0, and most datasets forbid commercial use: the board is a research comparison.
 
 Where the rest is:
 
@@ -219,7 +222,7 @@ tysirai train src/tysirai/packs/age/recipes/pml-svr.yaml --out runs/pml-svr
 tysirai evaluate runs/pml-svr/model --protocol age/utkface@v2
 ```
 
-They are not reproductions of the papers: the BSIF filters are our own (`scripts/texture_bsif_filters.py`), and the training faces are other ones. They train on folders 6 and 7 of UTKFace, which no test set of `age/utkface@v2` uses, and on the validation part of CACD. Both datasets hold some photographs twice under different names: 116 of the 19,288 test images of UTKFace and 2 of the 10,571 of CACD have the same pixels as a training image.
+The fitted models are published as `tysirai/LBP-BSIF-SVR-Age` and `tysirai/PML-SVR-Age` (CC BY-NC 4.0, academic research only; they need a TysirAI after v0.1.7). They are not reproductions of the papers: the BSIF filters are our own (`scripts/texture_bsif_filters.py`), and the training faces are other ones. They train on folders 6 and 7 of UTKFace, which no test set of `age/utkface@v2` uses, and on the validation part of CACD. Both datasets hold some photographs twice under different names: 116 of the 19,288 test images of UTKFace and 2 of the 10,571 of CACD have the same pixels as a training image.
 
 No deep age model is trained with TysirAI yet: the models above are existing models, evaluated only. The rest of this section says what the trainer already gives for this task and what is missing.
 

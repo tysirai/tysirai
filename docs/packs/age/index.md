@@ -1,6 +1,6 @@
 # Age models
 
-Existing age estimators, ported as nodes of the age pack, with their weights loaded from their own repository. The VLMs that answer the age protocols zero-shot are in [VLMs](../../guides/vlm.md), section 4.
+Existing age estimators, ported as nodes of the age pack, with their weights loaded from their own repository. The VLMs that answer the age protocols zero-shot are in [VLMs](../../guides/vlm.md), section 4. Two classical models trained with TysirAI are in Section 3.
 
 **Example.** The [age folder of tysirai/examples](https://github.com/tysirai/examples/tree/main/age) builds a stack of a face detector, alignment and an age model with `tysirai.build` and runs it with two detectors and two age models. It installs a pinned release and opens in Colab.
 
@@ -41,3 +41,13 @@ Existing age estimators, ported as nodes of the age pack, with their weights loa
 4. Its classes are the 9 classes of the age-group protocols (`age/<dataset>-groups@v1`, [protocols](../../reference/protocols.md), section 6).
 5. The README of the repository reports an accuracy of 58.92% on 10,000 FairFace images without saying which ones, so that value is not compared with ours.
 6. The configuration is `catalog/configs/age/FairFace-ViT-Groups-Age/config.json`; `scripts/age_models.py stage` writes the model folder, the fidelity set and the card.
+
+## 3. Classical models (LBP-BSIF-SVR and PML-SVR)
+
+`tysirai/LBP-BSIF-SVR-Age` and `tysirai/PML-SVR-Age` are graphs of `texture.Histograms@1` (role `backbone` family `handcrafted`) and `reg.LinearSVR@1` (role `head` family `svm`), fitted by the recipes `lbp-bsif-svr.yaml` and `pml-svr.yaml` of the pack ([guide](guide.md), Section 6).
+
+1. Input `images` (B, 3, H, W) uint8 RGB: the aligned face crops of the protocol prefix. Output `age:years` (B) [age.real].
+2. The weights are in the model folders, under CC BY-NC 4.0, for academic research only: the terms of the training data (UTKFace and CACD) allow no other use.
+3. The histograms are computed in double precision, so a CPU and a GPU give the same features; on MPS, which has no double precision, they are computed on the CPU.
+4. `scripts/age_models.py stage-fit` writes the model folder, the fidelity set and the card of a fitted recipe.
+5. They need a TysirAI after v0.1.7.

@@ -106,8 +106,12 @@
       <li><strong>Rows.</strong> Each row is a model of the <code>tysirai</code> organization at a
         pinned version. Its runs must use exactly the published files of that version, the
         protocols with the same content, and every image of the test sets.</li>
-      <li><strong>Training.</strong> No model is trained here. The VLMs answer zero-shot, with one
-        prompt and a parser that reads the first number of the answer.</li>
+      <li><strong>Training.</strong> MiVOLO v2 is evaluated as published. The VLMs answer
+        zero-shot, with one prompt and a parser that reads the first number of the answer. The
+        two classical models (texture histograms and a linear support vector regression) are
+        trained with TysirAI on folders of UTKFace and CACD that no test set uses; a dagger marks
+        them, since 116 test images of UTKFace and 2 of CACD have the same pixels as a training
+        image under another name.</li>
       <li><strong>Ranking.</strong> The mean MAE over the three real-age protocols, each with the
         same weight (UTKFace is the mean of its 5 splits), lowest first. APPA-REAL measures
         apparent age, so it is shown but not averaged. Click a column header to sort.</li>
