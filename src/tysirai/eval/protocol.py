@@ -823,7 +823,16 @@ class Protocol(_Strict):
     ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
         mean weighted by the number of samples (`<metric>_weighted`). Every dataset of the
-        group must be scored."""
+        group must be scored. A metric whose card scores a missing answer (`wrong`, `lowest`)
+        is weighted by all the samples of each dataset, since they are all in its value; any
+        other by the samples it scored (#717)."""
+        from tysirai.eval.metrics.card import card_for
+
+        def weight(score: Any, metric: str) -> int:
+            if card_for(self.family, metric).missing in ("wrong", "lowest"):
+                return int(getattr(score, "total", score.n))
+            return int(score.n)
+
         result: dict[str, dict[str, float | None]] = {}
         for key, group in self.groups.items():
             if not group.average:
@@ -834,7 +843,7 @@ class Protocol(_Strict):
                 raise ProtocolError([f"group {key!r}: no scores for {missing}"], self.ref)
             values: dict[str, float | None] = {}
             for metric in self.metrics:
-                per = [(_value(scores[m], metric), scores[m].n) for m in members]
+                per = [(_value(scores[m], metric), weight(scores[m], metric)) for m in members]
                 if any(v is None for v, _ in per):  # a dataset without a scored sample
                     values[metric] = values[f"{metric}_weighted"] = None
                     continue

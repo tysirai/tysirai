@@ -156,8 +156,49 @@ def test_scores_refuse_logits_and_skip_failures() -> None:
     assert found.interval is not None and found.interval[0] <= 2 / 6 <= found.interval[1]
     assert set(found.as_dict()) == {"n", "total", "failures", "accuracy", "auroc",
                                     "accuracy_interval"}  # fmt: skip
+    # no answer at all is still scored, as the card says: wrong (#717)
     nothing = score_multiclass([None], [0], k=2, metrics=["accuracy"], primary="accuracy")
-    assert nothing.n == 0 and nothing.get("accuracy") is None
+    assert nothing.n == 0 and nothing.get("accuracy") == 0.0
+
+
+def test_group_averages_count_missing_answers_in_their_weights() -> None:
+    import yaml
+
+    from tysirai.eval.protocol import Protocol
+
+    spec = Protocol.parse(yaml.safe_load("""
+protocol: protocol/2
+name: t/two
+version: v1
+title: two sets
+task: medical/classification/multiclass
+inputs: {images: image}
+target: y
+prediction: cls:probs
+preprocessing: none
+metrics: [accuracy, ece]
+primary: accuracy
+multiclass: {classes: [a, b]}
+groups: {all: {title: All}}
+datasets:
+- {name: A, dataset: x/A@v1, split: test, group: all}
+- {name: B, dataset: x/B@v1, split: test, group: all}
+"""))  # fmt: skip
+
+    def score(probs: list[list[float] | None], labels: list[int]) -> object:
+        return score_multiclass(probs, labels, k=2, metrics=spec.metrics, primary="accuracy",
+                                resamples=0)  # fmt: skip
+
+    # A: two right; B: one right, one missing (wrong): 3 right of 4 samples
+    scores = {"A": score([[1.0, 0.0], [0.0, 1.0]], [0, 1]), "B": score([[1.0, 0.0], None], [0, 1])}
+    avg = spec.averages(scores)["all"]  # type: ignore[arg-type]
+    assert avg["accuracy"] == pytest.approx(0.75) and avg["accuracy_weighted"] == pytest.approx(
+        0.75
+    )
+    # B with no answer at all: 0, not a missing average
+    scores["B"] = score([None, None], [0, 1])
+    avg = spec.averages(scores)["all"]  # type: ignore[arg-type]
+    assert avg["accuracy"] == pytest.approx(0.5) and avg["accuracy_weighted"] == pytest.approx(0.5)
 
 
 def test_calibration_matches_torchmetrics_and_scikit_learn() -> None:

@@ -56,7 +56,9 @@ Both metrics are computed on the normalized prediction and label.
 
 The average of a group is the unweighted mean over its datasets, as in the DTR study;
 `<metric>_weighted` gives the mean weighted by the number of samples. Both are fractions in
-[0, 1].
+[0, 1]. In every family, a metric whose card scores a missing answer (`missing: wrong` or
+`lowest`, [metrics](metrics.md)) weights each dataset by all its samples, and a metric that
+leaves missing answers out (`excluded`) by the samples it scored.
 
 The values are equal to those of the DTR study (`alnum` and `ned` of its `scripts/paper_data.py`)
 on 48 fixed pairs, in `tests/fixtures/str/metrics.json`, made by `scripts/str_metrics_reference.py`.

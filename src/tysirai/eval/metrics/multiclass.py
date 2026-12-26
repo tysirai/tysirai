@@ -154,8 +154,9 @@ def score_multiclass(
         [p is not None and np.isfinite(np.asarray(p, float)).all() for p in predictions], bool
     )
     kept = int(answered.sum())
-    if not kept:
-        return MulticlassScores(0, total, primary, total, dict.fromkeys(metrics))
+    if not total:
+        return MulticlassScores(0, 0, primary, 0, dict.fromkeys(metrics))
+    # no answer at all is still scored: each missing row is filled as its card says
     uniform = [1 / k] * k  # a placeholder that passes the checks; `fill_missing` replaces it
     rows = [p if ok else uniform for p, ok in zip(predictions, answered, strict=True)]
     if any(np.shape(r) != (k,) for r in rows):
