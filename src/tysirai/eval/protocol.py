@@ -95,7 +95,7 @@ CORE_METRIC = re.compile(
     r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95"
     r"|f1|f1_macro_by|balanced_accuracy|f1_macro|auroc|quadratic_kappa"
     r"|eer|eer_roc|tar@far[1-9][0-9]?"
-    r"|auroc_[a-z0-9_]+"
+    r"|auroc_[a-z0-9_]+|ece|brier|(ece|brier)_[a-z0-9_]+"
     r"|(exact_match|token_recall)(_closed|_open)?)"
 )
 """The metrics that the scorers of the families compute; a protocol may add the metrics of a
@@ -119,7 +119,7 @@ ADDED_FIELDS = (
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
 _NAME = re.compile(r"[a-z0-9_]+/[a-z0-9_-]+")
-MULTILABEL_METRIC = re.compile(r"^auroc_[a-z0-9_]+$")
+MULTILABEL_METRIC = re.compile(r"^(auroc|ece|brier)_[a-z0-9_]+$")
 
 
 class ProtocolError(ValueError):
@@ -431,10 +431,12 @@ class Protocol(_Strict):
                 problems.append("multiclass: a protocol has `binary` or `multiclass`, not both")
             if len(set(self.multiclass.classes)) != len(self.multiclass.classes):
                 problems.append("multiclass: a class name is repeated")
-        elif set(self.core_metrics) & {"balanced_accuracy", "f1_macro", "auroc", "quadratic_kappa"}:
+        elif set(self.core_metrics) & {
+            "balanced_accuracy", "f1_macro", "auroc", "quadratic_kappa", "ece", "brier"
+        }:  # fmt: skip
             problems.append(
-                "multiclass: balanced_accuracy, f1_macro, auroc and quadratic_kappa need the "
-                "`multiclass` section"
+                "multiclass: balanced_accuracy, f1_macro, auroc, quadratic_kappa, ece and brier "
+                "need the `multiclass` section"
             )
         # the binary and multiclass sections take the names they share with the segmentation metrics
         by_mask = (
@@ -477,7 +479,10 @@ class Protocol(_Strict):
                 problems.append("multilabel: auroc metrics need the `multilabel` section")
             else:
                 per_class = {metric_name(c) for c in self.multilabel.classes}
-                known = {"auroc_mean"} | per_class
+                known = {
+                    metric_name(c, m) for c in [*self.multilabel.classes, "mean"]
+                    for m in ("auroc", "ece", "brier")
+                }  # fmt: skip
                 if len(per_class) != len(self.multilabel.classes) or RESERVED & per_class:
                     problems.append(
                         "multilabel: two classes give one metric name, or auroc_mean(_interval)"

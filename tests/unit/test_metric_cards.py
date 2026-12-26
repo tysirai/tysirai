@@ -8,7 +8,7 @@ import pytest
 
 from tysirai.eval.metrics.card import card_for, in_family, metric_cards, per_sample_of
 from tysirai.eval.metrics.classification import BINARY_METRICS
-from tysirai.eval.metrics.multiclass import MULTICLASS_METRICS
+from tysirai.eval.metrics.multiclass import CALIBRATION_METRICS, MULTICLASS_METRICS
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS
 from tysirai.eval.metrics.vqa import VQA_METRICS
 from tysirai.eval.protocol import CLASS_METRICS
@@ -18,8 +18,15 @@ NAMES = {
     "text": ("word_accuracy", "one_minus_ned"),
     "number": ("mae", "epsilon_error", *CLASS_METRICS, "cs@5"),
     "binary": BINARY_METRICS,
-    "multiclass": MULTICLASS_METRICS,
-    "multilabel": ("auroc_mean", "auroc_edema"),
+    "multiclass": (*MULTICLASS_METRICS, *CALIBRATION_METRICS),
+    "multilabel": (
+        "auroc_mean",
+        "auroc_edema",
+        "ece_mean",
+        "ece_edema",
+        "brier_mean",
+        "brier_edema",
+    ),
     "detection": ("ap", "ap@hard"),
     "verification": ("eer", "eer_roc", "tar@far1"),
     "segmentation": SEGMENTATION_METRICS,

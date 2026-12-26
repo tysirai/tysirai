@@ -159,6 +159,36 @@ def test_scores_refuse_logits_and_skip_failures() -> None:
     assert nothing.n == 0 and nothing.get("accuracy") is None
 
 
+def test_calibration_matches_torchmetrics_and_scikit_learn() -> None:
+    from tysirai.eval.metrics import calibration
+
+    rng = np.random.default_rng(1)
+    logits = rng.normal(size=(200, 4)) * 2
+    probs = np.exp(logits) / np.exp(logits).sum(axis=1, keepdims=True)
+    labels = rng.integers(0, 4, 200)
+    # torchmetrics 1.x MulticlassCalibrationError(num_classes=4, n_bins=15, norm="l1")
+    assert calibration.ece(probs, labels) == pytest.approx(0.4666766822338104, abs=1e-6)
+    expected = sklearn_metrics.brier_score_loss(labels, probs, labels=[0, 1, 2, 3])
+    assert calibration.brier(probs, labels) == pytest.approx(expected)
+    found = multiclass_scores(probs, labels, ["ece", "brier"])
+    assert found == pytest.approx({"ece": calibration.ece(probs, labels), "brier": expected})
+    # bins (lo, hi]: 0.6 (right) is in (8/15, 9/15] and 0.62 (wrong) in the next bin; in one
+    # bin, as torchmetrics puts them, the ECE would be |0.5 - 0.61| = 0.11
+    edge = np.array([[0.6, 0.4], [0.62, 0.38]])
+    assert calibration.ece(edge, np.array([0, 1])) == pytest.approx((0.4 + 0.62) / 2)
+    assert calibration.ece(np.array([[1.0, 0.0], [0.0, 1.0]]), np.array([0, 1])) == 0.0
+    with pytest.raises(ValueError, match="not probabilities"):
+        multiclass_scores(np.array([[2.0, -1.0], [0.5, 0.1]]), np.array([0, 1]), ["ece"])
+    # a sample without a prediction is wrong with full confidence: the worst Brier score
+    found_ = score_multiclass([[1.0, 0.0], None], [0, 0], k=2, metrics=["brier"], primary="brier",
+                              resamples=0)  # fmt: skip
+    assert found_.get("brier") == pytest.approx(1.0) and found_.failures == 1
+    spec = Protocol.parse(protocol(["accuracy", "ece", "brier"], {"classes": CLASSES}))
+    assert spec.core_metrics == ["accuracy", "ece", "brier"]
+    with pytest.raises(ProtocolError, match="need the `multiclass` section"):
+        Protocol.parse(protocol(["ece"]))
+
+
 @register_node("multiclassprotocoltest.Tones@1")
 class Tones(Node):
     """One probability per class: the softmax of the mean of each colour channel."""
@@ -265,6 +295,26 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     assert timed["dataset"] == "test" and timed["batch_size"] == 2 and timed["failures"] == 0
     assert timed["ms_per_image_median"] > 0 and timed["images_per_second"] > 0
     assert "word_accuracy" not in timed and "ms_per_crop_mean" not in timed
+    # #696: the calibration of the stored predictions, without running the model again
+    import yaml
+
+    from tysirai import service
+    from tysirai.eval.metrics import calibration
+
+    (core / "protocols" / "toy").mkdir(parents=True)
+    text = yaml.safe_dump(protocol(metrics, {"classes": CLASSES}))
+    (core / "protocols" / "toy" / "colours-v1.yaml").write_text(text, encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_RUNS", str(tmp_path / "runs"))
+    again = service.runs_score(run.id, ["ece", "brier"])["datasets"]["test"]
+    rows = [json.loads(line) for line in lines]
+    probs, truth = np.array([r["prediction"] for r in rows]), np.array([r["label"] for r in rows])
+    assert again["ece"] == pytest.approx(calibration.ece(probs, truth))
+    assert again["brier"] == pytest.approx(calibration.brier(probs, truth))
+    assert len(again["ece_interval"]) == 2 and "accuracy" not in again
+    with pytest.raises(service.UsageError, match="not single-label metrics"):
+        service.runs_score(run.id, ["mae"])
+    with pytest.raises(service.UsageError, match="no run"):
+        service.runs_score("0" * 16, ["ece"])
 
     # the board: the metric is computed again on sample resamples
     from tysirai.models.cards import ModelCard

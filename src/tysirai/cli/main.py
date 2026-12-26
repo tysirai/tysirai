@@ -798,6 +798,21 @@ def runs_list(
     console.print(table)
 
 
+@runs_app.command("score")
+def runs_score(
+    run_id: Annotated[str, typer.Argument(help="Run id (see `tysirai runs list`).")],
+    metrics: Annotated[
+        list[str], typer.Argument(help="Metrics of the family of the protocol, e.g. ece brier.")
+    ],
+) -> None:
+    """Score a run again from its stored predictions with other metrics of its protocol family,
+    such as the calibration metrics `ece` and `brier`; print JSON. The model does not run."""
+    try:
+        typer.echo(json.dumps(service.runs_score(run_id, metrics), indent=2))
+    except ServiceError as exc:
+        _fail(exc)
+
+
 @runs_app.command("merge")
 def runs_merge(
     source: Annotated[Path, typer.Argument(help="Run store to copy from (another machine's).")],

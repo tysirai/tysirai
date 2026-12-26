@@ -1,0 +1,18 @@
+metric: metric/1
+name: ece_class
+title: Expected calibration error of one class
+definition: The probabilities of one class in 15 bins of equal width (bins (lo, hi], the first takes 0),
+  over the samples whose label of that class is 0 or 1; the mean over the bins, weighted by their share,
+  of |share of positive labels - mean probability|.
+families:
+- multilabel
+pattern: ece_(?!mean$)[a-z0-9_]+
+direction: lower
+unit: share
+range:
+- 0
+- 1
+aggregate: pooled
+missing: excluded
+built_on: numpy
+reference: torchmetrics BinaryCalibrationError (norm l1, 15 bins) puts a value on a bin edge in the upper bin

@@ -5,10 +5,16 @@
   with only one label value among those samples has no AUROC (NaN).
 - `auroc_mean`: the mean of the defined per-class AUROCs, the main metric of the chest X-ray
   boards (CheXNet, CheXpert).
+- `ece_<class>` and `brier_<class>`: the calibration of the probabilities of one class against
+  its positive label (`binary_ece` and `binary_brier` of `tysirai.eval.metrics.calibration`),
+  over the answered samples whose label of that class is 0 or 1; `ece_mean` and `brier_mean`
+  their means over the defined classes. Scores outside [0, 1] are refused: they are not
+  probabilities.
 - `auroc_resamples`: `auroc_mean` on bootstrap resamples of the samples (NumPy
   `default_rng(seed)`), for the interval of `tysirai.eval.stats.resampled_ci`.
 
-A sample without a prediction takes the lowest score (metric cards, `missing: lowest`,
+A sample without a prediction is left out of the calibration metrics (`missing: excluded`) and
+takes the lowest score in the others (metric cards, `missing: lowest`,
 decision 64): 1 below the lowest score of the dataset, on every class (`fill_missing`).
 
 Labels are an `(N, K)` array: 1 positive, 0 negative, any other value (NaN, -1) not scored.
@@ -32,6 +38,7 @@ import numpy as np
 __all__ = [
     "MultilabelScores",
     "auroc_resamples",
+    "calibration_metrics",
     "class_aurocs",
     "fill_missing",
     "metric_name",
@@ -82,9 +89,33 @@ RESERVED = {"auroc_mean", "auroc_mean_interval"}
 """Keys of the mean and its interval: no class may give them."""
 
 
-def metric_name(name: str) -> str:
+def metric_name(name: str, metric: str = "auroc") -> str:
     """The metric of one class: `Pleural_Thickening` gives `auroc_pleural_thickening`."""
-    return f"auroc_{re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')}"
+    return f"{metric}_{re.sub(r'[^a-z0-9]+', '_', name.lower()).strip('_')}"
+
+
+CALIBRATION = ("ece", "brier")
+
+
+def calibration_metrics(
+    probs: np.ndarray, labels: np.ndarray, names: Sequence[str]
+) -> dict[str, float]:
+    """`ece_<name>` and `brier_<name>` per class, and their means `ece_mean` and `brier_mean`,
+    of `(N, K)` probabilities against `(N, K)` labels (1, 0, other values not scored)."""
+    from tysirai.eval.metrics.calibration import binary_brier, binary_ece
+
+    p, y = _check(probs, labels)
+    if p.size and (np.min(p) < 0 or np.max(p) > 1):
+        raise ValueError("the scores are not probabilities (each in [0, 1]): give the sigmoid")
+    out: dict[str, float] = {}
+    for metric, fn in (("ece", binary_ece), ("brier", binary_brier)):
+        values = []
+        for k, name in enumerate(names):
+            scored = (y[:, k] == 0) | (y[:, k] == 1)
+            values.append(fn(p[scored, k], y[scored, k]))
+            out[metric_name(name, metric)] = values[-1]
+        out[f"{metric}_mean"] = _mean(np.array(values))
+    return out
 
 
 @dataclass
@@ -142,6 +173,8 @@ def score_multilabel(
     if truth.shape != (total, k):
         raise ValueError(f"expected {k} scores and {k} labels per sample, one per class")
     found = multilabel_metrics(scores, truth, names)
+    if any(m.split("_")[0] in CALIBRATION for m in metrics):
+        found |= calibration_metrics(np.array(rows)[answered], truth[answered], names)
     values = {m: (None if np.isnan(found[m]) else found[m]) for m in metrics}
     draws = auroc_resamples(scores, truth, resamples=resamples) if resamples else None
     interval = None if draws is None or np.isnan(draws).all() else resampled_ci(draws)

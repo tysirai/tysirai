@@ -1,0 +1,17 @@
+metric: metric/1
+name: brier_class
+title: Brier score of one class
+definition: Mean of (probability - label)^2 of one class over the samples whose label of that class is
+  0 or 1.
+families:
+- multilabel
+pattern: brier_(?!mean$)[a-z0-9_]+
+direction: lower
+unit: score
+range:
+- 0
+- 1
+aggregate: mean
+missing: excluded
+built_on: numpy
+reference: scikit-learn brier_score_loss

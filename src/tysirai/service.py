@@ -990,6 +990,36 @@ def runs_list() -> list[dict[str, Any]]:
     return rows
 
 
+def runs_score(run_id: str, metrics: list[str]) -> dict[str, Any]:
+    """Score a stored run again from its predictions with `metrics` of the family of its
+    protocol, for example `ece` and `brier` (#696); the model does not run again. The first
+    metric gets the bootstrap interval, as a primary does."""
+    from tysirai.eval.protocol import Protocol, ProtocolError, load_protocol
+    from tysirai.eval.scorers import score_records
+    from tysirai.runs.store import RunError, RunStore
+
+    if not metrics:
+        raise UsageError("name at least one metric")
+    with _raised(failed=(RunError, OSError, ValueError)):
+        run = RunStore().get(run_id)
+    if run is None:
+        raise UsageError(f"no run {run_id} in the run store")
+    with _raised(failed=(OSError, ValueError)):
+        protocol = load_protocol(run.record["protocol"])
+    data = protocol.model_dump(exclude_unset=True) | {"metrics": metrics, "primary": metrics[0]}
+    try:
+        again = Protocol.model_validate(data)
+    except (ProtocolError, ValueError) as exc:
+        raise UsageError(str(exc)) from exc
+    again._folder = protocol._folder
+    out: dict[str, Any] = {"id": run.id, "protocol": protocol.ref, "datasets": {}}
+    with _raised(failed=(OSError, ValueError)):
+        for entry in again.datasets:
+            scores, _ = score_records(again, entry, run.predictions(entry.name))
+            out["datasets"][entry.name] = scores.as_dict()
+    return out
+
+
 def runs_merge(source: Path) -> dict[str, Any]:
     """Copy the complete runs of another store into the run store, and the finished shard files
     of the runs it makes in shards: `copied`, `same`, `conflicts`, `invalid`, `shards`."""

@@ -1,0 +1,15 @@
+metric: metric/1
+name: brier_mean
+title: Mean Brier score over the classes
+definition: Mean of the defined per-class Brier scores (brier_<class>).
+families:
+- multilabel
+direction: lower
+unit: score
+range:
+- 0
+- 1
+aggregate: mean
+missing: excluded
+built_on: numpy
+reference: scikit-learn brier_score_loss, applied to each class

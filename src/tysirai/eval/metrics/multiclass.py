@@ -14,6 +14,8 @@ model gives one probability per class.
 - `auroc`: the mean one-vs-rest AUROC of the probabilities of each class, over the classes
   with both label values; with two classes, the AUROC of the probability of class 1 (the
   two columns may rank differently within the tolerance of the sum).
+- `ece` and `brier`: the expected calibration error (15 bins of the highest probability) and
+  the Brier score (`tysirai.eval.metrics.calibration`); not in the default list.
 
 A sample without a prediction is scored as its metric card says (`missing`, decision 64):
 `wrong` (the accuracy-type metrics and `quadratic_kappa`) gives it a probability of 1 on the
@@ -41,6 +43,7 @@ from tysirai.eval.metrics.classification import multiclass_metrics as _accuracy_
 from tysirai.eval.metrics.multilabel import class_aurocs
 
 __all__ = [
+    "CALIBRATION_METRICS",
     "MULTICLASS_METRICS",
     "MulticlassScores",
     "fill_missing",
@@ -50,6 +53,7 @@ __all__ = [
 ]
 
 MULTICLASS_METRICS = ("accuracy", "balanced_accuracy", "f1_macro", "auroc", "quadratic_kappa")
+CALIBRATION_METRICS = ("ece", "brier")
 BOOTSTRAP = 2000
 TOLERANCE = 1e-3
 """Largest distance of the sum of the probabilities of a sample from 1."""
@@ -71,6 +75,10 @@ def _metric(name: str, p: np.ndarray, y: np.ndarray) -> float:
             return float(aurocs[1])
         defined = aurocs[~np.isnan(aurocs)]
         return float(defined.mean()) if defined.size else float("nan")
+    if name in CALIBRATION_METRICS:
+        from tysirai.eval.metrics import calibration
+
+        return calibration.ece(p, y) if name == "ece" else calibration.brier(p, y)
     predicted = p.argmax(axis=1)
     if name == "quadratic_kappa":
         return quadratic_kappa(y, predicted, p.shape[1])

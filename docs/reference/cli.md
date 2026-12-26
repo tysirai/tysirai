@@ -30,6 +30,7 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | `tysirai evaluate MODEL --protocol P` | Evaluate a model on a protocol; the run is written to the run store, or reused. `--shard I/N` makes one shard of the run, for one GPU each. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai benchmark-latency MODEL` | Time a model on a text or image classification protocol, `--batch-size` images per call; print its latency, throughput and peak memory as JSON. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs list` | List the runs of the run store. | [Evaluation and runs](../guides/evaluation.md) |
+| `tysirai runs score RUN METRIC...` | Score a stored run again from its predictions with other metrics of its protocol family, such as `ece` and `brier`, and print JSON; the model does not run. | [Metrics](metrics.md) |
 | `tysirai runs merge STORE` | Copy the complete runs of another store into this one, and the finished shard files of its runs in shards; report conflicts. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs show RUN` | Open the samples of a run, with labels, predictions and per-sample values, in the FiftyOne app; `--compare RUN2`, `--remote`. | [Prediction explorer](../guides/explorer.md) |
 | `tysirai train RECIPE --out DIR` | Train the model of a recipe (needs the `train` extra). `--track mlflow` also logs the curves to MLflow (the `mlflow` extra). | [Training](../guides/training.md) |

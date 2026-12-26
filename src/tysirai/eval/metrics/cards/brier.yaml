@@ -1,0 +1,17 @@
+metric: metric/1
+name: brier
+title: Brier score
+definition: Mean over the samples of the sum over the classes of (probability - one-hot label)^2.
+families:
+- multiclass
+direction: lower
+unit: score
+range:
+- 0
+- 2
+aggregate: mean
+missing: wrong
+built_on: numpy
+reference: scikit-learn brier_score_loss (multiclass)
+aliases:
+- Brier score

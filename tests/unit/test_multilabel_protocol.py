@@ -69,6 +69,44 @@ def test_the_protocol_section() -> None:
         Protocol.parse(protocol(["auroc_mean"], {"classes": ["Mean Interval", "Other"]}))
 
 
+def test_calibration_per_class_skips_failures_and_unscored_labels() -> None:
+    from sklearn.metrics import brier_score_loss
+
+    from tysirai.eval.metrics.calibration import binary_ece
+
+    section = {"classes": CLASSES}
+    names = ["ece_mean", "brier_mean", "ece_red", "brier_pleural_thickening"]
+    assert Protocol.parse(protocol(["auroc_mean", *names], section)).core_metrics[1:] == names
+    with pytest.raises(ProtocolError, match="name no class"):
+        Protocol.parse(protocol(["auroc_mean", "ece_blue"], section))
+    predictions: list[list[float] | None] = [
+        [0.9, 0.2, 0.7], [0.1, 0.8, 0.4], None, [0.6, 0.3, 0.2], [0.3, 0.6, 0.9],
+    ]  # fmt: skip
+    labels = [[1, 0, 1], [0, 1, None], [1, 1, 1], [1, 0, -1], [0, 1, 1]]
+    found = score_multilabel(
+        predictions, labels, names=CLASSES, resamples=0,
+        metrics=["auroc_mean", "ece_red", "brier_pleural_thickening", "ece_mean", "brier_mean"],
+    )  # fmt: skip
+    # the failure (row 3) is left out; Pleural_Thickening scores the rows 1 and 5 only
+    red = np.array([0.9, 0.1, 0.6, 0.3]), np.array([1, 0, 1, 0])
+    assert found.get("ece_red") == pytest.approx(binary_ece(*red))
+    pt = brier_score_loss([1, 1], [0.7, 0.9])
+    assert found.get("brier_pleural_thickening") == pytest.approx(pt)
+    briers = [
+        brier_score_loss(*red[::-1]),
+        brier_score_loss([0, 1, 0, 1], [0.2, 0.8, 0.3, 0.6]),
+        pt,
+    ]
+    assert found.get("brier_mean") == pytest.approx(np.mean(briers))
+    assert 0 <= found.get("ece_mean") <= 1  # type: ignore[operator]
+    with pytest.raises(ValueError, match="not probabilities"):
+        score_multilabel(
+            [[2.0, -1.0, 0.5]], [[1, 0, 1]], names=CLASSES, metrics=["ece_mean"], resamples=0
+        )
+    # without a calibration metric, logits are still scored by their ranks
+    score_multilabel([[2.0, -1.0, 0.5]], [[1, 0, 1]], names=CLASSES, metrics=["auroc_mean"])
+
+
 def test_scores_skip_failures_and_unscored_labels() -> None:
     rng = np.random.default_rng(0)
     labels = rng.integers(0, 2, (40, 3)).astype(float)

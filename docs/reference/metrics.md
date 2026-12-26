@@ -91,10 +91,16 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `specificity` | `specificity` | binary | higher | share | no | wrong | numpy |
 | `auroc` | `auroc` | multiclass | higher | share | no | lowest | scikit-learn |
 | `balanced_accuracy` | `balanced_accuracy` | multiclass | higher | share | no | wrong | numpy |
+| `brier` | `brier` | multiclass | lower | score | no | wrong | numpy |
+| `ece` | `ece` | multiclass | lower | share | no | wrong | numpy |
 | `f1_macro` | `f1_macro` | multiclass | higher | share | no | wrong | numpy |
 | `quadratic_kappa` | `quadratic_kappa` | multiclass | higher | score | no | wrong | scikit-learn |
 | `auroc_class` | `auroc_(?!mean$)[a-z0-9_]+` | multilabel | higher | share | no | lowest | scikit-learn |
 | `auroc_mean` | `auroc_mean` | multilabel | higher | share | no | lowest | scikit-learn |
+| `brier_class` | `brier_(?!mean$)[a-z0-9_]+` | multilabel | lower | score | no | excluded | numpy |
+| `brier_mean` | `brier_mean` | multilabel | lower | score | no | excluded | numpy |
+| `ece_class` | `ece_(?!mean$)[a-z0-9_]+` | multilabel | lower | share | no | excluded | numpy |
+| `ece_mean` | `ece_mean` | multilabel | lower | share | no | excluded | numpy |
 | `ap_wider_face` | `ap(@[a-z][a-z0-9_]*)?` | detection | higher | share | no | scored | numpy |
 | `eer` | `eer` | verification | lower | share | no | lowest | numpy |
 | `eer_roc` | `eer_roc` | verification | lower | share | no | lowest | numpy |
@@ -110,6 +116,27 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `pooled_iou` | `pooled_iou` | segmentation | higher | share | no | scored | numpy |
 | `exact_match` | `exact_match(_closed|_open)?` | vqa | higher | share | yes | scored | the standard library |
 | `token_recall` | `token_recall(_closed|_open)?` | vqa | higher | share | yes | scored | the standard library |
+
+**Calibration** (#696). `ece` and `brier` measure whether a probability of 0.8 is right 80% of
+the time; they are secondary metrics, and no board ranks by them.
+
+1. `ece`: the samples go in 15 bins of equal width by their highest probability, a value `c` in
+   bin `ceil(15 c) - 1` (bins `(lo, hi]`, as Guo et al., 2017; the first bin takes 0). The ECE
+   is the mean over the bins, weighted by their share of the samples, of
+   `|accuracy - mean confidence|`. Off the bin edges it equals torchmetrics
+   `MulticlassCalibrationError(norm="l1", n_bins=15)`, which puts a value on an edge in the
+   upper bin.
+2. `brier`: the mean over the samples of `sum_k (p_k - y_k)^2`, `y` the one-hot label, from 0 to
+   2 (scikit-learn `brier_score_loss` with several classes).
+3. Multi-label protocols score each class against its positive label: `ece_<class>` and
+   `brier_<class>` over the samples whose label of that class is 0 or 1, and `ece_mean` and
+   `brier_mean`, their means over the classes. A sample without a prediction is left out.
+4. Only probabilities are scored: a single-label score outside [0, 1] or a row whose sum is away
+   from 1, and a multi-label score outside [0, 1], are refused. A model that rescales its
+   probabilities is scored on the probabilities it gives: the TorchXRayVision classifiers map
+   each threshold to 0.5, which keeps their AUROC and changes their calibration.
+5. `tysirai runs score RUN ece brier` scores a stored run again from its predictions, with
+   metrics that its protocol does not list; the model does not run again.
 
 The modifiers `_closed` and `_open` of the VQA metrics, the subsets of `ap@<subset>` and the
 groups of `mae` are parts of the samples chosen by the protocol ([Protocols](protocols.md)).

@@ -1,0 +1,19 @@
+metric: metric/1
+name: ece
+title: Expected calibration error
+definition: The samples in 15 bins of equal width by their highest probability (bins (lo, hi], the first
+  takes 0); the mean over the bins, weighted by their share of the samples, of |accuracy - mean confidence|.
+families:
+- multiclass
+direction: lower
+unit: share
+range:
+- 0
+- 1
+aggregate: pooled
+missing: wrong
+built_on: numpy
+reference: Guo et al. 2017, On Calibration of Modern Neural Networks; torchmetrics MulticlassCalibrationError
+  (norm l1, 15 bins) puts a value on a bin edge in the upper bin
+aliases:
+- ECE

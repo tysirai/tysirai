@@ -146,6 +146,10 @@
    "--json",
    "source"
   ],
+  "runs score": [
+   "metrics",
+   "run_id"
+  ],
   "runs show": [
    "--compare",
    "--delete",
@@ -458,6 +462,10 @@
   "runs_list": [],
   "runs_merge": [
    "source"
+  ],
+  "runs_score": [
+   "run_id",
+   "metrics"
   ],
   "save_design": [
    "document",
