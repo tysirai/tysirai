@@ -115,6 +115,28 @@ def test_the_order_check_maps_the_options_back_to_the_classes(
         module.permutation("0,0,1")
 
 
+def test_bdneuro_keeps_the_tumor_images_below_the_no_tumor_maxima() -> None:
+    module = script("brain_bdneuro")
+
+    def row(path: str, cls: str, plain: float, inliers: int) -> dict[str, str]:
+        other = "0.9" if cls == "no_tumor" else "0.5"  # flip and equalized stay below the null
+        return {"path": path, "class": cls, "plain": str(plain), "flip": other,
+                "equalized": other, "inliers": str(inliers)}  # fmt: skip
+
+    rows = [
+        row("train/no_tumor/a.jpg", "no_tumor", 0.80, 20),
+        row("train/no_tumor/b.jpg", "no_tumor", 0.60, 10),
+        row("test/glioma/c.jpg", "glioma", 0.70, 5),  # kept: 0.70 <= 0.93 * 0.80
+        row("test/glioma/d.jpg", "glioma", 0.75, 5),  # a copy: 0.75 > 0.744
+        row("val/pituitary/e.jpg", "pituitary", 0.50, 19),  # a copy: 19 > 18.6
+    ]
+    kept, top = module.keep(rows)
+    assert [r["path"] for r in kept] == ["test/glioma/c.jpg"]
+    assert top["plain"] == 0.80 and top["inliers"] == 20
+    with pytest.raises(SystemExit, match="no_tumor"):
+        module.keep(rows[2:])
+
+
 def test_the_resnet_encoder_gives_the_pooled_features_of_torchvision() -> None:
     import torch
     import torchvision

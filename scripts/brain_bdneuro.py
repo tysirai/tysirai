@@ -200,8 +200,9 @@ def cmd_match(options: argparse.Namespace) -> None:
             )
     print("scores", options.scores)
 
+
+def keep(rows: list[dict[str, str]]) -> tuple[list[dict[str, str]], dict[str, float]]:
     """The tumor rows with all scores at most `MARGIN` of the no_tumor maxima, and the maxima."""
-    """The tumor rows whose scores are all at most `MARGIN` of the no_tumor maxima, and those maxima."""
     null = [r for r in rows if r["class"] == NULL]
     if not null:
         raise SystemExit("no image of class no_tumor: the thresholds cannot be set")
