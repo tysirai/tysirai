@@ -210,7 +210,9 @@ def test_calibration_matches_torchmetrics_and_scikit_learn() -> None:
     labels = rng.integers(0, 4, 200)
     # torchmetrics 1.x MulticlassCalibrationError(num_classes=4, n_bins=15, norm="l1")
     assert calibration.ece(probs, labels) == pytest.approx(0.4666766822338104, abs=1e-6)
-    expected = sklearn_metrics.brier_score_loss(labels, probs, labels=[0, 1, 2, 3])
+    # scikit-learn 1.7+ brier_score_loss(labels, probs, labels=[0, 1, 2, 3]); 1.5 and 1.6 take
+    # two classes only
+    expected = 1.1002298355082536
     assert calibration.brier(probs, labels) == pytest.approx(expected)
     found = multiclass_scores(probs, labels, ["ece", "brier"])
     assert found == pytest.approx({"ece": calibration.ece(probs, labels), "brier": expected})
