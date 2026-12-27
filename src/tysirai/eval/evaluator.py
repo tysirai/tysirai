@@ -885,7 +885,8 @@ def _scored_ids(records: list[dict[str, Any]]) -> list[str]:
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
+    # at \n only: splitlines() also cuts at U+2028 inside a text (#808)
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line]
 
 
 @overload
@@ -1596,7 +1597,7 @@ def _attempts(work: Path, rid: str, say: Callable[[str], None]) -> list[dict[str
     file = work / "attempts.jsonl"
     if not file.is_file():
         return []
-    attempts = [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines() if line]
+    attempts = [json.loads(line) for line in file.read_text(encoding="utf-8").split("\n") if line]
     file.unlink()
     used = {json.dumps(a["settings"], sort_keys=True) for a in attempts}
     if len(used) > 1:

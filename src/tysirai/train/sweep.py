@@ -81,6 +81,10 @@ def configurations(grid: dict[str, list[Any]]) -> list[dict[str, Any]]:
     """Every combination of the values of `grid`, in the order of its fields."""
     if empty := [k for k, v in grid.items() if not v]:
         raise SweepError(f"grid: no values for {empty}")
+    for key, values in grid.items():  # twice, a value would train twice into one folder (#810)
+        seen = [json.dumps(v, sort_keys=True, default=str) for v in values]
+        if twice := sorted({v for v in seen if seen.count(v) > 1}):
+            raise SweepError(f"grid: {key}: each value once, got {', '.join(twice)} twice")
     keys = list(grid)
     return [dict(zip(keys, values, strict=True)) for values in itertools.product(*grid.values())]
 

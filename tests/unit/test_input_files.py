@@ -57,3 +57,21 @@ def test_a_prediction_file_with_a_byte_order_mark_is_read(tmp_path: Path, encodi
     assert read_prediction_file(file, protocol) == {  # type: ignore[arg-type]
         "A": [{"sample_id": "1", "prediction": "a"}]
     }
+
+
+def test_a_text_with_a_unicode_line_separator_is_read_back(tmp_path: Path) -> None:
+    from tysirai.eval.evaluator import _read_jsonl, _write_jsonl
+    from tysirai.eval.scorers import RecordFile
+    from tysirai.runs.store import Run
+
+    (tmp_path / "predictions").mkdir()
+    file = tmp_path / "predictions" / "A.jsonl"
+    records = [{"sample_id": str(i), "prediction": f"one{c}two", "label": "x"}
+               for i, c in enumerate("\u2028\u2029\u0085")]  # fmt: skip
+    _write_jsonl(file, records)
+    assert list(RecordFile(file)) == records
+    assert Run("id", tmp_path, {}, {}).predictions("A") == records
+    assert _read_jsonl(file) == records
+    protocol = SimpleNamespace(datasets=[SimpleNamespace(name="A")], family="text",
+                               ref="demo/text@v1")  # fmt: skip
+    assert read_prediction_file(file, protocol)["A"] == records  # type: ignore[arg-type]

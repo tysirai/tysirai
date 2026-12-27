@@ -31,6 +31,7 @@ import base64
 import os
 import secrets
 import signal
+import socket
 import threading
 import time
 from pathlib import Path
@@ -389,11 +390,17 @@ def serve(
         signal.signal(hangup, lambda *_: signal.raise_signal(signal.SIGTERM))
     token = secrets.token_urlsafe(32)
     path = token_path(port)
+    # the port first: a second start on a port in use stops here, and the token file of the
+    # server that has the port stays (#811). No SO_REUSEADDR on Windows: two would listen
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    listening = socket.create_server((host, port), family=family)
     try:
         write_token(token, port)
         if while_locked is not None:
             threading.Thread(target=_stop_when_free, args=(while_locked,), daemon=True).start()
-        uvicorn.run(create_app(token, max_jobs), host=host, port=port, log_level="warning")
+        config = uvicorn.Config(create_app(token, max_jobs), log_level="warning")
+        uvicorn.Server(config).run(sockets=[listening])
     finally:
+        listening.close()
         if path.is_file() and path.read_text(encoding="utf-8") == token:
             path.unlink()  # the token of a stopped server is of no use

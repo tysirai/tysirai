@@ -76,6 +76,14 @@ def test_fields_are_set_by_their_dotted_names() -> None:
         set_fields(RECIPE, {"steps.x": 1})
 
 
+def test_a_value_given_twice_in_the_grid_is_refused() -> None:
+    with pytest.raises(SweepError, match=r"optimizer.lr: each value once, got 0.01 twice"):
+        configurations({"optimizer.lr": [0.01, 0.01], "batch_size": [4]})
+    with pytest.raises(SweepError, match="each value once"):  # lists as values, too
+        configurations({"data.resize": [[4, 8], [4, 8]]})
+    assert len(configurations({"optimizer.lr": [0.01, 0.1], "batch_size": [4, 8]})) == 4
+
+
 def test_a_recipe_with_fields_set_reads_its_files_next_to_it(tmp_path: Path) -> None:
     (tmp_path / "recipe.yaml").write_text(yaml.safe_dump(RECIPE), encoding="utf-8")
     (tmp_path / "train.txt").write_text("a\n", encoding="utf-8")

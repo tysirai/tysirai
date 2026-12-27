@@ -208,7 +208,8 @@ def _hub_file(published: Published) -> Callable[[str], Path]:
 
 
 def _jsonl(path: Path) -> list[dict[str, Any]]:
-    return [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
+    # at \n only: splitlines() also cuts at U+2028 inside a text (#808)
+    return [json.loads(x) for x in path.read_text(encoding="utf-8").split("\n") if x.strip()]
 
 
 def _score_published(

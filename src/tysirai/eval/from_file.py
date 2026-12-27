@@ -75,7 +75,8 @@ def read_prediction_file(
     out: dict[str, list[dict[str, Any]]] = {n: [] for n in names}
     problems: list[str] = []
     content = text if text is not None else Path(path).read_text(encoding="utf-8-sig")
-    for number, line in enumerate(content.splitlines(), start=1):
+    # at \n only: splitlines() also cuts at U+2028 inside a text (#808)
+    for number, line in enumerate(content.replace("\r\n", "\n").split("\n"), start=1):
         if len(problems) >= 20:
             problems.append("stopped after 20 problems")
             break

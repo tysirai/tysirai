@@ -100,7 +100,9 @@ class Run:
     def predictions(self, name: str) -> list[dict[str, Any]]:
         """The prediction records of one dataset of the protocol."""
         path = self.path / "predictions" / f"{name}.jsonl"
-        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        # at \n only: splitlines() also cuts at U+2028 inside a text (#808)
+        text = path.read_text(encoding="utf-8")
+        return [json.loads(line) for line in text.split("\n") if line.strip()]
 
 
 def _files(folder: Path) -> dict[str, str]:

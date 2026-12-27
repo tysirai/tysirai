@@ -424,3 +424,38 @@ def test_the_design_tab_starts_a_run_with_its_image(
     assert given["upload"] == ("image", b"image")
     refused = client.post("/api/design/run", json={**body, "image": "no base64"})
     assert refused.status_code == 400 and "base64" in refused.json()["error"]
+
+
+def test_a_second_start_on_a_port_in_use_keeps_the_token_of_the_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path))
+    with socket.create_server(("127.0.0.1", 0)) as running:  # the first server has the port
+        port = running.getsockname()[1]
+        write_token("first", port)
+        with pytest.raises(OSError):
+            http_api.serve(port=port)
+        assert token_path(port).read_text(encoding="utf-8") == "first"
+
+
+def test_the_api_serves_on_the_port_it_took(tmp_path: Path) -> None:
+    import socket
+
+    from tysirai.cli.main import _api_answers
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    env = {**os.environ, "TYSIRAI_HOME": str(tmp_path)}
+    command = [sys.executable, "-m", "tysirai", "api", "--port", str(port)]
+    with subprocess.Popen(command, env=env) as api:
+        try:
+            deadline = time.monotonic() + 90  # the start imports torch
+            while not _api_answers(port):
+                assert api.poll() is None and time.monotonic() < deadline
+                time.sleep(0.2)
+            assert (tmp_path / f"api-{port}.token").is_file()
+        finally:
+            api.kill()
