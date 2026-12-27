@@ -4,7 +4,8 @@ A `rebuild` repository publishes no weights. Its card names the original checkpo
 (official source, SHA-256 and an optional name prefix of each) and a weight map,
 `weight_map.yaml`, that turns their tensors into the state dict of our graph. The rules run in
 order; each one matches tensor names with a regular expression (`re.fullmatch`) and must match
-at least one name:
+at least one name. A pattern that repeats a repetition (`(a+)+`) is refused, since `re` has no
+time limit:
 
 ```yaml
 schema: weight-map/1
@@ -102,7 +103,36 @@ class _Match(_Strict):
             re.compile(value)
         except re.error as exc:
             raise ValueError(f"not a regular expression: {exc}") from None
+        if _nested_repetition(value):  # `re` has no time limit: such a pattern can run for hours
+            raise ValueError(
+                f"{value!r} repeats a repetition, as (a+)+ does, which can take hours on one "
+                "name; write it without the outer repetition"
+            )
         return value
+
+
+def _nested_repetition(pattern: str) -> bool:
+    """Whether `pattern` has a repetition of variable count (`*`, `+`, `{1,3}`) inside another
+    repetition (`(a+)+`, `(.*)*`): the matching time can then double with each character."""
+    # shortcut: re._parser is private (Python 3.11+); move to the `regex` package and its
+    # timeout if a Python release changes it
+    from re import _parser  # type: ignore[attr-defined]
+
+    repeats = {_parser.MAX_REPEAT, _parser.MIN_REPEAT, _parser.POSSESSIVE_REPEAT}
+
+    def walk(node: Any, inside: bool) -> bool:
+        if isinstance(node, _parser.SubPattern):
+            node = node.data
+        if not isinstance(node, list | tuple):
+            return False
+        if len(node) == 2 and node[0] in repeats:
+            low, high, sub = node[1]
+            if inside and high > max(low, 1):  # a variable count inside a repetition
+                return True
+            return walk(sub, inside or high > 1)
+        return any(walk(item, inside) for item in node)
+
+    return walk(_parser.parse(pattern), False)
 
 
 class Rename(_Match):

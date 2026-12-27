@@ -36,7 +36,7 @@ A source can also be a file of the model folder, `file` instead of `url`. It hol
 
 ## 2. The weight map
 
-`weight_map.yaml` turns the tensors of the original checkpoint into the state dict of the graph. The rules run in order, on the merged and prefixed tensors of all sources. Each rule matches tensor names with a regular expression on the whole name, and must match at least one tensor.
+`weight_map.yaml` turns the tensors of the original checkpoint into the state dict of the graph. The rules run in order, on the merged and prefixed tensors of all sources. Each rule matches tensor names with a regular expression on the whole name, and must match at least one tensor. A pattern with a repetition of variable count inside another repetition, such as `(a+)+` or `(.*)*`, is refused when the map is read: Python matches it with no time limit, and its time can double with each character of a name.
 
 ```yaml
 schema: weight-map/1

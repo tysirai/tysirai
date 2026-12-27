@@ -216,6 +216,19 @@ def test_invalid_maps() -> None:
         WeightMap.parse({"schema": "weight-map/9"})
 
 
+def test_nested_repetitions_are_refused_when_the_map_is_read() -> None:
+    for pattern in [r"(a+)+b", r"(.*)*", r"(?:ab|c+){2,}", r"((a+){3})"]:
+        with pytest.raises(
+            RemapError,
+            match=r"rules\.1\._RenameRule\.rename\.match: Value error, .*repeats a repetition",
+        ):
+            WeightMap.parse({"rules": [
+                {"drop": {"match": "x"}}, {"rename": {"match": pattern, "to": "y"}}
+            ]})  # fmt: skip
+    for pattern in [r"module\.(.*)", r"(.*)\.qkv\.weight", r"(a{2})+", r"(a?)+", r"(a*)?"]:
+        WeightMap.parse({"rules": [{"rename": {"match": pattern, "to": "y"}}]})
+
+
 def test_card_checks_for_rebuild(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
     folder = publish(tmp_path, model, ckpt)
     data = yaml.safe_load((folder / CARD_NAME).read_text(encoding="utf-8"))
