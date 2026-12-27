@@ -5,8 +5,8 @@ An attempt writes one line when it starts (`started`, `code`) and one when it en
 1. `finished`: the time; `state`: `done`, `stopped` (`stop_after`), `cancelled` (Ctrl+C or a
    signal) or `failed`;
 2. `from_step` and `step`: the step it started from and its last finished step;
-3. for a failure, `error`: the type of the exception and its first line. The traceback goes to
-   `error.txt`.
+3. for a failure, `error`: the type of the exception, its first line and its `category`
+   (`category`). The traceback goes to `error.txt`.
 
 A process that is killed writes no end, so its attempt is read as `unknown`. Both files stay on
 the machine; `published` gives the attempts for `train.json`, which is published, without the
@@ -26,7 +26,7 @@ from typing import Any
 
 from tysirai.hosts.names import redact_text
 
-__all__ = ["ERROR_FILE", "FILE", "Attempt", "published", "read"]
+__all__ = ["ERROR_FILE", "FILE", "Attempt", "category", "published", "read"]
 
 FILE = "attempts.jsonl"
 ERROR_FILE = "error.txt"
@@ -34,6 +34,30 @@ ERROR_FILE = "error.txt"
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def category(exc: BaseException) -> str:
+    """Whether the same training can pass when it is tried again: `invalid` (no: the recipe, the
+    data or a loss that is not finite), `transient` (a host that cannot be reached), else
+    `unexpected`."""
+    from pydantic import ValidationError
+
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.core.model import UntrustedCodeError
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.hosts.base import HostError, NotFoundError
+    from tysirai.train.losses import LossError
+    from tysirai.train.trainer import TrainingError
+
+    if isinstance(
+        exc, TrainingError | LossError | ValidationError | DataNotFoundError | UntrustedCodeError
+    ):
+        return "invalid"
+    if isinstance(exc, NotFoundError):  # the Hub also answers so when it limits the requests
+        return "unexpected"
+    if isinstance(exc, HostError | CatalogUnavailableError | ConnectionError | TimeoutError):
+        return "transient"
+    return "unexpected"
 
 
 def read(out: Path) -> list[dict[str, Any]]:
@@ -108,6 +132,7 @@ class Attempt:
             record["error"] = {
                 "type": type(exc).__name__,
                 "message": text.splitlines()[0] if text else "",
+                "category": category(exc),
             }
         with contextlib.suppress(OSError):
             self._write(record)

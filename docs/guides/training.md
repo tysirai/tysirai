@@ -153,7 +153,7 @@ freeze: [backbone]                  # graph nodes whose weights are not trained
 | `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several), read with `weights_only=True` |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
 | `train.json` | model source, steps, framework version, environment (with the full list of `packages`), the code (`code`: git commit and `dirty`, `null` for a wheel) and `attempts`: the start time, the code and the end of each attempt, with the type of an error and not its text; for a graph file, its git blob id (`graph_blob`) |
-| `attempts.jsonl` | two lines per attempt: its start (`started`, `code`) and its end (`finished`, `state`, `from_step`, `step`). `state` is `done`, `stopped` (`--stop-after`), `cancelled` (Ctrl+C, SIGTERM, SIGHUP) or `failed`, with `error`: the type and first line of the exception. An attempt without an end was killed (out of memory, power loss). `--resume` prints how the last attempt ended |
+| `attempts.jsonl` | two lines per attempt: its start (`started`, `code`) and its end (`finished`, `state`, `from_step`, `step`). `state` is `done`, `stopped` (`--stop-after`), `cancelled` (Ctrl+C, SIGTERM, SIGHUP) or `failed`, with `error`: the type, the first line and the category of the exception (Section 3.3). An attempt without an end was killed (out of memory, power loss). `--resume` prints how the last attempt ended |
 | `error.txt` | the traceback of each failed attempt; it can hold local paths, so do not publish it |
 | `graph.blob` | the git blob id of the graph file when the run started; a resume after the file changed is refused |
 | `ids.json` | the sha256 of each `ids` file the run reads, when the run started; a resume after a list changed is refused. `train.json` gives them as `ids` |
@@ -243,7 +243,7 @@ recipe: recipe.yaml
 grid:
   optimizer.lr: [0.003, 0.01]
   batch_size: [8, 16]
-retries: 1        # a failed configuration is tried again this many times (default 1)
+retries: 1        # a failure that may pass is tried again this many times (default 1)
 ```
 
 ```bash
@@ -253,7 +253,15 @@ tysirai sweep sweep.yaml --out runs/sweep --device cuda:0 --device cuda:1   # on
 
 1. Each configuration is a `tysirai train RECIPE --set ...` in a process of its own, into `OUT/cfg-<hash>/`, the hash of its values; its output goes to `OUT/logs/cfg-<hash>.log`.
 2. A configuration whose run is complete (`train.json`, or one in each `seed-<seed>/` with `seeds`) is skipped, so the same command continues a stopped sweep. A run that stopped in the middle resumes from its last checkpoint.
-3. A configuration that fails is tried again `retries` times, from its last checkpoint, then reported as `failed`; a configuration that is not a valid recipe is reported at once. The others go on. `OUT/sweep.json` lists every configuration with its values, its status (`done`, `skipped`, `failed`), its attempts and its log; the command exits with 1 when one failed.
+3. A configuration that fails is tried again `retries` times, from its last checkpoint, then reported as `failed`. The others go on. The `category` of the failure decides:
+
+   | Category | Failures | Tried again |
+   |---|---|---|
+   | `invalid` | a wrong recipe, missing data, code that is not trusted, a loss or weights that are not finite | no |
+   | `transient` | a host or the catalog cannot be reached | yes |
+   | `unexpected` | every other error, also an out-of-memory error, and a process that was killed | yes |
+
+   `OUT/sweep.json` lists every configuration with its values, its status (`done`, `skipped`, `failed`), its attempts, its log and, for a failure, its category and error; the command exits with 1 when one failed. A new call of the same sweep tries the failed configurations again.
 4. With several `--device`, as many runs go at once, each on its device. Recipes of other kinds (`pairs/1`, `probe/1`) have no resume and are not swept in this version. For a scheduler such as SLURM, write one job per configuration with `tysirai train --set`.
 5. Checked on CPU: four configurations of a small CNN (two learning rates, two batch sizes, 20 steps each) gave four complete runs in 39 s, and a second call skipped all four. Tests: `tests/unit/test_sweep.py`.
 

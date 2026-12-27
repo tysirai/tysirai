@@ -202,7 +202,11 @@ def test_the_end_of_each_attempt_is_recorded(
         (2, 3),
         (2, 6),
     ]
-    assert made[1]["error"] == {"type": "RuntimeError", "message": "cannot read /home/me/secret"}
+    assert made[1]["error"] == {
+        "type": "RuntimeError",
+        "message": "cannot read /home/me/secret",
+        "category": "unexpected",
+    }
     assert "second line" in (out / attempts.ERROR_FILE).read_text(encoding="utf-8")
     assert any(line.startswith("last attempt: unknown") for line in said)
     text = (out / "train.json").read_text(encoding="utf-8")

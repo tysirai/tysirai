@@ -105,6 +105,44 @@ def test_a_failed_configuration_is_reported_and_the_others_complete(tmp_path: Pa
     assert all(c[c.index("--device") + 1] == "cpu" for c in calls)
 
 
+@pytest.mark.parametrize("seeds", [None, [1, 2]])
+def test_a_failure_that_cannot_pass_is_not_tried_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seeds: list[int] | None
+) -> None:
+    from tysirai.hosts.base import HostError
+    from tysirai.train.attempts import Attempt
+    from tysirai.train.trainer import TrainingError
+
+    if seeds:
+        monkeypatch.setitem(RECIPE, "seeds", seeds)
+    ends: dict[str, list[BaseException | None]] = {
+        "0.1": [TrainingError("step 3: the loss is nan")],
+        "0.2": [HostError("the Hub cannot be reached"), HostError("the Hub cannot be reached")],
+        "0.3": [TrainingError("of an earlier sweep"), None],  # then killed: no end
+    }
+
+    def run(command: list[str], log: Path) -> int:
+        folder = Path(command[command.index("--out") + 1])
+        folder = folder / f"seed-{seeds[-1]}" if seeds else folder
+        folder.mkdir(parents=True, exist_ok=True)
+        lr = next(c for c in command if c.startswith("optimizer.lr=")).partition("=")[2]
+        exc = ends[lr].pop(0) if ends[lr] else None
+        attempt = Attempt()
+        attempt.start(folder, {})
+        if exc is not None:
+            attempt.end(exc)
+        return 1
+
+    file = _sweep(tmp_path, {"optimizer.lr": [0.1, 0.2, 0.3]})
+    rows = run_sweep(file, tmp_path / "out", runner=run)["configurations"]
+    assert [r["attempts"] for r in rows] == [1, 2, 1]
+    assert [r["category"] for r in rows] == ["invalid", "transient", "invalid"]
+    assert rows[0]["error"] == "TrainingError: step 3: the loss is nan"
+    # again: the failed ones are tried again, and the error of the earlier call is not read
+    row = run_sweep(file, tmp_path / "out", runner=run)["configurations"][2]
+    assert row["attempts"] == 2 and row["category"] == "unexpected" and "error" not in row
+
+
 def test_the_folder_of_a_configuration_does_not_depend_on_the_order() -> None:
     assert config_name({"a": 1, "b": 2}) == config_name({"b": 2, "a": 1})
     assert configurations({"a": [1, 2], "b": [3]}) == [{"a": 1, "b": 3}, {"a": 2, "b": 3}]

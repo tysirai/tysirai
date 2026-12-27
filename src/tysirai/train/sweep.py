@@ -17,10 +17,12 @@ process of its own:
 2. A configuration whose run is complete (`train.json`, or one per seed with `seeds`) is skipped,
    so a sweep that was stopped is started again with the same command. One that stopped in the
    middle resumes from its last checkpoint.
-3. A failed configuration is tried again `retries` times, then reported; the others go on.
-   `OUT/sweep.json` lists every configuration with its values, its status (`done`, `skipped`,
-   `failed`) and its log, `OUT/logs/cfg-<hash>.log` (outside the folder of the run, which the
-   trainer wants empty or resumable).
+3. A failed configuration is tried again `retries` times, then reported; the others go on. One
+   that cannot pass (`invalid` in `tysirai.train.attempts.category`: the recipe, the data, a loss
+   that is not finite) is not tried again. `OUT/sweep.json` lists every configuration with its
+   values, its status (`done`, `skipped`, `failed`), its error and its log,
+   `OUT/logs/cfg-<hash>.log` (outside the folder of the run, which the trainer wants empty or
+   resumable).
 4. The runs go one at a time, or one per device of `devices` at once (`cuda:0`, `cuda:1`).
 
 Built on: `itertools.product` for the grid and a local queue of processes; schedulers such as
@@ -43,6 +45,8 @@ from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from tysirai.train import attempts
 
 __all__ = ["SweepError", "SweepFile", "configurations", "run_sweep"]
 
@@ -89,6 +93,12 @@ def _complete(folder: Path, seeds: list[int] | None) -> bool:
     if seeds:
         return all((folder / f"seed-{s}" / "train.json").is_file() for s in seeds)
     return (folder / "train.json").is_file()
+
+
+def _attempts(folder: Path, seeds: list[int] | None) -> dict[Path, list[dict[str, Any]]]:
+    """The recorded attempts of a configuration, by folder: one per seed with `seeds`."""
+    folders = [folder / f"seed-{s}" for s in seeds] if seeds else [folder]
+    return {f: attempts.read(f) for f in folders}
 
 
 def _command(recipe: Path, folder: Path, values: dict[str, Any], device: str | None,
@@ -143,7 +153,10 @@ def run_sweep(
         try:
             seeds = Recipe.load(recipe, values).seeds
         except (OSError, ValueError, ValidationError) as exc:  # this one only: the rest goes on
-            row |= {"status": "failed", "attempts": 0, "error": _first_error(exc)}
+            row |= {
+                "status": "failed", "attempts": 0,
+                "category": "invalid", "error": _first_error(exc),
+            }  # fmt: skip
             say(f"{row['name']}: not a valid recipe: {row['error']}")
             continue
         if _complete(out / row["name"], seeds):
@@ -160,14 +173,26 @@ def run_sweep(
         folder, device = out / row["name"], free.get()
         try:
             for attempt in range(1, spec.retries + 2):
+                before = _attempts(folder, seeds)
                 say(f"{row['name']}: attempt {attempt} on {device or 'the default device'}")
                 code = runner(_command(recipe, folder, row["values"], device, trust_code),
                               out / "logs" / f"{row['name']}.log")  # fmt: skip
                 if code == 0 and _complete(folder, seeds):
                     row |= {"status": "done", "attempts": attempt}
                     return
-            row |= {"status": "failed", "attempts": spec.retries + 1}
-            say(f"{row['name']}: failed; see {out / 'logs' / (row['name'] + '.log')}")
+                row |= {"status": "failed", "attempts": attempt, "category": "unexpected"}
+                row.pop("error", None)  # of the attempt before
+                # what this process recorded; one that was killed, or that failed before its
+                # training started, has no error there
+                for where, made in _attempts(folder, seeds).items():
+                    for a in made[len(before[where]) :]:
+                        if error := a.get("error"):
+                            row["category"] = error["category"]
+                            row["error"] = f"{error['type']}: {error['message']}"
+                if row["category"] == "invalid":
+                    break
+            why = f" ({row['error']})" if "error" in row else ""
+            say(f"{row['name']}: failed{why}; see {out / 'logs' / (row['name'] + '.log')}")
         finally:
             free.put(device)
 
