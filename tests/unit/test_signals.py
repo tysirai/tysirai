@@ -34,6 +34,14 @@ def _start(body: str = "time.sleep(60)", before: str = "") -> subprocess.Popen[s
     return process
 
 
+def _rest(process: subprocess.Popen[str]) -> str:
+    """The output after `ready`; `communicate` would lose what `readline` read ahead."""
+    assert process.stdout is not None
+    out = process.stdout.read()
+    process.wait(30)
+    return out
+
+
 @posix
 @pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
 def test_a_signal_runs_the_cleanup_once(name: str) -> None:
@@ -41,7 +49,7 @@ def test_a_signal_runs_the_cleanup_once(name: str) -> None:
     with _start() as process:
         process.send_signal(number)
         threading.Timer(0.2, process.send_signal, [number]).start()
-        out, _ = process.communicate(timeout=30)
+        out = _rest(process)
     assert out == "closed\n" and process.returncode == 128 + number
 
 
@@ -49,7 +57,7 @@ def test_a_signal_runs_the_cleanup_once(name: str) -> None:
 def test_nohup_is_kept() -> None:
     before = "signal.signal(signal.SIGHUP, signal.SIG_IGN)"
     with _start("os.kill(os.getpid(), signal.SIGHUP); print('alive', flush=True)", before) as p:
-        assert p.communicate(timeout=30)[0] == "alive\nclosed\n" and p.returncode == 0
+        assert _rest(p) == "alive\nclosed\n" and p.returncode == 0
 
 
 @posix
@@ -61,7 +69,7 @@ def test_a_forked_worker_ends_as_before() -> None:
         "print(os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]), flush=True)"
     )
     with _start(body) as process:
-        assert process.communicate(timeout=30)[0] == "-15\nclosed\n"
+        assert _rest(process) == "-15\nclosed\n"
 
 
 def test_only_a_default_signal_in_the_main_thread_is_changed() -> None:

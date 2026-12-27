@@ -378,8 +378,9 @@ def serve(
     # is the way out on Windows when Ctrl+C hangs
     exit_on_signals("SIGBREAK")
     token = secrets.token_urlsafe(32)
-    path = write_token(token, port)
+    path = token_path(port)
     try:
+        write_token(token, port)
         if while_locked is not None:
             threading.Thread(target=_stop_when_free, args=(while_locked,), daemon=True).start()
         uvicorn.run(create_app(token, max_jobs), host=host, port=port, log_level="warning")
