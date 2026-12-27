@@ -197,7 +197,7 @@ def test_a_count_below_one_is_a_usage_error(command: str, option: str, value: st
 def test_mcp_without_its_extra_names_the_extra(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setitem(sys.modules, "mcp.server", None)  # an ImportError
+    monkeypatch.setitem(sys.modules, "mcp.server.mcpserver", None)  # an ImportError
     result = runner.invoke(app, ["mcp", "--root", str(tmp_path)])
     assert result.exit_code == 2 and "install 'tysirai[mcp]'" in " ".join(result.output.split())
 
