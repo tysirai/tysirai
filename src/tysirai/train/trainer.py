@@ -224,32 +224,12 @@ def _train(
     )
     if not main:
         say = lambda message: None  # noqa: E731
-    device_batch = recipe.device_batch_size or recipe.batch_size // world
-    if device_batch < 1 or recipe.batch_size % (device_batch * world):
-        raise TrainingError(
-            f"batch_size {recipe.batch_size} is not a multiple of {world} processes times "
-            f"device_batch_size {device_batch}"
-        )
+    device_batch = device_batch_of(recipe, world)
     micro = recipe.batch_size // (device_batch * world)  # batches accumulated per step
     ckpt_dir = out / "checkpoints"
-    # the record of an attempt that failed before it wrote anything else is not a run
-    records = {attempts.FILE, attempts.ERROR_FILE}
-    if not resume and out.exists() and any(p.name not in records for p in out.iterdir()):
-        raise TrainingError(f"{out} is not empty; give another folder or resume=True")
+    check_folder(out, recipe, resume)
     accelerator.wait_for_everyone()  # every process checked the folder before anything is written
     saved = out / "recipe.json"
-    if resume and saved.is_file():
-        try:  # read with the current schema: fields added since the run take their defaults
-            run = Recipe.model_validate_json(saved.read_text(encoding="utf-8"))
-        except ValueError as exc:
-            raise TrainingError(f"{saved}: not readable ({exc}); restore it to resume") from None
-        was, now = (
-            run.model_dump(mode="json", by_alias=True),
-            recipe.model_dump(mode="json", by_alias=True),
-        )
-        changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
-        if changed:
-            raise TrainingError(f"resume: the recipe differs from the run in {changed}")
     out.mkdir(parents=True, exist_ok=True)
     if main:
         from tysirai.runs.plugins import plugins
@@ -463,11 +443,7 @@ def _train(
                         scores = _validate(
                             inner, checked, recipe, input_name, accelerator, device_batch
                         )
-                    if recipe.select is not None and recipe.select.metric not in scores:
-                        raise TrainingError(
-                            f"select.metric {recipe.select.metric!r} is not a score of this model; "
-                            f"its validation gives {sorted(k for k in scores if k != 'n')}"
-                        )
+                    check_select(recipe, [k for k in scores if k != "n"])
                     scores = {  # an undefined score (NaN, inf) is null: the file stays strict JSON
                         k: None if isinstance(x, float) and not math.isfinite(x) else x
                         for k, x in scores.items()
@@ -540,6 +516,47 @@ def _train(
     finally:  # the selection and the model are part of the run: a failure there is FAILED
         if tracker is not None:
             tracker.end("FAILED" if failed else "FINISHED")
+
+
+def device_batch_of(recipe: Recipe, world: int) -> int:
+    """The rows that each of `world` processes puts on its device at once."""
+    device_batch = recipe.device_batch_size or recipe.batch_size // world
+    if device_batch < 1 or recipe.batch_size % (device_batch * world):
+        raise TrainingError(
+            f"batch_size {recipe.batch_size} is not a multiple of {world} processes times "
+            f"device_batch_size {device_batch}"
+        )
+    return device_batch
+
+
+def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
+    """Refuse a folder that holds another run, or on `resume` a run of another recipe."""
+    # the record of an attempt that failed before it wrote anything else is not a run
+    records = {attempts.FILE, attempts.ERROR_FILE}
+    if not resume and out.exists() and any(p.name not in records for p in out.iterdir()):
+        raise TrainingError(f"{out} is not empty; give another folder or resume=True")
+    saved = out / "recipe.json"
+    if resume and saved.is_file():
+        try:  # read with the current schema: fields added since the run take their defaults
+            run = Recipe.model_validate_json(saved.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise TrainingError(f"{saved}: not readable ({exc}); restore it to resume") from None
+        was, now = (
+            run.model_dump(mode="json", by_alias=True),
+            recipe.model_dump(mode="json", by_alias=True),
+        )
+        changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
+        if changed:
+            raise TrainingError(f"resume: the recipe differs from the run in {changed}")
+
+
+def check_select(recipe: Recipe, scores: list[str]) -> None:
+    """Refuse a `select.metric` that is not in the scores of the validation."""
+    if recipe.select is not None and recipe.select.metric not in scores:
+        raise TrainingError(
+            f"select.metric {recipe.select.metric!r} is not a score of this model; "
+            f"its validation gives {sorted(scores)}"
+        )
 
 
 class _Scores(torch.nn.Module):

@@ -37,7 +37,8 @@ MODULES = {"cv2": "opencv-python-headless", "PIL": "pillow", "sklearn": "scikit-
 
 @dataclass
 class Check:
-    """One check: `status` is `ok`, `warn` or `fail`; `fix` says what to do when it is not ok."""
+    """One check: `status` is `ok`, `warn`, `fail` or, for `--check`, `not checked`;
+    `fix` says what to do when it is not ok."""
 
     area: str
     status: str

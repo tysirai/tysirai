@@ -754,6 +754,32 @@ def evaluate(
     }  # fmt: skip
 
 
+def check_evaluation(
+    name: str,
+    protocol: str,
+    *,
+    device: str | None = None,
+    batch_size: int = 64,
+    limit: int | None = None,
+    trust_code: bool = False,
+    datasets: Sequence[str] | None = None,
+    overrides: dict[str, Any] | None = None,
+    allow_withdrawn: bool = False,
+) -> list[dict[str, Any]]:
+    """Check an evaluation before it runs: one entry per check, as `doctor`, with the status
+    `not checked` too. Nothing is downloaded and no run is written."""
+    from tysirai.check import check_evaluation as check
+    from tysirai.data.loaders import allowing_withdrawn
+
+    _check_positive(batch_size=batch_size, limit=limit)
+    with allowing_withdrawn(allow_withdrawn):
+        checks = check(
+            name, protocol, device=device, batch_size=batch_size, limit=limit,
+            trust_code=trust_code, datasets=datasets, overrides=overrides,
+        )  # fmt: skip
+    return [asdict(c) for c in checks]
+
+
 def benchmark_latency(
     name: str,
     protocol: str = "str/benchmark@v1",
@@ -869,6 +895,27 @@ def train(
         extra = "mlflow" if "mlflow" in str(exc) else "train"
         raise UsageError(f"{exc}; install 'tysirai[{extra}]'") from exc
     return str(folder)
+
+
+def check_training(
+    recipe: Path,
+    out: Path,
+    *,
+    resume: bool = False,
+    device: str | None = None,
+    trust_code: bool = False,
+    allow_withdrawn: bool = False,
+    overrides: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Check a training before it runs, as `check_evaluation`; `out` is not written."""
+    from tysirai.check import check_training as check
+    from tysirai.data.loaders import allowing_withdrawn
+
+    with _raised(usage=(ValueError,)), allowing_withdrawn(allow_withdrawn):
+        checks = check(
+            recipe, out, resume=resume, device=device, trust_code=trust_code, overrides=overrides
+        )
+    return [asdict(c) for c in checks]
 
 
 def sweep(

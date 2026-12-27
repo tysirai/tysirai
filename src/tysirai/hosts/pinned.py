@@ -13,6 +13,7 @@ Built on: urllib, hashlib, huggingface_hub.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import os
 import re
@@ -21,14 +22,16 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from tysirai.hosts.base import HostError
 from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import IntegrityError, check_relative
 from tysirai.hosts.names import redact
 
-__all__ = ["fetch_hub", "fetch_pinned", "fetch_url"]
+__all__ = ["fetch_hub", "fetch_pinned", "fetch_url", "no_downloads"]
 
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -36,6 +39,29 @@ _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _MAX_URL_BYTES = (
     64 * 2**30
 )  # shortcut: one cap for every URL file, raise it for a larger checkpoint
+
+
+_offline = False
+
+
+@contextlib.contextmanager
+def no_downloads() -> Iterator[None]:
+    """Read every file from the caches: one that is not there is an error, as with
+    `HF_HUB_OFFLINE=1`. For the whole process, so not for a server."""
+    global _offline
+    from huggingface_hub import constants
+
+    before = _offline, constants.HF_HUB_OFFLINE
+    _offline = constants.HF_HUB_OFFLINE = True
+    try:
+        yield
+    finally:
+        _offline, constants.HF_HUB_OFFLINE = before
+
+
+def _refuse_offline(name: str) -> None:
+    if _offline:
+        raise HostError(f"{name} is not in the cache, and this check downloads nothing")
 
 
 class _HttpsOnly(urllib.request.HTTPRedirectHandler):
@@ -87,6 +113,7 @@ def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path
     target = cache_dir() / "external" / repository / revision / path
     if target.is_file() and _digest(target) == sha256:
         return target
+    _refuse_offline(f"{repository}/{path}")
     url = f"https://github.com/{repository}/raw/{revision}/{path}"
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
@@ -120,6 +147,7 @@ def fetch_url(url: str, sha256: str) -> Path:
     target = cache_dir() / "external" / "url" / sha256 / name
     if target.is_file() and _digest(target) == sha256:
         return target
+    _refuse_offline(url)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
     digest, size = hashlib.sha256(), 0

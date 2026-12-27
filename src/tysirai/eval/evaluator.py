@@ -996,56 +996,9 @@ def evaluate(
     as_device(device)  # registers torch_npu before the model is moved to an npu string
     registry = registry if registry is not None else Registry()
     store = store if store is not None else RunStore()
-    sources: list[tuple[Any, list[SplitSource]]] = []
-    for entry in protocol.datasets:
-        srcs = [
-            resolve_split(entry.dataset, split, registry=registry, catalogs=catalogs)
-            for split in entry.splits
-        ]
-        variants = sorted({src.copy.variant for src in srcs})
-        if len(variants) > 1:  # the run records one variant per dataset (boards select by it)
-            raise EvaluationError(
-                f"{entry.name}: its splits come from different variants of the card: {variants}"
-            )
-        sources.append((entry, srcs))
-    from tysirai import __version__
-
-    model_id = model_identity(model)
-    prefix_path = protocol.prefix_path()
-    prefix_doc = None
-    if prefix_path is not None:
-        if not prefix_path.is_file():
-            raise EvaluationError(f"the prefix graph {protocol.prefix_path()} is missing")
-        prefix_doc = json.loads(prefix_path.read_text(encoding="utf-8"))
-        risky = [] if trust_code else untrusted_types(load_document(prefix_doc))
-        if risky:  # the catalog is published content: the same rule as a published model
-            raise UntrustedCodeError(
-                f"the prefix graph {prefix_path.name} names code that building it would run: "
-                f"{risky}. Review the protocol, then evaluate with trust_code=True"
-            )
-    identity: dict[str, Any] = {
-        "model": model_id,
-        "protocol": {
-            "ref": protocol.ref,
-            "sha256": canonical_hash(protocol.identity()),
-            **({"prefix": canonical_hash(prefix_doc)} if prefix_doc is not None else {}),
-        },
-        "data": [
-            {
-                "name": entry.name,
-                "dataset": f"{srcs[0].card.name}@{srcs[0].card.version}",
-                "card_sha256": canonical_hash(srcs[0].card.model_dump(mode="json")),
-                "variant": srcs[0].copy.variant,  # results on a derived copy carry its name
-                "split": entry.split,
-                "files": [  # in reading order
-                    [rel, sha] for src in srcs for rel, sha in src.files.items()
-                ],
-            }
-            for entry, srcs in sources
-        ],
-        "limit": limit,
-        "tysirai": __version__,
-    }
+    sources = resolve_sources(protocol, registry, catalogs)
+    identity, prefix_doc = run_identity(model, protocol, sources, limit, trust_code)
+    model_id = identity["model"]
     rid = run_id(identity)
     # read now, near the import of the code, and not after the long part (#734)
     graphs = [model.graph, *([Graph.build(prefix_doc)] if prefix_doc is not None else [])]
@@ -1120,6 +1073,73 @@ def evaluate(
         finally:
             oracle.feed(model, None)  # no ground truth is left in the model, even on a failure
             _ORACLE_RUN.release()
+
+
+def resolve_sources(
+    protocol: Protocol, registry: Registry, catalogs: list[Path] | None
+) -> list[tuple[Any, list[SplitSource]]]:
+    """The local copy of each split of the protocol, by dataset entry."""
+    sources: list[tuple[Any, list[SplitSource]]] = []
+    for entry in protocol.datasets:
+        srcs = [
+            resolve_split(entry.dataset, split, registry=registry, catalogs=catalogs)
+            for split in entry.splits
+        ]
+        variants = sorted({src.copy.variant for src in srcs})
+        if len(variants) > 1:  # the run records one variant per dataset (boards select by it)
+            raise EvaluationError(
+                f"{entry.name}: its splits come from different variants of the card: {variants}"
+            )
+        sources.append((entry, srcs))
+    return sources
+
+
+def run_identity(
+    model: GraphModel,
+    protocol: Protocol,
+    sources: list[tuple[Any, list[SplitSource]]],
+    limit: int | None,
+    trust_code: bool,
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    """What the id of the run is the hash of, and the prefix graph of the protocol, if any."""
+    from tysirai import __version__
+
+    prefix_path = protocol.prefix_path()
+    prefix_doc = None
+    if prefix_path is not None:
+        if not prefix_path.is_file():
+            raise EvaluationError(f"the prefix graph {protocol.prefix_path()} is missing")
+        prefix_doc = json.loads(prefix_path.read_text(encoding="utf-8"))
+        risky = [] if trust_code else untrusted_types(load_document(prefix_doc))
+        if risky:  # the catalog is published content: the same rule as a published model
+            raise UntrustedCodeError(
+                f"the prefix graph {prefix_path.name} names code that building it would run: "
+                f"{risky}. Review the protocol, then evaluate with trust_code=True"
+            )
+    identity: dict[str, Any] = {
+        "model": model_identity(model),
+        "protocol": {
+            "ref": protocol.ref,
+            "sha256": canonical_hash(protocol.identity()),
+            **({"prefix": canonical_hash(prefix_doc)} if prefix_doc is not None else {}),
+        },
+        "data": [
+            {
+                "name": entry.name,
+                "dataset": f"{srcs[0].card.name}@{srcs[0].card.version}",
+                "card_sha256": canonical_hash(srcs[0].card.model_dump(mode="json")),
+                "variant": srcs[0].copy.variant,  # results on a derived copy carry its name
+                "split": entry.split,
+                "files": [  # in reading order
+                    [rel, sha] for src in srcs for rel, sha in src.files.items()
+                ],
+            }
+            for entry, srcs in sources
+        ],
+        "limit": limit,
+        "tysirai": __version__,
+    }
+    return identity, prefix_doc
 
 
 _ORACLE_RUN = threading.Lock()

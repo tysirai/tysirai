@@ -1,0 +1,277 @@
+"""`tysirai train --check` and `tysirai evaluate --check`: what can be known before a long run
+(#733).
+
+Each check calls the function that the run itself calls, so there is no second copy of a rule.
+The separate checks (the device, the output folder, the batch size, the model, the local copies)
+are all made in one call. When the model and the data are there, the last one is the run itself
+on one batch, in a temporary folder that is removed: a training step with its validation, or an
+evaluation of the first samples of each dataset.
+
+A check that cannot be made is `not checked`, never `ok`. Nothing is downloaded: a model that is
+not in the cache is `not checked`. The output folder and the run store are not changed; the
+caches can be (`datasets` keeps the rows it reads).
+
+Built on: tysirai.doctor (the machine), tysirai.train.trainer, tysirai.eval.evaluator.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import shutil
+import tempfile
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+from tysirai.doctor import Check, _extra, diagnose
+
+__all__ = ["check_evaluation", "check_training"]
+
+SKIPPED = "not checked"
+
+
+class _Checks(list[Check]):
+    """The checks made so far."""
+
+    def make(self, area: str, call: Callable[[], Any], fix: str | None = None) -> Any:
+        """The result of `call`, or `None` after a failed or impossible check."""
+        try:
+            return call()
+        except Exception as exc:  # any error of the run is what the check is for
+            text = (str(exc).strip() or type(exc).__name__).splitlines()[0]
+            if _not_cached(exc):
+                fix = "fetch it first (tysirai models get NAME for a model), then check again"
+                self.append(Check(area, SKIPPED, text, fix))
+            elif isinstance(exc, ImportError):
+                module = (exc.name or "").split(".")[0]
+                self.append(Check(area, "fail", text, _extra(module) if module else fix))
+            else:
+                self.append(Check(area, "fail", text, fix))
+            return None
+
+    def ok(self, area: str, detail: str) -> None:
+        self.append(Check(area, "ok", detail))
+
+    def skip(self, area: str, detail: str) -> None:
+        self.append(Check(area, SKIPPED, detail))
+
+    def failed(self, area: str) -> bool:
+        return any(c.area == area and c.status == "fail" for c in self)
+
+
+def _not_cached(exc: BaseException) -> bool:
+    """True when the check failed for a file that only a download would give."""
+    from huggingface_hub.errors import LocalEntryNotFoundError, OfflineModeIsEnabled
+
+    from tysirai.hosts.base import NotFoundError
+    from tysirai.train.attempts import category
+
+    seen: BaseException | None = exc
+    while seen is not None:  # transformers and datasets raise their own error from it
+        if isinstance(seen, LocalEntryNotFoundError | OfflineModeIsEnabled | NotFoundError):
+            return True
+        if category(seen) == "transient":
+            return True
+        seen = seen.__cause__
+    return False
+
+
+def _data(checks: _Checks, splits: Sequence[tuple[str, str]], catalogs: Any = None) -> bool:
+    """Check the local copy of each split; True when all are there."""
+    from tysirai.data.loaders import resolve_split
+
+    fine = True
+    for dataset, split in dict.fromkeys(splits):
+        found = checks.make(
+            "data", lambda d=dataset, s=split: resolve_split(d, s, catalogs=catalogs)
+        )
+        if found is None:
+            fine = False
+        else:
+            card = found.card
+            checks.ok("data", f"{card.name}@{card.version} {split}: {card.splits[split].size} rows")
+    return fine
+
+
+def check_training(
+    recipe: str | Path,
+    out: str | Path,
+    *,
+    resume: bool = False,
+    device: str | None = None,
+    trust_code: bool = False,
+    overrides: Mapping[str, Any] | None = None,
+) -> list[Check]:
+    """The checks of `tysirai train RECIPE --out OUT` for a `recipe/1` recipe."""
+    from tysirai.hosts.pinned import no_downloads
+    from tysirai.train import trainer
+    from tysirai.train.pairs import is_pairs_recipe
+    from tysirai.train.probe import is_probe_recipe
+    from tysirai.train.recipe import Recipe, val_on_test
+
+    if is_pairs_recipe(recipe) or is_probe_recipe(recipe):
+        raise ValueError("--check reads a recipe/1 recipe; pairs/1 and probe/1 have no check yet")
+    out = Path(out)
+    checks = _Checks(diagnose(None, device=device))
+    checks.make("packages", lambda: __import__("accelerate"))
+    read = checks.make("recipe", lambda: Recipe.load(recipe, overrides or None))
+    if read is None:
+        return checks
+    if (refused := val_on_test(read.data.val, read.data.val_on_test)) is not None:
+        checks.append(Check("recipe", "fail", refused))
+    else:
+        checks.ok("recipe", f"{Path(recipe).name} is a valid recipe")
+
+    def folders() -> None:
+        for folder in [out / f"seed-{s}" for s in read.seeds] if read.seeds else [out]:
+            trainer.check_folder(folder, read, resume)
+
+    checks.make("output", folders, "give another --out, or continue with --resume")
+    if not checks.failed("output"):
+        checks.ok("output", "the output folder can be used")
+    world = int(os.environ.get("WORLD_SIZE", "1"))  # set by `accelerate launch`
+    each = checks.make("batch size", lambda: trainer.device_batch_of(read, world))
+    if each is not None:
+        checks.ok("batch size", f"{read.batch_size}: {world} process(es) times {each}")
+
+    with no_downloads():
+        model = checks.make("model", lambda: trainer._model(read, trust_code)[0])
+        if model is not None:
+            checks.ok("model", f"{read.model}, loss on {read.loss.logits}")
+        splits = [(s.dataset, s.split) for s in (*read.data.train, *read.data.val)]
+        there = _data(checks, splits)
+        lists = checks.make("data", lambda: trainer._read_ids(read, None, None))
+        if checks.failed("machine") or model is None or not there or lists is None or not each:
+            checks.skip("one batch", "it needs the device, the model, the data and the batch size")
+            return checks
+        checks.make("one batch", lambda: _one_step(checks, read, lists, out, device, trust_code))
+    return checks
+
+
+def _one_step(
+    checks: _Checks, recipe: Any, lists: dict[str, bytes], out: Path, device: str | None,
+    trust_code: bool,
+) -> None:  # fmt: skip
+    """Train one step on the first rows and validate, in a temporary folder."""
+    import json
+
+    from tysirai.train import trainer
+
+    rows = trainer._data(recipe.data.train, recipe, lists)
+    val = trainer._data(recipe.data.val, recipe, lists) if recipe.data.val else None
+    # shortcut: filter_targets may drop rows, so it gets four batches; a recipe that drops more
+    # than three rows in four of these fails here
+    few = recipe.batch_size * (4 if recipe.data.filter_targets else 1)
+    # the selection needs a defined score, which a few rows may not give: its name is checked below
+    one = recipe.model_copy(update={"steps": 1, "epochs": None, "seeds": None, "select": None})
+    with tempfile.TemporaryDirectory(prefix="tysirai-check-", ignore_cleanup_errors=True) as tmp:
+        run = Path(tmp) / "run"
+        trainer.train(
+            one, run, device=device, trust_code=trust_code,
+            data=rows.select(range(min(few, len(rows)))),
+            val_data=None if val is None else val.select(range(min(recipe.batch_size, len(val)))),
+        )  # fmt: skip
+        if recipe.select is not None:
+            scores = json.loads((run / "val.jsonl").read_text(encoding="utf-8").splitlines()[-1])
+            trainer.check_select(recipe, [k for k in scores if k not in ("epoch", "step")])
+        size = sum(f.stat().st_size for f in (run / "checkpoints").rglob("*") if f.is_file())
+    checks.ok("one batch", "one training step passed" + (", with a validation" if val else ""))
+    place = out.absolute()
+    while not place.exists():
+        place = place.parent
+    free = shutil.disk_usage(place).free
+    text = f"a checkpoint has {size / 2**20:.0f} MB; {free / 2**30:.0f} GB free in the output disk"
+    checks.append(Check("disk", "ok" if free > 2 * size else "fail", text))
+
+
+def check_evaluation(
+    name: str,
+    protocol: str,
+    *,
+    device: str | None = None,
+    batch_size: int = 64,
+    limit: int | None = None,
+    trust_code: bool = False,
+    datasets: Sequence[str] | None = None,
+    overrides: Mapping[str, Any] | None = None,
+) -> list[Check]:
+    """The checks of `tysirai evaluate NAME --protocol PROTOCOL`."""
+    from tysirai.api import load
+    from tysirai.catalog.scanner import Registry
+    from tysirai.eval import evaluator
+    from tysirai.eval.protocol import load_protocol
+    from tysirai.hosts.pinned import no_downloads
+    from tysirai.runs.store import RunStore
+
+    checks = _Checks(diagnose(None, device=device))
+
+    def read() -> Any:
+        found = load_protocol(protocol)
+        return found.subset(list(datasets)) if datasets else found
+
+    with no_downloads():
+        plan = checks.make("protocol", read)
+        there = False
+        if plan is not None:
+            problems = checks.make("protocol", plan.check_datasets)
+            if problems:
+                checks.extend(Check("protocol", "fail", p) for p in problems)
+            elif problems is not None:
+                checks.ok("protocol", f"{plan.ref} fits the cards of its datasets")
+            there = _data(checks, [(e.dataset, s) for e in plan.datasets for s in e.splits])
+        model = checks.make("model", lambda: load(name, trust_code=trust_code, overrides=overrides))
+        if model is not None:
+            checks.ok("model", model.loaded_from or name)
+        if model is None or not there or checks.failed("protocol"):
+            checks.skip("training data", "it needs the model, the protocol and the data")
+            checks.skip("run", "it needs the model, the protocol and the data")
+            checks.skip("one batch", "it needs the model, the protocol and the data")
+            return checks
+
+        def stored() -> str:
+            sources = evaluator.resolve_sources(plan, Registry(), None)
+            identity, _ = evaluator.run_identity(model, plan, sources, limit, trust_code)
+            rid = evaluator.run_id(identity)
+            if RunStore().get(rid) is not None:
+                return f"run {rid} is in the store: evaluate gives it without running the model"
+            return f"run {rid} is not in the store"
+
+        if (text := checks.make("run", stored)) is not None:
+            checks.ok("run", text)
+
+        def leaks() -> str:
+            if plan.family in evaluator._DATASET_RECORDS:
+                return ""
+            unknown = []
+            for entry, srcs in evaluator.resolve_sources(plan, Registry(), None):
+                ids = evaluator._read_all(srcs, Registry())["sample_id"][:limit]
+                evaluator._check_training_data(model, entry, srcs, list(ids))
+                if evaluator._leak_check(model, srcs)["status"] != "checked":
+                    unknown.append(entry.name)
+            return f"unknown for {', '.join(unknown)}" if unknown else "no test sample is in it"
+
+        text = checks.make("training data", leaks)
+        if text == "":
+            checks.skip("training data", "the evaluation checks the samples of the trials")
+        elif text is not None:
+            known = not text.startswith("unknown")
+            checks.append(Check("training data", "ok" if known else SKIPPED, text))
+        if checks.failed("machine") or checks.failed("training data"):
+            checks.skip("one batch", "it needs the device, and test samples it was not trained on")
+            return checks
+
+        def one_batch() -> bool:
+            few = min(batch_size, limit or math.inf)
+            with tempfile.TemporaryDirectory(
+                prefix="tysirai-check-", ignore_cleanup_errors=True
+            ) as tmp:
+                evaluator.evaluate(
+                    model, plan, device=device, batch_size=batch_size, limit=int(few),
+                    store=RunStore(Path(tmp)), trust_code=trust_code,
+                )  # fmt: skip
+            return True
+
+        if checks.make("one batch", one_batch):
+            checks.ok("one batch", "one batch of each dataset was predicted and scored")
+    return checks

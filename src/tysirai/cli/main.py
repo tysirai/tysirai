@@ -469,6 +469,14 @@ def evaluate_command(
         bool,
         typer.Option("--allow-withdrawn", help="Read a dataset that its card marks withdrawn."),
     ] = False,
+    check: Annotated[
+        bool,
+        typer.Option(
+            "--check",
+            help="Only check that the evaluation can run, with one batch in a temporary folder; "
+            "nothing is downloaded, and no run is written.",
+        ),
+    ] = False,
 ) -> None:
     """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
     say = None if as_json else (lambda message: console.print(escape(message)))
@@ -480,12 +488,20 @@ def evaluate_command(
             errors.print(f"[bold red]error[/]: --shard {escape(shard)}: expected I/N, e.g. 2/4")
             raise typer.Exit(2)
         part = (int(given[1]), int(given[2]))
+    names = [d.strip() for d in datasets.split(",") if d.strip()] if datasets else None
     try:
+        if check:  # the same for every shard
+            checks = service.check_evaluation(
+                name, protocol, device=device, batch_size=batch_size, limit=limit,
+                trust_code=trust_code, datasets=names, overrides=overrides or None,
+                allow_withdrawn=allow_withdrawn,
+            )  # fmt: skip
+            _print_checks(checks, as_json)
         result = service.evaluate(
             name, protocol, device=device, batch_size=batch_size, limit=limit,
             trust_code=trust_code, progress=say,
-            datasets=[d.strip() for d in datasets.split(",") if d.strip()] if datasets else None,
-            overrides=overrides or None, shard=part, allow_withdrawn=allow_withdrawn,
+            datasets=names, overrides=overrides or None, shard=part,
+            allow_withdrawn=allow_withdrawn,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)
@@ -633,9 +649,26 @@ def train_command(
             "(optimizer.lr=0.001); the value is read as YAML. Repeatable.",
         ),
     ] = None,
+    check: Annotated[
+        bool,
+        typer.Option(
+            "--check",
+            help="Only check that the training can run, with one batch in a temporary folder; "
+            "nothing is downloaded, and no output is written.",
+        ),
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="With --check: as JSON.")] = False,
 ) -> None:
     """Train the model of a recipe (needs the train extra); the model is written to OUT/model."""
+    if as_json and not check:
+        _fail(service.UsageError("--json shows the result of --check"))
     try:
+        if check:
+            checks = service.check_training(
+                recipe, out, resume=resume, device=device, trust_code=trust_code,
+                allow_withdrawn=allow_withdrawn, overrides=_fields(fields or []),
+            )  # fmt: skip
+            _print_checks(checks, as_json)
         folder = service.train(
             recipe, out, resume=resume, device=device, stop_after=stop_after,
             trust_code=trust_code, progress=lambda m: errors.print(escape(m)), seed=seed,
@@ -784,6 +817,25 @@ def run_command(
     )
 
 
+def _print_checks(checks: list[dict[str, Any]], as_json: bool) -> NoReturn:
+    """Show the checks and exit: 1 when one failed, else 0."""
+    failed = any(c["status"] == "fail" for c in checks)
+    if as_json:
+        typer.echo(json.dumps(checks, indent=2))
+        raise typer.Exit(1 if failed else 0)
+    color = {"ok": "green", "warn": "yellow", "fail": "red", "not checked": "yellow"}
+    for c in checks:
+        status = c["status"]
+        console.print(
+            f"[bold {color[status]}]{status:4}[/] {escape(c['area'])}: {escape(c['detail'])}"
+        )
+        if c["fix"]:
+            console.print(f"     fix: {escape(c['fix'])}")
+    if skipped := sum(c["status"] == "not checked" for c in checks):
+        console.print(f"{skipped} of {len(checks)} checks were not made")
+    raise typer.Exit(1 if failed else 0)
+
+
 @app.command("doctor")
 def doctor_command(
     stack: Annotated[
@@ -818,19 +870,7 @@ def doctor_command(
         trust_code=trust_code, source=source, fps=fps,
         place=_pairs(place, "--place", "NAME=DEVICE"),
     )  # fmt: skip
-    failed = any(c["status"] == "fail" for c in checks)
-    if as_json:
-        typer.echo(json.dumps(checks, indent=2))
-        raise typer.Exit(1 if failed else 0)
-    color = {"ok": "green", "warn": "yellow", "fail": "red"}
-    for c in checks:
-        status = c["status"]
-        console.print(
-            f"[bold {color[status]}]{status:4}[/] {escape(c['area'])}: {escape(c['detail'])}"
-        )
-        if c["fix"]:
-            console.print(f"     fix: {escape(c['fix'])}")
-    raise typer.Exit(1 if failed else 0)
+    _print_checks(checks, as_json)
 
 
 runs_app = typer.Typer(help="List, merge and show evaluation runs.", no_args_is_help=True)
