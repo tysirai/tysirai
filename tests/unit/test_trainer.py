@@ -145,6 +145,46 @@ def test_a_stopped_run_resumes_exactly(tmp_path: Path) -> None:
     assert all(torch.equal(a[k], b[k]) for k in a)
 
 
+@pytest.mark.parametrize("at", [5, 12])  # in the middle, and in the last step
+def test_a_run_ended_by_a_signal_has_a_checkpoint_of_its_last_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, at: int
+) -> None:
+    import signal
+
+    from tysirai import signals
+    from tysirai.train import attempts, trainer
+
+    recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
+    whole = train(recipe, tmp_path / "whole", data=_data(), device="cpu")
+    before, images, calls = signal.getsignal(signal.SIGTERM), trainer._images, []
+
+    def hit(*args: Any) -> Any:  # one batch per step
+        calls.append(1)
+        if len(calls) == at:
+            signal.raise_signal(signal.SIGTERM)
+        return images(*args)
+
+    out = tmp_path / "parts"
+    monkeypatch.setattr(signals, "_may_wait", False)  # restored after the test
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    try:
+        signals.exit_on_signals(wait=True)
+        with monkeypatch.context() as patch:
+            patch.setattr(trainer, "_images", hit)
+            with pytest.raises(SystemExit) as err:
+                train(recipe, out, data=_data(), device="cpu")
+    finally:
+        signal.signal(signal.SIGTERM, before)
+    assert err.value.code == 143 and len(_losses(out)) == at
+    assert [p.name for p in (out / "checkpoints").iterdir()] == [f"step-{at:09d}"]
+    assert (attempts.read(out)[-1]["state"], attempts.read(out)[-1]["step"]) == ("cancelled", at)
+    parts = train(recipe, out, data=_data(), device="cpu", resume=True)
+    assert _losses(out) == _losses(tmp_path / "whole")
+    a = GraphModel.from_pretrained(whole).state_dict()
+    b = GraphModel.from_pretrained(parts).state_dict()
+    assert all(torch.equal(a[k], b[k]) for k in a)
+
+
 def test_train_json_records_the_code_of_each_attempt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

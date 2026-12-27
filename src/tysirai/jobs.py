@@ -427,5 +427,5 @@ def work(folder: Path) -> None:
 
 
 if __name__ == "__main__":
-    exit_on_signals()  # a cancel sends SIGTERM: the sinks of a run are closed
+    exit_on_signals()  # a cancel sends SIGTERM, and SIGKILL 5 s later: nothing waits
     work(Path(sys.argv[1]))

@@ -202,6 +202,8 @@ Tests: `tests/unit/test_trainer_adapter.py`.
 
 The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the random states, so a run stopped and resumed gives the same steps as a run that was never stopped. This holds where the computation itself is repeatable: on CPU it is tested, while on a GPU two runs with the same seed can already differ after the first steps (CUDA kernels that are not deterministic), so there a resumed run is as close to the uninterrupted one as a second uninterrupted run is. `--stop-after N` stops after N more steps with a checkpoint, counted from the step where the run starts or resumes, for jobs with a time limit (a resume with `--stop-after 50` runs 50 more steps); `--resume` continues from the last checkpoint and drops the log and validation lines written after it.
 
+A cluster that interrupts jobs sends SIGTERM first. `tysirai train` then finishes the current step (and a validation in progress), writes a checkpoint and exits with 143, so `--resume` loses no step; SIGHUP (a closed terminal) does the same, with 129. On several processes, all of them stop at the same step, also when only one gets the signal. A second signal, more than 2 seconds later, ends the run at once. The scheduler must leave enough time for a step and the checkpoint before it kills the process; a checkpoint that is cut leaves the one before. Ctrl+C, and the cancel of a job of the page or the HTTP API, write no checkpoint.
+
 ### 3.1 Several GPUs
 
 The same command runs on several GPUs under `accelerate launch` (data parallel, DDP):

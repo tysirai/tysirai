@@ -54,6 +54,7 @@ import hashlib
 import json
 import math
 import os
+import signal
 import tempfile
 import types
 import zipfile
@@ -69,6 +70,7 @@ from safetensors.torch import load_file
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
+from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
 from tysirai.train.losses import counted, make_loss, target_filter
 from tysirai.train.recipe import Adapter, Pretrained, Recipe, TrainSplit, val_on_test
@@ -98,7 +100,8 @@ def train(
 
     `data` replaces the training data of the recipe (a `datasets.Dataset` with the media and
     target columns), and `val_data` its validation data. `stop_after` stops after that many
-    steps of this call, with a checkpoint (for jobs with a time limit); `resume=True`
+    steps of this call, with a checkpoint (for jobs with a time limit). On SIGTERM or SIGHUP,
+    `tysirai train` ends after the step with a checkpoint (`tysirai.signals`). `resume=True`
     continues from the last checkpoint in `out`. A `pairs/1` recipe (`tysirai.train.pairs`)
     is trained by `train_pairs`; `seed` replaces its seed. A `probe/1` recipe
     (`tysirai.train.probe`) is fitted by `fit_probe`. `track="mlflow"` also logs the curves
@@ -393,9 +396,9 @@ def _train(
             tracker = MLflowTracker(out, recipe.model_dump(mode="json"), say)
         except Exception as exc:
             say(f"MLflow: {redact_text(str(exc))}; training goes on without the curves")
-    failed = False
+    failed = stopping = False
     try:
-        with opened as lines:
+        with opened as lines, kept_signals() as asked:
             while step < end:
                 epoch, index = divmod(step, batches_per_epoch)
                 if epoch != order_epoch:
@@ -439,10 +442,13 @@ def _train(
                                 loss = loss * (here * world / weight if weight else 0.0)
                         accelerator.backward(loss)
                     total_loss += loss.detach()
-                loss = accelerator.reduce(total_loss, reduction="mean")
+                # with the loss, whether a process was asked to end: all stop at the same step
+                flag = total_loss.new_tensor(float(bool(asked)))
+                both = accelerator.reduce(torch.stack([total_loss, flag]), reduction="mean")
                 if recipe.grad_clip is not None:
                     accelerator.clip_grad_norm_(model.parameters(), recipe.grad_clip)
-                value = float(loss.detach())
+                value, ending = both.tolist()
+                stopping = ending > 0
                 if not math.isfinite(value):  # raised before the step: the weights are kept
                     raise TrainingError(f"step {step + 1}: the loss is {value}")
                 lr = optimizer.param_groups[0]["lr"]
@@ -478,7 +484,7 @@ def _train(
                     say(f"epoch {record['epoch']}: " + ", ".join(
                         f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
                     ))  # fmt: skip
-                if step % recipe.checkpoint_every == 0 or step == end or scored:
+                if step % recipe.checkpoint_every == 0 or step == end or scored or stopping:
                     # gradients that overflowed leave a finite loss; every process checks
                     _check_finite(inner, step, accelerator)
                     states = checkpoint.process_rng(accelerator.device)
@@ -505,6 +511,12 @@ def _train(
                         )
                     accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
                     say(f"step {step}: loss {value:.4f}")
+                if stopping:
+                    break
+        if stopping or asked:  # every step so far is in the checkpoint
+            say(f"ended by a signal at step {step} of {total}, with a checkpoint; "
+                "resume to continue")  # fmt: skip
+            raise SystemExit(128 + (asked[0] if asked else signal.SIGTERM))
         if step < total:
             attempt.state = "stopped"
             say(f"stopped at step {step} of {total}; resume to continue")

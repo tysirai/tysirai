@@ -214,6 +214,43 @@ def test_two_processes_with_dropout_resume_exactly(tmp_path: Path) -> None:
     assert not torch.equal(saved[0]["rng"], saved[1]["rng"])
 
 
+def _ended(rank: int, world: int, store: str, folder: str) -> None:
+    """Only the process 1 gets the signal, in its step 5."""
+    import signal
+
+    from tysirai.signals import exit_on_signals
+    from tysirai.train import trainer
+
+    exit_on_signals(wait=True)
+    images, calls = trainer._images, []
+
+    def hit(*args: Any) -> Any:
+        calls.append(1)
+        if rank == 1 and len(calls) == 5:
+            signal.raise_signal(signal.SIGTERM)
+        return images(*args)
+
+    trainer._images = hit
+    with pytest.raises(SystemExit) as err:
+        _worker(rank, world, store, folder, {"dropout": 0.5})
+    assert err.value.code == 143
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_a_signal_to_one_process_ends_both_at_the_same_step(tmp_path: Path) -> None:
+    import torch.distributed as dist
+    import torch.multiprocessing as mp
+
+    if not dist.is_available() or not dist.is_gloo_available():
+        pytest.skip("torch.distributed with gloo is not available")
+    _spawn(tmp_path, "whole", {"dropout": 0.5}, {})
+    store = "file:///" + (tmp_path / "store").as_posix().lstrip("/")
+    mp.spawn(_ended, args=(2, store, str(tmp_path / "parts")), nprocs=2)
+    assert len(_losses(tmp_path / "parts")) == 5
+    _spawn(tmp_path, "parts", {"dropout": 0.5}, {"resume": True})
+    assert _losses(tmp_path / "parts") == _losses(tmp_path / "whole")
+
+
 @two_gpus
 def test_fsdp2_gives_the_steps_of_one_process_and_resumes_exactly(tmp_path: Path) -> None:
     from safetensors.torch import load_file

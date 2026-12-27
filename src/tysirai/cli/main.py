@@ -53,7 +53,7 @@ def main(
     ] = False,
 ) -> None:
     """TysirAI command line interface."""
-    exit_on_signals()
+    exit_on_signals(wait=True)
 
 
 def _fail(exc: ServiceError, label: str = "error") -> NoReturn:

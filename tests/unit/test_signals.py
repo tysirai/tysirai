@@ -10,6 +10,7 @@ import threading
 
 import pytest
 
+from tysirai import signals
 from tysirai.signals import exit_on_signals
 
 CODE = """
@@ -88,5 +89,30 @@ def test_only_a_default_signal_in_the_main_thread_is_changed() -> None:
         with pytest.raises(SystemExit) as err:
             signal.raise_signal(signal.SIGTERM)
         assert err.value.code == 143
+    finally:
+        signal.signal(signal.SIGTERM, before)
+
+
+@pytest.mark.parametrize("wait", [True, False])
+def test_a_kept_signal_waits_only_if_the_process_allows_it(
+    wait: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [0.0]
+    monkeypatch.setattr(signals, "_may_wait", False)
+    monkeypatch.setattr(signals.time, "monotonic", lambda: now[0])
+    before = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    try:
+        exit_on_signals(wait=wait)
+        with pytest.raises(SystemExit) as err, signals.kept() as asked:
+            signal.raise_signal(signal.SIGTERM)
+            assert wait and asked == [signal.SIGTERM]  # not reached without `wait`
+            signal.raise_signal(signal.SIGTERM)  # the second of a closed terminal
+            now[0] = 3.0
+            signal.raise_signal(signal.SIGTERM)  # asked again: at once
+        assert err.value.code == 143
+        now[0] = 6.0
+        with pytest.raises(SystemExit):  # outside a block, as before
+            signal.raise_signal(signal.SIGTERM)
     finally:
         signal.signal(signal.SIGTERM, before)
