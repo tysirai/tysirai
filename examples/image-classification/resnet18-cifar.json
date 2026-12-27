@@ -1,0 +1,13 @@
+{
+  "schema": "graph/1",
+  "task": "image-classification",
+  "inputs": {"images": "image"},
+  "nodes": {
+    "pre": {"type": "cls.ImagePreprocess@1",
+            "args": {"resize": 32, "crop": 32, "mean": [0.4914, 0.4822, 0.4465], "std": [0.2023, 0.1994, 0.201]},
+            "inputs": {"images": "images"}},
+    "cls": {"type": "cls.TimmClassifier@1", "args": {"model": "resnet18", "num_classes": 10, "stem": "cifar"},
+            "inputs": {"pixels": "pre:pixels"}}
+  },
+  "outputs": {"cls:logits": "cls:logits", "cls:probs": "cls:probs", "cls:label": "cls:label"}
+}

@@ -19,6 +19,7 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 - [Prediction explorer](guides/explorer.md): `tysirai runs show`, the samples of a run with labels, predictions and per-sample values in the FiftyOne app.
 - [Page and HTTP API](guides/ui.md): `tysirai ui` and `tysirai api`, the catalogs, boards with your local runs, runs, datasets and literature in the browser.
 - [Training](guides/training.md): `tysirai train`, recipes, the CTC and cross-entropy losses, checkpoints and exact resume.
+- [Image classification](guides/image-classification.md): CIFAR-10 and a timm ResNet-18, from evaluation to training and back.
 - [Adding a model](guides/adding-a-model.md): port a model from its original code, with a worked example.
 - [Converting checkpoints](guides/converting-checkpoints.md): reading pickle checkpoints safely, conversion to `safetensors`.
 - [Rebuild repositories](guides/rebuild.md): weight maps that produce the weights of a model locally from its original checkpoint.

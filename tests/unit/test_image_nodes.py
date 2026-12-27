@@ -56,6 +56,22 @@ def test_an_architecture_name_fetches_nothing() -> None:
         TimmClassifier("resnet18", 0)
 
 
+def test_the_cifar_stem_of_a_classifier_trained_from_scratch() -> None:
+    import torch
+
+    from tysirai.nodes.images import TimmClassifier
+
+    node = TimmClassifier("resnet18", 10, stem="cifar").eval()
+    assert node.net.conv1.kernel_size == (3, 3) and node.net.conv1.stride == (1, 1)
+    assert isinstance(node.net.maxpool, torch.nn.Identity)
+    node.wanted = {"logits", "probs"}
+    assert node(pixels=torch.zeros(2, 3, 32, 32))["probs"].shape == (2, 10)
+    with pytest.raises(ValueError, match="stem must be"):
+        TimmClassifier("resnet18", 10, stem="small")
+    with pytest.raises(ValueError, match="ResNet or a DenseNet"):
+        TimmClassifier("vit_tiny_patch16_224", 10, stem="cifar")
+
+
 def test_the_hub_classifier_loads_pinned_weights_and_saves_none(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

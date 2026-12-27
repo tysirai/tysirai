@@ -131,7 +131,8 @@ class TimmBackbone(Node):
 @register_node("cls.TimmClassifier@1", roles={"head": "linear"})
 class TimmClassifier(Node):
     """A timm model with a classifier of `num_classes` outputs, without weights. Outputs as
-    `cls.LinearHead@1`."""
+    `cls.LinearHead@1`. `stem: cifar` gives a ResNet or DenseNet the first layers made for
+    32 x 32 images, as `cls.HubTimmClassifier@1`."""
 
     inputs: ClassVar[dict[str, Port]] = {"pixels": Tensor("B", 3, "H", "W")}
     outputs: ClassVar[dict[str, Port]] = LinearHead.outputs
@@ -141,11 +142,15 @@ class TimmClassifier(Node):
     def roles_for(cls, args: Mapping[str, Any]) -> dict[str, str]:
         return _family(args)
 
-    def __init__(self, model: str, num_classes: int) -> None:
+    def __init__(self, model: str, num_classes: int, stem: str = "default") -> None:
         super().__init__()
         if num_classes < 1:  # 0 gives the features in timm
             raise ValueError(f"num_classes must be at least 1, not {num_classes}")
+        if stem not in ("default", "cifar"):
+            raise ValueError(f"stem must be 'default' or 'cifar', not {stem!r}")
         self.net = _timm(model, num_classes)
+        if stem == "cifar":
+            _cifar_stem(self.net)
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         return _outputs(self.net(inputs["pixels"]), self.wanted)

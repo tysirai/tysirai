@@ -1,0 +1,19 @@
+# A ResNet-18 of timm with the CIFAR stem, trained from scratch on the 50,000 training images of
+# CIFAR-10 (the Hub copy of the card), then evaluated with: tysirai evaluate file://OUT/model --protocol cls/cifar-10@v1
+recipe: recipe/1
+model: ./resnet18-cifar.json
+init: scratch
+data:
+  train: [{dataset: tysirai/CIFAR-10@v1, split: train}]
+  target: label
+  augment:
+    hflip: 0.5
+    redraw: per_epoch
+    transforms: [{name: RandomCrop, args: {size: 32, padding: 4}}]
+loss: {type: cross_entropy, logits: cls:logits}
+optimizer: {name: sgd, lr: 0.1, momentum: 0.9, weight_decay: 0.0005}
+schedule: {name: cosine, warmup_steps: 200}
+epochs: 15
+batch_size: 128
+checkpoint_every: 1000
+seed: 0
