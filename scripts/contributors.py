@@ -38,7 +38,7 @@ def gh(*args: str) -> str:
 
 def merged_authors() -> list[dict[str, Any] | None]:
     """The author of each merged pull request; None for a deleted account."""
-    listed = gh("repo", "list", ORG, "--visibility=public", "--source", "--limit=1000",
+    listed = gh("repo", "list", ORG, "--visibility=public", "--limit=1000",
                 "--json=name", "--jq=.[].name")  # fmt: skip
     return [
         json.loads(line)
