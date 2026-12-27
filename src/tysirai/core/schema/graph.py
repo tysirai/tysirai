@@ -108,11 +108,11 @@ def _once(pairs: Iterable[tuple[Any, Any]]) -> dict[Any, Any]:
 class _Loader(yaml.SafeLoader):
     """`yaml.SafeLoader` that refuses a key given twice in one mapping."""
 
-    def construct_mapping(self, node: Any, deep: bool = False) -> dict[Any, Any]:
-        if isinstance(node, yaml.MappingNode):  # before `<<` adds keys, which may be given again
-            scalars = [k for k, _ in node.value if isinstance(k, yaml.ScalarNode)]
-            _once((k.value, None) for k in scalars)
-        return super().construct_mapping(node, deep)
+    def compose_mapping_node(self, anchor: Any) -> Any:
+        # each mapping once, as written: `<<` adds its keys later, and they may be given again
+        node = super().compose_mapping_node(anchor)
+        _once((k.value, None) for k, _ in node.value if isinstance(k, yaml.ScalarNode))
+        return node
 
 
 def parse_raw(content: bytes, path: str | Path) -> dict[str, Any]:

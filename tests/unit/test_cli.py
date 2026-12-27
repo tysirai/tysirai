@@ -215,6 +215,18 @@ def test_yaml_merge_keys_may_be_replaced(tmp_path: Path) -> None:
 
     (tmp_path / "g.yaml").write_text("a: &a {x: 1, y: 2}\nb: {<<: *a, x: 3}\n", encoding="utf-8")
     assert read_raw(tmp_path / "g.yaml")["b"] == {"x": 3, "y": 2}
+    shared = "a: &a {x: 1}\nb: {c: &c {<<: *a, x: 2}}\nd: {<<: *c}\n"  # `c` is merged twice
+    (tmp_path / "g.yaml").write_text(shared, encoding="utf-8")
+    assert read_raw(tmp_path / "g.yaml")["d"] == {"x": 2}
+
+
+@pytest.mark.parametrize("merged", ["{x: 1, x: 2}", "[{x: 1, x: 2}]"])
+def test_a_key_given_twice_in_a_merge_source_is_refused(tmp_path: Path, merged: str) -> None:
+    from tysirai.core.schema import SchemaError, read_raw
+
+    (tmp_path / "g.yaml").write_text(f"a: {{<<: {merged}}}\n", encoding="utf-8")
+    with pytest.raises(SchemaError, match="the key 'x' is given twice"):
+        read_raw(tmp_path / "g.yaml")
 
 
 def test_close_names_for_node_type_and_protocol(tmp_path: Path, classifier_doc: dict) -> None:
@@ -224,6 +236,7 @@ def test_close_names_for_node_type_and_protocol(tmp_path: Path, classifier_doc: 
     assert error.startswith(
         "nodes.head.type: unknown node type 'cls.LinearHed@1'; did you mean cls."
     )
+    assert "cls.LinearHead@1" in error
     assert "trust" not in error  # a typo is not code to trust (#777)
     from tysirai.eval.protocol import ProtocolError, load_protocol
 
