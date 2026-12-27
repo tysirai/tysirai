@@ -113,7 +113,7 @@ jobs:
   extras:
     # The extras that the test jobs leave out (ui conflicts with face in the lock): their tests
     # skip there. Only the test files that need them run here.
-    name: Tests of the extras audio, ui, mlflow, tflite, monitor, peft
+    name: Tests of the extras audio, ui, mlflow, tflite, monitor  # a required check: keep the name
     runs-on: ubuntu-latest
     timeout-minutes: 20
     services:
