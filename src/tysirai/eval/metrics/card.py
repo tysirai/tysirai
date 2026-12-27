@@ -167,6 +167,11 @@ def metric_cards() -> Mapping[str, MetricCard]:
     return _registry()[0]
 
 
+def package_of(card: MetricCard) -> str:
+    """The top package that registered the card (`tysirai` for the core)."""
+    return _registry()[1][card.name]
+
+
 def scorer_of(card: MetricCard) -> Callable[[Protocol, list[dict[str, Any]]], list[Any]]:
     """The scorer function of a card, imported only from the package that registered it."""
     if card.scorer is None:

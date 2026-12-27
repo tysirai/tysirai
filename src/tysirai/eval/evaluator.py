@@ -66,6 +66,7 @@ import torch
 from tysirai.catalog.scanner import Registry, ScanError, verify_files
 from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.source import in_use as catalog_in_use
+from tysirai.core.graph import Graph
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
@@ -77,6 +78,7 @@ from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import RecordFile, count_records, score_records
 from tysirai.nodes import oracle
+from tysirai.runs.plugins import changed, plugins
 from tysirai.runs.provenance import code, environment, run_codes
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
@@ -1045,6 +1047,9 @@ def evaluate(
         "tysirai": __version__,
     }
     rid = run_id(identity)
+    # read now, near the import of the code, and not after the long part (#734)
+    graphs = [model.graph, *([Graph.build(prefix_doc)] if prefix_doc is not None else [])]
+    outside = plugins(graphs, [(protocol.family, name) for name in protocol.metrics])
     existing = store.get(rid)
     if existing is not None:
         for entry, srcs in sources:  # the samples the stored run scored
@@ -1052,7 +1057,7 @@ def evaluate(
             _check_training_data(model, entry, srcs, scored)
         store.add_model(existing, _model_section(model))
         say(f"run {rid} exists; reused")
-        _reused(rid, existing, say, device, batch_size)
+        _reused(rid, existing, say, device, batch_size, outside)
         return existing
     if protocol.family not in _DATASET_RECORDS:  # those check the samples of their trials
         for entry, srcs in sources:  # before any file: a refused shard would block the run id
@@ -1068,13 +1073,13 @@ def evaluate(
             with store.lock(f"{rid}.shard-{index}-of-{count}"):  # shards run side by side
                 _make_run(
                     rid, identity, model, protocol, sources, registry, store, device,
-                    batch_size, limit, model_id, say, prefix_doc, shard,
+                    batch_size, limit, model_id, say, prefix_doc, outside, shard,
                 )  # fmt: skip
         with store.lock(rid):
             existing = store.get(rid)
             if existing is not None:  # completed by another shard, or made in one piece
                 store.add_model(existing, _model_section(model))
-                _reused(rid, existing, say, device, batch_size)
+                _reused(rid, existing, say, device, batch_size, outside)
                 return existing
             if not _combine_shards(store.partial(rid), sources, limit, count):
                 say(f"shard {index}/{count} done; the run is complete when all {count} are")
@@ -1082,7 +1087,7 @@ def evaluate(
             say(f"all {count} shards are in; completing run {rid}")
             return _make_run(
                 rid, identity, model, protocol, sources, registry, store, device, batch_size,
-                limit, model_id, say, prefix_doc,
+                limit, model_id, say, prefix_doc, outside,
             )  # fmt: skip
     with store.lock(rid):  # one writer per run id; a second one waits, then reuses the run
         existing = store.get(rid)
@@ -1092,7 +1097,7 @@ def evaluate(
                 _check_training_data(model, entry, srcs, scored)
             store.add_model(existing, _model_section(model))
             say(f"run {rid} was made meanwhile; reused")
-            _reused(rid, existing, say, device, batch_size)
+            _reused(rid, existing, say, device, batch_size, outside)
             return existing
         shards = store.partial(rid) / "shards"
         if shards.is_dir():  # their files would end in the run; the shards complete it
@@ -1103,14 +1108,14 @@ def evaluate(
         if not oracle.oracles(model):
             return _make_run(
                 rid, identity, model, protocol, sources, registry, store, device, batch_size,
-                limit, model_id, say, prefix_doc,
+                limit, model_id, say, prefix_doc, outside,
             )  # fmt: skip
         if not _ORACLE_RUN.acquire(blocking=False):  # the oracles of a model hold one batch
             raise EvaluationError("another oracle evaluation runs in this process; wait for it")
         try:
             return _make_run(
                 rid, identity, model, protocol, sources, registry, store, device, batch_size,
-                limit, model_id, say, prefix_doc,
+                limit, model_id, say, prefix_doc, outside,
             )  # fmt: skip
         finally:
             oracle.feed(model, None)  # no ground truth is left in the model, even on a failure
@@ -1142,11 +1147,17 @@ def _check_oracles(model: GraphModel) -> None:
 
 
 def _reused(
-    rid: str, existing: Run, say: Callable[[str], None], device: str, batch_size: int
+    rid: str,
+    existing: Run,
+    say: Callable[[str], None],
+    device: str,
+    batch_size: int,
+    outside: list[Any],
 ) -> None:
-    """Say what differs between a reused run and this call: its code (#469) and its settings
-    (#475), which are not in the identity."""
+    """Say what differs between a reused run and this call: its code (#469), the sources of its
+    plugins (#734) and its settings (#475), which are not in the identity."""
     _warn_code(rid, existing, say)
+    warn_plugins(rid, existing, say, outside)
     asked = {"device": device, "batch_size": batch_size}
     made = [s.get("settings") or {} for s in existing.record.get("shards") or []]
     for stored in made or [existing.record.get("settings") or {}]:  # each shard, if in shards
@@ -1174,6 +1185,15 @@ def _warn_code(rid: str, existing: Run, say: Callable[[str], None]) -> None:
             return
 
 
+def warn_plugins(rid: str, existing: Run, say: Callable[[str], None], outside: list[Any]) -> None:
+    """Say which nodes and metrics of packages outside TysirAI changed since the stored run."""
+    if names := changed(existing.record, outside):
+        say(
+            f"warning: run {rid} was made with other sources of the package of "
+            f"{', '.join(names)}; remove the run from the store to evaluate the new code"
+        )
+
+
 def _make_run(
     rid: str,
     identity: dict[str, Any],
@@ -1188,6 +1208,7 @@ def _make_run(
     model_id: dict[str, str],
     say: Callable[[str], None],
     prefix_doc: dict[str, Any] | None,
+    outside: list[Any],
     shard: tuple[int, int] | None = None,
 ) -> Run | None:
     """Evaluate into the work folder of the run, then complete it (called under the lock). A
@@ -1207,6 +1228,7 @@ def _make_run(
         name: f"{(card := card_for(protocol.family, name)).name}@{card.version}"
         for name in protocol.metrics
     }
+    used = {"plugins": outside} if outside else {}  # not hashed, as the code
     work = store.partial(rid)
     if shard is not None:  # each shard may run elsewhere: its own settings go in the run (#475)
         own = work / "shards" / f"{shard[0]}-of-{shard[1]}"
@@ -1218,13 +1240,13 @@ def _make_run(
                 own / "settings.json",
                 {
                     "shard": shard[0], "settings": {"device": device, "batch_size": batch_size},
-                    "environment": environment(device), "code": code(),
+                    "environment": environment(device), "code": code(), **used,
                 },
             )  # fmt: skip
     else:  # a whole run may resume on another device: each attempt goes in the record (#475)
         work.mkdir(parents=True, exist_ok=True)
         attempt = {"started": started, "settings": {"device": device, "batch_size": batch_size},
-                   "environment": environment(device), "code": code()}  # fmt: skip
+                   "environment": environment(device), "code": code(), **used}  # fmt: skip
         with (work / "attempts.jsonl").open("a", encoding="utf-8") as out:
             out.write(json.dumps(attempt) + "\n")
     model = model.to(device).eval()
@@ -1407,6 +1429,7 @@ def _make_run(
         **({"prefix_cache": caches} if caches else {}),  # not hashed: it gives the same outputs
         "environment": environment(device),
         "code": code(),  # not hashed: the ids of the published runs stay (#469)
+        **used,
         "leak_check": leak_checks,  # the board shows unknown rather than no overlap (#472)
         "complexity": measured,
         # the fields given as ground truth: such a run never ranks on a leaderboard

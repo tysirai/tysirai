@@ -252,6 +252,7 @@ def _train(
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
     out.mkdir(parents=True, exist_ok=True)
     if main:
+        from tysirai.runs.plugins import plugins
         from tysirai.runs.provenance import code
 
         if earlier := attempts.read(out):
@@ -270,6 +271,7 @@ def _train(
     # The main process fetches it first; the others then read it from the cache
     with accelerator.main_process_first():
         model, blob = _model(recipe, trust_code, pretrained=not restoring)
+    outside = plugins([model.graph]) if main else []  # now: the sources may change meanwhile
     drawn_file = out / "init_drawn.json"  # kept for train.json, also across a resume
     if main and not restoring:
         drawn_file.unlink(missing_ok=True)  # the counts of an earlier failed attempt
@@ -526,7 +528,7 @@ def _train(
             if selected is None:
                 weights = ckpt_dir / f"step-{step:09d}" / checkpoint.WEIGHTS
             inner = _plain(inner, recipe, load_file(str(weights)))
-        folder = _finish(out, inner, recipe, accelerator.device, blob, total, selected)
+        folder = _finish(out, inner, recipe, accelerator.device, blob, total, outside, selected)
         if not (out / "data-in-code").exists():
             _record_training(folder, recipe, out)
         accelerator.wait_for_everyone()
@@ -1209,6 +1211,7 @@ def _finish(
     device: Any,
     blob: str | None,
     total: int,
+    outside: list[Any],
     selected: dict[str, Any] | None = None,
 ) -> Path:
     """Save the trained model (as a plain graph model) and the record of the run."""
@@ -1227,6 +1230,7 @@ def _finish(
         "tysirai": __version__,
         "environment": environment(str(device)),
         "code": code(),
+        **({"plugins": outside} if outside else {}),
     }
     if made := attempts.published(out, total):
         record["attempts"] = made

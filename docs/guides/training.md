@@ -152,7 +152,7 @@ freeze: [backbone]                  # graph nodes whose weights are not trained
 | `log.jsonl` | one line per step: `step`, `loss`, `lr` |
 | `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several), read with `weights_only=True` |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
-| `train.json` | model source, steps, framework version, environment (with the full list of `packages`), the code (`code`: git commit and `dirty`, `null` for a wheel) and `attempts`: the start time, the code and the end of each attempt, with the type of an error and not its text; for a graph file, its git blob id (`graph_blob`) |
+| `train.json` | model source, steps, framework version, environment (with the full list of `packages`), the code (`code`: git commit and `dirty`, `null` for a wheel), the packages outside TysirAI that gave a node (`plugins`, as in [`run.json`](evaluation.md), read when the last attempt started) and `attempts`: the start time, the code and the end of each attempt, with the type of an error and not its text; for a graph file, its git blob id (`graph_blob`) |
 | `attempts.jsonl` | two lines per attempt: its start (`started`, `code`) and its end (`finished`, `state`, `from_step`, `step`). `state` is `done`, `stopped` (`--stop-after`), `cancelled` (Ctrl+C, SIGTERM, SIGHUP) or `failed`, with `error`: the type, the first line and the category of the exception (Section 3.3). An attempt without an end was killed (out of memory, power loss). `--resume` prints how the last attempt ended |
 | `error.txt` | the traceback of each failed attempt; it can hold local paths, so do not publish it |
 | `graph.blob` | the git blob id of the graph file when the run started; a resume after the file changed is refused |
@@ -257,7 +257,7 @@ tysirai sweep sweep.yaml --out runs/sweep --device cuda:0 --device cuda:1   # on
 
    | Category | Failures | Tried again |
    |---|---|---|
-   | `invalid` | a wrong recipe, missing data, code that is not trusted, a loss or weights that are not finite | no |
+   | `invalid` | a wrong recipe or option (exit code 2), an unknown dataset, missing data, code that is not trusted, a loss or weights that are not finite | no |
    | `transient` | a host or the catalog cannot be reached | yes |
    | `unexpected` | every other error, also an out-of-memory error, and a process that was killed | yes |
 

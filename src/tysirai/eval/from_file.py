@@ -154,7 +154,8 @@ def score_file(
     from tysirai import __version__
     from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.catalog.source import in_use as catalog_in_use
-    from tysirai.eval.evaluator import _read_all
+    from tysirai.eval.evaluator import _read_all, warn_plugins
+    from tysirai.runs.plugins import plugins
     from tysirai.runs.provenance import code, environment
 
     if isinstance(protocol, str):
@@ -205,10 +206,12 @@ def score_file(
         "tysirai": __version__,
     }
     rid = run_id(identity)
+    outside = plugins(metrics=[(protocol.family, name) for name in protocol.metrics])
     with store.lock(rid):
         existing = store.get(rid)
         if existing is not None:
             say(f"run {rid} exists; reused")
+            warn_plugins(rid, existing, say, outside)
             return existing
         started = datetime.now(UTC).isoformat(timespec="seconds")
         work = store.partial(rid)
@@ -264,6 +267,7 @@ def score_file(
             },
             "environment": environment("cpu"),
             "code": code(),
+            **({"plugins": outside} if outside else {}),
             "leak_check": None,
             "complexity": None,
             "started": started,
