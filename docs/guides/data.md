@@ -80,7 +80,7 @@ of TysirAI uploads the samples of a dataset.
 
 ```yaml
 # ~/.tysirai/config.yaml
-catalog: tysirai/catalog@v11      # the core catalog; by default the version the release was built for
+# catalog: tysirai/catalog@v11    # pins the core catalog; without it, the version the release was built for
 catalogs: [~/my_catalog]          # searched before the core catalog (cards and protocols)
 data_roots: [/data/datasets, ~/datasets]
 publishers: [tysirai, my-lab]     # hf:// addresses of other organizations are refused
