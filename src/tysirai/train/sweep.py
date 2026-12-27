@@ -16,7 +16,8 @@ process of its own:
    the files it names are read as for `tysirai train`.
 2. A configuration whose run is complete (`train.json`, or one per seed with `seeds`) is skipped,
    so a sweep that was stopped is started again with the same command. One that stopped in the
-   middle resumes from its last checkpoint.
+   middle resumes from its last checkpoint. A run of another recipe (the recipe changed since)
+   is not taken for this one: the configuration is `failed`.
 3. A failed configuration is tried again `retries` times, then reported; the others go on. One
    that cannot pass (`invalid` in `tysirai.train.attempts.category`: the recipe, the data, a loss
    that is not finite) is not tried again. `OUT/sweep.json` lists every configuration with its
@@ -45,12 +46,15 @@ import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from tysirai.train import attempts
+
+if TYPE_CHECKING:
+    from tysirai.train.recipe import Recipe
 
 __all__ = ["SweepError", "SweepFile", "configurations", "run_sweep"]
 
@@ -97,6 +101,25 @@ def _complete(folder: Path, seeds: list[int] | None) -> bool:
     if seeds:
         return all((folder / f"seed-{s}" / "train.json").is_file() for s in seeds)
     return (folder / "train.json").is_file()
+
+
+def _changed(folder: Path, recipe: Recipe) -> str | None:
+    """Why the complete runs in `folder` are not runs of `recipe`; `None` when they are. The
+    same check as `tysirai train --resume`: the recipe, not the files it names."""
+    from tysirai.train.trainer import TrainingError, check_folder
+
+    runs = {folder: recipe}
+    if recipe.seeds:
+        runs = {
+            folder / f"seed-{s}": recipe.model_copy(update={"seed": s, "seeds": None})
+            for s in recipe.seeds
+        }
+    try:
+        for where, one in runs.items():
+            check_folder(where, one, resume=True)
+    except TrainingError as exc:
+        return str(exc)
+    return None
 
 
 def _attempts(folder: Path, seeds: list[int] | None) -> dict[Path, list[dict[str, Any]] | None]:
@@ -187,7 +210,7 @@ def run_sweep(
         row: dict[str, Any] = {"name": config_name(values), "values": values}
         rows.append(row)
         try:
-            seeds = Recipe.load(recipe, values).seeds
+            wanted = Recipe.load(recipe, values)
         except (OSError, ValueError, ValidationError) as exc:  # this one only: the rest goes on
             row |= {
                 "status": "failed", "attempts": 0,
@@ -195,11 +218,15 @@ def run_sweep(
             }  # fmt: skip
             say(f"{row['name']}: not a valid recipe: {row['error']}")
             continue
-        if _complete(out / row["name"], seeds):
+        folder = out / row["name"]
+        if not _complete(folder, wanted.seeds):
+            todo.append((row, wanted.seeds))
+        elif why := _changed(folder, wanted):
+            row |= {"status": "failed", "attempts": 0, "category": "invalid", "error": why}
+            say(f"{row['name']}: complete, but not of this recipe ({why}); give another --out")
+        else:
             row |= {"status": "skipped", "attempts": 0}
             say(f"{row['name']}: complete; skipped")
-        else:
-            todo.append((row, seeds))
     processes, stop = _Processes(), threading.Event()
     run = runner if runner is not None else processes.run
     free: queue.Queue[str | None] = queue.Queue()

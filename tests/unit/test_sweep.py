@@ -98,6 +98,31 @@ def test_a_sweep_trains_each_configuration_once(tmp_path: Path) -> None:
     assert calls == [] and {r["status"] for r in again["configurations"]} == {"skipped"}
 
 
+@pytest.mark.parametrize("seeds", [None, [1, 2]])
+def test_a_run_of_a_changed_recipe_is_not_taken_as_complete(
+    tmp_path: Path, seeds: list[int] | None
+) -> None:
+    """#766: the folder has the name of the grid values, which stay when the recipe changes."""
+    file = _sweep(tmp_path, {"optimizer.lr": [0.1, 0.01]})
+    base = {**RECIPE, "seeds": seeds} if seeds else RECIPE
+    for lr in (0.1, 0.01):  # finished runs, as the trainer leaves them
+        folder = tmp_path / "out" / config_name({"optimizer.lr": lr})
+        for seed in seeds or [None]:
+            run = {**RECIPE, "optimizer": {"name": "adam", "lr": lr}, "seed": seed or 0}
+            where = folder / f"seed-{seed}" if seed else folder
+            where.mkdir(parents=True)
+            text = Recipe.model_validate(run).model_dump_json(by_alias=True)
+            (where / "recipe.json").write_text(text, encoding="utf-8")
+            (where / "train.json").write_text("{}", encoding="utf-8")
+    calls, run_one = _trainer()
+    for steps, status in ((10, "skipped"), (20, "failed")):
+        changed = yaml.safe_dump({**base, "steps": steps})
+        (tmp_path / "recipe.yaml").write_text(changed, encoding="utf-8")
+        rows = run_sweep(file, tmp_path / "out", runner=run_one)["configurations"]
+        assert [r["status"] for r in rows] == [status] * 2 and calls == []
+    assert all("differs from the run in ['steps']" in r["error"] for r in rows)
+
+
 def test_a_failed_configuration_is_reported_and_the_others_complete(tmp_path: Path) -> None:
     file = _sweep(tmp_path, {"optimizer.lr": [0.1, 0.01], "batch_size": [4, 0]}, retries=2)
     calls, run = _trainer(fail={"optimizer.lr=0.01"})

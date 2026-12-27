@@ -293,7 +293,7 @@ tysirai sweep sweep.yaml --out runs/sweep --device cuda:0 --device cuda:1   # on
 ```
 
 1. Each configuration is a `tysirai train RECIPE --set ...` in a process of its own, into `OUT/cfg-<hash>/`, the hash of its values; its output goes to `OUT/logs/cfg-<hash>.log`.
-2. A configuration whose run is complete (`train.json`, or one in each `seed-<seed>/` with `seeds`) is skipped, so the same command continues a stopped sweep. A run that stopped in the middle resumes from its last checkpoint. On SIGTERM or SIGHUP, the sweep passes the signal to the trainings that run, waits for their checkpoints and starts nothing more (on Windows, they end without a checkpoint).
+2. A configuration whose run is complete (`train.json`, or one in each `seed-<seed>/` with `seeds`) is skipped, so the same command continues a stopped sweep. A run that stopped in the middle resumes from its last checkpoint. When the recipe changed since a run was made, the run is kept and its configuration is reported as `failed` with the fields that differ: give the changed sweep another `--out`. Only the recipe is compared, not the files it names (the graph, the `ids`). On SIGTERM or SIGHUP, the sweep passes the signal to the trainings that run, waits for their checkpoints and starts nothing more (on Windows, they end without a checkpoint).
 3. A configuration that fails is tried again `retries` times, from its last checkpoint, then reported as `failed`. The others go on. The `category` of the failure decides:
 
    | Category | Failures | Tried again |
