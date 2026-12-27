@@ -23,6 +23,9 @@ both runs keep every sample. The runs must have the same protocol, read the same
 have the same sample ids; the values are scored again from the predictions and must equal the
 metrics of each run.
 
+`differences` lists the versions and settings that are not the same in all the runs (#735). It
+refuses nothing and changes no number.
+
 `latex` writes the pairs as the rows of a LaTeX table.
 
 Built on: the board build (`tysirai.runs.leaderboard.build`), `tysirai.eval.stats`, scipy.
@@ -42,7 +45,7 @@ from tysirai.eval.metrics.card import card_for
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.runs.store import Run
 
-__all__ = ["CompareError", "compare_runs", "holm", "latex", "mcnemar"]
+__all__ = ["CompareError", "compare_runs", "differences", "holm", "latex", "mcnemar"]
 
 RIGHT_OR_WRONG = {"word_accuracy", "exact_match", "exact_match_closed", "exact_match_open"}
 """Per-sample metrics whose value is 1 or 0; with the single-label `accuracy`, McNemar's test."""
@@ -121,6 +124,62 @@ def _check(runs: Sequence[Run]) -> list[str]:
         elif run.record["identity"].get("data") != first.record["identity"].get("data"):
             problems.append(f"run {run.id} read other data than run {first.id}")
     return problems
+
+
+UNKNOWN = "unknown"
+"""A value that the record of a run does not have, for example in an older record."""
+
+
+def differences(runs: Sequence[Run], metric: str) -> list[dict[str, Any]]:
+    """The versions and settings that are not the same in all the runs: `field`, and in `values`
+    the values of each run by its id. A run made in shards or in several attempts can have
+    several values. `unknown` is never equal to another value, or to itself."""
+    records = [r.record for r in runs]
+    # each part has its own settings, environment and code; those of the record are the last
+    parts = [[{**r, **p} for p in r.get("shards") or r.get("attempts") or [r]] for r in records]
+    environments = [p.get("environment") or {} for own in parts for p in own]
+    # an older record has no full package list: the short list, which every record has, is compared
+    listed = "packages" if all("packages" in e for e in environments) else "libraries"
+    # `tysirai` is compared by the version of the run identity
+    names = {n for e in environments for n in e.get(listed) or {}} - {"tysirai"}
+    # what is not in an environment is null: no GPU on a CPU run
+    about = {k for e in environments for k in e} - {"libraries", "dependencies", "packages"}
+
+    def of(part: dict[str, Any], section: str, key: str) -> Any:
+        found = part.get(section)
+        return found.get(key, UNKNOWN) if isinstance(found, dict) else UNKNOWN
+
+    def optional(part: dict[str, Any], key: str, inside: str | None = None) -> Any:
+        found = part.get("environment") or {}
+        if inside is not None:
+            found = found.get(inside) or {}
+        return found.get(key) if found else UNKNOWN
+
+    fields: dict[str, list[list[Any]]] = {
+        "tysirai": [[of(r, "identity", "tysirai")] for r in records],
+        "limit": [[of(r, "identity", "limit")] for r in records],
+        f"metric_cards.{metric}": [[of(r, "metric_cards", metric)] for r in records],
+        "model.overrides": [[(r.get("model") or {}).get("overrides")] for r in records],
+        "oracles": [[r.get("oracles")] for r in records],
+    }
+    for section, keys in {
+        "settings": ("device", "batch_size"),
+        "code": ("commit", "dirty"),
+    }.items():
+        for key in keys:
+            fields[f"{section}.{key}"] = [[of(p, section, key) for p in own] for own in parts]
+    for key in sorted(about - {"device"}):  # the device is in the settings
+        fields[f"environment.{key}"] = [[optional(p, key) for p in own] for own in parts]
+    for name in sorted(names):
+        fields[f"{listed}.{name}"] = [[optional(p, name, listed) for p in own] for own in parts]
+    out = []
+    for field, values in fields.items():
+        kept = [[v for i, v in enumerate(own) if v not in own[:i]] for own in values]
+        if len(kept[0]) > 1 or UNKNOWN in kept[0] or any(k != kept[0] for k in kept[1:]):
+            out.append(
+                {"field": field, "values": {r.id: v for r, v in zip(runs, kept, strict=True)}}
+            )
+    return out
 
 
 def compare_runs(
@@ -229,6 +288,7 @@ def compare_runs(
             {"id": r.id, "model": (r.record.get("model") or {}).get("name"), "value": v}
             for r, v in zip(runs, values, strict=True)
         ],
+        "differences": differences(runs, metric),
         "pairs": rows,
     }
 

@@ -168,3 +168,58 @@ def test_the_service_names_the_problem(tmp_path: Any, monkeypatch: pytest.Monkey
         service.compare(["0" * 16, "1" * 16])
     with pytest.raises(service.UsageError, match="resamples"):
         service.compare(["0" * 16, "1" * 16], resamples=10)
+
+
+def _made(batch: int = 64, commit: str = "aaa", **more: Any) -> dict[str, Any]:
+    return {
+        "settings": {"device": "cpu", "batch_size": batch},
+        "code": {"commit": commit, "dirty": False},
+        "environment": {
+            "python": "3.12.1",
+            "device": "cpu",
+            "libraries": {"tysirai": "0.1.7", "torch": "2.9.1"},
+            "packages": {"torch": "2.9.1", "numpy": "2.1.0"},
+        },
+        **more,
+    }
+
+
+def _differ(*records: dict[str, Any]) -> dict[str, list[Any]]:
+    runs = []
+    for i, record in enumerate(records):
+        identity = {"protocol": "p", "data": "d", "tysirai": "0.1.7", "limit": None}
+        base = {"identity": identity, "metric_cards": {"mae": "mae@v1"}}
+        runs.append(_run(f"r{i}", [], {}, **{**base, **record}))
+    return {d["field"]: list(d["values"].values()) for d in compare.differences(runs, "mae")}
+
+
+def test_the_differences_between_runs() -> None:
+    assert _differ(_made(), _made()) == {}
+    assert _differ(_made(), _made(batch=8, commit="bbb")) == {
+        "settings.batch_size": [[64], [8]],
+        "code.commit": [["aaa"], ["bbb"]],
+    }
+    gpu = _made()
+    gpu["environment"] |= {"gpu": "A100", "packages": {"torch": "2.8.0"}}
+    assert _differ(_made(), gpu) == {
+        "environment.gpu": [[None], ["A100"]],
+        "packages.numpy": [["2.1.0"], [None]],
+        "packages.torch": [["2.9.1"], ["2.8.0"]],
+    }
+
+
+def test_a_run_in_shards_lists_every_value() -> None:
+    parts = [_made(), _made(batch=8)]
+    assert _differ(_made(), _made(shards=parts)) == {"settings.batch_size": [[64], [64, 8]]}
+    # also when both runs have the same two values: neither has one setting
+    both = _made(attempts=parts)
+    assert _differ(both, both) == {"settings.batch_size": [[64, 8], [64, 8]]}
+
+
+def test_a_missing_value_is_unknown() -> None:
+    old = _made()
+    del old["code"], old["environment"]["packages"]
+    unknown = [["unknown"], ["unknown"]]
+    assert _differ(old, old) == {"code.commit": unknown, "code.dirty": unknown}
+    old["environment"]["libraries"]["torch"] = "2.4.0"
+    assert _differ(_made(), old)["libraries.torch"] == [["2.9.1"], ["2.4.0"]]

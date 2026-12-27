@@ -1105,7 +1105,7 @@ def compare_command(
 ) -> None:
     """Compare runs of one protocol by pairs: the difference, its paired bootstrap interval,
     the p-value with Holm's correction and, for right or wrong metrics, McNemar's test; print
-    JSON."""
+    JSON, with the versions and settings that differ between the runs."""
     try:
         result = service.compare(
             run_ids, metric=metric, confidence=confidence, resamples=resamples, seed=seed,
@@ -1113,6 +1113,9 @@ def compare_command(
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)
+    if differ := [d["field"] for d in result["differences"]]:
+        shown = ", ".join(differ[:8]) + (f" and {len(differ) - 8} more" if differ[8:] else "")
+        errors.print(f"note: the runs differ in: {escape(shown)}; see `differences`")
     typer.echo(json.dumps(result, indent=2))
 
 

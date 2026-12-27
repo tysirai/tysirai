@@ -274,6 +274,14 @@ tysirai compare 0f3a9c2b1d4e5f60 7b8c9d0e1f2a3b4c 5d6e7f8091a2b3c4 --latex compa
    as independent, also on a dataset with clusters.
 6. Missing answers are treated as on the boards: a per-sample metric leaves the sample out (a
    text metric scores it), and a classification metric fills it as its card says.
+7. `differences` lists the versions and settings that are not the same in all the runs, with the
+   values of each run: the version of TysirAI, the limit, the metric card, the overrides and
+   oracles of the model, the device and batch size, the commit and `dirty`, Python, the system,
+   the GPU and its runtime, and the packages. The command also names them in a note on stderr.
+   They refuse nothing and change no number: you decide whether a difference matters. A run
+   made in shards or in several attempts can have several values. A value that a record does not
+   have is `unknown` and always listed; when a record has no full package list (older runs),
+   only the short list `libraries` is compared.
 
 The JSON gives each run with its value and each pair with `difference`, `interval`, `p_value`,
 `p_holm` and `mcnemar`; `--latex` also writes them as a table (booktabs rules). Friedman and
