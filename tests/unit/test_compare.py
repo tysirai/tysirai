@@ -59,7 +59,7 @@ def setup(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(
         build,
         "dataset_card",
-        lambda ref: SimpleNamespace(samples=SimpleNamespace(cluster=state.cluster)),
+        lambda ref: SimpleNamespace(cluster=state.cluster),
     )
     return state
 

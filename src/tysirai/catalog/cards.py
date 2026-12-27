@@ -10,6 +10,10 @@ A variant with many files (a folder of images) lists them in a manifest next to 
 (`manifests/<variant>.tsv`, schema `dataset-card/2`); the card holds the SHA-256 of the
 manifest, and `DatasetCard.load` reads it into the files and splits of the variant.
 
+Samples that are not independent (the patches of one slide) are grouped by `samples.cluster`
+when the sample id names the group, else by the file `clusters.tsv` beside the card. The file is
+not part of the card, so adding one does not change the hash of the card in the runs.
+
 A catalog is a folder with one sub-folder per dataset, named after the dataset
 (`<catalog>/<name>/card.yaml`); `load_catalog` reads and checks all of them.
 
@@ -23,11 +27,12 @@ import hashlib
 import os
 import re
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
 from tysirai.hosts.integrity import IntegrityError, check_relative
 from tysirai.hosts.names import RefError, check_version, parse_ref
@@ -35,9 +40,11 @@ from tysirai.models.cards import CITATION_NEEDED, CardError
 
 __all__ = [
     "CARD_FILE",
+    "CLUSTER_FILE",
     "DATASET_CARD_SCHEMA",
     "Acquire",
     "Cluster",
+    "ClusterList",
     "DatasetCard",
     "DatasetLicense",
     "DatasetLineage",
@@ -51,6 +58,7 @@ __all__ = [
 ]
 
 CARD_FILE = "card.yaml"
+CLUSTER_FILE = "clusters.tsv"
 DATASET_CARD_SCHEMA: Literal["dataset-card/2"] = "dataset-card/2"
 """`dataset-card/2` adds the manifest of a variant; a `dataset-card/1` card is read as `/2`."""
 MANIFEST_HEADER = "split\tpath\tsha256"
@@ -144,6 +152,38 @@ class Cluster(_Strict):
         if not value:  # an optional first group that took no part, or an empty match
             raise ValueError(f"an empty {self.unit} in the sample id {sample_id!r}")
         return str(value)
+
+
+@dataclass(frozen=True)
+class ClusterList:
+    """The clusters of a dataset whose sample ids do not name them: `clusters.tsv`, a TSV with the
+    header `sample_id, <unit>` and one row per sample."""
+
+    unit: str
+    ids: dict[str, str]
+    """Sample id to its cluster id."""
+
+    @classmethod
+    def read(cls, text: str) -> ClusterList:
+        head, *lines = text.splitlines() or [""]
+        name, _, unit = head.partition("\t")
+        if name != "sample_id" or not unit.strip() or "\t" in unit:
+            raise ValueError("the first line must be 'sample_id', a tab and the unit")
+        ids: dict[str, str] = {}
+        for number, line in enumerate(lines, start=2):
+            parts = line.split("\t")
+            if len(parts) != 2 or not all(p.strip() for p in parts):
+                raise ValueError(f"line {number}: expected a sample id and its {unit}")
+            if parts[0] in ids:
+                raise ValueError(f"line {number}: {parts[0]!r} is listed twice")
+            ids[parts[0]] = parts[1]
+        return cls(unit, ids)
+
+    def of(self, sample_id: str) -> str:
+        """The cluster id of a sample; `ValueError` when it is not listed."""
+        if sample_id not in self.ids:
+            raise ValueError(f"no {self.unit} for the sample id {sample_id!r} in {CLUSTER_FILE}")
+        return self.ids[sample_id]
 
 
 class Samples(_Strict):
@@ -298,6 +338,7 @@ class DatasetCard(_Strict):
     """Known copies of the data; none when no copy can be described."""
     notes: list[Line] = Field(default_factory=list)
     """Facts a user should know (fixes, quirks of a copy, terms), one line each."""
+    _clusters: ClusterList | None = PrivateAttr(default=None)
 
     @model_validator(mode="after")
     def _check(self) -> DatasetCard:
@@ -332,6 +373,11 @@ class DatasetCard(_Strict):
         return self
 
     @property
+    def cluster(self) -> Cluster | ClusterList | None:
+        """The unit whose samples are not independent, from the card or `clusters.tsv`."""
+        return self.samples.cluster or self._clusters
+
+    @property
     def short_name(self) -> str:
         """The name without its organization: `IIIT5K-STR` for `tysirai/IIIT5K-STR`."""
         return self.name.split("/", 1)[1]
@@ -362,8 +408,8 @@ class DatasetCard(_Strict):
 
     @classmethod
     def load(cls, path: str | Path) -> DatasetCard:
-        """Read a card file, or `card.yaml` of a folder, with its manifests. Raises
-        `CardError`."""
+        """Read a card file, or `card.yaml` of a folder, with its manifests and its
+        `clusters.tsv`. Raises `CardError`."""
         path = Path(path)
         if path.is_dir():
             path = path / CARD_FILE
@@ -371,7 +417,16 @@ class DatasetCard(_Strict):
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise CardError([f"cannot read the card: {exc}"], str(path)) from None
-        return cls.parse(data, source=str(path), folder=path.parent)
+        card = cls.parse(data, source=str(path), folder=path.parent)
+        listed = path.with_name(CLUSTER_FILE)
+        if listed.is_file():
+            if card.samples.cluster is not None:
+                raise CardError([f"samples.cluster: the card has a {CLUSTER_FILE} too"], str(path))
+            try:
+                card._clusters = ClusterList.read(listed.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise CardError([f"{CLUSTER_FILE}: {exc}"], str(path)) from None
+        return card
 
     @classmethod
     def parse(

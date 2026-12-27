@@ -40,7 +40,7 @@ from typing import Any
 
 import numpy as np
 
-from tysirai.catalog.cards import Cluster
+from tysirai.catalog.cards import Cluster, ClusterList
 from tysirai.eval.metrics.card import card_for
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.runs.store import Run
@@ -97,7 +97,7 @@ def _cluster_index(protocol: Protocol, averaged: list[str], run: Run) -> list[An
     out: list[Any] = []
     for name in averaged:
         entry = next(d for d in protocol.datasets if d.name == name)
-        cluster: Cluster | None = dataset_card(entry.dataset).samples.cluster
+        cluster: Cluster | ClusterList | None = dataset_card(entry.dataset).cluster
         if cluster is None:
             out.append(None)
             continue

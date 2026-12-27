@@ -220,7 +220,8 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    variant are row positions. `f1_macro` does not rank a board yet. A single-label board has one
    protocol.
 12. **Clusters.** When the card of an averaged dataset names a `cluster` (several images of one
-   patient, several questions of one image), the bootstrap draws whole clusters of that dataset
+   patient, several questions of one image), or a `clusters.tsv` beside it lists one
+   ([dataset cards](dataset-cards.md), Section 8), the bootstrap draws whole clusters of that dataset
    instead of single samples, for the intervals, the rank groups and the resampled metrics of
    items 8, 9 and 11; the mean of a dataset in a resample is over the samples of the drawn
    clusters. Samples of one cluster are not independent, so the intervals of a sample bootstrap

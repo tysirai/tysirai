@@ -77,7 +77,7 @@ from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
-from tysirai.catalog.cards import Cluster, DatasetCard
+from tysirai.catalog.cards import Cluster, ClusterList, DatasetCard
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
@@ -234,7 +234,7 @@ def _datasets(
     averaged: list[str],
     cards: Callable[[str], DatasetCard],
     extra: dict[str, Any] | None = None,
-    clusters: dict[str, Cluster] | None = None,
+    clusters: dict[str, Cluster | ClusterList] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """The datasets of the protocol, in table order, with the details of their cards; the
     cluster of each dataset whose card names one goes into `clusters`."""
@@ -247,7 +247,7 @@ def _datasets(
             problems.append(f"{d.name}: {exc}")
             continue
         sizes = [card.splits[s].size for s in d.splits if s in card.splits]
-        cluster = card.samples.cluster
+        cluster = card.cluster
         if cluster is not None and clusters is not None:
             clusters[d.name] = cluster
         entries.append(
@@ -927,7 +927,7 @@ def _cluster_ids(
     chosen: list[tuple[str, Any, dict[str, Run]]],
     where: dict[str, _Part],
     averaged: list[str],
-    clusters: dict[str, Cluster],
+    clusters: dict[str, Cluster | ClusterList],
     scored: list[tuple[list[list[str]], list[Any]]],
     resampled_metric: bool,
 ) -> list[Any] | None:
@@ -1313,7 +1313,7 @@ def build_board(
     runs, skipped = _collect(stores)
     datasets: list[dict[str, Any]] = []
     problems: list[str] = []
-    clusters: dict[str, Cluster] = {}
+    clusters: dict[str, Cluster | ClusterList] = {}
     for part in parts:
         extra = {"protocol": part.ref} if spec.protocols is not None else None
         found, missing = _datasets(part.protocol, averaged, cards or dataset_card, extra, clusters)

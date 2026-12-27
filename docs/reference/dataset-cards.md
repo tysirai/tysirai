@@ -20,7 +20,7 @@ A catalog is a folder with one sub-folder per dataset, named after the dataset:
 | `license` | The terms of the data as the official source states them: `name`, `url` (where they were read), `redistribution` and `commercial` (`allowed`, `forbidden` or `unstated`), and `checked` (date). |
 | `acquire` | How to obtain the data from its official source: `access` (`open`, `request_form`, `license_agreement`, `credentialed`), `source`, `instructions`. |
 | `governance` | `status` (`active`, `deprecated`, `withdrawn`, `restricted`), `access` (`public`, `licensed`, `credentialed`, `local_only`), `allowed_uses` (for example `research`, `no_redistribution`), `personal_data`. |
-| `samples` | `id`, the rule of the stable `sample_id` (for example `{split}/{row}`), `media`, the media names and their data types, and an optional `cluster`: the `unit` whose samples are not independent (`patient`, `subject`, `slide`, `image`) and a `pattern`, a regular expression searched in the `sample_id` whose first group (or whole match) is the cluster id, for example `([0-9]+)_[0-9]+\.png$` for the patient of an NIH image. Board intervals resample whole clusters ([leaderboards](leaderboards.md), Section 4). |
+| `samples` | `id`, the rule of the stable `sample_id` (for example `{split}/{row}`), `media`, the media names and their data types, and an optional `cluster`: the `unit` whose samples are not independent (`patient`, `subject`, `slide`, `image`) and a `pattern`, a regular expression searched in the `sample_id` whose first group (or whole match) is the cluster id, for example `([0-9]+)_[0-9]+\.png$` for the patient of an NIH image; when the `sample_id` does not name the unit, the file `clusters.tsv` gives it (Section 8). Board intervals resample whole clusters ([leaderboards](leaderboards.md), Section 4). |
 | `layers` | One entry per kind of label: `level` (`sample`, `instance`, ...), semantic `type` (for example `text.labels`), `scheme` (what was annotated and how), `coverage` (share of samples with the label), `sensitive`. |
 | `splits` | One entry per split: `size` (number of samples), `official` (defined by the authors) and an optional `note`. |
 | `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format` (`parquet`, `image-folder`, `records`), `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file), or a `manifest` that lists them (Section 5). |
@@ -212,3 +212,21 @@ licenses:
 4. `python scripts/license_evidence.py verify` downloads the addresses again and says for each one
    whether it is the same, changed, missing or not reached. A changed page must be read again; it is an
    error only for a license file at a full commit SHA.
+
+## 8. Clusters that the sample id does not name
+
+The `sample_id` of a parquet or records copy is a row number (`test/17`), so no pattern finds the
+slide or the image of the sample. An optional `clusters.tsv` beside the card lists it: a header with
+`sample_id` and the unit, then one row per sample.
+
+```text
+sample_id	slide
+test/0	camelyon16_test_032
+test/1	camelyon16_test_029
+```
+
+1. It is a separate file, since the hash of a card is in the id of every run: runs made before and
+   after it was added stay on one board.
+2. It lists every sample of the splits that a board resamples; a build stops at a sample that is not
+   listed. The other splits can be left out.
+3. A card has `samples.cluster` or `clusters.tsv`, not both.

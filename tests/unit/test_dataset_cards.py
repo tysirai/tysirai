@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tysirai.catalog.cards import CARD_FILE, Cluster, DatasetCard, load_catalog
+from tysirai.catalog.cards import CARD_FILE, CLUSTER_FILE, Cluster, DatasetCard, load_catalog
 from tysirai.models.cards import CITATION_NEEDED, CardError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -312,6 +312,35 @@ def test_a_manifest_is_checked(tmp_path: Path) -> None:
     data = yaml.safe_load((folder / CARD_FILE).read_text(encoding="utf-8"))
     with pytest.raises(CardError, match="folder of the card"):
         DatasetCard.parse(data)
+
+
+def test_a_cluster_file_groups_samples_without_changing_the_card(tmp_path: Path) -> None:
+    folder = DatasetCard.parse(TOY).save(tmp_path / "Toy-STR").parent
+    plain = DatasetCard.load(folder)
+    assert plain.cluster is None
+    listed = folder / CLUSTER_FILE
+    listed.write_text("sample_id\tslide\ntest/0\ts1\ntest/1\ts1\n", encoding="utf-8")
+    card = DatasetCard.load(folder)
+    assert card.cluster is not None and card.cluster.unit == "slide"
+    assert [card.cluster.of(f"test/{i}") for i in (0, 1)] == ["s1", "s1"]
+    with pytest.raises(ValueError, match="no slide for the sample id 'test/2'"):
+        card.cluster.of("test/2")
+    assert card.model_dump(mode="json") == plain.model_dump(mode="json")  # the hash of the runs
+    for text, problem in {
+        "": "first line",
+        "sample_id\n": "first line",
+        "sample_id\tslide\ntest/0\n": "line 2",
+        "sample_id\tslide\ntest/0\t \n": "line 2",
+        "sample_id\tslide\ntest/0\ta\ntest/0\tb\n": "listed twice",
+    }.items():
+        listed.write_text(text, encoding="utf-8")
+        with pytest.raises(CardError, match=problem):
+            load_catalog(tmp_path)
+    listed.write_text("sample_id\tslide\ntest/0\ts1\n", encoding="utf-8")
+    samples = {**TOY["samples"], "cluster": {"unit": "slide", "pattern": "^x"}}  # type: ignore[dict-item]
+    DatasetCard.parse(toy(samples=samples)).save(folder)
+    with pytest.raises(CardError, match=r"samples\.cluster"):
+        DatasetCard.load(folder)
 
 
 def test_a_cluster_gives_the_id_from_the_sample_id() -> None:
