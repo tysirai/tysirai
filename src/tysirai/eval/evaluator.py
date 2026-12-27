@@ -51,7 +51,6 @@ import math
 import shutil
 import threading
 import time
-import weakref
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
@@ -89,41 +88,19 @@ class EvaluationError(RuntimeError):
     """The model and the protocol do not fit, or a model output is not what the protocol scores."""
 
 
-# the last hash of each model, with the storage and version counter of each tensor it read
-_HASHES: weakref.WeakKeyDictionary[torch.nn.Module, tuple[tuple[Any, ...], str]] = (
-    weakref.WeakKeyDictionary()
-)
-
-
 def weights_hash(model: torch.nn.Module) -> str:
     """SHA-256 of the state dict: names, dtypes, shapes and bytes, in name order.
 
-    The hash is kept on the model and computed again only when a tensor of the state dict is
-    replaced or changed in place (its version counter moves), as `load_state_dict` or an
-    optimizer step do.
+    Computed at each call: a write through `p.data` or a numpy view leaves no trace on the tensor,
+    so a kept hash could be the one of other weights.
     """
     state = sorted(model.state_dict().items())
-    # the tensor objects themselves (state_dict gives new detached views): a replaced tensor is
-    # another object, a change in place moves its version counter
-    owned = [*model.named_parameters(), *model.named_buffers()]
-    key: tuple[Any, ...] | None = None
-    if not any(t.is_inference() for _, t in owned):  # an inference tensor has no version counter
-        key = tuple(
-            (name, id(t), t.data_ptr(), t._version, t.dtype, tuple(t.shape), t.device)
-            for name, t in owned
-        ) + tuple(name for name, _ in state)
-    cached = _HASHES.get(model)
-    if key is not None and cached is not None and cached[0] == key:
-        return cached[1]
     h = hashlib.sha256()
     for name, tensor in state:
         t = tensor.detach().to("cpu").contiguous()
         h.update(f"{name}|{t.dtype}|{tuple(t.shape)}\n".encode())
         h.update(t.reshape(-1).view(torch.uint8).numpy())  # the buffer itself, no copy
-    digest = h.hexdigest()
-    if key is not None:
-        _HASHES[model] = (key, digest)
-    return digest
+    return h.hexdigest()
 
 
 def model_identity(model: GraphModel) -> dict[str, str]:

@@ -1258,29 +1258,22 @@ def test_a_label_mask_outside_its_copy_is_refused(tmp_path: Path) -> None:
         _check_masks(entry, [src], [tmp_path / "elsewhere.png"], None)  # type: ignore[arg-type]
 
 
-def test_the_weights_hash_is_kept_until_the_weights_change(monkeypatch) -> None:
-    """#486: an unchanged model is not hashed again; a change in place or a load is seen."""
-    from tysirai.eval import evaluator
-
-    model = GraphModel(GRAPH)
-    calls = {"n": 0}
-    real = evaluator.hashlib.sha256
-
-    def counting(*args: Any) -> Any:
-        calls["n"] += 1
-        return real(*args)
-
-    monkeypatch.setattr(evaluator.hashlib, "sha256", counting)
-    first = evaluator.weights_hash(model)
-    assert evaluator.weights_hash(model) == first and calls["n"] == 1
-    with torch.no_grad():
-        model.executor.state_dict()["nodes.reader.shift"].add_(1.0)
-    changed = evaluator.weights_hash(model)
-    assert changed != first and calls["n"] == 2
-    state = {k: v.clone() for k, v in model.executor.state_dict().items()}
-    state["nodes.reader.shift"].sub_(1.0)
-    model.executor.load_state_dict(state)
-    assert evaluator.weights_hash(model) == first and calls["n"] == 3
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda p: p.data.add_(1.0),
+        lambda p: p.data.copy_(p.data + 1.0),
+        lambda p: p.data.numpy().__iadd__(1.0),
+        lambda p: p.detach().numpy().__iadd__(1.0),
+    ],
+    ids=["data", "data-copy", "data-numpy", "detach-numpy"],
+)
+def test_a_write_beside_the_version_counter_is_a_new_run(env: dict[str, Any], write: Any) -> None:
+    """#754: the stored run of the old weights is not given for the changed ones."""
+    env["model"] = GraphModel(GRAPH)
+    first = run(env)
+    write(env["model"].executor.state_dict(keep_vars=True)["nodes.reader.shift"])
+    assert run(env).id != first.id
 
 
 def test_a_checked_run_is_hashed_again_only_when_a_file_changes(
