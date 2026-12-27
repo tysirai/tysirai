@@ -151,10 +151,11 @@ class _Processes:
                 with self.lock:
                     self.running.discard(process)
 
-    def end(self) -> None:
+    def end(self, terminate: bool) -> None:
+        """Start no more processes; with `terminate`, also ask the running ones to end."""
         with self.lock:
             self.ended = True
-            for process in self.running:
+            for process in self.running if terminate else ():
                 process.terminate()
 
 
@@ -200,7 +201,7 @@ def run_sweep(
         else:
             todo.append((row, seeds))
     processes, stop = _Processes(), threading.Event()
-    run = runner or processes.run
+    run = runner if runner is not None else processes.run
     free: queue.Queue[str | None] = queue.Queue()
     for device in devices:
         free.put(device)
@@ -244,14 +245,20 @@ def run_sweep(
         finally:
             free.put(device)
 
-    with ThreadPoolExecutor(max_workers=len(devices)) as pool:
-        try:
-            list(pool.map(work, todo))
-        except (KeyboardInterrupt, SystemExit) as exc:  # the pool then waits for the runs
-            stop.set()
-            if isinstance(exc, SystemExit):  # a terminal gives Ctrl+C to the runs itself
-                processes.end()
-            raise
+    def end(exc: BaseException) -> None:
+        stop.set()  # a terminal gives Ctrl+C to the runs itself: only a signal is passed on
+        processes.end(terminate=isinstance(exc, SystemExit))
+
+    try:
+        with ThreadPoolExecutor(max_workers=len(devices)) as pool:
+            try:
+                list(pool.map(work, todo))
+            except BaseException as exc:  # the pool then waits for the runs
+                end(exc)
+                raise
+    except SystemExit as exc:  # also a signal that comes while the pool waits
+        end(exc)
+        raise
     for row in rows:
         if (out / "logs" / f"{row['name']}.log").is_file():
             row["log"] = f"logs/{row['name']}.log"

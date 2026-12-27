@@ -218,8 +218,9 @@ def test_set_needs_a_field_and_a_value(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(os.name != "posix", reason="Windows has no SIGTERM for another process")
+@pytest.mark.parametrize("broken", [False, True])  # True: while the sweep ends on an error
 def test_a_signal_reaches_the_running_trainings_and_nothing_more_starts(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: bool
 ) -> None:
     code = (
         "import pathlib, sys, time\n"
@@ -234,10 +235,27 @@ def test_a_signal_reaches_the_running_trainings_and_nothing_more_starts(
     )
     monkeypatch.setattr(signals, "_may_wait", False)
     out, said = tmp_path / "out", []
+    drained = threading.Event()
+
+    def say(line: str) -> None:
+        said.append(line)
+        if broken and line.startswith(config_name({"batch_size": 4})):  # the first result
+            while not list(out.glob("*/started")):  # the other one runs
+                time.sleep(0.1)
+            raise OSError("the disk is full")
+
+    end = sweep._Processes.end
+
+    def ended(self: Any, terminate: bool) -> None:
+        end(self, terminate)
+        drained.set()
+
+    monkeypatch.setattr(sweep._Processes, "end", ended)
 
     def ask() -> None:
-        while len(list(out.glob("*/started"))) < 2:
+        while len(list(out.glob("*/started"))) < (1 if broken else 2):
             time.sleep(0.1)
+        assert not broken or drained.wait(30)
         os.kill(os.getpid(), signal.SIGTERM)
 
     before = signal.getsignal(signal.SIGTERM)
@@ -247,10 +265,16 @@ def test_a_signal_reaches_the_running_trainings_and_nothing_more_starts(
         threading.Thread(target=ask, daemon=True).start()
         file = _sweep(tmp_path, {"batch_size": [4, 8, 16, 32]})
         with pytest.raises(SystemExit) as err:
-            run_sweep(file, out, devices=["cpu", "cpu"], say=said.append)
+            run_sweep(file, out, devices=["cpu", "cpu"], say=say)
     finally:
         signal.signal(signal.SIGTERM, before)
     assert err.value.code == 143
-    assert len(list(out.glob("*/started"))) == len(list(out.glob("*/saved"))) == 2
-    assert sum("ended with the sweep" in line for line in said) == 2
+    deadline = time.monotonic() + 20  # an interrupted wait leaves the runs a moment
+    while len(list(out.glob("*/saved"))) < len(list(out.glob("*/started"))):
+        assert time.monotonic() < deadline
+        time.sleep(0.1)
+    started = len(list(out.glob("*/started")))
+    assert 1 <= started < 4 if broken else started == 2
+    if not broken:
+        assert sum("ended with the sweep" in line for line in said) == 2
     assert not any("failed" in line or "attempt 2" in line for line in said)
