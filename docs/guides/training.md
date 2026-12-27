@@ -323,7 +323,8 @@ tysirai evaluate-checkpoints runs/crnn --protocol lab/str-val@v1 --every 2 --dev
 6. No checkpoint is chosen, and the training does not stop early on these values.
 7. A run started before `graph.json` existed is read with the graph of `model/`, once its training is done or resumed. The folder of a run with `seeds` is given one `seed-<seed>/` at a time.
 8. `pairs/1` and `probe/1` recipes have no checkpoints.
-9. A checkpoint of an FSDP2 run has the same files and names (Section 3.1.1) and is read by the same code; this was not checked on a run with several GPUs. Tests: `tests/unit/test_train_progress.py`.
+9. A checkpoint of a run with adapters (Section 1.6) holds only the trained weights: the base is built again from `init`, as in a resume, checked against `adapter-base.sha256`, and the adapters are merged. A merge on another device than that of the training may round differently, so the last checkpoint and `model/` may then be two runs.
+10. A checkpoint of an FSDP2 run has the same files and names (Section 3.1.1) and is read by the same code; this was not checked on a run with several GPUs. Tests: `tests/unit/test_train_progress.py`.
 
 ## 4. Limits of this version
 

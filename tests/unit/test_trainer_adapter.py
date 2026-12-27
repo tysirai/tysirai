@@ -182,3 +182,18 @@ def test_adapters_that_do_not_fit_are_refused(tmp_path: Path) -> None:
               tmp_path / "c", data=_rows(), device="cpu")  # fmt: skip
     with pytest.raises(ValueError, match="both name"):
         _recipe(tmp_path, freeze=["backbone"])
+
+
+def test_a_checkpoint_with_adapters_loads_as_the_saved_model(tmp_path: Path) -> None:
+    import tysirai
+
+    out = tmp_path / "run"
+    folder = train(_recipe(tmp_path), out, data=_rows(), device="cpu")
+    (last,) = (out / "checkpoints").iterdir()
+    (tmp_path / "graph.json").unlink()  # the run folder has its own graph
+    read = tysirai.load(f"file://{last}").state_dict()
+    saved = GraphModel.from_pretrained(folder).state_dict()
+    assert sorted(read) == sorted(saved) and all(torch.equal(read[k], saved[k]) for k in saved)
+    (out / "adapter-base.sha256").write_text("0" * 64 + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="base weights"):
+        tysirai.load(f"file://{last}")

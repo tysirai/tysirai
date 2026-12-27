@@ -23,6 +23,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import torch
 from safetensors.torch import load_file
 
 from tysirai.core.model import CONFIG_NAME, GraphModel, UntrustedCodeError, untrusted_types
@@ -60,7 +61,11 @@ def load_checkpoint_model(folder: Path, *, trust_code: bool = False) -> GraphMod
             "Review the file, then load with trust_code=True"
         )
     recipe = Recipe.model_validate_json((out / "recipe.json").read_text(encoding="utf-8"))
-    trained = _plain(GraphModel(document), recipe, load_file(str(folder / checkpoint.WEIGHTS)))
+    weights = load_file(str(folder / checkpoint.WEIGHTS))
+    if recipe.adapter is None:
+        trained = _plain(GraphModel(document), recipe, weights)
+    else:
+        trained = _adapted(recipe, source, out, weights, trust_code)
     model = GraphModel(document)  # without the extra output of the loss
     _copy_nodes(trained.executor, model.executor)
     known = not (out / "data-in-code").exists()
@@ -69,6 +74,33 @@ def load_checkpoint_model(folder: Path, *, trust_code: bool = False) -> GraphMod
         "training": training_record(recipe, out) if known else None,
     }
     return model.eval()
+
+
+def _adapted(
+    recipe: Recipe, graph: Path, out: Path, weights: dict[str, Any], trust_code: bool
+) -> GraphModel:
+    """The model of a checkpoint that holds the adapters only: the base is built again from
+    `init` and checked against the hash the run recorded, as a resume does, then the adapters
+    are merged into it."""
+    from tysirai.train import trainer
+
+    adapter = recipe.adapter
+    assert adapter is not None
+    if recipe.init != "loaded":  # the recipe may name its graph relative to another folder
+        recipe = recipe.model_copy(update={"model": str(graph)})
+    with torch.random.fork_rng(devices=[]):  # the seed of the run draws the base
+        model, _ = trainer._model(recipe, trust_code)
+        trainer._adapt(model, adapter)
+    base = trainer._base_hash(model, trainer._trained(model))
+    if (out / "adapter-base.sha256").read_text(encoding="utf-8").strip() != base:
+        raise ValueError(
+            f"{out.name}: the base weights (init) changed since the run started, so its "
+            "adapters do not fit them; restore them"
+        )
+    if unknown := model.load_state_dict(weights, strict=False).unexpected_keys:
+        raise ValueError(f"{out.name}: weights the model does not have: {unknown[:5]}")
+    trainer._merge(model)
+    return model
 
 
 def _not_validation(protocol: Any) -> list[str]:
