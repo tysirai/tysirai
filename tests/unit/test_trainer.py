@@ -165,6 +165,68 @@ def test_train_json_records_the_code_of_each_attempt(
     assert len(record["attempts"]) == 1 and record["code"]["dirty"] is False
 
 
+def test_the_end_of_each_attempt_is_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train import attempts, trainer
+
+    recipe, out = _recipe(tmp_path, steps=6, checkpoint_every=100), tmp_path / "run"
+    train(recipe, out, data=_data(), device="cpu", stop_after=2)
+    finite = math.isfinite
+
+    def fails(at: BaseException) -> None:
+        calls = iter([True])
+
+        def check(value: float) -> bool:
+            if next(calls, False):
+                return finite(value)
+            raise at
+
+        monkeypatch.setattr(trainer.math, "isfinite", check)
+        with pytest.raises(type(at)):
+            train(recipe, out, data=_data(), device="cpu", resume=True)
+        monkeypatch.setattr(trainer.math, "isfinite", finite)
+
+    fails(RuntimeError("cannot read /home/me/secret\nsecond line"))
+    fails(SystemExit(143))
+    with (out / attempts.FILE).open("a", encoding="utf-8") as f:  # a killed attempt, cut line
+        f.write(json.dumps({"started": "2026-12-27T00:00:00+00:00", "code": {}}) + '\n{"fini')
+    said: list[str] = []
+    train(recipe, out, data=_data(), device="cpu", resume=True, progress=said.append)
+
+    made = attempts.read(out)
+    assert [a["state"] for a in made] == ["stopped", "failed", "cancelled", "unknown", "done"]
+    assert [(a["from_step"], a["step"]) for a in made if "step" in a] == [
+        (0, 2),
+        (2, 3),
+        (2, 3),
+        (2, 6),
+    ]
+    assert made[1]["error"] == {"type": "RuntimeError", "message": "cannot read /home/me/secret"}
+    assert "second line" in (out / attempts.ERROR_FILE).read_text(encoding="utf-8")
+    assert any(line.startswith("last attempt: unknown") for line in said)
+    text = (out / "train.json").read_text(encoding="utf-8")
+    assert "secret" not in text  # published: the type of the error only
+    published = json.loads(text)["attempts"]
+    assert [a["state"] for a in published] == [a["state"] for a in made]
+    assert published[1]["error"] == "RuntimeError"
+
+
+def test_a_failure_before_the_first_step_is_recorded_and_can_start_again(tmp_path: Path) -> None:
+    from tysirai.train import attempts
+
+    recipe, out = _recipe(tmp_path, steps=2), tmp_path / "run"
+    graph = tmp_path / "graph.json"
+    text = graph.read_text(encoding="utf-8")
+    graph.write_text("{", encoding="utf-8")
+    with pytest.raises(Exception):  # noqa: B017
+        train(recipe, out, data=_data(), device="cpu")
+    assert attempts.read(out)[0]["state"] == "failed"
+    graph.write_text(text, encoding="utf-8")
+    train(recipe, out, data=_data(), device="cpu")  # no resume: the folder holds no run
+    assert [a["state"] for a in attempts.read(out)] == ["failed", "done"]
+
+
 def test_resume_refuses_a_changed_graph_file(tmp_path: Path) -> None:
     recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
     out = tmp_path / "run"

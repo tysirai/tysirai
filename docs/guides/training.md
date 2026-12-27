@@ -152,7 +152,9 @@ freeze: [backbone]                  # graph nodes whose weights are not trained
 | `log.jsonl` | one line per step: `step`, `loss`, `lr` |
 | `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several), read with `weights_only=True` |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
-| `train.json` | model source, steps, framework version, environment (with the full list of `packages`), the code (`code`: git commit and `dirty`, `null` for a wheel) and the start time and code of each attempt (`attempts`); for a graph file, its git blob id (`graph_blob`) |
+| `train.json` | model source, steps, framework version, environment (with the full list of `packages`), the code (`code`: git commit and `dirty`, `null` for a wheel) and `attempts`: the start time, the code and the end of each attempt, with the type of an error and not its text; for a graph file, its git blob id (`graph_blob`) |
+| `attempts.jsonl` | two lines per attempt: its start (`started`, `code`) and its end (`finished`, `state`, `from_step`, `step`). `state` is `done`, `stopped` (`--stop-after`), `cancelled` (Ctrl+C, SIGTERM, SIGHUP) or `failed`, with `error`: the type and first line of the exception. An attempt without an end was killed (out of memory, power loss). `--resume` prints how the last attempt ended |
+| `error.txt` | the traceback of each failed attempt; it can hold local paths, so do not publish it |
 | `graph.blob` | the git blob id of the graph file when the run started; a resume after the file changed is refused |
 | `ids.json` | the sha256 of each `ids` file the run reads, when the run started; a resume after a list changed is refused. `train.json` gives them as `ids` |
 | `val.jsonl` | with validation splits, one line per epoch: `epoch`, `step`, `n` and the metrics of Section 1.3, item 5; a checkpoint is written after each of these epochs |

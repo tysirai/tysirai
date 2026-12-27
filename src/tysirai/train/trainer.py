@@ -13,8 +13,8 @@ output folder holds:
 5. `train.json`: the model source, the framework version, the environment and the code
    (`code`: the git commit and whether the source was changed, `null` for a wheel); for a
    graph file, also its git blob id (`graph_blob`), so the run can be tied to the file at a
-   commit. `attempts` gives the start time and the code of each attempt of a resumed run,
-   kept in `attempts.jsonl` until the run ends;
+   commit. `attempts` gives the start, the code and the end of each attempt of the run, from
+   `attempts.jsonl` (`tysirai.train.attempts`); `error.txt` has the traceback of a failure;
 6. `graph.blob`: that blob id (`hosted:<name>` for a hosted model), written when the run
    starts, so a resume after the graph file changed, or now resolves to another source, is
    refused;
@@ -69,7 +69,7 @@ from safetensors.torch import load_file
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
-from tysirai.train import checkpoint
+from tysirai.train import attempts, checkpoint
 from tysirai.train.losses import counted, make_loss, target_filter
 from tysirai.train.recipe import Pretrained, Recipe, TrainSplit, val_on_test
 
@@ -103,7 +103,40 @@ def train(
     is trained by `train_pairs`; `seed` replaces its seed. A `probe/1` recipe
     (`tysirai.train.probe`) is fitted by `fit_probe`. `track="mlflow"` also logs the curves
     to MLflow (`tysirai.hosts.mlflow_tracker`), for a `recipe/1` recipe.
+
+    The end of a `recipe/1` run (done, stopped, cancelled or failed, with the error) is recorded
+    in `attempts.jsonl` of its folder.
     """
+    attempt = attempts.Attempt()
+    try:
+        folder = _train(
+            recipe, out, attempt, resume=resume, device=device, data=data, val_data=val_data,
+            stop_after=stop_after, trust_code=trust_code, progress=progress, seed=seed,
+            track=track,
+        )  # fmt: skip
+    except BaseException as exc:
+        attempt.end(exc)
+        raise
+    attempt.end()
+    return folder
+
+
+def _train(
+    recipe: Recipe | str | Path,
+    out: str | Path,
+    attempt: attempts.Attempt,
+    *,
+    resume: bool,
+    device: str | None,
+    data: Any,
+    val_data: Any,
+    stop_after: int | None,
+    trust_code: bool,
+    progress: Callable[[str], None] | None,
+    seed: int | None,
+    track: str | None,
+) -> Path:
+    """`train`, which records how `attempt` ends."""
     if track not in (None, "mlflow"):
         raise TrainingError(f"track: expected mlflow, got {track!r}")
     if track is not None:  # checked before any file of the run is written
@@ -199,7 +232,9 @@ def train(
         )
     micro = recipe.batch_size // (device_batch * world)  # batches accumulated per step
     ckpt_dir = out / "checkpoints"
-    if out.exists() and any(out.iterdir()) and not resume:
+    # the record of an attempt that failed before it wrote anything else is not a run
+    records = {attempts.FILE, attempts.ERROR_FILE}
+    if not resume and out.exists() and any(p.name not in records for p in out.iterdir()):
         raise TrainingError(f"{out} is not empty; give another folder or resume=True")
     accelerator.wait_for_everyone()  # every process checked the folder before anything is written
     saved = out / "recipe.json"
@@ -216,6 +251,18 @@ def train(
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
     out.mkdir(parents=True, exist_ok=True)
+    if main:
+        from tysirai.runs.provenance import code
+
+        if earlier := attempts.read(out):
+            previous = earlier[-1]
+            at = f" at step {previous['step']}" if "step" in previous else ""
+            error = previous.get("error")
+            why = f": {error['type']}: {error['message']}" if error else ""
+            if previous["state"] == "unknown":
+                why = ": it has no recorded end (killed, or an older version)"
+            say(f"last attempt: {previous['state']}{at}{why}")
+        attempt.start(out, code())  # the code of each attempt (#697) and its end (#736)
 
     torch.manual_seed(recipe.seed)
     restoring = resume and checkpoint.latest(ckpt_dir) is not None
@@ -224,17 +271,6 @@ def train(
     with accelerator.main_process_first():
         model, blob = _model(recipe, trust_code, pretrained=not restoring)
     drawn_file = out / "init_drawn.json"  # kept for train.json, also across a resume
-    if main:  # the code of each attempt (#697); a start from step 0 drops the earlier ones
-        from datetime import UTC, datetime
-
-        from tysirai.runs.provenance import code
-
-        attempts = out / "attempts.jsonl"
-        if not restoring:
-            attempts.unlink(missing_ok=True)
-        started = datetime.now(UTC).isoformat(timespec="seconds")
-        with attempts.open("a", encoding="utf-8", newline="\n") as attempt_log:
-            attempt_log.write(json.dumps({"started": started, "code": code()}) + "\n")
     if main and not restoring:
         drawn_file.unlink(missing_ok=True)  # the counts of an earlier failed attempt
         if (drawn := getattr(model, "init_drawn", None)) is not None:
@@ -330,6 +366,7 @@ def train(
         dump = json.dumps(recipe.model_dump(mode="json", by_alias=True), indent=2)
         tmp.write_text(dump + "\n", encoding="utf-8")
         os.replace(tmp, saved)
+    attempt.begin(step)
     end = total if stop_after is None else min(total, step + stop_after)
     model.train()
     order_epoch, order = -1, torch.empty(0, dtype=torch.long)
@@ -410,6 +447,7 @@ def train(
                 schedule.step()
                 optimizer.zero_grad()
                 step += 1
+                attempt.step = step
                 if lines is not None:
                     lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
                     lines.flush()
@@ -468,6 +506,7 @@ def train(
                     accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
                     say(f"step {step}: loss {value:.4f}")
         if step < total:
+            attempt.state = "stopped"
             say(f"stopped at step {step} of {total}; resume to continue")
             return out
         _check_finite(inner, step, accelerator)  # every process, before any of them waits
@@ -1189,9 +1228,8 @@ def _finish(
         "environment": environment(str(device)),
         "code": code(),
     }
-    if (attempts := out / "attempts.jsonl").is_file():
-        lines = attempts.read_text(encoding="utf-8").splitlines()
-        record["attempts"] = [json.loads(line) for line in lines if line.strip()]
+    if made := attempts.published(out, total):
+        record["attempts"] = made
     if (drawn_file := out / "init_drawn.json").is_file():
         record["init_drawn"] = json.loads(drawn_file.read_text(encoding="utf-8"))
     if recipe.epochs is not None:
