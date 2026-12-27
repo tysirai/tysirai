@@ -442,3 +442,27 @@ def test_srn_tokenizer_keeps_the_literal_end_class_as_dtr() -> None:
     )
     logits = torch.nn.functional.one_hot(torch.tensor([[0, 37, 1, 36, 2]]), 38).float()
     assert node(logits=logits)["labels"] == ["0[s]1"]  # stopped by class 36 only
+
+
+@pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
+def test_image_processor_2_gives_the_dtype_of_the_model(dtype: torch.dtype) -> None:
+    from importlib.resources import files
+
+    images = torch.randint(0, 256, (2, 3, 40, 90), dtype=torch.uint8)
+    args = {"image_size": [32, 100], "channels_size": 1}
+    first = REGISTRY.resolve("str.ImageProcessor@1").build(args)
+    second = REGISTRY.resolve("str.ImageProcessor@2").build(args)
+    assert second.state_dict() == {}  # nothing new in the model files
+    expected = first(images=images)["pixels"]
+    assert torch.equal(second(images=images)["pixels"], expected)  # float32 as version 1
+    pixels = second.to(dtype)(images=images)["pixels"]
+    assert pixels.dtype == dtype and torch.equal(pixels, expected.to(dtype))
+    assert first.to(dtype)(images=images)["pixels"].dtype == torch.float32  # @1 unchanged
+    doc = json.loads(files("tysirai.packs.str").joinpath("graphs/pbbn-p4b2-ctc.json").read_text())
+    graph = doc.get("graph", doc)
+    for node in graph["nodes"].values():
+        if node["type"] == "str.ImageProcessor@1":
+            node["type"] = "str.ImageProcessor@2"
+    model = GraphModel(doc).eval().to(dtype)
+    with torch.no_grad():
+        assert len(model(images=images)["text:labels"]) == 2

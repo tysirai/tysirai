@@ -68,7 +68,9 @@ class ImageProcessor(Node):
     channel (for example the CLIP statistics). `resize_method="bilinear_cv2"` resizes the 8-bit
     image as OpenCV's `INTER_LINEAR` does (half-pixel centres, no antialiasing; the pipelines of
     MMOCR), computed with torch and rounded to 8 bits; it can differ from OpenCV's fixed-point
-    result by one grey level. The output is on the device of the input.
+    result by one grey level. The output is float32, on the device of the input; a model moved
+    to half precision with `.to(dtype)` runs under `torch.autocast`, or with
+    `str.ImageProcessor@2`.
 
     Differences from DTR: DTR given a 4D batch tensor processed only its first image; this
     node processes every image of the batch. DTR's `padding` argument was never applied and
@@ -169,3 +171,20 @@ class ImageProcessor(Node):
                 x = x.sub_(mean).div_(std)
             out.append(x)
         return {"pixels": torch.stack(out).to(device)}
+
+
+@register_node("str.ImageProcessor@2", roles={"processor": "resize"})
+class ImageProcessorDtype(ImageProcessor):
+    """`str.ImageProcessor@1` whose output follows the dtype of the model: after
+    `model.to(torch.float16)` or `.to(torch.bfloat16)` the pixels are given in that dtype, so
+    the next node reads the dtype of its weights. The images are processed in float32 as in
+    version 1, then cast."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # moved by `.to(dtype)` with the weights; not saved, so the model files do not change
+        self.register_buffer("dtype_of_model", torch.zeros(0), persistent=False)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        pixels = super().forward(**inputs)["pixels"]
+        return {"pixels": pixels.to(self.dtype_of_model.dtype)}

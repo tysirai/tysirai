@@ -29,7 +29,7 @@ from tysirai.packs.str.nodes.moran import CustomASRNModel, CustomMORNModel
 from tysirai.packs.str.nodes.parseq import PARSeqModel, PARSeqTokenizer
 from tysirai.packs.str.nodes.pbbn import PBBN
 from tysirai.packs.str.nodes.prediction import TextRecognitionAttentionModel
-from tysirai.packs.str.nodes.processing import ImageProcessor
+from tysirai.packs.str.nodes.processing import ImageProcessor, ImageProcessorDtype
 from tysirai.packs.str.nodes.sequence import BiLSTMModel
 from tysirai.packs.str.nodes.srn import SRNDecoder, TransformerEncoderv1
 from tysirai.packs.str.nodes.tokenizers import (
@@ -65,6 +65,7 @@ __all__ = [
     "DANTokenizer",
     "DTDModel",
     "ImageProcessor",
+    "ImageProcessorDtype",
     "MAEEncoderModel",
     "MAERecModel",
     "MAERecTokenizer",

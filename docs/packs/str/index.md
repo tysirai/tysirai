@@ -21,6 +21,7 @@ Ports are listed in the order of DTR's positional routing. `B` is the batch.
 | Type | Inputs | Outputs | Arguments |
 |---|---|---|---|
 | `str.ImageProcessor@1` | `images (B, C_in, H_in, W_in)` | `pixels (B, C, H, W)` [image] | `image_size` (height, width), `channels_size` (1 or 3), `normalize` (mean, std), each a number or one number per channel, or none, `resize_method` (`bilinear`, `nearest`, `bicubic`, `lanczos`, `bilinear_cv2`; default `bilinear`), `channel_order` (`rgb` or `bgr`; default `rgb`) |
+| `str.ImageProcessor@2` | as `@1` | `pixels (B, C, H, W)` [image], in the dtype of the model | as `@1`; after `model.to(torch.float16)` or `.to(torch.bfloat16)` the pixels are given in that dtype (`@1` always gives float32: use `torch.autocast` with it) |
 | `str.CustomCNNv1@1` | `images (B, C, H, W)` | `features (B, D, h, w)` [features] | `nc`, `nh` (unused), `leakyRelu` (default false) |
 | `str.VGGModel@1` | `images (B, C, H, W)` | `features (B, D, h, w)` [features] | `variant` (`DTRB` only), `input_channel` (1), `output_channel` (512) |
 | `str.ResNetModel@1` | `images (B, C, H, W)` | `features (B, ...)` [features] | `variant` (`DTRB` or `ASTER`), `input_channel` (1), `output_channel` (512, `DTRB`), `n_group` (1, unused), `with_lstm` (false, `ASTER`) |
