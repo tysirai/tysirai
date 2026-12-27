@@ -62,7 +62,9 @@ A run is identified by a hash of:
 The device, the batch size and the machine are recorded but not hashed: the same evaluation
 made on another machine has the same id. When the store already has a run with that id,
 `evaluate` returns it without running the model again, and says so when the device or the
-batch size asked differ from those of the run. A run made in shards lists the settings, the
+batch size asked differ from those of the run, or the `torch.autocast` around the call. The
+settings also record the precision: `dtype`, the dtypes of the weights, and `autocast`, the dtype
+of the autocast or `null`; on a GPU `bfloat16` can change some predictions. A run made in shards lists the settings, the
 environment and the code of each shard in `shards`. A run that was interrupted and resumed
 lists the start, the settings, the environment and the code of each attempt in `attempts`,
 and `evaluate` prints a warning when the attempts used different settings (a model whose
@@ -326,7 +328,7 @@ tysirai compare 0f3a9c2b1d4e5f60 7b8c9d0e1f2a3b4c 5d6e7f8091a2b3c4 --latex compa
    text metric scores it), and a classification metric fills it as its card says.
 7. `differences` lists the versions and settings that are not the same in all the runs, with the
    values of each run: the version of TysirAI, the limit, the metric card, the overrides and
-   oracles of the model, the device and batch size, the commit and `dirty`, Python, the system,
+   oracles of the model, the device, batch size, dtype and autocast, the commit and `dirty`, Python, the system,
    the GPU and its runtime, and the packages. The command also names them in a note on stderr.
    They refuse nothing and change no number: you decide whether a difference matters. A run
    made in shards or in several attempts can have several values. A value that a record does not

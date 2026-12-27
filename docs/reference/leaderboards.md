@@ -96,7 +96,7 @@ build fails, the skipped runs are listed with the reasons.
 `board.json` has the schema `board-results/2` (version 1 had no statistics). A row of
 `results.jsonl` holds: `ranked`, `rank`, `rank_group`, `ci` (Section 4; `rank` and `rank_group`
 are null for a row that is not ranked, item 15), `model`, `version`, `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
-version that made the run), `revision` (the host revision of the model), `primary`, `average`
+version that made the run), `made_with` (what the runs were made with, below), `revision` (the host revision of the model), `primary`, `average`
 (each metric over the averaged datasets, with the weights of the aggregation), `groups` (the group averages of the protocol; on a board with `protocols`, per protocol name the mean of its averaged datasets),
 `datasets` (per dataset: `n`, each metric, and the groups the run scored: `mae_by_group`, `mae_by_layer`), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
 FLOPs and the counter that measured them), and from the model card: `task`, `type` (the model
@@ -110,6 +110,16 @@ when every training dataset is a declared part, such as the `train` part of the 
 benchmark, which the evaluator keeps apart by sample ids. It is `null` (unknown) otherwise: the
 card is undisclosed, a training dataset has another name and may hold the test images, or the
 `leak_check` of a run is `unknown` ([evaluation](../guides/evaluation.md), section 1).
+
+`made_with` lists what changes predictions and is not in the run id: `device` (the type, for
+example `cuda`), `torch`, `precision` (the dtype of the weights, and the `torch.autocast` if there
+was one) and `tysirai`, and the git `commit` of the code. Each is a list, since a run made in
+shards or in several attempts can have several values; `null` means that a run does not record
+it (an installed package has no commit, and runs up to v0.1.7 have no precision).
+`made_with` of `board.json` lists the values of `tysirai`, `torch`, `device` and `precision` that
+are not the same in all the rows, and is empty when they are. The Space shows the values of a
+row in its last column, and the differences above the table. Boards built before v0.1.8 have
+neither.
 
 `board.json` lists in `datasets` every dataset of the protocol, in table order, with the
 details of its dataset card: `name` (the column), `card` (the pinned card, for example
@@ -270,7 +280,7 @@ snapshot tag, so a new snapshot appears without a change of code. Its tabs:
 1. **Leaderboard**: the ranked rows, with the rank group and the 95% interval of the average
    (boards built with `board-results/2`), the model type (with a selector that shows one type
    in every tab, when the board has more than one), the group averages, 1 - NED, parameters, FLOPs, size,
-   year, paper and license; "Show every test set" adds one column per dataset, whose header
+   year, paper, license and what the runs were made with; "Show every test set" adds one column per dataset, whose header
    links to the dataset card.
 2. **Per dataset**: the models ranked on one test set, with the sample count, the board rank
    and a link to the dataset card. On the age board, also the MAE by group of the test set,

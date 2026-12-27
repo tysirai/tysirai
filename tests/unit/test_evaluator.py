@@ -374,6 +374,17 @@ def test_a_text_prediction_file_gives_the_metrics_of_its_run(
         assert scored.record["scored_from_file"]["datasets"][d.name]["missing"] == 1
 
 
+def test_a_run_records_its_precision(env: dict[str, Any]) -> None:
+    """#787: the dtype and the autocast change predictions and are not in the run id."""
+    seen: list[str] = []
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        made = run(env)
+    settings = made.record["settings"]
+    assert settings["dtype"] == ["float32"] and settings["autocast"] == "bfloat16"
+    assert run(env, progress=seen.append).id == made.id  # reused, and the difference is said
+    assert any("made with autocast bfloat16; this call runs with autocast None" in m for m in seen)
+
+
 def test_a_run_made_in_one_attempt_lists_no_attempts(env: dict[str, Any]) -> None:
     assert "attempts" not in run(env).record
 

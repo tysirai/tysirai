@@ -14,7 +14,16 @@ from importlib.metadata import PackageNotFoundError, requires, version
 from pathlib import Path
 from typing import Any
 
-__all__ = ["code", "dependencies", "environment", "packages", "run_codes"]
+__all__ = [
+    "autocast",
+    "code",
+    "dependencies",
+    "environment",
+    "packages",
+    "precision",
+    "run_codes",
+    "run_parts",
+]
 
 LIBRARIES = ("tysirai", "torch", "torchvision", "pillow", "timm", "datasets", "rapidfuzz", "numpy")
 
@@ -102,6 +111,30 @@ def environment(device: str) -> dict[str, Any]:
     return record
 
 
+def _dtype(dtype: Any) -> str:
+    return str(dtype).removeprefix("torch.")
+
+
+def autocast(device: str) -> str | None:
+    """The dtype of the `torch.autocast` this thread runs under on `device`; `None` without."""
+    import torch
+
+    kind = torch.device(device).type
+    return _dtype(torch.get_autocast_dtype(kind)) if torch.is_autocast_enabled(kind) else None
+
+
+def precision(model: Any, device: str) -> dict[str, Any]:
+    """What changes predictions and is not in the run id (#787): `dtype`, the dtypes of the
+    parameters of `model` and the `dtype` argument of the nodes that load their own weights
+    (else of its floating-point buffers), and `autocast`."""
+    found = {_dtype(p.dtype) for p in model.parameters()}
+    found |= {  # an ONNX detector has a size and no `dtype`
+        str(m.dtype) for m in model.modules() if hasattr(m, "external_size") and hasattr(m, "dtype")
+    }
+    found = found or {_dtype(b.dtype) for b in model.buffers() if b.is_floating_point()}
+    return {"dtype": sorted(found), "autocast": autocast(device)}
+
+
 def code() -> dict[str, Any]:
     """The code that runs: `commit` and `dirty` (a changed source of the package) when it runs
     from a git checkout, both `None` for an installed wheel. Read at each call: a long process
@@ -129,6 +162,12 @@ def code() -> dict[str, Any]:
     commit = ask("rev-parse", "HEAD")
     changes = ask("status", "--porcelain", "--", ".")  # an untracked source file is a change too
     return {"commit": commit, "dirty": None if changes is None else bool(changes)}
+
+
+def run_parts(record: dict[str, Any]) -> list[dict[str, Any]]:
+    """The parts of a run record that have their own `settings`, `environment` and `code`: its
+    shards or its attempts, or the record itself (one piece, or older)."""
+    return record.get("shards") or record.get("attempts") or [record]
 
 
 def run_codes(record: dict[str, Any]) -> list[dict[str, Any]]:

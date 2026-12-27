@@ -163,7 +163,7 @@ def differences(runs: Sequence[Run], metric: str) -> list[dict[str, Any]]:
         "oracles": [[r.get("oracles")] for r in records],
     }
     for section, keys in {
-        "settings": ("device", "batch_size"),
+        "settings": ("device", "batch_size", "dtype", "autocast"),
         "code": ("commit", "dirty"),
     }.items():
         for key in keys:

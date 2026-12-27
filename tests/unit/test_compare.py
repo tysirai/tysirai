@@ -172,7 +172,12 @@ def test_the_service_names_the_problem(tmp_path: Any, monkeypatch: pytest.Monkey
 
 def _made(batch: int = 64, commit: str = "aaa", **more: Any) -> dict[str, Any]:
     return {
-        "settings": {"device": "cpu", "batch_size": batch},
+        "settings": {
+            "device": "cpu",
+            "batch_size": batch,
+            "dtype": ["float32"],
+            "autocast": None,
+        },
         "code": {"commit": commit, "dirty": False},
         "environment": {
             "python": "3.12.1",

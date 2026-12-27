@@ -79,7 +79,7 @@ from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import RecordFile, count_records, score_records
 from tysirai.nodes import oracle
 from tysirai.runs.plugins import changed, plugins
-from tysirai.runs.provenance import code, environment, run_codes
+from tysirai.runs.provenance import autocast, code, environment, precision, run_codes
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
 __all__ = ["EvaluationError", "evaluate", "model_identity"]
@@ -1178,6 +1178,13 @@ def _reused(
                 f"{stored.get('batch_size')}; this call asked for {device} and {batch_size}"
             )
             return
+        now = autocast(device)
+        if stored.get("autocast", now) != now:  # older runs do not record it
+            say(
+                f"note: run {rid} was made with autocast {stored['autocast']}; this call runs "
+                f"with autocast {now}"
+            )
+            return
 
 
 def _warn_code(rid: str, existing: Run, say: Callable[[str], None]) -> None:
@@ -1253,6 +1260,7 @@ def _evaluate_into(
         for name in protocol.metrics
     }
     used = {"plugins": outside} if outside else {}  # not hashed, as the code
+    settings = {"device": device, "batch_size": batch_size, **precision(model, device)}
     work = store.partial(rid)
     if shard is not None:  # each shard may run elsewhere: its own settings go in the run (#475)
         own = work / "shards" / f"{shard[0]}-of-{shard[1]}"
@@ -1263,13 +1271,13 @@ def _evaluate_into(
             write_json(
                 own / "settings.json",
                 {
-                    "shard": shard[0], "settings": {"device": device, "batch_size": batch_size},
+                    "shard": shard[0], "settings": settings,
                     "environment": environment(device), "code": code(), **used,
                 },
             )  # fmt: skip
     else:  # a whole run may resume on another device: each attempt goes in the record (#475)
         work.mkdir(parents=True, exist_ok=True)
-        attempt = {"started": started, "settings": {"device": device, "batch_size": batch_size},
+        attempt = {"started": started, "settings": settings,
                    "environment": environment(device), "code": code(), **used}  # fmt: skip
         with (work / "attempts.jsonl").open("a", encoding="utf-8") as out:
             out.write(json.dumps(attempt) + "\n")
@@ -1446,7 +1454,7 @@ def _evaluate_into(
         "protocol": protocol.ref,
         "catalog": catalog,  # not hashed: the card hashes of the identity fix the data
         "catalog_revision": revision,
-        "settings": {"device": device, "batch_size": batch_size},
+        "settings": settings,
         "metric_cards": metric_cards,  # not hashed: the ids of the published runs stay
         **({"shards": shards} if shards else {}),  # the call above only completed the run
         **({"attempts": attempts} if len(attempts) > 1 else {}),  # a resumed whole run

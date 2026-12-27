@@ -50,9 +50,10 @@ that is a test dataset of the board without a declared benchmark part (`test_ove
 Each row has the percentile bootstrap interval of its primary value (`ci`, [low, high]) and
 a rank group (`rank_group`): rows whose paired difference with the first row of the group is
 not significant share it (`tysirai.eval.stats`). Both are computed from the
-per-sample scores of the predictions, with the seed of the specification.
+per-sample scores of the predictions, with the seed of the specification. `made_with` of a row
+says what its runs were made with, and that of `board.json` what differs between the rows.
 
-The files hold no time, path or machine: the same runs give the same files.
+The files hold no time, path or name of a machine: the same runs give the same files.
 
 Built on: the run store, the protocol, the model cards, the hosts and `tysirai.eval.stats`.
 """
@@ -66,7 +67,7 @@ import os
 import re
 import shutil
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -97,7 +98,7 @@ from tysirai.eval.stats import (
 )
 from tysirai.models.cards import ModelCard
 from tysirai.runs.leaderboard.spec import BoardError, BoardProtocol, BoardSpec
-from tysirai.runs.provenance import run_codes
+from tysirai.runs.provenance import run_codes, run_parts
 from tysirai.runs.store import Run, RunError, RunStore, canonical_hash
 
 __all__ = [
@@ -309,11 +310,13 @@ class _Complexity(_Section):
     flops_counter: str | None = None
 
 
-class _Shard(_Section):
+class _RunPart(_Section):
     code: dict[str, Any] | None = None
+    settings: dict[str, Any] | None = None
+    environment: dict[str, Any] | None = None
 
 
-class _Record(_Section):
+class _Record(_RunPart):
     """The fields of a run record that the board build reads, with their types; `check_run`
     has already checked `identity` and `files` as mappings."""
 
@@ -326,8 +329,8 @@ class _Record(_Section):
     complexity: _Complexity | None = None
     leak_check: dict[str, dict[str, Any]] | None = None
     metric_cards: dict[str, str] | None = None
-    code: dict[str, Any] | None = None
-    shards: list[_Shard] | None = None
+    shards: list[_RunPart] | None = None
+    attempts: list[_RunPart] | None = None
 
 
 def _check_record(record: dict[str, Any], models: Sequence[dict[str, Any]] = ()) -> None:
@@ -484,6 +487,7 @@ def _row(
         "version": version,
         "run": first.id if single else {p.ref: runs[p.ref].id for p in parts},
         "tysirai": first.record["identity"].get("tysirai"),
+        "made_with": _made_with(list(runs.values())),
         "revision": model.revision,
         "primary": average[spec.primary.metric],
         "average": average,
@@ -506,6 +510,46 @@ def _row(
         "licenses": card.licenses.model_dump(mode="json"),
         **_training(card, parts, list(runs.values())),
     }
+
+
+def _made_with(runs: Sequence[Run]) -> dict[str, list[str | None]]:
+    """What the runs of a row were made with, for what changes predictions and is not in the
+    run id (#787), and the commit: every value of each field, `None` when a run does not
+    record it (an installed package has no commit; older runs have no precision)."""
+
+    def values(part: dict[str, Any]) -> dict[str, Any]:
+        settings, environment = part.get("settings") or {}, part.get("environment") or {}
+        device, dtypes = settings.get("device"), settings.get("dtype")
+        cast = settings.get("autocast")
+        return {
+            "device": str(device).partition(":")[0] if device else None,
+            "torch": (environment.get("libraries") or {}).get("torch"),
+            "precision": "+".join(dtypes) + (f", autocast {cast}" if cast else "")
+            if dtypes
+            else None,
+            "commit": (part.get("code") or {}).get("commit"),
+        }
+
+    parts = [values(p) for run in runs for p in run_parts(run.record)]
+    return {
+        "tysirai": _distinct(r.record["identity"].get("tysirai") for r in runs),
+        **{key: _distinct(p[key] for p in parts) for key in parts[0]},
+    }
+
+
+def _distinct(values: Iterable[str | None]) -> list[str | None]:
+    """The different values, sorted, `None` last."""
+    return sorted(set(values), key=lambda v: (v is None, v or ""))
+
+
+def _mixed(rows: Sequence[dict[str, Any]]) -> dict[str, list[str | None]]:
+    """The versions, devices and precisions that are not the same in all the rows; the commits
+    stay in the rows."""
+    found = {
+        key: _distinct(v for r in rows for v in r["made_with"][key])
+        for key in ("tysirai", "torch", "device", "precision")
+    }
+    return {key: values for key, values in found.items() if len(values) > 1}
 
 
 def _training(card: ModelCard, parts: list[_Part], runs: Sequence[Run] = ()) -> dict[str, Any]:
@@ -1434,6 +1478,7 @@ def build_board(
             ),
             "averaged": averaged,
             "datasets": datasets,
+            "made_with": _mixed(rows),
             "statistics": {
                 "method": (_RESAMPLED[family][2] if resampled_metric else STATISTICS_METHOD)
                 + METHOD_NOTE,

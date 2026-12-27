@@ -253,6 +253,47 @@ def test_a_run_with_a_shard_of_changed_source_files_is_refused(
         build(env, env["tmp"] / "board")
 
 
+def test_a_row_says_what_its_run_was_made_with(env: dict[str, Any]) -> None:  # noqa: F811
+    """#787: the device, precision, versions and commit; `board.json` lists what differs."""
+    import torch
+
+    as_published(env)
+    made = run(env)
+    (row,) = build(env, env["tmp"] / "board").rows
+    assert row["made_with"] == {
+        "tysirai": [made.record["identity"]["tysirai"]],
+        "device": ["cpu"],
+        "torch": [torch.__version__],
+        "precision": ["float32"],
+        "commit": [made.record["code"]["commit"]],
+    }
+    board = json.loads((env["tmp"] / "board" / "board.json").read_text(encoding="utf-8"))
+    assert board["made_with"] == {}
+
+
+def test_what_differs_between_the_rows() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard.build import _made_with, _mixed
+
+    def of(*parts: dict[str, Any], key: str = "attempts") -> Any:
+        return SimpleNamespace(record={"identity": {"tysirai": "0.1.7"}, key: list(parts)})
+
+    cpu = {"settings": {"device": "cpu", "dtype": ["float32"], "autocast": None},
+           "environment": {"libraries": {"torch": "2.9.1"}}, "code": {"commit": "abc"}}  # fmt: skip
+    gpu = {**cpu, "settings": {"device": "cuda:1", "dtype": ["float32"], "autocast": "bfloat16"}}
+    resumed = {"made_with": _made_with([of(cpu, gpu)])}  # both attempts made predictions
+    assert resumed["made_with"]["device"] == ["cpu", "cuda"]
+    assert resumed["made_with"]["precision"] == ["float32", "float32, autocast bfloat16"]
+    old = {"made_with": _made_with([of({"settings": {"device": "cpu"}}, key="shards")])}
+    assert old["made_with"]["precision"] == old["made_with"]["commit"] == [None]
+    assert _mixed([resumed, old]) == {
+        "torch": ["2.9.1", None],
+        "device": ["cpu", "cuda"],
+        "precision": ["float32", "float32, autocast bfloat16", None],
+    }
+
+
 def test_the_newest_framework_version_is_taken(
     env: dict[str, Any],  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,

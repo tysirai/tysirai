@@ -123,6 +123,37 @@ function trainingCell(row) {
   return { text: row.test_overlap ? `${names} (may include test images)` : names };
 }
 
+/** The values of one field of `made_with`; null: a run that does not record it. */
+function madeValues(values) {
+  return (values || []).map((v) => v ?? "not recorded").join(" and ");
+}
+
+/** What the runs of a row were made with; the link is the commit, when there is one. */
+function madeWithCell(row) {
+  const m = row.made_with;
+  if (!m) return { text: "" };
+  const commits = m.commit.filter(Boolean);
+  const text = [
+    `TysirAI ${madeValues(m.tysirai)}${commits.length ? ` (${commits.map((c) => c.slice(0, 7)).join(", ")})` : ""}`,
+    `PyTorch ${madeValues(m.torch)}`, `device ${madeValues(m.device)}`,
+    `precision ${madeValues(m.precision)}`,
+  ].join("; ");
+  return commits.length === 1
+    ? { text, href: `https://github.com/tysirai/tysirai/commit/${commits[0]}` } : { text };
+}
+
+const MADE_TITLES = {
+  tysirai: "TysirAI versions", torch: "PyTorch versions", device: "devices", precision: "precisions",
+};
+
+/** A note when the rows of the board were not all made with the same versions and settings. */
+function madeWithNote(board) {
+  const mixed = Object.entries(board.made_with || {});
+  if (!mixed.length) return "";
+  return ` The rows were made with different ${mixed
+    .map(([k, v]) => `${MADE_TITLES[k] || k} (${madeValues(v)})`).join(", ")}.`;
+}
+
 function paperCell(row) {
   if (row.arxiv) return { text: `arXiv:${row.arxiv}`, href: `https://arxiv.org/abs/${row.arxiv}` };
   const paper = row.paper || "";
@@ -242,6 +273,7 @@ function table(board, rows, everyDataset) {
   const ci = ciHeader(board, rows);
   const typed = rows.some((r) => r.type !== undefined);
   const trained = rows.some((r) => r.training !== undefined);
+  const made = rows.some((r) => r.made_with !== undefined);
   const { metric, primaryTitle, averageColumns } = space();
   const headers = [
     "Rank", ...(ci ? ["Group"] : []), "Model", ...(typed ? ["Type"] : []), primaryTitle,
@@ -249,6 +281,7 @@ function table(board, rows, everyDataset) {
     ...groups.map(groupTitle), ...datasets,
     ...averageColumns.map((c) => c.title), "Parameters (M)", "GFLOPs", "Size (MB)", "Year",
     "Paper", "License", ...(trained ? ["Training data"] : []),
+    ...(made ? ["Made with"] : []),
   ];
   const cells = rows.map((r) => {
     const c = r.complexity || {};
@@ -270,6 +303,7 @@ function table(board, rows, everyDataset) {
       paperCell(r),
       { text: (r.licenses || {}).weights || "" },
       ...(trained ? [trainingCell(r)] : []),
+      ...(made ? [madeWithCell(r)] : []),
     ];
   });
   return { headers, rows: cells, links: datasetLinks(board) };
@@ -385,7 +419,7 @@ function summary(board, rows, edition) {
     : "";
   return (
     `${rows.length} models on ${protocolRefs(board).join(", ")}, ranked by ` +
-    `${space().ranking.replace("{n}", String(board.averaged.length))} (${where}).${groups}`
+    `${space().ranking.replace("{n}", String(board.averaged.length))} (${where}).${groups}${madeWithNote(board)}`
   );
 }
 

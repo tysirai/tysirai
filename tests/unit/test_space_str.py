@@ -111,6 +111,23 @@ const tt = B.table(board, typed, false);
 assert.deepStrictEqual(tt.headers.slice(0, 4), ["Rank", "Model", "Type", "Average"]);
 assert.strictEqual(tt.rows[1][2].text, "VLM");
 
+const made = { tysirai: ["0.1.8"], torch: ["2.9.1"], device: ["cuda"], precision: ["float32"],
+  commit: ["c7693ae1234"] };
+const mw = B.table(board, [
+  row(1, "tysirai/A-STR", 0.9, 0.5, { made_with: made }),
+  row(2, "tysirai/B-STR", 0.8, 0.6, { made_with: { ...made, precision: [null], commit: [null] } }),
+], false);
+assert.strictEqual(mw.headers.at(-1), "Made with");
+assert.deepStrictEqual(mw.rows[0].at(-1), {
+  text: "TysirAI 0.1.8 (c7693ae); PyTorch 2.9.1; device cuda; precision float32",
+  href: "https://github.com/tysirai/tysirai/commit/c7693ae1234" });
+assert.deepStrictEqual(mw.rows[1].at(-1), {
+  text: "TysirAI 0.1.8; PyTorch 2.9.1; device cuda; precision not recorded" });
+assert.ok(!t.headers.includes("Made with"));  // an older edition
+const mixed = { ...board, made_with: { precision: ["float32", null] } };
+assert.ok(B.summary(mixed, rows, "live").endsWith(
+  "The rows were made with different precisions (float32 and not recorded)."));
+
 const withCards = { ...board, datasets: [
   { name: "IIIT5K", card: "tysirai/IIIT5K-STR@v1", split: "test", group: "classic",
     averaged: true, title: "IIIT 5K-Word", samples: 3000, paper: "Mishra et al., BMVC 2012",

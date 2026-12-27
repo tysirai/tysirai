@@ -37,6 +37,25 @@ def test_records_use_the_same_version(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _framework_version() == tysirai.__version__
 
 
+def test_the_dtype_of_a_node_that_loads_its_own_weights() -> None:
+    import torch
+
+    from tysirai.runs.provenance import precision
+
+    class Own(torch.nn.Module):  # as the VLM nodes: the weights are no parameters of the graph
+        dtype = "bfloat16"
+
+        def external_size(self) -> dict[str, int]:
+            return {}
+
+    assert precision(Own(), "cpu") == {"dtype": ["bfloat16"], "autocast": None}
+    onnx = torch.nn.Identity()
+    onnx.external_size = dict
+    assert precision(onnx, "cpu")["dtype"] == []
+    both = torch.nn.Sequential(Own(), onnx, torch.nn.Linear(1, 1))
+    assert precision(both, "cpu")["dtype"] == ["bfloat16", "float32"]
+
+
 def test_the_environment_records_every_installed_direct_dependency() -> None:
     from importlib.metadata import PackageNotFoundError, requires, version
 
