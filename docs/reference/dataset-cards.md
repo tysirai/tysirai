@@ -1,6 +1,6 @@
 # Dataset cards
 
-Every dataset of a catalog has a card, `card.yaml`. The project hosts no data: a card says
+Every dataset of a catalog has a card, `card.yaml`. The project hosts no data, but for PatchCamelyon (CC0): a card says
 where the data comes from, under which terms, what a sample and its labels are, which splits
 exist with their sizes, and which copies of the data are known (variants), with the SHA-256 of
 every file. The data scanner recognizes a local copy from its variant.

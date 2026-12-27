@@ -156,8 +156,8 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    by 1 over the number of averaged datasets of its protocol, so that every protocol has the
    same weight (the five UTKFace splits count as much as FG-NET).
 2. **Rank groups.** Rows are taken in rank order. A row joins the group of the row before it
-   when the bootstrap interval of its paired difference (per sample, on the same samples) with
-   the first row of that group contains 0; otherwise it starts a new group. Comparing with the
+   unless its paired difference (per sample, on the same samples) with the first row of that
+   group is significant after the correction of item 13; then it starts a new group. Comparing with the
    first row of the group, not with the row just above, keeps a group from chaining rows that
    differ.
 3. **Same files.** The resamples come from a generator seeded by `seed`: the same runs, settings

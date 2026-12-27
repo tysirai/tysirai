@@ -47,7 +47,7 @@ With uv, run `uv sync` instead, and prefix the commands below with `uv run` (for
 `uv run tysirai --version`), or activate `.venv` first. `uv sync` installs the CPU build of
 PyTorch; for a GPU, see [the GPU setup](CONTRIBUTING.md#setup).
 
-Python 3.11 or newer and PyTorch 2.6 or newer.
+Python 3.11 or newer and PyTorch 2.6 or newer; the extras for images, such as `vision`, need PyTorch 2.8 (torchvision 0.23).
 
 ## Load a published model
 
@@ -77,7 +77,7 @@ tysirai data scan /path/to/your/str-datasets     # find and check your local cop
 tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --device cuda
 ```
 
-TysirAI hosts no data: the dataset cards say where each dataset comes from and under which
+TysirAI hosts no data, but for PatchCamelyon (CC0): the dataset cards say where each dataset comes from and under which
 terms ([docs/guides/data.md](docs/guides/data.md)). A run keeps every prediction and is identified by what
 was evaluated ([docs/guides/evaluation.md](docs/guides/evaluation.md)). The results of the 30 models (22 STR models and 8 VLMs) are on
 the [Scene Text Recognition Leaderboard](https://huggingface.co/spaces/tysirai/STR-Leaderboard)
@@ -165,7 +165,7 @@ If you use TysirAI, please cite it with its concept DOI, which names all version
 }
 ```
 
-Each release also has its own version DOI on Zenodo (v0.0.6: [10.5281/zenodo.24922612](https://doi.org/10.5281/zenodo.24922612)). Cite the version DOI when a result depends on the exact code behind it. GitHub's "Cite this repository" button reads [CITATION.cff](https://github.com/tysirai/tysirai/blob/main/CITATION.cff).
+Each release also has its own version DOI on Zenodo (v0.1.7: [10.5281/zenodo.25659785](https://doi.org/10.5281/zenodo.25659785)). Cite the version DOI when a result depends on the exact code behind it. GitHub's "Cite this repository" button reads [CITATION.cff](https://github.com/tysirai/tysirai/blob/main/CITATION.cff).
 
 ## License
 

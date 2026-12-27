@@ -6,9 +6,9 @@ Logical names are resolved through the hosts of `~/.tysirai/config.yaml`, in ord
       - {name: local, kind: filesystem, root: ~/.tysirai/store}
       - {name: hf, kind: huggingface, namespace: tysirai}
 
-The same file names the core catalog (`tysirai.catalog.source`; by default the latest
-`tysirai/catalog`), lists the dataset catalogs searched before it, and the folders where local
-copies of datasets are looked for:
+The same file names the core catalog (`tysirai.catalog.source`; by default the
+`tysirai/catalog` version this release was built for), lists the dataset catalogs searched
+before it, and the folders where local copies of datasets are looked for:
 
     catalog: tysirai/catalog
     catalogs: [~/my_catalog]

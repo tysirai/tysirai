@@ -38,13 +38,13 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | `tysirai train RECIPE --out DIR` | Train the model of a recipe (needs the `train` extra). `--track mlflow` also logs the curves to MLflow (the `mlflow` extra); `--set FIELD=VALUE` changes a field of a `recipe/1` recipe for this run; `--check` only checks that the training can run. | [Training](../guides/training.md) |
 | `tysirai evaluate-checkpoints RUN --protocol P` | Evaluate the checkpoints of a training folder on a validation split, one row per checkpoint; a second call evaluates only the new ones. `--every N`, `--allow-test`. | [Training](../guides/training.md), Section 3.4 |
 | `tysirai sweep FILE --out DIR` | Train every combination of values of a sweep file (`sweep/1`), one process per configuration; complete ones are skipped, `--device` (repeatable) runs one per device. | [Training](../guides/training.md), Section 3.3 |
-| `tysirai leaderboard build SPEC` | Build a board: check one run per model, write the results and the predictions. | [Leaderboards](leaderboards.md) |
+| `tysirai leaderboard build SPEC --out DIR` | Build a board: check one run per model, write the results and the predictions. | [Leaderboards](leaderboards.md) |
 | `tysirai report SPEC --out DIR` | Write the LaTeX tables of a paper from its runs. | [Paper tables](report.md) |
 
 ## 3. Agents
 
 | Command | What it does | Page |
 |---|---|---|
-| `tysirai mcp` | Start the MCP server: catalogs, models and literature as tools (needs the `mcp` extra). | [MCP server](../guides/mcp.md) |
+| `tysirai mcp --root DIR` | Start the MCP server: catalogs, models and literature as tools (needs the `mcp` extra). | [MCP server](../guides/mcp.md) |
 | `tysirai api` | Serve the HTTP API of the service functions; every call needs the token of `<home>/api-PORT.token` (needs the `api` extra). `--port`, `--host`. | [Page and HTTP API](../guides/ui.md) |
 | `tysirai ui` | Open the page of the catalogs, boards, runs, datasets and literature in the browser; starts the API when it does not run. `--port`, `--remote`. | [Page and HTTP API](../guides/ui.md) |

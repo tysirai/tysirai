@@ -1,6 +1,6 @@
 # Datasets: local copies, scan and load
 
-TysirAI hosts no data. You obtain each dataset from its official source (its card says where,
+TysirAI hosts no data, but for PatchCamelyon (CC0). You obtain each dataset from its official source (its card says where,
 under which terms), put it in a folder, and TysirAI recognizes your copy from the card.
 
 ```bash
@@ -80,7 +80,7 @@ of TysirAI uploads the samples of a dataset.
 
 ```yaml
 # ~/.tysirai/config.yaml
-catalog: tysirai/catalog          # the core catalog (default); @v3 pins a version
+catalog: tysirai/catalog@v11      # the core catalog; by default the version the release was built for
 catalogs: [~/my_catalog]          # searched before the core catalog (cards and protocols)
 data_roots: [/data/datasets, ~/datasets]
 publishers: [tysirai, my-lab]     # hf:// addresses of other organizations are refused

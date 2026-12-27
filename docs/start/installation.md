@@ -1,6 +1,6 @@
 # Installation
 
-TysirAI needs Python 3.11 or newer and PyTorch 2.6 or newer. It is tested on Linux and Windows.
+TysirAI needs Python 3.11 or newer and PyTorch 2.6 or newer; the extras for images, such as `vision`, need PyTorch 2.8 (torchvision 0.23). It is tested on Linux and Windows.
 
 ## 1. From PyPI
 

@@ -6,7 +6,7 @@ A classification dataset of the catalog and a timm architecture, from evaluation
 pip install "tysirai[vision,data,train]"
 ```
 
-The protocols and benchmarks of this guide are in the catalog published with TysirAI 0.1.8; with an older one, `tysirai catalog refresh` fetches it.
+The protocols and benchmarks of this guide are in the catalog published with TysirAI 0.1.8; an earlier release pins an older catalog, and `tysirai catalog refresh` fetches that one again. There, set `TYSIRAI_CATALOG=tysirai/catalog` (the latest version) first.
 
 ## 1. The data
 
