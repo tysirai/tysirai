@@ -235,6 +235,23 @@ class Pretrained(_Strict):
         return self
 
 
+class Adapter(_Strict):
+    """LoRA adapters (from `peft`) on the layers `target_modules` of the graph nodes `nodes`.
+    Only the adapter weights of these nodes are trained and written to the checkpoints; the
+    saved model holds the merged weights, a plain graph model."""
+
+    type: Literal["lora"] = "lora"
+    nodes: list[str] = Field(min_length=1)
+    target_modules: list[str] = Field(min_length=1)
+    """Names or name endings of the layers (`qkv`, `fc1`, `linear`), as `peft` reads them."""
+    train: list[str] = Field(default_factory=list)
+    """Names or name endings of layers of these nodes trained in full, such as the head of a
+    classifier node (`head`, `fc`)."""
+    r: int = Field(default=8, gt=0)
+    alpha: int = Field(default=16, gt=0)
+    dropout: float = Field(default=0.0, ge=0, lt=1)
+
+
 class Recipe(_Strict):
     _folder: Path | None = PrivateAttr(default=None)
 
@@ -267,6 +284,7 @@ class Recipe(_Strict):
     first part of the graph (they read only the input and each other, and no other node reads
     the input) and the recipe has no augmentation, their outputs are computed once per
     training row and cached (`TYSIRAI_CACHE/features/`)."""
+    adapter: Adapter | None = None
 
     @model_validator(mode="after")
     def _check_logits(self) -> Recipe:
@@ -290,6 +308,10 @@ class Recipe(_Strict):
                 )
         if self.data.id is None and any(s.ids for s in [*self.data.train, *self.data.val]):
             raise ValueError("ids files need data.id, the column of the sample ids")
+        if self.adapter is not None and (
+            both := sorted(set(self.adapter.nodes) & set(self.freeze))
+        ):
+            raise ValueError(f"adapter.nodes and freeze both name {both}")
         if self.seeds is not None and len(set(self.seeds)) != len(self.seeds):
             raise ValueError(f"seeds: each seed once, got {self.seeds}")
         return self

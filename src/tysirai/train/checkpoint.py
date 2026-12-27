@@ -43,18 +43,24 @@ def save(
     device: Any = None,
     processes: list[dict[str, Any]] | None = None,
     full: tuple[dict[str, Any], dict[str, Any]] | None = None,
+    keep: set[str] | None = None,
 ) -> Path:
     """Write the checkpoint of `step` under `folder`; return its path. The random state of
     `device` (the device of the run) must be read, or no checkpoint is written. `processes`
     holds the random states of each process of the run (`process_rng`), by process index.
-    `full` holds the weights and the optimizer state of a sharded run (`full_state`)."""
+    `full` holds the weights and the optimizer state of a sharded run (`full_state`). `keep`
+    names the weights written, when not all of them are trained (adapters)."""
     target = folder / f"step-{step:09d}"
     tmp = folder / f".step-{step:09d}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True)
     # copies: cuDNN packs LSTM weights into one shared buffer, which save_model refuses
     tensors = full[0] if full is not None else model.state_dict()
-    weights = {k: v.detach().to("cpu").contiguous().clone() for k, v in tensors.items()}
+    weights = {
+        k: v.detach().to("cpu").contiguous().clone()
+        for k, v in tensors.items()
+        if keep is None or k in keep
+    }
     save_file(weights, str(tmp / WEIGHTS))
     rng = get_rng_states(device)
     state = {
@@ -93,13 +99,15 @@ def load(
     process: int = 0,
     count: int = 1,
     sharded: nn.Module | None = None,
+    strict: bool = True,
 ) -> int:
     """Restore the state of a checkpoint for process `process` of `count`; return its step.
     A run resumed on another number of processes than it had is not exact: a process without
     states of its own takes those of the main process, with a warning. `sharded` is the module
     of a run sharded with FSDP2 (the one the optimizer was prepared with): every process then
     reads the full state and keeps its shard, so the checkpoint folder must be readable from
-    every process."""
+    every process. `strict=False` reads a checkpoint that holds some of the weights (`save`
+    with `keep`); the others keep their values."""
     weights: dict[str, Any] = load_file(str(checkpoint / WEIGHTS))
     state = torch.load(checkpoint / STATE, map_location="cpu", weights_only=True)
     if sharded is not None:
@@ -113,7 +121,9 @@ def load(
         set_model_state_dict(model, weights, options=options)
         set_optimizer_state_dict(sharded, _inner(optimizer), state["optimizer"], options=options)
     else:
-        model.load_state_dict(weights)
+        unexpected = model.load_state_dict(weights, strict=strict).unexpected_keys
+        if unexpected:
+            raise ValueError(f"{checkpoint}: weights the model does not have: {unexpected[:5]}")
         optimizer.load_state_dict(state["optimizer"])
     schedule.load_state_dict(state["schedule"])
     if scaler is not None and state.get("scaler"):

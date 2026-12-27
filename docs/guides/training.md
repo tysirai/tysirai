@@ -163,6 +163,25 @@ compared with the size of a checkpoint.
    multiple of its number of processes.
 4. It does not predict the time or the memory of the run, and it reads `recipe/1` recipes only.
 
+### 1.6 Adapters (LoRA)
+
+```yaml
+adapter:
+  nodes: [encoder]                  # graph nodes that get the adapters
+  target_modules: [qkv]             # names or name endings of their layers
+  r: 8                              # rank (default 8)
+  alpha: 16                         # scale alpha / r (default 16)
+  dropout: 0.0                      # dropout on the adapter input (default 0)
+  train: [head]                     # layers of these nodes trained in full (default none)
+```
+
+1. **What is trained.** The adapters come from `peft` (`pip install "tysirai[peft]"`): LoRA weights are added to the layers `target_modules` of each node in `adapter.nodes`, and the other weights of these nodes are not trained, except the layers named in `train` (the head inside a classifier node, such as `head` of a timm ViT or `fc` of a ResNet). The nodes that are neither adapted nor frozen are trained in full, such as a new head. The adapted nodes run in train mode, so a batch norm in them still updates its running statistics.
+2. **Checkpoints.** A checkpoint holds the trained weights and the buffers only. A resume builds the model again from `init` and reads the adapters from the checkpoint, so it gives the same losses as a run without a stop. The SHA-256 of the base weights is kept in `adapter-base.sha256`: a resume with other base weights at the same `init` stops.
+3. **Saved model.** The adapters are merged into their layers: `<out>/model` is a plain graph model of the same size as the base model, read by `tysirai evaluate file://<out>/model` like any other. `training.json` keeps `init`, so the leak check still knows where the weights started.
+4. **Errors.** A node that is not in the graph or that no output reads, a node with no layer named in `target_modules` or in `train`, or a node in both `adapter.nodes` and `freeze` stops the run. Adapters do not run under FSDP2 yet; with DDP they are not checked yet.
+
+Tests: `tests/unit/test_trainer_adapter.py`.
+
 ## 2. Output folder
 
 | File | Content |
