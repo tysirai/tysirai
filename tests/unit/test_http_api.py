@@ -98,6 +98,27 @@ def test_a_call_needs_the_token(client: TestClient) -> None:
     assert bare.get("/ui?token=wrong").status_code == 401
 
 
+@pytest.mark.parametrize("host", ["127.0.0.1?", "127.0.0.1#", "127.0.0.1/api/health?", "a@b/x?"])
+def test_the_host_header_does_not_open_the_api(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, host: str
+) -> None:
+    from starlette.datastructures import URL
+    from starlette.requests import HTTPConnection
+
+    # the URL of Starlette before 1.0.1, built from the header as it was sent
+    old = property(lambda self: URL(f"http://{self.headers['host']}{self.scope['path']}"))
+    monkeypatch.setattr(HTTPConnection, "url", old)
+    bare = TestClient(client.app)
+    assert bare.get("/api/runs", headers={"Host": host}).status_code == 401
+    assert bare.post("/api/jobs/doctor", json={}, headers={"Host": host}).status_code == 401
+
+
+def test_a_job_does_not_trust_code(client: TestClient) -> None:
+    args = {"name": "x/y@v1", "protocol": "p/q@v1", "trust_code": True}
+    answer = client.post("/api/jobs/evaluate", json=args)
+    assert answer.status_code == 400 and "trust_code" in answer.json()["error"]
+
+
 def test_the_page_link_sets_a_cookie(client: TestClient) -> None:
     bare = TestClient(client.app)
     answer = bare.get(f"/ui?token={TOKEN}", follow_redirects=False)

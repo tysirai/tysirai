@@ -165,7 +165,7 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
     @app.middleware("http")
     async def guard(request: Request, call_next: Any) -> Response:
         """The token and the size of the body, before the body is read."""
-        path = request.url.path
+        path = request.scope["path"]  # what the router reads; the URL holds the Host header
         if path.startswith("/api/") and path != "/api/health":
             if not allowed(given_token(request)):
                 return refused(401, "a token is needed: Authorization: Bearer TOKEN")

@@ -146,7 +146,8 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
    curl -X DELETE -H "Authorization: Bearer $T" http://localhost:8000/api/jobs/ID
    ```
 
-   The body has the arguments of the command, by their names in the API reference. A job runs
+   The body has the arguments of the command, by their names in the API reference, except
+   `trust_code`: a graph that names other code runs from the command line only. A job runs
    in its own process, one at a time (`tysirai api --max-jobs N` runs N at
    once), and its folder `<home>/jobs/ID/` keeps its state and its
    log, so a job outlives a restart of the API. A cancelled evaluation keeps its saved batches

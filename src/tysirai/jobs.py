@@ -155,6 +155,8 @@ def _check(kind: str, args: dict[str, Any]) -> None:
         raise UsageError("stream: expected true or false")
     if "progress" in args or "commands" in args or "stop" in args:
         raise UsageError("progress, commands and stop are given by the job, not as arguments")
+    if args.get("trust_code"):  # as over MCP: a client never makes the server run named code
+        raise UsageError("trust_code: not over the HTTP API; use the command line")
     for name in KINDS[kind]:
         value = args.get(name)
         if not (value is None or isinstance(value, str) or _strings(value)):
