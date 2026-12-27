@@ -1037,6 +1037,31 @@ def test_the_code_of_a_checkout() -> None:
         assert found == {"commit": None, "dirty": None}
 
 
+def test_the_check_of_an_evaluation_that_can_run(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.check import check_evaluation
+
+    config = {"catalogs": [str(c) for c in env["catalogs"]]}
+    home = env["tmp"] / "home"
+    (home / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    monkeypatch.setattr("tysirai.api.load", lambda *a, **k: env["model"])
+    monkeypatch.setattr("tysirai.eval.protocol.load_protocol", lambda *a, **k: env["protocol"])
+
+    def check() -> dict[str, Any]:
+        return {c.area: c for c in check_evaluation("lab/M@v1", "toy/bench@v1", device="cpu")}
+
+    found = check()
+    assert found["one batch"].status == "ok" and "not in the store" in found["run"].detail
+    assert found["training data"].status == "not checked"  # the model has no card
+    assert not (env["tmp"] / "runs").exists()
+    made = run(env)
+    assert found["run"].detail.startswith(f"run {made.id} ")  # the id that evaluate gives
+    assert "is in the store" in check()["run"].detail
+    (env["copy"] / "data/a-00000-of-00001.parquet").unlink()
+    assert check()["one batch"].status != "ok"
+
+
 @pytest.fixture
 def plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """An installed distribution `acme-private` with a node and a metric."""

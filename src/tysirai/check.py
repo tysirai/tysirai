@@ -21,6 +21,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -83,9 +84,7 @@ def _data(checks: _Checks, splits: Sequence[tuple[str, str]], catalogs: Any = No
 
     fine = True
     for dataset, split in dict.fromkeys(splits):
-        found = checks.make(
-            "data", lambda d=dataset, s=split: resolve_split(d, s, catalogs=catalogs)
-        )
+        found = checks.make("data", partial(resolve_split, dataset, split, catalogs=catalogs))
         if found is None:
             fine = False
         else:
@@ -130,7 +129,7 @@ def check_training(
     checks.make("output", folders, "give another --out, or continue with --resume")
     if not checks.failed("output"):
         checks.ok("output", "the output folder can be used")
-    world = int(os.environ.get("WORLD_SIZE", "1"))  # set by `accelerate launch`
+    world = int(os.environ.get("WORLD_SIZE", "1"))
     each = checks.make("batch size", lambda: trainer.device_batch_of(read, world))
     if each is not None:
         checks.ok("batch size", f"{read.batch_size}: {world} process(es) times {each}")
@@ -247,8 +246,8 @@ def check_evaluation(
             for entry, srcs in evaluator.resolve_sources(plan, Registry(), None):
                 ids = evaluator._read_all(srcs, Registry())["sample_id"][:limit]
                 evaluator._check_training_data(model, entry, srcs, list(ids))
-                if evaluator._leak_check(model, srcs)["status"] != "checked":
-                    unknown.append(entry.name)
+                if reasons := evaluator._leak_check(model, srcs).get("reasons"):
+                    unknown.append(f"{entry.name} ({'; '.join(reasons)})")
             return f"unknown for {', '.join(unknown)}" if unknown else "no test sample is in it"
 
         text = checks.make("training data", leaks)

@@ -60,6 +60,7 @@
   "evaluate": [
    "--allow-withdrawn",
    "--batch-size",
+   "--check",
    "--datasets",
    "--device",
    "--json",
@@ -185,7 +186,9 @@
   ],
   "train": [
    "--allow-withdrawn",
+   "--check",
    "--device",
+   "--json",
    "--out",
    "--resume",
    "--seed",
@@ -359,6 +362,26 @@
   "catalog_refresh": [],
   "catalog_status": [
    "*latest"
+  ],
+  "check_evaluation": [
+   "name",
+   "protocol",
+   "*device",
+   "*batch_size",
+   "*limit",
+   "*trust_code",
+   "*datasets",
+   "*overrides",
+   "*allow_withdrawn"
+  ],
+  "check_training": [
+   "recipe",
+   "out",
+   "*resume",
+   "*device",
+   "*trust_code",
+   "*allow_withdrawn",
+   "*overrides"
   ],
   "compare": [
    "run_ids",

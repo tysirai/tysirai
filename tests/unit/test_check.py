@@ -1,0 +1,178 @@
+"""`train --check` and `evaluate --check` (#733), on a local dataset and a graph file."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from typer.testing import CliRunner
+
+pytest.importorskip("accelerate")
+datasets = pytest.importorskip("datasets")
+PIL = pytest.importorskip("PIL.Image")
+
+from tysirai.catalog.cards import DatasetCard  # noqa: E402
+from tysirai.catalog.scanner import Registry, scan  # noqa: E402
+from tysirai.cli.main import app  # noqa: E402
+from tysirai.hosts.integrity import sha256_file  # noqa: E402
+
+GRAPH = {
+    "schema": "graph/1",
+    "task": "image/classification",
+    "inputs": {"images": "image"},
+    "nodes": {
+        "prepare": {
+            "type": "cls.ImagePreprocess@1",
+            "args": {"resize": 4, "crop": 4},
+            "inputs": {"images": "images"},
+        },
+        "flat": {"type": "torch.nn.Flatten", "inputs": {"x": "prepare:pixels"}},
+        "head": {
+            "type": "cls.LinearHead@1",
+            "args": {"in_features": 48, "num_classes": 3},
+            "inputs": {"features": "flat:out"},
+        },
+    },
+    "outputs": {"cls:logits": "head:logits"},
+}
+
+
+@pytest.fixture
+def place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A home with one registered dataset of three classes, and a recipe for it."""
+    home = tmp_path / "home"
+    for name, value in {
+        "TYSIRAI_HOME": home, "TYSIRAI_RUNS": tmp_path / "runs", "TYSIRAI_CACHE": tmp_path / "c",
+        "HF_DATASETS_CACHE": tmp_path / "hf",
+    }.items():  # fmt: skip
+        monkeypatch.setenv(name, str(value))
+    copy, files = tmp_path / "data" / "Toy", {}
+    for split, n in {"train": 12, "val": 6}.items():
+        rel = f"data/{split}-00000-of-00001.parquet"
+        rows = {
+            "image": [PIL.new("RGB", (4, 4), color=(60 * (i % 3),) * 3) for i in range(n)],
+            "label": [i % 3 for i in range(n)],
+        }
+        kinds = datasets.Features({"image": datasets.Image(), "label": datasets.Value("int64")})
+        (copy / "data").mkdir(parents=True, exist_ok=True)
+        datasets.Dataset.from_dict(rows, features=kinds).to_parquet(str(copy / rel))
+        files[split] = rel
+    card = DatasetCard.parse({
+        "name": "lab/Toy", "version": "v1", "title": "Toy", "tasks": ["image/classification"],
+        "license": {"name": "unknown", "redistribution": "unstated", "commercial": "unstated",
+                    "checked": "2026-12-03"},
+        "acquire": {"access": "open", "source": "https://example.org"},
+        "governance": {"access": "public", "allowed_uses": ["research"]},
+        "samples": {"id": "{split}/{row}", "media": {"image": "image"}},
+        "layers": {"label": {"type": "class.labels", "scheme": "toy"}},
+        "splits": {"train": {"size": 12}, "val": {"size": 6}},
+        "variants": {"parquet": {
+            "format": "parquet", "columns": {"image": "image", "label": "label"},
+            "splits": {k: [v] for k, v in files.items()},
+            "files": {v: sha256_file(copy / v) for v in files.values()},
+        }},
+    })  # fmt: skip
+    card.save(tmp_path / "catalog" / "Toy")
+    home.mkdir()
+    config = {"catalogs": [str(tmp_path / "catalog")]}
+    (home / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    registry = Registry()
+    registry.update(scan([copy], [card], registry), [copy])
+    registry.save()
+    (tmp_path / "graph.json").write_text(json.dumps(GRAPH), encoding="utf-8")
+    return tmp_path
+
+
+def _recipe(place: Path, **changes: Any) -> str:
+    split = {"dataset": "lab/Toy@v1"}
+    recipe = {
+        "recipe": "recipe/1",
+        "model": "./graph.json",
+        "data": {"train": [{**split, "split": "train"}], "val": [{**split, "split": "val"}],
+                 "media": "image", "target": "label"},
+        "loss": {"type": "cross_entropy", "logits": "head:logits"},
+        "optimizer": {"name": "adam", "lr": 0.01},
+        "epochs": 1,
+        "batch_size": 4,
+        "select": {"metric": "f1_macro", "mode": "max"},
+        **changes,
+    }  # fmt: skip
+    (place / "recipe.yaml").write_text(yaml.safe_dump(recipe), encoding="utf-8")
+    return str(place / "recipe.yaml")
+
+
+def _train(place: Path, recipe: str, *more: str) -> tuple[int, dict[str, list[dict[str, Any]]]]:
+    command = ["train", recipe, "--out", str(place / "out"), "--device", "cpu", "--check"]
+    result = CliRunner().invoke(app, [*command, "--json", *more])
+    assert result.stdout.startswith("["), result.output
+    by: dict[str, list[dict[str, Any]]] = {}
+    for c in json.loads(result.stdout):
+        by.setdefault(c["area"], []).append(c)
+    assert not (place / "runs").exists()
+    return result.exit_code, by
+
+
+def test_a_recipe_that_passes_the_check_trains(place: Path) -> None:
+    recipe = _recipe(place)
+    code, by = _train(place, recipe)
+    assert code == 0, [c for cs in by.values() for c in cs if c["status"] != "ok"]
+    assert [c["status"] for c in by["one batch"] + by["disk"]] == ["ok", "ok"]
+    assert not (place / "out").exists()
+    command = ["train", recipe, "--out", str(place / "out"), "--device", "cpu"]
+    result = CliRunner().invoke(app, command)
+    assert result.exit_code == 0, result.output
+
+
+def test_a_wrong_score_name_fails_before_any_epoch(place: Path) -> None:
+    code, by = _train(place, _recipe(place, select={"metric": "f1", "mode": "max"}))
+    (one,) = by["one batch"]
+    assert code == 1 and one["status"] == "fail"
+    assert "'f1' is not a score" in one["detail"] and "f1_macro" in one["detail"]
+
+
+def test_the_problems_are_reported_in_one_call(place: Path) -> None:
+    missing = {"train": [{"dataset": "lab/Toy@v1", "split": "nope"}], "media": "image",
+               "target": "label"}  # fmt: skip
+    recipe = _recipe(place, data=missing, batch_size=6, device_batch_size=4, select=None,
+                     loss={"type": "cross_entropy", "logits": "head:nope"})  # fmt: skip
+    (place / "out").mkdir()
+    (place / "out" / "file").write_text("x", encoding="utf-8")
+    code, by = _train(place, recipe)
+    assert code == 1
+    texts = {"data": "no split 'nope'", "model": "no output 'head:nope'",
+             "batch size": "not a multiple", "output": "is not empty"}  # fmt: skip
+    for area, text in texts.items():
+        (found,) = by[area]
+        assert found["status"] == "fail" and text in found["detail"], found
+    assert by["one batch"][0]["status"] == "not checked"
+    assert [p.name for p in (place / "out").iterdir()] == ["file"]
+
+
+def test_a_model_that_is_not_in_the_cache_is_not_checked(place: Path) -> None:
+    from huggingface_hub import constants
+
+    from tysirai.hosts import pinned
+
+    before = constants.HF_HUB_OFFLINE
+    init = {"from": {"url": "https://example.org/w.pth", "sha256": "0" * 64},
+            "map": {"schema": "weight-map/1", "rules": []}}  # fmt: skip
+    code, by = _train(place, _recipe(place, init=init))
+    assert code == 0 and by["model"][0]["status"] == "not checked", by["model"]
+    assert by["one batch"][0]["status"] == "not checked"
+    assert before == constants.HF_HUB_OFFLINE and pinned._offline is False
+
+
+def test_the_check_of_an_evaluation(place: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    result = CliRunner().invoke(
+        app, ["evaluate", "tysirai/Nothing@v1", "--protocol", "no/such@v1", "--check", "--json"]
+    )
+    by = {c["area"]: c["status"] for c in json.loads(result.stdout)}
+    assert result.exit_code == 1 and by["protocol"] == "fail" and by["model"] == "not checked"
+    assert by["one batch"] == by["run"] == "not checked"
+    text = CliRunner().invoke(
+        app, ["evaluate", "tysirai/Nothing@v1", "--protocol", "no/such@v1", "--check"]
+    )
+    assert "4 of" in text.stdout and "checks were not made" in text.stdout

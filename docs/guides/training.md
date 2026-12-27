@@ -144,6 +144,25 @@ freeze: [backbone]                  # graph nodes whose weights are not trained
 4. **When it is off.** The cache is not used, and the run says `feature cache: off` with the reason, when the training rows are augmented (`augment`; the frozen nodes then run at every step on the augmented images), when the frozen nodes are not the first part of the graph, or when an output of the frozen nodes is not a tensor with one row per image of the same shape in every batch. The frozen nodes still keep their weights.
 5. **Results.** Without mixed precision, a run gives the same losses with and without the cache (the cached outputs are computed in float32). On CPU, a head on a frozen 4-layer CNN with 256 images of 64 x 64 and 320 steps took 10.7 s without the cache, 2.0 s with the cache computed and 1.7 s with it read (4 threads). Tests: `tests/unit/test_trainer_cache.py`.
 
+### 1.5 Check before a long run
+
+`tysirai train recipe.yaml --out runs/crnn --check` finds the problems that would stop the run
+later, all in one call, and trains nothing. It checks the device, the recipe, the output folder,
+the batch size, the model and the local copies of the data. When these are there, it trains one
+step on the first rows and validates, in a temporary folder that is removed: a wrong
+`select.metric` or a loss that does not fit the targets is found there, and the disk space is
+compared with the size of a checkpoint.
+
+1. Each check is `ok`, `warn`, `fail` or `not checked`. Exit code 1 when one failed. A check that
+   could not be made is counted at the end and does not change the exit code. `--json` gives the
+   list.
+2. Nothing is downloaded: weights that are not in the cache are `not checked`. The output folder is
+   not written. The rows are read as by the run, so a large dataset takes as long to open here, and
+   its cache is then used by the run.
+3. Run it without `accelerate launch`: it uses one process. The run also needs `batch_size` to be a
+   multiple of its number of processes.
+4. It does not predict the time or the memory of the run, and it reads `recipe/1` recipes only.
+
 ## 2. Output folder
 
 | File | Content |

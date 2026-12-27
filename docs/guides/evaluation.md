@@ -37,6 +37,13 @@ graph, so their runs are never taken for runs of the published model on the whol
 board refuses them). The run record keeps the published name and lists the overrides
 (`model.overrides`).
 
+With `--check`, `evaluate` finds before a long run what would stop it, and writes no run: the
+device, the protocol against its dataset cards, the local copies, the model, whether the store
+already has the run, the training data of the model against the test samples, and one batch of each
+dataset, predicted and scored in a temporary folder. Nothing is downloaded, so a model that is not
+in the cache is `not checked` (fetch it with `tysirai models get`). Exit code 1 when a check
+failed; the [training guide](training.md) describes the statuses.
+
 ## 1. The run and its id
 
 A run is identified by a hash of:
