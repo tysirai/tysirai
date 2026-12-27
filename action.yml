@@ -74,7 +74,8 @@ runs:
         venv="$(mktemp -d "$RUNNER_TEMP/tysirai-venv-XXXXXX")"
         uv venv --quiet --allow-existing "$venv"
         # the CPU wheels of torch on a CPU run: smaller and faster to install
-        if [[ "$DEVICE" == cpu* ]]; then export UV_TORCH_BACKEND=cpu; fi
+        # any other device: not the CPU index that pyproject.toml names for development
+        if [[ "$DEVICE" == cpu* ]]; then export UV_TORCH_BACKEND=cpu; else export UV_NO_SOURCES=1; fi
         uv pip install --quiet --python "$venv" "${SOURCE}[${EXTRAS}]"
         echo "$venv/bin" >> "$GITHUB_PATH"
         echo "TYSIRAI_HOME=$RUNNER_TEMP/tysirai-home" >> "$GITHUB_ENV"

@@ -29,7 +29,7 @@ jobs:
 | `limit` | all | only the first N samples of each dataset, for a quick check |
 | `set` | none | node arguments to change, `NODE.ARG=VALUE`, one per line |
 | `extras` | `data,vision,text` | extras of the `tysirai` package to install |
-| `device` | `cpu` | `cpu`, `cuda`, ...; on `cpu` the CPU wheels of torch are installed |
+| `device` | `cpu` | `cpu`, `cuda`, ...; on `cpu` the CPU wheels of torch are installed, else those of PyPI (CUDA on Linux) |
 | `batch-size` | `64` | samples per batch |
 | `trust-code` | `false` | allow code named by the graph |
 | `python-version` | `3.12` | the Python version of the run |
