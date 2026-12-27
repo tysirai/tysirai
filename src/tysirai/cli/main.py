@@ -352,10 +352,16 @@ def data_scan(
         typer.Argument(help="Folders to scan (default: data_roots of the configuration)."),
     ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    verify: Annotated[
+        bool,
+        typer.Option(
+            "--verify", help="Hash every file again, also those whose size and time are recorded."
+        ),
+    ] = False,
 ) -> None:
     """Recognize copies of the catalog datasets, check their files, record them locally."""
     try:
-        result = service.data_scan(paths or ())
+        result = service.data_scan(paths or (), verify=verify)
     except ServiceError as exc:
         _fail(exc)
     copies, broken, lost = result["copies"], result["damaged"], result["lost"]

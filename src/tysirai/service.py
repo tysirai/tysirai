@@ -615,10 +615,11 @@ def models_check(
 # --- data ---------------------------------------------------------------------------------
 
 
-def data_scan(paths: Sequence[Path] = ()) -> dict[str, Any]:
+def data_scan(paths: Sequence[Path] = (), verify: bool = False) -> dict[str, Any]:
     """Recognize copies of the catalog datasets under `paths` (default: `data_roots` of the
     configuration), check their files and record them: `copies`, `damaged` (files changed),
-    `lost` (recorded copies no longer found) and `registry`, the file written."""
+    `lost` (recorded copies no longer found) and `registry`, the file written. `verify` hashes
+    every file again, also those whose size and time did not change."""
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import Registry, ScanError, damaged, scan
     from tysirai.catalog.source import CatalogUnavailableError
@@ -636,7 +637,7 @@ def data_scan(paths: Sequence[Path] = ()) -> dict[str, Any]:
             raise UsageError(f"not a folder: {', '.join(absent)}")
         cards = all_cards()
         with Registry.locked() as registry:
-            copies = scan(roots, cards, registry)
+            copies = scan(roots, cards, registry, verify=verify)
             lost = registry.update(copies, roots)
             registry.save()
     return {

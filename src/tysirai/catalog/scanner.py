@@ -241,9 +241,16 @@ def check_copy(
 
 
 def scan(
-    roots: list[Path], cards: list[DatasetCard], registry: Registry | None = None
+    roots: list[Path],
+    cards: list[DatasetCard],
+    registry: Registry | None = None,
+    *,
+    verify: bool = False,
 ) -> list[Copy]:
     """Find and check every copy of a card variant under `roots`.
+
+    A file whose size and time are those of its record in `registry` is not hashed again;
+    `verify=True` hashes every file, for a content that changed with the same size and time.
 
     A folder is a candidate copy of a variant when it holds at least one file of the variant at
     its relative path. Each candidate is checked file by file, and is kept only if at least one
@@ -273,7 +280,7 @@ def scan(
                     )
     copies = []
     for card, key, variant, base in candidates.values():
-        copy = check_copy(card, key, variant, base, registry)
+        copy = check_copy(card, key, variant, base, None if verify else registry)
         if len(copy.files) > len(copy.changed):  # at least one file matches its SHA-256
             copies.append(copy)
     return copies

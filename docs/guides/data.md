@@ -34,6 +34,11 @@ The copies are recorded in the local registry `~/.tysirai/data.json` (`TYSIRAI_H
 `~/.tysirai`), with the size, time and SHA-256 of each file, so an unchanged file is not hashed
 again. The registry holds paths of your machine and is never published.
 
+A file is taken as unchanged when its size and modification time are those of its record. A file
+whose content changed with the same size and time (a damaged disk, a copy tool that keeps the
+times) is then not seen. `tysirai data scan --verify` hashes every file again, for example before
+the runs of a board snapshot; it takes as long as the first scan.
+
 A copy whose folder is not there, for example on a disconnected disk, stays in the registry, but
 `tysirai data list` does not count its splits as local and it is not loaded.
 

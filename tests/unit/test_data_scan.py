@@ -212,6 +212,21 @@ def test_load_dataset_errors(env: dict[str, Path]) -> None:
         load_dataset("lab/Toy-STR@v1", split="test")
 
 
+def test_verify_hashes_files_with_the_same_size_and_time(env: dict[str, Path]) -> None:
+    runner = CliRunner()
+    assert runner.invoke(app, ["data", "scan", str(env["root"])]).exit_code == 0
+    path = env["copy"] / TEST
+    stat, data = path.stat(), bytearray(path.read_bytes())
+    data[len(data) // 2] ^= 0xFF  # one byte changed: same size
+    path.write_bytes(bytes(data))
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))  # and the time of the record
+    assert runner.invoke(app, ["data", "scan", str(env["root"])]).exit_code == 0  # not seen
+    result = runner.invoke(app, ["data", "scan", str(env["root"]), "--verify", "--json"])
+    assert result.exit_code == 1, result.output
+    (bad,) = json.loads(result.output)["damaged"]
+    assert bad["changed"] == [TEST]
+
+
 def test_cli_scan_and_list(env: dict[str, Path]) -> None:
     runner = CliRunner()
     result = runner.invoke(app, ["data", "scan", "--json"])  # data_roots of the configuration
