@@ -59,14 +59,29 @@ def test_probe_staging_takes_only_a_fit_of_a_brain_recipe() -> None:
         }
         return {"recipe": {"data": data, "holdout_group": group, "classes": classes}}
 
-    module.check_fit(record(module.TRAIN))
+    train = ["fold2", "fold3", "fold4", "fold5"]
+    assert module.check_fit(record(train)) == 1  # the fold it is tested on
+    assert module.check_fit(record(["fold1", "fold2", "fold4", "fold5"])) == 3
     for wrong in (
-        record(["fold1", "fold2", "fold3", "fold4"]),  # trained on the test fold
-        record(module.TRAIN, group=None),  # holdout by slice, so patients cross it
-        record(module.TRAIN, classes=4),
+        record(module.SPLITS),  # no fold left to test on
+        record(["fold2", "fold3", "fold4"]),
+        record(train, group=None),  # holdout by slice, so patients cross it
+        record(train, classes=4),
     ):
         with pytest.raises(SystemExit):
             module.check_fit(wrong)
+
+
+def test_a_staged_probe_holds_the_head_and_not_the_encoder(tmp_path: Path) -> None:
+    import torch
+    from safetensors.torch import load_file, save_file
+
+    state = {"nodes.enc.net.fc": torch.zeros(2), "nodes.probe.weight": torch.ones(3)}
+    save_file(state, tmp_path / "model.safetensors")
+    made = script().without_encoder(tmp_path, "RadImageNet-ResNet50")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["head.safetensors", "weight_map.yaml"]
+    assert list(load_file(tmp_path / "head.safetensors")) == ["nodes.probe.weight"]
+    assert "/resolve/" in made["sources"][0]["url"] and made["sources"][1]["file"]
 
 
 def test_the_zero_shot_graph_scores_the_three_tumor_types_in_the_order_of_the_protocol() -> None:
