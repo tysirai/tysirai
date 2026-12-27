@@ -166,10 +166,9 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    by 1 over the number of averaged datasets of its protocol, so that every protocol has the
    same weight (the five UTKFace splits count as much as FG-NET).
 2. **Rank groups.** Rows are taken in rank order. A row joins the group of the row before it
-   unless its paired difference (per sample, on the same samples) with the first row of that
-   group is significant after the correction of item 13; then it starts a new group. Comparing with the
-   first row of the group, not with the row just above, keeps a group from chaining rows that
-   differ.
+   when it does not differ significantly from the first row of that group (item 13); otherwise it
+   starts a new group. Comparing with the first row of the group, not with the row just above,
+   keeps a group from chaining rows that differ.
 3. **Same files.** The resamples come from a generator seeded by `seed`: the same runs, settings
    and library versions give the same intervals and groups.
 4. **Check.** The per-sample scores are recomputed from the predictions; when their mean differs
@@ -228,15 +227,25 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    are too narrow there (on the NIH ChestX-ray14 test set, about 1.4 times, #473). Without a
    cluster the samples are drawn one by one, as before. `board.json` gives the unit of each
    dataset in `resample_unit`, and `statistics.method` says so.
-13. **Holm's correction.** Each row is compared with the first row of the group before it, and
-   the comparisons of the board (one per ranked row after the first) are corrected with Holm's
-   method at the family-wise level `1 - confidence` of `statistics`: the p-value of a comparison
-   is the two-sided bootstrap p-value of the paired difference, and a row starts a new group
-   when its comparison is rejected. Since the row a row is compared with depends on the earlier
-   decisions, the decisions are made again with the comparisons they give until they no longer
-   change. `statistics.method` says so (decision 64,
-   [#474](https://github.com/tysirai/tysirai/issues/474)).
-14. **No common sample.** When a row and the first row of its group score no common sample on a
+13. **All pairs at once.** The first row of a group is chosen by the same scores that are then
+   tested, so the test must hold for any choice. All pairs of ranked rows are tested together, at
+   the family-wise level `1 - confidence` of `statistics` (0.05 by default), with the step-down
+   max-T bootstrap (Romano and Wolf, 2005):
+   1. every row is resampled on the same samples, and the paired difference of each pair is divided
+      by its bootstrap standard error;
+   2. in each resample, the largest deviation from the observed difference over all pairs is
+      kept; two rows differ when their own value is above the `confidence` quantile of these;
+   3. the quantile is taken again over the pairs not yet found different, until nothing changes.
+
+   In simulations of 30 equal models, about 5% of the boards get more than one group with 1,800
+   samples in all, and about 8% with 600: the level is a little above the stated one on small test
+   sets, and more resamples do not change it. The price is power: a single model that is truly better
+   by 5 points stands alone in group 1 in 73% of the boards of 10 models, and in 25% of those of 30
+   models (three test sets of 600 samples). `statistics.method` names the rule
+   ([#756](https://github.com/tysirai/tysirai/issues/756)). Boards built up to v0.1.7 compare each
+   row with the first row of its group only, with Holm's correction: their groups split equal models
+   too often (29% in the same simulation). A published snapshot keeps its groups.
+14. **No common sample.** When two ranked rows score no common sample on a
    dataset (every sample lacks a value in one of them), there is no paired difference and the
    build stops, naming the two rows and the dataset.
 15. **Missing answers and coverage.** A sample without a usable answer is scored as the card of
@@ -422,7 +431,8 @@ python scripts/release_check.py catalog/boards/str.yaml --runs RUNS [--revision 
 
 For every model, the run, the primary value, the averages, the group averages and the scores of
 every dataset must be the same, and so must the interval and the rank group, which every row has unless
-the published board is of schema `board-results/1`. The script lists
+the published board is of schema `board-results/1`. The groups of a board published with an earlier
+rule (Section 4, item 13) are not compared, and a note says so. The script lists
 every difference and exits with 1 when there is one. The published board is read from its
 results dataset (`--revision`, default `main`) or from a folder (`--published`).
 

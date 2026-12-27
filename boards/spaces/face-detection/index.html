@@ -90,9 +90,9 @@
         it. Click a column header to sort.</li>
       <li><strong>Uncertainty.</strong> AP is not a mean over images, so the interval is a 95%
         percentile bootstrap of the images: the 3,226 images are resampled 1,000 times and AP is
-        computed again on each resample. Rows share a group when the paired bootstrap interval
-        of their difference with the first row of the group contains 0, so a small difference
-        is not shown as a win.</li>
+        computed again on each resample. Rows share a group when they do not differ significantly
+        from the first row of the group (paired bootstrap, corrected for the number of comparisons),
+        so a small difference is not shown as a win.</li>
       <li><strong>Cost.</strong> The size of the weights. The detectors are ONNX networks run by
         OpenCV, where the parameters and FLOPs are not counted; those cells stay empty.</li>
       <li><strong>Predictions.</strong> Published for every row, without labels: the labels belong

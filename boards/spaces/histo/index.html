@@ -138,9 +138,9 @@
         include test patches.</li>
       <li><strong>Uncertainty.</strong> Balanced accuracy and AUROC are not means over patches, so
         the interval is a 95% percentile bootstrap of the patches: they are resampled 1,000 times
-        and the metric is computed again on each resample. Rows share a group when the paired
-        bootstrap interval of their difference with the first row of the group contains 0, so a
-        small difference is not shown as a win.</li>
+        and the metric is computed again on each resample. Rows share a group when they do not
+        differ significantly from the first row of the group (paired bootstrap, corrected for the
+        number of comparisons), so a small difference is not shown as a win.</li>
       <li><strong>Cost.</strong> The parameters, the FLOPs of one patch and the size of the
         weights.</li>
       <li><strong>Predictions.</strong> Published for every row, without labels: the labels belong

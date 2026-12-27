@@ -5,14 +5,14 @@ accuracy is the mean of 0 and 1 values). The bootstrap resamples the samples of 
 separately, so every resample keeps the datasets and their sizes:
 
 - `mean_of_means_ci`: percentile interval of the value of one row;
-- `rank_groups`: rows in rank order share a group while their paired difference with the
-  first row of the group is not significant. Comparing with the first row, not with the
-  previous one, keeps a group from chaining rows that differ. The comparisons of a board (one
-  per row after the first) are corrected with Holm's method at the family-wise level
-  `1 - confidence` (decision 64): the p-value of a comparison is the two-sided bootstrap
-  p-value of the difference, and a row starts a new group when its comparison is rejected.
-  Since the leader of a row depends on the earlier decisions, the decisions are made again
-  with the leaders they give until they no longer change (`holm_groups`).
+- `rank_groups`: rows in rank order share a group while they do not differ from the first row
+  of the group. Comparing with the first row, not with the previous one, keeps a group from
+  chaining rows that differ. Which rows differ is decided for all the pairs at once, with the
+  step-down max-T bootstrap (Romano and Wolf, 2005): two rows differ when their studentized
+  difference is above the `confidence` quantile of the largest studentized deviation over the
+  pairs, on the same resamples; the quantile is then taken again over the pairs not yet found
+  different, until nothing changes. The first row of a group is chosen by the scores that are
+  tested, so a correction for the comparisons with it alone is not enough (#756).
 
 A per-sample value may be NaN: a sample without a value (an age model that found no face, or
 gave no number) is left out of its row, and out of the paired differences with it. `weights`
@@ -39,7 +39,8 @@ Built on: scipy.stats.bootstrap, numpy.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import math
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -190,79 +191,94 @@ def rank_groups(
 
     A row holds per-sample values per dataset, on the same samples in the same order for every
     row (paired); a NaN value leaves its sample out of the differences with that row. A row
-    starts a new group when its paired difference with the first row of the group before it
-    is significant after Holm's correction (`holm_groups`). `clusters` as in
-    `mean_of_means_ci`. Raises `NoCommonSamples` when a row and its leader share no scored
-    sample on a dataset.
+    starts a new group when it differs from the first row of the group before it (module
+    docstring). `clusters` as in `mean_of_means_ci`. Raises `NoCommonSamples` when two rows
+    share no scored sample on a dataset.
     """
     for row in rows[1:]:
         if len(row) != len(rows[0]) or any(
             len(a) != len(b) for a, b in zip(row, rows[0], strict=True)
         ):
             raise ValueError("rows must hold the same datasets with the same samples")
+    if len(rows) < 2:
+        return [1] * len(rows)
+    first, second = np.triu_indices(len(rows), 1)
+    w = np.ones(len(rows[0])) if weights is None else np.asarray(weights, dtype=np.float64)
+    ids = [None] * len(rows[0]) if clusters is None else list(clusters)
+    rng = np.random.default_rng(seed)
+    observed, drawn = np.zeros(first.size), np.zeros((resamples, first.size))
+    for d, (own, x) in enumerate(zip(ids, w / w.sum(), strict=True)):
+        values = np.stack([np.asarray(row[d], dtype=np.float64) for row in rows], axis=1)
+        if np.isnan(values).any():  # the samples that both rows of a pair score
+            # shortcut: samples x pairs in memory; take the pairs in parts if a board with
+            # missing answers gets hundreds of thousands of samples and dozens of rows
+            values = values[:, first] - values[:, second]
+            scored = (~np.isnan(values)).astype(np.float64)
+            if not (found := scored.any(axis=0)).all():
+                pair = int(np.argmin(found))
+                raise NoCommonSamples((int(first[pair]), int(second[pair])), d)
+            values = np.nan_to_num(values)
+            pairs = True
+        else:
+            scored, pairs = np.ones((len(values), 1)), False
+        if own is not None:
+            inverse = np.unique(np.asarray(own), return_inverse=True)[1]
+            values, scored = _sums(values, inverse), _sums(scored, inverse)
 
-    def p_value(leader: int, i: int) -> float:
-        diff = [
-            np.asarray(a, dtype=np.float64) - np.asarray(b, dtype=np.float64)
-            for a, b in zip(rows[leader], rows[i], strict=True)
-        ]
-        for d, values in enumerate(diff):
-            if np.isnan(values).all():
-                raise NoCommonSamples((leader, i), d)
-        ids = [None] * len(diff) if clusters is None else list(clusters)
-        return _p_value(_cluster_draws(diff, ids, weights, resamples, seed))
+        def means(draws: np.ndarray, *data: Any) -> np.ndarray:
+            total, count, by_pair = data
+            weight = draws @ count
+            mean = (draws @ total) / np.where(weight > 0, weight, np.nan)
+            return mean if by_pair else mean[:, first] - mean[:, second]
 
-    return holm_groups(len(rows), p_value, 1 - confidence)
-
-
-def holm_groups(n: int, p_value: Callable[[int, int], float], alpha: float) -> list[int]:
-    """Rank groups of `n` rows in rank order: row `i` starts a new group when the comparison
-    with its leader (the first row of the group before it), `p_value(leader, i)`, is rejected
-    by Holm's method over the comparisons of the rows at the family-wise level `alpha`.
-
-    The leaders depend on the decisions, so the decisions are made again with the p-values of
-    the leaders they give, until a pass repeats an earlier one. When the passes cycle, no
-    grouping agrees with its leaders, and a row starts a group only when every pass of the cycle
-    rejects it (the fewer groups: no difference is claimed that one pass does not support)."""
-    if n == 0:
-        return []
-    cache: dict[tuple[int, int], float] = {}
-
-    def p(leader: int, i: int) -> float:
-        if (leader, i) not in cache:
-            cache[(leader, i)] = p_value(leader, i)
-        return cache[(leader, i)]
-
-    passes = [[False] * n]  # first pass: no comparison rejected, one group
-    while True:  # ends: there are finitely many decisions
-        leaders = _leaders(passes[-1])
-        now = [False, *_holm([p(leaders[i], i) for i in range(1, n)], alpha)]
-        if now in passes:  # a fixed point is a cycle of one pass
-            cycle = passes[passes.index(now) :]
-            final = [all(c[i] for c in cycle) for i in range(n)]
-            return [int(g) for g in np.cumsum(final) + 1]
-        passes.append(now)
-
-
-def _leaders(rejected: list[bool]) -> list[int]:
-    """The row each row is compared with: the first row of the group of the row before it."""
-    out, first = [0], 0
-    for i in range(1, len(rejected)):
-        out.append(first)
-        if rejected[i]:
-            first = i
-    return out
+        data = (values, scored, pairs)
+        n = len(values)
+        observed += x * means(np.ones((1, n)), *data)[0]
+        for start in range(0, resamples, _BATCH):  # every pair on the same draws
+            size = min(_BATCH, resamples - start)
+            draws = rng.multinomial(n, np.full(n, 1 / n), size=size).astype(np.float64)
+            drawn[start : start + size] += x * means(draws, *data)
+    # a resample that drew no sample of a pair says nothing about it
+    drawn = np.where(np.isnan(drawn), observed, drawn)
+    return _groups(len(rows), _differ(observed, drawn, 1 - confidence))
 
 
-def _holm(ps: list[float], alpha: float) -> list[bool]:
-    """Holm's step-down rejections of the p-values `ps` at the family-wise level `alpha`."""
-    order = sorted(range(len(ps)), key=lambda j: ps[j])
-    out = [False] * len(ps)
-    for step, j in enumerate(order):
-        if ps[j] > alpha / (len(ps) - step):
+def _sums(values: np.ndarray, inverse: np.ndarray) -> np.ndarray:
+    """The sum of each column over the samples of each cluster."""
+    return np.stack([np.bincount(inverse, weights=column) for column in values.T], axis=1)
+
+
+def _differ(observed: np.ndarray, drawn: np.ndarray, alpha: float) -> np.ndarray:
+    """Which pairs of rows differ, at the family-wise level `alpha`: `observed` has the
+    difference of each pair, `drawn` (resamples x pairs) its value on each resample."""
+    error = drawn.std(axis=0, ddof=1)
+    fixed = error < 1e-12  # the same difference on every resample: equal rows, or a sure one
+    scale = np.where(fixed, 1.0, error)
+    t = np.where(fixed, np.where(np.abs(observed) < 1e-12, 0.0, np.inf), np.abs(observed) / scale)
+    null = np.where(fixed, 0.0, np.abs(drawn - observed) / scale)
+    place = math.ceil((len(drawn) + 1) * (1 - alpha) - 1e-9)  # p = (1 + k) / (resamples + 1)
+    differ = np.zeros(t.size, dtype=bool)
+    if place > len(drawn):  # too few resamples for this level: nothing can be claimed
+        return differ
+    while not differ.all():
+        largest = np.sort(null[:, ~differ].max(axis=1))
+        found = ~differ & (t > largest[place - 1])
+        if not found.any():
             break
-        out[j] = True
-    return out
+        differ |= found
+    return differ
+
+
+def _groups(n: int, differ: np.ndarray) -> list[int]:
+    """The rank groups of `n` rows from the decision of each pair (`np.triu_indices` order)."""
+    apart = np.zeros((n, n), dtype=bool)
+    apart[np.triu_indices(n, 1)] = differ
+    groups, leader = [1], 0
+    for i in range(1, n):
+        new = bool(apart[leader, i])
+        groups.append(groups[-1] + new)
+        leader = i if new else leader
+    return groups
 
 
 def _p_value(draws: np.ndarray) -> float:
@@ -281,11 +297,17 @@ def resampled_ci(values: np.ndarray, *, confidence: float = 0.95) -> tuple[float
     return float(low), float(high)
 
 
-def resampled_rank_groups(rows: Sequence[np.ndarray], *, confidence: float = 0.95) -> list[int]:
-    """`rank_groups` for rows given as their values on the same resamples, best row first."""
-    values = [np.asarray(row, dtype=np.float64) for row in rows]
-    if any(v.shape != values[0].shape for v in values[1:]):  # no row: no group
-        raise ValueError("rows must hold the same resamples")
-    return holm_groups(
-        len(values), lambda leader, i: _p_value(values[leader] - values[i]), 1 - confidence
-    )
+def resampled_rank_groups(
+    values: Sequence[float], rows: Sequence[np.ndarray], *, confidence: float = 0.95
+) -> list[int]:
+    """`rank_groups` for a metric that is not a mean: the value of each row, best row first, and
+    its values on the same resamples."""
+    drawn = [np.asarray(row, dtype=np.float64) for row in rows]
+    if len(values) != len(drawn) or any(v.shape != drawn[0].shape for v in drawn[1:]):
+        raise ValueError("rows must hold the same resamples, and one value each")
+    if len(drawn) < 2:
+        return [1] * len(drawn)
+    first, second = np.triu_indices(len(drawn), 1)
+    value, on = np.asarray(values, dtype=np.float64), np.stack(drawn, axis=1)
+    differ = _differ(value[first] - value[second], on[:, first] - on[:, second], 1 - confidence)
+    return _groups(len(drawn), differ)

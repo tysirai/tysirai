@@ -115,30 +115,27 @@ BOARD_RESULTS = "board-results/2"
 """Schema of `board.json` in a built board (2: rows have `ci` and `rank_group`)."""
 BUILT_SCHEMAS = frozenset({"board-results/1", BOARD_RESULTS})
 """Schemas of earlier builds that a new build may replace."""
-STATISTICS_METHOD = (
-    "percentile bootstrap, samples resampled within each dataset; rank groups by paired "
-    "bootstrap of the difference with the first row of the group"
-)
+STATISTICS_METHOD = "percentile bootstrap, samples resampled within each dataset"
 DETECTION_METHOD = (
     "percentile bootstrap, images resampled within each dataset and AP computed again on each "
-    "resample; rank groups by paired bootstrap (the same resamples) of the difference with the "
-    "first row of the group"
+    "resample"
 )
 MULTILABEL_METHOD = (
     "percentile bootstrap, images resampled within each dataset and AUROC computed again on "
-    "each resample; rank groups by paired bootstrap (the same resamples) of the difference with "
-    "the first row of the group"
+    "each resample"
 )
 
 MULTICLASS_METHOD = (
     "percentile bootstrap, samples resampled within each dataset and the metric computed again "
-    "on each resample; rank groups by paired bootstrap (the same resamples) of the difference "
-    "with the first row of the group"
+    "on each resample"
 )
+RANK_GROUPS = "step-down max-T over all pairs of rows"
+"""The rule of the rank groups, in every method text (`scripts/release_check.py` looks for it)."""
 METHOD_NOTE = (
+    f"; rank groups by {RANK_GROUPS}, on the same resamples (family-wise level 1 - confidence): "
+    "a row starts a group when it differs from the first row of the group before it"
     "; a dataset whose resample_unit is not sample is resampled by whole clusters of that unit; "
-    "the comparisons of the board are corrected with Holm's method (family-wise level "
-    "1 - confidence); a sample without an answer is scored by the missing rule of its metric "
+    "a sample without an answer is scored by the missing rule of its metric "
     "card (wrong, lowest score, or excluded); a row that answers less than 95% of a dataset "
     "is shown but not ranked"
 )
@@ -1413,7 +1410,11 @@ def build_board(
     ]
     if resampled_metric:  # AP, AUROC, balanced accuracy: not means of per-sample values
         resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score, ids)
-        groups = resampled_rank_groups([resampled[i] for i in ranked], confidence=stats.confidence)
+        groups = resampled_rank_groups(
+            [rows[i]["primary"] for i in ranked],
+            [resampled[i] for i in ranked],
+            confidence=stats.confidence,
+        )
         cis = [resampled_ci(r, confidence=stats.confidence) for r in resampled]
     else:
         try:

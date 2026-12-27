@@ -10,7 +10,9 @@ version, from the same runs, and must give the same rows. The published board is
 
 For every model, the rows are compared on what both builds hold: the run, the primary value,
 the averages, the group averages and the scores of every dataset; the confidence interval and
-the rank group too when both builds have them (`board-results/2`). A missing or extra model,
+the rank group too when both builds have them (`board-results/2`). A board published with
+another rule for the rank groups (its `statistics.method`) keeps its groups until its next edition:
+they are then not compared, and the script says so. A missing or extra model,
 or any difference, is printed and the script exits with 1; so is a published board that lists
 a model twice. Rows are rebuilt into a temporary folder, which is
 removed.
@@ -32,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.runs.leaderboard import build_board, load_board
+from tysirai.runs.leaderboard.build import RANK_GROUPS
 from tysirai.runs.store import RunStore
 
 COMPARED = ("run", "primary", "average", "groups", "datasets", "ci", "rank_group")
@@ -85,17 +88,21 @@ def compare(
     published: dict[str, dict[str, Any]],
     *,
     statistics: bool = True,
+    groups: bool = True,
 ) -> list[str]:
     """The differences between two boards, as lines; empty when they agree.
 
     `statistics` is false when the published board has no statistics (`board-results/1`); then
-    `ci` and `rank_group` are not compared. Otherwise every row must have them.
+    `ci` and `rank_group` are not compared. Otherwise every row must have them. `groups` is
+    false when it was built with another rule for `rank_group`, which is then not compared.
     """
     problems = [f"{m}: not on the published board" for m in sorted(set(rebuilt) - set(published))]
     problems += [f"{m}: not rebuilt" for m in sorted(set(published) - set(rebuilt))]
     for model in sorted(set(rebuilt) & set(published)):
         new, old = rebuilt[model], published[model]
         for key in COMPARED:
+            if key == "rank_group" and not groups:
+                continue
             if key not in new or key not in old:
                 if key in ("ci", "rank_group") and not statistics:
                     continue
@@ -122,8 +129,12 @@ def main(argv: list[str] | None = None) -> int:
         report = build_board(spec, [RunStore(r) for r in args.runs], Path(tmp) / "board")
         rebuilt = {f"{r['model']}@{r['version']}": r for r in report.rows}
     folder = _published(args, spec.name)
-    schema = json.loads((folder / "board.json").read_text(encoding="utf-8"))["schema"]
-    problems = compare(rebuilt, _rows(folder), statistics=schema != "board-results/1")
+    board = json.loads((folder / "board.json").read_text(encoding="utf-8"))
+    statistics = board["schema"] != "board-results/1"
+    groups = RANK_GROUPS in (board.get("statistics") or {}).get("method", "")
+    if statistics and not groups:
+        print("note: published with another rule for the rank groups; they are not compared")
+    problems = compare(rebuilt, _rows(folder), statistics=statistics, groups=groups)
     for line in problems:
         print(line)
     print(f"{len(rebuilt)} rows rebuilt, {len(problems)} differences")

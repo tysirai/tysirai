@@ -114,7 +114,7 @@ def test_build_writes_rows_and_predictions_without_labels(env: dict[str, Any]) -
         "source": "[CITATION NEEDED]", "license": "unknown", "redistribution": "unstated",
         "commercial": "unstated", "resample_unit": "sample",
     }  # fmt: skip
-    assert "corrected with Holm's method" in board["statistics"]["method"]
+    assert "step-down max-T over all pairs of rows" in board["statistics"]["method"]
     assert board["statistics"]["method"].endswith("is shown but not ranked")
     assert row["ranked"] is True and row["rank_group"] == 1
     assert row["coverage"] == {"A": [4, 4], "B": [3, 3]}

@@ -57,6 +57,12 @@ def test_statistics_are_compared_unless_the_published_board_has_none() -> None:
     ]
 
 
+def test_groups_of_another_rule_are_not_compared() -> None:
+    new, old = board(row()), board(row(rank_group=2))
+    assert release.compare(new, old, groups=False) == []
+    assert release.compare(new, old) == ["lab/a@v1: rank_group changed: 2 -> 1"]
+
+
 def test_changes_and_missing_models_are_listed() -> None:
     rebuilt = board(row(run="r2"), row("lab/new"))
     published = board(row(), row("lab/old"))

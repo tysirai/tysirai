@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 import pytest
 
@@ -88,9 +90,10 @@ def test_resampled_interval_and_groups() -> None:
     assert low < 0.8 < high
     close = base - rng.normal(0.0, 0.001, 1000)  # paired: differs by noise around 0
     far = base - 0.1
-    assert resampled_rank_groups([base, close, far]) == [1, 1, 2]
+    values = [0.8, 0.8, 0.7]
+    assert resampled_rank_groups(values, [base, close, far]) == [1, 1, 2]
     with pytest.raises(ValueError, match="same resamples"):
-        resampled_rank_groups([base, base[:10]])
+        resampled_rank_groups([0.8, 0.8], [base, base[:10]])
 
 
 def test_clusters_of_alike_samples_widen_the_interval() -> None:
@@ -130,44 +133,64 @@ def test_clusters_need_one_entry_per_dataset() -> None:
         mean_of_means_ci([[1.0, 0.0], [1.0]], clusters=[None])
 
 
-def test_holm_rejects_in_step_down_order() -> None:
-    from tysirai.eval.stats import _holm
+def simulated(truth: list[float], sim: int, n: int = 300) -> tuple[list[list[Any]], np.ndarray]:
+    """Rows of a board, best score first, of models with the accuracies `truth` that agree with
+    correlation 0.5; and the true accuracy of each row."""
+    from statistics import NormalDist
 
-    # m = 3: 0.01 <= 0.05/3, 0.02 <= 0.05/2, 0.04 <= 0.05/1, all rejected; 0.03 then 0.06 stops
-    assert _holm([0.04, 0.01, 0.02], 0.05) == [True, True, True]
-    assert _holm([0.01, 0.03, 0.06], 0.05) == [True, False, False]
-    assert _holm([0.02, 0.02, 0.02], 0.05) == [False, False, False]  # 0.02 > 0.05/3
-
-
-def test_holm_groups_compare_with_the_leader_of_the_group_before() -> None:
-    from tysirai.eval.stats import holm_groups
-
-    # rows 0, 1 alike; row 2 far from both; row 3 alike to row 2
-    far = {(0, 1): 0.9, (0, 2): 1e-6, (0, 3): 1e-6, (1, 2): 1e-6, (2, 3): 0.9, (1, 3): 1e-6}
-    asked: list[tuple[int, int]] = []
-
-    def p_value(leader: int, i: int) -> float:
-        asked.append((leader, i))
-        return far[(leader, i)]
-
-    assert holm_groups(4, p_value, 0.05) == [1, 1, 2, 2]
-    assert (2, 3) in asked  # row 3 is compared with row 2, which leads its group
+    rng = np.random.default_rng([sim, 756])
+    limits = np.array([NormalDist().inv_cdf(p) for p in truth])[:, None]
+    rows = []
+    for _ in range(2):  # two test sets
+        z = (rng.standard_normal(n) + rng.standard_normal((len(truth), n))) / np.sqrt(2)
+        rows.append((z < limits).astype(float))
+    order = np.argsort(-(rows[0].mean(axis=1) + rows[1].mean(axis=1)), kind="stable")
+    return [[d[i] for d in rows] for i in order], np.asarray(truth)[order]
 
 
-def test_holm_keeps_together_what_one_test_alone_would_split() -> None:
-    from tysirai.eval.stats import holm_groups
+def test_equal_models_are_split_at_the_stated_rate() -> None:
+    """#756: the first row is the best of 30 equal ones, chosen by the scores that are tested.
+    The rule before split 29% of such boards; the level is 5% (8% with a third of the samples)."""
+    boards = (simulated([0.8] * 30, sim, n=900)[0] for sim in range(200))
+    split = [max(rank_groups(rows, resamples=500)) > 1 for rows in boards]
+    assert 0.01 <= np.mean(split) <= 0.09
 
-    # p = 0.03 for every row against row 0: significant alone (2 rows), not after Holm (6 rows)
-    assert holm_groups(2, lambda leader, i: 0.03, 0.05) == [1, 2]
-    assert holm_groups(6, lambda leader, i: 0.03, 0.05) == [1] * 6
+
+def test_real_levels_are_found() -> None:
+    """#756: the rule before went round in a loop on such boards, and lost the levels."""
+    truth = [0.9] * 5 + [0.8] * 5 + [0.7] * 5
+    for sim in range(10):
+        rows, level = simulated(truth, sim, n=1000)
+        groups = np.array(rank_groups(rows, resamples=500))
+        assert [set(groups[level == p]) for p in (0.9, 0.8, 0.7)] == [{1}, {2}, {3}]
 
 
-def test_holm_groups_that_cycle_keep_only_the_splits_of_every_pass() -> None:
-    from tysirai.eval.stats import holm_groups
+def test_the_resampled_rule_is_the_same_rule() -> None:
+    from tysirai.eval.stats import resampled_rank_groups
 
-    # leaders 0, 0: rows 1 and 2 split; then leaders 0, 1: nothing splits; and back again
-    p = {(0, 1): 0.03, (0, 2): 0.0, (1, 2): 0.5}
-    assert holm_groups(3, lambda leader, i: p[(leader, i)], 0.05) == [1, 1, 1]
+    rows = [[d] for d, _ in simulated([0.85, 0.8, 0.8, 0.7], 1)[0]]
+    draws = np.random.default_rng(0).multinomial(300, np.full(300, 1 / 300), size=1000)
+    on = [draws @ r[0] / 300 for r in rows]
+    values = [float(r[0].mean()) for r in rows]
+    order = np.argsort(values)[::-1]
+    assert rank_groups([rows[i] for i in order]) == resampled_rank_groups(
+        [values[i] for i in order], [on[i] for i in order]
+    )
+
+
+def test_missing_values_leave_a_sample_out_of_its_pairs_only() -> None:
+    rows, _ = simulated([0.9, 0.8, 0.6], 3)
+    whole = rank_groups(rows)
+    for row in rows[:2]:
+        row[0] = np.where(np.arange(300) < 9, np.nan, row[0])
+    assert rank_groups(rows) == whole
+    assert rank_groups(rows, clusters=[np.arange(300) // 2, None])[0] == 1
+
+
+def test_too_few_resamples_claim_nothing() -> None:
+    rows = [[correct(2000, a, i)] for i, a in enumerate([0.9, 0.3])]
+    assert rank_groups(rows, resamples=10) == [1, 1]  # p is at least 1/11
+    assert rank_groups([]) == [] and rank_groups(rows[:1]) == [1]
 
 
 def test_bootstrap_p_value_is_two_sided() -> None:
