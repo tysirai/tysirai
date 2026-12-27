@@ -276,7 +276,7 @@ mlflow ui --port 5000 --backend-store-uri sqlite:///$HOME/.tysirai/mlflow.db   #
 
 ### 3.3 Fields on the command line, and sweeps
 
-`--set FIELD=VALUE` changes a field of a `recipe/1` recipe for one run, by its dotted name; a number in the name indexes a list, and the value is read as YAML. The recipe file is not changed, so the files it names are read next to it as before, and `recipe.json` of the run holds the values used:
+`--set FIELD=VALUE` changes a field of a `recipe/1` recipe for one run, by its dotted name; a number in the name indexes a list, and the value is read as JSON, else as YAML (so `1e-05` is a number, as JSON reads it; YAML 1.1 reads it as a text). A key given twice in a recipe or a sweep file is refused. The recipe file is not changed, so the files it names are read next to it as before, and `recipe.json` of the run holds the values used:
 
 ```bash
 tysirai train recipe.yaml --out runs/lr-1e-3 --set optimizer.lr=0.001 --set data.train.0.ids=splits/2/train.txt

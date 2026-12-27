@@ -74,7 +74,7 @@ def read_prediction_file(
     names = [d.name for d in protocol.datasets]
     out: dict[str, list[dict[str, Any]]] = {n: [] for n in names}
     problems: list[str] = []
-    content = text if text is not None else Path(path).read_text(encoding="utf-8")
+    content = text if text is not None else Path(path).read_text(encoding="utf-8-sig")
     for number, line in enumerate(content.splitlines(), start=1):
         if len(problems) >= 20:
             problems.append("stopped after 20 problems")
@@ -177,7 +177,9 @@ def score_file(
         raise FileScoringError(benchmark)
     raw = Path(path).read_bytes()  # one read: the digest is that of the lines scored
     file_sha = hashlib.sha256(raw).hexdigest()
-    by_dataset = read_prediction_file(path, protocol, text=raw.decode("utf-8"))
+    by_dataset = read_prediction_file(
+        path, protocol, text=raw.decode("utf-8-sig")
+    )  # a BOM of Windows tools
     registry = registry if registry is not None else Registry()
     store = store if store is not None else RunStore()
     sources = []

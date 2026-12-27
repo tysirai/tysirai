@@ -65,6 +65,8 @@ from pydantic import (
     model_validator,
 )
 
+from tysirai.core.schema import load_yaml
+
 
 def _has_bool(value: Any) -> bool:
     return isinstance(value, bool) or (
@@ -387,10 +389,10 @@ class Recipe(_Strict):
         """Read a recipe from a YAML or JSON file; `overrides` sets fields of it by their dotted
         names (`optimizer.lr`, `data.train.0.ids`), as `tysirai train --set` and sweeps do. The
         files it names are still read next to the file."""
-        text = Path(path).read_text(encoding="utf-8")
+        text = Path(path).read_text(encoding="utf-8-sig")
         try:
-            data: Any = yaml.safe_load(text)
-        except yaml.YAMLError as exc:
+            data: Any = load_yaml(text)
+        except (ValueError, yaml.YAMLError) as exc:  # ValueError: a key given twice (#807)
             raise ValueError(f"{path}: not a valid YAML or JSON recipe: {exc}") from None
         if overrides:
             data = set_fields(data, overrides)

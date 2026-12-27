@@ -115,6 +115,11 @@ class _Loader(yaml.SafeLoader):
         return node
 
 
+def load_yaml(text: str) -> Any:
+    """`yaml.safe_load` that refuses a key given twice in one mapping (`ValueError`)."""
+    return yaml.load(text, Loader=_Loader)  # a SafeLoader
+
+
 def parse_raw(content: bytes, path: str | Path) -> dict[str, Any]:
     """Parse the bytes of the JSON or YAML file `path` into a dict, without validation."""
     p = Path(path)
@@ -124,7 +129,7 @@ def parse_raw(content: bytes, path: str | Path) -> dict[str, Any]:
         raise SchemaError([f"cannot read file: {exc}"], source=str(p)) from exc
     try:
         if p.suffix.lower() in {".yaml", ".yml"}:
-            data = yaml.load(text, Loader=_Loader)  # a SafeLoader
+            data = load_yaml(text)
         else:
             data = json.loads(text, object_pairs_hook=_once)
     except (ValueError, yaml.YAMLError) as exc:  # ValueError: not JSON, or a key given twice

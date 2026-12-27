@@ -51,6 +51,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from tysirai.core.schema import load_yaml
 from tysirai.train import attempts
 
 if TYPE_CHECKING:
@@ -155,7 +156,7 @@ def _command(recipe: Path, folder: Path, values: dict[str, Any], device: str | N
              trust_code: bool) -> list[str]:  # fmt: skip
     command = [sys.executable, "-m", "tysirai", "train", str(recipe), "--out", str(folder)]
     for key, value in values.items():
-        command += ["--set", f"{key}={json.dumps(value)}"]  # JSON is YAML: read back as given
+        command += ["--set", f"{key}={json.dumps(value)}"]  # read back as JSON first (#809)
     if device is not None:
         command += ["--device", device]
     if trust_code:
@@ -213,10 +214,10 @@ def run_sweep(
     from tysirai.train.recipe import Recipe
 
     try:
-        spec = SweepFile.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        spec = SweepFile.model_validate(load_yaml(path.read_text(encoding="utf-8-sig")))
     except (OSError, yaml.YAMLError) as exc:
         raise SweepError(f"{path}: not readable ({exc})") from exc
-    except ValidationError as exc:
+    except ValueError as exc:  # also a key given twice (#807)
         raise SweepError(f"{path}: {exc}") from exc
     recipe = (path.parent / spec.recipe).resolve()
     if not devices:

@@ -722,7 +722,7 @@ def train_command(
         typer.Option(
             "--set",
             help="FIELD=VALUE: set a field of a recipe/1 recipe by its dotted name "
-            "(optimizer.lr=0.001); the value is read as YAML. Repeatable.",
+            "(optimizer.lr=0.001); the value is read as JSON, else as YAML. Repeatable.",
         ),
     ] = None,
     check: Annotated[
@@ -757,7 +757,10 @@ def train_command(
 
 
 def _fields(given: list[str]) -> dict[str, Any]:
-    """`FIELD=VALUE` options as a mapping, each value read as YAML."""
+    """`FIELD=VALUE` options as a mapping, each value read as JSON, else as YAML (PyYAML reads
+    `1e-05` as a text, JSON as a number: #809)."""
+    import json
+
     import yaml
 
     out: dict[str, Any] = {}
@@ -765,6 +768,11 @@ def _fields(given: list[str]) -> dict[str, Any]:
         key, sep, value = item.partition("=")
         if not sep or not key:
             _fail(service.UsageError(f"--set {item!r}: expected FIELD=VALUE"))
+        try:
+            out[key] = json.loads(value)
+            continue
+        except ValueError:
+            pass
         try:
             out[key] = yaml.safe_load(value)
         except yaml.YAMLError as exc:
