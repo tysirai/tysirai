@@ -24,6 +24,8 @@ process of its own:
    `OUT/logs/cfg-<hash>.log` (outside the folder of the run, which the trainer wants empty or
    resumable).
 4. The runs go one at a time, or one per device of `devices` at once (`cuda:0`, `cuda:1`).
+5. On SIGTERM or SIGHUP, the sweep passes SIGTERM to the runs, waits for their checkpoints and
+   starts nothing more.
 
 Built on: `itertools.product` for the grid and a local queue of processes; schedulers such as
 SLURM run `tysirai train --set` themselves. Hydra's multirun does the same expansion, but it
@@ -36,8 +38,10 @@ import hashlib
 import itertools
 import json
 import queue
+import signal
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -121,12 +125,37 @@ def _command(recipe: Path, folder: Path, values: dict[str, Any], device: str | N
     return command
 
 
-def _run(command: list[str], log: Path) -> int:
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("a", encoding="utf-8") as out:
-        out.write("$ " + " ".join(command[1:]) + "\n")
-        out.flush()
-        return subprocess.run(command, stdout=out, stderr=subprocess.STDOUT, check=False).returncode
+class _Processes:
+    """The runs of a sweep, each a process that writes to its log."""
+
+    def __init__(self) -> None:
+        self.lock, self.ended = threading.Lock(), False
+        self.running: set[subprocess.Popen[bytes]] = set()
+
+    def run(self, command: list[str], log: Path) -> int:
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a", encoding="utf-8") as out:
+            out.write("$ " + " ".join(command[1:]) + "\n")
+            out.flush()
+            with self.lock:  # no process starts after `end`
+                if self.ended:
+                    return 128 + signal.SIGTERM
+                # a fixed argument list, no shell
+                process = subprocess.Popen(
+                    command, stdout=out, stderr=subprocess.STDOUT
+                )  # nosemgrep
+                self.running.add(process)
+            try:
+                return process.wait()
+            finally:
+                with self.lock:
+                    self.running.discard(process)
+
+    def end(self) -> None:
+        with self.lock:
+            self.ended = True
+            for process in self.running:
+                process.terminate()
 
 
 def run_sweep(
@@ -136,7 +165,7 @@ def run_sweep(
     devices: Sequence[str | None] = (None,),
     trust_code: bool = False,
     say: Callable[[str], None] = lambda _: None,
-    runner: Callable[[list[str], Path], int] = _run,
+    runner: Callable[[list[str], Path], int] | None = None,
 ) -> dict[str, Any]:
     """Run the sweep of `path` into `out`; returns the summary written to `out/sweep.json`.
     `runner` runs one command into its log and gives its exit code (a test replaces it)."""
@@ -170,6 +199,8 @@ def run_sweep(
             say(f"{row['name']}: complete; skipped")
         else:
             todo.append((row, seeds))
+    processes, stop = _Processes(), threading.Event()
+    run = runner or processes.run
     free: queue.Queue[str | None] = queue.Queue()
     for device in devices:
         free.put(device)
@@ -179,14 +210,19 @@ def run_sweep(
         folder, device = out / row["name"], free.get()
         try:
             for attempt in range(1, spec.retries + 2):
+                if stop.is_set():
+                    return
                 before = _attempts(folder, seeds)
                 say(f"{row['name']}: attempt {attempt} on {device or 'the default device'}")
-                code = runner(_command(recipe, folder, row["values"], device, trust_code),
-                              out / "logs" / f"{row['name']}.log")  # fmt: skip
+                code = run(_command(recipe, folder, row["values"], device, trust_code),
+                           out / "logs" / f"{row['name']}.log")  # fmt: skip
                 for key in ("category", "error"):  # of the attempt before
                     row.pop(key, None)
                 if code == 0 and _complete(folder, seeds):
                     row |= {"status": "done", "attempts": attempt}
+                    return
+                if stop.is_set():
+                    say(f"{row['name']}: ended with the sweep; the same command continues it")
                     return
                 row |= {"status": "failed", "attempts": attempt, "category": "unexpected"}
                 # what this process recorded; one that was killed has no error there
@@ -209,7 +245,13 @@ def run_sweep(
             free.put(device)
 
     with ThreadPoolExecutor(max_workers=len(devices)) as pool:
-        list(pool.map(work, todo))
+        try:
+            list(pool.map(work, todo))
+        except (KeyboardInterrupt, SystemExit) as exc:  # the pool then waits for the runs
+            stop.set()
+            if isinstance(exc, SystemExit):  # a terminal gives Ctrl+C to the runs itself
+                processes.end()
+            raise
     for row in rows:
         if (out / "logs" / f"{row['name']}.log").is_file():
             row["log"] = f"logs/{row['name']}.log"
