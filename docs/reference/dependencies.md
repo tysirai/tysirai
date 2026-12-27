@@ -49,6 +49,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [scipy](https://scipy.org/) | BSD License | face, seg, report |
 | [soundfile](https://github.com/bastibe/python-soundfile) | BSD 3-Clause License; BSD License | audio, dev |
 | [speechbrain](https://speechbrain.github.io/) | Apache Software License; Apache-2.0 | audio |
+| [starlette](https://github.com/Kludex/starlette) | BSD-3-Clause | api, ui |
 | [supervision](https://github.com/roboflow/supervision) | MIT | tracking |
 | [timm](https://github.com/huggingface/pytorch-image-models) | Apache Software License; Apache-2.0 | vision, cxr |
 | [torch](https://pytorch.org) | Apache-2.0 AND Apache-2.0 WITH LLVM-exception AND BSD-2-Clause AND BSD-3-Clause AND BSL-1.0 AND ISC AND MIT AND Zlib | core |
