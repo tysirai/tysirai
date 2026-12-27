@@ -102,6 +102,16 @@ the `val` splits of a probe), `leak_check` is `selected`: the score is not a tes
 board shows the overlap of such a run as unknown. A record written by v0.1.7 or earlier does not
 name these splits.
 
+During an evaluation, each tensor that goes into or out of a node is checked against the port
+the node declares: its rank (a `...` stands for any number of dimensions) and the family of its
+dtype (float, integer, bool), not its width, so a half precision run fits a `float32` port. A
+tensor that does not fit stops the run with the node and the port named, for example `node
+'head' (cls.LinearHead@1): input 'features' is declared Tensor(B, D), got shape (4, 5, 8),
+float32`. Other values (lists of clips, texts) are not checked. Outside an evaluation the check
+is off; turn it on with `model.executor.check_ports = True`. A prediction that is NaN or
+infinite (a number or a class score) is a failure of its sample, counted in `failures`, and
+never a score.
+
 ## 2. The run folder
 
 ```

@@ -20,6 +20,7 @@ from torch import nn
 
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.node import Node
+from tysirai.core.types import ELLIPSIS, Port, Tensor
 
 RUNNABLE = frozenset({"module", "external", "split", "merge"})
 """Node kinds the reference executor runs (a split or a merge runs on the whole batch, as a
@@ -68,6 +69,9 @@ class Executor(nn.Module):
             )
         self.nodes = nn.ModuleDict()
         self.devices: dict[str, torch.device] = {}
+        self.check_ports = False
+        """Check the rank and the dtype of each tensor that goes into or out of a node against
+        its declared port (`evaluate` turns it on)."""
         """Node to the device its inputs are moved to before it runs (set by `place`)."""
         self.keys = _module_keys(self.order)
         """Graph node name to its key in `nodes` (the same name unless it clashes)."""
@@ -187,6 +191,8 @@ class Executor(nn.Module):
             weight = next(node.parameters(), None)  # its weights win after a later `.to()`
             device = weight.device if weight is not None else self.devices[name]
             kwargs = {port: _moved(value, device) for port, value in kwargs.items()}
+        if self.check_ports:
+            _check_values(name, bound.node_type.name, "input", bound.cls.inputs, kwargs)
         try:
             result = node(**kwargs)
         except Exception as exc:
@@ -199,8 +205,41 @@ class Executor(nn.Module):
         for port in node.wanted:
             if port not in result:
                 raise ExecutionError(f"node {name!r} did not return output {port!r}")
+        if self.check_ports:
+            _check_values(name, bound.node_type.name, "output", bound.outputs, result)
         for port, value in result.items():
             values[f"{name}:{port}"] = value
+
+
+def _family(dtype: torch.dtype | str) -> str:
+    """float, int (also uint8), bool or complex: a port declares its family, not its width, so
+    a half precision or an autocast run fits a float32 port."""
+    dtype = getattr(torch, dtype) if isinstance(dtype, str) else dtype
+    if dtype == torch.bool:
+        return "bool"
+    if dtype.is_complex:
+        return "complex"
+    return "float" if dtype.is_floating_point else "int"
+
+
+def _check_values(
+    name: str, kind: str, side: str, ports: Mapping[str, Port], values: Mapping[str, Any]
+) -> None:
+    """Raise `ExecutionError` for a tensor whose rank or dtype does not fit its declared port;
+    other values (lists of clips, texts) are not checked."""
+    for port, value in values.items():
+        spec = ports.get(port)
+        if not isinstance(spec, Tensor) or not isinstance(value, torch.Tensor):
+            continue
+        rank = len(spec.dims) - (ELLIPSIS in spec.dims)
+        if (ELLIPSIS in spec.dims and value.dim() >= rank) or value.dim() == rank:
+            wrong = spec.dtype is not None and _family(spec.dtype) != _family(value.dtype)
+            if not wrong:
+                continue
+        got = f"shape {tuple(value.shape)}, {str(value.dtype).removeprefix('torch.')}"
+        raise ExecutionError(
+            f"node {name!r} ({kind}): {side} {port!r} is declared {spec.describe()}, got {got}"
+        )
 
 
 def _moved(value: Any, device: torch.device) -> Any:

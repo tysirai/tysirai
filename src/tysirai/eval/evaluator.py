@@ -1205,7 +1205,19 @@ def warn_plugins(rid: str, existing: Run, say: Callable[[str], None], outside: l
         )
 
 
-def _make_run(
+def _make_run(*args: Any, **kwargs: Any) -> Run | None:
+    """`_evaluate_into` with the port check of the executor on (#760): a tensor of the wrong
+    rank or dtype stops the run with the node and the port named."""
+    model: GraphModel = args[2]
+    before = model.executor.check_ports
+    model.executor.check_ports = True
+    try:
+        return _evaluate_into(*args, **kwargs)
+    finally:
+        model.executor.check_ports = before
+
+
+def _evaluate_into(
     rid: str,
     identity: dict[str, Any],
     model: GraphModel,
@@ -1264,6 +1276,8 @@ def _make_run(
     model = model.to(device).eval()
     torch_device = torch.device(device)
     prefix = None if prefix_doc is None else GraphModel(prefix_doc).to(device).eval()
+    if prefix is not None:
+        prefix.executor.check_ports = True
     input_name, media_name = next(iter(protocol.inputs.items()))  # VQA: `_predict_answers`
     scores: dict[str, Any] = {}
     sample_input: dict[str, Any] | None = None

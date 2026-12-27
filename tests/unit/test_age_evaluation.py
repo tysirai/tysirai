@@ -15,6 +15,7 @@ import tysirai.packs.age  # noqa: F401  (the face and age tags)
 from tysirai.catalog.cards import DatasetCard
 from tysirai.catalog.scanner import Registry, scan
 from tysirai.catalog.tiers import find_card
+from tysirai.core.executor import ExecutionError
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
@@ -630,3 +631,39 @@ def test_protocols_that_would_overwrite_each_other_are_refused(
     )
     with pytest.raises(BoardError, match=message):
         _two_protocol_board(env, tmp_path, [{"ref": "toy/age@v1"}, {"ref": other.ref}], other)
+
+
+@register_node("agetest.DarkNan@1")
+class DarkNan(Age):
+    """The age, NaN for a face darker than 30."""
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        years = super().forward(**inputs)["years"]
+        return {"years": torch.where(years < 15, float("nan"), years)}
+
+
+@register_node("agetest.Column@1")
+class Column(Age):
+    """The age as a column `(B, 1)`, while the port declares `(B)`."""
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"years": super().forward(**inputs)["years"][:, None]}
+
+
+def test_a_nan_age_is_a_failure_and_not_a_score(env: dict[str, Any]) -> None:
+    age = {**MODEL["nodes"]["age"], "type": "agetest.DarkNan@1"}
+    run = evaluate(GraphModel(MODEL | {"nodes": {"age": age}}), env["protocol"], device="cpu",
+                   catalogs=env["catalogs"], store=env["store"])  # fmt: skip
+    both = run.metrics["datasets"]["both"]
+    # e (predicted 10) is NaN: a failure, not a score; c has no face
+    assert (both["n"], both["no_face"], both["failures"]) == (3, 1, 1)
+
+
+def test_an_output_of_the_wrong_rank_stops_the_evaluation(env: dict[str, Any]) -> None:
+    age = {**MODEL["nodes"]["age"], "type": "agetest.Column@1"}
+    model = GraphModel(MODEL | {"nodes": {"age": age}})
+    wrong = r"node 'age' \(agetest\.Column@1\): output 'years' is declared Tensor\(B\)"
+    with pytest.raises(ExecutionError, match=wrong):
+        evaluate(model, env["protocol"], device="cpu", catalogs=env["catalogs"], store=env["store"])
+    assert not model.executor.check_ports  # turned on for the evaluation only
+    model.eval()(images=torch.zeros(2, 3, 8, 8, dtype=torch.uint8))  # outside it, as before

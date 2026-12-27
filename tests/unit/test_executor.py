@@ -240,3 +240,36 @@ def test_out_of_memory_keeps_its_type(
     for kind in (torch.OutOfMemoryError, ExecutionError):  # a retry with a smaller batch (#774)
         with pytest.raises(kind, match="node 'proj'"):
             model(x=torch.randn(2, 16))
+
+
+def test_the_port_check_names_the_node_and_the_port() -> None:
+    from tysirai.core.executor import _check_values
+
+    ports = {
+        "x": Tensor("B", "D"),
+        "pixels": Tensor("B", 3, "H", "W", dtype="uint8"),
+        "any": Tensor("B", "C", "..."),
+        "probs": Tensor("B", "C", dtype="float32"),
+    }
+    fine = {
+        "x": torch.zeros(2, 4),
+        "pixels": torch.zeros(2, 3, 4, 4, dtype=torch.uint8),
+        "any": torch.zeros(2, 3, 4, 5),
+        "probs": torch.zeros(2, 3, dtype=torch.float16),  # half precision fits a float32 port
+        "labels": ["a", "b"],  # not a tensor port: not checked
+    }
+    _check_values("n", "t@1", "input", ports, fine)
+    with pytest.raises(ExecutionError, match=r"node 'n' \(t@1\): input 'x' is declared Tensor"
+                       r"\(B, D\), got shape \(2, 3, 4\), float32"):  # fmt: skip
+        _check_values("n", "t@1", "input", ports, {"x": torch.zeros(2, 3, 4)})
+    with pytest.raises(ExecutionError, match=r"'pixels' .* got shape .*, float32"):
+        _check_values("n", "t@1", "input", ports, {"pixels": torch.zeros(2, 3, 4, 4)})
+    with pytest.raises(ExecutionError, match="'any'"):
+        _check_values("n", "t@1", "output", ports, {"any": torch.zeros(2)})
+    # off unless turned on: a graph runs as before
+    model = GraphModel(doc({"y": "s:double"}))
+    assert not model.executor.check_ports
+    model(x=torch.zeros(2, 4, 4))
+    model.executor.check_ports = True
+    with pytest.raises(ExecutionError, match=r"node 's' \(test.Scale@1\): input 'x'"):
+        model(x=torch.zeros(2, 4, 4))
