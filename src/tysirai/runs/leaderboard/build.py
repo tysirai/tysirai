@@ -136,8 +136,9 @@ METHOD_NOTE = (
     "a row starts a group when it differs from the first row of the group before it"
     "; a dataset whose resample_unit is not sample is resampled by whole clusters of that unit; "
     "a sample without an answer is scored by the missing rule of its metric "
-    "card (wrong, lowest score, or excluded); a row that answers less than 95% of a dataset "
-    "is shown but not ranked"
+    "card (wrong, lowest score, or excluded); a row that answers less than 95% of a dataset, "
+    "or whose training data include a test dataset of the board (test_overlap), is shown but not "
+    "ranked"
 )
 """Appended to every method text of `board.json`."""
 COVERAGE = 0.95
@@ -1405,8 +1406,11 @@ def build_board(
     ranked = [
         i
         for i, row in enumerate(rows)
-        if scores_all
-        or all(answered >= COVERAGE * total for answered, total in row["coverage"].values())
+        if not row["test_overlap"]  # true only: an unknown overlap (None) stays ranked
+        and (
+            scores_all
+            or all(answered >= COVERAGE * total for answered, total in row["coverage"].values())
+        )
     ]
     if resampled_metric:  # AP, AUROC, balanced accuracy: not means of per-sample values
         resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score, ids)

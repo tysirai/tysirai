@@ -386,6 +386,38 @@ def test_a_row_below_the_coverage_is_shown_and_not_ranked(env: dict[str, Any]) -
     assert len(rows[1]["ci"]) == 2  # shown with its value and interval
 
 
+def test_a_row_trained_on_the_test_data_is_shown_and_not_ranked(env: dict[str, Any]) -> None:  # noqa: F811
+    from tysirai.runs.leaderboard import build as module
+
+    as_published(env)
+    better = run(env)
+    env["model"].loaded_from = "lab/worse@v1"
+    env["model"].provenance = {**env["model"].provenance, "name": "lab/worse@v1"}
+    with torch.no_grad():
+        env["model"].executor.state_dict()["nodes.reader.shift"].add_(1.0)
+    worse = run(env)
+    cards = {
+        "lab/toy@v1": PublishedModel(ModelCard.parse(CARD), dict(FILES)),
+        "lab/worse@v1": PublishedModel(ModelCard.parse({**CARD, "name": "lab/worse"}), dict(FILES)),
+    }
+    real = module._training
+    board = spec(models=["lab/worse@v1", "lab/toy@v1"])
+    for overlap in (True, None):
+
+        def training(card: Any, *args: Any, found: bool | None = overlap) -> dict[str, Any]:
+            own = real(card, *args)
+            return {**own, "test_overlap": found} if card.name == "lab/toy" else own
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(module, "_training", training)
+            out = env["tmp"] / f"board-{overlap}"
+            rows = build(env, out, board, models=cards.__getitem__).rows
+        ranks = {r["run"]: r["rank"] for r in rows}
+        assert ranks == ({better.id: None, worse.id: 1} if overlap else {better.id: 1, worse.id: 2})
+        assert all(len(r["ci"]) == 2 for r in rows)
+        assert rows[-1]["run"] == (better.id if overlap else worse.id)  # unranked rows come last
+
+
 def test_runs_scored_with_another_card_version_are_refused(env: dict[str, Any]) -> None:  # noqa: F811
     from tysirai.runs.leaderboard import build as module
 

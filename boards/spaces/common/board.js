@@ -58,12 +58,12 @@ function parseJsonl(text) {
     .split("\n")
     .filter((line) => line.trim())
     .map((line) => JSON.parse(line));
-  // a row below the coverage of the board has no rank: it is shown after the ranked rows
+  // a row that is not ranked (`ranked` of the build) is shown after the ranked rows
   const order = (r) => (r.rank === null || r.rank === undefined ? Infinity : r.rank);
   return rows.sort((a, b) => (order(a) === order(b) ? 0 : order(a) < order(b) ? -1 : 1));
 }
 
-/** The rank of a row, or "unranked" when it answers too few samples to be ranked. */
+/** The rank of a row, or "unranked": too few samples answered, or trained on test images. */
 function rankCell(r) {
   return r.rank === null || r.rank === undefined
     ? { text: "unranked", value: undefined }

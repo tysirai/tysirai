@@ -283,12 +283,14 @@ def test_a_multilabel_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
         cards=lambda ref: card,
     )
     (row,) = report.rows
-    assert row["primary"] == pytest.approx(np.nanmean(want)) and row["rank_group"] == 1
+    assert row["primary"] == pytest.approx(np.nanmean(want))
     low, high = row["ci"]
     assert 0.0 <= low <= row["primary"] <= high <= 1.0
     built = json.loads((out / "board.json").read_text(encoding="utf-8"))
     assert "AUROC computed again" in built["statistics"]["method"]
     assert row["training"] == ["lab/Findings"] and row["test_overlap"] is True
+    # shown without a rank, also when no row of the board is left to rank
+    assert (row["ranked"], row["rank"], row["rank_group"]) == (False, None, None)
     from types import SimpleNamespace
 
     from tysirai.models.cards import TrainingData

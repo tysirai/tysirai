@@ -95,7 +95,7 @@ build fails, the skipped runs are listed with the reasons.
 
 `board.json` has the schema `board-results/2` (version 1 had no statistics). A row of
 `results.jsonl` holds: `ranked`, `rank`, `rank_group`, `ci` (Section 4; `rank` and `rank_group`
-are null for a row that is not ranked, item 15), `model`, `version`, `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
+are null for a row that is not ranked, items 15 and 16), `model`, `version`, `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
 version that made the run), `made_with` (what the runs were made with, below), `revision` (the host revision of the model), `primary`, `average`
 (each metric over the averaged datasets, with the weights of the aggregation), `groups` (the group averages of the protocol; on a board with `protocols`, per protocol name the mean of its averaged datasets),
 `datasets` (per dataset: `n`, each metric, and the groups the run scored: `mae_by_group`, `mae_by_layer`), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
@@ -257,7 +257,13 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    answer, so the rule does not apply there):
    `ranked` is false, `rank` and `rank_group` are null, and `results.jsonl`, the command line and
    the Spaces put it after the ranked rows.
-16. **Cards of the build.** The build scores the predictions again with the installed metric
+16. **Test overlap.** A row with `test_overlap: true` (Section 3) is shown with its value and
+   interval, and is not ranked, like a row of item 15: a model that may have been trained on the
+   test images is not compared with the others. A row whose overlap is unknown (`null`) stays
+   ranked, since most vision-language models do not say what they were trained on; its training
+   data are shown as undisclosed or listed. Snapshots built before this rule ranked every row; `statistics.method` of `board.json` says
+   which rule a snapshot used.
+17. **Cards of the build.** The build scores the predictions again with the installed metric
    cards and shows the stored values of the other metrics, so a run scored with another version
    of the card of any metric of the board (a run without `metric_cards` counts as version 1) is
    refused: a new version of a card is a new edition. A version that differs only in the
