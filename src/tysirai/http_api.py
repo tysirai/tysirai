@@ -45,6 +45,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from tysirai import __version__, service
 from tysirai.service import NotFoundError, ServiceError, UsageError
+from tysirai.signals import exit_on_signals
 
 COOKIE = "tysirai_token"
 MAX_BODY = 10 * 1024 * 1024
@@ -373,6 +374,9 @@ def serve(
     `while_locked` is free."""
     import uvicorn
 
+    # uvicorn stops on Ctrl+Break too, then raises it again. Only here: for another command it
+    # is the way out on Windows when Ctrl+C hangs
+    exit_on_signals("SIGBREAK")
     token = secrets.token_urlsafe(32)
     path = write_token(token, port)
     try:

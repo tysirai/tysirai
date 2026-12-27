@@ -42,6 +42,7 @@ from filelock import FileLock, Timeout
 
 from tysirai import service
 from tysirai.service import NotFoundError, UsageError
+from tysirai.signals import exit_on_signals
 
 KINDS: dict[str, tuple[str, ...]] = {
     "evaluate": (),
@@ -426,4 +427,5 @@ def work(folder: Path) -> None:
 
 
 if __name__ == "__main__":
+    exit_on_signals()  # a cancel sends SIGTERM: the sinks of a run are closed
     work(Path(sys.argv[1]))

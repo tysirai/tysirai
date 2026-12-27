@@ -20,6 +20,7 @@ from rich.table import Column, Table
 
 from tysirai import __version__, service
 from tysirai.service import ServiceError, UsageError
+from tysirai.signals import exit_on_signals
 
 app = typer.Typer(
     name="tysirai",
@@ -52,6 +53,7 @@ def main(
     ] = False,
 ) -> None:
     """TysirAI command line interface."""
+    exit_on_signals()
 
 
 def _fail(exc: ServiceError, label: str = "error") -> NoReturn:

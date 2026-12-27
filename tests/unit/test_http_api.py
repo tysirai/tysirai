@@ -227,6 +227,34 @@ def test_the_api_stops_when_the_process_of_the_page_is_killed(
     assert stopped == [signal.SIGINT] * 2
 
 
+@pytest.mark.skipif(os.name != "posix", reason="POSIX signals")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
+def test_a_signal_ends_the_api_and_removes_its_token(
+    name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import socket
+
+    from tysirai.cli.main import _api_answers
+
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path))
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    command = [sys.executable, "-m", "tysirai", "api", "--port", str(port)]
+    with subprocess.Popen(command) as api:
+        try:
+            deadline = time.monotonic() + 90  # the start imports torch
+            while not _api_answers(port):
+                assert api.poll() is None and time.monotonic() < deadline
+                time.sleep(0.2)
+            assert token_path(port).is_file()
+            api.send_signal(getattr(signal, name))
+            assert api.wait(30) == 128 + getattr(signal, name)
+        finally:
+            api.kill()
+    assert not token_path(port).exists()
+
+
 def test_the_launcher_knows_a_free_port() -> None:
     import socket
 
