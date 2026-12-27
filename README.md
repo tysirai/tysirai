@@ -175,6 +175,6 @@ Some model repositories under [huggingface.co/tysirai](https://huggingface.co/ty
 
 ## Contributors
 
-Thank you to all the people who have contributed to TysirAI.
+Thank you to all the people who have contributed to TysirAI. The picture shows the authors of merged pull requests in all [repositories of the organization](https://github.com/orgs/tysirai/repositories) and is updated once a week.
 
-[![Contributors](https://contrib.rocks/image?repo=tysirai/tysirai)](https://github.com/tysirai/tysirai/graphs/contributors)
+[![Contributors](https://raw.githubusercontent.com/tysirai/tysirai/contributors/contributors.svg)](https://github.com/orgs/tysirai/repositories)

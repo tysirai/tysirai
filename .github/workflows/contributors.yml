@@ -1,0 +1,37 @@
+name: Contributors
+
+# The picture of the contributors in the README: the authors of the merged pull requests of all
+# public repositories of the organization. It is drawn once a week and by hand, and it is the only
+# file of the branch `contributors`, which is replaced at each run.
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+concurrency:
+  group: contributors
+  cancel-in-progress: false
+
+permissions:
+  contents: write  # the branch `contributors`; main takes pull requests only
+
+jobs:
+  picture:
+    name: Picture of the contributors
+    if: github.repository == 'tysirai/tysirai'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - run: python3 scripts/contributors.py "$RUNNER_TEMP/contributors.svg"
+      - name: Replace the branch
+        run: |
+          git switch --orphan contributors
+          cp "$RUNNER_TEMP/contributors.svg" .
+          git add contributors.svg
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -m "Picture of the contributors"
+          git push --force origin contributors
