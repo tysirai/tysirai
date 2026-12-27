@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -84,6 +85,37 @@ def test_fetch_cache_refresh_and_pin(
     monkeypatch.setenv("TYSIRAI_CATALOG", "tysirai/catalog@v1")  # a pin is a new setting
     with pytest.raises(CatalogUnavailableError, match="tysirai catalog refresh"):
         core_root()
+
+
+def test_a_changed_cached_copy_is_fetched_again_or_refused(
+    lab: FilesystemHost, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: Any
+) -> None:
+    """#761: an edited protocol of the cached catalog is not used."""
+    lab.publish(_catalog(tmp_path / "v2"), "tysirai/catalog", "v2")
+    marker = core_root() / "catalog.yaml"  # unpinned: the state holds v2
+    good = marker.read_bytes()
+    lab.publish(_catalog(tmp_path / "v3"), "tysirai/catalog", "v3")
+
+    marker.write_bytes(good + b"# edited\n")
+    monkeypatch.setattr(source, "_VERIFIED", set())  # a new process
+    assert (core_root() / "catalog.yaml").read_bytes() == good
+    assert in_use() == "tysirai/catalog@v2"  # the same version, not the latest
+    assert "does not match its recorded SHA-256" in caplog.text
+
+    marker.write_bytes(good + b"# edited\n")
+    monkeypatch.setattr(source, "_VERIFIED", set())
+    shutil.rmtree(tmp_path / "store")
+    with pytest.raises(CatalogUnavailableError, match="tysirai catalog refresh"):
+        core_root()
+
+
+def test_the_revision_is_the_one_of_the_named_catalog(lab: FilesystemHost, tmp_path: Path) -> None:
+    core_root()
+    state = tmp_path / "home" / "catalog.json"
+    data = json.loads(state.read_text(encoding="utf-8")) | {"revision": "abc"}
+    state.write_text(json.dumps(data), encoding="utf-8")
+    assert source.revision("tysirai/catalog@v1") == "abc"
+    assert source.revision("tysirai/catalog@v2") is None and source.revision(None) is None
 
 
 def test_pinned_version(

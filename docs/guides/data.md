@@ -99,7 +99,9 @@ tysirai catalog refresh           # fetch the setting again (the latest version 
 ```
 
 A run records the catalog version it used (`catalog` in `run.json`; `local folder` for a
-folder).
+folder) and the commit of the host behind it (`catalog_revision`). The files of a fetched catalog
+are checked against their SHA-256 in every session, as those of a model; a copy that changed is
+fetched again with a warning, or refused without the network. To edit a catalog, use a folder.
 
 ## 4. STR datasets
 

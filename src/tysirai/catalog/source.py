@@ -23,6 +23,7 @@ Built on: the host backends and `tysirai.api.fetch`.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from typing import Any
 import yaml
 
 from tysirai.hosts.config import home, load_config
+from tysirai.hosts.integrity import IntegrityError, check_files
 from tysirai.hosts.names import LATEST, parse_ref, redact
 
 __all__ = [
@@ -40,6 +42,7 @@ __all__ = [
     "core_root",
     "current",
     "in_use",
+    "revision",
     "status",
 ]
 
@@ -47,6 +50,8 @@ DEFAULT_CATALOG = "tysirai/catalog@v11"
 """The catalog this release was built for; the release pull request moves it (CONTRIBUTING.md)."""
 MARKER = "catalog.yaml"
 STATE_FILE = "catalog.json"
+_VERIFIED: set[Path] = set()  # the cached copies whose files this process checked
+logger = logging.getLogger(__name__)
 
 
 class CatalogUnavailableError(LookupError):
@@ -67,22 +72,32 @@ def current(*, refresh: bool = False) -> tuple[Path, str]:
     """The local folder of the core catalog and its name as runs record it, from one state.
 
     A local folder is used as it is. A published catalog is taken from the cache when
-    `catalog.json` records a fetched copy for the same setting; otherwise, or with `refresh`,
-    it is resolved and fetched through the hosts, and `catalog.json` is updated.
+    `catalog.json` records a fetched copy for the same setting, after its files are checked
+    against their recorded SHA-256 (once per process); otherwise, or with `refresh`, it is
+    resolved and fetched through the hosts, and `catalog.json` is updated. A copy whose files
+    changed is fetched again, in the same version.
     """
+
     ref = catalog_ref()
     parsed = parse_ref(ref)
     if parsed.kind == "file":
         assert parsed.path is not None
         return _checked(Path(parsed.path).expanduser(), ref), "local folder"
     state = _read_state()
+    wanted = ref if parsed.version is not None else str(parsed.with_version(LATEST))
     if not refresh and state.get("ref") == ref:
         folder = Path(state.get("folder", ""))
         if (folder / MARKER).is_file():
-            return folder, str(state["name"])
+            try:
+                if folder not in _VERIFIED:
+                    check_files(folder, state.get("files", {}))  # none in a state before 0.1.8
+                    _VERIFIED.add(folder)
+                return folder, str(state["name"])
+            except IntegrityError as exc:
+                wanted = str(state["name"])
+                logger.warning("the cached catalog %s changed (%s); fetching it again", wanted, exc)
     from tysirai.api import fetch  # the model loader; imported only when a fetch is needed
 
-    wanted = ref if parsed.version is not None else str(parsed.with_version(LATEST))
     try:
         folder, resolved = fetch(wanted)
     except Exception as exc:  # network, host or cache errors all mean the same to the user
@@ -94,7 +109,13 @@ def current(*, refresh: bool = False) -> tuple[Path, str]:
     _checked(folder, ref)
     assert resolved is not None
     name = str(parsed.with_version(resolved.version))
-    _write_state({"ref": ref, "name": name, "revision": resolved.revision, "folder": str(folder)})
+    _write_state(
+        {
+            "ref": ref, "name": name, "revision": resolved.revision, "folder": str(folder),
+            "files": dict(resolved.files),
+        }
+    )  # fmt: skip
+    _VERIFIED.add(folder)  # checked by the fetch
     return folder, name
 
 
@@ -104,6 +125,13 @@ def in_use() -> str:
     A local path is never returned, since runs hold no local path.
     """
     return current()[1]
+
+
+def revision(name: str | None) -> str | None:
+    """The host revision (commit) behind the catalog `name` of a run record; `None` for a local
+    folder, or a host without revisions."""
+    state = _read_state()
+    return state.get("revision") if name is not None and state.get("name") == name else None
 
 
 def status(*, latest: bool = True) -> dict[str, Any]:
