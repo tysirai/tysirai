@@ -79,11 +79,22 @@ def load(
     node types and plain `torch.nn` classes are allowed (`UntrustedCodeError` otherwise).
     `model.loaded_from` records the resolved name, for example `tysirai/CRNN-STR@v1`, and
     `model.provenance` the host, revision and file checksums. `overrides` changes node
-    arguments, as `{"processing.keep_ratio": True}` (`GraphModel.from_pretrained`).
+    arguments, as `{"processing.keep_ratio": True}` (`GraphModel.from_pretrained`). The
+    `file://` address of a checkpoint of `tysirai train` (`<out>/checkpoints/step-<N>`) gives the
+    model at that step.
     """
     from tysirai.models.cards import CARD_NAME, ModelCard
 
     folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
+    if resolved is None:
+        from tysirai.train.progress import is_checkpoint, load_checkpoint_model
+
+        if is_checkpoint(folder):
+            if overrides:
+                raise ValueError("a training checkpoint has no overrides; change the final model")
+            model = load_checkpoint_model(folder, trust_code=trust_code)
+            model.loaded_from = pinned
+            return model
     card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
     if resolved is not None:
         rebuilt = WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)

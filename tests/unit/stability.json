@@ -71,6 +71,17 @@
    "--trust-code",
    "name"
   ],
+  "evaluate-checkpoints": [
+   "--allow-test",
+   "--batch-size",
+   "--device",
+   "--every",
+   "--json",
+   "--limit",
+   "--protocol",
+   "--trust-code",
+   "out"
+  ],
   "export": [
    "--atol",
    "--end",
@@ -425,6 +436,17 @@
    "*overrides",
    "*shard",
    "*allow_withdrawn",
+   "*progress"
+  ],
+  "evaluate_checkpoints": [
+   "out",
+   "protocol",
+   "*every",
+   "*allow_test",
+   "*device",
+   "*batch_size",
+   "*limit",
+   "*trust_code",
    "*progress"
   ],
   "export": [

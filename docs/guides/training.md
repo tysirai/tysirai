@@ -168,6 +168,7 @@ compared with the size of a checkpoint.
 | File | Content |
 |---|---|
 | `recipe.json` | the recipe as it was run |
+| `graph.json` | the graph of the model, with the version of each node, written when the run starts; the checkpoints are read with it (Section 3.4) |
 | `log.jsonl` | one line per step: `step`, `loss`, `lr` |
 | `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several), read with `weights_only=True` |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
@@ -284,11 +285,32 @@ tysirai sweep sweep.yaml --out runs/sweep --device cuda:0 --device cuda:1   # on
 4. With several `--device`, as many runs go at once, each on its device. Recipes of other kinds (`pairs/1`, `probe/1`) have no resume and are not swept in this version. For a scheduler such as SLURM, write one job per configuration with `tysirai train --set`.
 5. Checked on CPU: four configurations of a small CNN (two learning rates, two batch sizes, 20 steps each) gave four complete runs in 39 s, and a second call skipped all four. Tests: `tests/unit/test_sweep.py`.
 
+### 3.4 Evaluating the checkpoints
+
+The validation of Section 1.3 scores classes and single values. For the curve of any other metric (word accuracy, AP), evaluate the checkpoints with the evaluator, also while the training goes on:
+
+```bash
+# one checkpoint, as any model
+tysirai evaluate file://runs/crnn/checkpoints/step-000020000 --protocol lab/str-val@v1
+# all of them, one row each: step, metric, run id
+tysirai evaluate-checkpoints runs/crnn --protocol lab/str-val@v1 --every 2 --device cuda:1
+```
+
+1. `lab/str-val@v1` stands for a protocol of your own on a validation split, in a catalog of the [configuration](evaluation.md). `--every N` takes every Nth checkpoint; the last one is always taken.
+2. The runs go to the run store, so a second call evaluates only the checkpoints that are new. The weights of the last checkpoint are those of `model/` when the recipe has no `select`, so both give the same run.
+3. The command runs on its own: the trainer does not wait for it, and it reads only checkpoints that are whole. Give it another device than the training.
+4. The leak check knows the training splits of the recipe, as for `model/`.
+5. **Test parts.** A curve on test samples would choose the step on them. The command refuses a protocol unless every split is named as a validation split (`val...`, `dev...`) and is not the test part of a benchmark of the catalog. A training split or a split with another name is refused as well, since most datasets do not say which part is the test. `--allow-test` allows them, and each run it makes records it (`model.checkpoint` in `run.json`: `step` and `curve_on_test`). An evaluation of one checkpoint with `tysirai evaluate` records the step only.
+6. No checkpoint is chosen, and the training does not stop early on these values.
+7. A run started before `graph.json` existed is read with the graph of `model/`, once its training is done or resumed. The folder of a run with `seeds` is given one `seed-<seed>/` at a time.
+8. `pairs/1` and `probe/1` recipes have no checkpoints.
+9. A checkpoint of an FSDP2 run has the same files and names (Section 3.1.1) and is read by the same code; this was not checked on a run with several GPUs. Tests: `tests/unit/test_train_progress.py`.
+
 ## 4. Limits of this version
 
 1. Several GPUs run data parallel (DDP) or sharded with FSDP2 (Section 3.1.1). Several machines were checked only as two accelerate nodes on one machine (Section 3.1.2): runs on separate hosts are untested.
 2. Augmentation in the recipe changes the image only: the transforms get no boxes, masks or keypoints, since the trainer reads none.
-3. Validation during training scores classes and single values only; evaluate other tasks (text, detection) with `tysirai evaluate file://<out>/model --protocol ...`.
+3. Validation during training scores classes and single values only; for other tasks (text, detection), evaluate the checkpoints (Section 3.4) or the final model (`file://<out>/model`).
 
 ## 5. Training record on the Hub
 

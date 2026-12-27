@@ -585,6 +585,8 @@ def _training_record(model: GraphModel) -> dict[str, Any] | None:
     """The record written beside a model read from a folder, for a model without a card: `init`
     and `data`, the training splits by `dataset`, `split` and `ids` (the hash of an ids file,
     or None for the whole split). None when there is no record."""
+    if (point := getattr(model, "checkpoint", None)) is not None:
+        return dict(point["training"]) if point["training"] else None
     name = getattr(model, "loaded_from", None)
     if getattr(model, "card", None) is not None or not name or not name.startswith("file://"):
         return None
@@ -622,7 +624,7 @@ def _check_training_data(
         if whole and _same_data(local, srcs[0].card):
             raise EvaluationError(
                 f"{entry.name}: split {local['split']} is the training data of the model "
-                f"({TRAINING_RECORD} in its folder)"
+                "(the splits recorded by its training)"
             )
     used = [] if card is None else card.lineage.training_data
     for item in used if isinstance(used, list) else []:
@@ -1151,7 +1153,9 @@ def _model_section(model: GraphModel) -> dict[str, Any]:
         "name": _public_name(model),
         "provenance": model.provenance,
         **({"overrides": model.overrides} if model.overrides else {}),
-    }
+        **({"checkpoint": {k: v for k, v in model.checkpoint.items() if k != "training"}}
+           if model.checkpoint else {}),
+    }  # fmt: skip
 
 
 def _check_oracles(model: GraphModel) -> None:

@@ -64,9 +64,10 @@ KINDS: dict[str, tuple[str, ...]] = {
     "compare": ("latex", "runs"),
     "score_file": ("path",),
     "sweep": ("path", "out"),
+    "evaluate_checkpoints": ("out",),
 }
 """The service functions run as jobs, with the arguments that are paths (a path or a list)."""
-PROGRESS = ("evaluate", "export", "train", "sweep")
+PROGRESS = ("evaluate", "export", "train", "sweep", "evaluate_checkpoints")
 """The functions that take a `progress` callback; their lines go to the log."""
 MAX_WAITING = 16
 """Jobs queued or running at once; `start` refuses more."""

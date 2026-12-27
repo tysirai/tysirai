@@ -780,6 +780,40 @@ def check_evaluation(
     return [asdict(c) for c in checks]
 
 
+def evaluate_checkpoints(
+    out: Path,
+    protocol: str,
+    *,
+    every: int = 1,
+    allow_test: bool = False,
+    device: str | None = None,
+    batch_size: int = 64,
+    limit: int | None = None,
+    trust_code: bool = False,
+    progress: Say = None,
+) -> list[dict[str, Any]]:
+    """Evaluate the checkpoints of a training folder on a protocol, one row per checkpoint. A
+    protocol that is not on validation splits only is refused unless `allow_test`."""
+    _check_device(device)
+    _check_positive(batch_size=batch_size, limit=limit, every=every)
+    _check_bool("allow_test", allow_test)
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.eval.protocol import ProtocolError
+    from tysirai.hosts.names import RefError
+    from tysirai.train.progress import evaluate_checkpoints as run_all
+
+    failed = (CardError, CatalogError, DataNotFoundError, ScanError, OSError, RuntimeError,
+              ValueError)  # fmt: skip
+    with _raised(usage=(RefError, ProtocolError, FileNotFoundError), failed=failed):
+        return run_all(
+            out, protocol, every=every, allow_test=allow_test, device=device,
+            batch_size=batch_size, limit=limit, trust_code=trust_code, progress=progress,
+        )  # fmt: skip
+
+
 def benchmark_latency(
     name: str,
     protocol: str = "str/benchmark@v1",

@@ -541,6 +541,49 @@ def evaluate_command(
     console.print(f"run {result['id']}{reused}: {escape(result['path'])}")
 
 
+@app.command("evaluate-checkpoints")
+def evaluate_checkpoints_command(
+    out: Annotated[
+        Path, typer.Argument(exists=True, file_okay=False, help="Folder of a training (--out).")
+    ],
+    protocol: Annotated[str, typer.Option(help="Protocol on a validation split.")],
+    every: Annotated[int, typer.Option(help="Every Nth checkpoint; the last one always.")] = 1,
+    allow_test: Annotated[
+        bool,
+        typer.Option("--allow-test", help="Allow splits that may be test samples; recorded."),
+    ] = False,
+    device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, ...")] = None,
+    batch_size: Annotated[int, typer.Option(help="Samples per batch.")] = 64,
+    limit: Annotated[
+        int | None, typer.Option(help="Only the first N samples of each dataset.")
+    ] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Evaluate the checkpoints of a training on a protocol, one row per checkpoint; the runs go
+    to the run store, so a second call evaluates only the new ones."""
+    try:
+        rows = service.evaluate_checkpoints(
+            out, protocol, every=every, allow_test=allow_test, device=device,
+            batch_size=batch_size, limit=limit, trust_code=trust_code,
+            progress=None if as_json else lambda m: errors.print(escape(m)),
+        )  # fmt: skip
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2))
+        return
+    names = list(rows[0]["averages"] or rows[0]["datasets"])
+    table = Table("Step", *(f"{escape(n)}: {rows[0]['metric']}" for n in names), "Run")
+    for row in rows:
+        found = row["averages"] or row["datasets"]
+        shown = ["-" if found[n] is None else f"{found[n]:.4f}" for n in names]
+        table.add_row(str(row["step"]), *shown, row["run"])
+    console.print(table)
+
+
 @app.command("benchmark-latency")
 def benchmark_latency_command(
     name: Annotated[str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1.")],

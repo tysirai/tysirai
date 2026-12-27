@@ -81,6 +81,9 @@ class GraphModel(nn.Module):
         """Nodes that a slot of `compose` replaced by an oracle (`tysirai.nodes.oracle`)."""
         self.component_provenance: dict[str, dict[str, Any]] = {}
         """Sub-graph node name to the `provenance` of its published component, for a stack."""
+        self.checkpoint: dict[str, Any] | None = None
+        """For the model of a training checkpoint: its `step`, and the `training` splits for the
+        leak check (`tysirai.train.progress`)."""
         self.card: Any = None
         """The model card of the folder, if it has one (`ModelCard`), set by `tysirai.load`."""
 
@@ -104,17 +107,20 @@ class GraphModel(nn.Module):
             lines.append(f"{s.kind:<6}{s.name:<24}{s.type}{tag}")
         return "\n".join(lines)
 
-    def save_pretrained(self, path: str | Path) -> Path:
-        """Write `config.json`, `model.safetensors` and `tysirai.json` into `path`."""
-        folder = Path(path)
-        folder.mkdir(parents=True, exist_ok=True)
-        # Registered node types are written with their resolved version, so a later release
-        # that adds a new version cannot change what this model computes.
+    def _pinned_json(self) -> str:
+        """The graph as JSON. Registered node types are written with their resolved version, so a
+        later release that adds a new version cannot change what this model computes."""
         doc = self.document.model_copy(deep=True)
         for name, bound in self.graph.nodes.items():
             if bound.node_type.registered:
                 doc.nodes[name].type = bound.node_type.name
-        (folder / CONFIG_NAME).write_text(doc.to_json(), encoding="utf-8", newline="\n")
+        return doc.to_json()
+
+    def save_pretrained(self, path: str | Path) -> Path:
+        """Write `config.json`, `model.safetensors` and `tysirai.json` into `path`."""
+        folder = Path(path)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / CONFIG_NAME).write_text(self._pinned_json(), encoding="utf-8", newline="\n")
         save_model(self.executor, str(folder / WEIGHTS_NAME))
         meta = {
             "framework": "tysirai",

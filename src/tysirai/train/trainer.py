@@ -27,6 +27,9 @@ output folder holds:
 9. `mlflow.json`, with `track="mlflow"`: the id of the MLflow run of the curves, so a resume
    logs into it (`tysirai.hosts.mlflow_tracker`).
 
+10. `graph.json`: the graph, written when the run starts, so its checkpoints can be evaluated
+   (`tysirai.train.progress`).
+
 With `seeds`, each seed runs into its own folder `seed-<seed>/`, as a recipe with that `seed`.
 
 Under `accelerate launch` the run is data parallel (DDP): `batch_size` is the global batch of
@@ -273,6 +276,11 @@ def _train(
         part = mark.with_name(mark.name + ".tmp")
         part.write_text(source + "\n", encoding="utf-8")
         os.replace(part, mark)
+    graph = out / "graph.json"
+    if main and not (restoring and graph.is_file()):  # the graph of a resume is the same one
+        part = graph.with_name(graph.name + ".tmp")
+        part.write_text(model._pinned_json(), encoding="utf-8", newline="\n")
+        os.replace(part, graph)
     lists = _read_ids(recipe, data, val_data)  # read once: the bytes hashed are those used
     ids = {k: hashlib.sha256(v).hexdigest() for k, v in lists.items()}
     _check_ids(out / "ids.json", ids, resume and checkpoint.latest(ckpt_dir) is not None, main)
@@ -1205,6 +1213,12 @@ def _record_training(folder: Path, recipe: Recipe, out: Path) -> None:
     model that has no card yet (`tysirai.eval.evaluator.TRAINING_RECORD`)."""
     from tysirai.eval.evaluator import TRAINING_RECORD
 
+    text = json.dumps(training_record(recipe, out), indent=2) + "\n"
+    (folder / TRAINING_RECORD).write_text(text, encoding="utf-8")
+
+
+def training_record(recipe: Recipe, out: Path) -> dict[str, Any]:
+    """The training splits of the run in `out`, with the hashes of its ids files."""
     ids = out / "ids.json"
     hashes = json.loads(ids.read_text(encoding="utf-8")) if ids.is_file() else {}
     data = [
@@ -1216,9 +1230,7 @@ def _record_training(folder: Path, recipe: Recipe, out: Path) -> None:
         for s in recipe.data.train
     ]
     init = recipe.init if isinstance(recipe.init, str) else "pretrained"
-    record = {"training": "training/1", "model": recipe.model, "init": init, "data": data}
-    text = json.dumps(record, indent=2) + "\n"
-    (folder / TRAINING_RECORD).write_text(text, encoding="utf-8")
+    return {"training": "training/1", "model": recipe.model, "init": init, "data": data}
 
 
 def _finish(
