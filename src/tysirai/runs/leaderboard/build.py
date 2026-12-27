@@ -1380,6 +1380,8 @@ def build_board(
                 raise BoardError([f"the dataset name {d.name} is in two protocols"])
             folded.add(d.name.casefold())
             where[d.name] = part
+    if len({tuple(p.protocol.multiclass.classes) for p in parts if p.protocol.multiclass}) > 1:
+        raise BoardError(["the protocols have different classes"])  # the board shows one list
     averaged = [d for p in parts if p.entry.average for d in p.own_averaged]
     weights = {  # the weight of each averaged dataset in the primary value
         d: 1.0 if spec.primary.aggregate == "mean_over_datasets" else 1.0 / len(p.own_averaged)

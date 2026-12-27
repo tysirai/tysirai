@@ -173,7 +173,8 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
         return build_board(board, [store], tmp_path / out, models=published.__getitem__,
                            protocols=protocols, cards=lambda ref: card)  # fmt: skip
 
-    return {"run": run, "build": build, "published": published, "out": tmp_path / "board"}
+    return {"run": run, "build": build, "published": published, "protocols": protocols,
+            "out": tmp_path / "board"}  # fmt: skip
 
 
 def test_a_row_of_one_model_per_fold(
@@ -224,6 +225,33 @@ def test_the_models_of_a_row_are_one_graph(setup: dict[str, Any]) -> None:
     setup["published"]["lab/probe-fold2@v1"].files["config.json"] = "b" * 64
     with pytest.raises(BoardError, match=r"another config\.json than lab/probe@v1"):
         setup["build"]([{REFS[0]: "lab/probe@v1", REFS[1]: "lab/probe-fold2@v1"}])
+
+
+def test_protocols_with_other_classes_are_refused(setup: dict[str, Any]) -> None:
+    setup["protocols"][REFS[1]].multiclass.classes[:] = ["negative", "positive"]
+    with pytest.raises(BoardError, match="different classes"):
+        setup["build"](["lab/zero@v1"])
+
+
+def test_the_local_runs_of_a_board_with_a_row_of_several_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai import service
+
+    spec = tmp_path / "folds.yaml"
+    row = f'{{"{REFS[0]}": "lab/a@v1", "{REFS[1]}": "lab/b@v1"}}'
+    refs = ", ".join(f'{{ref: "{r}"}}' for r in REFS)
+    spec.write_text(
+        f"name: folds\ntitle: Folds\nprotocols: [{refs}]\nprimary: {{metric: accuracy}}\n"
+        f'models: [{row}, "lab/z@v1"]\n',
+        encoding="utf-8",
+    )
+    run = {"id": "r1", "model": "lab/b@v1", "protocol": REFS[1], "limit": None}
+    monkeypatch.setattr(service, "runs_list", lambda: [run])
+    found = service.board(str(spec))
+    assert found["models"] == ["lab/a@v1", "lab/b@v1", "lab/z@v1"]
+    assert [r["id"] for r in found["runs"]] == ["r1"]
+    assert found["missing"] == ["lab/a@v1", "lab/z@v1"]
 
 
 @pytest.mark.parametrize(

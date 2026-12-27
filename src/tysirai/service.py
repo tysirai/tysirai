@@ -1449,7 +1449,7 @@ def board(spec: str) -> dict[str, Any]:
         for r in rows
         if "error" not in r
         and r["protocol"] in refs
-        and any(m in found.models for m in r.get("models") or [r["model"]])
+        and any(m in found.model_names for m in r.get("models") or [r["model"]])
     ]
     covered = {m for r in runs for m in r.get("models") or [r["model"]]}
     runs = [{**r, "primary": _primary(r["id"], found.primary.metric)} for r in runs]
@@ -1459,9 +1459,9 @@ def board(spec: str) -> dict[str, Any]:
         "protocols": refs,
         "primary": found.primary.metric,
         "lower_is_better": found.primary.lower_is_better,
-        "models": list(found.models),
+        "models": found.model_names,
         "runs": runs,
-        "missing": [m for m in found.models if m not in covered],
+        "missing": [m for m in found.model_names if m not in covered],
         "unreadable": [r for r in rows if "error" in r],  # runs that may be of this board
     }
 
