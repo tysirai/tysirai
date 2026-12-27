@@ -31,6 +31,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [onnxscript](https://microsoft.github.io/onnxscript/) | MIT License | onnx, tflite |
 | [opencv-python-headless](https://github.com/opencv/opencv-python) | Apache 2.0; Apache Software License | face |
 | [packaging](https://github.com/pypa/packaging) | Apache-2.0 OR BSD-2-Clause | core |
+| [peft](https://github.com/huggingface/peft) | Apache; Apache Software License | peft |
 | [picklescan](https://github.com/mmaitre314/picklescan) | MIT License | core |
 | [pillow](https://python-pillow.org) | MIT-CMU | vision, seg, matlab, cxr, video, vlm, train, mcp |
 | [platformdirs](https://github.com/tox-dev/platformdirs) | MIT | core |
