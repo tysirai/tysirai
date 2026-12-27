@@ -10,6 +10,7 @@ import torch
 
 from tysirai.core.executor import ExecutionError, Executor
 from tysirai.core.graph import Graph
+from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
@@ -226,3 +227,16 @@ def test_a_value_is_released_after_its_last_reader(extra: list[str]) -> None:
     assert [[], [True], [bool(extra), True]] == ALIVE
     assert torch.equal(out["outputs"]["y"], torch.full((2, 3), 3.0))
     assert list(out["values"]) == extra
+
+
+def test_out_of_memory_keeps_its_type(
+    classifier_doc: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def forward(self: torch.nn.Module, x: torch.Tensor) -> torch.Tensor:
+        raise torch.OutOfMemoryError("out of memory")
+
+    model = GraphModel(classifier_doc)
+    monkeypatch.setattr(torch.nn.Linear, "forward", forward)
+    for kind in (torch.OutOfMemoryError, ExecutionError):  # a retry with a smaller batch (#774)
+        with pytest.raises(kind, match="node 'proj'"):
+            model(x=torch.randn(2, 16))

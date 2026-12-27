@@ -59,6 +59,12 @@ def no_downloads() -> Iterator[None]:
         _offline, constants.HF_HUB_OFFLINE = before
 
 
+def offline_note() -> str:
+    """Why only the cached versions are seen, for an error of the offline mode."""
+    why = "this check downloads nothing" if _offline else "HF_HUB_OFFLINE=1 is set"
+    return f"; {why}, so only the cached versions are seen"
+
+
 def _refuse_offline(name: str) -> None:
     if _offline:
         raise HostError(f"{name} is not in the cache, and this check downloads nothing")

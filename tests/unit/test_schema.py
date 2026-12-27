@@ -96,7 +96,7 @@ def test_committed_json_schema_is_current() -> None:
 
 
 def test_yaml_value_that_is_not_json(tmp_path: Path, classifier_doc: dict) -> None:
-    text = yaml.safe_dump(classifier_doc) + "task: cls/toy\n"
+    text = yaml.safe_dump(classifier_doc)
     text = text.replace("in_features: 16", "in_features: 16\n      start: 2026-01-01")
     path = tmp_path / "g.yaml"
     path.write_text(text, encoding="utf-8")

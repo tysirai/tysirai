@@ -1313,7 +1313,7 @@ def mcp_command(
             allow_export=allow_export,
         )
     except ImportError as exc:  # the mcp package is an extra, imported by build_server
-        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai[mcp]'")
+        errors.print(f"[bold red]error[/]: {escape(str(exc))}; install 'tysirai\\[mcp]'")
         raise typer.Exit(2) from None
     except (ToolError, LookupError, OSError, RuntimeError, ValueError) as exc:
         errors.print(f"[bold red]error[/]: {escape(str(exc))}")

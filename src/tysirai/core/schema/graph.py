@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -95,6 +95,26 @@ def read_raw(path: str | Path) -> dict[str, Any]:
     return parse_raw(data, p)
 
 
+def _once(pairs: Iterable[tuple[Any, Any]]) -> dict[Any, Any]:
+    """The pairs of a mapping as a dict; a key given twice is an error."""
+    found: dict[Any, Any] = {}
+    for key, value in pairs:
+        if key in found:
+            raise ValueError(f"the key {key!r} is given twice")
+        found[key] = value
+    return found
+
+
+class _Loader(yaml.SafeLoader):
+    """`yaml.SafeLoader` that refuses a key given twice in one mapping."""
+
+    def construct_mapping(self, node: Any, deep: bool = False) -> dict[Any, Any]:
+        if isinstance(node, yaml.MappingNode):  # before `<<` adds keys, which may be given again
+            scalars = [k for k, _ in node.value if isinstance(k, yaml.ScalarNode)]
+            _once((k.value, None) for k in scalars)
+        return super().construct_mapping(node, deep)
+
+
 def parse_raw(content: bytes, path: str | Path) -> dict[str, Any]:
     """Parse the bytes of the JSON or YAML file `path` into a dict, without validation."""
     p = Path(path)
@@ -103,8 +123,11 @@ def parse_raw(content: bytes, path: str | Path) -> dict[str, Any]:
     except UnicodeDecodeError as exc:
         raise SchemaError([f"cannot read file: {exc}"], source=str(p)) from exc
     try:
-        data = yaml.safe_load(text) if p.suffix.lower() in {".yaml", ".yml"} else json.loads(text)
-    except (json.JSONDecodeError, yaml.YAMLError) as exc:
+        if p.suffix.lower() in {".yaml", ".yml"}:
+            data = yaml.load(text, Loader=_Loader)  # a SafeLoader
+        else:
+            data = json.loads(text, object_pairs_hook=_once)
+    except (ValueError, yaml.YAMLError) as exc:  # ValueError: not JSON, or a key given twice
         raise SchemaError([f"cannot parse file: {exc}"], source=str(p)) from exc
     if not isinstance(data, dict):
         raise SchemaError(["the document must be a mapping"], source=str(p))

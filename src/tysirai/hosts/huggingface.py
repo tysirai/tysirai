@@ -63,6 +63,7 @@ from tysirai.hosts.integrity import (
     manifest,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
+from tysirai.hosts.pinned import offline_note
 from tysirai.models.cards import (
     CARD_NAME,
     NOT_MODEL_FILES,
@@ -232,8 +233,7 @@ class HuggingFaceHost:
             miss = NotFoundError(
                 f"{repo} is not published on host {self.name!r}{self._close_names(repo)}"
             )
-            offline = "; HF_HUB_OFFLINE=1 is set, so only the cached versions are seen"
-            miss.note = offline if self._offline() else self._refused()
+            miss.note = offline_note() if self._offline() else self._refused()
             raise miss
         if version is None or version == LATEST:
             version = known[-1]

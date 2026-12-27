@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -193,10 +194,37 @@ def test_a_count_below_one_is_a_usage_error(command: str, option: str, value: st
     assert "must be at least 1" in result.output
 
 
+def test_mcp_without_its_extra_names_the_extra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "mcp.server", None)  # an ImportError
+    result = runner.invoke(app, ["mcp", "--root", str(tmp_path)])
+    assert result.exit_code == 2 and "install 'tysirai[mcp]'" in " ".join(result.output.split())
+
+
+@pytest.mark.parametrize("suffix", ["json", "yaml"])
+def test_a_key_given_twice_is_refused(tmp_path: Path, classifier_doc: dict, suffix: str) -> None:
+    twice = json.dumps(classifier_doc).replace('"nodes": {', '"nodes": {"proj": {}, ')
+    (tmp_path / f"twice.{suffix}").write_text(twice, encoding="utf-8")  # JSON is YAML
+    result = runner.invoke(app, ["validate", str(tmp_path / f"twice.{suffix}")])
+    assert result.exit_code == 1 and "the key 'proj' is given twice" in result.output
+
+
+def test_yaml_merge_keys_may_be_replaced(tmp_path: Path) -> None:
+    from tysirai.core.schema import read_raw
+
+    (tmp_path / "g.yaml").write_text("a: &a {x: 1, y: 2}\nb: {<<: *a, x: 3}\n", encoding="utf-8")
+    assert read_raw(tmp_path / "g.yaml")["b"] == {"x": 3, "y": 2}
+
+
 def test_close_names_for_node_type_and_protocol(tmp_path: Path, classifier_doc: dict) -> None:
     classifier_doc["nodes"]["head"]["type"] = "cls.LinearHed@1"
     result = runner.invoke(app, ["validate", "--json", str(write(tmp_path, classifier_doc))])
-    assert "did you mean cls.LinearHead@1" in result.output
+    (error,) = json.loads(result.output)["errors"]
+    assert error.startswith(
+        "nodes.head.type: unknown node type 'cls.LinearHed@1'; did you mean cls."
+    )
+    assert "trust" not in error  # a typo is not code to trust (#777)
     from tysirai.eval.protocol import ProtocolError, load_protocol
 
     with pytest.raises(ProtocolError, match="did you mean str/benchmark@v1"):

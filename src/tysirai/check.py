@@ -42,7 +42,14 @@ class _Checks(list[Check]):
         except Exception as exc:  # any error of the run is what the check is for
             text = (str(exc).strip() or type(exc).__name__).splitlines()[0]
             if _not_cached(exc):
-                fix = "fetch it first (tysirai models get NAME for a model), then check again"
+                from tysirai.catalog.source import CatalogUnavailableError
+
+                command = (
+                    "tysirai catalog refresh"
+                    if isinstance(exc, CatalogUnavailableError)
+                    else "tysirai models get NAME for a model"
+                )
+                fix = f"fetch it first ({command}), then check again"
                 self.append(Check(area, SKIPPED, text, fix))
             elif isinstance(exc, ImportError):
                 module = (exc.name or "").split(".")[0]

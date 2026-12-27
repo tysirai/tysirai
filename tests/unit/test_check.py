@@ -165,6 +165,21 @@ def test_a_model_that_is_not_in_the_cache_is_not_checked(place: Path) -> None:
     assert before == constants.HF_HUB_OFFLINE and pinned._offline is False
 
 
+def test_what_is_not_in_the_cache_is_said_without_blaming_the_setting(
+    place: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#768: the check itself turns the downloads off, HF_HUB_OFFLINE is not set."""
+    monkeypatch.setenv("TYSIRAI_CACHE", str(place / "empty"))
+    monkeypatch.setenv("TYSIRAI_CATALOG", "tysirai/catalog@v11")
+    command = ["evaluate", "tysirai/Nothing@v1", "--protocol", "no/such@v1", "--check", "--json"]
+    result = CliRunner().invoke(app, command)
+    by = {c["area"]: c for c in json.loads(result.stdout)}
+    assert "HF_HUB_OFFLINE" not in result.stdout
+    assert "this check downloads nothing" in by["model"]["detail"]
+    assert "tysirai models get" in by["model"]["fix"]
+    assert "tysirai catalog refresh" in by["protocol"]["fix"]
+
+
 def test_the_check_of_an_evaluation(place: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     result = CliRunner().invoke(
         app, ["evaluate", "tysirai/Nothing@v1", "--protocol", "no/such@v1", "--check", "--json"]

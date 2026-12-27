@@ -96,10 +96,16 @@ def _untrusted(doc: Any, trust_code: bool) -> str | None:
     risky = [] if trust_code else untrusted_types(doc)
     if not risky:
         return None
-    typos = "".join(REGISTRY.close_names(t.partition("@")[0]) for t in risky)  # a misspelled type
+    typos = {t: REGISTRY.close_names(t.partition("@")[0]) for t in risky}
+    if all("@" in t and close for t, close in typos.items()):  # misspelled names, not code
+        return "; ".join(
+            f"nodes.{name}.type: unknown node type {spec.type!r}{typos[spec.type]}"
+            for name, spec in doc.nodes.items()
+            if spec.type in typos
+        )
     return (
         f"the graph names code that building it would run: {risky}; "
-        f"review it, then pass trust_code (--trust-code) if you trust it{typos}"
+        f"review it, then pass trust_code (--trust-code) if you trust it{''.join(typos.values())}"
     )
 
 

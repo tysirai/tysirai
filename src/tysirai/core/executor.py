@@ -30,6 +30,10 @@ class ExecutionError(RuntimeError):
     """A node failed or returned something other than its declared outputs."""
 
 
+class NodeOutOfMemoryError(ExecutionError, torch.OutOfMemoryError):
+    """A node ran out of device memory: caught as either of the two."""
+
+
 class Executor(nn.Module):
     """Executes a validated graph. Node modules live in a `ModuleDict`, so `state_dict`,
     `.to()` and `torch.compile` work as for any module.
@@ -179,7 +183,9 @@ class Executor(nn.Module):
             result = node(**kwargs)
         except Exception as exc:
             where = f"node {name!r} ({bound.node_type.name})"
-            raise ExecutionError(f"{where} failed: {exc}") from exc
+            memory = isinstance(exc, torch.OutOfMemoryError)
+            error = NodeOutOfMemoryError if memory else ExecutionError
+            raise error(f"{where} failed: {exc}") from exc
         if not isinstance(result, dict):
             raise ExecutionError(f"node {name!r} returned {type(result).__name__}, not a dict")
         for port in node.wanted:
