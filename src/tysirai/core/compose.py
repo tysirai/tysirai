@@ -107,7 +107,7 @@ def compose(
         for name, component in components.items()
         if component.provenance is not None  # a local folder has none
     }
-    return model
+    return model.eval() if components else model  # trained weights: ready to predict
 
 
 def check_stack(

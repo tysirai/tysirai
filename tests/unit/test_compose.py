@@ -121,6 +121,7 @@ def _images() -> torch.Tensor:
 
 def test_a_stack_equals_its_components_run_one_after_the_other(parts: dict[str, str]) -> None:
     stack = compose(STACK, slots={"detector": parts["det2"], "head": parts["head"]})
+    assert not any(m.training for m in stack.modules())
     det = GraphModel.from_pretrained(parts["det2"].removeprefix("file://"))
     head = GraphModel.from_pretrained(parts["head"].removeprefix("file://"))
     images = _images()

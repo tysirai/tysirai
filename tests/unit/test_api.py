@@ -63,6 +63,7 @@ def test_load_by_name_matches_a_local_load(
     monkeypatch.setattr(evaluator, "weights_hash", lambda m: hashed.append(1) or real(m))
     model = load("tysirai/toy@v1", hosts=[store])
     local = GraphModel.from_pretrained(saved)
+    assert not any(m.training for loaded in (model, local) for m in loaded.modules())
     x = torch.randn(4, 16)
     assert torch.equal(model(x=x)["cls:probs"], local(x=x)["cls:probs"])
     assert model.loaded_from == "tysirai/toy@v1"

@@ -74,7 +74,8 @@ def load(
     """Load a model by logical name or address (see the module documentation).
 
     The folder is fetched (and checked against the host checksums), then loaded with
-    `GraphModel.from_pretrained`, which checks the model checksums and node versions.
+    `GraphModel.from_pretrained`, which checks the model checksums and node versions. The
+    model is in evaluation mode, ready to predict; call `.train()` to train it further.
     A published graph comes from its publisher: unless `trust_code=True`, only registered
     node types and plain `torch.nn` classes are allowed (`UntrustedCodeError` otherwise).
     `model.loaded_from` records the resolved name, for example `tysirai/CRNN-STR@v1`, and
@@ -174,7 +175,8 @@ def build(
     """A model from a graph document (a file or a mapping). Its sub-graph nodes (stacks of
     published components) are loaded with `load` and inlined, and `slots`
     fills or replaces the components named by the slots of the document. Its modules
-    (`tysirai.modules`) are inlined first.
+    (`tysirai.modules`) are inlined first. A stack with components is in evaluation mode, as
+    `load` gives them; a graph without components has new weights and is in training mode.
 
     Unless `trust_code=True`, the document and every component may name only registered node
     types and plain `torch.nn` classes (`UntrustedCodeError` otherwise).

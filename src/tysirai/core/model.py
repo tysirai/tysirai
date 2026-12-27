@@ -143,7 +143,8 @@ class GraphModel(nn.Module):
         trust_code: bool = False,
         overrides: Mapping[str, Any] | None = None,
     ) -> GraphModel:
-        """Load a saved model. Checksums are checked before anything is read.
+        """Load a saved model, in evaluation mode (`.train()` to train it further). Checksums
+        are checked before anything is read.
 
         With `trust_code=False` (the default), a graph that names other code than registered
         node types and plain `torch.nn` classes is refused before any code it names is
@@ -192,7 +193,7 @@ class GraphModel(nn.Module):
             )
         load_model(model.executor, str(folder / WEIGHTS_NAME), strict=strict)
         model.overrides = dict(overrides or {})
-        return model
+        return model.eval()
 
 
 _ABSENT = object()

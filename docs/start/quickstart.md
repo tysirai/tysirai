@@ -95,6 +95,8 @@ model = tysirai.load("tysirai/CRNN-STR@v1")
 print(model.loaded_from)  # tysirai/CRNN-STR@v1
 ```
 
+The model is in evaluation mode; up to v0.1.7 it was in training mode, so add `.eval()` there before you predict.
+
 A name without a version gives the latest version, with a warning: write the version to keep
 it when a newer one is published.
 

@@ -59,7 +59,7 @@ pip install "tysirai[vision]"
 import torch
 import tysirai
 
-model = tysirai.load("tysirai/CRNN-STR@v1")  # from huggingface.co/tysirai, checksums checked
+model = tysirai.load("tysirai/CRNN-STR@v1").eval()  # from huggingface.co/tysirai, checksums checked
 images = torch.randint(0, 256, (1, 3, 32, 100), dtype=torch.uint8)  # a batch of images (B, C, H, W)
 print(model(images=images)["text:labels"])
 ```
