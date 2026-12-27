@@ -156,6 +156,8 @@ def test_train_json_records_the_code_of_each_attempt(
     monkeypatch.setattr(provenance, "code", lambda: {"commit": "b" * 40, "dirty": False})
     train(recipe, tmp_path / "run", data=_data(), device="cpu", resume=True)
     record = json.loads((tmp_path / "run" / "train.json").read_text(encoding="utf-8"))
+    (outside,) = record["plugins"]  # the node of this test file (#734)
+    assert outside["nodes"] == ["traintest.Columns@1"] and len(outside["sha256"]) == 64
     assert record["code"] == {"commit": "b" * 40, "dirty": False}  # the code that finished
     assert [a["code"]["dirty"] for a in record["attempts"]] == [True, False]
     assert all(a["started"] for a in record["attempts"])

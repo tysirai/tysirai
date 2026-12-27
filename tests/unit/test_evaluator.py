@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import shutil
+import sys
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -1032,6 +1035,99 @@ def test_the_code_of_a_checkout() -> None:
         assert isinstance(found["dirty"], bool)
     else:
         assert found == {"commit": None, "dirty": None}
+
+
+@pytest.fixture
+def plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """An installed distribution `acme-private` with a node and a metric."""
+    import importlib
+
+    from tysirai.core.registry import REGISTRY
+    from tysirai.eval.metrics import card
+
+    site = tmp_path / "site"
+    folder = site / "acme_plugin"
+    folder.mkdir(parents=True)
+    (folder / "__init__.py").write_text(
+        "def exact(protocol, records):\n"
+        "    return [float(r['prediction'] == r['label']) for r in records]\n",
+        encoding="utf-8",
+    )
+    (folder / "nodes.py").write_text(
+        "from tysirai.core.registry import register_node\n"
+        f"from {__name__} import Reader\n"
+        "@register_node('plugtest.Reader@1')\n"
+        "class PluginReader(Reader):\n    pass\n"
+        "class ByPath(Reader):\n    pass\n",
+        encoding="utf-8",
+    )
+    data = yaml.safe_load(
+        (Path(card.__file__).parent / "cards" / "word_accuracy.yaml").read_text(encoding="utf-8")
+    )
+    data |= {"name": "exact", "title": "Exact", "per_sample": "exact", "missing": "excluded",
+             "aggregate": "mean", "scorer": "acme_plugin:exact"}  # fmt: skip
+    data.pop("protocol_name", None)
+    (folder / "exact.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    info = site / "acme_private-1.2.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: acme-private\nVersion: 1.2\n", encoding="utf-8"
+    )
+    (info / "entry_points.txt").write_text(
+        "[tysirai.nodes]\nacme = acme_plugin.nodes\n[tysirai.metrics]\nacme = acme_plugin\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(site))
+    card._registry.cache_clear()
+    importlib.import_module("acme_plugin.nodes")
+    yield folder
+    REGISTRY._nodes.pop("plugtest.Reader")
+    for name in ("acme_plugin", "acme_plugin.nodes"):
+        sys.modules.pop(name, None)
+    card._registry.cache_clear()
+
+
+@pytest.mark.parametrize("shards", [False, True])
+def test_a_reuse_after_an_edit_of_a_plugin_warns(
+    env: dict[str, Any], plugin: Path, shards: bool
+) -> None:
+    graph = copy.deepcopy(GRAPH)
+    graph["nodes"]["reader"]["type"] = "plugtest.Reader@1"
+    env["model"] = GraphModel(graph)
+    data = env["protocol"].model_dump(mode="json", exclude_none=True)
+    env["protocol"] = Protocol.parse(data | {"metrics": ["word_accuracy", "exact"]})
+    if shards:
+        run(env, shard=(1, 2))
+    first = run(env, shard=(2, 2)) if shards else run(env)
+    (entry,) = first.record["plugins"]
+    assert entry["nodes"] == ["plugtest.Reader@1"] and entry["metrics"] == ["exact@1"]
+    assert entry["version"] == "1.2" and len(entry["sha256"]) == 64
+    assert all(s["plugins"] == [entry] for s in first.record.get("shards", []))
+    text = (first.path / "run.json").read_text(encoding="utf-8")
+    assert "acme" not in text  # a run folder is published as it is
+    said: list[str] = []
+    assert run(env, progress=said.append).id == first.id
+    assert not any("other sources" in line for line in said), said
+    nodes = plugin / "nodes.py"
+    nodes.write_text(nodes.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
+    assert run(env, progress=said.append).id == first.id
+    (warned,) = [line for line in said if "other sources" in line]
+    assert "exact@1, plugtest.Reader@1;" in warned
+
+
+def test_the_packages_that_count_as_plugins(env: dict[str, Any], plugin: Path) -> None:
+    from tysirai.runs.plugins import changed, plugins
+
+    nodes = {
+        "a": {"type": "acme_plugin.nodes.ByPath", "inputs": {"images": "images"}},
+        "b": {"type": "torch.nn.Identity", "inputs": {"x": "images"}},
+    }
+    model = GraphModel({**GRAPH, "nodes": nodes, "outputs": {"text:labels": "a:labels"}})
+    (entry,) = plugins([model.graph], [("text", "word_accuracy")])
+    assert entry["nodes"] == ["ByPath"] and entry["metrics"] == []  # not its import path
+    assert changed({}, [entry]) == []  # a record made before the field existed
+    (own,) = plugins([env["model"].graph])  # this test file: a module without a distribution
+    assert own["nodes"] == ["evaltest.Reader@1"] and own["version"] is None
 
 
 def test_a_run_in_shards_records_the_settings_of_each_shard(env: dict[str, Any]) -> None:

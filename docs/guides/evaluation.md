@@ -64,6 +64,17 @@ source files of the package were changed (`dirty`), when TysirAI runs from a git
 a changed checkout, prints a warning: remove the run from the store to evaluate the new code. A
 leaderboard does not take a run made from a changed checkout.
 
+A node or a metric can come from a package outside TysirAI (a plugin, or a class named by its
+import path with `--trust-code`). `run.json` then has `plugins`, one entry per such package that
+the run used: its `nodes` and `metrics`, the `version` of its distribution (`null` for a module
+without one) and the `sha256` of its Python files. When these files changed since the stored run
+was made, a reuse prints a warning, also with TysirAI installed from PyPI. Three limits:
+
+1. The name of the package is not recorded, as a run folder is published as it is and the name
+   may be private. The names of the registered node types and of the metrics are recorded.
+2. The hash covers the package that gives the node, not the other packages that it imports.
+3. A run made before this field existed has nothing to compare, so its reuse prints nothing.
+
 Before any model or sample is read, `evaluate` checks the protocol against the cards of its
 datasets (the card, the splits, the benchmark and part, the layers and the media) and stops with
 the list of problems.
