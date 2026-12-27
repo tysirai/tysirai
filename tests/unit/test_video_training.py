@@ -377,6 +377,9 @@ def test_a_resume_refuses_changed_ids_files(tmp_path: Path, monkeypatch: Any) ->
     record = json.loads((out / "model" / "training.json").read_text(encoding="utf-8"))
     assert record["data"] == [{**split, "ids": hashes["train.txt"]}]  # for the leak check
     assert record["init"] == "scratch"
+    chosen = recipe.data.val[0]
+    val = {"dataset": chosen.dataset, "split": chosen.split, "ids": hashes["val.txt"]}
+    assert record["selected_on"] == ([val] if recipe.select else [])
 
 
 def test_an_undefined_score_is_written_as_null(tmp_path: Path, monkeypatch: Any) -> None:

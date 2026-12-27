@@ -71,7 +71,8 @@ def load_checkpoint_model(folder: Path, *, trust_code: bool = False) -> GraphMod
     known = not (out / "data-in-code").exists()
     model.checkpoint = {
         "step": int(folder.name.removeprefix("step-")),
-        "training": training_record(recipe, out) if known else None,
+        # this step was not chosen by the validation, whatever the final model was
+        "training": training_record(recipe, out) | {"selected_on": []} if known else None,
     }
     return model.eval()
 

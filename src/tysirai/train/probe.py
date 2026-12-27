@@ -76,7 +76,7 @@ import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from tysirai.train.recipe import TrainSplit, val_on_test
+from tysirai.train.recipe import TrainSplit, training_data, val_on_test
 
 __all__ = ["HEAD", "ProbeData", "ProbeRecipe", "fit_probe", "is_probe_recipe", "load_probe_recipe"]
 
@@ -189,6 +189,7 @@ def fit_probe(
 ) -> Path:
     """Fit the probe of `recipe`; return the folder of the saved model (`OUT/model`)."""
     from tysirai import __version__
+    from tysirai.eval.evaluator import TRAINING_RECORD
     from tysirai.eval.metrics.multiclass import multiclass_scores
     from tysirai.eval.metrics.multilabel import class_aurocs
     from tysirai.runs.provenance import code, environment
@@ -278,8 +279,13 @@ def fit_probe(
         "environment": environment(str(device)),
         "code": code(),
     }
+    # the encoder is trained before, on data that this fit does not know
+    splits = [[s.model_dump() for s in part] for part in (recipe.data.train, recipe.data.val)]
+    trained = training_data(_named(recipe.model), "pretrained", *splits)
     try:  # the model and its record appear together, or not at all
         _save(encoder, recipe, weights, bias, staging / "model")
+        text = json.dumps(trained, indent=2) + "\n"
+        (staging / "model" / TRAINING_RECORD).write_text(text, encoding="utf-8")
         (staging / "probe.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         if target.exists():
             target.rmdir()  # empty, checked above; fails if another fit wrote into it since

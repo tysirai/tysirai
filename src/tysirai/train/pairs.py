@@ -45,6 +45,8 @@ import torch
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from tysirai.train.recipe import training_data
+
 __all__ = ["PairsRecipe", "Triplets", "is_pairs_recipe", "train_pairs"]
 
 COLUMNS = ("left", "right", "negative", "left_gender", "right_gender",
@@ -145,7 +147,7 @@ def train_pairs(
     from tysirai.catalog.scanner import Registry
     from tysirai.catalog.source import core_root
     from tysirai.data.loaders import read_split, resolve_split
-    from tysirai.eval.evaluator import _embed_clips, _embedded
+    from tysirai.eval.evaluator import TRAINING_RECORD, _embed_clips, _embedded
     from tysirai.eval.protocol import Protocol, load_protocol
 
     say = progress or (lambda message: None)
@@ -237,6 +239,12 @@ def train_pairs(
         recipe.model_dump_json(indent=1) + "\n", encoding="utf-8", newline="\n"
     )
     folder_out = model.save_pretrained(out / "model")
+    # the triplets name a part of the split; the components are trained before, on other data
+    part = {"dataset": protocol.datasets[0].dataset, "split": recipe.split, "ids": sha256}
+    trained = training_data(recipe.model, "pretrained", [part], [])
+    (folder_out / TRAINING_RECORD).write_text(
+        json.dumps(trained, indent=2) + "\n", encoding="utf-8"
+    )
     from tysirai import __version__
     from tysirai.runs.provenance import code, environment
 

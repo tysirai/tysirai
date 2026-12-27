@@ -96,7 +96,11 @@ card yet: the evaluator reads `training.json` in its folder, which names the tra
 of the recipe. A run that scores a whole training split is refused; a split of the same card
 that is not scored shares no sample with the test; a part of the scored split chosen by an ids
 file is `unknown`, as its ids are not in the record, and so is a training that started from
-other weights (`init` is not `scratch`) or names a dataset without its version.
+other weights (`init` is not `scratch`) or names a dataset without its version. When a scored split
+chose the model (`selected_on` of the record: the validation splits of a recipe with `select`, or
+the `val` splits of a probe), `leak_check` is `selected`: the score is not a test score, and a
+board shows the overlap of such a run as unknown. A record written by v0.1.7 or earlier does not
+name these splits.
 
 ## 2. The run folder
 

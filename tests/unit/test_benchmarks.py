@@ -61,6 +61,9 @@ def test_a_validation_split_on_a_test_part_is_refused(
     val = [TrainSplit(dataset="lab/Toy-STR@v1", split="b")]
     assert "is the test part of toy/split@v1" in (val_on_test(val, allowed=False) or "")
     assert val_on_test(val, allowed=True) is None
+    named = [TrainSplit(dataset="lab/Other@v1", split="test_fold1")]  # no benchmark file (#758)
+    assert "is named as a test split" in (val_on_test(named, allowed=False) or "")
+    assert val_on_test(named, allowed=True) is None
     (tmp_path / "benchmarks" / "toy" / "broken-v1.yaml").write_text("name: [", encoding="utf-8")
     with pytest.raises(BenchmarkError):  # a broken benchmark does not let the check pass
         benchmarks.test_parts("lab/Toy-STR@v1", "b")

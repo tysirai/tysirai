@@ -254,7 +254,7 @@ def stage_probe(fit: Path, scores: Path, encoder: Path, staging: Path) -> None:
     ):
         raise SystemExit(f"the run {run.id} used another protocol than {PROTOCOL} of the catalog")
     with staged(Path(staging) / PROBE) as partial:
-        shutil.copytree(fit / "model", partial)
+        shutil.copytree(fit / "model", partial, ignore=shutil.ignore_patterns("training.json"))
         model = GraphModel.from_pretrained(partial).eval()
         check_encoder(model, GraphModel.from_pretrained(encoder))
         if run.record["identity"]["model"] != model_identity(model):

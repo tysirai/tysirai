@@ -556,7 +556,8 @@ def _check_masks(entry: Any, srcs: list[SplitSource], masks: list[Any], registry
 
 
 TRAINING_RECORD = "training.json"
-"""The file that `tysirai train` writes into the model folder: the splits it trained on."""
+"""The file that `tysirai train` writes into the model folder: the splits that trained the model
+and those that chose it (`tysirai.train.recipe.training_data`)."""
 
 
 def _training_record(model: GraphModel) -> dict[str, Any] | None:
@@ -637,16 +638,22 @@ def _check_training_data(
 
 def _leak_check(model: GraphModel, srcs: list[SplitSource]) -> dict[str, Any]:
     """Whether `_check_training_data` could compare the test samples with every training dataset
-    of the card (#472): `checked`, or `unknown` with the reasons. The cases do not depend on the
-    samples read, so they are found once per dataset."""
+    of the card (#472): `checked`, or `unknown` with the reasons, or `selected` when a scored split
+    chose the epoch or a value of the recipe (#758). The cases do not depend on the samples read,
+    so they are found once per dataset."""
     from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 
     card = getattr(model, "card", None)
     used = None if card is None else card.lineage.training_data
     tested = srcs[0].card
     reasons = []
-    local = _trained_on(model)
-    if local is not None and (_training_record(model) or {}).get("init", "scratch") != "scratch":
+    local, record = _trained_on(model), _training_record(model) or {}
+    chosen = [
+        f"the model was selected on split {s['split']}, which is scored here"
+        for s in record.get("selected_on", [])
+        if _same_data(s, tested) and any(src.split == s["split"] for src in srcs)
+    ]
+    if local is not None and record.get("init", "scratch") != "scratch":
         reasons.append("the training started from other weights, whose data is not recorded")
     for split in local or []:  # ids are unique in a card, so another split shares no sample
         if "@" not in split["dataset"]:  # the version that was read is not in the record
@@ -695,6 +702,8 @@ def _leak_check(model: GraphModel, srcs: list[SplitSource]) -> dict[str, Any]:
                         f"variant {srcs[0].copy.variant} has no file of split {official} "
                         f"(part {item.part} of {benchmark.ref})"
                     )
+    if chosen:
+        return {"status": "selected", "reasons": chosen + reasons}
     return {"status": "unknown", "reasons": reasons} if reasons else {"status": "checked"}
 
 
@@ -1269,9 +1278,14 @@ def _make_run(
     leak_checks = {}
     for entry, srcs in sources:
         leak_checks[entry.name] = _leak_check(model, srcs)
-        if leak_checks[entry.name]["status"] == "unknown":
+        if (status := leak_checks[entry.name]["status"]) != "checked":
             reasons = "; ".join(leak_checks[entry.name]["reasons"])
-            say(f"{entry.name}: test samples not compared with the training data: {reasons}")
+            what = (
+                "not a test score"
+                if status == "selected"
+                else "test samples not compared with the training data"
+            )
+            say(f"{entry.name}: {what}: {reasons}")
         target = work / "predictions" / f"{entry.name}.jsonl"
         data = _read_all(srcs, registry)
         if protocol.family in _DATASET_RECORDS:

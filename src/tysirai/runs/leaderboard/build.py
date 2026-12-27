@@ -537,7 +537,7 @@ def _training(card: ModelCard, parts: list[_Part], runs: Sequence[Run] = ()) -> 
         if ref.split("@")[0] == t.dataset.split("@")[0]
     )
     unknown = any(t.dataset.split("@")[0] not in names for t in data) or any(
-        check.get("status") == "unknown"
+        check.get("status") in ("unknown", "selected")
         for run in runs
         for check in (run.record.get("leak_check") or {}).values()
     )

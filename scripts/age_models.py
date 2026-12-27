@@ -211,7 +211,7 @@ def cmd_stage_fit(options: argparse.Namespace) -> None:
         scores.append(f"{mae:.2f} on {scored['ref']}")
     splits = [f"{s['dataset']} {s['split']}" for s in record["recipe"]["data"]["train"]]
     folder = Path(options.staging) / spec["name"]
-    shutil.copytree(fit / "model", folder)
+    shutil.copytree(fit / "model", folder, ignore=shutil.ignore_patterns("training.json"))
     make_fidelity_set(model, {"images": _drawn_faces()}, folder / FIDELITY)
     make_card(
         folder,

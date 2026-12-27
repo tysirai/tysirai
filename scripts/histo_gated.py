@@ -610,7 +610,7 @@ def stage_probe(fit: Path, encoder: str, data: str, scores: Path, staging: Path)
     name = f"{encoder}-{part['suffix']}"
     recipe = f"src/tysirai/packs/histo/recipes/{RECIPES[encoder]}-{data}-v1.yaml"
     with staged(Path(staging) / name) as partial:
-        shutil.copytree(fit / "model", partial)
+        shutil.copytree(fit / "model", partial, ignore=shutil.ignore_patterns("training.json"))
         model = GraphModel.from_pretrained(partial).eval()
         if run.record["identity"]["model"] != model_identity(model):
             raise SystemExit(f"the run {run.id} scored another model than {fit / 'model'}")

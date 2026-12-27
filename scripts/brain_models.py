@@ -328,7 +328,7 @@ def stage_probe(fit: Path, scores: Path, staging: Path, encoder_card: Path | Non
     pretrain = [d.model_dump(exclude_none=True) for d in source.lineage.training_data or []]
     external = [e.model_dump() for e in source.external] or None
     with staged(Path(staging) / name) as partial:
-        shutil.copytree(fit / "model", partial)
+        shutil.copytree(fit / "model", partial, ignore=shutil.ignore_patterns("training.json"))
         model = GraphModel.from_pretrained(partial).eval()
         if run.record["identity"]["model"] != model_identity(model):
             raise SystemExit(f"the run {run.id} scored another model than {fit / 'model'}")

@@ -76,7 +76,14 @@ from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
 from tysirai.train.losses import counted, make_loss, target_filter
-from tysirai.train.recipe import Adapter, Pretrained, Recipe, TrainSplit, val_on_test
+from tysirai.train.recipe import (
+    Adapter,
+    Pretrained,
+    Recipe,
+    TrainSplit,
+    training_data,
+    val_on_test,
+)
 
 __all__ = ["TrainingError", "select_ids", "train"]
 
@@ -1313,19 +1320,24 @@ def _record_training(folder: Path, recipe: Recipe, out: Path) -> None:
 
 
 def training_record(recipe: Recipe, out: Path) -> dict[str, Any]:
-    """The training splits of the run in `out`, with the hashes of its ids files."""
+    """The splits that trained and chose the model of the run in `out`, with the hashes of its
+    ids files. Without `select`, the validation chooses nothing."""
     ids = out / "ids.json"
     hashes = json.loads(ids.read_text(encoding="utf-8")) if ids.is_file() else {}
-    data = [
-        {
-            "dataset": s.dataset,
-            "split": s.split,
-            "ids": hashes.get(s.ids, "unknown") if s.ids else None,
-        }
-        for s in recipe.data.train
-    ]
+
+    def named(splits: list[TrainSplit]) -> list[dict[str, Any]]:
+        return [
+            {
+                "dataset": s.dataset,
+                "split": s.split,
+                "ids": hashes.get(s.ids, "unknown") if s.ids else None,
+            }
+            for s in splits
+        ]
+
     init = recipe.init if isinstance(recipe.init, str) else "pretrained"
-    return {"training": "training/1", "model": recipe.model, "init": init, "data": data}
+    chosen = named(recipe.data.val) if recipe.select is not None else []
+    return training_data(recipe.model, init, named(recipe.data.train), chosen)
 
 
 def _finish(

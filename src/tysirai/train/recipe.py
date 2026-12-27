@@ -70,15 +70,39 @@ class TrainSplit(_Strict):
     matched against the column `data.id`."""
 
 
+def training_data(
+    model: str,
+    init: str,
+    data: list[dict[str, Any]],
+    selected_on: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """The record that a trainer writes into the model folder for the leak check of an evaluation
+    (`tysirai.eval.evaluator.TRAINING_RECORD`): the splits of `data` gave the weights, those of
+    `selected_on` chose the epoch or a value of the recipe. A split has `dataset`, `split` and
+    `ids`, the hash of the file that names its samples (None: the whole split)."""
+    return {
+        "training": "training/2",
+        "model": model,
+        "init": init,
+        "data": data,
+        "selected_on": selected_on,
+    }
+
+
 def val_on_test(val: list[TrainSplit], allowed: bool) -> str | None:
     """Why the validation splits `val` may not be used: one is the test part of a benchmark
-    (#472). None: they may."""
+    (#472) or has the name of a test split. None: they may."""
     from tysirai.catalog.benchmarks import test_parts
 
     for s in [] if allowed else val:
         if refs := test_parts(s.dataset, s.split):
             return (
                 f"data.val {s.dataset} {s.split} is the test part of {', '.join(refs)}; "
+                "set data.val_on_test: true to choose on it anyway"
+            )
+        if s.split.lower().startswith("test"):  # most datasets have no benchmark file
+            return (
+                f"data.val {s.dataset} {s.split} is named as a test split; "
                 "set data.val_on_test: true to choose on it anyway"
             )
     return None

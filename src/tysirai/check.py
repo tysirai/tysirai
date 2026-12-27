@@ -246,9 +246,10 @@ def check_evaluation(
             for entry, srcs in evaluator.resolve_sources(plan, Registry(), None):
                 ids = evaluator._read_all(srcs, Registry())["sample_id"][:limit]
                 evaluator._check_training_data(model, entry, srcs, list(ids))
-                if reasons := evaluator._leak_check(model, srcs).get("reasons"):
-                    unknown.append(f"{entry.name} ({'; '.join(reasons)})")
-            return f"unknown for {', '.join(unknown)}" if unknown else "no test sample is in it"
+                check = evaluator._leak_check(model, srcs)
+                if reasons := check.get("reasons"):
+                    unknown.append(f"{check['status']} for {entry.name} ({'; '.join(reasons)})")
+            return ", ".join(unknown) or "no test sample is in it"
 
         text = checks.make("training data", leaks)
         if text == "":

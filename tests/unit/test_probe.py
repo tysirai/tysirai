@@ -168,6 +168,10 @@ def test_the_probe_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert record["C"] in spec.C and record["train_rows"] == 60 and record["select"]["rows"] == 15
     model = GraphModel.from_pretrained(folder)
     assert set(model.document.outputs) == {"cls:logits", "cls:probs", "cls:label"}
+    trained = json.loads((folder / "training.json").read_text(encoding="utf-8"))  # #767
+    assert trained["data"] == [{"dataset": "lab/Colours@v1", "split": "train", "ids": None}]
+    assert trained["selected_on"] == [] and trained["init"] == "pretrained"
+    assert trained["model"] == "encoder.json"  # no local folder
 
     # the saved graph gives the probabilities of scikit-learn on standardized features
     from tysirai.train.probe import _encoder

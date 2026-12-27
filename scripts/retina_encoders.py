@@ -697,7 +697,7 @@ def stage_probe(fit: Path, encoder: str, data: str, scores: Path, staging: Path)
     ]  # fmt: skip
     hosted = encoder == "FLAIR"
     with staged(Path(staging) / name) as partial:
-        shutil.copytree(fit / "model", partial)
+        shutil.copytree(fit / "model", partial, ignore=shutil.ignore_patterns("training.json"))
         model = GraphModel.from_pretrained(partial).eval()
         if run.record["identity"]["model"] != model_identity(model):
             raise SystemExit(f"the run {run.id} scored another model than {fit / 'model'}")

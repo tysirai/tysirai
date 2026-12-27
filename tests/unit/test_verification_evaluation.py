@@ -669,6 +669,12 @@ def test_train_pairs(env: dict[str, Any], tmp_path: Path) -> None:
     first = train_pairs(tmp_path / "r.yaml", tmp_path / "one", catalogs=env["catalogs"])
     second = train_pairs(tmp_path / "r.yaml", tmp_path / "two", catalogs=env["catalogs"])
     assert (first / "model.safetensors").read_bytes() == (second / "model.safetensors").read_bytes()
+    record = json.loads((first / "training.json").read_text(encoding="utf-8"))  # #767
+    sha256 = recipe["triplets"]["sha256"]
+    assert record["data"] == [
+        {"dataset": record["data"][0]["dataset"], "split": "test", "ids": sha256}
+    ]
+    assert record["data"][0]["dataset"] == Protocol.load(env["protocol"]).datasets[0].dataset
     trained = GraphModel.from_pretrained(first)
     assert not torch.equal(
         trained.executor.node("head").affine.weight,
