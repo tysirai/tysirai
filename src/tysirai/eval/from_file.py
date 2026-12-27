@@ -241,10 +241,11 @@ def score_file(
                 "averages": protocol.averages(scores),
             },
         )
-        catalog = protocol.catalog
+        catalog, revision = protocol.catalog, protocol.catalog_revision
         if catalog is None:
             try:
                 catalog = catalog_in_use()
+                revision = catalog_revision(catalog)
             except (CatalogUnavailableError, OSError):
                 catalog = None
         record = {
@@ -254,7 +255,7 @@ def score_file(
             "scored_from_file": {"sha256": file_sha, "datasets": counts},
             "protocol": protocol.ref,
             "catalog": catalog,
-            "catalog_revision": catalog_revision(catalog),
+            "catalog_revision": revision,
             "settings": {"device": "none", "batch_size": None},
             "metric_cards": {
                 m: f"{(card := card_for(protocol.family, m)).name}@{card.version}"

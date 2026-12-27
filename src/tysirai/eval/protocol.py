@@ -308,6 +308,7 @@ class Protocol(_Strict):
     _folder: Path | None = PrivateAttr(default=None)
     """The folder of the protocol file, where its prefix graph is; set by `load`."""
     _catalog: str | None = PrivateAttr(default=None)
+    _catalog_revision: str | None = PrivateAttr(default=None)
 
     protocol: Literal["protocol/1", "protocol/2"] = PROTOCOL_SCHEMA
     name: NonEmpty
@@ -776,6 +777,12 @@ class Protocol(_Strict):
         it; `None` for a protocol built in code."""
         return self._catalog
 
+    @property
+    def catalog_revision(self) -> str | None:
+        """The host revision of `catalog` when the protocol was loaded: a refresh during a long
+        run does not change what the run records."""
+        return self._catalog_revision
+
     def trials_path(self, entry: DatasetEntry) -> Path:
         """The trials file of a dataset, in the folder of the protocols of the catalog."""
         assert entry.trials is not None
@@ -945,7 +952,7 @@ def load_protocol(name: str, catalogs: list[Path] | None = None) -> Protocol:
     The protocol is searched like a dataset card: in `catalogs`, then in the catalogs of the
     configuration (`protocols/` of each), then in the core catalog.
     """
-    from tysirai.catalog.source import current
+    from tysirai.catalog.source import current, revision
     from tysirai.catalog.tiers import catalog_dirs
 
     for root in catalog_dirs(catalogs, core=False):
@@ -966,5 +973,5 @@ def load_protocol(name: str, catalogs: list[Path] | None = None) -> Protocol:
     protocol = Protocol.load(path)
     if protocol.ref != name:
         raise ProtocolError([f"{path.name} describes {protocol.ref}, not {name}"], str(path))
-    protocol._catalog = catalog
+    protocol._catalog, protocol._catalog_revision = catalog, revision(catalog)
     return protocol

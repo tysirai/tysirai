@@ -169,8 +169,12 @@ def test_a_protocol_records_the_catalog_that_gave_it(lab: FilesystemHost, tmp_pa
     )
     lab.publish(v2, "tysirai/catalog", "v2")
     core_root(refresh=True)
+    state = tmp_path / "home" / "catalog.json"  # the host of the test has no revisions
+    data = json.loads(state.read_text(encoding="utf-8"))
+    state.write_text(json.dumps(data | {"revision": "abc"}), encoding="utf-8")
     protocol = load_protocol("str/benchmark@v1")
-    assert protocol.catalog == "tysirai/catalog@v2"
+    state.write_text(json.dumps(data | {"revision": "def"}), encoding="utf-8")  # a refresh later
+    assert (protocol.catalog, protocol.catalog_revision) == ("tysirai/catalog@v2", "abc")
 
 
 def test_a_protocol_file_records_a_local_file(tmp_path: Path) -> None:

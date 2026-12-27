@@ -1217,10 +1217,11 @@ def _make_run(
     shard writes the predictions of its samples only, and returns `None`."""
     started = datetime.now(UTC).isoformat(timespec="seconds")
     # the catalog that gave the protocol; else the one in use (before the long part), if any
-    catalog = protocol.catalog
+    catalog, revision = protocol.catalog, protocol.catalog_revision
     if catalog is None:
         try:
             catalog = catalog_in_use()
+            revision = catalog_revision(catalog)
         except (CatalogUnavailableError, OSError):  # provenance only: the run reads no core catalog
             catalog = None
     place = taxonomy_record(model.graph)  # an unknown term fails before the long part
@@ -1416,7 +1417,7 @@ def _make_run(
         "taxonomy": place.model_dump(mode="json", exclude_none=True),
         "protocol": protocol.ref,
         "catalog": catalog,  # not hashed: the card hashes of the identity fix the data
-        "catalog_revision": catalog_revision(catalog),
+        "catalog_revision": revision,
         "settings": {"device": device, "batch_size": batch_size},
         "metric_cards": metric_cards,  # not hashed: the ids of the published runs stay
         **({"shards": shards} if shards else {}),  # the call above only completed the run
