@@ -38,6 +38,7 @@ pip install "tysirai[vision,text]"    # STR models and str/benchmark@v1
 | `tflite` | onnx, onnxscript, onnxruntime, ai-edge-litert | `tysirai export --to tflite` ([Exporting a model](../guides/export.md)) |
 | `monitor` | xpustat | the energy counter of the device in `tysirai benchmark-latency` |
 | `mlflow` | MLflow | `tysirai train --track mlflow`: training curves in the MLflow UI ([Training](../guides/training.md), Section 3.2) |
+| `peft` | peft | `adapter` in a recipe: LoRA adapters ([Training](../guides/training.md), Section 1.6) |
 | `dev` | pytest, ruff, mypy, pre-commit | working on TysirAI itself |
 
 Extras combine: `pip install "tysirai[vision,text,data]"` evaluates the STR models on local

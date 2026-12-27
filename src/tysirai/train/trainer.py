@@ -71,7 +71,7 @@ from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.train import attempts, checkpoint
 from tysirai.train.losses import counted, make_loss, target_filter
-from tysirai.train.recipe import Pretrained, Recipe, TrainSplit, val_on_test
+from tysirai.train.recipe import Adapter, Pretrained, Recipe, TrainSplit, val_on_test
 
 __all__ = ["TrainingError", "select_ids", "train"]
 
@@ -247,10 +247,13 @@ def _train(
 
     torch.manual_seed(recipe.seed)
     restoring = resume and checkpoint.latest(ckpt_dir) is not None
-    # a resumed run takes its weights from its checkpoint: the pretrained file is not needed.
-    # The main process fetches it first; the others then read it from the cache
+    # a resumed run takes its weights from its checkpoint: the pretrained file is not needed,
+    # unless the checkpoints hold the adapter weights only. The main process fetches it first;
+    # the others then read it from the cache
     with accelerator.main_process_first():
-        model, blob = _model(recipe, trust_code, pretrained=not restoring)
+        model, blob = _model(
+            recipe, trust_code, pretrained=not restoring or recipe.adapter is not None
+        )
     outside = plugins([model.graph]) if main else []  # now: the sources may change meanwhile
     drawn_file = out / "init_drawn.json"  # kept for train.json, also across a resume
     if main and not restoring:
@@ -290,6 +293,12 @@ def _train(
         rows = _filter_targets(rows, model, recipe, input_name)
         say(f"filter_targets: kept {len(rows)} of {before} samples")
     frozen = _freeze(model, recipe.freeze)
+    if recipe.adapter is not None:
+        if fsdp:  # shortcut: no adapters under FSDP2 yet; add them when a pack needs both
+            raise TrainingError(
+                "adapter: not with FSDP2 yet; train on one or several GPUs with DDP"
+            )
+        _adapt(model, recipe.adapter)
     features: dict[str, torch.Tensor] | None = None
     rest: list[str] = []
     if frozen:
@@ -324,6 +333,8 @@ def _train(
     )
     model, optimizer, schedule = accelerator.prepare(wrapped, optimizer, schedule)
     inner: GraphModel = accelerator.unwrap_model(model).model
+    # with adapters, the checkpoints hold the trained weights and the buffers only
+    kept = None if recipe.adapter is None else _trained(inner)
     if fsdp:
         _rnn_without_cudnn(inner)
 
@@ -332,7 +343,7 @@ def _train(
     if resume and (last := checkpoint.latest(ckpt_dir)) is not None:
         step = checkpoint.load(
             last, inner, optimizer, schedule, accelerator.scaler, process=rank, count=world,
-            sharded=model if fsdp else None,
+            sharded=model if fsdp else None, strict=kept is None,
         )  # fmt: skip
         if main:
             _cut_log(log, step)
@@ -480,6 +491,7 @@ def _train(
                             accelerator.device,
                             every,
                             full=full,
+                            keep=kept,
                         )
                     accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
                     say(f"step {step}: loss {value:.4f}")
@@ -496,7 +508,7 @@ def _train(
             selected = _best(val_log, recipe)
             weights = ckpt_dir / f"step-{selected['step']:09d}" / checkpoint.WEIGHTS
             if not fsdp:
-                inner.load_state_dict(load_file(str(weights)))
+                inner.load_state_dict(load_file(str(weights)), strict=kept is None)
             say(f"selected epoch {selected['epoch']} ({recipe.select.metric} "
                 f"{selected[recipe.select.metric]})")  # fmt: skip
         if fsdp:  # the sharded weights are not whole here: a plain copy takes those of the
@@ -504,6 +516,8 @@ def _train(
             if selected is None:
                 weights = ckpt_dir / f"step-{step:09d}" / checkpoint.WEIGHTS
             inner = _plain(inner, recipe, load_file(str(weights)))
+        if recipe.adapter is not None:
+            _merge(inner)
         folder = _finish(out, inner, recipe, accelerator.device, blob, total, outside, selected)
         if not (out / "data-in-code").exists():
             _record_training(folder, recipe, out)
@@ -599,6 +613,52 @@ def _freeze(model: GraphModel, names: list[str]) -> list[str]:
             lambda self, mode=True: torch.nn.Module.train(self, False), node
         )
     return built
+
+
+def _adapt(model: GraphModel, adapter: Adapter) -> None:
+    """Add the LoRA adapters of `adapter` to its nodes; only their weights are then trained."""
+    unknown = sorted(set(adapter.nodes) - set(model.graph.nodes))
+    if unknown:
+        raise TrainingError(f"adapter: the graph has no node {unknown}")
+    try:
+        from peft import LoraConfig, inject_adapter_in_model
+    except ImportError as exc:
+        raise ImportError(f"{exc}; adapter needs the peft extra") from None
+    for name in [n for n in model.executor.order if n in adapter.nodes]:
+        config = LoraConfig(
+            r=adapter.r,
+            lora_alpha=adapter.alpha,
+            lora_dropout=adapter.dropout,
+            target_modules=list(adapter.target_modules),
+        )
+        node = model.executor.node(name)
+        try:  # also stops the gradients of the other weights of the node
+            inject_adapter_in_model(config, node)
+        except ValueError as exc:
+            raise TrainingError(f"adapter: node {name}: {exc}") from None
+        for wanted in adapter.train:
+            found = [m for k, m in node.named_modules() if k == wanted or k.endswith(f".{wanted}")]
+            if not found:
+                raise TrainingError(f"adapter.train: node {name} has no layer {wanted!r}")
+            for module in found:
+                module.requires_grad_(True)
+
+
+def _trained(model: torch.nn.Module) -> set[str]:
+    """The names of the trained weights and of the buffers of `model`."""
+    names = {n for n, p in model.named_parameters() if p.requires_grad}
+    return names | {n for n, _ in model.named_buffers()}
+
+
+def _merge(model: torch.nn.Module) -> None:
+    """Merge each LoRA adapter into its layer and put the plain layer back in its place."""
+    from peft.tuners.lora import LoraLayer
+
+    for name, module in list(model.named_modules()):
+        if isinstance(module, LoraLayer):
+            module.merge()
+            parent, _, child = name.rpartition(".")
+            setattr(model.get_submodule(parent), child, module.get_base_layer())
 
 
 def _prefix(
