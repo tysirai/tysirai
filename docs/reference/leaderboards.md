@@ -38,11 +38,35 @@ models:
 | `data_variant` | Optional: only runs that read every dataset from this variant of its card make rows (for example `release`, the official images). |
 | `sample_ids` | Optional: `sha256` publishes each prediction with the SHA-256 (hex) of `<card name>/<sample id>` in place of the sample id, for datasets whose file names hold labels (`UTKFace-Age/part1/10_0_0_20170104013211746.jpg`). The run store keeps the file names; anyone with the release computes the same ids (`python -m tysirai.packs.age.ids <card> <root>` for the age cards, which prints each path as a JSON string). |
 | `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
-| `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). |
+| `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). On a board with `protocols`, an entry can also be a mapping from each protocol to a model: a row of several models (below). |
 
 The STR board is [catalog/boards/str.yaml](https://github.com/tysirai/catalog/blob/main/boards/str.yaml): the 22 STR models (3 of them trained by TysirAI, see [Training](../guides/training.md)) and the 8 VLMs on
 `str/benchmark@v1`, ranked by the mean word accuracy over the 17 averaged datasets
 (`incomplete-ori` is reported but not averaged).
+
+A row of several models is one method that is trained again for each test set, such as the five
+probes of a cross-validation, each scored on the fold it was not trained on:
+
+```yaml
+protocols:
+  - ref: brain/figshare@v1          # the test set is fold 1
+  - ref: brain/figshare-fold2@v1
+primary: {metric: balanced_accuracy, aggregate: mean_over_protocols}
+models:
+  - brain/figshare@v1: tysirai/BiomedCLIP-Figshare@v1
+    brain/figshare-fold2@v1: tysirai/BiomedCLIP-Figshare-fold2@v1
+  - tysirai/BiomedCLIP-ZeroShot-Brain@v1      # one model on every fold
+```
+
+1. The mapping names a model for every protocol of the board. The models of a row have the same
+   `config.json`: only their weights differ.
+2. The row has the name of the model of the first protocol, and lists all of them in `models`.
+3. The training data and the overlap of each model are taken on its own protocol only, since the
+   probe of fold 2 is trained on fold 1.
+4. The intervals cover the choice of the test samples, not the variation between trainings: the
+   training sets of the folds share samples, so the values of the folds are not independent.
+
+A dataset name that several protocols use gets its split on the board (`Figshare-fold2`).
 
 ## 2. Which run makes a row
 
@@ -59,7 +83,7 @@ For each model, the build reads the run stores (`--runs`, repeatable; default: t
 4. covers every sample (no `--limit`), and is complete (its files match its record);
 5. when the board names a `data_variant`, read every dataset from that variant of its card.
 
-On a board with `protocols`, every model needs such a run on each protocol. All the runs of a
+On a board with `protocols`, every row needs such a run on each protocol. All the runs of a
 board read the same data (card, variant and files, as their records list them), for every kind
 of protocol, since their rows are ranked against each other; set `data_variant` when copies of
 several variants exist.
@@ -95,7 +119,7 @@ build fails, the skipped runs are listed with the reasons.
 
 `board.json` has the schema `board-results/2` (version 1 had no statistics). A row of
 `results.jsonl` holds: `ranked`, `rank`, `rank_group`, `ci` (Section 4; `rank` and `rank_group`
-are null for a row that is not ranked, items 15 and 16), `model`, `version`, `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
+are null for a row that is not ranked, items 15 and 16), `model`, `version`, `models` (only for a row of several models: the model of each protocol), `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
 version that made the run), `made_with` (what the runs were made with, below), `revision` (the host revision of the model), `primary`, `average`
 (each metric over the averaged datasets, with the weights of the aggregation), `groups` (the group averages of the protocol; on a board with `protocols`, per protocol name the mean of its averaged datasets),
 `datasets` (per dataset: `n`, each metric, and the groups the run scored: `mae_by_group`, `mae_by_layer`), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
@@ -194,7 +218,8 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    values either. The images are resampled in the same way, with the same draws for every row,
    and the AUROCs are computed again on each resample (a drawn image counts as many times as it
    is drawn). An image without a prediction from a model takes the lowest score (item 15), so
-   every row is resampled on the same images. A multi-label board has one protocol.
+   every row is resampled on the same images. With several protocols the metric is computed
+   again on each dataset, and the means are weighted as the primary value.
 10. **VQA metrics.** `exact_match` and `token_recall` are means over the questions: the
    per-sample value is the score of each question (1 or 0 for `exact_match`). For the `_closed`
    and `_open` parts, a question of the other part has no value and is left out, as a sample

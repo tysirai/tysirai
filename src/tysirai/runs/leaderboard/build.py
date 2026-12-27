@@ -68,7 +68,7 @@ import re
 import shutil
 import uuid
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -199,6 +199,8 @@ class _Part:
     protocol: Protocol
     sha: str
     own_averaged: list[str]
+    names: dict[str, str] = field(default_factory=dict)
+    """Name of each dataset on the board to its name in the runs (`_board_names`)."""
 
     @property
     def ref(self) -> str:
@@ -442,7 +444,7 @@ def _mean(values: dict[str, Any], names: list[str], weights: dict[str, float], m
 
 def _row(
     name: str,
-    model: PublishedModel,
+    models: dict[str, tuple[str, PublishedModel]],
     runs: dict[str, Run],
     parts: list[_Part],
     spec: BoardSpec,
@@ -477,12 +479,22 @@ def _row(
             for p in parts
             if p.own_averaged  # a protocol without averaged group has no summary
         }
+    names = {ref: n for ref, (n, _) in models.items()}
+    model = models[parts[0].ref][1]
+    several = len(set(names.values())) > 1
     card = model.card
+    if several:  # each model with the protocol it is scored on: the folds of the others differ
+        training = _merged_training(
+            [_training(models[p.ref][1].card, [p], [runs[p.ref]]) for p in parts]
+        )
+    else:
+        training = _training(card, parts, list(runs.values()))
     complexity = first.record.get("complexity") or {}
     org_name, version = name.rsplit("@", 1)
     return {
         "model": org_name,
         "version": version,
+        **({"models": names} if several else {}),
         "run": first.id if single else {p.ref: runs[p.ref].id for p in parts},
         "tysirai": first.record["identity"].get("tysirai"),
         "made_with": _made_with(list(runs.values())),
@@ -506,7 +518,7 @@ def _row(
         **paper_links(card.lineage.paper),
         "code": card.lineage.original_code,
         "licenses": card.licenses.model_dump(mode="json"),
-        **_training(card, parts, list(runs.values())),
+        **training,
     }
 
 
@@ -586,6 +598,15 @@ def _training(card: ModelCard, parts: list[_Part], runs: Sequence[Run] = ()) -> 
     return {
         "training": [t.dataset for t in data],
         "test_overlap": True if overlap else None if unknown else False,
+    }
+
+
+def _merged_training(found: list[dict[str, Any]]) -> dict[str, Any]:
+    """`_training` of a row of several models, from that of each on its own protocol."""
+    lists, overlaps = [f["training"] for f in found], [f["test_overlap"] for f in found]
+    return {
+        "training": None if None in lists else sorted({n for own in lists for n in own}),
+        "test_overlap": True if True in overlaps else None if None in overlaps else False,
     }
 
 
@@ -861,16 +882,18 @@ def _resampled(
     names: Sequence[str],
     score: Callable[[tuple[Any, ...], Any], Any],
     clusters: Sequence[Any] | None = None,
+    weights_of: Sequence[float] | None = None,
 ) -> list[Any]:
-    """The value of each row (the mean over the datasets of `score`, AP or AUROC) on the same
-    image resamples. The weights are drawn in batches (memory stays bounded at any number of
-    resamples), in the same order for every seed, and every row gets the same batch. A dataset
-    with cluster ids (`_cluster_ids`) draws whole clusters: each image gets the count of its
-    cluster."""
+    """The value of each row (the mean over the datasets of `score`, AP or AUROC, weighted by
+    `weights_of` when given) on the same image resamples. The weights are drawn in batches
+    (memory stays bounded at any number of resamples), in the same order for every seed, and
+    every row gets the same batch. A dataset with cluster ids (`_cluster_ids`) draws whole
+    clusters: each image gets the count of its cluster."""
     import numpy as np
 
     rng = np.random.default_rng(seed)
     out = [np.zeros(resamples) for _ in rows]
+    share = [] if weights_of is None else [w / sum(weights_of) for w in weights_of]
     for d, name in enumerate(names):
         n = len(rows[0][d][0])
         # the same draws as `tysirai.eval.stats` makes for clusters (no package draws clusters)
@@ -891,7 +914,7 @@ def _resampled(
                             "image bootstrap is undefined (too few images)"
                         ]
                     )
-                value[start : start + size] += found / len(names)
+                value[start : start + size] += found * share[d] if share else found / len(names)
     return out
 
 
@@ -1235,6 +1258,51 @@ def _prediction_folder(name: str) -> str:
     return f"{repo}/{version}"
 
 
+@dataclass
+class _Renamed(Run):
+    """A run whose datasets have other names on the board than in its protocol."""
+
+    names: dict[str, str] = field(default_factory=dict)
+    """Name on the board to the name in the run."""
+
+    def predictions(self, name: str) -> list[dict[str, Any]]:
+        return super().predictions(self.names[name])
+
+
+def _renamed(run: Run, names: dict[str, str]) -> Run:
+    if list(names) == list(names.values()):
+        return run
+    own = {f.name: getattr(run, f.name) for f in fields(Run)}
+    scores = run.metrics["datasets"]
+    shown = {board: scores[name] for board, name in names.items() if name in scores}
+    return _Renamed(**{**own, "metrics": {**run.metrics, "datasets": shown}}, names=names)
+
+
+def _different_graphs(of_row: dict[str, str], published: dict[str, PublishedModel]) -> list[str]:
+    """The models of one row that are not the same graph as the first: they may differ in their
+    weights only, else the row would not be one method."""
+    first, *others = dict.fromkeys(of_row.values())
+    want = published[first].files.get(CONFIG_NAME)
+    return [
+        f"{name}: another {CONFIG_NAME} than {first}, the first model of its row"
+        for name in others
+        if want is None or published[name].files.get(CONFIG_NAME) != want
+    ]
+
+
+def _board_names(protocols: list[Protocol]) -> list[dict[str, str]]:
+    """Per protocol, the name of each dataset on the board to its name in the protocol. A name
+    that several protocols use (the folds of one dataset) gets its split: `Figshare-fold2`."""
+    used = [d.name.casefold() for p in protocols for d in p.datasets]
+    return [
+        {
+            (d.name if used.count(d.name.casefold()) == 1 else f"{d.name}-{d.split}"): d.name
+            for d in p.datasets
+        }
+        for p in protocols
+    ]
+
+
 def _write_jsonl(path: Path, records: list[dict[str, Any]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     text = "".join(json.dumps(r, sort_keys=True, ensure_ascii=False) + "\n" for r in records)
@@ -1280,14 +1348,22 @@ def build_board(
             raise BoardError([f"the protocol {protocol.ref} is not {spec.protocol}"])
         given[protocol.ref] = protocol
     parts: list[_Part] = []
+    read: list[Protocol] = []
     for entry in spec.entries:
-        loaded = given.get(entry.ref) or load_protocol(entry.ref)
-        if loaded.ref != entry.ref:
-            raise BoardError([f"the protocol {loaded.ref} is not {entry.ref}"])
+        read.append(given.get(entry.ref) or load_protocol(entry.ref))
+        if read[-1].ref != entry.ref:
+            raise BoardError([f"the protocol {read[-1].ref} is not {entry.ref}"])
+    for entry, loaded, shown in zip(spec.entries, read, _board_names(read), strict=True):
+        sha = canonical_hash(loaded.identity())  # of the protocol as published
+        if list(shown) != list(shown.values()):
+            renamed = zip(loaded.datasets, shown, strict=True)
+            loaded = loaded.model_copy(
+                update={"datasets": [d.model_copy(update={"name": n}) for d, n in renamed]}
+            )
         own = [d.name for d in loaded.datasets if loaded.groups[d.group].average]
         if not own and entry.average:
             raise BoardError([f"{entry.ref} has no averaged dataset to rank the rows"])
-        parts.append(_Part(entry, loaded, canonical_hash(loaded.identity()), own))
+        parts.append(_Part(entry, loaded, sha, own, shown))
     for part in parts:
         if part.entry.average and spec.primary.metric not in part.protocol.metrics:
             raise BoardError(
@@ -1320,31 +1396,43 @@ def build_board(
         found, missing = _datasets(part.protocol, averaged, cards or dataset_card, extra, clusters)
         datasets += found
         problems += missing
-    chosen: list[tuple[str, PublishedModel, dict[str, Run]]] = []
-    for name in spec.models:
+    published: dict[str, PublishedModel] = {}
+    for name in spec.model_names:
         try:
-            model = (models or published_model)(name)
+            published[name] = (models or published_model)(name)
         except Exception as exc:  # a host error names the model; the build reports all
             problems.append(f"{name}: {exc}")
+    chosen: list[tuple[str, dict[str, tuple[str, PublishedModel]], dict[str, Run]]] = []
+    for of_row in spec.rows:
+        if any(name not in published for name in of_row.values()):
             continue
+        name = next(iter(of_row.values()))  # a row of several models has the name of the first
+        problems += _different_graphs(of_row, published)
         of_model: dict[str, Run] = {}
         for part in parts:
-            run, why = _choose(name, model, runs, part.ref, part.sha, spec.data_variant)
+            own_name = of_row[part.ref]
+            run, why = _choose(
+                own_name, published[own_name], runs, part.ref, part.sha, spec.data_variant
+            )
             if run is None:
                 problems.append(str(why))
             else:
-                of_model[part.ref] = run
+                of_model[part.ref] = _renamed(run, part.names)
         if len(of_model) == len(parts):
-            chosen.append((name, model, of_model))
-    family = _statistic(parts[0].protocol, spec.primary.metric)
+            chosen.append((name, {r: (m, published[m]) for r, m in of_row.items()}, of_model))
+    averaged_parts = [p for p in parts if p.entry.average]
+    families = {_statistic(p.protocol, spec.primary.metric) for p in averaged_parts}
+    if len(families) > 1:
+        raise BoardError([f"the protocols do not score {spec.primary.metric!r} the same way"])
+    (family,) = families
     problems += _different_data(chosen, parts)  # rows ranked together read the same data
     problems += _different_cards(chosen, parts)  # and are scored by the same metric cards
     problems += _old_cards(chosen, parts)  # the ones the build uses
     if problems:  # a skipped run may be why a model has none
         raise BoardError(problems + [f"skipped {why}" for why in skipped], spec.name)
     rows = [
-        _row(name, model, model_runs, parts, spec, averaged, weights)
-        for name, model, model_runs in chosen
+        _row(name, of_model, model_runs, parts, spec, averaged, weights)
+        for name, of_model, model_runs in chosen
     ]
     sign = 1 if spec.primary.lower_is_better else -1
     order = sorted(range(len(rows)), key=lambda i: (sign * rows[i]["primary"], rows[i]["model"]))
@@ -1359,22 +1447,26 @@ def build_board(
     if family is None:
         raise BoardError([f"no per-sample values for the metric {spec.primary.metric!r}"])
     resampled_metric = family in _RESAMPLED
-    if resampled_metric and len(parts) > 1:
-        raise BoardError(["a detection, multi-label or single-label board has one protocol"])
     scored: list[tuple[list[list[str]], list[Any]]]
     if resampled_metric:
         prepare, score, _ = _RESAMPLED[family]
-        scored = [
-            prepare(
-                name,
-                model_runs[parts[0].ref],
-                parts[0].protocol,
-                averaged,
-                spec.primary.metric,
-                row["primary"],
-            )
-            for (name, _, model_runs), row in zip(chosen, rows, strict=True)
-        ]
+        scored = []
+        for (name, _, model_runs), row in zip(chosen, rows, strict=True):
+            found_ids, found_values = [], []
+            for p in averaged_parts:
+                equal = dict.fromkeys(p.own_averaged, 1.0)
+                value = _mean(row["datasets"], p.own_averaged, equal, spec.primary.metric)
+                own_ids, own_values = prepare(
+                    name,
+                    model_runs[p.ref],
+                    p.protocol,
+                    p.own_averaged,
+                    spec.primary.metric,
+                    value,
+                )
+                found_ids += own_ids
+                found_values += own_values
+            scored.append((found_ids, found_values))
     else:
         scored = [
             _per_sample(
@@ -1413,7 +1505,7 @@ def build_board(
         )
     ]
     if resampled_metric:  # AP, AUROC, balanced accuracy: not means of per-sample values
-        resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score, ids)
+        resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score, ids, weighted)
         groups = resampled_rank_groups(
             [rows[i]["primary"] for i in ranked],
             [resampled[i] for i in ranked],

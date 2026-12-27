@@ -1532,10 +1532,10 @@ def _items() -> list[dict[str, Any]]:
                 "title": spec.title,
                 "protocol": spec.protocol or refs,
                 "task": task,
-                "models": list(spec.models),
+                "models": spec.model_names,
             }
         )
-        for model in spec.models:  # the models of the boards; `search` adds their licenses
+        for model in spec.model_names:  # the models of the boards; `search` adds their licenses
             items.append({"kind": "model", "name": model, "board": spec.name, "task": task})
     return items
 

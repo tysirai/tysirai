@@ -17,6 +17,14 @@ its datasets enter the primary value; default true):
       - {ref: age/appa-real@v1, average: false}   # shown, not ranked
     primary: {metric: mae, aggregate: mean_over_protocols}
 
+On such a board an entry of `models` can also be a mapping, with one model per protocol: a row
+made of several models, such as the five probes of a cross-validation (each scored on the fold
+it was not trained on). The row has the name of the model of the first protocol:
+
+    models:
+      - brain/figshare@v1: tysirai/BiomedCLIP-Figshare@v1
+        brain/figshare-fold2@v1: tysirai/BiomedCLIP-Figshare-fold2@v1
+
 A board is generated from runs by its specification, never edited.
 Every model is pinned to a version; the protocols are pinned to a version too. `primary` names
 the metric that ranks the rows and how it is aggregated: `mean_over_datasets` is the
@@ -119,6 +127,11 @@ def _pinned(value: str) -> str:
     return value
 
 
+def _names(models: list[str | dict[str, str]]) -> list[str]:
+    """The models of the entries; a model that a row uses on several protocols counts once."""
+    return [n for m in models for n in ([m] if isinstance(m, str) else dict.fromkeys(m.values()))]
+
+
 class BoardProtocol(_Strict):
     """One protocol of a board on several protocols."""
 
@@ -149,8 +162,9 @@ class BoardSpec(_Strict):
     """If `sha256`, the published predictions name each sample by the SHA-256 (hex) of
     `<card name>/<sample id>` (`UTKFace-Age/part1/10_0_0_20170104013211746.jpg`) in place of
     its file name, which can hold labels; anyone with the release computes the same ids."""
-    models: list[str] = Field(min_length=1)
-    """Published models, each pinned to a version (`org/name@v1`), distinct ignoring case."""
+    models: list[str | dict[str, str]] = Field(min_length=1)
+    """Published models, each pinned to a version (`org/name@v1`), distinct ignoring case; or one
+    model per protocol for a row made of several."""
 
     @field_validator("protocol")
     @classmethod
@@ -179,11 +193,35 @@ class BoardSpec(_Strict):
         assert self.protocol is not None
         return [BoardProtocol(ref=self.protocol)]
 
+    @property
+    def rows(self) -> list[dict[str, str]]:
+        """The model of each protocol, per row, in the order of the protocols."""
+        refs = [p.ref for p in self.entries]
+        return [{r: m if isinstance(m, str) else m[r] for r in refs} for m in self.models]
+
+    @property
+    def model_names(self) -> list[str]:
+        """Every published model of the board, in table order."""
+        return _names(self.models)
+
+    @model_validator(mode="after")
+    def _one_model_per_protocol(self) -> BoardSpec:
+        refs = {p.ref for p in self.entries}
+        problems = [
+            f"models: a row names a model for {sorted(m)}, the protocols are {sorted(refs)}"
+            for m in self.models
+            if not isinstance(m, str) and set(m) != refs
+        ]
+        if problems:
+            raise ValueError("; ".join(problems))
+        return self
+
     @field_validator("models")
     @classmethod
-    def _models_pinned(cls, value: list[str]) -> list[str]:
+    def _models_pinned(cls, value: list[str | dict[str, str]]) -> list[str | dict[str, str]]:
         problems = []
-        for name in value:
+        names = _names(value)
+        for name in names:
             try:
                 ref = parse_ref(name)
             except RefError as exc:
@@ -196,8 +234,8 @@ class BoardSpec(_Strict):
                 check_version(ref.version)
             except RefError:
                 problems.append(f"{name!r}: the version must be a tag such as v1")
-        lowered = [n.lower() for n in value]  # output paths must differ on any file system
-        repeated = sorted({n for n in value if lowered.count(n.lower()) > 1})
+        lowered = [n.lower() for n in names]  # output paths must differ on any file system
+        repeated = sorted({n for n in names if lowered.count(n.lower()) > 1})
         if repeated:
             problems.append(f"repeated models: {repeated}")
         if problems:

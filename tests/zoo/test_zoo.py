@@ -31,7 +31,7 @@ def _models() -> list[str]:
         return []
     from tysirai.runs.leaderboard import load_board
 
-    return sorted({name for path in BOARDS for name in load_board(path).models})
+    return sorted({name for path in BOARDS for name in load_board(path).model_names})
 
 
 MODELS = _models()

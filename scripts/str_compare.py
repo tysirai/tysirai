@@ -58,7 +58,7 @@ def main() -> None:
     args = parser.parse_args()
     protocol = load_protocol(PROTOCOL)
     reference = yaml.safe_load(args.reference.read_text(encoding="utf-8")) if args.reference else {}
-    models = load_board(BOARD).models
+    models = load_board(BOARD).model_names
     runs = latest_runs(RunStore(), models)
     columns = [d.name for d in protocol.datasets] + [
         g for g, v in protocol.groups.items() if v.average

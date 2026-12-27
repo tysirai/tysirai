@@ -99,7 +99,7 @@ def main() -> None:
     ]
     pinned = {
         m.split("@")[0].split("/")[1]: m
-        for m in load_board(ROOT / "catalog/boards/str.yaml").models
+        for m in load_board(ROOT / "catalog/boards/str.yaml").model_names
     }
     protocol = load_protocol("str/benchmark@v1")
     store = RunStore(options.runs)
