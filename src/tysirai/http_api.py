@@ -391,16 +391,26 @@ def serve(
     token = secrets.token_urlsafe(32)
     path = token_path(port)
     # the port first: a second start on a port in use stops here, and the token file of the
-    # server that has the port stays (#811). No SO_REUSEADDR on Windows: two would listen
-    family = socket.AF_INET6 if ":" in host else socket.AF_INET
-    listening = socket.create_server((host, port), family=family)
+    # server that has the port stays (#811). Every address of the name (localhost: 127.0.0.1
+    # and ::1), as uvicorn binds them; create_server sets no SO_REUSEADDR on Windows
+    found = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)
+    addresses = dict.fromkeys((family, address[:2]) for family, _, _, _, address in found)
+    listening: list[socket.socket] = []
+    try:
+        for family, address in addresses:
+            listening.append(socket.create_server(address, family=family))
+    except OSError:
+        for sock in listening:
+            sock.close()
+        raise
     try:
         write_token(token, port)
         if while_locked is not None:
             threading.Thread(target=_stop_when_free, args=(while_locked,), daemon=True).start()
         config = uvicorn.Config(create_app(token, max_jobs), log_level="warning")
-        uvicorn.Server(config).run(sockets=[listening])
+        uvicorn.Server(config).run(sockets=listening)
     finally:
-        listening.close()
+        for sock in listening:
+            sock.close()
         if path.is_file() and path.read_text(encoding="utf-8") == token:
             path.unlink()  # the token of a stopped server is of no use

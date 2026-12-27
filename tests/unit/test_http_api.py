@@ -449,7 +449,7 @@ def test_the_api_serves_on_the_port_it_took(tmp_path: Path) -> None:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     env = {**os.environ, "TYSIRAI_HOME": str(tmp_path)}
-    command = [sys.executable, "-m", "tysirai", "api", "--port", str(port)]
+    command = [sys.executable, "-m", "tysirai", "api", "--port", str(port), "--host", "localhost"]
     with subprocess.Popen(command, env=env) as api:
         try:
             deadline = time.monotonic() + 90  # the start imports torch
@@ -457,5 +457,10 @@ def test_the_api_serves_on_the_port_it_took(tmp_path: Path) -> None:
                 assert api.poll() is None and time.monotonic() < deadline
                 time.sleep(0.2)
             assert (tmp_path / f"api-{port}.token").is_file()
+            names = {
+                a[4][0] for a in socket.getaddrinfo("localhost", port, type=socket.SOCK_STREAM)
+            }
+            for name in names:  # every address of the name listens, as with uvicorn alone
+                socket.create_connection((name, port), timeout=5).close()
         finally:
             api.kill()
