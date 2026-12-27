@@ -382,6 +382,11 @@ def serve(
     # uvicorn stops on Ctrl+Break too, then raises it again. Only here: for another command it
     # is the way out on Windows when Ctrl+C hangs
     exit_on_signals("SIGBREAK")
+    # uvicorn does not handle SIGHUP, and an exception raised inside a request is caught as the
+    # error of that request: it is given to uvicorn as SIGTERM. Under nohup it stays ignored
+    hangup = getattr(signal, "SIGHUP", None)
+    if hangup is not None and signal.getsignal(hangup) is not signal.SIG_IGN:
+        signal.signal(hangup, lambda *_: signal.raise_signal(signal.SIGTERM))
     token = secrets.token_urlsafe(32)
     path = token_path(port)
     try:

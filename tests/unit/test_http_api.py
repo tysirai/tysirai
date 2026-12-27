@@ -3,6 +3,7 @@ the command line."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
@@ -250,8 +251,17 @@ def test_a_signal_ends_the_api_and_removes_its_token(
                 assert api.poll() is None and time.monotonic() < deadline
                 time.sleep(0.2)
             assert token_path(port).is_file()
+
+            def ask() -> None:  # a signal that comes inside a request is not lost
+                while api.poll() is None:
+                    with contextlib.suppress(OSError):
+                        _api_answers(port)
+
+            for _ in range(4):
+                threading.Thread(target=ask, daemon=True).start()
+            time.sleep(0.5)
             api.send_signal(getattr(signal, name))
-            assert api.wait(30) == 128 + getattr(signal, name)
+            assert api.wait(30) == 128 + signal.SIGTERM
         finally:
             api.kill()
     assert not token_path(port).exists()
