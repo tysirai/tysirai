@@ -43,6 +43,7 @@ def category(exc: BaseException) -> str:
     from pydantic import ValidationError
 
     from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError
     from tysirai.core.model import UntrustedCodeError
     from tysirai.data.loaders import DataNotFoundError
     from tysirai.hosts.base import HostError, NotFoundError
@@ -50,8 +51,10 @@ def category(exc: BaseException) -> str:
     from tysirai.train.trainer import TrainingError
 
     if isinstance(
-        exc, TrainingError | LossError | ValidationError | DataNotFoundError | UntrustedCodeError
-    ):
+        exc,
+        TrainingError | LossError | ValidationError | CatalogError | DataNotFoundError
+        | UntrustedCodeError,
+    ):  # fmt: skip
         return "invalid"
     if isinstance(exc, NotFoundError):  # the Hub also answers so when it limits the requests
         return "unexpected"

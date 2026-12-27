@@ -95,10 +95,16 @@ def _complete(folder: Path, seeds: list[int] | None) -> bool:
     return (folder / "train.json").is_file()
 
 
-def _attempts(folder: Path, seeds: list[int] | None) -> dict[Path, list[dict[str, Any]]]:
-    """The recorded attempts of a configuration, by folder: one per seed with `seeds`."""
-    folders = [folder / f"seed-{s}" for s in seeds] if seeds else [folder]
-    return {f: attempts.read(f) for f in folders}
+def _attempts(folder: Path, seeds: list[int] | None) -> dict[Path, list[dict[str, Any]] | None]:
+    """The recorded attempts of a configuration, by folder: one per seed with `seeds`. `None`
+    for a record that cannot be read: the other configurations go on."""
+    found: dict[Path, list[dict[str, Any]] | None] = {}
+    for f in [folder / f"seed-{s}" for s in seeds] if seeds else [folder]:
+        try:
+            found[f] = attempts.read(f)
+        except (OSError, ValueError):
+            found[f] = None
+    return found
 
 
 def _command(recipe: Path, folder: Path, values: dict[str, Any], device: str | None,
@@ -177,18 +183,24 @@ def run_sweep(
                 say(f"{row['name']}: attempt {attempt} on {device or 'the default device'}")
                 code = runner(_command(recipe, folder, row["values"], device, trust_code),
                               out / "logs" / f"{row['name']}.log")  # fmt: skip
+                for key in ("category", "error"):  # of the attempt before
+                    row.pop(key, None)
                 if code == 0 and _complete(folder, seeds):
                     row |= {"status": "done", "attempts": attempt}
                     return
                 row |= {"status": "failed", "attempts": attempt, "category": "unexpected"}
-                row.pop("error", None)  # of the attempt before
-                # what this process recorded; one that was killed, or that failed before its
-                # training started, has no error there
+                # what this process recorded; one that was killed has no error there
                 for where, made in _attempts(folder, seeds).items():
-                    for a in made[len(before[where]) :]:
+                    known = before[where]
+                    if made is None or known is None:
+                        continue
+                    for a in made[len(known) :]:
                         if error := a.get("error"):
                             row["category"] = error["category"]
                             row["error"] = f"{error['type']}: {error['message']}"
+                if code == 2 and "error" not in row:  # `tysirai train` refused the request
+                    row["category"] = "invalid"
+                    row["error"] = "refused before the training started; the log has the reason"
                 if row["category"] == "invalid":
                     break
             why = f" ({row['error']})" if "error" in row else ""

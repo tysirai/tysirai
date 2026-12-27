@@ -143,6 +143,58 @@ def test_a_failure_that_cannot_pass_is_not_tried_again(
     assert row["attempts"] == 2 and row["category"] == "unexpected" and "error" not in row
 
 
+def test_a_retry_that_succeeds_has_no_error(tmp_path: Path) -> None:
+    from tysirai.hosts.base import HostError
+    from tysirai.train.attempts import Attempt
+
+    def run(command: list[str], log: Path) -> int:
+        folder = Path(command[command.index("--out") + 1])
+        folder.mkdir(parents=True, exist_ok=True)
+        if (folder / "attempts.jsonl").is_file():
+            (folder / "train.json").write_text("{}", encoding="utf-8")
+            return 0
+        attempt = Attempt()
+        attempt.start(folder, {})
+        attempt.end(HostError("the Hub cannot be reached"))
+        return 1
+
+    (row,) = run_sweep(_sweep(tmp_path, {"batch_size": [4]}), tmp_path / "out", runner=run)[
+        "configurations"
+    ]
+    assert row["status"] == "done" and row["attempts"] == 2
+    assert "error" not in row and "category" not in row
+
+
+def test_a_record_that_cannot_be_read_does_not_stop_the_sweep(tmp_path: Path) -> None:
+    def run(command: list[str], log: Path) -> int:
+        folder = Path(command[command.index("--out") + 1])
+        (folder / "attempts.jsonl").mkdir(parents=True, exist_ok=True)  # read as an OSError
+        return 1
+
+    rows = run_sweep(_sweep(tmp_path, {"batch_size": [4, 8]}), tmp_path / "out", runner=run)
+    assert [(r["category"], r["attempts"]) for r in rows["configurations"]] == [
+        ("unexpected", 2), ("unexpected", 2),
+    ]  # fmt: skip
+
+
+def test_a_recipe_refused_before_its_training_starts_is_not_tried_again(tmp_path: Path) -> None:
+    pytest.importorskip("accelerate")
+    file = _sweep(tmp_path, {"device_batch_size": [3]})  # of a batch of 4; a real process
+    (row,) = run_sweep(file, tmp_path / "out", devices=["cpu"])["configurations"]
+    assert row["attempts"] == 1 and row["category"] == "invalid"
+    log = (tmp_path / "out" / row["log"]).read_text(encoding="utf-8")
+    assert "is not a multiple" in log
+
+
+def test_an_unknown_dataset_is_invalid_and_an_unreachable_catalog_is_not() -> None:
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.train.attempts import category
+
+    assert category(CatalogError("no dataset")) == "invalid"
+    assert category(CatalogUnavailableError("no network")) == "transient"
+
+
 def test_the_folder_of_a_configuration_does_not_depend_on_the_order() -> None:
     assert config_name({"a": 1, "b": 2}) == config_name({"b": 2, "a": 1})
     assert configurations({"a": [1, 2], "b": [3]}) == [{"a": 1, "b": 3}, {"a": 2, "b": 3}]
