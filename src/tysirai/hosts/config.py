@@ -14,6 +14,11 @@ copies of datasets are looked for:
     catalogs: [~/my_catalog]
     data_roots: [/data/datasets, ~/datasets]
 
+`publishers` limits the organizations that `hf://` addresses may load from (`TYSIRAI_PUBLISHERS`,
+names separated by commas, replaces it); without it, any organization:
+
+    publishers: [tysirai, my-lab]
+
 `TYSIRAI_HOME` replaces `~/.tysirai`. Without a configuration file, or without `hosts` in it,
 these two hosts are the default (`hosts: []` means none); without a file, there is no extra
 catalog and no data root. The cache of fetched items lives in the user cache folder given by
@@ -77,6 +82,8 @@ class UserConfig(BaseModel):
     """Folders of dataset cards, searched in order before the core catalog."""
     data_roots: list[str] = Field(default_factory=list)
     """Folders scanned for local copies of datasets by `tysirai data scan`."""
+    publishers: list[str] | None = None
+    """The organizations that `hf://` addresses may load from; `None` for any."""
 
     @model_validator(mode="after")
     def _unique_names(self) -> UserConfig:
@@ -97,6 +104,25 @@ def cache_dir() -> Path:
     """Folder for fetched items: `TYSIRAI_CACHE`, or the user cache folder of the platform."""
     env = os.environ.get("TYSIRAI_CACHE")
     return Path(env).expanduser() if env else Path(user_cache_dir("tysirai", appauthor=False))
+
+
+def check_publisher(org: str, address: str) -> None:
+    """Refuse `address` when its organization `org` is not in the allowed publishers:
+    `TYSIRAI_PUBLISHERS` (names separated by commas), else `publishers` of `config.yaml`."""
+    env = os.environ.get("TYSIRAI_PUBLISHERS")
+    if env is not None:
+        allowed, setting = [n.strip() for n in env.split(",") if n.strip()], "TYSIRAI_PUBLISHERS"
+    else:
+        listed = load_config().publishers
+        if listed is None:
+            return
+        allowed, setting = listed, f"publishers ({CONFIG_FILE})"
+    if org.casefold() not in {n.casefold() for n in allowed}:  # Hub names ignore case
+        raise PublisherError(f"{address}: the publisher {org!r} is not in {setting}")
+
+
+class PublisherError(ValueError):
+    """An `hf://` address of an organization that the settings do not allow."""
 
 
 def default_config() -> UserConfig:

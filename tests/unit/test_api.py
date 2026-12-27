@@ -394,3 +394,34 @@ def test_rebuilt_folders_of_different_hosts_differ() -> None:
         rebuilt_folder(Resolved("tysirai/x", "v1", h)) for h in ("hf://tysirai", "hf___tysirai")
     }
     assert len(folders) == 2
+
+
+def test_hf_addresses_of_publishers_not_allowed_are_refused(
+    saved: Path, tmp_path: Path, hub_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from test_huggingface_host import FakeHub
+
+    import tysirai.hosts.huggingface as hfmod
+    from tysirai.hosts.config import PublisherError
+
+    hub = FakeHub()
+    monkeypatch.setattr(hfmod, "HfApi", lambda token=None: hub)
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("TYSIRAI_PUBLISHERS", raising=False)
+    hfmod.HuggingFaceHost("hf", "lab", cache=tmp_path / "pub", api=hub).publish(
+        saved, "lab/toy", "v1"
+    )
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "config.yaml").write_text("publishers: [tysirai]\n", encoding="utf-8")
+    with pytest.raises(PublisherError, match=r"hf://lab/toy@v1: the publisher 'lab' is not in "
+                       r"publishers \(config\.yaml\)"):  # fmt: skip
+        load("hf://lab/toy@v1")
+    assert not (tmp_path / "cache" / "addresses").exists()  # refused before any download
+    (tmp_path / "home" / "config.yaml").write_text("publishers: [tysirai, Lab]\n", "utf-8")
+    assert load("hf://lab/toy@v1").loaded_from == "hf://lab/toy@v1"  # names ignore case
+    monkeypatch.setenv("TYSIRAI_PUBLISHERS", "tysirai")  # replaces the file
+    with pytest.raises(PublisherError, match="not in TYSIRAI_PUBLISHERS"):
+        load("hf://lab/toy@v1")
+    monkeypatch.setenv("TYSIRAI_PUBLISHERS", " tysirai , lab ")
+    assert load("hf://lab/toy@v1").loaded_from == "hf://lab/toy@v1"

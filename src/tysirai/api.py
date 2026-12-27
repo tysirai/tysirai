@@ -36,7 +36,7 @@ from tysirai.core.model import CONFIG_NAME, META_NAME, WEIGHTS_NAME, GraphModel,
 from tysirai.core.schema import GraphDocument
 from tysirai.hosts import resolver
 from tysirai.hosts.base import Resolved, Store
-from tysirai.hosts.config import cache_dir
+from tysirai.hosts.config import cache_dir, check_publisher
 from tysirai.hosts.names import LATEST, Ref, RefError, check_version, parse_ref
 
 __all__ = [
@@ -312,6 +312,7 @@ def resolve_ref(ref: Ref, hosts: Sequence[Store] | None = None) -> tuple[Store, 
                     "by TysirAI can be loaded, not other revisions"
                 ) from None
         assert ref.org is not None
+        check_publisher(ref.org, str(ref))
         # Explicit addresses have their own cache, apart from the configured hosts.
         cache = cache_dir() / "addresses" / "hf"
         store = HuggingFaceHost(f"hf://{ref.org}", ref.org, cache=cache)
