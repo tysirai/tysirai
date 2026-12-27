@@ -98,6 +98,34 @@ def test_a_sweep_trains_each_configuration_once(tmp_path: Path) -> None:
     assert calls == [] and {r["status"] for r in again["configurations"]} == {"skipped"}
 
 
+def test_sweep_json_gives_the_selected_score_of_each_configuration(tmp_path: Path) -> None:
+    file = _sweep(tmp_path, {"optimizer.lr": [0.1, 0.01]})
+
+    def run(command: list[str], log: Path) -> int:  # a training with select, as the trainer
+        folder = Path(command[command.index("--out") + 1])
+        folder.mkdir(parents=True, exist_ok=True)
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("log\n", encoding="utf-8")
+        best = 0.9 if "optimizer.lr=0.1" in command else 0.7
+        record = {"selected": {"epoch": 2, "step": 20}}
+        (folder / "train.json").write_text(json.dumps(record), encoding="utf-8")
+        (folder / "recipe.json").write_text(json.dumps({"select": {"metric": "f1"}}), "utf-8")
+        lines = [{"epoch": 1, "step": 10, "f1": 0.5}, {"epoch": 2, "step": 20, "f1": best}]
+        (folder / "val.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines), "utf-8")
+        return 0
+
+    rows = run_sweep(file, tmp_path / "out", runner=run)["configurations"]
+    assert [r["selected"] for r in rows] == [
+        {"metric": "f1", "value": 0.9, "epoch": 2, "step": 20},
+        {"metric": "f1", "value": 0.7, "epoch": 2, "step": 20},
+    ]
+    _, plain = _trainer()  # a run without select has no score
+    (row,) = run_sweep(_sweep(tmp_path, {"steps": [3]}), tmp_path / "p", runner=plain)[
+        "configurations"
+    ]
+    assert "selected" not in row
+
+
 @pytest.mark.parametrize("seeds", [None, [1, 2]])
 def test_a_run_of_a_changed_recipe_is_not_taken_as_complete(
     tmp_path: Path, seeds: list[int] | None

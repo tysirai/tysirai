@@ -79,10 +79,19 @@ def save(
     return target
 
 
+class DamagedCheckpointError(ValueError):
+    """The files of a checkpoint cannot be read (cut by a full disk, or a bad copy)."""
+
+
 def latest(folder: Path) -> Path | None:
     """The checkpoint with the highest step, if any."""
-    found = sorted(p for p in folder.glob("step-*") if (p / STATE).is_file())
-    return found[-1] if found else None
+    found = newest_first(folder)
+    return found[0] if found else None
+
+
+def newest_first(folder: Path) -> list[Path]:
+    """The checkpoints of `folder` that have their state file, from the highest step down."""
+    return sorted((p for p in folder.glob("step-*") if (p / STATE).is_file()), reverse=True)
 
 
 def process_rng(device: Any = None) -> dict[str, Any]:
@@ -108,8 +117,11 @@ def load(
     reads the full state and keeps its shard, so the checkpoint folder must be readable from
     every process. `strict=False` reads a checkpoint that holds some of the weights (`save`
     with `keep`); the others keep their values."""
-    weights: dict[str, Any] = load_file(str(checkpoint / WEIGHTS))
-    state = torch.load(checkpoint / STATE, map_location="cpu", weights_only=True)
+    try:  # both files are read before anything is restored
+        weights: dict[str, Any] = load_file(str(checkpoint / WEIGHTS))
+        state = torch.load(checkpoint / STATE, map_location="cpu", weights_only=True)
+    except Exception as exc:  # safetensors, pickle and OS errors of a cut file
+        raise DamagedCheckpointError(f"{checkpoint.name}: {type(exc).__name__}: {exc}") from exc
     if sharded is not None:
         from torch.distributed.checkpoint.state_dict import (
             StateDictOptions,

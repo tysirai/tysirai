@@ -613,3 +613,89 @@ def test_the_curves_go_to_mlflow_and_a_resume_logs_into_the_same_run(
     folder = train(recipe, tmp_path / "down", data=_data(), device="cpu", track="mlflow",
                    progress=said.append)  # fmt: skip
     assert folder.is_dir() and any("without the curves" in m for m in said)
+
+
+@register_node("traintest.NanColumns@1")
+class NanColumns(Columns):
+    """Columns whose scores are NaN: the node that a NaN loss names."""
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"logits": super().forward(**inputs)["logits"] * float("nan")}
+
+
+def test_a_nan_loss_names_the_node_and_the_rows(tmp_path: Path) -> None:
+    graph = json.loads(json.dumps(GRAPH))
+    graph["nodes"]["cols"]["type"] = "traintest.NanColumns@1"
+    recipe = _recipe(tmp_path, steps=3)
+    (tmp_path / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+    with pytest.raises(TrainingError) as caught:
+        train(recipe, tmp_path / "run", data=_data(), device="cpu")
+    message = str(caught.value)
+    assert message.startswith("step 1: the loss is nan") and "node 'cols' (traintest." in message
+    rows = message.split("its rows: ")[1].split(", ")
+    assert len(rows) == 4 and all(0 <= int(r) < 16 for r in rows)  # the batch, by row number
+
+
+def test_a_damaged_last_checkpoint_resumes_from_the_one_before(tmp_path: Path) -> None:
+    from tysirai.train import checkpoint
+
+    recipe = _recipe(tmp_path, steps=12, checkpoint_every=4)
+    whole = train(recipe, tmp_path / "whole", data=_data(), device="cpu")
+    out = tmp_path / "run"
+    train(recipe, out, data=_data(), device="cpu", stop_after=8)
+    found = checkpoint.newest_first(out / "checkpoints")
+    assert found[0].name == "step-000000008"
+    weights = found[0] / checkpoint.WEIGHTS
+    weights.write_bytes(weights.read_bytes()[:20])  # cut, as by a full disk
+    parts = train(recipe, out, data=_data(), device="cpu", resume=True)
+    a = GraphModel.from_pretrained(whole).state_dict()
+    b = GraphModel.from_pretrained(parts).state_dict()
+    assert all(torch.equal(a[k], b[k]) for k in a)  # the run from step 4 is the same run
+    stopped = tmp_path / "stopped"
+    train(recipe, stopped, data=_data(), device="cpu", stop_after=8)
+    for step in checkpoint.newest_first(stopped / "checkpoints"):
+        (step / checkpoint.STATE).write_bytes(b"cut")
+    with pytest.raises(TrainingError, match=r"no checkpoint of .* can be read"):
+        train(recipe, stopped, data=_data(), device="cpu", resume=True)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"steps": True},
+        {"batch_size": False},
+        {"optimizer": {"name": "adam", "lr": float("inf")}},
+        {"optimizer": {"name": "adam", "lr": float("nan")}},
+        {"optimizer": {"name": "adam", "lr": 0.1, "weight_decay": -0.1}},
+        {"optimizer": {"name": "sgd", "lr": 0.1, "momentum": 1.0}},
+        {"seed": -1},
+        {"seeds": [1, -2]},
+        {"grad_clip": float("inf")},
+    ],
+)
+def test_the_recipe_refuses_numbers_that_cannot_be_meant(
+    tmp_path: Path, change: dict[str, Any]
+) -> None:
+    with pytest.raises(ValueError):
+        _recipe(tmp_path, **change)
+
+
+def test_the_recipe_refuses_a_resize_that_is_not_positive(tmp_path: Path) -> None:
+    data = {"train": [{"dataset": "toy/Text@v1", "split": "train"}]}
+    _recipe(tmp_path, data={**data, "resize": [4, 8]})
+    for resize in ([0, 8], [4, True]):
+        with pytest.raises(ValueError):
+            _recipe(tmp_path, data={**data, "resize": resize})
+
+
+def test_train_json_records_the_thread_settings(tmp_path: Path) -> None:
+    out = tmp_path / "run"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("OMP_NUM_THREADS", "3")
+        mp.delenv("MKL_NUM_THREADS", raising=False)
+        train(_recipe(tmp_path, steps=1), out, data=_data(), device="cpu")
+    threads = json.loads((out / "train.json").read_text(encoding="utf-8"))["threads"]
+    assert threads == {
+        "torch": torch.get_num_threads(), "interop": torch.get_num_interop_threads(),
+        "OMP_NUM_THREADS": "3", "MKL_NUM_THREADS": None,
+    }  # fmt: skip

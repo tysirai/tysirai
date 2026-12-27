@@ -368,11 +368,20 @@ def _train(
 
     step = 0
     log, val_log = out / "log.jsonl", out / "val.jsonl"
-    if resume and (last := checkpoint.latest(ckpt_dir)) is not None:
-        step = checkpoint.load(
-            last, inner, optimizer, schedule, accelerator.scaler, process=rank, count=world,
-            sharded=model if fsdp else None, strict=kept is None,
-        )  # fmt: skip
+    if resume and (checkpoints := checkpoint.newest_first(ckpt_dir)):
+        for last in checkpoints:  # a damaged checkpoint gives way to the one before
+            try:
+                step = checkpoint.load(
+                    last, inner, optimizer, schedule, accelerator.scaler, process=rank,
+                    count=world, sharded=model if fsdp else None, strict=kept is None,
+                )  # fmt: skip
+                break
+            except checkpoint.DamagedCheckpointError as exc:
+                say(f"checkpoint {exc}; taking the one before")
+        else:
+            raise TrainingError(
+                f"resume: no checkpoint of {ckpt_dir} can be read; remove them to start again"
+            )
         if main:
             _cut_log(log, step)
             _cut_val(val_log, step)
@@ -470,7 +479,17 @@ def _train(
                 value, ending = both.tolist()
                 stopping = ending > 0
                 if not math.isfinite(value):  # raised before the step: the weights are kept
-                    raise TrainingError(f"step {step + 1}: the loss is {value}")
+                    with accelerator.autocast():  # the last batch again, a check after each node
+                        where = _not_finite_node(inner, functools.partial(model, images))
+                    found = (
+                        f"node {where} gave the first value that is not finite"
+                        if where is not None
+                        else "every node gave finite values, so the loss itself is not finite"
+                    )
+                    raise TrainingError(
+                        f"step {step + 1}: the loss is {value}; on the last batch of the step, "
+                        f"{found}; its rows: {_row_names(rows, recipe, few)}"
+                    )
                 lr = optimizer.param_groups[0]["lr"]
                 optimizer.step()
                 schedule.step()
@@ -827,6 +846,49 @@ def _prefix_features(
         Path(tmp).unlink(missing_ok=True)
         raise
     return found
+
+
+def _not_finite(value: Any) -> bool:
+    if isinstance(value, torch.Tensor):
+        return value.is_floating_point() and not bool(torch.isfinite(value).all())
+    if isinstance(value, dict):
+        return any(_not_finite(v) for v in value.values())
+    if isinstance(value, list | tuple):
+        return any(_not_finite(v) for v in value)
+    return False
+
+
+def _not_finite_node(model: GraphModel, run: Callable[[], Any]) -> str | None:
+    """`'name' (type)` of the first node whose outputs hold a value that is not finite when
+    `run` runs `model` once without gradients, or None."""
+    executor, first = model.executor, list[str]()
+
+    def checker(name: str) -> Callable[..., None]:
+        def check(module: Any, args: Any, output: Any) -> None:
+            if not first and _not_finite(output):
+                first.append(f"{name!r} ({executor.graph.nodes[name].node_type.name})")
+
+        return check
+
+    handles = [executor.node(name).register_forward_hook(checker(name)) for name in executor.order]
+    try:
+        with torch.no_grad():
+            run()
+    except Exception:  # the search must not hide the error of the loss
+        pass
+    finally:
+        for handle in handles:
+            handle.remove()
+    return first[0] if first else None
+
+
+def _row_names(rows: Any, recipe: Recipe, few: list[int], most: int = 16) -> str:
+    """The sample ids (`data.id`) or the training row numbers of `few`, at most `most`."""
+    if recipe.data.id in getattr(rows, "column_names", ()):
+        names = [repr(i) for i in rows[few[:most]][recipe.data.id]]
+    else:
+        names = [str(i) for i in few[:most]]
+    return ", ".join(names) + (f" and {len(few) - most} more" if len(few) > most else "")
 
 
 def _check_finite(model: torch.nn.Module, step: int, accelerator: Any) -> None:
@@ -1384,6 +1446,12 @@ def _finish(
         "steps": total,
         "tysirai": __version__,
         "environment": environment(str(device)),
+        # a CPU run is repeated exactly only with the same thread settings
+        "threads": {
+            "torch": torch.get_num_threads(),
+            "interop": torch.get_num_interop_threads(),
+            **{v: os.environ.get(v) for v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS")},
+        },
         "code": code(),
         **({"plugins": outside} if outside else {}),
     }

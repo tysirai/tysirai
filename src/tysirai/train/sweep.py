@@ -21,9 +21,9 @@ process of its own:
 3. A failed configuration is tried again `retries` times, then reported; the others go on. One
    that cannot pass (`invalid` in `tysirai.train.attempts.category`: the recipe, the data, a loss
    that is not finite) is not tried again. `OUT/sweep.json` lists every configuration with its
-   values, its status (`done`, `skipped`, `failed`), its error and its log,
-   `OUT/logs/cfg-<hash>.log` (outside the folder of the run, which the trainer wants empty or
-   resumable).
+   values, its status (`done`, `skipped`, `failed`), its error, the score that `select` kept
+   and its log, `OUT/logs/cfg-<hash>.log` (outside the folder of the run, which the trainer
+   wants empty or resumable).
 4. The runs go one at a time, or one per device of `devices` at once (`cuda:0`, `cuda:1`).
 5. On SIGTERM or SIGHUP, the sweep passes SIGTERM to the runs, waits for their checkpoints and
    starts nothing more.
@@ -95,6 +95,23 @@ def _first_error(exc: Exception) -> str:
         e = exc.errors()[0]
         return f"{'.'.join(str(p) for p in e['loc']) or 'recipe'}: {e['msg']}"
     return str(exc).splitlines()[0]
+
+
+def _selected(run: Path) -> dict[str, Any] | None:
+    """The epoch that `select` kept in a finished run: `metric`, `value`, `epoch`, `step`;
+    None for a run without `select`."""
+    try:
+        chosen = json.loads((run / "train.json").read_text(encoding="utf-8")).get("selected")
+        if not chosen:
+            return None
+        metric = json.loads((run / "recipe.json").read_text(encoding="utf-8"))["select"]["metric"]
+        for line in (run / "val.jsonl").read_text(encoding="utf-8").splitlines():
+            scores = json.loads(line)
+            if scores.get("step") == chosen["step"]:
+                return {"metric": metric, "value": scores.get(metric), **chosen}
+    except (OSError, ValueError, KeyError, TypeError):  # a run without its files: no score
+        return None
+    return None
 
 
 def _complete(folder: Path, seeds: list[int] | None) -> bool:
@@ -289,6 +306,14 @@ def run_sweep(
     for row in rows:
         if (out / "logs" / f"{row['name']}.log").is_file():
             row["log"] = f"logs/{row['name']}.log"
+        if row.get("status") in ("done", "skipped"):
+            folder, seeds = out / row["name"], Recipe.load(recipe, row["values"]).seeds
+            if seeds:
+                found = {str(s): _selected(folder / f"seed-{s}") for s in seeds}
+                if any(found.values()):
+                    row["selected"] = found
+            elif (one := _selected(folder)) is not None:
+                row["selected"] = one
     summary = {"sweep": path.name, "recipe": spec.recipe, "configurations": rows}
     out.mkdir(parents=True, exist_ok=True)
     (out / SUMMARY).write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")

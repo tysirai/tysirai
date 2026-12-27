@@ -55,11 +55,36 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+
+
+def _has_bool(value: Any) -> bool:
+    return isinstance(value, bool) or (
+        isinstance(value, list | tuple) and any(_has_bool(v) for v in value)
+    )
 
 
 class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # no inf or nan for a number: a learning rate or a clip of inf is a typo, not a setting
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _no_bool_for_a_number(cls, value: Any, info: ValidationInfo) -> Any:
+        """`true` is 1 to pydantic: refuse it where the field takes no bool."""
+        if info.field_name is not None and _has_bool(value):
+            kind = repr(cls.model_fields[info.field_name].annotation)
+            if "bool" not in kind and "Any" not in kind:
+                raise ValueError(f"expected a number, got {value!r}")
+        return value
 
 
 class TrainSplit(_Strict):
@@ -163,7 +188,7 @@ class Data(_Strict):
     train: list[TrainSplit] = Field(min_length=1)
     media: str = "image"
     target: str = "text"
-    resize: tuple[int, int] | None = None
+    resize: tuple[Annotated[int, Field(gt=0)], Annotated[int, Field(gt=0)]] | None = None
     val_on_test: bool = False
     """Allow a `val` split that is the test part of a benchmark of the catalog; the recipe,
     recorded with the model, marks the run."""
@@ -192,8 +217,8 @@ class Loss(_Strict):
 class Optimizer(_Strict):
     name: Literal["adamw", "adam", "sgd", "adadelta"] = "adamw"
     lr: float = Field(gt=0)
-    weight_decay: float = 0.0
-    momentum: float = 0.9
+    weight_decay: float = Field(default=0.0, ge=0)
+    momentum: float = Field(default=0.9, ge=0, lt=1)
     """For `sgd` only."""
     rho: float = Field(default=0.9, gt=0, lt=1)
     """For `adadelta` only (torch's default; the clova STR models used 0.95)."""
@@ -296,8 +321,8 @@ class Recipe(_Strict):
     """The batch of one forward pass on one process; the gradients of `batch_size / (processes
     * device_batch_size)` such batches are accumulated per step. Default: `batch_size /
     processes`."""
-    seed: int = 0
-    seeds: list[int] | None = Field(default=None, min_length=1)
+    seed: int = Field(default=0, ge=0)
+    seeds: list[Annotated[int, Field(ge=0)]] | None = Field(default=None, min_length=1)
     """One run per seed, each in its own folder `seed-<seed>`; `seed` is then not used."""
     select: Select | None = None
     precision: Literal["no", "fp16", "bf16"] = "no"
