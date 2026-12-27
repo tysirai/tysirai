@@ -231,20 +231,20 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    tested, so the test must hold for any choice. All pairs of ranked rows are tested together, at
    the family-wise level `1 - confidence` of `statistics` (0.05 by default), with the step-down
    max-T bootstrap (Romano and Wolf, 2005):
-   1. every row is resampled on the same samples, and the paired difference of each pair is divided
-      by its bootstrap standard error;
-   2. in each resample, the largest deviation from the observed difference over all pairs is
-      kept; two rows differ when their own value is above the `confidence` quantile of these;
-   3. the quantile is taken again over the pairs not yet found different, until nothing changes.
+    1. every row is resampled on the same samples, and the paired difference of each pair is divided
+       by its bootstrap standard error;
+    2. in each resample, the largest deviation from the observed difference over all pairs is
+       kept; two rows differ when their own value is above the `confidence` quantile of these;
+    3. the quantile is taken again over the pairs not yet found different, until nothing changes.
 
-   In simulations of 30 equal models, about 5% of the boards get more than one group with 1,800
-   samples in all, and about 8% with 600: the level is a little above the stated one on small test
-   sets, and more resamples do not change it. The price is power: a single model that is truly better
-   by 5 points stands alone in group 1 in 73% of the boards of 10 models, and in 25% of those of 30
-   models (three test sets of 600 samples). `statistics.method` names the rule
-   ([#756](https://github.com/tysirai/tysirai/issues/756)). Boards built up to v0.1.7 compare each
-   row with the first row of its group only, with Holm's correction: their groups split equal models
-   too often (29% in the same simulation). A published snapshot keeps its groups.
+    In simulations of 30 equal models, about 5% of the boards get more than one group with 1,800
+    samples in all, and about 8% with 600: the level is a little above the stated one on small test
+    sets, and more resamples do not change it. The price is power: a single model that is truly better
+    by 5 points stands alone in group 1 in 73% of the boards of 10 models, and in 25% of those of 30
+    models (three test sets of 600 samples). `statistics.method` names the rule
+    ([#756](https://github.com/tysirai/tysirai/issues/756)). Boards built up to v0.1.7 compare each
+    row with the first row of its group only, with Holm's correction: their groups split equal models
+    too often (29% in the same simulation). A published snapshot keeps its groups.
 14. **No common sample.** When two ranked rows score no common sample on a
    dataset (every sample lacks a value in one of them), there is no paired difference and the
    build stops, naming the two rows and the dataset.

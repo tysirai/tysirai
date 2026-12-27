@@ -102,6 +102,16 @@ class Statistics(_Strict):
     resamples: Annotated[int, Field(ge=100, le=100_000)] = 1000
     seed: Annotated[int, Field(ge=0)] = 0
 
+    @model_validator(mode="after")
+    def _enough_resamples(self) -> Statistics:
+        # the smallest p value is 1 / (resamples + 1): above 1 - confidence no rows can differ
+        if (self.resamples + 1) * (1 - self.confidence) < 1 - 1e-9:
+            raise ValueError(
+                f"{self.resamples} resamples cannot separate rows at confidence "
+                f"{self.confidence}: raise `resamples` to 1 / (1 - confidence) or more"
+            )
+        return self
+
 
 def _pinned(value: str) -> str:
     if "@" not in value:

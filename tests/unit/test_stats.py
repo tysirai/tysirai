@@ -193,6 +193,25 @@ def test_too_few_resamples_claim_nothing() -> None:
     assert rank_groups([]) == [] and rank_groups(rows[:1]) == [1]
 
 
+def test_rank_groups_refuse_bad_weights_and_values() -> None:
+    from tysirai.eval.stats import resampled_rank_groups
+
+    rows = [[correct(50, a, i), correct(50, a, i)] for i, a in enumerate([0.9, 0.3])]
+    for weights in ([2.0, -1.0], [0.0, 0.0], [1.0]):
+        with pytest.raises(ValueError, match="one positive weight per dataset"):
+            rank_groups(rows, weights=weights)
+    with pytest.raises(ValueError, match="must be finite"):
+        resampled_rank_groups([0.9, 0.3], [np.array([0.9, np.nan]), np.array([0.3, 0.3])])
+
+
+def test_a_board_needs_enough_resamples_for_its_confidence() -> None:
+    from tysirai.runs.leaderboard.spec import Statistics
+
+    Statistics(confidence=0.99, resamples=100)
+    with pytest.raises(ValueError, match="cannot separate rows"):
+        Statistics(confidence=0.995, resamples=100)
+
+
 def test_bootstrap_p_value_is_two_sided() -> None:
     from tysirai.eval.stats import _p_value
 

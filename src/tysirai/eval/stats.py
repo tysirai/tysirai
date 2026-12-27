@@ -204,6 +204,8 @@ def rank_groups(
         return [1] * len(rows)
     first, second = np.triu_indices(len(rows), 1)
     w = np.ones(len(rows[0])) if weights is None else np.asarray(weights, dtype=np.float64)
+    if w.shape != (len(rows[0]),) or (w <= 0).any():
+        raise ValueError("one positive weight per dataset")
     ids = [None] * len(rows[0]) if clusters is None else list(clusters)
     rng = np.random.default_rng(seed)
     observed, drawn = np.zeros(first.size), np.zeros((resamples, first.size))
@@ -309,5 +311,7 @@ def resampled_rank_groups(
         return [1] * len(drawn)
     first, second = np.triu_indices(len(drawn), 1)
     value, on = np.asarray(values, dtype=np.float64), np.stack(drawn, axis=1)
+    if not (np.isfinite(value).all() and np.isfinite(on).all()):
+        raise ValueError("the values and their resamples must be finite")
     differ = _differ(value[first] - value[second], on[:, first] - on[:, second], 1 - confidence)
     return _groups(len(drawn), differ)
