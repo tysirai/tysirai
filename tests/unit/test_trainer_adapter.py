@@ -137,6 +137,14 @@ def test_a_stopped_run_with_adapters_resumes_exactly(tmp_path: Path) -> None:
     assert all(torch.equal(a[k], b[k]) for k in a)
 
 
+def test_a_resume_refuses_changed_base_weights(tmp_path: Path) -> None:
+    recipe, out = _recipe(tmp_path), tmp_path / "run"
+    train(recipe, out, data=_rows(), device="cpu", stop_after=5)
+    (out / "adapter-base.sha256").write_text("0" * 64 + "\n", encoding="utf-8")
+    with pytest.raises(TrainingError, match="base weights"):
+        train(recipe, out, data=_rows(), device="cpu", resume=True)
+
+
 def test_train_names_layers_of_an_adapted_node_trained_in_full(tmp_path: Path) -> None:
     adapter = {"nodes": ["backbone"], "target_modules": ["first"], "train": ["second"]}
     train(_recipe(tmp_path, adapter=adapter), tmp_path / "run", data=_rows(), device="cpu")
@@ -157,5 +165,20 @@ def test_adapters_that_do_not_fit_are_refused(tmp_path: Path) -> None:
     with pytest.raises(TrainingError, match="node backbone"):
         train(_recipe(tmp_path, adapter={"nodes": ["backbone"], "target_modules": ["qkv"]}),
               tmp_path / "b", data=_rows(), device="cpu")  # fmt: skip
+    unused = {
+        **GRAPH,
+        "nodes": {
+            **GRAPH["nodes"],
+            "spare": {  # type: ignore[dict-item]
+                "type": "adaptertest.Head@1",
+                "inputs": {"features": "backbone:features"},
+            },
+        },
+    }
+    (tmp_path / "spare.json").write_text(json.dumps(unused), encoding="utf-8")
+    with pytest.raises(TrainingError, match=r"no output reads the nodes \['spare'\]"):
+        train(_recipe(tmp_path, model=str(tmp_path / "spare.json"),
+                      adapter={"nodes": ["spare"], "target_modules": ["linear"]}),
+              tmp_path / "c", data=_rows(), device="cpu")  # fmt: skip
     with pytest.raises(ValueError, match="both name"):
         _recipe(tmp_path, freeze=["backbone"])

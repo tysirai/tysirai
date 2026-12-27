@@ -335,6 +335,16 @@ def _train(
     inner: GraphModel = accelerator.unwrap_model(model).model
     # with adapters, the checkpoints hold the trained weights and the buffers only
     kept = None if recipe.adapter is None else _trained(inner)
+    if kept is not None:  # the checkpoints do not hold the base: a resume must find the same one
+        base, base_file = _base_hash(inner, kept), out / "adapter-base.sha256"
+        if restoring and base_file.is_file():
+            if base_file.read_text(encoding="utf-8").strip() != base:
+                raise TrainingError(
+                    "resume: the base weights (init) changed since the run started; restore "
+                    "them or train in another folder"
+                )
+        elif main and not restoring:
+            base_file.write_text(base + "\n", encoding="utf-8")
     if fsdp:
         _rnn_without_cudnn(inner)
 
@@ -624,6 +634,9 @@ def _adapt(model: GraphModel, adapter: Adapter) -> None:
         from peft import LoraConfig, inject_adapter_in_model
     except ImportError as exc:
         raise ImportError(f"{exc}; adapter needs the peft extra") from None
+    unbuilt = sorted(set(adapter.nodes) - set(model.executor.order))
+    if unbuilt:
+        raise TrainingError(f"adapter: no output reads the nodes {unbuilt}")
     for name in [n for n in model.executor.order if n in adapter.nodes]:
         config = LoraConfig(
             r=adapter.r,
@@ -648,6 +661,16 @@ def _trained(model: torch.nn.Module) -> set[str]:
     """The names of the trained weights and of the buffers of `model`."""
     names = {n for n, p in model.named_parameters() if p.requires_grad}
     return names | {n for n, _ in model.named_buffers()}
+
+
+def _base_hash(model: torch.nn.Module, kept: set[str]) -> str:
+    """The SHA-256 of the weights of `model` that are not trained (the base of the adapters)."""
+    digest = hashlib.sha256()
+    for name, value in sorted(model.state_dict().items()):
+        if name not in kept:
+            digest.update(name.encode())
+            digest.update(value.detach().cpu().contiguous().flatten().view(torch.uint8).numpy())
+    return digest.hexdigest()
 
 
 def _merge(model: torch.nn.Module) -> None:
