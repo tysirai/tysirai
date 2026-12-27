@@ -54,7 +54,10 @@ A run is identified by a hash of:
 3. the data: for each dataset of the protocol, the SHA-256 of its card, its version, its split,
    the variant that was read (a derived copy such as `crops-2021` is named in the run), and the
    SHA-256 of the files of the split;
-4. the limit, and the version of TysirAI.
+4. the limit, and the version of TysirAI. Between two releases `main` has a development version
+   (`0.1.8.dev0`), so its runs never carry the version of a release. The runs of v0.1.7 and the
+   ones made from `main` right after it both say `0.1.7`: the commit in `run.json` (`code`) tells
+   them apart.
 
 The device, the batch size and the machine are recorded but not hashed: the same evaluation
 made on another machine has the same id. When the store already has a run with that id,
