@@ -51,7 +51,7 @@ Packages can add types with `tysirai.core.graph.register_input_type`.
      the default signature: one input `x`, one output `out`;
    - `graph`, with a `source`, for a published component (Section 9) or a
      module of this machine (Section 9.2).
-2. `args` are the constructor arguments.
+2. `args` are the constructor arguments. Their names must be parameters of the constructor, and a value must have the type of its parameter when the type is a plain one (`int`, `float`, `bool`, `str`, or one of them or `null`): `"16"`, `3.5` and `true` are refused for an `int`, and an integer is taken for a `float`. A value that the constructor still refuses stops the build with the name of the node (`nodes.drop (torch.nn.Dropout): cannot be built: ...`).
 3. `inputs` binds each input port of the node to a graph input name or to `node:port`.
 4. The execution order is derived from the bindings; there is no `order` field.
 

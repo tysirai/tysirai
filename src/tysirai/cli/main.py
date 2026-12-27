@@ -80,9 +80,20 @@ def validate(
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+    shape: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--shape",
+            help="Size of a graph input without the batch, NAME=16 or NAME=3x32x100[:dtype]; "
+            "each node is then tried on these sizes. Repeatable.",
+        ),
+    ] = None,
 ) -> None:
     """Validate a graph file without loading any weights."""
-    result = service.validate(file, trust_code=trust_code)
+    try:
+        result = service.validate(file, trust_code=trust_code, shapes=_input_shapes(shape or []))
+    except ServiceError as exc:
+        _fail(exc)
     problems, doc = result["errors"], result["document"]
     if as_json:
         typer.echo(json.dumps({"file": str(file), "valid": not problems, "errors": problems}))
@@ -95,6 +106,22 @@ def validate(
     else:
         console.print(f"[bold green]valid[/]: {escape(str(file))}")
     raise typer.Exit(1 if problems else 0)
+
+
+def _input_shapes(given: list[str]) -> dict[str, dict[str, Any]]:
+    """`NAME=3x32x100[:dtype]` values of `--shape` as the `shapes` of `service.validate`."""
+    shapes: dict[str, dict[str, Any]] = {}
+    for item in given:
+        name, _, rest = item.partition("=")
+        size, _, dtype = rest.partition(":")
+        try:
+            dims = [int(d) for d in size.lower().split("x")]
+        except ValueError:
+            dims = []
+        if not name or not dims:
+            raise typer.BadParameter(f"{item!r}: expected NAME=16 or NAME=3x32x100[:dtype]")
+        shapes[name] = {"shape": dims, **({"dtype": dtype} if dtype else {})}
+    return shapes
 
 
 @app.command()

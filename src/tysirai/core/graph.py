@@ -11,6 +11,8 @@ from __future__ import annotations
 import difflib
 import graphlib
 import inspect
+import types
+import typing
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -61,6 +63,46 @@ def _dot_quote(text: str) -> str:
 def _mermaid_quote(text: str) -> str:
     """A Mermaid quoted label: double quotes written as the `#quot;` entity."""
     return '"' + text.replace('"', "#quot;") + '"'
+
+
+_SCALARS = (bool, int, float, str, type(None))
+
+
+def _scalar_types(hint: Any) -> set[type] | None:
+    """The plain types a type hint allows (`int`, `float | None`, ...), or None when the hint
+    is not made of plain types only (a list, a tuple, `Any`, a class)."""
+    if hint in _SCALARS:
+        return {hint}
+    if typing.get_origin(hint) in (typing.Union, types.UnionType):
+        parts = typing.get_args(hint)
+        if all(p in _SCALARS for p in parts):
+            return set(parts)
+    return None
+
+
+def _fits(value: Any, allowed: set[type]) -> bool:
+    if isinstance(value, bool):  # a bool is an int to Python, not to a graph file
+        return bool in allowed
+    if isinstance(value, int):
+        return int in allowed or float in allowed
+    return type(value) in allowed
+
+
+def wrong_arg_types(target: Any, args: Mapping[str, Any]) -> list[str]:
+    """`name: expected int, got 'x'` for each argument whose value does not have a type of the
+    hint of its parameter. Only hints made of `bool`, `int`, `float`, `str` and `None` are
+    checked; an int is taken for a float. A target without readable hints is not checked."""
+    try:
+        hints = typing.get_type_hints(target.__init__ if inspect.isclass(target) else target)
+    except Exception:  # hints that cannot be read (forward references, C code)
+        return []
+    wrong = []
+    for key, value in args.items():
+        allowed = _scalar_types(hints.get(key))
+        if allowed is not None and not _fits(value, allowed):
+            names = " or ".join(sorted("null" if t is type(None) else t.__name__ for t in allowed))
+            wrong.append(f"{key}: expected {names}, got {value!r}")
+    return wrong
 
 
 class GraphError(ValueError):
@@ -284,6 +326,8 @@ class _Builder:
                 continue
             except ValueError:  # no signature to check (a built-in)
                 pass
+            for problem in wrong_arg_types(ntype.target, spec.args):
+                self.err(f"nodes.{name}.args.{problem}")
             bound = BoundNode(name, ntype, dict(spec.args), dict(spec.inputs), spec.build)
             bound.sizes = ntype.node_class.resolve_sizes(spec.args)
             try:

@@ -109,6 +109,7 @@ def validate(
     trust_code: bool = False,
     guard: Callable[[str], None] | None = None,
     part: bool = False,
+    shapes: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Check a graph without loading any weight, given by its file or as the document:
     `valid`, `errors`, and `document`, the document migrated to the current schema when it is
@@ -118,7 +119,9 @@ def validate(
     or not found) is a service error, since the stack is then neither valid nor invalid.
     `guard` is called with the name of each component before it is read, and may refuse it; with
     a guard, the modules of this machine (`tysirai.modules`) are not read. The outputs of a
-    `part` of a graph (a module) may have no semantic tag."""
+    `part` of a graph (a module) may have no semantic tag. `shapes` gives the `shape` (without
+    the batch) and the optional `dtype` of graph inputs: each node is then run on the `meta`
+    device (`tysirai.core.shapes`), and one that does not take the sizes it gets is an error."""
     from tysirai.core.compose import check_stack
     from tysirai.core.graph import Graph, GraphError
     from tysirai.core.schema import SchemaError, parse_document, read_raw
@@ -136,10 +139,22 @@ def validate(
         if refused:
             return {"file": source, "valid": False, "errors": [refused], "document": None}
         if any(spec.type == "graph" for spec in flat.nodes.values()):
+            if shapes:
+                raise UsageError("shapes are checked for a graph, not for a stack")
             opened = functools.partial(_component, guard=guard)
             check_stack(flat, opened, trust_code=trust_code, part=part)
         else:
             Graph.build(flat, part=part)
+            if shapes:
+                from tysirai.core.shapes import preview
+
+                try:
+                    found = preview(flat, shapes)
+                except ValueError as exc:
+                    raise UsageError(str(exc)) from None
+                notes = [f"nodes.{n}: {v['note']}" for n, v in found.items() if v["note"]]
+                if notes:
+                    return {"file": source, "valid": False, "errors": notes, "document": None}
     except (SchemaError, GraphError) as exc:
         return {"file": source, "valid": False, "errors": list(exc.errors), "document": None}
     except OSError as exc:

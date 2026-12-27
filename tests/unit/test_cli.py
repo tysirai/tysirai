@@ -42,6 +42,55 @@ def test_validate_invalid_names_node_and_field(tmp_path: Path, classifier_doc: d
     assert any("nodes.head.inputs.features" in e for e in report["errors"])
 
 
+@pytest.mark.parametrize(
+    ("node", "arg", "value", "expected"),
+    [
+        ("proj", "in_features", "16", "nodes.proj.args.in_features: expected int, got '16'"),
+        ("head", "num_classes", 3.5, "nodes.head.args.num_classes: expected int, got 3.5"),
+        ("proj", "in_features", True, "nodes.proj.args.in_features: expected int, got True"),
+    ],
+)
+def test_validate_checks_the_types_of_the_arguments(
+    tmp_path: Path, classifier_doc: dict, node: str, arg: str, value: object, expected: str
+) -> None:
+    classifier_doc["nodes"][node]["args"][arg] = value
+    result = runner.invoke(app, ["validate", "--json", str(write(tmp_path, classifier_doc))])
+    assert result.exit_code == 1 and expected in json.loads(result.output)["errors"]
+
+
+def test_validate_shape_tries_each_node_on_the_sizes(tmp_path: Path, classifier_doc: dict) -> None:
+    good = write(tmp_path, classifier_doc, "good.json")
+    assert runner.invoke(app, ["validate", str(good), "--shape", "x=16"]).exit_code == 0
+    classifier_doc["nodes"]["head"]["args"]["in_features"] = 7  # proj gives 8
+    bad = write(tmp_path, classifier_doc, "bad.json")
+    assert runner.invoke(app, ["validate", str(bad)]).exit_code == 0  # sizes are not known
+    result = runner.invoke(app, ["validate", "--json", str(bad), "--shape", "x=16"])
+    assert result.exit_code == 1
+    (error,) = json.loads(result.output)["errors"]
+    assert error.startswith("nodes.head: ") and "7 is required" in error
+    assert runner.invoke(app, ["validate", str(good), "--shape", "x=a"]).exit_code == 2
+    assert runner.invoke(app, ["validate", str(good), "--shape", "x=16x4"]).exit_code == 2
+
+
+def test_a_node_that_cannot_be_built_is_named(classifier_doc: dict) -> None:
+    from tysirai.core.graph import GraphError
+
+    nodes = classifier_doc["nodes"]
+    nodes["drop"] = {"type": "torch.nn.Dropout", "args": {"p": 2}, "inputs": {"x": "act:out"}}
+    nodes["head"]["inputs"]["features"] = "drop:out"  # p: an int for a float is accepted here
+    try:
+        GraphModel(classifier_doc)
+    except GraphError as exc:
+        assert exc.errors[0].startswith("nodes.drop (torch.nn.Dropout): cannot be built: ")
+    else:
+        raise AssertionError("built")
+    nodes["drop"]["args"]["p"] = 0.5
+    nodes["proj"]["args"]["in_features"] = -1
+    with pytest.raises(RuntimeError) as raised:
+        GraphModel(classifier_doc)
+    assert "while building node 'proj' (torch.nn.Linear)" in raised.value.__notes__
+
+
 def test_validate_migrate_prints_current_schema(tmp_path: Path, classifier_doc: dict) -> None:
     old = {k: v for k, v in classifier_doc.items() if k != "nodes"}
     old["schema"] = "graph/0"

@@ -38,6 +38,7 @@ A model is a graph of nodes declared in JSON (or YAML). Save this as `classifier
 
 ```bash
 tysirai validate classifier.json
+tysirai validate classifier.json --shape x=16    # also try each node on inputs of 16 values
 tysirai describe classifier.json
 tysirai render classifier.json --format mermaid
 ```

@@ -18,7 +18,7 @@ from typing import Any, cast
 import torch
 from torch import nn
 
-from tysirai.core.graph import Graph
+from tysirai.core.graph import Graph, GraphError
 from tysirai.core.node import Node
 
 RUNNABLE = frozenset({"module", "external", "split", "merge"})
@@ -70,7 +70,15 @@ class Executor(nn.Module):
         with torch.device(device) if device is not None else nullcontext():
             for name in self.order:
                 bound = graph.nodes[name]
-                module = bound.node_type.build(bound.args, bound.build)  # type: ignore[arg-type]
+                try:
+                    module = bound.node_type.build(bound.args, bound.build)  # type: ignore[arg-type]
+                except (TypeError, ValueError) as exc:  # a value the constructor refuses
+                    raise GraphError(
+                        [f"nodes.{name} ({bound.node_type.name}): cannot be built: {exc}"]
+                    ) from exc
+                except Exception as exc:  # other errors keep their type, with the node named
+                    exc.add_note(f"while building node {name!r} ({bound.node_type.name})")
+                    raise
                 module.wanted = wanted[name]
                 self.nodes[self.keys[name]] = module
         self.release = self._release()

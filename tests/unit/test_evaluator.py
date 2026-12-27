@@ -687,9 +687,8 @@ def test_overrides_change_the_graph_not_the_weights(env: dict[str, Any]) -> None
     two = folder.resolve().as_uri()
     unchanged = evaluate(two, env["protocol"], overrides={"reader.offset": 1}, **_options(env))
     assert "overrides" not in unchanged.record["model"]  # the saved value: no change
-    as_float = evaluate(two, env["protocol"], overrides={"reader.offset": 1.0}, **_options(env))
-    assert as_float.record["model"]["overrides"] == {"reader.offset": 1.0}  # 1.0 is another graph
-    assert as_float.id != unchanged.id
+    with pytest.raises(ValueError, match=r"offset: expected int, got 1\.0"):  # not an int (#759)
+        evaluate(two, env["protocol"], overrides={"reader.offset": 1.0}, **_options(env))
     with pytest.raises(ValueError, match="argument 'bogus'"):
         evaluate(two, env["protocol"], overrides={"spare.bogus": 1}, **_options(env))
     with pytest.raises(ValueError, match="overrides apply to a model given by name"):
