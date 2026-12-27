@@ -85,7 +85,7 @@ from tysirai.train.recipe import (
     val_on_test,
 )
 
-__all__ = ["TrainingError", "select_ids", "train"]
+__all__ = ["TrainingError", "check_class_targets", "select_ids", "train"]
 
 
 class TrainingError(RuntimeError):
@@ -412,6 +412,7 @@ def _train(
         except Exception as exc:
             say(f"MLflow: {redact_text(str(exc))}; training goes on without the curves")
     failed = stopping = False
+    unchecked = kind == "cross_entropy"
     try:
         with opened as lines, kept_signals() as asked:
             while step < end:
@@ -448,7 +449,11 @@ def _train(
                             syncing.enter_context(accelerator.no_sync(model))
                         with accelerator.autocast():
                             targets = batch[recipe.data.target]
-                            loss = loss_fn(model(images), targets)
+                            scores = model(images)
+                            if unchecked:  # every label, once, before a wrong one stops the run
+                                unchecked = False
+                                check_class_targets(rows, recipe, scores.shape[-1])
+                            loss = loss_fn(scores, targets)
                             if kind != "bce":  # every sample counts: equal parts
                                 loss = loss / micro
                             else:  # weighted by its share of the counted labels of the step, times
@@ -608,6 +613,20 @@ def check_select(recipe: Recipe, scores: list[str]) -> None:
             f"select.metric {recipe.select.metric!r} is not a score of this model; "
             f"its validation gives {sorted(scores)}"
         )
+
+
+def check_class_targets(rows: Any, recipe: Recipe, classes: int) -> None:
+    """Refuse a training row whose target is not a class id in `[0, classes)` for the
+    `cross_entropy` loss, naming its sample id (`data.id`) or its row number."""
+    column = rows[recipe.data.target]
+    ids = rows[recipe.data.id] if recipe.data.id in getattr(rows, "column_names", ()) else None
+    for i, value in enumerate(column):
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < classes:
+            where = f"sample {ids[i]!r}" if ids is not None else f"training row {i}"
+            raise TrainingError(
+                f"{where}: {recipe.data.target} {value!r} does not fit the cross_entropy loss: "
+                f"{recipe.loss.logits} has {classes} classes, so the labels are 0 to {classes - 1}"
+            )
 
 
 class _Scores(torch.nn.Module):

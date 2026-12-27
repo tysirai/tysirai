@@ -41,8 +41,10 @@ GRAPH = {
 
 
 @pytest.fixture
-def place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A home with one registered dataset of three classes, and a recipe for it."""
+def place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Path:
+    """A home with one registered dataset of three classes, and a recipe for it; a parameter
+    gives other training labels."""
+    labels = getattr(request, "param", None)
     home = tmp_path / "home"
     for name, value in {
         "TYSIRAI_HOME": home, "TYSIRAI_RUNS": tmp_path / "runs", "TYSIRAI_CACHE": tmp_path / "c",
@@ -54,7 +56,7 @@ def place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         rel = f"data/{split}-00000-of-00001.parquet"
         rows = {
             "image": [PIL.new("RGB", (4, 4), color=(60 * (i % 3),) * 3) for i in range(n)],
-            "label": [i % 3 for i in range(n)],
+            "label": labels if split == "train" and labels else [i % 3 for i in range(n)],
         }
         kinds = datasets.Features({"image": datasets.Image(), "label": datasets.Value("int64")})
         (copy / "data").mkdir(parents=True, exist_ok=True)
@@ -124,6 +126,49 @@ def test_a_recipe_that_passes_the_check_trains(place: Path) -> None:
     command = ["train", recipe, "--out", str(place / "out"), "--device", "cpu"]
     result = CliRunner().invoke(app, command)
     assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize("place", [[0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 5, 1]], indirect=True)
+def test_a_label_further_in_the_data_fails_the_check_and_the_run(place: Path) -> None:
+    recipe = _recipe(place, select=None, data={
+        "train": [{"dataset": "lab/Toy@v1", "split": "train"}], "media": "image",
+        "target": "label",
+    })  # fmt: skip
+    code, by = _train(place, recipe)
+    assert by["one batch"][0]["status"] == "ok"  # the first rows have good labels
+    (targets,) = by["targets"]
+    assert code == 1 and targets["status"] == "fail", targets
+    assert "training row 10: label 5 does not fit" in targets["detail"]
+    assert "head:logits has 3 classes, so the labels are 0 to 2" in targets["detail"]
+    command = ["train", recipe, "--out", str(place / "out"), "--device", "cpu"]
+    result = CliRunner().invoke(app, command)
+    assert result.exit_code == 2 and "training row 10: label 5" in result.output, result.output
+    attempt = json.loads((place / "out" / "attempts.jsonl").read_text().splitlines()[-1])
+    assert attempt["error"]["category"] == "invalid"  # a fault of the data, not of the code
+
+
+def test_class_targets_refuse_what_cross_entropy_cannot_take() -> None:
+    from tysirai.train.recipe import Recipe
+    from tysirai.train.trainer import TrainingError, check_class_targets
+
+    recipe = Recipe.model_validate({
+        "recipe": "recipe/1", "model": "./graph.json",
+        "data": {"train": [{"dataset": "lab/Toy@v1", "split": "train"}], "target": "label"},
+        "loss": {"type": "cross_entropy", "logits": "head:logits"},
+        "optimizer": {"name": "adam", "lr": 0.01}, "steps": 1, "batch_size": 2,
+    })  # fmt: skip
+    for labels, expected in [([0, 1, True], "row 2: label True"), ([0, -1], "row 1: label -1"),
+                             ([0, 1.0], "row 1: label 1.0"), ([0, 1, 2], None)]:  # fmt: skip
+        rows = {"label": labels}  # a mapping of columns, as a Dataset gives them
+        if expected is None:
+            check_class_targets(rows, recipe, 3)
+            continue
+        with pytest.raises(TrainingError, match=expected):
+            check_class_targets(rows, recipe, 3)
+    with_ids = recipe.model_copy(update={"data": recipe.data.model_copy(update={"id": "key"})})
+    rows = datasets.Dataset.from_dict({"label": [0, 7], "key": ["a/0", "a/1"]})
+    with pytest.raises(TrainingError, match="sample 'a/1': label 7"):
+        check_class_targets(rows, with_ids, 3)
 
 
 def test_a_wrong_score_name_fails_before_any_epoch(place: Path) -> None:

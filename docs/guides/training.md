@@ -151,7 +151,9 @@ later, all in one call, and trains nothing. It checks the device, the recipe, th
 the batch size, the model and the local copies of the data. When these are there, it trains one
 step on the first rows and validates, in a temporary folder that is removed: a wrong
 `select.metric` or a loss that does not fit the targets is found there, and the disk space is
-compared with the size of a checkpoint.
+compared with the size of a checkpoint. With the `cross_entropy` loss, every label of the
+training rows is then compared with the number of classes of the model (`targets`); a run does
+the same at its first step, and a wrong label stops it with the row and the value.
 
 1. Each check is `ok`, `warn`, `fail` or `not checked`. Exit code 1 when one failed. A check that
    could not be made is counted at the end and does not change the exit code. `--json` gives the

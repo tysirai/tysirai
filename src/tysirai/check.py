@@ -144,13 +144,15 @@ def check_training(
         if checks.failed("machine") or model is None or not there or lists is None or not each:
             checks.skip("one batch", "it needs the device, the model, the data and the batch size")
             return checks
-        checks.make("one batch", lambda: _one_step(checks, read, lists, out, device, trust_code))
+        checks.make(
+            "one batch", lambda: _one_step(checks, read, lists, out, device, trust_code, model)
+        )
     return checks
 
 
 def _one_step(
     checks: _Checks, recipe: Any, lists: dict[str, bytes], out: Path, device: str | None,
-    trust_code: bool,
+    trust_code: bool, model: Any,
 ) -> None:  # fmt: skip
     """Train one step on the first rows and validate, in a temporary folder."""
     import json
@@ -176,12 +178,31 @@ def _one_step(
             trainer.check_select(recipe, [k for k in scores if k not in ("epoch", "step")])
         size = sum(f.stat().st_size for f in (run / "checkpoints").rglob("*") if f.is_file())
     checks.ok("one batch", "one training step passed" + (", with a validation" if val else ""))
+    if recipe.loss.type == "cross_entropy":  # the step read a few rows: now every label
+        checks.make("targets", lambda: _class_targets(recipe, rows, model))
+        if not checks.failed("targets"):
+            checks.ok(
+                "targets", f"every {recipe.data.target} of the {len(rows)} training rows fits"
+            )
     place = out.absolute()
     while not place.exists():
         place = place.parent
     free = shutil.disk_usage(place).free
     text = f"a checkpoint has {size / 2**20:.0f} MB; {free / 2**30:.0f} GB free in the output disk"
     checks.append(Check("disk", "ok" if free > 2 * size else "fail", text))
+
+
+def _class_targets(recipe: Any, rows: Any, model: Any) -> None:
+    """Every target of the training rows against the number of classes of the model."""
+    import torch
+
+    from tysirai.train import trainer
+
+    (name,) = trainer._single_input(model)
+    images = trainer._images(rows[[0]][recipe.data.media], recipe, model, name)
+    with torch.no_grad():
+        scores = trainer._Scores(model.eval(), name, recipe.loss.logits)(images)
+    trainer.check_class_targets(rows, recipe, scores.shape[-1])
 
 
 def check_evaluation(
