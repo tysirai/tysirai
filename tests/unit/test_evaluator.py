@@ -464,6 +464,39 @@ def test_merge_conflict(env: dict[str, Any], tmp_path: Path) -> None:
     assert "CAT" in (mine.path / "predictions" / "A.jsonl").read_text(encoding="utf-8")
 
 
+def test_runs_are_found_by_what_they_used(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai import service
+    from tysirai.catalog import tiers
+
+    made = run(env)
+    env["store"].add_model(made, {"name": "lab/Mine@v2"})
+
+    def ids(**kwargs: Any) -> list[str]:
+        return [r["id"] for r in service.runs_list(**kwargs)]
+
+    assert service.runs_list()[0]["datasets"] == ["lab/Toy-STR@v1"]  # once, for its two splits
+    assert ids(dataset="lab/Toy-STR") == ids(dataset="lab/Toy-STR@v1") == [made.id]
+    assert ids(dataset="lab/Toy-STR@v2") == ids(dataset="lab/Toy") == []
+    assert ids(model="lab/Mine") == ids(model="lab/Mine@v2", protocol="toy/bench") == [made.id]
+    assert ids(model="lab/Mine", protocol="toy/bench@v2") == []
+
+    cards = tiers.all_cards(env["catalogs"])
+    monkeypatch.setattr(tiers, "all_cards", lambda: cards)
+    assert ids(outdated=True) == []
+    cards[0] = cards[0].model_copy(update={"title": "Another title"})
+    (row,) = service.runs_list(outdated=True)
+    assert row["cards"] == {"lab/Toy-STR@v1": "changed"}
+    result = CliRunner().invoke(app, ["runs", "list", "--outdated"], env={"COLUMNS": "200"})
+    assert result.exit_code == 0 and "card changed" in result.output
+    cards.clear()
+    assert service.runs_list(outdated=True)[0]["cards"] == {"lab/Toy-STR@v1": "unknown"}
+
+    (made.path / "metrics.json").write_text("{}", encoding="utf-8")
+    assert "error" in service.runs_list(dataset="lab/Other")[0]  # unreadable: never left out
+
+
 def test_cli_runs(env: dict[str, Any], tmp_path: Path) -> None:
     made = run(env, store=RunStore(tmp_path / "other"))
     runner = CliRunner()

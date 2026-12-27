@@ -839,17 +839,35 @@ app.add_typer(runs_app, name="runs")
 
 @runs_app.command("list")
 def runs_list(
+    dataset: Annotated[
+        str | None,
+        typer.Option(help="Only the runs on this dataset, org/name or org/name@v1."),
+    ] = None,
+    model: Annotated[
+        str | None, typer.Option(help="Only the runs of this model, org/name or org/name@v1.")
+    ] = None,
+    protocol: Annotated[
+        str | None, typer.Option(help="Only the runs on this protocol, pack/name or pack/name@v1.")
+    ] = None,
+    outdated: Annotated[
+        bool,
+        typer.Option("--outdated", help="Only the runs with a dataset card that changed since."),
+    ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
-    """List the runs of the run store."""
+    """List the runs of the run store, all or those that used a dataset, a model or a
+    protocol."""
     try:
-        rows = service.runs_list()
+        rows = service.runs_list(dataset=dataset, model=model, protocol=protocol, outdated=outdated)
     except ServiceError as exc:
         _fail(exc)
     if as_json:
         typer.echo(json.dumps(rows, indent=2))
         return
-    table = Table("Run", "Model", "Protocol", "Limit", "Device", "Finished")
+    shown = dataset is not None or outdated
+    table = Table(
+        "Run", "Model", "Protocol", "Limit", "Device", "Finished", *(["Datasets"] if shown else [])
+    )
     for r in rows:  # a run keeps no local path, so a model read from a folder has no name
         if "error" in r:
             table.add_row(escape(r["id"]), f"[bold red]{escape(r['error'])}[/]", "", "", "", "")
@@ -857,8 +875,20 @@ def runs_list(
         table.add_row(
             escape(r["id"]), escape(r["model"] or "local model"), escape(r["protocol"]),
             escape(str(r["limit"] or "")), escape(r["device"]), escape(r["finished"]),
+            *([_datasets_cell(r)] if shown else []),
         )  # fmt: skip
     console.print(table)
+
+
+def _datasets_cell(row: dict[str, Any]) -> str:
+    """The datasets of a run, one per line, with the state of a card that is not the same."""
+    states = row.get("cards", {})
+    return escape(
+        "\n".join(
+            d if states.get(d, "same") == "same" else f"{d} (card {states[d]})"
+            for d in row["datasets"]
+        )
+    )
 
 
 @runs_app.command("score")

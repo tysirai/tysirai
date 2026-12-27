@@ -219,8 +219,13 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
         return service.data_list()
 
     @app.get("/api/runs")
-    def runs() -> Any:
-        return service.runs_list()
+    def runs(
+        dataset: str | None = None,
+        model: str | None = None,
+        protocol: str | None = None,
+        outdated: bool = False,
+    ) -> Any:
+        return service.runs_list(dataset=dataset, model=model, protocol=protocol, outdated=outdated)
 
     @app.get("/api/runs/{run_id}")
     def run(run_id: str) -> Any:

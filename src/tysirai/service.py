@@ -1030,10 +1030,36 @@ def doctor(
 # --- runs and boards ----------------------------------------------------------------------
 
 
-def runs_list() -> list[dict[str, Any]]:
-    """The runs of the run store; a run that cannot be read has its `error`."""
-    from tysirai.runs.store import RunError, RunStore
+def _named(ref: str | None, asked: str | None) -> bool:
+    """Whether `ref` (`name@version`) is the one `asked`: with its version, or any version of a
+    name without one; everything matches `None`."""
+    return asked is None or (ref is not None and asked in (ref, ref.partition("@")[0]))
 
+
+def runs_list(
+    *,
+    dataset: str | None = None,
+    model: str | None = None,
+    protocol: str | None = None,
+    outdated: bool = False,
+) -> list[dict[str, Any]]:
+    """The runs of the run store; a run that cannot be read has its `error`, and no filter
+    leaves it out. `dataset`, `model` (also a model that reused the run) and `protocol` keep the
+    runs that used them; a name without a version matches every version. `outdated` keeps the
+    runs with a dataset whose card in the catalogs is not the card of the run any more, and
+    adds `cards`: each dataset with `same`, `changed` or `unknown` (not in the catalogs)."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.tiers import all_cards
+    from tysirai.runs.store import RunError, RunStore, canonical_hash
+
+    _check_bool("outdated", outdated)
+    now: dict[str, str] = {}
+    if outdated:
+        with _raised(failed=(CardError, OSError)):
+            now = {
+                f"{c.name}@{c.version}": canonical_hash(c.model_dump(mode="json"))
+                for c in all_cards()
+            }
     store = RunStore()
     rows: list[dict[str, Any]] = []
     with _raised(failed=(OSError,)):
@@ -1045,17 +1071,31 @@ def runs_list() -> list[dict[str, Any]]:
             rows.append({"id": rid, "error": str(exc) or type(exc).__name__})
             continue
         assert found is not None
-        rows.append(
-            {
-                "id": rid,
-                "model": found.record["model"]["name"],
-                "models": [m.get("name") for m in found.models],  # with the models that reuse it
-                "protocol": found.record["protocol"],
-                "limit": found.record["identity"]["limit"],
-                "device": found.record["settings"]["device"],
-                "finished": found.record["finished"],
+        used = {d["dataset"]: d["card_sha256"] for d in found.record["identity"]["data"]}
+        row = {
+            "id": rid,
+            "model": found.record["model"]["name"],
+            "models": [m.get("name") for m in found.models],  # with the models that reuse it
+            "protocol": found.record["protocol"],
+            "datasets": list(used),
+            "limit": found.record["identity"]["limit"],
+            "device": found.record["settings"]["device"],
+            "finished": found.record["finished"],
+        }
+        if not (
+            _named(row["protocol"], protocol)
+            and any(_named(m, model) for m in row["models"])
+            and any(_named(d, dataset) for d in used)
+        ):
+            continue
+        if outdated:
+            row["cards"] = {
+                d: "unknown" if d not in now else "same" if now[d] == sha else "changed"
+                for d, sha in used.items()
             }
-        )
+            if set(row["cards"].values()) <= {"same"}:
+                continue
+        rows.append(row)
     return rows
 
 

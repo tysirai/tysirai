@@ -149,7 +149,11 @@
   ],
   "runs": [],
   "runs list": [
-   "--json"
+   "--dataset",
+   "--json",
+   "--model",
+   "--outdated",
+   "--protocol"
   ],
   "runs merge": [
    "--json",
@@ -235,7 +239,12 @@
    "version"
   ],
   "GET /api/nodes": [],
-  "GET /api/runs": [],
+  "GET /api/runs": [
+   "dataset",
+   "model",
+   "outdated",
+   "protocol"
+  ],
   "GET /api/runs/{run_id}": [
    "run_id"
   ],
@@ -483,7 +492,12 @@
    "image",
    "*device"
   ],
-  "runs_list": [],
+  "runs_list": [
+   "*dataset",
+   "*model",
+   "*protocol",
+   "*outdated"
+  ],
   "runs_merge": [
    "source"
   ],

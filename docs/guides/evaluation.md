@@ -121,6 +121,21 @@ model and input shape (later runs with the same shape reuse it; the protocol is 
 counted). The count depends on the PyTorch version, which is recorded with it
 (`flops_counter`).
 
+`tysirai runs list` lists the runs of the store. To find the runs that used something:
+
+```bash
+tysirai runs list --dataset tysirai/IIIT5K-STR           # every version of the dataset
+tysirai runs list --model tysirai/CRNN-STR@v1 --protocol str/benchmark
+tysirai runs list --outdated                             # a dataset card changed since the run
+```
+
+1. A name without a version matches every version. The filters can be combined. `--model` also
+   finds a run through a model that reused it (`models/`).
+2. `--outdated` compares the SHA-256 of each dataset card in the run with the card of the
+   catalogs in use: the card is `changed`, or `unknown` when the catalogs do not have this
+   version of the dataset. The same evaluation made now would be another run.
+3. A run that cannot be read is always listed, with its error.
+
 ## 3. Several machines
 
 Runs made on several machines (a local GPU, servers reached over SSH) are copied into one store

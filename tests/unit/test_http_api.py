@@ -111,6 +111,8 @@ def test_the_page_link_sets_a_cookie(client: TestClient) -> None:
 
 def test_answers_equal_the_service_functions(client: TestClient) -> None:
     assert client.get("/api/runs").json() == service.runs_list()
+    filtered = client.get("/api/runs", params={"dataset": "lab/Absent", "outdated": "true"})
+    assert filtered.status_code == 200 and all("error" in r for r in filtered.json())
     assert client.get("/api/datasets").json() == service.data_list()
     assert client.get("/api/search", params={"kind": "board"}).json() == service.search(
         kind="board"
