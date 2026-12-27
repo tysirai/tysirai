@@ -185,3 +185,30 @@ manifest and its notes. The maintainer's results labelled `crops-2021` on AgeDB,
 and UTKFace were made this way, on face crops following the protocol of Bekhouche et al. (Expert
 Systems with Applications 80, 297-310, 2017); the public cards say so in a note. The crops and
 their manifests are not distributed.
+
+## 7. Evidence of the terms
+
+The page of a dataset can change or disappear. An optional `evidence.yaml` beside the card records
+what was read:
+
+```yaml
+evidence: evidence/1
+card: tysirai/PatchCamelyon-Cls@v1
+licenses:
+  - of: data                # data for a dataset; code, weights or training_data for a model
+    kind: license_file      # license_file, web_page, agreement or email
+    url: https://raw.githubusercontent.com/basveeling/pcam/521af5fc74c20cc6df83974f20abb1d394797612/README.md
+    checked: 2026-12-27     # the date it was read
+    sha256: ...             # of the saved copy
+```
+
+1. It is a separate file, since the hash of a card is in the id of every run: adding evidence changes
+   no run id.
+2. The copy is not published, because it can be under copyright or hold personal data. The
+   maintainers keep it in a private folder, named by its SHA-256.
+3. `python scripts/license_evidence.py save ADDRESS --to FOLDER --of data --kind web_page` saves the
+   copy and prints the entry. It refuses a folder inside a git repository. A person reads the text
+   and decides the license.
+4. `python scripts/license_evidence.py verify` downloads the addresses again and says for each one
+   whether it is the same, changed, missing or not reached. A changed page must be read again; it is an
+   error only for a license file at a full commit SHA.

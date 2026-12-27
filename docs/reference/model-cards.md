@@ -24,6 +24,10 @@ generated from it.
 | `rebuild` | How a `rebuild` model produces its weights: `remap` with the original checkpoint files (`sources`, one or more, each with `url` or a `file` of the model folder, `sha256`, an optional name `prefix` and `module: true` for a file that pickles a whole network) and a weight map (`map`), or `remake` with a training recipe (`recipe`). Required for `rebuild`, absent for `hosted`. See [Rebuild repositories](../guides/rebuild.md). |
 | `notes` | Facts a user should know, such as a conversion, a fix of the original configuration, or terms stated by the authors: a list of lines of plain text (optional). |
 
+The page and the date at which a license was read can be recorded in the catalog, in
+`models/<name>/evidence.yaml` ([Evidence of the terms](dataset-cards.md)). It is not in the folder
+of the model, whose published files do not change.
+
 A reference that has not been checked is written `[CITATION NEEDED]`; it is the default of
 `lineage.paper`.
 
