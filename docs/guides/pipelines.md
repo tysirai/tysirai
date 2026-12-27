@@ -58,6 +58,7 @@ Several sources (two cameras, for example) are read in lockstep: each item has o
 8. `--do "COMMAND"` runs a command once, after the graph is built and before any sink opens; a refused one stops the run, so no log is truncated. It is repeatable and works in both modes.
 9. The face pack adds `gallery DIR` (a new gallery from `DIR/<name>/` photos, as `--gallery` of the [face demo](../packs/face/demo.md), with the same checks; use it only with people who agreed in writing) and `threshold X` (the score threshold of the detector, in (0, 1); `queued` in `--stream` mode, as `set`). A `--do` command is applied at once, before the stream starts. A pipeline that takes a gallery declares the outputs `identity`, `similarity` and `gallery` of its `gallery` node, as `examples/pipelines/face_demo_full.json` does.
 10. At the end, the command prints the number of frames read, processed, skipped and read while paused.
+11. Ctrl+C, SIGTERM (`kill`, a scheduler) and SIGHUP (a closed terminal) end a run with its sinks closed, so the video and the log written so far can be read. SIGKILL cannot be handled.
 
 ## 5. Before a run: `tysirai doctor`
 
