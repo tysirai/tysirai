@@ -30,7 +30,7 @@ The export runs the graph on the inputs of the fidelity set with the network rep
 1. labels and text must be equal;
 2. floating-point outputs must agree within the tolerance of the card, or within `--atol` and `--rtol` (1e-4 by default), whichever is larger.
 
-When an output differs, nothing is written and the command exits with 1, naming the outputs. `tysirai-export.json` keeps the check: the samples, the tolerance, the largest difference of each output of the network and the result of each output of the graph.
+The first sample is also run alone, since a network may treat a batch of one apart. When an output differs, nothing is written and the command exits with 1, naming the outputs. `tysirai-export.json` keeps the check: the samples, the tolerance, the largest difference of each output of the network and the result of each output of the graph.
 
 ## 3. TensorFlow Lite
 
@@ -107,7 +107,7 @@ tysirai export tysirai/CRNN-STR@v1 --precision int8 --out crnn-int8 \
 The float32 ONNX file is made and checked first (Section 2), then converted with the tools of ONNX Runtime. Both files are kept.
 
 1. `fp16` stores the weights and computes in float16. The input and the outputs stay in float32.
-2. `int8` is the static quantization of ONNX Runtime, with one scale per channel of the weights. It needs the range of each tensor, which it measures on `--samples` images (500 by default) of the split given by `--calibrate`, drawn with `--seed`. Their ids are in `tysirai-export.json`. The model must have one input, the image.
+2. `int8` is the static quantization of ONNX Runtime, with one scale per channel of the weights. In a network with layer normalization (the transformers), only the convolutions and the matrix products are converted. It needs the range of each tensor, which it measures on `--samples` images (500 by default) of the split given by `--calibrate`, drawn with `--seed`. Their ids are in `tysirai-export.json`. The model must have one input, the image.
 3. A split that a benchmark or a protocol of the catalog tests on, or whose name starts with `test`, is refused: the ranges would be chosen on the test images. This includes a validation split that a protocol scores (`valid` of COCO-Text in `str/benchmark@v1`), and every fold that a cross-validation protocol tests on.
 4. These files do not give the same outputs, so a difference on the fidelity set is recorded and does not stop the export. A file that does not run, or that gives values that are not finite, is refused.
 5. What the conversion costs is measured by an evaluation. The run is named after the precision, for example `tysirai/CRNN-STR@v1 (onnx int8 export)`.
@@ -132,7 +132,17 @@ We can observe three things:
 2. All 16 samples of the fidelity set are read the same by the fp16 and the int8 file, so the fidelity set does not show it either.
 3. The int8 file is not a quarter of the size, because ONNX Runtime keeps the LSTM layers in float32. fp16 is not faster on this CPU.
 
-The predictions are compared as text, before the normalization of the protocol. The time is for one image per call, with 500 images, two passes and 4 threads, on one desktop CPU. It includes the image processing and the decoding in Python, and says little about a phone.
+**Transformers: use fp16, not int8.** `tysirai/RAD-DINO-NIH-CXR@v1`, a vision transformer, on the first 400 images of `cxr/nih14@v1`; int8 is calibrated on 100 images of `train_val`:
+
+| File | Size (MB) | Mean AUROC |
+|---|---|---|
+| the model (PyTorch) | | 0.7615 |
+| ONNX, fp16 | 174.7 | not scored: the probabilities of the fidelity set move by at most 0.002 |
+| ONNX, int8 | 90.8 | 0.6563 |
+
+The int8 file loses 0.105 of AUROC. 400 images are too few for the score of the model, but enough to see this loss.
+
+For the CRNN, the predictions are compared as text, before the normalization of the protocol. The time is for one image per call, with 500 images, two passes and 4 threads, on one desktop CPU. It includes the image processing and the decoding in Python, and says little about a phone.
 
 ## 7. Without a local install
 

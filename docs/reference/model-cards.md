@@ -50,6 +50,7 @@ lineage:
 3. The field is optional. A card without it does not say whether a comparison was made: the
    versions published before v0.1.8 have none, and a published version does not change.
 4. TysirAI 0.1.7 and older refuse a card with this field.
+5. `tysirai models check` prints what the card records. It does not run the original code again.
 
 A reference that has not been checked is written `[CITATION NEEDED]`; it is the default of
 `lineage.paper`.

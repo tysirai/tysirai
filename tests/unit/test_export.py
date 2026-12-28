@@ -415,3 +415,49 @@ def test_an_exported_file_is_timed_on_the_cpu_only(exported: Path) -> None:
 
     with pytest.raises(evaluator.EvaluationError, match="runs on the CPU"):
         benchmark_latency(f"file://{exported}", device="cuda")
+
+
+def test_a_file_that_fails_on_one_sample_alone_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The trace covers batches of 2 and more, so a batch of 1 is checked apart."""
+    folder = published(tmp_path)
+    run = ort.InferenceSession.run
+
+    def wrong(self: Any, names: Any, feed: Any) -> list:
+        sign = -1 if len(feed["input"]) == 1 else 1
+        return [sign * out for out in run(self, names, feed)]
+
+    monkeypatch.setattr(ort.InferenceSession, "run", wrong)
+    with pytest.raises(ExportError, match="changes the outputs"):
+        export(f"file://{folder}", tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_calibration_images_are_batches_of_one(tmp_path: Path) -> None:
+    from PIL import Image
+
+    model = GraphModel(document())
+    cut = find_cut(model.graph, model.executor)
+    rows = [{"image": Image.new("RGB", (5, 4), (1, 2, 3))}]
+    (pixels,) = export_module._pixels(model, cut, rows)
+    assert pixels.shape == (1, 3, 4, 5)  # one tensor, not a list: some processors need it
+    assert pixels[0, :, 0, 0].tolist() == [2, 4, 6]  # through the node before the network
+
+
+def test_int8_keeps_the_layer_normalization_in_float(tmp_path: Path) -> None:
+    import onnx
+
+    torch.manual_seed(0)
+    net = torch.nn.Sequential(torch.nn.Linear(8, 8), torch.nn.LayerNorm(8), torch.nn.Linear(8, 3))
+    source, file = tmp_path / "net.onnx", tmp_path / "int8.onnx"
+    torch.onnx.export(
+        net, (torch.randn(2, 8),), str(source), dynamo=True, input_names=["input"],
+        external_data=False, verbose=False,
+    )  # fmt: skip
+    export_module._int8(source, file, "input", iter(torch.randn(4, 2, 8).numpy()))
+    nodes = onnx.load(file).graph.node
+    made = {out: n.op_type for n in nodes for out in n.output}
+    (norm,) = [n for n in nodes if n.op_type == "LayerNormalization"]
+    assert all(made.get(name) != "DequantizeLinear" for name in norm.input[1:])  # its weights
+    assert any(n.op_type == "QuantizeLinear" for n in nodes)

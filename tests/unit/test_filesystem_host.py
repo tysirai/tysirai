@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from pathlib import Path
 
@@ -263,3 +264,31 @@ def test_a_copy_removed_meanwhile_is_replaced_by_the_download(
     integrity.commit_folder(tmp, target, {})
     assert len(calls) == 2 and not tmp.exists()
     assert (target / "sub" / "model.bin").read_text(encoding="utf-8") == "weights"
+
+
+@pytest.mark.parametrize("failures", [2, 99])
+def test_a_folder_held_for_a_moment_is_renamed_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: int
+) -> None:
+    """A virus scanner on Windows holds the new files (#779); a lasting refusal still raises."""
+    from tysirai.hosts import integrity
+
+    tmp, target = tmp_path / "tmp", tmp_path / "v1"
+    tmp.mkdir()
+    real, calls, waits = os.replace, [], []
+
+    def held(src: Path, dst: Path) -> None:
+        calls.append(src)
+        if len(calls) <= failures:
+            raise PermissionError(13, "held")
+        real(src, dst)
+
+    monkeypatch.setattr(integrity.os, "replace", held)
+    monkeypatch.setattr(integrity.time, "sleep", waits.append)
+    if failures == 2:
+        integrity.commit_folder(tmp, target, {})
+        assert target.is_dir() and waits == [0.1, 0.2]
+    else:
+        with pytest.raises(PermissionError):
+            integrity.commit_folder(tmp, target, {})
+        assert sum(waits) < 4

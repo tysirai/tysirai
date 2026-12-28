@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from tysirai.cli.main import app
 from tysirai.core.model import GraphModel
-from tysirai.models.cards import CardError, Tolerance, check_card, make_card
+from tysirai.models.cards import CardError, ModelCard, Tolerance, check_card, make_card
 from tysirai.models.fidelity import (
     EXPECTED,
     INPUTS,
@@ -79,10 +79,33 @@ def test_toy_model_passes_and_fails_after_one_weight(folder: Path) -> None:
     assert "beyond atol 0, rtol 0" in report.failures[0].detail
 
 
+def test_check_prints_the_comparison_of_the_card(folder: Path) -> None:
+    made = {
+        "script": "scripts/toy.py",
+        "commit": "0" * 40,
+        "original": "toy 1.0",
+        "inputs": "4 images",
+        "max_difference": {"cls:probs": 6e-8},
+    }
+    for comparison, told in (
+        (made, "toy 1.0, 4 images, largest difference: cls:probs 6e-08"),
+        ({"not_compared": "no original code"}, "not compared: no original code"),
+    ):
+        card = ModelCard.load(folder).model_dump(mode="json", exclude_none=True)
+        card["lineage"]["comparison"] = comparison
+        ModelCard.model_validate(card).save(folder)
+        result = runner.invoke(app, ["models", "check", str(folder)])
+        assert result.exit_code == 0, result.output
+        assert told in " ".join(result.output.split())
+        result = runner.invoke(app, ["models", "check", "--json", str(folder)])
+        assert json.loads(result.stdout)["comparison"] == comparison
+
+
 def test_cli_exit_codes(folder: Path) -> None:
     result = runner.invoke(app, ["models", "check", str(folder)])
     assert result.exit_code == 0, result.output
     assert "fidelity set passed" in result.output
+    assert "the card records no comparison" in result.output
     change_one_weight(folder)
     result = runner.invoke(app, ["models", "check", str(folder)])
     assert result.exit_code == 1

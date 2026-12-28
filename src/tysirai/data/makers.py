@@ -1,6 +1,8 @@
 """Write a variant of a dataset from its official release.
 
-    from tysirai.data.makers import make_variant
+    tysirai data make org/name@v1 --from downloads --out data/name
+
+    from tysirai.data.makers import make_variant   # the same in Python
 
     make_variant("org/name@v1", "release", source="downloads", out="data/name")
 
@@ -59,7 +61,7 @@ def _maker(name: str) -> MakerFunction:
 
 def make_variant(
     name: str,
-    variant: str,
+    variant: str | None,
     source: str | Path,
     out: str | Path,
     *,
@@ -67,7 +69,7 @@ def make_variant(
     catalogs: list[Path] | None = None,
 ) -> Copy:
     """Write `variant` of the dataset `name` into the new folder `out`, from the official files in
-    `source`, and register the copy.
+    `source`, and register the copy. `None` is the only variant of the card with a maker.
 
     Raises `IntegrityError` when an official file is missing or differs, and `MakerError` when the
     variant has no maker, `out` exists or the files written are not those of the card. Nothing is
@@ -75,6 +77,15 @@ def make_variant(
     """
     card = find_card(name, catalogs).card
     ref = f"{card.name}@{card.version}"
+    if variant is None:
+        made = [key for key, v in card.variants.items() if v.maker is not None]
+        if len(made) != 1:
+            raise MakerError(
+                f"several variants of {ref} have a maker, name one: {sorted(made)}"
+                if made
+                else f"{ref} has no maker; its official source is {card.acquire.source}"
+            )
+        variant = made[0]
     if variant not in card.variants:
         raise MakerError(f"{ref} has no variant {variant!r}; it has {sorted(card.variants)}")
     spec = card.variants[variant]

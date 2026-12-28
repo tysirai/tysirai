@@ -18,7 +18,7 @@ The board `brain-figshare` of the catalog ([leaderboards](../../reference/leader
 
 1. The intervals resample whole patients (1,000 resamples, seed 0), since the slices of a patient are not independent; they are wider than those of `tysirai evaluate` in [brain MRI](index.md), sections 4 and 5, which resamples slices.
 2. Rank groups, from the test over all pairs of rows ([leaderboards](../../reference/leaderboards.md), Section 4, item 13). The six probes are in two groups, the zero-shot CLIP models form the third and MedGemma 4B the fourth. Snapshot `2026.3`, made with the earlier rule, had two groups: the probes and the zero-shot models.
-3. MedGemma 4B is scored by its option letters (`vlm.ChoiceScore@1`). With the options in two other orders its balanced accuracy is 0.522 and 0.512 instead of 0.460, and it answers glioma for 330 to 344 of the 542 slices in all three ([brain MRI](index.md), section 5); the row keeps the protocol order.
+3. MedGemma 4B is scored by its option letters (`vlm.ChoiceScore@1`). Over the six orders of the options its balanced accuracy goes from 0.400 to 0.522, with a mean of 0.470 ([brain MRI](index.md), section 5), so the interval of the row does not cover the choice of the order; the row keeps the protocol order.
 4. `test_overlap` is unknown for every row: the encoders name their pretraining data in words. No patient of fold 1 is in the training folds of the probes.
 5. Snapshots: `2026.1` (five rows), `2026.2` (eight: MedSigLIP and RadImageNet added), `2026.3` (nine: MedGemma 4B added), `2026.4` (the same rows and scores, new rank groups).
 

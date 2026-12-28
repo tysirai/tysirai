@@ -297,6 +297,9 @@ def export(
         report, diffs = _passed(
             model, cut, inputs, expected, _onnx_runner(onnx_file, names), card, atol, rtol
         )
+        first = {k: v[:1] for k, v in inputs.items()}
+        alone = {k: v[:1] for k, v in expected.items()}
+        _passed(model, cut, first, alone, _onnx_runner(onnx_file, names), card, atol, rtol)
         if to == "tflite":
             say("converting the ONNX file to TensorFlow Lite (onnx2tf)")
             tflite_file, tools["onnx2tf"] = _onnx2tf(onnx_file, Path(tmp) / "tflite")
@@ -472,7 +475,8 @@ def _onnx_export(net: nn.Module, x: torch.Tensor, cut: Cut, file: Path) -> list[
             "the ONNX export needs onnx and onnxscript: pip install 'tysirai[onnx]'"
         ) from exc
     names = ["input", *(re.sub(r"\W", "_", key) for key in cut.ends)]
-    batch = torch.export.Dim("batch")
+    # the trace excludes a batch of 1, which transformers treat apart; `export` checks it alone
+    batch = torch.export.Dim("batch", min=2)
     try:  # the exporter prints its progress: keep stdout for the command (--json)
         with torch.no_grad(), contextlib.redirect_stdout(io.StringIO()):
             torch.onnx.export(
@@ -568,7 +572,7 @@ def _pixels(model: GraphModel, cut: Cut, rows: Any) -> Iterator[np.ndarray]:
 
     (name,) = model.graph.document.inputs
     for row in rows:
-        values: dict[str, Any] = {name: [_to_tensor(row["image"])]}
+        values: dict[str, Any] = {name: _to_tensor(row["image"])[None]}
         with torch.inference_mode():
             for node in cut.before:
                 model.executor.step(node, values)
@@ -588,7 +592,10 @@ def _fp16(source: Path, file: Path) -> None:
 
 def _int8(source: Path, file: Path, name: str, pixels: Iterator[np.ndarray]) -> None:
     """Static quantization of ONNX Runtime, with one scale per channel of the weights. Operators
-    without an int8 version (LSTM) stay in float32."""
+    without an int8 version (LSTM) stay in float32. In a network with layer normalization, only
+    convolutions and matrix products are converted: with all the operators, the default, the
+    outputs of a vision transformer are lost."""
+    import onnx
     from onnxruntime.quantization import CalibrationDataReader, quantize_static
     from onnxruntime.quantization.shape_inference import quant_pre_process
 
@@ -600,7 +607,11 @@ def _int8(source: Path, file: Path, name: str, pixels: Iterator[np.ndarray]) -> 
     ready = file.with_name("prepared.onnx")
     try:
         quant_pre_process(str(source), str(ready))
-        quantize_static(str(ready), str(file), Reader(), per_channel=True)
+        norms = any(n.op_type == "LayerNormalization" for n in onnx.load(ready).graph.node)
+        only = ["Conv", "Gemm", "MatMul"] if norms else None  # None: every operator it can
+        quantize_static(
+            str(ready), str(file), Reader(), op_types_to_quantize=only, per_channel=True
+        )
     except Exception as exc:  # the quantizer raises many types
         raise ExportError(f"the conversion to int8 failed: {exc}") from exc
 
