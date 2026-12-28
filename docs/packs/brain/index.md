@@ -93,6 +93,24 @@ The papers that keep the patients of Figshare apart report the mean over the 5 f
 4. MedSigLIP is first on every fold. BiomedCLIP and ViT-L-IN21k differ by 0.001 in the mean, and RAD-DINO and RadImageNet have the same mean to three decimals.
 5. The papers report accuracy over 5 folds of fine-tuned or masked models (97.3 and 96.82 for Díaz-Pernas et al. 2021 and Akter et al. 2026, see the [literature tables](https://tysirai.com/literature/)); these are frozen encoders with a linear probe and no tumor mask.
 
+### 4.2 Seeds
+
+The seed of a `probe/1` recipe draws the patients that choose `C` (item 1 above); the published probes use seed 0. The six recipes were fitted again with seeds 0 to 4 and scored on fold 1 with `brain/figshare@v1` ([#784](https://github.com/tysirai/tysirai/issues/784)). These runs are not on the board.
+
+| Encoder | Balanced accuracy, seeds 0 to 4 | Mean (SD) | Max - min | `C`, seeds 0 to 4 |
+|---|---|---|---|---|
+| `MedSigLIP-448` | 0.961, 0.969, 0.961, 0.969, 0.959 | 0.964 (0.005) | 0.010 | 1, 0.001, 1, 0.001, 0.0001 |
+| `ViT-L-IN21k` | 0.935, 0.940, 0.935, 0.932, 0.925 | 0.933 (0.005) | 0.015 | 0.01, 0.001, 0.01, 0.1, 1 |
+| `BiomedCLIP` | 0.929, 0.929, 0.910, 0.929, 0.929 | 0.925 (0.008) | 0.018 | 0.01, 0.01, 0.001, 0.01, 0.01 |
+| `RadImageNet-ResNet50` | 0.896, 0.891, 0.896, 0.891, 0.888 | 0.893 (0.004) | 0.009 | 0.01, 0.001, 0.01, 0.001, 1 |
+| `RAD-DINO` | 0.900, 0.900, 0.888, 0.906, 0.869 | 0.892 (0.015) | 0.037 | 0.01, 0.01, 0.1, 0.001, 1 |
+| `DINOv2-ViT-L` | 0.891, 0.890, 0.891, 0.891, 0.891 | 0.891 (0.001) | 0.001 | 1, 10, 1, 1, 1 |
+
+1. Seed 0 gives the published value of each probe.
+2. The spread comes from the choice of `C` only: two seeds that choose the same `C` give the same score.
+3. The spread over the seeds is as large as the gaps between neighbours. RAD-DINO, RadImageNet and DINOv2 differ by at most 0.002 in the mean, while RAD-DINO alone moves by 0.037. Its five-seed mean is below that of RadImageNet, which the board puts in the next group (section 6), so the order of these three rows depends on the seed.
+4. MedSigLIP is first with every seed, and the lowest score of the next two (0.910) stays above the highest of the last three (0.906).
+
 ## 5. Zero-shot
 
 `tysirai/BiomedCLIP-ZeroShot-Brain@v1` scores each slice against one prompt per class, "this is a photo of " (the template of the BiomedCLIP README) followed by `meningioma`, `glioma` or `pituitary tumor`, with the image encoder of `tysirai/BiomedCLIP@v1` and the prompt embeddings of the original text encoder. The prompts are ours and were fixed before any score on Figshare was seen. `scripts/brain_biomedclip.py` exports the prompt embeddings with open_clip, stages the model and checks it against the original model (largest difference of the probabilities on the 8 fidelity images: 2.5e-6).
