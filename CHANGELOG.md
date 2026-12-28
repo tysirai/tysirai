@@ -4,6 +4,149 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-28
+
+A release of research tools: runs can be compared and tested, a trained model can be swept,
+checked and resumed safely, and a board says what its rows were made with. It also gives each
+dataset one name, and corrects the faults found by the reviews of the framework.
+
+### Upgrade notes
+
+- **Dataset names.** A dataset has one card and one name, whatever the task: `UTKFace-Age` is now
+  `UTKFace`, `NIH-ChestXray14-Cls` is `NIH-ChestXray14` (26 cards, the list is `names.yaml` of the
+  catalog). An old name still finds its card, a copy scanned under an old name needs no new scan,
+  and saved runs stay valid (#893, #895, #899, #900).
+- `tysirai.load` returns the model in evaluation mode. Code that trains a loaded model further calls
+  `.train()` (#792).
+- A row with known test overlap is shown on a board and not ranked (#841), and the rank groups come
+  from one test over all pairs of rows (#837). Published snapshots do not change.
+- A missing answer is the worst answer for its sample in the quadratic kappa and in AUROC (#849).
+  Runs that answered every sample keep their values.
+- Images with more than 8 bits per channel, and masks that would be read as empty, are refused
+  (#850).
+- A recipe whose validation split is scored by a protocol of the catalog is refused, unless it sets
+  `data.val_on_test: true` (#896).
+- A job of the HTTP API refuses `trust_code: true` (#791).
+- A camera or a stream that stops before `limit` ends `tysirai run` with exit code 1 (#852).
+
+### Added
+
+- Comparison and scoring of runs:
+  - `tysirai compare` gives paired differences, intervals and tests between runs (#713), and the
+    versions and settings that differ between them (#742).
+  - `tysirai score` scores a prediction file made outside TysirAI on a protocol (#714).
+  - Calibration metrics `ece` and `brier`, and `tysirai runs score` (#711).
+  - `tysirai runs list` filters by dataset, model and protocol, and finds the runs whose dataset card
+    changed (#743).
+  - `tysirai search` lists the protocols of a dataset and the boards that rank on them (#910).
+- Training:
+  - `tysirai sweep` trains a grid of configurations, and `tysirai train --set` changes a field of a
+    recipe (#727). A failure that cannot pass is not tried again (#745).
+  - `--check` for `tysirai train` and `tysirai evaluate` finds the problems before a long run (#748).
+  - LoRA adapters through `peft` (extra `peft`, #731).
+  - Parameter groups, layer decay and weights without decay (#898), and `order: pair`, which draws
+    the order of an epoch from the seed and the epoch (#874).
+  - A checkpoint of the current step on SIGTERM and SIGHUP (#751), which a sweep passes on to its
+    trainings (#753).
+  - `tysirai evaluate-checkpoints`, and the evaluation of one checkpoint by its folder (#749).
+  - Each attempt keeps its end state and its error (#744).
+- Data:
+  - `tysirai data make` writes a dataset from its official files, with an optional maker in the card;
+    the first one is that of CIFAR-10 (#867, #871).
+  - `tysirai data overlap` searches the images of one split in another (#870), and the leak check
+    reads the reviewed reports beside a dataset card (#897).
+  - `tysirai data scan --verify` hashes every file again (#796).
+  - `clusters.tsv` beside a card groups the samples of one slide or image (#840), and
+    `evidence.yaml` records the license terms that were read (#747).
+- Export: an exported ONNX or TensorFlow Lite file is evaluated on a protocol (#864), and ONNX files
+  are written in fp16 and int8 with a measured cost (#875).
+- Models:
+  - Two classical age models: texture histograms with a linear SVR, `texture.Histograms@1` and
+    `reg.LinearSVR@1` (#709, #710, #712), on the age board since snapshot `2026.3` (#715). Their
+    cards name the parts of the datasets they were trained on (#912).
+  - Three linear probes on the official NIH ChestX-ray14 split (#890), on the chest X-ray board since
+    edition `2026.4` (#902).
+  - The probes of the five folds of the Figshare brain dataset (#843), and their board and Space tab
+    (#846).
+  - An image classification guide with a timm ResNet-18 on CIFAR-10 (#730).
+  - `str.ImageProcessor@2` gives the pixels in the dtype of the model, for half precision (#799).
+- Boards: a row of one model per protocol, for the folds of one dataset (#842), and `made_with`, the
+  versions, device and precision of the runs of a row (#830).
+- Model cards record the comparison of a port with the original code (#863), which
+  `tysirai models check` prints (#872); a weekly CI job makes it for the chest X-ray ports (#861).
+- Metric cards have the formula in LaTeX and its symbols (#851), shown in the documentation (#857).
+- `tysirai benchmark-latency` times image classification models, with a batch size and the throughput
+  (#706).
+- The answers of a VLM cut by the token limit are recorded and counted (`vlm.External@2`, #855).
+- `publishers` in `config.yaml` limits the organizations that `hf://` addresses load from (#800).
+- Records: the code of trainings and the full package list (#707), and the sources of the outside
+  packages of a run (#746).
+
+### Changed
+
+- The literature tables are read from a pinned and checked version (#877).
+- A pinned model in the cache is loaded without asking the Hub (#859).
+- The next training batch is read in a thread while the step runs (#868), and a copy of many files is
+  scanned with several threads (#873).
+- A dataset is scored from its predictions file, not from a list in memory (#726).
+- The cached catalog is checked against its checksums, and a run records its revision (#795).
+- The ports of each node are checked during an evaluation (#831).
+- `tysirai validate` checks the types of the arguments, names a node that cannot be built, and takes
+  `--shape` (#804).
+- `main` has a development version between two releases (#823).
+- New editions of eight boards with the new rules (#858).
+- Docs: the installation on a cluster (#708), the losses of a recipe and the plugin template (#716),
+  TF32 and rebuild models on the fidelity page (#702, #704), the selection by MAE in the age guide
+  (#703), eight corrections (#813), the gap of the XRV DenseNet-121 to its upstream number (#882), the
+  input sizes of the retina encoders with a control run (#892), MedGemma with all six orders of the
+  options (#884), and the Figshare probes with five seeds (#906).
+- README: the contributors of all repositories (#829).
+- CI and tests: the zoo job caches the files of GitHub only (#905), unit tests write nothing into the
+  caches of the user (#805), a fixed Brier reference for scikit-learn 1.5 (#741), and no CPU bfloat16
+  case on Windows (#834). zensical 0.1.8 (#845).
+
+### Fixed
+
+- Security: the token guard of `tysirai api` could be passed with a crafted `Host` header on Starlette
+  before 1.0.1 (#791). Credentials of an address are hidden in error texts (#722). A weight map
+  refuses a pattern that could run forever (#797).
+- Evaluation:
+  - The weights are hashed at each call, so a stored run of older weights is not returned (#793).
+  - An interrupted run makes its predictions again when the code changed (#854).
+  - Group averages count missing answers in their weights (#725).
+  - The leak check sees the splits that chose a model, also for probes and pairs (#798).
+  - Predictions with a Unicode line separator are read back (#844).
+- Boards accept the runs made before a dataset card had a cluster (#901).
+- Training:
+  - `--resume` goes back a checkpoint only when the newest one is damaged (#814, #856).
+  - Class labels are checked in full by `--check` and at the first step (#802).
+  - A sweep reports a complete run of another recipe (#794), refuses a value given twice (#844), and
+    reads `1e-05` as a number (#835).
+  - `probe/1` gives no weight to a constant feature (#848) and keeps the numbers of v0.1.7 (#903).
+- Video: frames have their real time (`io.Video@3`, `io.VideoWriter@2`, `face.DemoVideo@2`, #866).
+- Stream and serve: a batch with items of several shapes runs once per shape (#869), and a link joined
+  to a batch is sized from the batch (#860).
+- MCP: a local model is loaded again when its files change, and the last 8 models are kept (#862).
+- SIGTERM and SIGHUP run the cleanup of a command (#729, #750), and the API of `tysirai ui` stops when
+  the UI process is killed (#723).
+- Files are read as written: a UTF-8 byte order mark (#719, #835), and a key given twice is refused in
+  a graph, a recipe and a sweep (#801, #835).
+- Clearer errors: typos, missing extras, `--check` without network, out of memory (#801), a count
+  below 1 (#718), and the suggested model names (#720).
+- `tysirai describe` and `render` take a stack that `validate` accepts (#724), `data list` does not
+  count a copy whose folder is gone (#721), and any name prints to a redirected output on Windows
+  (#848).
+- The API keeps the token file of a server that already runs on the port (#844).
+- The GitHub Action installs the CUDA build of PyTorch when the device is not a CPU (#803).
+
+### Catalog
+
+- This release pins `tysirai/catalog@v12` (tysirai/catalog#52 to #64): one name per dataset with
+  `names.yaml`, the CIFAR boards, the five-fold brain board, the rows of the classical age models and
+  of the chest X-ray probes, the manifests of FG-NET, APPA-REAL and UTKFace, the cluster files of
+  PatchCamelyon, VQA-RAD and SLAKE, the maker of CIFAR-10, and the first license evidence.
+- The literature tables are `tysirai/literature@v2`, with the new dataset names.
+
 ## [0.1.7] - 2026-12-26
 
 A release of the brain MRI topic, of the Design tab of `tysirai ui`, of search from the command

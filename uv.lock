@@ -7584,7 +7584,7 @@ wheels = [
 
 [[package]]
 name = "tysirai"
-version = "0.1.8.dev0"
+version = "0.1.8"
 source = { editable = "." }
 dependencies = [
     { name = "filelock" },

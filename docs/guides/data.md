@@ -87,7 +87,7 @@ of TysirAI uploads the samples of a dataset.
 
 ```yaml
 # ~/.tysirai/config.yaml
-# catalog: tysirai/catalog@v11    # pins the core catalog; without it, the version the release was built for
+# catalog: tysirai/catalog@v12    # pins the core catalog; without it, the version the release was built for
 catalogs: [~/my_catalog]          # searched before the core catalog (cards and protocols)
 data_roots: [/data/datasets, ~/datasets]
 publishers: [tysirai, my-lab]     # hf:// addresses of other organizations are refused
@@ -100,7 +100,7 @@ records the catalog as `local folder`. The
 core catalog is not part of the package: it is the published item `tysirai/catalog` (dataset
 cards, protocols, boards and the graph configurations of the zoo), fetched through the hosts at
 the first use and kept in the cache. Each release reads by default the catalog version published
-with it (`tysirai/catalog@v11` for this one), so a newer catalog with fields the release does not
+with it (`tysirai/catalog@v12` for this one), so a newer catalog with fields the release does not
 read never breaks it; `catalog: tysirai/catalog` follows the latest version instead. `catalog: file:///path/to/catalog` (or `TYSIRAI_CATALOG`)
 uses a local folder instead, for example a clone of
 [github.com/tysirai/catalog](https://github.com/tysirai/catalog). A file without `hosts` uses the

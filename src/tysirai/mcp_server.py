@@ -1024,7 +1024,7 @@ def build_server(
     ) -> dict:
         """Results that papers report, copied from the papers and not run here. Without `topic`:
         the topics (a filter is refused). With `topic` (facial-age-estimation): the results
-        filtered by `dataset` (MORPH-II-Age), `metric` (mae, cs@5, accuracy), `year` of the paper,
+        filtered by `dataset` (MORPH-II), `metric` (mae, cs@5, accuracy), `year` of the paper,
         `status` (reproduced, differs, not_comparable, not_on_board, no_board, not_covered) and
         `query` (words that must all appear), up to `limit`; `total` counts all that match and
         `papers` describes the papers of the results. Each result has its `source`, the protocol

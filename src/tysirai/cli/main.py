@@ -252,7 +252,7 @@ def literature_command(
         str | None,
         typer.Argument(help="Topic, e.g. facial-age-estimation; without it, the topics."),
     ] = None,
-    dataset: Annotated[str | None, typer.Option(help="Dataset, e.g. MORPH-II-Age.")] = None,
+    dataset: Annotated[str | None, typer.Option(help="Dataset, e.g. MORPH-II.")] = None,
     metric: Annotated[str | None, typer.Option(help="Metric, e.g. mae or cs@5.")] = None,
     year: Annotated[int | None, typer.Option(help="Year of the paper.")] = None,
     status: Annotated[
