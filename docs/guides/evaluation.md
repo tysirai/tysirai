@@ -271,6 +271,9 @@ tysirai benchmark-latency tysirai/MedSigLIP-448-Figshare@v1 --protocol brain/fig
   --batch-size 32 --device cuda
 ```
 
+The folder of an exported file (`file://FOLDER`) is timed in the same way, on the CPU
+([Exporting a model](export.md), Section 6.2).
+
 The setting is that of the STR study (DTR `scripts/latency.py`):
 
 1. Batch size 1 (`--batch-size`), on the first 210 images of the first dataset of the protocol,
