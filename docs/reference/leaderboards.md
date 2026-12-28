@@ -388,7 +388,8 @@ built from [boards/spaces/age/](https://github.com/tysirai/tysirai/tree/main/boa
 with the results in
 [tysirai/Facial-Age-Estimation-Leaderboard-results](https://huggingface.co/datasets/tysirai/Facial-Age-Estimation-Leaderboard-results)
 (CC BY 4.0; first snapshot `2026.1`: MiVOLO v2 and five VLMs; `2026.2` has the same models on the
-`@v2` protocols of UTKFace and APPA-REAL, with hashed sample ids; `2026.3` adds two classical models). It is published with:
+`@v2` protocols of UTKFace and APPA-REAL, with hashed sample ids; `2026.3` adds two classical models; `2026.4` has the
+new dataset names, the training regimes and the seeds, with the same models and ranks). It is published with:
 
 ```bash
 python scripts/publish_space.py --folder boards/spaces/age --space tysirai/Facial-Age-Estimation-Leaderboard
