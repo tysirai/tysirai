@@ -22,10 +22,17 @@ A pipeline file is a graph file (`schema: graph/1`, [graph format](../reference/
 
 | Type | Arguments | Outputs |
 |---|---|---|
+| `io.Video@3` | as `io.Video@2` | as `io.Video@2`; `time` is the real time of the frame |
 | `io.Video@2` | `path` (a file) or `camera` (a number or a stream URL); `every` (keep one frame in N, 1); `limit` (at most N frames); `realtime` (true) | `images` (`1, 3, H, W` uint8 RGB, input type `image`), `frames` (the frame index, input type `frame_index`); for sinks only: `time` (seconds) and `index` |
 | `io.Video@1` | as `io.Video@2` | as `io.Video@2`; a camera is not opened for its rate, which is given as 30 |
 
 `io.Video@2` reads the frame rate of a camera from the capture that then gives the frames, so a sink that takes the rate of the source (`io.VideoWriter@1` without `fps`) records at the rate of the camera. `io.Video@1`, as released in 0.1.1, gives 30 for every camera; it still works unchanged. To move a pipeline file to the camera rate, change its source type to `io.Video@2`; for a file source the two give the same items and rate.
+
+**The time of a frame.** `io.Video@1` and `io.Video@2` give `time` as the index over the frame rate that the source declares. It is right only for a file with a constant frame rate: phones and screen recorders often write a variable one, and a camera can deliver another rate than it declares. Use `io.Video@3` when the log is joined with other data:
+
+1. For a file, `time` is the timestamp of the frame in the file. A frame without a later timestamp than the one before gets that time plus one frame.
+2. For a camera, it is the seconds since its first frame, on the clock of the machine, when the frame is read. Without `--stream`, the camera is read between two calls of the model, so a frame that waited in its buffer gets a late time; use `--stream` for a camera.
+3. The header of the log says where the times come from, as `"time": "timestamps"` or `"time": "clock"` (one per source with several sources). A header without it means the frame rate.
 
 With `realtime`, a file is read at its own frame rate in `--stream` mode, as a camera would give it.
 
@@ -37,14 +44,17 @@ Several sources (two cameras, for example) are read in lockstep: each item has o
 |---|---|---|
 | `io.JSONL@1` | `path`; `rows` (one line per row of this input); `header` (true) | any; tensors are written as lists, NaN as null |
 | `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source; 30 for a camera of `io.Video@1`, and for one of `io.Video@2` that gives none or whose first open fails, so give it for a camera that may start late); `label` | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
+| `io.VideoWriter@2` | as `io.VideoWriter@1` | as `io.VideoWriter@1`; each frame at its `time` |
 | `io.Window@1` | `title`; `label` | as `io.VideoWriter@1`; `q` in the window ends the run |
 | `face.DemoLog@1` | `path`; `min_quality`; `gallery` (the gallery node, `gallery`) | `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and `identity`, `similarity`, `gallery`: one line per face, as the [face demo](../packs/face/demo.md) log |
 | `face.DemoVideo@1` | `path`; `fps`; `min_quality`; `gallery` | `images` and the inputs of `face.DemoLog@1` but `frame` and `time`: the face demo video |
+| `face.DemoVideo@2` | as `face.DemoVideo@1` | as `face.DemoVideo@1`; each frame at its `time`, as `io.VideoWriter@2` |
 
 1. The header line of `io.JSONL@1` gives the pipeline file, the tysirai version, the mode, the `--set` values (a URL without its user, password, query and fragment), the frame rate and, per component, its model with the host, revision and SHA-256 of its files.
 2. With `rows`, an input with as many rows as the `rows` input is split, one value per line, and the other inputs are repeated on every line.
 3. `label` is a Python format string over the other inputs of the sink, one value per box, for example `"#{track} {age:.0f}y"`. A missing value is NaN.
 4. `face.DemoLog@1` and `face.DemoVideo@1` come with the face pack. Their rows are those of `scripts/face_demo.py`: `time` to 0.001 s, `box` and `age` to 0.1, `score`, `quality` and `similarity` to 0.001. `age` is null below `min_quality`. `identity`, `similarity` and `gallery` are written once a gallery is set, with the names of the `gallery` node. The header adds `gallery_people` (the people of the gallery in use at start) and `min_quality`. A face sink whose `identity`, `similarity` or `gallery` input does not read the node named by its `gallery` argument is refused before any sink opens, since it writes the names of that node.
+5. `io.VideoWriter@1` writes one frame per item, one after the other, so a video made with `--stream` plays too fast when frames were skipped. `io.VideoWriter@2` keeps the output rate `fps` constant and places each frame at the `time` of its item: a frame is repeated until the next one, also over a long pause, and of two frames nearer than one output frame the later one is kept. The video then lasts as long as the source and agrees with the `time` of the log. The MCP server takes `io.VideoWriter@1` only.
 
 ## 4. Running
 
