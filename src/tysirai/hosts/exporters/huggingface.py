@@ -379,6 +379,11 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
         raise ValueError(f"{TRAINING_NAME}: {exc}") from exc
     o = recipe.optimizer
     used = ", ".join(f"{k.replace('_', ' ')} {getattr(o, k)}" for k in _USED[o.name])
+    if o.no_decay:
+        used += f", no weight decay on {' and '.join(o.no_decay)}"
+    for g in o.groups:
+        layers = "" if g.layer_decay is None else f", layer decay {g.layer_decay}"
+        used += f"; {', '.join(map(_code, g.nodes))}: lr x {g.lr_scale}{layers}"
     data = ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in recipe.data.train)
     length = f"{recipe.steps:,}" if recipe.steps else f"{recipe.epochs} epochs"
     size = recipe.data.resize

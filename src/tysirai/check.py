@@ -183,8 +183,15 @@ def _one_step(
         if recipe.select is not None:
             scores = json.loads((run / "val.jsonl").read_text(encoding="utf-8").splitlines()[-1])
             trainer.check_select(recipe, [k for k in scores if k not in ("epoch", "step")])
+        trained = json.loads((run / "train.json").read_text(encoding="utf-8"))
         size = sum(f.stat().st_size for f in (run / "checkpoints").rglob("*") if f.is_file())
     checks.ok("one batch", "one training step passed" + (", with a validation" if val else ""))
+    for g in trained.get("param_groups", []):
+        checks.ok(
+            "parameter group",
+            f"{g['node'] or 'the other nodes'}: {g['tensors']} tensors, {g['weights']:,} weights, "
+            f"lr {g['lr']:.3g}, weight decay {g['weight_decay']:g}",
+        )
     if recipe.loss.type == "cross_entropy":  # the step read a few rows: now every label
         checks.make("targets", lambda: _class_targets(recipe, rows, model))
         if not checks.failed("targets"):

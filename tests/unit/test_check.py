@@ -123,6 +123,11 @@ def test_a_recipe_that_passes_the_check_trains(place: Path) -> None:
     assert code == 0, [c for cs in by.values() for c in cs if c["status"] != "ok"]
     assert [c["status"] for c in by["one batch"] + by["disk"]] == ["ok", "ok"]
     assert not (place / "out").exists()
+    groups = {"name": "adam", "lr": 0.01, "groups": [{"nodes": ["head"], "lr_scale": 0.1}]}
+    grouped = _train(place, _recipe(place, optimizer=groups))[1]["parameter group"]
+    assert [c["detail"].partition(":")[0] for c in grouped] == ["head"]
+    assert "lr 0.001, weight decay 0" in grouped[0]["detail"]
+    recipe = _recipe(place)
     command = ["train", recipe, "--out", str(place / "out"), "--device", "cpu"]
     result = CliRunner().invoke(app, command)
     assert result.exit_code == 0, result.output

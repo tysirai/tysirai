@@ -223,6 +223,17 @@ class Loss(_Strict):
     default), as a negative (`zeros`) or as a positive (`ones`). A missing label is skipped."""
 
 
+class ParamGroup(_Strict):
+    """A learning rate of their own for the weights of the graph nodes `nodes`."""
+
+    nodes: list[str] = Field(min_length=1)
+    lr_scale: float = Field(default=1.0, gt=0)
+    """Multiplies the learning rate, so the warmup and the schedule apply to every group."""
+    layer_decay: float | None = Field(default=None, gt=0, le=1)
+    """The rate shrinks by this factor from each layer to the one before it, for nodes that
+    hold a timm model."""
+
+
 class Optimizer(_Strict):
     name: Literal["adamw", "adam", "sgd", "adadelta"] = "adamw"
     lr: float = Field(gt=0)
@@ -233,6 +244,18 @@ class Optimizer(_Strict):
     """For `adadelta` only (torch's default; the clova STR models used 0.95)."""
     eps: float = Field(default=1e-6, gt=0)
     """For `adadelta` only (torch's default; the clova STR models used 1e-8)."""
+    groups: list[ParamGroup] = Field(default_factory=list)
+    """The weights of the other nodes have the rate `lr`."""
+    no_decay: list[Literal["bias", "norm"]] = Field(default_factory=list)
+    """Weights without weight decay: `bias`, and `norm`, the other weights with at most one
+    dimension (the scales of the normalization layers), as in timm."""
+
+    @model_validator(mode="after")
+    def _one_group(self) -> Optimizer:
+        names = [n for g in self.groups for n in g.nodes]
+        if twice := sorted({n for n in names if names.count(n) > 1}):
+            raise ValueError(f"groups: {twice} are in more than one group")
+        return self
 
 
 class Schedule(_Strict):
@@ -374,6 +397,9 @@ class Recipe(_Strict):
             both := sorted(set(self.adapter.nodes) & set(self.freeze))
         ):
             raise ValueError(f"adapter.nodes and freeze both name {both}")
+        grouped = {n for g in self.optimizer.groups for n in g.nodes}
+        if both := sorted(grouped & set(self.freeze)):
+            raise ValueError(f"optimizer.groups and freeze both name {both}")
         if self.seeds is not None and len(set(self.seeds)) != len(self.seeds):
             raise ValueError(f"seeds: each seed once, got {self.seeds}")
         return self

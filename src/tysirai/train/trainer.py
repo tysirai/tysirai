@@ -345,8 +345,12 @@ def _train(
     total = recipe.steps or batches_per_epoch * (recipe.epochs or 0)
     kind, uncertain = recipe.loss.type, recipe.loss.uncertain
     loss_fn = make_loss(kind, model, recipe.loss.logits, uncertain)
-    optimizer = _optimizer(recipe, model)
-    schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, _lr_factor(recipe, total))
+    if fsdp and (recipe.optimizer.groups or recipe.optimizer.no_decay):
+        # shortcut: not tested with the sharded optimizer state; add it when a pack needs both
+        raise TrainingError("optimizer.groups and no_decay: not with FSDP2 yet; train with DDP")
+    optimizer, groups = _optimizer(recipe, model)
+    lr_factor = _lr_factor(recipe, total)
+    schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
     # the wrapped module returns the loss scores, so DDP averages the gradients of the step
     wrapped: torch.nn.Module = (
         _Scores(model, input_name, recipe.loss.logits)
@@ -538,7 +542,8 @@ def _train(
                         f"step {step + 1}: the loss is {value}; on the last batch of the step, "
                         f"{found}; its rows: {_row_names(rows, recipe, few)}"
                     )
-                lr = optimizer.param_groups[0]["lr"]
+                # the rate of the recipe, whatever the scale of the groups
+                lr = recipe.optimizer.lr * lr_factor(schedule.scheduler.last_epoch)
                 optimizer.step()
                 schedule.step()
                 optimizer.zero_grad()
@@ -627,7 +632,9 @@ def _train(
             inner = _plain(inner, recipe, load_file(str(weights)))
         if recipe.adapter is not None:
             _merge(inner)
-        folder = _finish(out, inner, recipe, accelerator.device, blob, total, outside, selected)
+        folder = _finish(
+            out, inner, recipe, accelerator.device, blob, total, outside, selected, groups
+        )
         if not (out / "data-in-code").exists():
             _record_training(folder, recipe, out)
         accelerator.wait_for_everyone()
@@ -1404,18 +1411,83 @@ def _images(
     raise TrainingError("the images of a batch differ in size: set data.resize in the recipe")
 
 
-def _optimizer(recipe: Recipe, model: GraphModel) -> torch.optim.Optimizer:
+def _layer_scales(name: str, node: torch.nn.Module, decay: float) -> dict[int, float]:
+    """The factor of the rate of each weight of the timm model in `node`, by the id of the
+    weight, from timm: 1 for its last layer, `decay` for the one before, and so on."""
+    found = [m for m in node.modules() if hasattr(m, "group_matcher")]
+    if len(found) != 1:
+        raise TrainingError(
+            f"optimizer.groups: layer_decay is for a node with one timm model; node {name} has "
+            f"{len(found)}"
+        )
+    from timm.optim import param_groups_layer_decay
+
+    made = param_groups_layer_decay(found[0], layer_decay=decay)
+    return {id(p): float(g["lr_scale"]) for g in made for p in g["params"]}
+
+
+def _param_groups(
+    recipe: Recipe, model: GraphModel
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The groups of the optimizer, and what `train.json` says of them: one group for each node
+    of `optimizer.groups` (`null`: the other nodes), rate and weight decay."""
     o = recipe.optimizer
-    params = [p for p in model.parameters() if p.requires_grad]
+    scales: dict[int, tuple[str, float]] = {}
+    for group in o.groups:
+        for name in group.nodes:
+            if name not in model.executor.order:
+                raise TrainingError(f"optimizer.groups: the graph has no node {name!r} in use")
+            node = model.executor.node(name)
+            layers = {}
+            if group.layer_decay is not None:
+                layers = _layer_scales(name, node, group.layer_decay)
+            trained = [id(p) for p in node.parameters() if p.requires_grad]
+            if not trained:
+                raise TrainingError(f"optimizer.groups: node {name} has no trained weight")
+            if any(p in scales for p in trained):
+                raise TrainingError(f"optimizer.groups: node {name} shares weights with another")
+            scales |= {p: (name, group.lr_scale * layers.get(p, 1.0)) for p in trained}
+    groups: dict[tuple[str | None, float, float], list[torch.nn.Parameter]] = {}
+    matched = set()
+    for name, p in model.named_parameters():
+        if not p.requires_grad:
+            continue
+        kind = "bias" if name.rpartition(".")[2] == "bias" else "norm" if p.ndim <= 1 else None
+        matched.add(kind)
+        decay = 0.0 if kind in o.no_decay else o.weight_decay
+        node_name, scale = scales.get(id(p), (None, 1.0))
+        groups.setdefault((node_name, scale, decay), []).append(p)
+    if missing := [k for k in o.no_decay if k not in matched]:
+        raise TrainingError(f"optimizer.no_decay: no trained weight is a {' or a '.join(missing)}")
+    made, record = [], []
+    for (node_name, scale, decay), params in groups.items():
+        made.append({"params": params, "lr": o.lr * scale, "weight_decay": decay})
+        count = {"tensors": len(params), "weights": sum(p.numel() for p in params)}
+        record.append({"node": node_name, **count, "lr": o.lr * scale, "weight_decay": decay})
+    return made, record
+
+
+def _optimizer(
+    recipe: Recipe, model: GraphModel
+) -> tuple[torch.optim.Optimizer, list[dict[str, Any]]]:
+    """The optimizer, and the record of its groups when the recipe asks for some."""
+    o = recipe.optimizer
+    params: list[Any] = [p for p in model.parameters() if p.requires_grad]
+    record: list[dict[str, Any]] = []
+    if o.groups or o.no_decay:
+        params, record = _param_groups(recipe, model)
+    made: torch.optim.Optimizer
     if o.name == "adamw":
-        return torch.optim.AdamW(params, lr=o.lr, weight_decay=o.weight_decay)
-    if o.name == "adam":
-        return torch.optim.Adam(params, lr=o.lr, weight_decay=o.weight_decay)
-    if o.name == "adadelta":
-        return torch.optim.Adadelta(
+        made = torch.optim.AdamW(params, lr=o.lr, weight_decay=o.weight_decay)
+    elif o.name == "adam":
+        made = torch.optim.Adam(params, lr=o.lr, weight_decay=o.weight_decay)
+    elif o.name == "adadelta":
+        made = torch.optim.Adadelta(
             params, lr=o.lr, rho=o.rho, eps=o.eps, weight_decay=o.weight_decay
         )
-    return torch.optim.SGD(params, lr=o.lr, momentum=o.momentum, weight_decay=o.weight_decay)
+    else:
+        made = torch.optim.SGD(params, lr=o.lr, momentum=o.momentum, weight_decay=o.weight_decay)
+    return made, record
 
 
 def _lr_factor(recipe: Recipe, total: int) -> Callable[[int], float]:
@@ -1556,6 +1628,7 @@ def _finish(
     total: int,
     outside: list[Any],
     selected: dict[str, Any] | None = None,
+    groups: list[dict[str, Any]] | None = None,
 ) -> Path:
     """Save the trained model (as a plain graph model) and the record of the run."""
     from tysirai import __version__
@@ -1585,6 +1658,8 @@ def _finish(
         record["attempts"] = made
     if (drawn_file := out / "init_drawn.json").is_file():
         record["init_drawn"] = json.loads(drawn_file.read_text(encoding="utf-8"))
+    if groups:
+        record["param_groups"] = groups
     if recipe.epochs is not None:
         record["epochs"] = recipe.epochs
     if selected is not None:

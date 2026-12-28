@@ -186,6 +186,29 @@ adapter:
 
 Tests: `tests/unit/test_trainer_adapter.py`.
 
+### 1.7 Parameter groups
+
+To train a pretrained encoder with a smaller learning rate than its new head:
+
+```yaml
+optimizer:
+  name: adamw
+  lr: 1.0e-3
+  weight_decay: 0.05
+  no_decay: [bias, norm]            # no weight decay on these weights (default none)
+  groups:
+    - {nodes: [backbone], lr_scale: 0.1, layer_decay: 0.75}
+```
+
+1. **`groups`.** The weights of the graph nodes in `nodes` get the rate `lr` times `lr_scale`; the other nodes keep `lr`. The warmup and the schedule apply to every group. A node is in one group at most.
+2. **`layer_decay`.** The rate shrinks by this factor from each layer to the one before it, so the first layers move least. timm gives the layer of each weight, so the node must hold one timm model (`cls.TimmBackbone@1`, `cls.TimmClassifier@1`); another node is refused.
+3. **`no_decay`.** `bias` is every weight named `bias`; `norm` is every other weight with at most one dimension, such as the scales of the normalization layers. This is the rule of timm.
+4. **Check the grouping.** A wrong grouping does not stop a training, it only makes it worse. `train.json` gives, in `param_groups`, the node, the tensors, the weights, the rate and the weight decay of each group, and `--check` prints them.
+5. **Log.** `lr` in `log.jsonl` is the rate of the recipe at that step, not the one of a group.
+6. **Errors.** A node that is not in the graph, that no output reads, that is in `freeze` or that has no trained weight, or a name in `no_decay` that matches no weight stops the run. Groups do not run under FSDP2 yet.
+
+Without these two fields a recipe gives the same steps as before. Tests: `tests/unit/test_trainer_groups.py`.
+
 ## 2. Output folder
 
 | File | Content |
