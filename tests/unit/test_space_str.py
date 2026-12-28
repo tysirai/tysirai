@@ -107,6 +107,16 @@ assert.deepStrictEqual(B.families(fam), ["ctc", "parallel_lm"]);
 assert.deepStrictEqual(B.filterRows(fam, B.ALL, "ctc").map((r) => r.rank), [1]);
 assert.strictEqual(B.filterRows(fam, B.ALL).length, 3);
 assert.deepStrictEqual(B.filterRows(fam, "vlm", "ctc"), []);
+const trainedOn = [
+  row(1, "tysirai/A-STR", 0.9, 0.5, { regime: "zero-shot" }),
+  row(2, "tysirai/B-STR", 0.8, 0.6, { regime: null }),
+  row(3, "tysirai/C-STR", 0.7, 0.6, { regime: "real" }),
+];
+assert.deepStrictEqual(B.regimes(trainedOn), ["real", "zero-shot", "unknown"]);
+assert.deepStrictEqual(B.regimes(fam), []);  // no regime on the board: no filter
+assert.deepStrictEqual(B.filterRows(trainedOn, B.ALL, B.ALL, "real").map((r) => r.rank), [3]);
+assert.deepStrictEqual(B.filterRows(trainedOn, B.ALL, B.ALL, "unknown").map((r) => r.rank), [2]);
+assert.strictEqual(B.filterRows(trainedOn, B.ALL).length, 3);
 const tt = B.table(board, typed, false);
 assert.deepStrictEqual(tt.headers.slice(0, 4), ["Rank", "Model", "Type", "Average"]);
 assert.strictEqual(tt.rows[1][2].text, "VLM");

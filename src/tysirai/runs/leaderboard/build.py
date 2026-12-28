@@ -525,6 +525,7 @@ def _row(
         "code": card.lineage.original_code,
         "licenses": card.licenses.model_dump(mode="json"),
         **training,
+        "regime": next((k for k, names_ in (spec.regimes or {}).items() if name in names_), None),
     }
 
 
@@ -1590,9 +1591,10 @@ def build_board(
         tmp.mkdir(parents=True)
         board: dict[str, Any] = {
             "schema": BOARD_RESULTS,
-            # without the option, board.json stays as before it existed
+            # without these options, board.json stays as before they existed
             "spec": spec.model_dump(
-                mode="json", exclude=None if spec.sample_ids else {"sample_ids"}
+                mode="json",
+                exclude={k for k in ("sample_ids", "regimes") if getattr(spec, k) is None},
             ),
             **(
                 {"protocol": {"ref": parts[0].ref, "sha256": parts[0].sha}}

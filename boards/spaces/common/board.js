@@ -244,11 +244,26 @@ function families(rows) {
   return [...new Set(rows.flatMap(familiesOf))].sort();
 }
 
-/** The rows of one model type and one prediction family (or all); ranks stay those of the
- * whole board. */
-function filterRows(rows, type, family = ALL) {
+/** What a row was trained on, as the board specification says (`regimes`). */
+function regimeOf(row) {
+  return row.regime || "unknown";
+}
+
+/** The training regimes present on the board, sorted, unknown last; none for boards whose
+ * specification names no regime. */
+function regimes(rows) {
+  if (!rows.some((r) => r.regime)) return [];
+  const present = [...new Set(rows.map(regimeOf))];
+  return [...present.filter((g) => g !== "unknown").sort(),
+    ...present.filter((g) => g === "unknown")];
+}
+
+/** The rows of one model type, one prediction family and one training regime (or all); ranks
+ * stay those of the whole board. */
+function filterRows(rows, type, family = ALL, regime = ALL) {
   return rows.filter((r) => (type === ALL || typeOf(r) === type)
-    && (family === ALL || familiesOf(r).includes(family)));
+    && (family === ALL || familiesOf(r).includes(family))
+    && (regime === ALL || regimeOf(r) === regime));
 }
 
 /** Header of the interval column, for example "95% CI"; null for boards without intervals
@@ -512,7 +527,7 @@ const ASCENDING = ["Rank", "Group", "Board rank", "Read right by", "Answered rig
 const Board = {
   space, LIVE, ALL, X_AXES, AGE_GROUPS, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
-  families, filterRows, table, datasetTable, groupings, groupTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
+  families, regimes, filterRows, table, datasetTable, groupings, groupTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
   datasetsTable, protocolRefs, asShown, readByTable, hardestTable, sampleTable, errorsTable, confusionTable,
 };
 

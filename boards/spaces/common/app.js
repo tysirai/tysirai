@@ -5,7 +5,7 @@
 
 const B = globalThis.Board || require("./board.js");  // require: the tests run it in Node
 const state = {
-  edition: B.LIVE, board: null, rows: [], type: B.ALL, family: B.ALL, every: false, sort: null,
+  edition: B.LIVE, board: null, rows: [], type: B.ALL, family: B.ALL, regime: B.ALL, every: false, sort: null,
   request: 0,  // the latest selection (a board or an edition); older replies are dropped
   space: null,  // the Space settings of the board shown
   samples: null,  // samples.json of the edition shown, if it has one (#423)
@@ -29,8 +29,8 @@ function remember() {
   const { pathname, search } = globalThis.location;
   globalThis.history.replaceState(null, "", hash ? `#${hash}` : pathname + search);
 }
-/** The rows of the selected model type and prediction family. */
-const shown = () => B.filterRows(state.rows, state.type, state.family);
+/** The rows of the selected model type, prediction family and training regime. */
+const shown = () => B.filterRows(state.rows, state.type, state.family, state.regime);
 const $ = (id) => document.getElementById(id);
 
 function el(tag, attrs = {}, text = "") {
@@ -288,10 +288,24 @@ function setFamilies() {
   $("family-control").hidden = names.length < 2;
 }
 
+/** The training regime selector: shown when the board specification names regimes. */
+function setRegimes() {
+  const select = $("regime");
+  const names = B.regimes(state.rows);
+  if (!names.includes(state.regime) || names.length < 2) state.regime = B.ALL;
+  select.replaceChildren(
+    el("option", { value: B.ALL }, "All"),
+    ...names.map((g) => el("option", { value: g }, g)),
+  );
+  select.value = state.regime;
+  $("regime-control").hidden = names.length < 2;
+}
+
 function drawAll() {
   if (!state.board) return;  // no board loaded: the controls change nothing
   setTypes();
   setFamilies();
+  setRegimes();
   setYAxes();
   drawLeaderboard();
   drawDataset();
@@ -398,7 +412,7 @@ function setBoards() {
   $("board").addEventListener("change", async (e) => {
     globalThis.SPACE = boards[Number(e.target.value)];
     clearBoard();  // nothing of the earlier board stays under the new selection
-    Object.assign(state, { type: B.ALL, family: B.ALL, sort: null });
+    Object.assign(state, { type: B.ALL, family: B.ALL, regime: B.ALL, sort: null });
     await loadEditions();
   });
 }
@@ -415,6 +429,10 @@ async function start() {
   });
   $("family").addEventListener("change", (e) => {
     state.family = e.target.value;
+    drawAll();
+  });
+  $("regime").addEventListener("change", (e) => {
+    state.regime = e.target.value;
     drawAll();
   });
   $("every").addEventListener("change", (e) => {

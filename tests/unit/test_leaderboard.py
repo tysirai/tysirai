@@ -540,6 +540,9 @@ def test_a_run_whose_record_has_a_field_of_another_type_is_skipped(
         ({"statistics": {"confidence": 1.5}}, "statistics.confidence"),
         ({"statistics": {"resamples": 10}}, "statistics.resamples"),
         ({"statistics": {"seed": -1}}, "statistics.seed"),
+        ({"regimes": {"synthetic": ["lab/other@v1"]}}, "no row of the board"),
+        ({"regimes": {"real": ["lab/toy@v1"], "zero-shot": ["lab/toy@v1"]}}, "several regimes"),
+        ({"regimes": {"mixed": ["lab/toy@v1"]}}, "regimes.mixed"),
     ],
 )
 def test_invalid_specifications(changes: dict[str, Any], message: str) -> None:
@@ -651,6 +654,24 @@ def test_hashed_sample_ids_replace_the_file_names(env: dict[str, Any]) -> None: 
         json.loads((out / "board.json").read_text(encoding="utf-8"))["spec"]["sample_ids"]
         == "sha256"
     )
+
+
+def test_the_training_regime_of_a_row(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+
+    def built(name: str, **changes: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+        out = env["tmp"] / name
+        build(env, out, spec(**changes))
+        (line,) = (out / "results.jsonl").read_text(encoding="utf-8").splitlines()
+        return json.loads(line), json.loads((out / "board.json").read_text(encoding="utf-8"))
+
+    row, board = built("plain")
+    assert row["regime"] is None and "regimes" not in board["spec"]
+    named, board = built("named", regimes={"synthetic": ["lab/toy@v1"]})
+    assert named["regime"] == "synthetic"
+    assert board["spec"]["regimes"] == {"synthetic": ["lab/toy@v1"]}
+    assert {**named, "regime": None} == row  # the rank and the values stay
 
 
 def test_two_versions_keep_their_own_predictions(env: dict[str, Any]) -> None:  # noqa: F811

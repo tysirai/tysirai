@@ -39,6 +39,7 @@ models:
 | `sample_ids` | Optional: `sha256` publishes each prediction with the SHA-256 (hex) of `<card name>/<sample id>` in place of the sample id, for datasets whose file names hold labels (`UTKFace/part1/10_0_0_20170104013211746.jpg`). The run store keeps the file names; anyone with the release computes the same ids (`python -m tysirai.packs.age.ids <card> <root>` for the age cards, which prints each path as a JSON string). |
 | `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
 | `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). On a board with `protocols`, an entry can also be a mapping from each protocol to a model: a row of several models (below). |
+| `regimes` | Optional: what the rows were trained on, as `synthetic`, `real` (real data, alone or with synthetic data) and `zero-shot` (not trained for the task of the board), each with the names of its rows. A row that no list names is `unknown`. Each row of `results.jsonl` has the value in `regime` (`null` when unknown), and the board page has a filter for it. The rank does not change. |
 
 The STR board is [catalog/boards/str.yaml](https://github.com/tysirai/catalog/blob/main/boards/str.yaml): the 22 STR models (3 of them trained by TysirAI, see [Training](../guides/training.md)) and the 8 VLMs on
 `str/benchmark@v1`, ranked by the mean word accuracy over the 17 averaged datasets

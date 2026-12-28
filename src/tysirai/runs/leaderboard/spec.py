@@ -25,6 +25,13 @@ it was not trained on). The row has the name of the model of the first protocol:
       - brain/figshare@v1: tysirai/BiomedCLIP-Figshare@v1
         brain/figshare-fold2@v1: tysirai/BiomedCLIP-Figshare-fold2@v1
 
+`regimes` says what each row was trained on, for the filter of the board page; a row that no
+list names has an unknown regime, and the rank does not depend on it:
+
+    regimes:
+      synthetic: [tysirai/CRNN-STR@v1]
+      zero-shot: [tysirai/Qwen3-VL-2B-STR@v1]
+
 A board is generated from runs by its specification, never edited.
 Every model is pinned to a version; the protocols are pinned to a version too. `primary` names
 the metric that ranks the rows and how it is aggregated: `mean_over_datasets` is the
@@ -165,6 +172,9 @@ class BoardSpec(_Strict):
     models: list[str | dict[str, str]] = Field(min_length=1)
     """Published models, each pinned to a version (`org/name@v1`), distinct ignoring case; or one
     model per protocol for a row made of several."""
+    regimes: dict[Literal["synthetic", "real", "zero-shot"], list[str]] | None = None
+    """What the rows were trained on, by the name of their row: synthetic data, real data (alone
+    or with synthetic data), or nothing for the task of the board (`zero-shot`)."""
 
     @field_validator("protocol")
     @classmethod
@@ -214,6 +224,11 @@ class BoardSpec(_Strict):
         ]
         if problems:
             raise ValueError("; ".join(problems))
+        named = [m for models in (self.regimes or {}).values() for m in models]
+        if repeated := sorted({m for m in named if named.count(m) > 1}):
+            raise ValueError(f"regimes: models with several regimes: {repeated}")
+        if unknown := sorted(set(named) - {next(iter(r.values())) for r in self.rows}):
+            raise ValueError(f"regimes: no row of the board has the name {unknown}")
         return self
 
     @field_validator("models")

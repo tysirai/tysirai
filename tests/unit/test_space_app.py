@@ -146,7 +146,7 @@ const { state, start } = require(process.argv[4]);
   assert.deepStrictEqual(els["board-table"].children, []);
   assert.match(els.status.textContent, /The board VQA-RAD could not be loaded \(HTTP 503\)/);
 
-  for (const id of ["type", "family", "every", "dataset", "x-axis", "y-axis"]) {
+  for (const id of ["type", "family", "regime", "every", "dataset", "x-axis", "y-axis"]) {
     els[id].onchange({ target: { value: "", checked: true } });  // no board: nothing to draw
   }
 
