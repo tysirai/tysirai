@@ -3,6 +3,12 @@ name: ece
 title: Expected calibration error
 definition: The samples in 15 bins of equal width by their highest probability (bins (lo, hi], the first
   takes 0); the mean over the bins, weighted by their share of the samples, of |accuracy - mean confidence|.
+formula: '\mathrm{ECE} = \sum_{m=1}^{15} \frac{|B_m|}{N} \left|\mathrm{acc}(B_m) - \mathrm{conf}(B_m)\right|'
+symbols:
+  'N': 'number of samples'
+  'B_m': 'samples whose highest probability is in bin m, ((m - 1) / 15, m / 15]'
+  '\mathrm{acc}(B_m)': 'share of the samples of the bin whose predicted class is the label'
+  '\mathrm{conf}(B_m)': 'mean highest probability of the samples of the bin'
 families:
 - multiclass
 direction: lower

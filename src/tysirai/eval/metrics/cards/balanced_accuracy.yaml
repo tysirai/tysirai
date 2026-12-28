@@ -3,6 +3,11 @@ name: balanced_accuracy
 version: 2
 title: Balanced accuracy
 definition: Mean recall over the classes that are a label.
+formula: '\mathrm{BA} = \frac{1}{|C|} \sum_{c \in C} \frac{TP_c}{TP_c + FN_c}'
+symbols:
+  'C': 'classes that are a label'
+  'TP_c': 'samples of class c predicted as c'
+  'FN_c': 'samples of class c predicted as another class'
 families:
 - multiclass
 direction: higher

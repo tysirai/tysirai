@@ -4,6 +4,14 @@ version: 2
 title: True acceptance rate at a false acceptance rate
 definition: Share of positive trials at or above the negative of rank floor(x% * n) from the top, x the
   false acceptance rate in percent.
+formula: '\mathrm{TAR}@x = \frac{1}{P} \sum_{i=1}^{P} \mathbf{1}[s_i \ge \tau], \quad \tau = n_{(r)}, \quad r = \lfloor x Q / 100 \rfloor'
+symbols:
+  'x': 'false acceptance rate in percent'
+  'P': 'number of positive trials'
+  'Q': 'number of negative trials'
+  's_i': 'score of positive trial i'
+  '\tau': 'threshold'
+  'n_{(r)}': 'score of rank r among the negative trials, from the highest, the rank counted from 0'
 families:
 - verification
 pattern: tar@far([1-9][0-9]?)

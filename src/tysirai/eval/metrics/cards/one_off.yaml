@@ -4,6 +4,11 @@ version: 2
 title: One-off accuracy
 definition: As class_accuracy, with a predicted class at most one class away from the class of the target
   counted as right.
+formula: '\mathrm{Accuracy}_{\pm 1} = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}\big[\,|\hat{c}_i - c_i| \le 1\,\big]'
+symbols:
+  'N': 'number of samples'
+  '\hat{c}_i': 'predicted class index of sample i, rounded to the nearest integer'
+  'c_i': 'index of the class that holds the target of sample i; a target below the first edge is never right'
 families:
 - number
 direction: higher

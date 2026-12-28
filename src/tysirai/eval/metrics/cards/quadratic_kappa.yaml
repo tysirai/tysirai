@@ -1,9 +1,14 @@
 metric: metric/1
 name: quadratic_kappa
-version: 2
+version: 3
 title: Cohen's kappa with quadratic weights
 definition: Cohen's kappa of the predicted classes against the labels with quadratic weights, for ordered
   classes; undefined with one class only.
+formula: '\kappa = 1 - \frac{\sum_{i,j} (i - j)^2 \, O_{ij}}{\sum_{i,j} (i - j)^2 \, E_{ij}}, \quad E_{ij} = \frac{1}{N} \sum_{k} O_{ik} \sum_{k} O_{kj}'
+symbols:
+  'N': 'number of samples'
+  'O_{ij}': 'number of samples of class i predicted as class j'
+  'E_{ij}': 'number expected by chance from the labels and the predictions'
 families:
 - multiclass
 direction: higher
@@ -12,9 +17,10 @@ range:
 - -1
 - 1
 aggregate: pooled
-missing: wrong
+missing: worst
 same_when_answered:
 - 1
+- 2
 built_on: scikit-learn
 reference: scikit-learn cohen_kappa_score
 aliases:

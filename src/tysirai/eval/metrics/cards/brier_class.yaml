@@ -3,6 +3,11 @@ name: brier_class
 title: Brier score of one class
 definition: Mean of (probability - label)^2 of one class over the samples whose label of that class is
   0 or 1.
+formula: '\mathrm{BS} = \frac{1}{N} \sum_{i=1}^{N} (p_i - y_i)^2'
+symbols:
+  'N': 'number of samples whose label of the class is 0 or 1'
+  'p_i': 'probability of the class for sample i'
+  'y_i': 'label of the class for sample i'
 families:
 - multilabel
 pattern: brier_(?!mean$)[a-z0-9_]+

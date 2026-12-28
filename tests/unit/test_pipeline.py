@@ -1023,3 +1023,15 @@ def test_the_lost_camera_of_several_is_named(camera: None) -> None:
     both = pipeline.Zip({"left": Video(camera=0, limit=9), "right": Video(camera=1)})
     assert len(list(both)) == 3 and both.ended == "source lost"
     assert both.note.startswith("left: the camera 0 gives no frame")
+
+
+def test_set_takes_a_value_with_spaces() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runtime.pipeline import RunContext, command
+
+    node = SimpleNamespace(mean=[0.1, 0.2], title="a")
+    context = RunContext(SimpleNamespace(executor=SimpleNamespace(node=lambda name: node)), "cpu")
+    for line in ("set n.mean [0.5,0.5]", "set n.mean [0.5, 0.25]", 'set n.title "two words"'):
+        command(context, line)  # type: ignore[arg-type]
+    assert (node.mean, node.title) == ([0.5, 0.25], "two words")

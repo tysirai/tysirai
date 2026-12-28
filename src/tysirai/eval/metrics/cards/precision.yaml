@@ -3,6 +3,10 @@ name: precision
 version: 2
 title: Precision
 definition: TP / (TP + FP) of the positive class 1; 0 for a zero denominator.
+formula: '\mathrm{Precision} = \frac{TP}{TP + FP}'
+symbols:
+  'TP': 'true positives of class 1'
+  'FP': 'false positives of class 1'
 families:
 - binary
 direction: higher

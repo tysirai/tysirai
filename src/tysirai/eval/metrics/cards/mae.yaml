@@ -3,6 +3,11 @@ name: mae
 version: 1
 title: Mean absolute error
 definition: Mean of |prediction - target| over the samples with a prediction.
+formula: '\mathrm{MAE} = \frac{1}{N} \sum_{i=1}^{N} |\hat{y}_i - y_i|'
+symbols:
+  'N': 'number of samples with a prediction'
+  '\hat{y}_i': 'prediction for sample i'
+  'y_i': 'target of sample i'
 families:
 - number
 direction: lower

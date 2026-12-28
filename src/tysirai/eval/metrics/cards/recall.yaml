@@ -3,6 +3,10 @@ name: recall
 version: 2
 title: Recall
 definition: TP / (TP + FN) of the positive class 1; 0 for a zero denominator.
+formula: '\mathrm{Recall} = \frac{TP}{TP + FN}'
+symbols:
+  'TP': 'true positives of class 1'
+  'FN': 'false negatives of class 1'
 families:
 - binary
 direction: higher

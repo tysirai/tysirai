@@ -830,13 +830,13 @@ class Protocol(_Strict):
     ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
         mean weighted by the number of samples (`<metric>_weighted`). Every dataset of the
-        group must be scored. A metric whose card scores a missing answer (`wrong`, `lowest`)
-        is weighted by all the samples of each dataset, since they are all in its value; any
-        other by the samples it scored (#717)."""
+        group must be scored. A metric whose card scores a missing answer (`wrong`, `worst`,
+        `lowest`) is weighted by all the samples of each dataset, since they are all in its
+        value; any other by the samples it scored (#717)."""
         from tysirai.eval.metrics.card import card_for
 
         def weight(score: Any, metric: str) -> int:
-            if card_for(self.family, metric).missing in ("wrong", "lowest"):
+            if card_for(self.family, metric).missing in ("wrong", "worst", "lowest"):
                 return int(getattr(score, "total", score.n))
             return int(score.n)
 

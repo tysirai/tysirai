@@ -3,6 +3,11 @@ name: f1
 version: 2
 title: F1 of the positive class
 definition: Harmonic mean of precision and recall of the positive class 1; 0 for a zero denominator.
+formula: 'F_1 = \frac{2\,TP}{2\,TP + FP + FN}'
+symbols:
+  'TP': 'true positives of class 1'
+  'FP': 'false positives of class 1'
+  'FN': 'false negatives of class 1'
 families:
 - binary
 direction: higher

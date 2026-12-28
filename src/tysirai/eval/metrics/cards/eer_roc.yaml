@@ -4,6 +4,12 @@ version: 2
 title: Equal error rate over the ROC points
 definition: As eer, over the operating points of the ROC curve with collinear points dropped, every trial
   counted.
+formula: '\mathrm{EER} = \frac{\mathrm{FAR}(t^*) + \mathrm{FRR}(t^*)}{2}, \quad t^* = \arg\min_{t \in T} |\mathrm{FAR}(t) - \mathrm{FRR}(t)|'
+symbols:
+  'T': 'thresholds of the points of the ROC curve, collinear points dropped'
+  't^*': 'threshold where the two rates are closest'
+  '\mathrm{FAR}(t)': 'share of the negative trials with a score of at least t'
+  '\mathrm{FRR}(t)': 'share of the positive trials with a score below t'
 families:
 - verification
 direction: lower

@@ -4,6 +4,12 @@ version: 1
 title: 1 - normalized edit distance
 definition: Mean of 1 - d / max(len(prediction), len(label)), d the Levenshtein distance, after the normalization
   of the protocol; two empty strings give 1.
+formula: '1 - \mathrm{NED} = \frac{1}{N} \sum_{i=1}^{N} \left(1 - \frac{d(\hat{t}_i, t_i)}{\max(|\hat{t}_i|, |t_i|)}\right)'
+symbols:
+  'N': 'number of samples'
+  '\hat{t}_i': 'normalized prediction for sample i'
+  't_i': 'normalized label of sample i'
+  'd': 'Levenshtein distance'
 families:
 - text
 direction: higher

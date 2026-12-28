@@ -56,8 +56,8 @@ Both metrics are computed on the normalized prediction and label.
 
 The average of a group is the unweighted mean over its datasets, as in the DTR study;
 `<metric>_weighted` gives the mean weighted by the number of samples. Both are fractions in
-[0, 1]. In every family, a metric whose card scores a missing answer (`missing: wrong` or
-`lowest`, [metrics](metrics.md)) weights each dataset by all its samples, and a metric that
+[0, 1]. In every family, a metric whose card scores a missing answer (`missing: wrong`,
+`worst` or `lowest`, [metrics](metrics.md)) weights each dataset by all its samples, and a metric that
 leaves missing answers out (`excluded`) by the samples it scored.
 
 The values are equal to those of the DTR study (`alnum` and `ned` of its `scripts/paper_data.py`)
@@ -265,7 +265,7 @@ binary:
   values: {zuo: left, you: right}
 ```
 
-A sample without a prediction is counted in `failures` and not scored. `by` names a layer of the dataset card, and every scored sample needs a value of it. Leaderboards do not rank binary metrics yet: a binary protocol gives runs, not a ranked board. Hand-computed cases and
+A sample without a prediction is counted in `failures` and scored as the [metric cards](metrics.md) say (`missing`): as an error. `by` names a layer of the dataset card, and every scored sample needs a value of it. Leaderboards do not rank binary metrics yet: a binary protocol gives runs, not a ranked board. Hand-computed cases and
 scikit-learn as the oracle are in `tests/unit/test_binary_metrics.py`.
 
 ## 12. Multi-label metrics
@@ -289,7 +289,7 @@ multilabel:
   classes: [Atelectasis, Cardiomegaly, Effusion]
 ```
 
-A score is a probability or a logit: the AUROC depends only on the order of the scores. A sample whose scores are not all finite is counted in `failures` and not scored. A multi-label protocol takes no prefix. Leaderboards do not rank multi-label metrics yet. Tests: `tests/unit/test_multilabel_protocol.py`.
+A score is a probability or a logit: the AUROC depends only on the order of the scores. A sample whose scores are not all finite is counted in `failures`; the AUROC gives it the worst scores for its labels, and the calibration metrics leave it out (`missing` of the [metric cards](metrics.md)). A multi-label protocol takes no prefix. Leaderboards do not rank multi-label metrics yet. Tests: `tests/unit/test_multilabel_protocol.py`.
 
 ## 13. `voice/kinship-matched@v1` and `voice/kinship-legacy@v1`
 
@@ -375,4 +375,4 @@ multiclass:
   classes: [ADI, BACK, DEB, LYM, MUC, MUS, NORM, STR, TUM]
 ```
 
-The scores must be probabilities: each in [0, 1], summing to 1 per sample (within 0.001). Logits are refused, never turned into probabilities, since the one-vs-rest AUROC of logits is not the AUROC of their softmax; a model that gives logits ends with a softmax node. A sample whose scores are not all finite is counted in `failures` and not scored. With the `multiclass` section, `accuracy` is a single-label metric, not the segmentation metric of the same name. A single-label protocol takes no prefix. A leaderboard ranks by `accuracy`, `balanced_accuracy`, `auroc` or `quadratic_kappa` ([leaderboards](leaderboards.md), section 4, item 11). Tests: `tests/unit/test_multiclass_protocol.py`.
+The scores must be probabilities: each in [0, 1], summing to 1 per sample (within 0.001). Logits are refused, never turned into probabilities, since the one-vs-rest AUROC of logits is not the AUROC of their softmax; a model that gives logits ends with a softmax node. A sample whose scores are not all finite is counted in `failures` and scored as the [metric cards](metrics.md) say (`missing`): a wrong class, or the worst answer for `quadratic_kappa` and `auroc`. With the `multiclass` section, `accuracy` is a single-label metric, not the segmentation metric of the same name. A single-label protocol takes no prefix. A leaderboard ranks by `accuracy`, `balanced_accuracy`, `auroc` or `quadratic_kappa` ([leaderboards](leaderboards.md), section 4, item 11). Tests: `tests/unit/test_multiclass_protocol.py`.

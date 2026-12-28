@@ -136,7 +136,8 @@ METHOD_NOTE = (
     "a row starts a group when it differs from the first row of the group before it"
     "; a dataset whose resample_unit is not sample is resampled by whole clusters of that unit; "
     "a sample without an answer is scored by the missing rule of its metric "
-    "card (wrong, lowest score, or excluded); a row that answers less than 95% of a dataset, "
+    "card (wrong, the worst answer, lowest score, or excluded); "
+    "a row that answers less than 95% of a dataset, "
     "or whose training data include a test dataset of the board (test_overlap), is shown but not "
     "ranked"
 )
@@ -741,7 +742,7 @@ def _multilabel_scores(
 ) -> tuple[list[list[str]], list[tuple[Any, ...]]]:
     """Sample ids and `(scores, labels, answered, column)` on each averaged dataset, in sample
     id order, scored again from the predictions; their mean must be the primary value.
-    `answered` marks the samples with a prediction (the others take the lowest score, as the
+    `answered` marks the samples with a prediction (the others take the worst scores, as the
     scorer gives them); `column` is the class of the metric (None: the mean)."""
     import numpy as np
 
@@ -764,10 +765,10 @@ def _multilabel_scores(
             ]
         )
         scores = np.array([p if ok else [0.0] * k for p, ok in zip(given, scored, strict=True)])
-        scores = fill_multilabel(scores, scored)
         labels = np.array(
             [[np.nan if v is None else v for v in r["label"]] for r in records], dtype=float
         )
+        scores = fill_multilabel(scores, labels, scored)
         parts.append((scores, labels, scored.astype(float), column))
     again = sum(float(_resampled_auroc(p, np.ones((1, len(p[0]))))[0]) for p in parts) / len(parts)
     if not abs(again - primary) <= 1e-9:
@@ -779,7 +780,7 @@ def _multilabel_scores(
 
 def _resampled_auroc(part: tuple[Any, ...], weights: Any) -> Any:
     """`auroc_mean` (or the AUROC of one class) on each resample of `weights`; a sample
-    without a prediction has the lowest score (`_multilabel_scores`), so every row is resampled
+    without a prediction has the worst scores (`_multilabel_scores`), so every row is resampled
     on the same images."""
     import numpy as np
 

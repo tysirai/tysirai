@@ -121,7 +121,8 @@ def test_scores_skip_failures_and_unscored_labels() -> None:
     kept = [i for i in range(40) if i != 2]
     truth = np.array([[np.nan if v is None else v for v in row] for row in given])
     filled = scores.copy()
-    filled[2] = scores[kept].min() - 1  # the failure takes the lowest score (decision 64)
+    low, high = scores[kept].min() - 1, scores[kept].max() + 1  # the worst for its labels (#839)
+    filled[2] = np.where(truth[2] == 1, low, high)
     want = class_aurocs(filled, truth)
     assert (found.n, found.total, found.failures) == (39, 40, 1)
     assert found.get("auroc_mean") == pytest.approx(want.mean())
@@ -135,6 +136,20 @@ def test_scores_skip_failures_and_unscored_labels() -> None:
         [[float("nan"), 0.3, 0.1]], [[1, 0, 1]], names=CLASSES, metrics=["auroc_mean"]
     )
     assert (nan.n, nan.failures) == (0, 1)
+
+
+def test_a_missing_answer_never_raises_an_auroc() -> None:
+    rng = np.random.default_rng(0)
+    metrics = ["auroc_mean", "auroc_red"]
+    for _ in range(50):
+        labels = rng.integers(0, 2, (30, 3)).astype(float)
+        labels[0, 1] = np.nan
+        given: list[Any] = rng.normal(0, 1, (30, 3)).tolist()
+        before = score_multilabel(given, labels, names=CLASSES, metrics=metrics, resamples=0)
+        given[int(rng.integers(30))] = None
+        after = score_multilabel(given, labels, names=CLASSES, metrics=metrics, resamples=0)
+        for m in metrics:
+            assert (after.get(m) or 0) <= (before.get(m) or 0) + 1e-12
 
 
 @register_node("multilabelprotocoltest.Tones@1")
@@ -347,10 +362,12 @@ def test_resampled_auroc_weights_count_samples_and_fill_failures() -> None:
     counts = rng.multinomial(30, np.full(30, 1 / 30), size=4).astype(float)
     scored = np.ones(30)
     scored[5] = 0  # a sample without a prediction
-    filled = fill_missing(scores, scored.astype(bool))  # as the build does
-    assert filled[5] == pytest.approx(np.nanmin(scores[scored == 1]) - 1)
-    huge = fill_missing(np.array([[-(2.0**54), 0.0], [0.0, 0.0]]), np.array([True, False]))
-    assert huge[1, 0] < -(2.0**54)  # strictly below, where 1 is lost
+    filled = fill_missing(scores, labels, scored.astype(bool))  # as the build does
+    low, high = np.nanmin(scores[scored == 1]) - 1, np.nanmax(scores[scored == 1]) + 1
+    assert filled[5] == pytest.approx(np.where(labels[5] == 1, low, high))
+    big = 2.0**54
+    huge = fill_missing(np.array([[-big, big], [0, 0]]), np.eye(2)[::-1], np.array([True, False]))
+    assert huge[1, 0] < -big and huge[1, 1] > big  # strictly outside, where 1 is lost
     for column in (None, 1):
         found = build._resampled_auroc((filled, labels, scored, column), counts)
         for value, w in zip(found, counts, strict=True):
@@ -403,3 +420,24 @@ def test_the_board_scores_a_missing_prediction_as_the_scorer() -> None:
     primary = want.values["auroc_mean"]
     assert primary is not None
     build._multilabel_scores("lab/a@v1", run, protocol, ["d"], "auroc_mean", primary)  # type: ignore[arg-type]
+
+
+def test_run_and_board_agree_with_missing_answers() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard import build
+
+    rng = np.random.default_rng(3)
+    labels = rng.integers(0, 2, (30, 3)).tolist()
+    given: list[Any] = rng.normal(0, 1, (30, 3)).tolist()
+    given[4] = given[11] = None
+    found = score_multilabel(given, labels, names=CLASSES, metrics=["auroc_mean"], resamples=0)
+    rows = [
+        {"sample_id": f"{i:02}", "prediction": p, "label": y}
+        for i, (p, y) in enumerate(zip(given, labels, strict=True))
+    ]
+    run = SimpleNamespace(id="r", predictions=lambda name: rows)
+    protocol = SimpleNamespace(multilabel=SimpleNamespace(classes=CLASSES))
+    # it raises when its value is not the one of the run
+    value = found.get("auroc_mean")
+    build._multilabel_scores("m", run, protocol, ["d"], "auroc_mean", value)  # type: ignore[arg-type]

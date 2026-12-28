@@ -3,6 +3,12 @@ name: pixel_specificity
 version: 1
 title: Pixel specificity, per image
 definition: (TN + s) / (TN + FP + s) over the pixels of each image, s = 1e-7, then the mean over the images.
+formula: '\mathrm{Specificity} = \frac{1}{N} \sum_{i=1}^{N} \frac{TN_i + s}{TN_i + FP_i + s}'
+symbols:
+  'N': 'number of images'
+  'TN_i': 'true negatives among the pixels of image i'
+  'FP_i': 'false positives among the pixels of image i'
+  's': 'smoothing term, 1e-7'
 families:
 - segmentation
 protocol_name: specificity

@@ -4,6 +4,11 @@ version: 1
 title: Exact match of an answer
 definition: Share of questions whose answer equals the label after lower case, collapsed spaces and removed
   punctuation at both ends; `_closed` and `_open` over the closed and the open questions.
+formula: '\mathrm{EM} = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}[\hat{a}_i = a_i]'
+symbols:
+  'N': 'number of questions of the part (all, closed or open)'
+  '\hat{a}_i': 'normalized answer to question i'
+  'a_i': 'normalized label of question i'
 families:
 - vqa
 pattern: exact_match(_closed|_open)?

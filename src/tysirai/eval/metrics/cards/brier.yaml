@@ -2,6 +2,12 @@ metric: metric/1
 name: brier
 title: Brier score
 definition: Mean over the samples of the sum over the classes of (probability - one-hot label)^2.
+formula: '\mathrm{BS} = \frac{1}{N} \sum_{i=1}^{N} \sum_{k=1}^{K} (p_{ik} - y_{ik})^2'
+symbols:
+  'N': 'number of samples'
+  'K': 'number of classes'
+  'p_{ik}': 'probability of class k for sample i'
+  'y_{ik}': '1 when class k is the label of sample i, else 0'
 families:
 - multiclass
 direction: lower

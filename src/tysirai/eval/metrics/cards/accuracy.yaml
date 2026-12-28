@@ -4,6 +4,11 @@ version: 2
 title: Accuracy
 definition: Share of samples whose predicted class is the label; for one probability per class, the predicted
   class is the one of the highest probability.
+formula: '\mathrm{Accuracy} = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}[\hat{y}_i = y_i]'
+symbols:
+  'N': 'number of samples'
+  '\hat{y}_i': 'predicted class of sample i'
+  'y_i': 'label of sample i'
 families:
 - binary
 - multiclass

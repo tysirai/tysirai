@@ -3,6 +3,12 @@ name: pooled_iou
 version: 1
 title: Intersection over union, pooled over the images
 definition: IoU from the sums of the pixel counts of all images, with the same s = 1e-7.
+formula: '\mathrm{IoU}_{\mathrm{pooled}} = \frac{\sum_i TP_i + s}{\sum_i TP_i + \sum_i FP_i + \sum_i FN_i + s}'
+symbols:
+  'TP_i': 'true positives among the pixels of image i'
+  'FP_i': 'false positives among the pixels of image i'
+  'FN_i': 'false negatives among the pixels of image i'
+  's': 'smoothing term, 1e-7'
 families:
 - segmentation
 direction: higher

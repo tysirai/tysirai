@@ -22,9 +22,30 @@ The board `brain-figshare` of the catalog ([leaderboards](../../reference/leader
 4. `test_overlap` is unknown for every row: the encoders name their pretraining data in words. No patient of fold 1 is in the training folds of the probes.
 5. Snapshots: `2026.1` (five rows), `2026.2` (eight: MedSigLIP and RadImageNet added), `2026.3` (nine: MedGemma 4B added).
 
-## 2. BDNeuro-MRI, external test
+## 2. Figshare, five folds
 
-The board `brain-bdneuro` ranks the same nine models on `brain/bdneuro@v1`, the 412 tumor images of BDNeuro-MRI that are no Figshare slice ([brain MRI](index.md), sections 2 and 7). No model was trained or tuned on BDNeuro. The Space shows it as its second board. The table gives snapshot `2026.1`; the results are in [Brain-BDNeuro-Leaderboard-results](https://huggingface.co/datasets/tysirai/Brain-BDNeuro-Leaderboard-results).
+The board [`brain-figshare-5fold`](https://github.com/tysirai/catalog/blob/main/boards/brain-figshare-5fold.yaml) ranks the same nine models by the mean of the balanced accuracy over the five folds of Figshare: 3,064 slices of 233 patients ([#785](https://github.com/tysirai/tysirai/issues/785)). The row of a probe is five models, `<encoder>-Figshare` for fold 1 and `<encoder>-Figshare-fold<k>` for folds 2 to 5, each trained on the four other folds. A zero-shot model is the same on every fold. The Space shows it as its second board. The table gives snapshot `2026.1`; the results are in [Brain-Figshare-5fold-Leaderboard-results](https://huggingface.co/datasets/tysirai/Brain-Figshare-5fold-Leaderboard-results).
+
+| Rank | Group | Model | Mean of the five folds | Fold 1 |
+|---|---|---|---|---|
+| 1 | 1 | MedSigLIP-448 probe | 94.52 (92.35 to 96.28) | 96.14 |
+| 2 | 2 | BiomedCLIP probe | 90.77 (88.29 to 92.80) | 92.86 |
+| 3 | 2 | ViT-L-IN21k probe | 90.72 (88.01 to 92.90) | 93.47 |
+| 4 | 2 | DINOv2-ViT-L probe | 89.22 (86.45 to 91.32) | 89.10 |
+| 5 | 3 | RadImageNet-ResNet50 probe | 87.02 (84.81 to 89.02) | 89.65 |
+| 6 | 3 | RAD-DINO probe | 87.01 (84.11 to 89.13) | 89.97 |
+| 7 | 4 | MedSigLIP zero-shot | 54.19 (52.00 to 56.15) | 54.28 |
+| 8 | 4 | BiomedCLIP zero-shot | 53.76 (50.35 to 56.97) | 59.93 |
+| 9 | 5 | MedGemma 4B zero-shot | 42.60 (40.12 to 45.20) | 46.04 |
+
+1. Fold 1 is the easiest fold for five of the six probes, and the order changes: RAD-DINO is fourth on fold 1 and last of the probes on five folds.
+2. The intervals resample the patients of each fold (1,000 resamples, seed 0). They cover the choice of the test patients, not the variation between trainings: the training sets of the folds share patients.
+3. Rank groups. The groups use the test over all pairs of rows ([leaderboards](../../reference/leaderboards.md), Section 4, item 13); the published groups of fold 1 (section 1) were made with the earlier rule, so the groups of the two boards are not compared.
+4. The file of the board has rows of several models, which TysirAI reads after v0.1.7.
+
+## 3. BDNeuro-MRI, external test
+
+The board `brain-bdneuro` ranks the same nine models on `brain/bdneuro@v1`, the 412 tumor images of BDNeuro-MRI that are no Figshare slice ([brain MRI](index.md), sections 2 and 7). No model was trained or tuned on BDNeuro. The Space shows it as its third board. The table gives snapshot `2026.1`; the results are in [Brain-BDNeuro-Leaderboard-results](https://huggingface.co/datasets/tysirai/Brain-BDNeuro-Leaderboard-results).
 
 | Rank | Group | Model | Balanced accuracy |
 |---|---|---|---|

@@ -4,6 +4,12 @@ title: Expected calibration error of one class
 definition: The probabilities of one class in 15 bins of equal width (bins (lo, hi], the first takes 0),
   over the samples whose label of that class is 0 or 1; the mean over the bins, weighted by their share,
   of |share of positive labels - mean probability|.
+formula: '\mathrm{ECE} = \sum_{m=1}^{15} \frac{|B_m|}{N} \left|\mathrm{pos}(B_m) - \mathrm{conf}(B_m)\right|'
+symbols:
+  'N': 'number of samples whose label of the class is 0 or 1'
+  'B_m': 'samples whose probability of the class is in bin m, ((m - 1) / 15, m / 15]'
+  '\mathrm{pos}(B_m)': 'share of the samples of the bin whose label of the class is 1'
+  '\mathrm{conf}(B_m)': 'mean probability of the class over the samples of the bin'
 families:
 - multilabel
 pattern: ece_(?!mean$)[a-z0-9_]+
