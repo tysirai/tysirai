@@ -471,10 +471,11 @@ def data_overlap(
             table.add_row(escape(where), str(report[side]["n"]), str(closest))
     console.print(table)
     for level, meaning in ((1, "the same pixels"), (2, "likely copies, to look at")):
-        pairs = [p for p in report["pairs"] if p["level"] == level]
-        found = len({p["left"] for p in pairs})
-        console.print(f"level {level}, {meaning}: {len(pairs)} pairs, {found} left images")
-    console.print(f"written to {escape(str(out))}")
+        found = report["pairs"][str(level)]
+        console.print(
+            f"level {level}, {meaning}: {found['pairs']} pairs, {found['left']} left images"
+        )
+    console.print(f"written to {escape(report['out'])}")
 
 
 @data_app.command("list")

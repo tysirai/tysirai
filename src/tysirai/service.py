@@ -673,7 +673,7 @@ def data_scan(paths: Sequence[Path] = (), verify: bool = False) -> dict[str, Any
 
 def _dataset_split(text: str) -> tuple[str, str]:
     """`NAME@VERSION:SPLIT` as the dataset and its split."""
-    name, _, split = text.rpartition(":")
+    name, _, split = text.rpartition(":") if isinstance(text, str) else ("", "", "")
     if not name or not split:
         raise UsageError(f"{text!r}: expected DATASET:SPLIT, e.g. tysirai/IC13-STR@v1:test")
     return name, split
@@ -684,7 +684,8 @@ def data_overlap(
 ) -> dict[str, Any]:
     """Compare the images of two local splits (`DATASET:SPLIT`) by content and write the
     `overlap/1` report into the new file `out` (`tysirai.data.overlap`). `control` is a split known
-    to hold no copy."""
+    to hold no copy. Returns the report with the pairs counted by level: they can be many, and the
+    result of a job is read with the list of jobs."""
     from tysirai.catalog.cards import CardError
     from tysirai.catalog.scanner import ScanError
     from tysirai.catalog.source import CatalogUnavailableError
@@ -696,7 +697,7 @@ def data_overlap(
     out = Path(out)
     first, second = _dataset_split(left), _dataset_split(right)
     third = None if control is None else _dataset_split(control)
-    if not 0 <= max_distance <= 64:
+    if type(max_distance) is not int or not 0 <= max_distance <= 64:  # HTTP passes any JSON
         raise UsageError("max_distance is a number of bits, 0 to 64")
     if out.exists():  # it may hold a review
         raise UsageError(f"{out} exists; give a new file")
@@ -707,8 +708,12 @@ def data_overlap(
     with _raised(usage=(RefError,), failed=failed):
         report = compare_splits(*first, *second, control=third, max_distance=max_distance)
         out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
-    return report
+        text = json.dumps(report, indent=2) + "\n"
+        with open(out, "x", encoding="utf-8", newline="\n") as file:  # not one made meanwhile
+            file.write(text)
+    pairs = {str(level): [p for p in report["pairs"] if p["level"] == level] for level in (1, 2)}
+    found = {k: {"pairs": len(v), "left": len({p["left"] for p in v})} for k, v in pairs.items()}
+    return {**report, "pairs": found, "out": str(out)}
 
 
 def data_list() -> list[dict[str, Any]]:

@@ -72,9 +72,9 @@ def hash_images(samples: Iterable[tuple[str, Any]]) -> Hashes:
         pixels.append(digest.hexdigest())
         small = image.convert("L").resize((32, 32), Image.Resampling.LANCZOS)  # the size of pHash
         bits = [imagehash.phash(small if f is None else small.transpose(f)).hash for f in flips]
-        turns.append(np.stack(bits).reshape(TURNS, BITS))
-    stacked = np.stack(turns) if turns else np.zeros((0, TURNS, BITS), dtype=bool)
-    return Hashes(ids, pixels, np.where(stacked, 1, -1).astype(np.int8))
+        turns.append(np.stack(bits).reshape(TURNS, BITS).astype(np.int8) * 2 - 1)
+    stacked = np.stack(turns) if turns else np.zeros((0, TURNS, BITS), dtype=np.int8)
+    return Hashes(ids, pixels, stacked)
 
 
 def _distances(left: Hashes, right: Hashes) -> Iterable[tuple[int, np.ndarray]]:
@@ -83,7 +83,9 @@ def _distances(left: Hashes, right: Hashes) -> Iterable[tuple[int, np.ndarray]]:
     for start in range(0, len(left.ids), BLOCK):
         part = left.turns[start : start + BLOCK].astype(np.float32)
         # two rows of -1 and 1 that differ in d bits have the product 64 - 2 d
-        best = np.max([part[:, t] @ plain for t in range(TURNS)], axis=0)
+        best = part[:, 0] @ plain
+        for t in range(1, TURNS):  # one table at a time: a table is BLOCK x N
+            np.maximum(best, part[:, t] @ plain, out=best)
         yield start, ((BITS - best) / 2).astype(np.int16)
 
 
@@ -103,12 +105,25 @@ def compare(
     for start, table in _distances(left, right):
         nearest += np.bincount(table.min(axis=1), minlength=BITS + 1)
         for i, distances in enumerate(table, start):
-            exact = same.get(left.pixels[i], [])
+            exact = set(same.get(left.pixels[i], []))
             for j in sorted({*exact, *np.flatnonzero(distances <= max_distance).tolist()}):
                 level = 1 if j in exact else 2
                 pair = {"left": left.ids[i], "right": right.ids[j], "level": level}
                 pairs.append(pair | {"distance": int(distances[j])})
-    return pairs, {str(d): int(n) for d, n in enumerate(nearest) if n}
+    return pairs, _counts(nearest)
+
+
+def _counts(nearest: np.ndarray) -> dict[str, int]:
+    return {str(d): int(n) for d, n in enumerate(nearest) if n}
+
+
+def _nearest(left: Hashes, right: Hashes) -> dict[str, int]:
+    """How many left images have their closest right image at each distance."""
+    nearest = np.zeros(BITS + 1, dtype=int)
+    if right.ids:
+        for _, table in _distances(left, right):
+            nearest += np.bincount(table.min(axis=1), minlength=BITS + 1)
+    return _counts(nearest)
 
 
 def compare_splits(
@@ -137,11 +152,13 @@ def compare_splits(
     if control is not None:
         third = _read(*control)
         report["control"] = third[0]
-        report["nearest"]["control"] = compare(third[1], second[1], 0)[1]
+        report["nearest"]["control"] = _nearest(third[1], second[1])
     return report
 
 
 def _read(name: str, split: str) -> tuple[dict[str, Any], Hashes]:
+    import datasets
+
     from tysirai.catalog.scanner import Registry
     from tysirai.data.loaders import read_split, resolve_split
 
@@ -152,6 +169,7 @@ def _read(name: str, split: str) -> tuple[dict[str, Any], Hashes]:
     if len(fields) != 1:
         raise ValueError(f"{name}: comparing needs one image per sample, the card has {fields}")
     data = read_split(source, registry).select_columns(["sample_id", fields[0]])
+    data = data.cast_column(fields[0], datasets.Image())  # a parquet copy can hold plain bytes
     hashes = hash_images((row["sample_id"], row[fields[0]]) for row in data)
     head = {"dataset": f"{card.name}@{card.version}", "split": split, "n": len(hashes.ids)}
     return head | {"card_sha256": canonical_hash(card.model_dump(mode="json"))}, hashes

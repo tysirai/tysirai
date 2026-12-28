@@ -12,6 +12,8 @@ import pytest
 pytest.importorskip("imagehash")
 from PIL import Image
 
+from tysirai import service
+from tysirai.data import overlap
 from tysirai.data.overlap import Hashes, compare, compare_splits, hash_images
 
 
@@ -126,6 +128,25 @@ def test_report_of_two_splits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert done.exit_code == 0, done.output
     assert "level 1, the same pixels: 1 pairs, 1 left images" in done.output
     assert json.loads(out.read_text(encoding="utf-8")) == report
+    assert service.data_overlap(f"{name}:test", f"{name}:train", tmp_path / "2.json")["pairs"] == {
+        "1": {"pairs": 1, "left": 1},
+        "2": {"pairs": 0, "left": 0},
+    }
+    for wrong in ({"left": None}, {"max_distance": "4"}, {"max_distance": True}):
+        good = {"left": f"{name}:test", "right": f"{name}:train", "out": tmp_path / "4.json"}
+        with pytest.raises(service.UsageError):
+            service.data_overlap(**{**good, **wrong})
+    compared = overlap.compare_splits
+
+    def slow(*args, **kwargs):  # another run writes the report meanwhile
+        (tmp_path / "3.json").write_text("reviewed", encoding="utf-8")
+        return compared(*args, **kwargs)
+
+    monkeypatch.setattr(overlap, "compare_splits", slow)
+    with pytest.raises(service.ServiceError):
+        service.data_overlap(f"{name}:test", f"{name}:train", tmp_path / "3.json")
+    assert (tmp_path / "3.json").read_text(encoding="utf-8") == "reviewed"
+    monkeypatch.setattr(overlap, "compare_splits", compared)
     again = CliRunner().invoke(app, [*args, "--out", str(out)])  # it may hold a review
     assert again.exit_code == 2 and "exists" in again.output
     wrong = CliRunner().invoke(app, ["data", "overlap", name, name, "--out", str(tmp_path / "x")])
