@@ -62,6 +62,7 @@ from typing import Any, overload
 import numpy as np
 import torch
 
+from tysirai.catalog.names import known_names
 from tysirai.catalog.scanner import Registry, ScanError, verify_files
 from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.source import in_use as catalog_in_use
@@ -633,9 +634,10 @@ def _trained_on(model: GraphModel) -> list[dict[str, Any]] | None:
 
 
 def _same_data(item: dict[str, Any], tested: Any) -> bool:
-    """The training split `item` is of the tested card, in its version when it names one."""
-    base, _, version = item["dataset"].partition("@")
-    return bool(base == tested.name and (not version or version == tested.version))
+    """The training split `item` is of the tested card, under any of its names (#891), in a
+    version with the same samples when it names one."""
+    names, ref = known_names(), f"{tested.name}@{tested.version}"
+    return (names.same_version if "@" in item["dataset"] else names.same)(item["dataset"], ref)
 
 
 def _check_training_data(
@@ -646,6 +648,7 @@ def _check_training_data(
     a card, so an official part is the set of the ids of its split."""
     from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 
+    names, tested = known_names(), f"{srcs[0].card.name}@{srcs[0].card.version}"
     card = getattr(model, "card", None)
     for local in _trained_on(model) or []:
         # a whole split of the tested card: every scored sample of that split was trained on
@@ -659,7 +662,7 @@ def _check_training_data(
     for item in used if isinstance(used, list) else []:
         if item.benchmark is None or item.part is None:
             continue
-        if item.dataset.split("@")[0] != srcs[0].card.name:
+        if not names.same(item.dataset, tested):
             continue  # another dataset: its benchmark is not needed
         try:
             benchmark = load_benchmark(item.benchmark)
@@ -668,7 +671,7 @@ def _check_training_data(
                 f"{entry.name}: the model was trained on {item.benchmark}, part {item.part}, "
                 f"which this catalog does not have; run `tysirai catalog refresh` ({exc})"
             ) from exc
-        if f"{srcs[0].card.name}@{srcs[0].card.version}" != benchmark.dataset:
+        if not names.same_version(tested, benchmark.dataset):
             continue
         part = benchmark.part(item.part, item.fold or 0)
         card_, variant = srcs[0].card, srcs[0].copy.variant
@@ -736,6 +739,12 @@ def _leak_check(
     card = getattr(model, "card", None)
     used = None if card is None else card.lineage.training_data
     tested = srcs[0].card
+    names, ref = known_names(), f"{tested.name}@{tested.version}"
+
+    def other(dataset: str) -> str:
+        source = " with a source in common" if names.related(dataset, ref) else ""
+        return f"trained on {dataset}, another dataset{source}"
+
     reasons = []
     local, record = _trained_on(model), _training_record(model) or {}
     chosen = [
@@ -748,15 +757,13 @@ def _leak_check(
     for split in local or []:  # ids are unique in a card, so another split shares no sample
         if "@" not in split["dataset"]:  # the version that was read is not in the record
             reasons.append(f"trained on {split['dataset']}, without a version")
-        elif split["dataset"].partition("@")[0] != tested.name:
+        elif not names.same(split["dataset"], ref):
             known = "its samples are not compared"
             if split["ids"] is None:  # the ids of a part of a split are not in the record
                 known = compared.reason(split["dataset"], split["split"])
-            reasons.append(f"trained on {split['dataset']}, another dataset: {known}")
+            reasons.append(f"{other(split['dataset'])}: {known}")
         elif not _same_data(split, tested):
-            reasons.append(
-                f"trained on {split['dataset']}; the test is on {tested.name}@{tested.version}"
-            )
+            reasons.append(f"trained on {split['dataset']}; the test is on {ref}")
         elif split["ids"] is not None and any(s.split == split["split"] for s in srcs):
             reasons.append(
                 f"trained on a part of split {split['split']} chosen by an ids file: its "
@@ -767,9 +774,9 @@ def _leak_check(
     elif card is not None and not isinstance(used, list):
         reasons.append("the card says its training data is undisclosed")
     for item in used if isinstance(used, list) else []:
-        if item.dataset.split("@")[0] != tested.name:
+        if not names.same(item.dataset, ref):
             known = _known_of_part(item, compared)
-            reasons.append(f"trained on {item.dataset}, another dataset: {known}")
+            reasons.append(f"{other(item.dataset)}: {known}")
         elif item.benchmark is None or item.part is None:
             reasons.append(f"trained on {item.dataset} without a benchmark part")
         else:
@@ -778,11 +785,11 @@ def _leak_check(
             except BenchmarkError:  # _check_training_data refuses the run
                 continue
             # shortcut: no comparison across versions by sample ids; add it when a card needs it
-            if "@" in item.dataset and item.dataset != benchmark.dataset:
+            if "@" in item.dataset and not names.same_version(item.dataset, benchmark.dataset):
                 reasons.append(
                     f"trained on {item.dataset}; {benchmark.ref} is on {benchmark.dataset}"
                 )
-            elif f"{tested.name}@{tested.version}" != benchmark.dataset:
+            elif not names.same_version(ref, benchmark.dataset):
                 reasons.append(f"part {item.part} of {benchmark.ref} is on {benchmark.dataset}")
             else:
                 official = benchmark.part(item.part, item.fold or 0).official
@@ -810,7 +817,7 @@ def _known_of_part(item: Any, compared: Compared) -> str:
         ids = set(benchmark.file_ids(part)) if part.official is None else None
     except BenchmarkError:  # the benchmark of another dataset may be missing here
         return unknown
-    if "@" in item.dataset and item.dataset != benchmark.dataset:
+    if "@" in item.dataset and not known_names().same_version(item.dataset, benchmark.dataset):
         return unknown
     return compared.reason(benchmark.dataset, part.official, ids)
 

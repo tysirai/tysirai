@@ -27,7 +27,7 @@ from typing import Annotated, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-__all__ = ["NAMES_FILE", "Names", "NamesError", "load_names"]
+__all__ = ["NAMES_FILE", "Names", "NamesError", "known_names", "load_names"]
 
 NAMES_FILE = "names.yaml"
 
@@ -111,6 +111,17 @@ def load_names(root: Path | None = None) -> Names:
     except FileNotFoundError:
         return Names()
     return _read(path, stat.st_mtime_ns, stat.st_size)
+
+
+def known_names() -> Names:
+    """The names of the core catalog; none when it cannot be fetched, so that work on datasets
+    that were not renamed needs no network."""
+    from tysirai.catalog.source import CatalogUnavailableError
+
+    try:
+        return load_names()
+    except CatalogUnavailableError:
+        return Names()
 
 
 @lru_cache(maxsize=8)

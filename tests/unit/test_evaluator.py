@@ -6,6 +6,7 @@ import copy
 import json
 import shutil
 import sys
+import uuid
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,12 +21,14 @@ from typer.testing import CliRunner
 
 from tysirai.catalog import benchmarks
 from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.names import Names
 from tysirai.catalog.scanner import Registry, scan
 from tysirai.cli.main import app
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, Text
+from tysirai.eval import evaluator
 from tysirai.eval.evaluator import EvaluationError, evaluate, model_identity
 from tysirai.eval.protocol import Protocol, ProtocolError
 from tysirai.hosts.integrity import sha256_file
@@ -879,6 +882,47 @@ def test_evaluator_refuses_a_test_on_training_samples(
     made = run(env)
     assert made.metrics["datasets"]["A"]["n"] == 4
     assert made.record["leak_check"] == {"A": {"status": "checked"}, "B": {"status": "checked"}}
+
+
+def test_the_leak_check_knows_the_other_names_of_a_dataset(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, write_benchmark: Any
+) -> None:
+    root = env["tmp"] / "core"
+    monkeypatch.setattr(benchmarks, "core_root", lambda: root)
+    table = Names(
+        renamed={"lab/Toy-Age": "lab/Toy-STR"},
+        same_samples={"lab/Toy-STR": [["v1", "v2"]]},
+        derived_from={"lab/Crops": ["lab/Toy-STR"]},
+    )
+    monkeypatch.setattr(evaluator, "known_names", lambda: table)
+
+    def check() -> dict[str, Any]:  # in a new store: a reused run keeps its first record
+        store = RunStore(env["tmp"] / uuid.uuid4().hex)
+        return dict(run(env, store=store).record["leak_check"]["A"])
+
+    # the old name, and a version that differs in its labels only
+    for name in ("lab/Toy-Age", "lab/Toy-Age@v1", "lab/Toy-STR@v2"):
+        env["model"].card = model_card(name, benchmark="toy/split@v1", part="train")
+        write_benchmark(root, ["a/1", "a/3"])
+        with pytest.raises(EvaluationError, match=r"A: 2 test samples .* for example a/1"):
+            check()
+        write_benchmark(root, ["c/0"])  # samples of no tested split
+        assert check() == {"status": "checked"}, name
+    env["model"].card = model_card("lab/Toy-Age@v3", benchmark="toy/split@v1", part="train")
+    (reason,) = check()["reasons"]
+    assert "trained on lab/Toy-Age@v3; toy/split@v1 is on lab/Toy-STR@v1" in reason
+    env["model"].card = model_card("lab/Crops@v1")
+    (reason,) = check()["reasons"]
+    assert "lab/Crops@v1, another dataset with a source in common: its samples" in reason
+
+    env["model"].card = None
+    folder = env["tmp"] / "trained"
+    folder.mkdir()
+    env["model"].loaded_from = "file://" + folder.as_posix()
+    data = [{"dataset": "lab/Toy-Age@v1", "split": "a", "ids": None}]
+    (folder / "training.json").write_text(json.dumps({"data": data}), encoding="utf-8")
+    with pytest.raises(EvaluationError, match="split a is the training data of the model"):
+        check()
 
 
 def test_protocol_benchmark_field(
