@@ -260,7 +260,9 @@ def _train(
         attempt.start(out, code())  # the code of each attempt (#697) and its end (#736)
 
     torch.manual_seed(recipe.seed)
-    restoring = resume and checkpoint.latest(ckpt_dir) is not None
+    checkpoints = checkpoint.newest_first(ckpt_dir) if resume else []
+    _same_checkpoints([c.name for c in checkpoints], world)
+    restoring = bool(checkpoints)
     # a resumed run takes its weights from its checkpoint: the pretrained file is not needed,
     # unless the checkpoints hold the adapter weights only. The main process fetches it first;
     # the others then read it from the cache
@@ -297,7 +299,7 @@ def _train(
         os.replace(part, graph)
     lists = _read_ids(recipe, data, val_data)  # read once: the bytes hashed are those used
     ids = {k: hashlib.sha256(v).hexdigest() for k, v in lists.items()}
-    _check_ids(out / "ids.json", ids, resume and checkpoint.latest(ckpt_dir) is not None, main)
+    _check_ids(out / "ids.json", ids, restoring, main)
     if data is not None and main:  # no name to record for the leak check, also after a resume
         (out / "data-in-code").touch()
     (input_name,) = _single_input(model)
@@ -369,20 +371,17 @@ def _train(
 
     step = 0
     log, val_log = out / "log.jsonl", out / "val.jsonl"
-    if resume and (checkpoints := checkpoint.newest_first(ckpt_dir)):
-        for last in checkpoints:  # a damaged checkpoint gives way to the one before
-            try:
-                step = checkpoint.load(
-                    last, inner, optimizer, schedule, accelerator.scaler, process=rank,
-                    count=world, sharded=model if fsdp else None, strict=kept is None,
-                )  # fmt: skip
-                break
-            except checkpoint.DamagedCheckpointError as exc:
-                say(f"checkpoint {exc}; taking the one before")
-        else:
-            raise TrainingError(
-                f"resume: no checkpoint of {ckpt_dir} can be read; remove them to start again"
-            )
+    if restoring:
+        last, content, damaged = _read_newest(checkpoints, world, say)
+        with accelerator.main_process_first():  # the others: for a folder that is not shared
+            for bad in damaged:
+                if bad.is_dir():
+                    checkpoint.set_aside(bad)
+        step = checkpoint.load(
+            last, inner, optimizer, schedule, accelerator.scaler, process=rank, count=world,
+            sharded=model if fsdp else None, strict=kept is None, content=content,
+        )  # fmt: skip
+        del content
         if main:
             _cut_log(log, step)
             _cut_val(val_log, step)
@@ -1388,6 +1387,63 @@ def _copy_nodes(source: Executor, target: Executor) -> None:
     for name in target.keys:
         if name in source.keys:
             target.node(name).load_state_dict(source.node(name).state_dict())
+
+
+def _from_each(value: Any, world: int) -> list[Any]:
+    """`value` of each process of the run, by process index. Every process must call it."""
+    if world == 1:
+        return [value]
+    from accelerate.utils import gather_object
+
+    return list(gather_object([value]))
+
+
+def _same_checkpoints(names: list[str], world: int) -> None:
+    """Refuse a resume whose processes see different checkpoints (newest first): each would go
+    on from its own step."""
+    every = _from_each(names, world)
+    if any(other != every[0] for other in every):
+        seen = "; ".join(
+            f"process {i}: {len(found)}, the newest {found[0]}" if found else f"process {i}: none"
+            for i, found in enumerate(every)
+        )
+        raise TrainingError(
+            f"resume: the processes see different checkpoints ({seen}); without a shared folder, "
+            "copy the run folder of the main process to every machine first"
+        )
+
+
+def _read_newest(
+    checkpoints: list[Path], world: int, say: Callable[[str], None]
+) -> tuple[Path, tuple[dict[str, Any], dict[str, Any]], list[Path]]:
+    """The newest checkpoint that every process can read, with its content, and the damaged ones
+    passed over: one damaged for a process is passed over by all. An error that is not damage (the
+    disk, the memory) stops the resume: the checkpoint may be good."""
+    problems: list[str] = []
+    for i, last in enumerate(checkpoints):
+        content, damage, failure = None, None, None
+        try:
+            content = checkpoint.read(last)
+        except checkpoint.DamagedCheckpointError as exc:
+            damage = str(exc)
+        except Exception as exc:  # told to the other processes first: they would wait
+            failure = exc
+        every = _from_each((damage, failure and f"{type(failure).__name__}: {failure}"), world)
+        if failure is not None:
+            raise failure
+        for process, (_, error) in enumerate(every):
+            if error:
+                raise TrainingError(f"resume: process {process} cannot read {last.name}: {error}")
+        found = [(process, text) for process, (text, _) in enumerate(every) if text]
+        if not found and content is not None:
+            return last, content, checkpoints[:i]
+        process, text = found[0]
+        problems.append(text if world == 1 else f"{text} (process {process})")
+        say(f"checkpoint {problems[-1]}; taking the one before")
+    raise TrainingError(
+        f"resume: every checkpoint of {checkpoints[0].parent} is damaged: {'; '.join(problems)}. "
+        "Restore one of them from a copy, or train in another folder"
+    )
 
 
 def _cut_log(log: Path, step: int) -> None:
