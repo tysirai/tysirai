@@ -3,7 +3,7 @@ fidelity set.
 
 A change of the core or of a node that changes an output of a published model fails here.
 The models are downloaded, so the test runs only with `TYSIRAI_ZOO=1` (the `zoo` job of CI,
-which keeps the downloads in its cache). It runs on CPU: the fidelity sets were made on CPU.
+which caches the files from GitHub only). It runs on CPU: the fidelity sets were made on CPU.
 VLMs are skipped: their weights are several gigabytes and their fidelity sets were made on a
 GPU, so they are checked on the lab GPU server. Rebuild models are skipped: their weights are not
 published, so CI has none to check. Models whose graph loads weights from a gated repository

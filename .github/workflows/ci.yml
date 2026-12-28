@@ -137,7 +137,7 @@ jobs:
   zoo:
     name: Zoo (published models against their fidelity sets)
     runs-on: ubuntu-latest
-    timeout-minutes: 25  # the cache restore alone takes about 4 minutes
+    timeout-minutes: 25  # every run downloads the models of the Hub
     env:
       TYSIRAI_ZOO: "1"
       TYSIRAI_CACHE: ${{ github.workspace }}/.zoo-cache
@@ -152,9 +152,11 @@ jobs:
       - run: uv sync --extra dev --extra vision --extra data --extra text --extra vlm --extra face --extra tracking --extra cxr --frozen
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
-          path: .zoo-cache
-          key: zoo-${{ hashFiles('catalog/boards/*.yaml', 'tests/zoo/**') }}  # the models of the boards
-          restore-keys: zoo-  # a changed board starts from the last cache, not from nothing
+          # the files from GitHub only: with the models of the Hub it is 16 GB, over the limit of
+          # the repository, so it was never there for the next run
+          path: .zoo-cache/external
+          key: zoo-external-${{ hashFiles('catalog/boards/*.yaml', 'tests/zoo/**') }}
+          restore-keys: zoo-external-  # a changed board starts from the last cache
       - run: uv run pytest tests/zoo -p no:cacheprovider
 
   action:
