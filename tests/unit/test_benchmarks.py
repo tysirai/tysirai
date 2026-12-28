@@ -108,11 +108,12 @@ def test_the_trainer_and_the_probe_refuse_a_validation_on_a_test_part(
         ("tysirai/Union14M-L-STR@v1", "benchmark_curve", "str/benchmark@v1"),
         ("tysirai/COCO-Text-V2-STR", "valid", "str/benchmark@v1"),  # any version
         ("tysirai/ImageNet-1K@latest", "valid", "cls/imagenet-1k@v1"),
-        ("tysirai/WIDER-FACE-Detection@v1", "val", "face/wider@v1"),
-        ("tysirai/BDNeuro-Brain-Tumor-Cls@v1", "all", "brain/bdneuro@v1"),
-        ("tysirai/FG-NET-Age@v1", "all", "age/fg-net@v1"),
-        ("tysirai/AgeDB-Age@v1", "folder4", "age/agedb@v2"),
-        ("tysirai/UTKFace-Age@v1", "folder4", "age/utkface@v2"),
+        ("tysirai/WIDER-FACE@v1", "val", "face/wider@v1"),
+        ("tysirai/BDNeuro-Brain-Tumor@v1", "all", "brain/bdneuro@v1"),
+        ("tysirai/FG-NET@v1", "all", "age/fg-net@v1"),
+        ("tysirai/AgeDB@v1", "folder4", "age/agedb@v2"),
+        ("tysirai/UTKFace@v1", "folder4", "age/utkface@v2"),
+        ("tysirai/UTKFace-Age@v1", "folder4", "age/utkface@v2"),  # the name before #891
     ],
 )
 def test_a_validation_split_that_a_protocol_scores_is_refused(

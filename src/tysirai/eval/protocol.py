@@ -949,15 +949,16 @@ def protocol_path(name: str, root: Path | None = None) -> Path:
 def scored_by(dataset: str, split: str) -> list[str]:
     """The protocols of the core catalog that score the split `split` of `dataset` (`name` or
     `name@version`), so that nothing is chosen on it."""
+    from tysirai.catalog.names import load_names
     from tysirai.hosts.names import LATEST
 
-    name, _, version = dataset.partition("@")
+    names = load_names()
+    any_version = dataset.partition("@")[2] in ("", LATEST)
     found = []
     for path in sorted((core_root() / "protocols").glob("*/*.yaml")):
         protocol = Protocol.load(path)
         for entry in protocol.datasets:
-            on, _, on_version = entry.dataset.partition("@")
-            same = on == name and (version in ("", LATEST) or version == on_version)
+            same = (names.same if any_version else names.same_version)(dataset, entry.dataset)
             if same and split in entry.splits:
                 found.append(protocol.ref)
                 break
