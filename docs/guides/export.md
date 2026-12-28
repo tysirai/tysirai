@@ -30,7 +30,7 @@ The export runs the graph on the inputs of the fidelity set with the network rep
 1. labels and text must be equal;
 2. floating-point outputs must agree within the tolerance of the card, or within `--atol` and `--rtol` (1e-4 by default), whichever is larger.
 
-When an output differs, nothing is written and the command exits with 1, naming the outputs. `tysirai-export.json` keeps the check: the samples, the tolerance, the largest difference of each output of the network and the result of each output of the graph.
+The first sample is also run alone, since a network may treat a batch of one apart. When an output differs, nothing is written and the command exits with 1, naming the outputs. `tysirai-export.json` keeps the check: the samples, the tolerance, the largest difference of each output of the network and the result of each output of the graph.
 
 ## 3. TensorFlow Lite
 

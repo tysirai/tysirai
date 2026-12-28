@@ -421,3 +421,31 @@ def test_an_exported_file_is_timed_on_the_cpu_only(exported: Path) -> None:
 
     with pytest.raises(evaluator.EvaluationError, match="runs on the CPU"):
         benchmark_latency(f"file://{exported}", device="cuda")
+
+
+def test_a_file_that_fails_on_one_sample_alone_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The trace covers batches of 2 and more, so a batch of 1 is checked apart."""
+    folder = published(tmp_path)
+    run = ort.InferenceSession.run
+
+    def wrong(self: Any, names: Any, feed: Any) -> list:
+        sign = -1 if len(feed["input"]) == 1 else 1
+        return [sign * out for out in run(self, names, feed)]
+
+    monkeypatch.setattr(ort.InferenceSession, "run", wrong)
+    with pytest.raises(ExportError, match="changes the outputs"):
+        export(f"file://{folder}", tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_calibration_images_are_batches_of_one(tmp_path: Path) -> None:
+    from PIL import Image
+
+    model = GraphModel(document())
+    cut = find_cut(model.graph, model.executor)
+    rows = [{"image": Image.new("RGB", (5, 4), (1, 2, 3))}]
+    (pixels,) = export_module._pixels(model, cut, rows)
+    assert pixels.shape == (1, 3, 4, 5)  # one tensor, not a list: some processors need it
+    assert pixels[0, :, 0, 0].tolist() == [2, 4, 6]  # through the node before the network
