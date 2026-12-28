@@ -688,7 +688,7 @@ def _check_training_data(
         if part.official is None:
             trained = set(benchmark.file_ids(part))
         elif part.official in card_.variants[variant].splits:
-            trained = set(split_ids(card_, variant, part.official))
+            trained = set(split_ids(card_, srcs[0].copy, part.official))
         else:  # the variant read has no file of that split, so no scored sample is in it
             continue
         leaked = [i for i in ids if i in trained]

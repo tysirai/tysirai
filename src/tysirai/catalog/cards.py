@@ -198,7 +198,7 @@ class ClusterList:
 
 
 class ArraySpec(_Strict):
-    """What a medium of type `array` stores, one array per sample."""
+    """What a medium of type `array` or `point-cloud` stores, one array per sample."""
 
     shape: list[Annotated[int, Field(gt=0)] | None] = Field(min_length=1)
     """The size of each axis, null for an axis whose size differs between samples."""
@@ -212,9 +212,28 @@ class ArraySpec(_Strict):
     """Unit of the scaled values, for example `m`."""
     missing: Literal["nan"] | Annotated[float, Field(allow_inf_nan=False)] | None = None
     """The stored value that means "no value"; it is not scaled."""
+    fields: dict[NonEmpty, NonEmpty | None] | None = Field(default=None, min_length=1)
+    """Name of each entry of the last axis, in order, to its unit or null: `{x: m, y: m, z: m,
+    reflectance: null}` for a lidar scan."""
+
+    @model_serializer(mode="wrap")
+    def _without_no_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.fields is None:  # the hash of a card is in the id of every run
+            data.pop("fields", None)
+        else:  # also where the empty values of a card are left out: null is "no unit"
+            data["fields"] = dict(self.fields)
+        return data
 
     @model_validator(mode="after")
     def _check(self) -> ArraySpec:
+        if self.fields is not None:
+            if self.shape[-1] != len(self.fields):
+                raise _Problems(
+                    [f"fields: {len(self.fields)} names, the last axis has {self.shape[-1]}"]
+                )
+            if self.unit is not None:
+                raise _Problems(["unit: each of the fields has its own"])
         if self.missing is None:
             return self
         if self.stored.startswith("float"):
@@ -246,7 +265,8 @@ class Samples(_Strict):
     cluster: Cluster | None = None
     """The unit whose samples are not independent; board intervals resample whole clusters."""
     arrays: dict[str, ArraySpec] = Field(default_factory=dict)
-    """Medium name to its description, for each medium of type `array`."""
+    """Medium name to its description, for each medium of type `array`, and for each
+    `point-cloud` that a variant has."""
 
     @model_serializer(mode="wrap")
     def _without_no_arrays(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -259,9 +279,14 @@ class Samples(_Strict):
     def _check(self) -> Samples:
         kinds = {name for name, kind in self.media.items() if kind == "array"}
         problems = [f"arrays: no entry for {name!r}" for name in sorted(kinds - set(self.arrays))]
-        problems += [
-            f"arrays.{name}: not a medium of type array" for name in sorted(set(self.arrays) - kinds)
-        ]
+        for name, spec in sorted(self.arrays.items()):
+            kind = self.media.get(name)
+            if kind not in ("array", "point-cloud"):
+                problems.append(f"arrays.{name}: not a medium of type array or point-cloud")
+            elif kind == "point-cloud" and (
+                len(spec.shape) != 2 or spec.shape[0] is not None or spec.fields is None
+            ):
+                problems.append(f"arrays.{name}: a point-cloud has the shape [null, F] and F fields")
         if problems:
             raise _Problems(problems)
         return self
@@ -281,6 +306,22 @@ class Layer(_Strict):
     coverage: float = Field(default=1.0, ge=0.0, le=1.0)
     """Share of the samples that carry the label."""
     sensitive: bool = False
+    stored: Literal["uint8", "uint16", "uint32", "int8", "int16", "int32"] | None = None
+    """For a label per point in a file beside the scan: the type of the stored labels, one per
+    point, in the order of the points (`tysirai.data.arrays.read_point_labels`)."""
+
+    @model_serializer(mode="wrap")
+    def _without_no_stored(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.stored is None:  # the hash of a card is in the id of every run
+            data.pop("stored", None)
+        return data
+
+    @model_validator(mode="after")
+    def _check(self) -> Layer:
+        if self.stored is not None and self.level != "point":
+            raise _Problems(["stored: only for labels of the level point"])
+        return self
 
 
 class Split(_Strict):
@@ -482,6 +523,12 @@ class DatasetCard(_Strict):
             extra = sorted(set(variant.columns) - fields)
             if extra:
                 problems.append(f"variants.{key}.columns: {extra} are not media or layers")
+            for name in sorted(set(variant.columns) & fields):
+                if self.samples.media.get(name) == "point-cloud" and name not in self.samples.arrays:
+                    problems.append(f"variants.{key}.columns: samples.arrays has no {name!r}")
+                per_point = name in self.layers and self.layers[name].stored is not None
+                if per_point and variant.format == "image-folder":  # one file per sample
+                    problems.append(f"variants.{key}: the label files of {name!r} need records")
         if problems:
             raise _Problems(problems)
         return self

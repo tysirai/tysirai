@@ -17,8 +17,8 @@ for example) it also gives the decoded image under the column of the image. A `r
 has its rows given by the records reader that its variant names (`labels`), registered with
 `register_records`: a function of the copy folder and the files of the split that returns one
 row per sample (a question about an image, for example), whose image fields are files of the
-split; `sample_id` is
-`{split}/{row}`. Audio media of a parquet copy are given undecoded
+split; the rule of `sample_id`
+may name columns of its rows (`{drive}/{frame}`). Audio media of a parquet copy are given undecoded
 (`{"bytes", "path"}`); `tysirai.data.audio.decode_audio` reads them.
 
 Built on: datasets (Hugging Face), the dataset cards and the scanner.
@@ -28,10 +28,12 @@ from __future__ import annotations
 
 import contextlib
 import warnings
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
+from string import Formatter
 from typing import Any
 
 from tysirai.catalog.cards import DatasetCard
@@ -59,8 +61,9 @@ LabelReader = Callable[[Path, list[str]], dict[str, dict[str, Any]]]
 under the column of an image (a PIL image) replaces the file as the image."""
 _label_readers: dict[str, LabelReader] = {}
 RecordsReader = Callable[[Path, list[str]], list[dict[str, Any]]]
-"""`(copy folder, files of the split) -> rows`, each `{column: value}`; an image column holds
-the path of a file of the split, relative to the copy folder."""
+"""`(copy folder, files of the split) -> rows`, each `{column: value}`; a column of images, arrays,
+scans or labels per point holds the path of a file of the split, relative to the copy folder, and
+None for an array or a scan that the sample does not have."""
 _records_readers: dict[str, RecordsReader] = {}
 
 
@@ -152,6 +155,8 @@ class SplitSource:
     split: str
     files: dict[str, str]
     """Relative path to SHA-256 (from the card) of the files of the split, in reading order."""
+    needs: frozenset[str] = frozenset()
+    """The media and layers that will be read: `read_split` refuses a missing array or scan."""
 
 
 def resolve_split(
@@ -223,13 +228,40 @@ def resolve_split(
     copy = fits[0]
     variant = card.variants[copy.variant]
     return SplitSource(
-        card, copy, split, {rel: variant.files[rel] for rel in variant.splits[split]}
-    )
+        card, copy, split, {rel: variant.files[rel] for rel in variant.splits[split]},
+        frozenset(needed),
+    )  # fmt: skip
 
 
-def split_ids(card: DatasetCard, variant: str, split: str) -> list[str]:
-    """The sample ids of a split of a variant of the card, in reading order: one per file of
-    an image folder, one per row (the size of the split in the card) of parquet files."""
+def _row_ids(card: DatasetCard, split: str, rows: list[dict[str, Any]]) -> list[str]:
+    """The ids of the rows of a records reader; the rule may name columns of the rows."""
+    rule = card.samples.id
+    names = {n for _, n, _, _ in Formatter().parse(rule) if n is not None} - {"split", "row"}
+    for i, row in enumerate(rows):
+        if lost := sorted(n for n in names if row.get(n) is None):
+            raise DataNotFoundError(
+                f"{card.name}: the sample id {rule!r} needs {lost}, which row {i} of split "
+                f"{split!r} does not have"
+            )
+    ids = [rule.format(**{**row, "split": split, "row": i}) for i, row in enumerate(rows)]
+    if len(set(ids)) != len(ids):
+        twice = next(i for i, n in Counter(ids).items() if n > 1)
+        raise DataNotFoundError(f"{card.name}: two samples of split {split!r} have the id {twice}")
+    return ids
+
+
+def split_ids(card: DatasetCard, copy: Copy, split: str) -> list[str]:
+    """The sample ids of a split of a copy, in reading order: one per file of an image folder,
+    one per row (the size of the split in the card) of parquet files and records. The reader of
+    the records runs only when the ids name columns of its rows."""
+    variant = copy.variant
+    named = {n for _, n, _, _ in Formatter().parse(card.samples.id) if n is not None}
+    if card.variants[variant].format == "records" and named - {"split", "row"}:
+        reader = card.variants[variant].labels
+        if reader is None:
+            raise DataNotFoundError(f"{card.name}: a records variant names its reader (labels)")
+        rows = _records(reader)(Path(copy.root), list(card.variants[variant].splits[split]))
+        return _row_ids(card, split, rows)
     if card.variants[variant].format in ("parquet", "records"):
         return [card.samples.id.format(split=split, row=i) for i in range(card.splits[split].size)]
     rels = card.variants[variant].splits[split]
@@ -237,7 +269,21 @@ def split_ids(card: DatasetCard, variant: str, split: str) -> list[str]:
 
 
 def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False) -> Any:
-    """Check the files of a split (`verify_split`), then read them as a `datasets.Dataset`."""
+    """Check the files of a split (`verify_split`), then read them as a `datasets.Dataset`.
+
+    A run never leaves samples out by itself, since its score would be of another set: when an
+    array or a scan of `source.needs` is missing in some samples, this is an error."""
+    data = _read_split(source, registry, rehash=rehash)
+    for name in sorted(source.needs & set(source.card.samples.arrays) & set(data.column_names)):
+        if count := data.data.column(name).null_count:
+            raise DataNotFoundError(
+                f"{source.card.name}: {count} of the {len(data)} samples of split "
+                f"{source.split!r} have no {name!r}; use a split that lists only samples with it"
+            )
+    return data
+
+
+def _read_split(source: SplitSource, registry: Registry, *, rehash: bool) -> Any:
     card, copy, split = source.card, source.copy, source.split
     paths = verify_split(copy, card, split, registry, rehash=rehash)
     variant = card.variants[copy.variant]
@@ -263,7 +309,8 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
             data = data.cast_column(name, datasets.Audio(decode=False))
         elif kind == "video":  # the bytes of the clip: `tysirai.data.video.decode_video` reads them
             data = data.cast_column(name, datasets.Video(decode=False))
-        elif kind == "array" and isinstance(data.features[name], datasets.Value):
+    for name in _in_files(card) & set(variant.columns):
+        if isinstance(data.features[name], datasets.Value):
             # text would be opened as a path: a file that the card does not list, never checked
             raise DataNotFoundError(
                 f"{card.name}: the array column {name!r} of a parquet file must hold the numbers "
@@ -272,6 +319,11 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
     ids = [card.samples.id.format(split=split, row=row) for row in range(len(data))]
     data = data.add_column("sample_id", ids)
     return data.select_columns(["sample_id", *variant.columns])
+
+
+def _in_files(card: DatasetCard) -> set[str]:
+    """The arrays, the scans and the labels per point: a text cell is the path of a file."""
+    return {*card.samples.arrays, *(n for n, layer in card.layers.items() if layer.stored)}
 
 
 def _read_images(source: SplitSource, paths: list[Path]) -> Any:
@@ -310,7 +362,7 @@ def _read_images(source: SplitSource, paths: list[Path]) -> Any:
 
 def _read_records(source: SplitSource, paths: list[Path]) -> Any:
     """Rows from the records reader of the variant; image fields become images of the files
-    of the split, checked like every other file."""
+    of the split, checked like every other file, and so are the files of arrays and scans."""
     import datasets
 
     card, copy, split = source.card, source.copy, source.split
@@ -325,19 +377,20 @@ def _read_records(source: SplitSource, paths: list[Path]) -> Any:
             f"the card says {card.splits[split].size}"
         )
     where = dict(zip(rels, paths, strict=True))
-    columns: dict[str, list[Any]] = {
-        "sample_id": [card.samples.id.format(split=split, row=i) for i in range(len(rows))]
-    }
+    columns: dict[str, list[Any]] = {"sample_id": _row_ids(card, split, rows)}
     for name, column in variant.columns.items():
         values = [row.get(column) for row in rows]
-        if card.samples.media.get(name) == "image":
-            unknown = sorted({str(v) for v in values if v not in where})
+        image = card.samples.media.get(name) == "image"
+        if image or name in _in_files(card):  # a cell of an array may also hold its numbers
+            files = [v for v in values if image or isinstance(v, str)]
+            unknown = sorted({str(v) for v in files if v not in where})
             if unknown:
+                what = "images" if image else f"files of {name!r}"
                 raise DataNotFoundError(
-                    f"{card.name}: {len(unknown)} images of split {split!r} are not files of "
+                    f"{card.name}: {len(unknown)} {what} of split {split!r} are not files of "
                     f"the split, for example {unknown[0]}"
                 )
-            values = [str(where[str(v)]) for v in values]
+            values = [str(where[str(v)]) if image or isinstance(v, str) else v for v in values]
         columns[name] = values
     data = datasets.Dataset.from_dict(columns)
     for name, kind in card.samples.media.items():

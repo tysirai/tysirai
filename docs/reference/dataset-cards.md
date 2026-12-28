@@ -21,7 +21,7 @@ A catalog is a folder with one sub-folder per dataset, named after the dataset:
 | `acquire` | How to obtain the data from its official source: `access` (`open`, `request_form`, `license_agreement`, `credentialed`), `source`, `instructions`. |
 | `governance` | `status` (`active`, `deprecated`, `withdrawn`, `restricted`), `access` (`public`, `licensed`, `credentialed`, `local_only`), `allowed_uses` (for example `research`, `no_redistribution`), `personal_data`. |
 | `samples` | `id`, the rule of the stable `sample_id` (for example `{split}/{row}`), `media`, the media names and their data types, and an optional `cluster`: the `unit` whose samples are not independent (`patient`, `subject`, `slide`, `image`) and a `pattern`, a regular expression searched in the `sample_id` whose first group (or whole match) is the cluster id, for example `([0-9]+)_[0-9]+\.png$` for the patient of an NIH image; when the `sample_id` does not name the unit, the file `clusters.tsv` gives it (Section 8). Board intervals resample whole clusters ([leaderboards](leaderboards.md), Section 4). |
-| `layers` | One entry per kind of label: `level` (`sample`, `instance`, ...), semantic `type` (for example `text.labels`), `scheme` (what was annotated and how), `coverage` (share of samples with the label), `sensitive`. |
+| `layers` | One entry per kind of label: `level` (`sample`, `instance`, ...), semantic `type` (for example `text.labels`), `scheme` (what was annotated and how), `coverage` (share of samples with the label), `sensitive`, and `stored` for labels per point (Section 13). |
 | `splits` | One entry per split: `size` (number of samples), `official` (defined by the authors) and an optional `note`. |
 | `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format` (`parquet`, `image-folder`, `records`), `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file), or a `manifest` that lists them (Section 5). An optional `maker` writes these files from the official release (Section 9). An optional `without` lists the media and the layers that the copy does not have (Section 11). |
 | `notes` | Facts a user should know, such as a fix applied when reading, a quirk of a copy, or terms of the authors: one line each (optional). |
@@ -149,9 +149,10 @@ registered by a pack with `tysirai.data.loaders.register_labels`. The media colu
 A `records` variant is for data whose samples are not one per file, such as several questions
 about one image (SLAKE). The records reader that the variant names (`labels`), registered by a
 pack with `tysirai.data.loaders.register_records`, reads the files of a split and gives one row
-per sample; an image column holds the path of a file of the split, so every image is checked
-against the manifest like the other files. The number of rows must be the size of the split in
-the card, and `sample_id` is `{split}/{row}`. The medical VQA pack gives `medvqa.slake`.
+per sample; a column of images, arrays or scans holds the path of a file of the split, so every
+file is checked against the manifest. The number of rows must be the size of the split in
+the card. The rule of the `sample_id` is `{split}/{row}`, or it names columns of the rows
+(`{drive}/{frame}`); an id that is empty or given twice stops the run. The medical VQA pack gives `medvqa.slake`.
 
 ## 6. The age catalog
 
@@ -356,7 +357,8 @@ samples:
 | `missing` | The stored value that means "no value", or `nan` (optional). |
 
 1. A cell is an `.npy` file (an `image-folder` variant, one file per sample, opened
-   memory-mapped) or the nested list of a `parquet` column.
+   memory-mapped), the nested list of a `parquet` column, or a file that a `records` reader names.
+   A `.bin` file has the values only, little endian; at most one axis of its `shape` is `null`.
 2. `tysirai train` and `tysirai evaluate` give the model the same float32 tensor: the stored
    shape, times `scale`. The input of the graph has the type `tensor`.
 3. A missing cell keeps its stored value: it is not scaled and not filled. The graph decides what
@@ -364,3 +366,32 @@ samples:
 4. An array whose type or shape is not the one of the card, or with a value that is not finite and
    not declared missing, stops the run and is named.
 5. TysirAI 0.1.8 and older refuse a card with `arrays`.
+
+## 13. Lidar scans
+
+A medium of type `point-cloud` is an array with one row per point. `fields` names the values of a
+point in order, each with its unit or `null`:
+
+```yaml
+samples:
+  id: "{drive}/{frame}"
+  media: {velodyne: point-cloud}
+  arrays:
+    velodyne: {shape: [null, 4], stored: float32, fields: {x: m, y: m, z: m, reflectance: null}}
+layers:
+  semantic: {level: point, type: seg.mask, scheme: class of each point, stored: uint32}
+```
+
+1. The number of fields is the last size of `shape`. The entry in `arrays` is required when a
+   variant has a column for the scans.
+2. A scan is a `.bin` file, as in KITTI (4 values per point) and nuScenes (5 values), or an `.npy`
+   file. A file whose size is not a whole number of points stops the run and is named.
+3. The model gets a float32 tensor `(N, F)` per scan. Scans of different sizes are given as a list,
+   without padding, to a node that declares the port in `ragged`. Range images and voxels are nodes.
+4. A run that reads the scans of a split in which some samples have none stops and gives their
+   number. It does not leave them out, since the score would be of another set.
+5. `stored` in a layer of the level `point` is the type of the labels in a file beside the scan
+   (`.label`, `.bin` or `.npy`), one label per point. `tysirai.data.arrays.read_point_labels` gives
+   the points and their labels, and refuses a label file of another length. No metric reads labels
+   per point yet.
+6. TysirAI 0.1.8 and older refuse a card with these fields.
