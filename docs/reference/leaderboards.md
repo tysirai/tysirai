@@ -217,7 +217,7 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
 9. **Multi-label metrics.** AUROC (`auroc_mean`, `auroc_<class>`) is not a mean of per-sample
    values either. The images are resampled in the same way, with the same draws for every row,
    and the AUROCs are computed again on each resample (a drawn image counts as many times as it
-   is drawn). An image without a prediction from a model takes the lowest score (item 15), so
+   is drawn). An image without a prediction from a model takes the worst scores for its labels (item 15), so
    every row is resampled on the same images. With several protocols the metric is computed
    again on each dataset, and the means are weighted as the primary value.
 10. **VQA metrics.** `exact_match` and `token_recall` are means over the questions: the
@@ -235,7 +235,7 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    for every row, and the metric is computed again on each resample; accuracy takes the same
    path. A class without a drawn sample has no recall, as a class that is not a label of the
    dataset. A sample without a prediction is filled as item 15 says (a wrong class, or the
-   lowest score for AUROC), so every row is resampled on the same samples. With more than
+   worst answer for AUROC and kappa), so every row is resampled on the same samples. With more than
    two classes, the AUROC of a resample is the mean over the classes it can score (a class
    without a drawn sample, or with only its own samples, has none); with two classes it is the
    AUROC of class 1. A resample that leaves the metric undefined (no class scored, or no class 1
@@ -276,7 +276,7 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    build stops, naming the two rows and the dataset.
 15. **Missing answers and coverage.** A sample without a usable answer is scored as the card of
    the metric says (`missing`, [Metrics](metrics.md)): wrong for the accuracy-type metrics, the
-   lowest score for AUROC, left out for MAE. A row that answers less than 95% of the samples of
+   worst answer for its label for AUROC and the quadratic kappa, left out for MAE. A row that answers less than 95% of the samples of
    an averaged dataset (`coverage`) is shown with its value and interval, and is not ranked (a
    metric whose card scores every sample, such as the VQA and text metrics, has no missing
    answer, so the rule does not apply there):

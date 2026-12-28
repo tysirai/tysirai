@@ -16,11 +16,17 @@ A card names its families, the kinds of protocol that can ask for the metric, an
 has there (`protocol_name`, or a `pattern` for a name with a parameter such as `cs@5`).
 
 `missing` gives what a sample without a usable prediction scores (decision 64): `wrong` (an
-error of the metric: a wrong class, an error above every bound), `lowest` (the lowest score of
-all samples, for ranking metrics such as AUROC), `excluded` (left out, and counted next to the
+error of the metric: a wrong class, an error above every bound), `worst` (the worst answer for
+that sample, when the errors of the metric are not equal: the class farthest from the label for
+the quadratic kappa; for AUROC, a score below all others on a class where the sample is positive
+and above all others on a class where it is negative; #839), `lowest` (the lowest score of
+all samples, whatever the label: a verification system that cannot process a clip does not
+accept it), `excluded` (left out, and counted next to the
 metrics: MAE and other errors) or `scored` (the family has no missing prediction: an empty
 text, answer, mask or list of boxes is scored as it is). Version 2 of a card is its value under
-this rule; version 1 left every missing sample out.
+this rule; version 1 left every missing sample out. Version 3 of the kappa and AUROC cards is
+the policy `worst`: with `wrong` (the class after the label) and `lowest`, a model could score
+higher by not answering.
 
 A card may name a scorer (`scorer: package.module:function`, decision 62, item 12): a metric of
 an existing family that a pack adds and computes. The function takes the protocol and the
@@ -99,7 +105,7 @@ class MetricCard(BaseModel):
     """The per-sample value a board resamples, when the metric is their mean."""
     aggregate: Literal["mean", "pooled", "curve"]
     """`mean` of per-sample values, `pooled` counts over the samples, or a `curve` over them."""
-    missing: Literal["wrong", "lowest", "excluded", "scored"]
+    missing: Literal["wrong", "worst", "lowest", "excluded", "scored"]
     same_when_answered: tuple[Annotated[int, Field(ge=1)], ...] = ()
     """Earlier versions whose value equals this one on a dataset where every sample has a usable
     answer: their change was the treatment of missing answers only (decision 62, item 13)."""

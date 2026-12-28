@@ -14,8 +14,9 @@
   `default_rng(seed)`), for the interval of `tysirai.eval.stats.resampled_ci`.
 
 A sample without a prediction is left out of the calibration metrics (`missing: excluded`) and
-takes the lowest score in the others (metric cards, `missing: lowest`,
-decision 64): 1 below the lowest score of the dataset, on every class (`fill_missing`).
+takes the worst score in the others (metric cards, `missing: worst`, #839): below every score of
+the dataset on a class where it is positive, above every score where it is negative
+(`fill_missing`), so no answer can score lower than a missing one.
 
 Labels are an `(N, K)` array: 1 positive, 0 negative, any other value (NaN, -1) not scored.
 
@@ -127,7 +128,7 @@ class MultilabelScores:
     total: int
     """Samples of the dataset."""
     failures: int = 0
-    """Samples without a prediction; scored with the lowest score."""
+    """Samples without a prediction; scored with the worst scores."""
     values: dict[str, float | None] = field(default_factory=dict)
     interval: tuple[float, float] | None = None
     """95% bootstrap interval of `auroc_mean`."""
@@ -168,10 +169,10 @@ def score_multilabel(
     rows = [p if ok else [0.0] * k for p, ok in zip(predictions, answered, strict=True)]
     if any(np.shape(r) != (k,) for r in rows):
         raise ValueError(f"expected {k} scores and {k} labels per sample, one per class")
-    scores = fill_missing(np.array(rows, dtype=np.float64), answered)
     truth = np.array([[np.nan if v is None else v for v in row] for row in labels], np.float64)
     if truth.shape != (total, k):
         raise ValueError(f"expected {k} scores and {k} labels per sample, one per class")
+    scores = fill_missing(np.array(rows, dtype=np.float64), truth, answered)
     found = multilabel_metrics(scores, truth, names)
     if any(m.split("_")[0] in CALIBRATION for m in metrics):
         found |= calibration_metrics(np.array(rows)[answered], truth[answered], names)
@@ -181,14 +182,17 @@ def score_multilabel(
     return MultilabelScores(kept, total, total - kept, values, interval)
 
 
-def fill_missing(scores: np.ndarray, answered: np.ndarray) -> np.ndarray:
+def fill_missing(scores: np.ndarray, labels: np.ndarray, answered: np.ndarray) -> np.ndarray:
     """`scores` `(N, K)` with the rows of the samples without a prediction (`answered`
-    False) set to 1 below the lowest score of the answered samples, on every class."""
+    False) set to the worst scores: 1 below the lowest score of the answered samples on a class
+    where the label is 1, 1 above the highest on every other."""
     missing = ~np.asarray(answered, dtype=bool)
     if not missing.any() or missing.all():
         return scores
     out = np.array(scores, dtype=np.float64)
-    out[missing] = np.nextafter(np.nanmin(out[~missing]) - 1.0, -np.inf)  # below, even at 2**54
+    low = np.nextafter(np.nanmin(out[~missing]) - 1.0, -np.inf)  # below, even at 2**54
+    high = np.nextafter(np.nanmax(out[~missing]) + 1.0, np.inf)
+    out[missing] = np.where(np.asarray(labels)[missing] == 1, low, high)
     return out
 
 

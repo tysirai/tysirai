@@ -149,10 +149,10 @@ def test_scores_refuse_logits_and_skip_failures() -> None:
         primary="accuracy", resamples=200,
     )  # fmt: skip
     assert (found.n, found.total, found.failures) == (4, 6, 2)
-    # the two samples without a prediction are wrong for accuracy and lowest for AUROC: the
-    # class-1 scores are 0.1, 0.8, -1, -1, 0.4, 0.7 against the labels 0, 1, 1, 0, 1, 0
+    # the two samples without a prediction are wrong for accuracy and the worst for AUROC: the
+    # class-1 scores are 0.1, 0.8, -1, 2, 0.4, 0.7 against the labels 0, 1, 1, 0, 1, 0
     assert found.get("accuracy") == pytest.approx(2 / 6)
-    assert found.get("auroc") == pytest.approx(5.5 / 9)
+    assert found.get("auroc") == pytest.approx(3 / 9)
     assert found.interval is not None and found.interval[0] <= 2 / 6 <= found.interval[1]
     assert set(found.as_dict()) == {"n", "total", "failures", "accuracy", "auroc",
                                     "accuracy_interval"}  # fmt: skip
@@ -513,7 +513,32 @@ def test_resampled_multiclass_weights_count_samples_and_fill_failures(k: int) ->
             assert value == pytest.approx(want)
     wrong = fill_missing(probs, labels, scored.astype(bool), "accuracy")
     assert wrong[3].argmax() == (labels[3] + 1) % k  # a wrong class
-    assert (fill_missing(probs, labels, scored.astype(bool), "auroc")[3] == -1).all()
+    worst = fill_missing(probs, labels, scored.astype(bool), "auroc")[3]
+    assert worst.tolist() == [-1.0 if c == labels[3] else 2.0 for c in range(k)]
+
+
+def test_a_missing_answer_scores_as_the_worst_one() -> None:
+    """#839: a model must not gain by not answering."""
+
+    def score(given: list[Any], labels: Any, metric: str, k: int) -> float:
+        found = score_multiclass(given, labels, k=k, metrics=[metric], primary=metric, resamples=0)
+        return float(found.get(metric) or 0.0)
+
+    grades = np.repeat(range(5), [34, 5, 32, 19, 13])  # the test set of IDRiD
+    onehot = np.eye(5)
+    nothing = score([None] * 103, grades, "quadratic_kappa", 5)
+    assert nothing < 0 == score([onehot[0].tolist()] * 103, grades, "quadratic_kappa", 5)
+    filled = fill_missing(onehot, np.arange(5), np.zeros(5, bool), "quadratic_kappa")
+    assert filled.argmax(axis=1).tolist() == [4, 4, 4, 0, 0]
+    assert score([None] * 6, [0, 1, 2] * 2, "auroc", 3) == 0.0
+    rng = np.random.default_rng(0)
+    for k in (2, 3):
+        for _ in range(50):
+            labels = rng.permutation(np.arange(30) % k)
+            given: list[Any] = rng.dirichlet(np.ones(k), 30).tolist()
+            before = score(given, labels, "auroc", k)
+            given[int(rng.integers(30))] = None
+            assert score(given, labels, "auroc", k) <= before + 1e-12
 
 
 def test_single_label_runs_must_have_read_the_same_data() -> None:
@@ -570,3 +595,24 @@ def test_the_board_scores_a_missing_prediction_as_the_scorer(metric: str) -> Non
     primary = want.values[metric]
     assert primary is not None
     build._multiclass_scores("lab/a@v1", run, protocol, ["d"], metric, primary)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("metric", ["auroc", "quadratic_kappa"])
+def test_run_and_board_agree_with_missing_answers(metric: str) -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runs.leaderboard import build
+
+    rng = np.random.default_rng(3)
+    labels = [i % 3 for i in range(30)]
+    given: list[Any] = rng.dirichlet(np.ones(3), 30).tolist()
+    given[4] = given[11] = None
+    found = score_multiclass(given, labels, k=3, metrics=[metric], primary=metric, resamples=0)
+    rows = [
+        {"sample_id": f"{i:02}", "prediction": p, "label": y}
+        for i, (p, y) in enumerate(zip(given, labels, strict=True))
+    ]
+    run = SimpleNamespace(id="r", predictions=lambda name: rows)
+    protocol = SimpleNamespace(multiclass=SimpleNamespace(classes=["a", "b", "c"]))
+    # it raises when its value is not the one of the run
+    build._multiclass_scores("m", run, protocol, ["d"], metric, found.get(metric))  # type: ignore[arg-type]

@@ -18,9 +18,10 @@ model gives one probability per class.
   the Brier score (`tysirai.eval.metrics.calibration`); not in the default list.
 
 A sample without a prediction is scored as its metric card says (`missing`, decision 64):
-`wrong` (the accuracy-type metrics and `quadratic_kappa`) gives it a probability of 1 on the
-class after its label; `lowest` (`auroc`) gives it a score of -1 on every class, below every
-probability (`fill_missing`).
+`wrong` (the accuracy-type metrics) gives it a probability of 1 on the class after its label;
+`worst` gives it the worst answer for that sample: for `quadratic_kappa` the class farthest from
+its label, for `auroc` a score of -1 on its class and 2 on every other, outside the
+probabilities (`fill_missing`).
 
 Only the metrics asked for are computed: `auroc` and `quadratic_kappa` need scikit-learn.
 
@@ -184,7 +185,8 @@ def fill_missing(
 ) -> np.ndarray:
     """`probs` with the rows of the samples without a prediction (`answered` False) replaced
     as the card of `metric` says: `wrong`, a probability of 1 on the class after the label;
-    `lowest`, a score of -1 on every class."""
+    `worst`, on the class farthest from the label for `quadratic_kappa`, and for `auroc` a score
+    of -1 on the class of the label and 2 on every other."""
     from tysirai.eval.metrics.card import card_for
 
     missing = ~np.asarray(answered, dtype=bool)
@@ -192,12 +194,16 @@ def fill_missing(
         return probs
     out = np.array(probs, dtype=np.float64)
     k = out.shape[1]
-    if card_for("multiclass", metric).missing == "lowest":
-        out[missing] = -1.0
+    rows = np.flatnonzero(missing)
+    truth = np.asarray(labels)[rows]
+    worst = card_for("multiclass", metric).missing == "worst"
+    if worst and metric == "auroc":
+        out[rows] = 2.0
+        out[rows, truth] = -1.0
     else:
-        rows = np.flatnonzero(missing)
+        far = np.where(2 * truth < k, k - 1, 0)
         out[rows] = 0.0
-        out[rows, (np.asarray(labels)[rows] + 1) % k] = 1.0  # one-hot on a wrong class
+        out[rows, far if worst else (truth + 1) % k] = 1.0  # one-hot on a wrong class
     return out
 
 

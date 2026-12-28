@@ -17,7 +17,12 @@ The cards describe the metrics as they are computed. Version 2 of the cards whos
 `wrong` or `lowest` (decision 64, [#474](https://github.com/tysirai/tysirai/issues/474)) changes
 the value of a run with samples without a prediction; version 1 left those samples out. Such a
 card lists 1 in `same_when_answered`, so a run scored with version 1 that answered every sample
-still counts as version 2. They are read by:
+still counts as version 2. Version 3 of `quadratic_kappa`, `auroc`, `auroc_mean` and `auroc_class`
+scores a missing answer as the worst answer for its sample
+([#839](https://github.com/tysirai/tysirai/issues/839)): in version 2 a model could score higher by
+not answering. It equals versions 1 and 2 when every sample is answered.
+
+They are read by:
 
 1. the protocol, for the metric names of each kind of protocol;
 2. the boards, for the direction of the ranking and for the per-sample value of the statistics;
@@ -66,7 +71,7 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `paper_scale` | Factor from the value here to the value papers print: 100 for a share printed in percent. Empty when papers do not agree or it was not checked. |
 | `per_sample` | The per-sample value that a board resamples, when the metric is their mean. |
 | `aggregate` | `mean` of per-sample values, `pooled` counts over the samples, or a `curve` over them. |
-| `missing` | What a sample without a usable prediction scores: `wrong` (an error of the metric: the other class of a binary label, a probability of 1 on the class after the label, an error above every bound of `cs@k`), `lowest` (for AUROC and the verification metrics: 1 below the lowest score of the dataset, -1 for probabilities), `excluded` (left out, and counted next to the metrics: MAE and the epsilon-error) or `scored` (the family has no missing prediction: an empty text, answer, mask or list of boxes is scored as it is). A run reports the samples with a prediction (`n`) and the others (`failures`, `no_face`) either way. |
+| `missing` | What a sample without a usable prediction scores: `wrong` (an error of the metric: the other class of a binary label, a probability of 1 on the class after the label, an error above every bound of `cs@k`), `worst` (the worst answer for that sample: the class farthest from the label for `quadratic_kappa`; for AUROC, a score below all others on a class where the sample is positive and above all others where it is negative), `lowest` (for the verification metrics: 1 below the lowest score of the dataset), `excluded` (left out, and counted next to the metrics: MAE and the epsilon-error) or `scored` (the family has no missing prediction: an empty text, answer, mask or list of boxes is scored as it is). A run reports the samples with a prediction (`n`) and the others (`failures`, `no_face`) either way. |
 | `scorer` | For a card of a pack: the function that scores it, `package.module:function` (Section 4). |
 | `same_when_answered` | Earlier versions whose value equals this one when every sample of a dataset has a usable answer, because they differ only in `missing`. A run scored with such a version, or made before runs listed their cards, counts as this version on a protocol where it answered every sample; a board refuses it otherwise. |
 | `built_on`, `reference` | The package that computes it, and the function or code it follows. |
@@ -89,14 +94,14 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `precision` | `precision` | binary | higher | share | no | wrong | numpy |
 | `recall` | `recall` | binary | higher | share | no | wrong | numpy |
 | `specificity` | `specificity` | binary | higher | share | no | wrong | numpy |
-| `auroc` | `auroc` | multiclass | higher | share | no | lowest | scikit-learn |
+| `auroc` | `auroc` | multiclass | higher | share | no | worst | scikit-learn |
 | `balanced_accuracy` | `balanced_accuracy` | multiclass | higher | share | no | wrong | numpy |
 | `brier` | `brier` | multiclass | lower | score | no | wrong | numpy |
 | `ece` | `ece` | multiclass | lower | share | no | wrong | numpy |
 | `f1_macro` | `f1_macro` | multiclass | higher | share | no | wrong | numpy |
-| `quadratic_kappa` | `quadratic_kappa` | multiclass | higher | score | no | wrong | scikit-learn |
-| `auroc_class` | `auroc_(?!mean$)[a-z0-9_]+` | multilabel | higher | share | no | lowest | scikit-learn |
-| `auroc_mean` | `auroc_mean` | multilabel | higher | share | no | lowest | scikit-learn |
+| `quadratic_kappa` | `quadratic_kappa` | multiclass | higher | score | no | worst | scikit-learn |
+| `auroc_class` | `auroc_(?!mean$)[a-z0-9_]+` | multilabel | higher | share | no | worst | scikit-learn |
+| `auroc_mean` | `auroc_mean` | multilabel | higher | share | no | worst | scikit-learn |
 | `brier_class` | `brier_(?!mean$)[a-z0-9_]+` | multilabel | lower | score | no | excluded | numpy |
 | `brier_mean` | `brier_mean` | multilabel | lower | score | no | excluded | numpy |
 | `ece_class` | `ece_(?!mean$)[a-z0-9_]+` | multilabel | lower | share | no | excluded | numpy |
