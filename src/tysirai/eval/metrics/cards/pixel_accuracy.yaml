@@ -3,6 +3,14 @@ name: pixel_accuracy
 version: 1
 title: Pixel accuracy, per image
 definition: (TP + TN + s) / (TP + TN + FP + FN + s) over the pixels of each image, s = 1e-7, then the mean over the images.
+formula: '\mathrm{Accuracy} = \frac{1}{N} \sum_{i=1}^{N} \frac{TP_i + TN_i + s}{TP_i + TN_i + FP_i + FN_i + s}'
+symbols:
+  'N': 'number of images'
+  'TP_i': 'true positives among the pixels of image i'
+  'TN_i': 'true negatives among the pixels of image i'
+  'FP_i': 'false positives among the pixels of image i'
+  'FN_i': 'false negatives among the pixels of image i'
+  's': 'smoothing term, 1e-7'
 families:
 - segmentation
 protocol_name: accuracy

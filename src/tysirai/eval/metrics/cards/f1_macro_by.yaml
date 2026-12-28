@@ -4,6 +4,12 @@ version: 2
 title: Macro F1 over the values of a layer
 definition: Mean of the F1 of the positive class computed per value of a layer of the card (the `by` of
   the protocol).
+formula: 'F_1^{\mathrm{by}} = \frac{1}{|V|} \sum_{v \in V} \frac{2\,TP_v}{2\,TP_v + FP_v + FN_v}'
+symbols:
+  'V': 'values of the layer; the F1 of a value is 0 for a zero denominator'
+  'TP_v': 'true positives of class 1 among the samples of value v'
+  'FP_v': 'false positives of class 1 among the samples of value v'
+  'FN_v': 'false negatives of class 1 among the samples of value v'
 families:
 - binary
 direction: higher

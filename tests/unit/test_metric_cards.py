@@ -6,7 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from tysirai.eval.metrics.card import card_for, in_family, metric_cards, per_sample_of
+from tysirai.eval.metrics.card import (
+    MetricCard,
+    card_for,
+    in_family,
+    metric_cards,
+    per_sample_of,
+)
 from tysirai.eval.metrics.classification import BINARY_METRICS
 from tysirai.eval.metrics.multiclass import CALIBRATION_METRICS, MULTICLASS_METRICS
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS
@@ -85,6 +91,18 @@ def test_cards_of_an_outside_package_are_read(
         assert "epsilon_error" not in card.metric_cards()  # read from the entry points only
     finally:
         card._registry.cache_clear()
+
+
+def test_formula_and_symbols_come_together() -> None:
+    data = card_for("number", "mae").model_dump()
+    assert data["formula"] and data["symbols"]
+    for change, message in (
+        ({"symbols": {}}, "come together"),
+        ({"formula": None}, "come together"),
+        ({"symbols": {"z": "nothing"}}, "not in the formula"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            MetricCard.model_validate(data | change)
 
 
 def test_a_segmentation_protocol_gets_the_pixel_card() -> None:

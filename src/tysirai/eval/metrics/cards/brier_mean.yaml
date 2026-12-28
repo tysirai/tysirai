@@ -2,6 +2,10 @@ metric: metric/1
 name: brier_mean
 title: Mean Brier score over the classes
 definition: Mean of the defined per-class Brier scores (brier_<class>).
+formula: '\mathrm{BS}_{\mathrm{mean}} = \frac{1}{|C|} \sum_{c \in C} \mathrm{BS}_c'
+symbols:
+  'C': 'classes whose Brier score is defined'
+  '\mathrm{BS}_c': 'Brier score of class c (card brier_class)'
 families:
 - multilabel
 direction: lower

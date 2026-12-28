@@ -83,6 +83,10 @@ class MetricCard(BaseModel):
     title: Line
     definition: Line
     """The computation, in one or two sentences."""
+    formula: Line | None = None
+    """The equation in LaTeX, without `$`; `definition` holds the edge cases."""
+    symbols: Mapping[Line, Line] = Field(default_factory=dict)
+    """Each symbol of `formula`, as written there, to its meaning."""
     families: Annotated[tuple[Literal[FAMILIES], ...], Field(min_length=1)]  # type: ignore[valid-type]
     protocol_name: Line | None = None
     """The name in a protocol, when it is not `name`."""
@@ -118,6 +122,14 @@ class MetricCard(BaseModel):
         worst = self.range[self.direction == "lower"]
         if self.missing == "wrong" and (worst is None or not math.isfinite(worst)):
             raise ValueError("missing: wrong needs a finite worst bound of the range")
+        return self
+
+    @model_validator(mode="after")
+    def _check_formula(self) -> MetricCard:
+        if (self.formula is None) != (not self.symbols):
+            raise ValueError("formula and symbols come together")
+        if unused := [s for s in self.symbols if s not in (self.formula or "")]:
+            raise ValueError(f"symbols that are not in the formula: {unused}")
         return self
 
     def matches(self, family: str, name: str) -> bool:

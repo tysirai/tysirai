@@ -4,6 +4,13 @@ version: 1
 title: Dice, per image
 definition: (2 TP + s) / (2 TP + FP + FN + s) of the binary masks of each image, s = 1e-7, then the mean
   over the images.
+formula: '\mathrm{Dice} = \frac{1}{N} \sum_{i=1}^{N} \frac{2\,TP_i + s}{2\,TP_i + FP_i + FN_i + s}'
+symbols:
+  'N': 'number of images'
+  'TP_i': 'true positives among the pixels of image i'
+  'FP_i': 'false positives among the pixels of image i'
+  'FN_i': 'false negatives among the pixels of image i'
+  's': 'smoothing term, 1e-7'
 families:
 - segmentation
 direction: higher

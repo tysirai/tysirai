@@ -2,6 +2,10 @@ metric: metric/1
 name: ece_mean
 title: Mean expected calibration error over the classes
 definition: Mean of the defined per-class ECEs (ece_<class>).
+formula: '\mathrm{ECE}_{\mathrm{mean}} = \frac{1}{|C|} \sum_{c \in C} \mathrm{ECE}_c'
+symbols:
+  'C': 'classes whose ECE is defined'
+  '\mathrm{ECE}_c': 'ECE of class c (card ece_class)'
 families:
 - multilabel
 direction: lower

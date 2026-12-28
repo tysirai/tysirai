@@ -3,6 +3,12 @@ name: cs
 version: 2
 title: Cumulative score
 definition: Share of samples with an absolute error of at most k, in the unit of the target.
+formula: '\mathrm{CS}@k = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}\big[\,|\hat{y}_i - y_i| \le k\,\big]'
+symbols:
+  'N': 'number of samples'
+  '\hat{y}_i': 'prediction for sample i'
+  'y_i': 'target of sample i'
+  'k': 'largest error counted as right, in the unit of the target'
 families:
 - number
 pattern: cs@([1-9][0-9]?)

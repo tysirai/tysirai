@@ -3,6 +3,12 @@ name: pixel_recall
 version: 1
 title: Pixel recall, per image
 definition: (TP + s) / (TP + FN + s) over the pixels of each image, s = 1e-7, then the mean over the images.
+formula: '\mathrm{Recall} = \frac{1}{N} \sum_{i=1}^{N} \frac{TP_i + s}{TP_i + FN_i + s}'
+symbols:
+  'N': 'number of images'
+  'TP_i': 'true positives among the pixels of image i'
+  'FN_i': 'false negatives among the pixels of image i'
+  's': 'smoothing term, 1e-7'
 families:
 - segmentation
 protocol_name: recall

@@ -3,6 +3,12 @@ name: pixel_precision
 version: 1
 title: Pixel precision, per image
 definition: (TP + s) / (TP + FP + s) over the pixels of each image, s = 1e-7, then the mean over the images.
+formula: '\mathrm{Precision} = \frac{1}{N} \sum_{i=1}^{N} \frac{TP_i + s}{TP_i + FP_i + s}'
+symbols:
+  'N': 'number of images'
+  'TP_i': 'true positives among the pixels of image i'
+  'FP_i': 'false positives among the pixels of image i'
+  's': 'smoothing term, 1e-7'
 families:
 - segmentation
 protocol_name: precision

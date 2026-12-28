@@ -3,6 +3,10 @@ name: specificity
 version: 2
 title: Specificity
 definition: TN / (TN + FP) of the positive class 1; 0 for a zero denominator.
+formula: '\mathrm{Specificity} = \frac{TN}{TN + FP}'
+symbols:
+  'TN': 'true negatives of class 1'
+  'FP': 'false positives of class 1'
 families:
 - binary
 direction: higher

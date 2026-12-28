@@ -3,6 +3,10 @@ name: auroc_mean
 version: 2
 title: Mean area under the ROC curve over the classes
 definition: Mean of the defined per-class AUROCs.
+formula: '\mathrm{AUROC}_{\mathrm{mean}} = \frac{1}{|C|} \sum_{c \in C} \mathrm{AUROC}_c'
+symbols:
+  'C': 'classes whose AUROC is defined'
+  '\mathrm{AUROC}_c': 'AUROC of class c (card auroc_class)'
 families:
 - multilabel
 direction: higher

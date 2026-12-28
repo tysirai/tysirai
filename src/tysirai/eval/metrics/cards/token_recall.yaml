@@ -4,6 +4,11 @@ version: 1
 title: Token recall of an answer
 definition: Mean share of the words of the label found in the answer, both normalized as for exact_match;
   `_closed` and `_open` over the closed and the open questions.
+formula: '\mathrm{TR} = \frac{1}{N} \sum_{i=1}^{N} \frac{1}{|W_i|} \sum_{w \in W_i} \mathbf{1}[w \in A_i]'
+symbols:
+  'N': 'number of questions of the part (all, closed or open)'
+  'W_i': 'words of the normalized label of question i, repeated words counted each time; for a label without words the value is 1 when the answer has none either, else 0'
+  'A_i': 'set of the words of the normalized answer to question i'
 families:
 - vqa
 pattern: token_recall(_closed|_open)?

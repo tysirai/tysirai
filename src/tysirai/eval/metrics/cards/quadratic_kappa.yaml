@@ -4,6 +4,11 @@ version: 2
 title: Cohen's kappa with quadratic weights
 definition: Cohen's kappa of the predicted classes against the labels with quadratic weights, for ordered
   classes; undefined with one class only.
+formula: '\kappa = 1 - \frac{\sum_{i,j} (i - j)^2 \, O_{ij}}{\sum_{i,j} (i - j)^2 \, E_{ij}}, \quad E_{ij} = \frac{1}{N} \sum_{k} O_{ik} \sum_{k} O_{kj}'
+symbols:
+  'N': 'number of samples'
+  'O_{ij}': 'number of samples of class i predicted as class j'
+  'E_{ij}': 'number expected by chance from the labels and the predictions'
 families:
 - multiclass
 direction: higher

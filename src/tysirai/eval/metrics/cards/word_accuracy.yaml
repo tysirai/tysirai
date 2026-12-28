@@ -3,6 +3,11 @@ name: word_accuracy
 version: 1
 title: Word accuracy
 definition: Share of samples whose prediction equals the label, after the normalization of the protocol.
+formula: '\mathrm{WA} = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}[\hat{t}_i = t_i]'
+symbols:
+  'N': 'number of samples'
+  '\hat{t}_i': 'normalized prediction for sample i'
+  't_i': 'normalized label of sample i'
 families:
 - text
 direction: higher

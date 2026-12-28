@@ -3,6 +3,12 @@ name: f1_macro
 version: 2
 title: Macro F1
 definition: Mean F1 over the classes that are a label or a prediction.
+formula: 'F_1^{\mathrm{macro}} = \frac{1}{|C|} \sum_{c \in C} \frac{2\,TP_c}{2\,TP_c + FP_c + FN_c}'
+symbols:
+  'C': 'classes that are a label or a prediction'
+  'TP_c': 'samples of class c predicted as c'
+  'FP_c': 'samples of another class predicted as c'
+  'FN_c': 'samples of class c predicted as another class'
 families:
 - multiclass
 direction: higher

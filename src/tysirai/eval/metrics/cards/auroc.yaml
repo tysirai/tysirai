@@ -4,6 +4,13 @@ version: 2
 title: Area under the ROC curve, one label per sample
 definition: Mean one-vs-rest AUROC of the probability of each class, over the classes with both label
   values; with two classes, the AUROC of the probability of class 1.
+formula: '\mathrm{AUROC} = \frac{1}{|C|} \sum_{c \in C} \frac{1}{P_c Q_c} \sum_{i:\, y_i = c} \; \sum_{j:\, y_j \ne c} \left(\mathbf{1}[p_{ic} > p_{jc}] + \tfrac{1}{2}\,\mathbf{1}[p_{ic} = p_{jc}]\right)'
+symbols:
+  'C': 'classes with both label values; class 1 only when there are two classes'
+  'P_c': 'number of samples of class c'
+  'Q_c': 'number of samples of the other classes'
+  'p_{ic}': 'score of class c for sample i'
+  'y_i': 'label of sample i'
 families:
 - multiclass
 direction: higher

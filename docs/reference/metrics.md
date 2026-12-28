@@ -10,7 +10,8 @@ from tysirai.eval.metrics.card import card_for, metric_cards
 
 card_for("number", "cs@5").title  # 'Cumulative score'
 card_for("segmentation", "accuracy").name  # 'pixel_accuracy'
-len(metric_cards())  # 34
+card_for("number", "mae").formula  # the equation in LaTeX, its symbols in `.symbols`
+len(metric_cards())  # 40
 ```
 
 The cards describe the metrics as they are computed. Version 2 of the cards whose `missing` is
@@ -58,6 +59,7 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 |---|---|
 | `name`, `version` | Name of the card, unique, and the version of the computation. |
 | `title`, `definition` | Full name, and the computation in one or two sentences. |
+| `formula`, `symbols` | Optional, and always together: the equation in LaTeX without `$`, and the meaning of each of its symbols, written as in the formula. `definition` holds what the equation leaves out: missing answers, zero denominators, bin edges. |
 | `families` | The kinds of protocol that can ask for the metric: `text`, `number`, `binary`, `multiclass`, `multilabel`, `detection`, `verification`, `segmentation`, `vqa`. |
 | `protocol_name` | The name in a protocol, when it is not `name`. |
 | `pattern` | Regular expression of the names in a protocol, for a metric with a parameter: `cs@5`, `tar@far1`, `auroc_<class>`, `ap@<subset>`. |
