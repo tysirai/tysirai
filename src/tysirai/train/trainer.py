@@ -430,7 +430,7 @@ def _train(
         epoch, index = divmod(at, batches_per_epoch)
         if epoch not in orders:
             orders.clear()  # this epoch and the next one at most
-            generator = torch.Generator().manual_seed(recipe.seed + epoch)
+            generator = torch.Generator().manual_seed(_order_seed(recipe, epoch))
             orders[epoch] = torch.randperm(len(rows), generator=generator)
         picked = orders[epoch][index * recipe.batch_size : (index + 1) * recipe.batch_size]
         return epoch, picked, picked[rank * share : (rank + 1) * share].tolist()
@@ -673,6 +673,13 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
+
+
+def _order_seed(recipe: Recipe, epoch: int) -> int:
+    """The seed of the order of the rows of an epoch (`recipe.order`, #765)."""
+    if recipe.order == "pair":
+        return int(np.random.SeedSequence([recipe.seed, epoch]).generate_state(1, np.uint64)[0])
+    return recipe.seed + epoch
 
 
 def check_select(recipe: Recipe, scores: list[str]) -> None:

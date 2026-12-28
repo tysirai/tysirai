@@ -785,3 +785,22 @@ def test_a_batch_read_ahead_gives_the_same_training(tmp_path: Path) -> None:
     a = GraphModel.from_pretrained(ahead).state_dict()
     b = GraphModel.from_pretrained(loop).state_dict()
     assert all(torch.equal(a[k], b[k]) for k in a)
+
+
+def test_order_pair_gives_each_seed_and_epoch_its_own_order(tmp_path: Path) -> None:
+    from tysirai.train.trainer import _order_seed
+
+    def orders(**changes: Any) -> set[tuple[int, ...]]:
+        found = set()
+        for seed in range(42, 47):
+            recipe = _recipe(tmp_path, seed=seed, **changes)
+            for epoch in range(5):
+                generator = torch.Generator().manual_seed(_order_seed(recipe, epoch))
+                found.add(tuple(torch.randperm(32, generator=generator).tolist()))
+        return found
+
+    assert len(orders()) == 9  # the default keeps seed + epoch (#765): 42 at 1 is 43 at 0
+    assert _order_seed(_recipe(tmp_path, seed=42), 1) == 43
+    assert len(orders(order="pair")) == 25
+    with pytest.raises(ValueError):
+        _recipe(tmp_path, order="random")
