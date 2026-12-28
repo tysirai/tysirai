@@ -57,12 +57,15 @@ import hashlib
 import json
 import math
 import os
+import pickle
 import signal
 import tempfile
+import time
+import traceback
 import types
 import zipfile
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -111,6 +114,7 @@ def train(
     progress: Callable[[str], None] | None = None,
     seed: int | None = None,
     track: str | None = None,
+    workers: int = 0,
 ) -> Path:
     """Train the model of `recipe` into the folder `out`; return the folder of the model.
 
@@ -121,7 +125,9 @@ def train(
     continues from the last checkpoint in `out`. A `pairs/1` recipe (`tysirai.train.pairs`)
     is trained by `train_pairs`; `seed` replaces its seed. A `probe/1` recipe
     (`tysirai.train.probe`) is fitted by `fit_probe`. `track="mlflow"` also logs the curves
-    to MLflow (`tysirai.hosts.mlflow_tracker`), for a `recipe/1` recipe.
+    to MLflow (`tysirai.hosts.mlflow_tracker`), for a `recipe/1` recipe. `workers` processes
+    read the batches ahead, for each training process; with 0, one thread does. It does not change
+    the result, so it is not in the recipe.
 
     The end of a `recipe/1` run (done, stopped, cancelled or failed, with the error) is recorded
     in `attempts.jsonl` of its folder.
@@ -131,7 +137,7 @@ def train(
         folder = _train(
             recipe, out, attempt, resume=resume, device=device, data=data, val_data=val_data,
             stop_after=stop_after, trust_code=trust_code, progress=progress, seed=seed,
-            track=track,
+            track=track, workers=workers,
         )  # fmt: skip
     except BaseException as exc:
         attempt.end(exc)
@@ -154,10 +160,13 @@ def _train(
     progress: Callable[[str], None] | None,
     seed: int | None,
     track: str | None,
+    workers: int,
 ) -> Path:
     """`train`, which records how `attempt` ends."""
     if track not in (None, "mlflow"):
         raise TrainingError(f"track: expected mlflow, got {track!r}")
+    if workers < 0:
+        raise TrainingError(f"workers must be 0 or more, got {workers}")
     if track is not None:  # checked before any file of the run is written
         try:
             import mlflow  # noqa: F401
@@ -169,6 +178,8 @@ def _train(
 
         if track is not None and (is_probe_recipe(recipe) or is_pairs_recipe(recipe)):
             raise TrainingError("--track logs the curves of a recipe/1 recipe only")
+        if workers and (is_probe_recipe(recipe) or is_pairs_recipe(recipe)):
+            raise TrainingError("--workers reads the batches of a recipe/1 recipe only")
         if is_probe_recipe(recipe):
             if resume or stop_after is not None or data is not None or val_data is not None:
                 raise TrainingError("a probe/1 recipe has no resume, stop_after, data or val_data")
@@ -227,7 +238,7 @@ def _train(
             one = recipe.model_copy(update={"seed": each, "seeds": None})
             train(one, out / f"seed-{each}", resume=resume, device=device, data=data,
                   val_data=val_data, stop_after=stop_after, trust_code=trust_code,
-                  progress=progress, track=track)  # fmt: skip
+                  progress=progress, track=track, workers=workers)  # fmt: skip
         return out
     # the precision and the device are process-wide state in accelerate: reset them so each
     # call sets its own (an initialized process group is kept)
@@ -456,61 +467,76 @@ def _train(
         on the seed and the epoch only, so a batch can be read before its step."""
         epoch, index = divmod(at, batches_per_epoch)
         if epoch not in orders:
-            orders.clear()  # this epoch and the next one at most
+            if len(orders) > 1:  # this epoch and the next one, which is read ahead
+                orders.pop(min(orders))
             generator = torch.Generator().manual_seed(_order_seed(recipe, epoch))
             orders[epoch] = torch.randperm(len(rows), generator=generator)
         picked = orders[epoch][index * recipe.batch_size : (index + 1) * recipe.batch_size]
         return epoch, picked, picked[rank * share : (rank + 1) * share].tolist()
 
     def read_part(at: int, start: int) -> tuple[Any, Any]:
-        """The rows of part `start` of step `at`, and its images on the CPU."""
+        """The targets of part `start` of step `at`, and its images on the CPU."""
         epoch, _, mine = rows_of(at)
         few = mine[start : start + device_batch]
-        batch = rows[few]
         if features is not None:
-            return batch, None
-        return batch, _images(
-            batch[recipe.data.media],
-            recipe,
-            inner,
-            input_name,
-            few,
-            epoch,
-            names=batch.get("sample_id"),
-            array=array,
-        )
+            return (None if loss_fn is None else rows[few][recipe.data.target]), None
+        return parts[epoch, few]
 
-    # one part read ahead in a thread while the step runs (#820), where that is safe:
-    # augment.transforms seeds the global generator of torch, which the step also draws from,
-    # and a transform of the dataset runs code of the user
+    def wanted() -> Iterator[tuple[int, list[int]]]:
+        """The epoch and the rows of each part from now to the end, for the workers."""
+        for at in range(step, end):
+            epoch, _, mine = rows_of(at)
+            for start in range(0, share, device_batch):
+                yield epoch, mine[start : start + device_batch]
+
+    parts = _Parts(rows, recipe, inner.graph.accepts_ragged(input_name), array)
+    # parts read ahead while the step runs (#820), by one thread or by `workers` processes, where
+    # that is safe: augment.transforms seeds the global generator of torch, which the step also
+    # draws from (a process has its own), and a transform of the dataset runs code of the user
     in_loop: str | None = (
         "the feature cache is read instead" if features is not None
         else "augment.transforms draws from the generator of torch" if (
-            recipe.data.augment is not None and recipe.data.augment.transforms
+            not workers and recipe.data.augment is not None and recipe.data.augment.transforms
         )
         else "the rows have a transform of the dataset" if custom
         else None
     )  # fmt: skip
-    if features is None:
-        say(
-            f"data: {'read in the loop, ' + in_loop if in_loop else 'the next batch is read ahead'}"
-        )
-    reader = ThreadPoolExecutor(max_workers=1) if in_loop is None else None
+    if features is None or workers:
+        how = f"read ahead by {workers} workers" if workers else "the next batch is read ahead"
+        say(f"data: {how if in_loop is None else 'read in the loop, ' + in_loop}")
+    reader = ThreadPoolExecutor(max_workers=1) if in_loop is None and not workers else None
+    loader: Any = None  # the iterator over the parts of the workers, started in the loop below
+    timed = 0
+    waited = spent = 0.0  # seconds for the data and for the whole steps, since the last checkpoint
     ahead: dict[tuple[int, int], Future[tuple[Any, Any]]] = {}
 
     def next_part(at: int, start: int) -> tuple[Any, Any]:
         """Part `start` of step `at`, read ahead or now; then the next part is asked for."""
+        if loader is not None:
+            found = next(loader)  # in the order of `wanted`, which is the order of the loop
+            if isinstance(found, BaseException):
+                raise found
+            return found
         if reader is None:
             return read_part(at, start)
-        found = ahead.pop((at, start), None) or reader.submit(read_part, at, start)
+        asked_for = ahead.pop((at, start), None) or reader.submit(read_part, at, start)
         nxt = (at, start + device_batch) if start + device_batch < share else (at + 1, 0)
         if nxt[0] < end:
             ahead[nxt] = reader.submit(read_part, *nxt)
-        return found.result()
+        return asked_for.result()
 
     try:
         with opened as lines, kept_signals() as asked:
+            if workers and in_loop is None and step < end:
+                loader = iter(
+                    torch.utils.data.DataLoader(
+                        parts, batch_size=None, sampler=wanted(), num_workers=workers,
+                        collate_fn=_as_read, worker_init_fn=_worker_signals,
+                        generator=torch.Generator(),  # else it draws from the one of the step
+                    )
+                )  # fmt: skip
             while step < end:
+                began = time.perf_counter()
                 epoch, picked, mine = rows_of(step)
                 if kind == "bce":  # every process knows the whole step: no exchange needed
                     step_labels = (
@@ -522,7 +548,9 @@ def _train(
                 total_loss = torch.zeros((), device=accelerator.device)
                 for start in range(0, share, device_batch):
                     few = mine[start : start + device_batch]
-                    batch, cpu_images = next_part(step, start)
+                    asked_at = time.perf_counter()
+                    targets, cpu_images = next_part(step, start)
+                    waited += time.perf_counter() - asked_at
                     if features is None:
                         images = _to(cpu_images, accelerator.device)
                     else:  # the outputs of the frozen nodes, read from the cache
@@ -539,7 +567,6 @@ def _train(
                             if unchecked:  # every label, once, before a wrong one stops the run
                                 unchecked = False
                                 check_class_targets(rows, recipe, scores.shape[-1])
-                            targets = None if loss_fn is None else batch[recipe.data.target]
                             loss = scores if loss_fn is None else loss_fn(scores, targets)
                             if kind != "bce":  # every sample counts: equal parts
                                 loss = loss / micro
@@ -575,6 +602,8 @@ def _train(
                 optimizer.zero_grad()
                 step += 1
                 attempt.step = step
+                spent += time.perf_counter() - began
+                timed += 1
                 if lines is not None:
                     lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
                     lines.flush()
@@ -629,7 +658,11 @@ def _train(
                             keep=kept,
                         )
                     accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
-                    say(f"step {step}: loss {value:.4f}")
+                    say(
+                        f"step {step}: loss {value:.4f}; data: {waited / timed:.2f} s of "
+                        f"{spent / timed:.2f} s per step"
+                    )
+                    waited, spent, timed = 0.0, 0.0, 0
                 if stopping:
                     break
         if stopping or asked:  # every step so far is in the checkpoint
@@ -679,6 +712,8 @@ def _train(
     finally:  # the selection and the model are part of the run: a failure there is FAILED
         if reader is not None:  # a part read ahead after a stop is dropped: the resume reads it
             reader.shutdown(cancel_futures=True)
+        if loader is not None:  # now, not when the last reference to it is gone
+            loader._shutdown_workers()
         if tracker is not None:
             tracker.end("FAILED" if failed else "FINISHED")
 
@@ -1579,6 +1614,54 @@ def _compose(spec: str) -> Any:
     return v2.Compose(steps)
 
 
+class _Parts(torch.utils.data.Dataset[Any]):
+    """The parts of the steps, by their epoch and rows: the targets, and the images on the CPU.
+    A copy of it goes to each worker process (#820), so it holds no model."""
+
+    def __init__(self, rows: Any, recipe: Recipe, ragged: bool, array: ArraySpec | None) -> None:
+        self.rows, self.recipe, self.ragged, self.array = rows, recipe, ragged, array
+
+    def read(self, epoch: int, few: list[int]) -> tuple[Any, Any]:
+        data = self.recipe.data
+        batch = self.rows[few]
+        images = _read_images(
+            batch[data.media], self.recipe, self.ragged, few, epoch, batch.get("sample_id"),
+            self.array,
+        )  # fmt: skip
+        return (None if self.recipe.objective is not None else batch[data.target]), images
+
+    def __getitem__(self, key: tuple[int, list[int]]) -> Any:
+        if torch.utils.data.get_worker_info() is None:
+            return self.read(*key)
+        try:
+            return self.read(*key)
+        except Exception as exc:  # given back whole: torch would put its own text around it
+            exc.add_note("in a worker process:\n" + traceback.format_exc())
+            try:
+                pickle.loads(pickle.dumps(exc))
+            except Exception:
+                raise exc from None  # it cannot be sent: torch sends its text
+            return exc
+
+
+def _as_read(part: Any) -> Any:
+    """The collate function of the workers: a part is a batch already."""
+    return part
+
+
+def _worker_signals(_: int) -> None:
+    """A signal to the whole group (Ctrl+C, a scheduler that ends a job) reaches the workers too.
+    The trainer still needs them to end its step with a checkpoint, and stops them then."""
+
+    def second(number: int, frame: object) -> None:
+        signal.signal(number, signal.SIG_DFL)  # a worker that hangs can still be ended
+
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    for name in ("SIGTERM", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), second)
+
+
 def _images(
     values: list[Any],
     recipe: Recipe,
@@ -1588,6 +1671,20 @@ def _images(
     epoch: int = 0,
     names: list[str] | None = None,
     array: ArraySpec | None = None,
+) -> Any:
+    """`_read_images` for the input `input_name` of `model`."""
+    ragged = model.graph.accepts_ragged(input_name)
+    return _read_images(values, recipe, ragged, rows, epoch, names, array)
+
+
+def _read_images(
+    values: list[Any],
+    recipe: Recipe,
+    ragged: bool,
+    rows: list[int] | None,
+    epoch: int,
+    names: list[str] | None,
+    array: ArraySpec | None,
 ) -> Any:
     """A batch of images or clips (`names`: their sample ids) as uint8 tensors: decoded (a clip
     with `tysirai.data.video`), resized, augmented when `rows` gives the training row numbers, and
@@ -1623,7 +1720,7 @@ def _images(
         tensors = augmented
     if len({tuple(t.shape) for t in tensors}) == 1:
         return torch.stack(tensors)
-    if model.graph.accepts_ragged(input_name):
+    if ragged:
         return tensors
     if array is not None:
         raise TrainingError("the arrays of a batch differ in shape, and the graph takes no list")

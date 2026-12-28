@@ -204,7 +204,7 @@ def test_two_processes_with_dropout_resume_exactly(tmp_path: Path) -> None:
         pytest.skip("torch.distributed with gloo is not available")
     changes = {"dropout": 0.5}
     _spawn(tmp_path, "whole", changes, {})
-    _spawn(tmp_path, "parts", changes, {"stop_after": 5}, {"resume": True})
+    _spawn(tmp_path, "parts", changes, {"stop_after": 5}, {"resume": True, "workers": 1})  # (#820)
     assert _losses(tmp_path / "parts") == _losses(tmp_path / "whole")
     wa, wb = _weights(tmp_path / "whole" / "model"), _weights(tmp_path / "parts" / "model")
     assert all(torch.equal(wa[k], wb[k]) for k in wa)

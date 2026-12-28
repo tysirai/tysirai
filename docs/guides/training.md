@@ -262,6 +262,39 @@ tysirai sample file://runs/flow/model --n 1000 --first-seed 0 --steps 50 --out r
 
 A training checkpoint has no `generation.json`, so only the final model is sampled. A protocol with a `generation` section scores the samples ([Protocols](../reference/protocols.md), Section 16).
 
+### 1.10 Worker processes for the images
+
+At each checkpoint the run says how long a step waited for its images, for example
+`data: 0.29 s of 0.50 s per step`. When this is a large part of the step, read them in processes:
+
+```bash
+tysirai train recipe.yaml --out runs/x --workers 4
+```
+
+1. **Same result.** The losses and the weights are those of a run without workers, on any number of
+   them, also with `augment.transforms`, and a run can be resumed with another number. It is an
+   option of the command, since it does not change what is trained.
+2. **Several GPUs.** Each training process has its own workers: 4 GPUs with `--workers 4` start 16.
+3. **Cost.** Each worker is a Python process with torch, and keeps two batches ready. Starting and
+   ending them took about 7 s for 2 and 15 s for 4 on Windows. On Linux they use `/dev/shm`, which is small in a container by default.
+4. **Not used** with a transform of the dataset (`with_transform`) and with the feature cache; the
+   run says so. The validation is still read in the loop. `pairs/1` and `probe/1` recipes refuse it.
+5. In a Python script, call `tysirai.train(..., workers=4)` under `if __name__ == "__main__":`, as
+   Python asks for new processes on Windows and macOS.
+
+Measured on an AMD Radeon RX 7900 XTX with 16 logical CPUs, Windows: ResNet-18, batches of 64
+synthetic JPEG images of 1024 px, resized to 224 px. The wait is the range over the runs, without
+the first 12 of 48 steps:
+
+| Workers | Wait for the images per step |
+|---|---|
+| 0 (one thread) | 0.22 to 0.33 s |
+| 2 | 0.02 to 0.03 s |
+| 4 | less than 0.01 s |
+
+The time of the step itself varied between 0.2 and 1.0 s on this GPU, and a run of 48 steps was not
+shorter in total, because of the start and the end of the workers. They pay off in long runs.
+
 ## 2. Output folder
 
 | File | Content |
@@ -415,7 +448,7 @@ tysirai evaluate-checkpoints runs/crnn --protocol lab/str-val@v1 --every 2 --dev
 1. Several GPUs run data parallel (DDP) or sharded with FSDP2 (Section 3.1.1). Several machines were checked only as two accelerate nodes on one machine (Section 3.1.2): runs on separate hosts are untested.
 2. Augmentation in the recipe changes the image only: the transforms get no boxes, masks or keypoints, since the trainer reads none.
 3. Validation during training scores classes and single values only; for other tasks (text, detection), evaluate the checkpoints (Section 3.4) or the final model (`file://<out>/model`).
-4. The images of the next batch are read, decoded, resized and augmented in one thread while the step runs, and the run says `data: the next batch is read ahead`. The order of the rows and the augmentation of a row depend on the seed, the row and the epoch only, so the result is the same as a reading in the loop, and a part read ahead before a stop is read again at the resume. The reading stays in the loop, and the run says `data: read in the loop` with the reason, with `augment.transforms` (they draw from the generator of torch, which the step also uses), with a transform of the dataset (`with_transform`), and with the feature cache. There are no worker processes yet: when one thread cannot read a batch in the time of a step, the GPU still waits.
+4. The images of the next batch are read, decoded, resized and augmented in one thread while the step runs, and the run says `data: the next batch is read ahead`. The order of the rows and the augmentation of a row depend on the seed, the row and the epoch only, so the result is the same as a reading in the loop, and a part read ahead before a stop is read again at the resume. The reading stays in the loop, and the run says `data: read in the loop` with the reason, with `augment.transforms` (they draw from the generator of torch, which the step also uses), with a transform of the dataset (`with_transform`), and with the feature cache. When one thread cannot read a batch in the time of a step, use `--workers` (Section 1.10).
 
 ## 5. Training record on the Hub
 

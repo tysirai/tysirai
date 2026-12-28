@@ -1003,6 +1003,7 @@ def train(
     trust_code: bool = False,
     seed: int | None = None,
     track: str | None = None,
+    workers: int = 0,
     allow_withdrawn: bool = False,
     overrides: Mapping[str, Any] | None = None,
     progress: Say = None,
@@ -1032,6 +1033,7 @@ def train(
             folder = train_model(
                 given, out, resume=resume, device=device, stop_after=stop_after,
                 trust_code=trust_code, progress=progress, seed=seed, track=track,
+                workers=workers,
             )  # fmt: skip
     except ImportError as exc:
         extra = "mlflow" if "mlflow" in str(exc) else "train"

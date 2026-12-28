@@ -874,6 +874,14 @@ def train_command(
             "default; the mlflow extra)."
         ),
     ] = None,
+    workers: Annotated[
+        int,
+        typer.Option(
+            min=0,
+            help="Processes that read and augment the images ahead, for each GPU; 0: one thread. "
+            "The result is the same.",
+        ),
+    ] = 0,
     allow_withdrawn: Annotated[
         bool,
         typer.Option("--allow-withdrawn", help="Read a dataset that its card marks withdrawn."),
@@ -909,7 +917,8 @@ def train_command(
         folder = service.train(
             recipe, out, resume=resume, device=device, stop_after=stop_after,
             trust_code=trust_code, progress=lambda m: errors.print(escape(m)), seed=seed,
-            track=track, allow_withdrawn=allow_withdrawn, overrides=_fields(fields or []),
+            track=track, workers=workers, allow_withdrawn=allow_withdrawn,
+            overrides=_fields(fields or []),
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)
