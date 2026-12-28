@@ -423,7 +423,7 @@ function route() {
   main.classList.toggle("wide", view === "design");
   for (const a of document.querySelectorAll("nav a")) a.classList.toggle("on", a.getAttribute("href") === "#" + view);
   const decode = s => { try { return decodeURIComponent(s); } catch { return s; } };  // a hand-typed % is kept
-  (views[view] || catalog)(rest.map(decode).join("/"));
+  (Object.hasOwn(views, view) ? views[view] : catalog)(rest.map(decode).join("/"));
 }
 window.addEventListener("hashchange", route);
 Promise.all([api("health"), api("catalog").catch(() => null)]).then(([h, c]) => {
