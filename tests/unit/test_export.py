@@ -449,3 +449,21 @@ def test_the_calibration_images_are_batches_of_one(tmp_path: Path) -> None:
     (pixels,) = export_module._pixels(model, cut, rows)
     assert pixels.shape == (1, 3, 4, 5)  # one tensor, not a list: some processors need it
     assert pixels[0, :, 0, 0].tolist() == [2, 4, 6]  # through the node before the network
+
+
+def test_int8_keeps_the_layer_normalization_in_float(tmp_path: Path) -> None:
+    import onnx
+
+    torch.manual_seed(0)
+    net = torch.nn.Sequential(torch.nn.Linear(8, 8), torch.nn.LayerNorm(8), torch.nn.Linear(8, 3))
+    source, file = tmp_path / "net.onnx", tmp_path / "int8.onnx"
+    torch.onnx.export(
+        net, (torch.randn(2, 8),), str(source), dynamo=True, input_names=["input"],
+        external_data=False, verbose=False,
+    )  # fmt: skip
+    export_module._int8(source, file, "input", iter(torch.randn(4, 2, 8).numpy()))
+    nodes = onnx.load(file).graph.node
+    made = {out: n.op_type for n in nodes for out in n.output}
+    (norm,) = [n for n in nodes if n.op_type == "LayerNormalization"]
+    assert all(made.get(name) != "DequantizeLinear" for name in norm.input[1:])  # its weights
+    assert any(n.op_type == "QuantizeLinear" for n in nodes)

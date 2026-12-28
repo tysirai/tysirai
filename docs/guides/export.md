@@ -107,7 +107,7 @@ tysirai export tysirai/CRNN-STR@v1 --precision int8 --out crnn-int8 \
 The float32 ONNX file is made and checked first (Section 2), then converted with the tools of ONNX Runtime. Both files are kept.
 
 1. `fp16` stores the weights and computes in float16. The input and the outputs stay in float32.
-2. `int8` is the static quantization of ONNX Runtime, with one scale per channel of the weights. It needs the range of each tensor, which it measures on `--samples` images (500 by default) of the split given by `--calibrate`, drawn with `--seed`. Their ids are in `tysirai-export.json`. The model must have one input, the image.
+2. `int8` is the static quantization of ONNX Runtime, with one scale per channel of the weights. In a network with layer normalization (the transformers), only the convolutions and the matrix products are converted. It needs the range of each tensor, which it measures on `--samples` images (500 by default) of the split given by `--calibrate`, drawn with `--seed`. Their ids are in `tysirai-export.json`. The model must have one input, the image.
 3. A split that a benchmark or a protocol of the catalog tests on, or whose name starts with `test`, is refused: the ranges would be chosen on the test images. This includes a validation split that a protocol scores (`valid` of COCO-Text in `str/benchmark@v1`), and every fold that a cross-validation protocol tests on.
 4. These files do not give the same outputs, so a difference on the fidelity set is recorded and does not stop the export. A file that does not run, or that gives values that are not finite, is refused.
 5. What the conversion costs is measured by an evaluation. The run is named after the precision, for example `tysirai/CRNN-STR@v1 (onnx int8 export)`.
