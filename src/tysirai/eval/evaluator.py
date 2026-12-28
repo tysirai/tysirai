@@ -62,6 +62,7 @@ from typing import Any, overload
 import numpy as np
 import torch
 
+from tysirai.catalog.cards import ArraySpec
 from tysirai.catalog.names import Names, known_names
 from tysirai.catalog.scanner import Registry, ScanError, verify_files
 from tysirai.catalog.source import CatalogUnavailableError
@@ -71,6 +72,7 @@ from tysirai.core.graph import Graph
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
+from tysirai.data.arrays import ArrayError, read_array
 from tysirai.data.images import rgb
 from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
@@ -119,13 +121,18 @@ def model_identity(model: GraphModel) -> dict[str, str]:
 
 
 def _read_rows(
-    data: Any, start: int, n: int, batch_size: int, media_name: str
+    data: Any, start: int, n: int, batch_size: int, media_name: str, array: ArraySpec | None = None
 ) -> tuple[dict[str, Any], list[Any]]:
-    """The rows of one batch and their media, with the images decoded."""
+    """The rows of one batch and their media, with the images decoded and the arrays read."""
     rows = data[start : min(start + batch_size, n)]
     media = rows[media_name]
     for i, value in enumerate(media):
-        if hasattr(value, "load"):  # a PIL image opens lazily: decode it here, in the thread
+        if array is not None:
+            try:
+                media[i] = read_array(value, array, str(rows["sample_id"][i]))
+            except ArrayError as exc:
+                raise EvaluationError(str(exc)) from exc
+        elif hasattr(value, "load"):  # a PIL image opens lazily: decode it here, in the thread
             media[i] = rgb(value, str(rows["sample_id"][i]))
     return rows, media
 
@@ -140,7 +147,10 @@ def _public_name(model: GraphModel) -> str | None:
 
 
 def _to_tensor(value: Any) -> torch.Tensor:
-    """An image as `(3, H, W)`, or a clip read without decoding as `(T, 3, H, W)`, uint8."""
+    """An image as `(3, H, W)`, or a clip read without decoding as `(T, 3, H, W)`, uint8; an
+    array that `_read_rows` read stays as it is."""
+    if isinstance(value, torch.Tensor):
+        return value
     from torchvision.transforms.functional import pil_to_tensor
 
     if isinstance(value, dict | bytes | bytearray):  # a video column (`tysirai.data.loaders`)
@@ -1474,6 +1484,7 @@ def _evaluate_into(
             say(f"{entry.name}: {what}: {reasons}")
         target = work / "predictions" / f"{entry.name}.jsonl"
         data = _read_all(srcs, registry)
+        array = srcs[0].card.samples.arrays.get(media_name)
         if protocol.family in _DATASET_RECORDS:
             kept = _read_jsonl(target) if target.is_file() else []
             records, first = _DATASET_RECORDS[protocol.family](
@@ -1541,7 +1552,7 @@ def _evaluate_into(
             # the next batch is read and decoded in a thread while the model runs on this one
             with ThreadPoolExecutor(max_workers=1) as reader:
                 ahead = (
-                    reader.submit(_read_rows, data, starts[0], n, batch_size, media_name)
+                    reader.submit(_read_rows, data, starts[0], n, batch_size, media_name, array)
                     if starts
                     else None
                 )
@@ -1550,7 +1561,7 @@ def _evaluate_into(
                     rows, media = ahead.result()
                     nxt = start + batch_size
                     ahead = (
-                        reader.submit(_read_rows, data, nxt, n, batch_size, media_name)
+                        reader.submit(_read_rows, data, nxt, n, batch_size, media_name, array)
                         if nxt < n
                         else None
                     )
@@ -1577,7 +1588,8 @@ def _evaluate_into(
             say(f"{entry.name}: {n} predictions of shard {shard[0]}/{shard[1]}")
             continue
         if sample_input is None and n and not protocol.is_vqa:  # kept from an earlier attempt
-            first = _to_tensor(data[0][media_name]).to(torch_device)
+            _, (value,) = _read_rows(data, 0, 1, 1, media_name, array)
+            first = _to_tensor(value).to(torch_device)
             if prefix is None or protocol.prefix is None:
                 sample_input = {input_name: first.unsqueeze(0)}
             else:  # the model input of a prefixed protocol is the prefix output, never the media

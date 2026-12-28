@@ -197,6 +197,36 @@ class ClusterList:
         return self.ids[sample_id]
 
 
+class ArraySpec(_Strict):
+    """What a medium of type `array` stores, one array per sample."""
+
+    shape: list[Annotated[int, Field(gt=0)] | None] = Field(min_length=1)
+    """The size of each axis, null for an axis whose size differs between samples."""
+    stored: Literal[
+        "uint8", "uint16", "uint32", "int8", "int16", "int32", "float16", "float32", "float64"
+    ]
+    """The type of the stored values."""
+    scale: Annotated[float, Field(gt=0, allow_inf_nan=False)] = 1.0
+    """Factor from a stored value to `unit`."""
+    unit: NonEmpty | None = None
+    """Unit of the scaled values, for example `m`."""
+    missing: Literal["nan"] | Annotated[float, Field(allow_inf_nan=False)] | None = None
+    """The stored value that means "no value"; it is not scaled."""
+
+    @model_validator(mode="after")
+    def _check(self) -> ArraySpec:
+        if self.missing is None or self.stored.startswith("float"):
+            return self
+        bits = int(self.stored.lstrip("uint"))
+        low = 0 if self.stored[0] == "u" else -(2 ** (bits - 1))
+        high = low + 2**bits - 1
+        if self.missing == "nan" or not (
+            self.missing.is_integer() and low <= self.missing <= high
+        ):  # it would never match
+            raise _Problems([f"missing: {self.stored} cannot hold {self.missing}"])
+        return self
+
+
 class Samples(_Strict):
     """What one sample is: its stable id and its media."""
 
@@ -206,6 +236,26 @@ class Samples(_Strict):
     """Media name to its data type, for example `{"image": "image"}`."""
     cluster: Cluster | None = None
     """The unit whose samples are not independent; board intervals resample whole clusters."""
+    arrays: dict[str, ArraySpec] = Field(default_factory=dict)
+    """Medium name to its description, for each medium of type `array`."""
+
+    @model_serializer(mode="wrap")
+    def _without_no_arrays(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if not data.get("arrays"):  # the hash of a card is in the id of every run
+            data.pop("arrays", None)
+        return data
+
+    @model_validator(mode="after")
+    def _check(self) -> Samples:
+        kinds = {name for name, kind in self.media.items() if kind == "array"}
+        problems = [f"arrays: no entry for {name!r}" for name in sorted(kinds - set(self.arrays))]
+        problems += [
+            f"arrays.{name}: not a medium of type array" for name in sorted(set(self.arrays) - kinds)
+        ]
+        if problems:
+            raise _Problems(problems)
+        return self
 
 
 class Layer(_Strict):

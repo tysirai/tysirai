@@ -333,3 +333,34 @@ variants:
 3. Two partial copies are not joined.
 4. A card without this field keeps the hash that it had, so the ids of its runs do not change.
    TysirAI 0.1.7 and older refuse a card that has it.
+
+## 12. Numeric arrays
+
+A medium of type `array` holds numbers that are not an 8-bit image: a depth map, a spectrogram, a
+latent. `samples.arrays` describes it, so that every command reads the same values:
+
+```yaml
+samples:
+  id: "{path}"
+  media: {depth: array}
+  arrays:
+    depth: {shape: [1, null, null], stored: uint16, scale: 0.001, unit: m, missing: 0}
+```
+
+| Field | Content |
+|---|---|
+| `shape` | The size of each axis, `null` for an axis whose size differs between samples. |
+| `stored` | The type of the stored values: `uint8` to `uint32`, `int8` to `int32`, `float16` to `float64`. |
+| `scale` | Factor from a stored value to `unit` (default 1). |
+| `unit` | Unit of the scaled values (optional). |
+| `missing` | The stored value that means "no value", or `nan` (optional). |
+
+1. A cell is an `.npy` file (an `image-folder` variant, one file per sample, opened
+   memory-mapped) or the nested list of a `parquet` column.
+2. `tysirai evaluate` gives the model a float32 tensor of the stored shape, times `scale`. The
+   input of the graph has the type `tensor`.
+3. A missing cell keeps its stored value: it is not scaled and not filled. The graph decides what
+   to do with it.
+4. An array whose type or shape is not the one of the card, or with a value that is not finite and
+   not declared missing, stops the run and is named.
+5. `tysirai train` does not read arrays yet. TysirAI 0.1.8 and older refuse a card with `arrays`.
