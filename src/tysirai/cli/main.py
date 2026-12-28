@@ -676,6 +676,15 @@ def export_command(
     ] = None,
     atol: Annotated[float, typer.Option(help="Least atol on floating-point outputs.")] = 1e-4,
     rtol: Annotated[float, typer.Option(help="Least rtol on floating-point outputs.")] = 1e-4,
+    precision: Annotated[
+        str, typer.Option(help="float32, or for ONNX fp16 or int8, whose outputs differ.")
+    ] = "float32",
+    calibrate: Annotated[
+        str | None,
+        typer.Option(help="For int8: dataset@version:split to measure ranges on, not a test."),
+    ] = None,
+    samples: Annotated[int, typer.Option(help="Samples drawn from --calibrate.")] = 500,
+    seed: Annotated[int, typer.Option(help="Seed of that draw.")] = 0,
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
@@ -686,6 +695,7 @@ def export_command(
     try:
         result = service.export(
             name, out, to=to, start=start, ends=end or (), atol=atol, rtol=rtol,
+            precision=precision, calibrate=calibrate, samples=samples, seed=seed,
             trust_code=trust_code, progress=say,
         )  # fmt: skip
     except ServiceError as exc:
@@ -696,7 +706,14 @@ def export_command(
         return
     check, python = manifest["check"], manifest["python"]
     diffs = ", ".join(f"{k} {v:.3g}" for k, v in check["max_abs_diff"].items())
-    console.print(f"same outputs on the {check['samples']} samples of the fidelity set")
+    if check["equal"]:
+        console.print(f"same outputs on the {check['samples']} samples of the fidelity set")
+    else:
+        differ = ", ".join(r["name"] for r in check["outputs"] if not r["ok"])
+        console.print(
+            f"{escape(differ)} differ on the {check['samples']} samples of the fidelity set, as "
+            f"{precision} may: measure the score with tysirai evaluate"
+        )
     console.print(f"network outputs, max |diff|: {escape(diffs)}")
     console.print(f"left in Python: before {python['before']}, after {python['after']}")
     console.print(f"written: {escape(result['file'])}")

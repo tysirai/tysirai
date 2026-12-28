@@ -885,11 +885,20 @@ def export(
     ends: Sequence[str] = (),
     atol: float = 1e-4,
     rtol: float = 1e-4,
+    precision: str = "float32",
+    calibrate: str | None = None,
+    samples: int = 500,
+    seed: int = 0,
     trust_code: bool = False,
     progress: Say = None,
 ) -> dict[str, Any]:
     """Export the network of a model (ONNX, TensorFlow Lite), checked on its fidelity set:
     `file`, the exported file, and `manifest`."""
+    from tysirai.catalog.benchmarks import BenchmarkError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.eval.protocol import ProtocolError
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
     from tysirai.models.cards import CardError
@@ -898,12 +907,14 @@ def export(
     from tysirai.models.fidelity import FidelityError
 
     failed = (
-        CardError, ExportError, FidelityError, HostError, ImportError, IntegrityError, OSError,
-        RuntimeError,
+        BenchmarkError, CardError, CatalogError, DataNotFoundError, ExportError, FidelityError,
+        HostError, ImportError, IntegrityError, OSError, ProtocolError, RuntimeError,
+        ScanError,
     )  # fmt: skip
     with _raised(usage=(RefError,), failed=failed):
         result = export_model(
             name, out, to=to, start=start, ends=tuple(ends), atol=atol, rtol=rtol,
+            precision=precision, calibrate=calibrate, samples=samples, seed=seed,
             trust_code=trust_code, say=progress,
         )  # fmt: skip
     return {"file": str(result.file), "manifest": result.manifest}

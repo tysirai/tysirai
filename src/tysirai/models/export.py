@@ -20,6 +20,12 @@ TensorFlow Lite is converted from the checked ONNX file by onnx2tf, which runs i
 environment (it pins its dependencies): the `onnx2tf` on the PATH, else `uvx` with the version
 of `ONNX2TF`. The TensorFlow Lite file is checked in the same way, one sample at a time.
 
+A `precision` of `fp16` or `int8` converts the checked ONNX file with the tools of ONNX
+Runtime; `int8` measures the range of each tensor on samples of a dataset (`calibrate`), never
+on a test split. Such a file does not give the same outputs, so the check records what differs
+on the fidelity set and refuses only a file that fails to run or gives values that are not
+finite: its cost is measured with `tysirai evaluate`.
+
 The folder gets the ONNX file (and the TensorFlow Lite file) and `tysirai-export.json`: the
 model and its provenance, the input and outputs with the graph values they stand for, the
 nodes left in Python, the check and the versions of the tools.
@@ -27,8 +33,8 @@ nodes left in Python, the check and the versions of the tools.
 `load_export` reads such a folder back for `tysirai evaluate`: the published model, with its
 network replaced by the file.
 
-Built on: torch.onnx (the dynamo exporter, with onnxscript), onnx, onnxruntime; onnx2tf and
-ai-edge-litert for TensorFlow Lite.
+Built on: torch.onnx (the dynamo exporter, with onnxscript), onnx, onnxruntime (its
+quantization and float16 tools too); onnx2tf and ai-edge-litert for TensorFlow Lite.
 """
 
 from __future__ import annotations
@@ -37,7 +43,9 @@ import contextlib
 import hashlib
 import io
 import json
+import math
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -52,7 +60,7 @@ import torch
 from torch import nn
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from tysirai.core.executor import Executor
     from tysirai.core.graph import Graph
@@ -61,11 +69,12 @@ if TYPE_CHECKING:
     from tysirai.models.fidelity import FidelityReport
 
 __all__ = [
-    "FORMATS", "MANIFEST", "Cut", "ExportError", "ExportResult", "export", "find_cut",
-    "load_export",
+    "FORMATS", "MANIFEST", "PRECISIONS", "Cut", "ExportError", "ExportResult", "export",
+    "find_cut", "load_export",
 ]  # fmt: skip
 
 FORMATS = ("onnx", "tflite")
+PRECISIONS = ("float32", "fp16", "int8")
 MANIFEST = "tysirai-export.json"
 ONNX2TF = "onnx2tf==2.6.9"
 """The converter `uvx` runs when no `onnx2tf` is on the PATH (it pins its own dependencies,
@@ -223,17 +232,32 @@ def export(
     ends: Sequence[str] = (),
     atol: float = ATOL,
     rtol: float = RTOL,
+    precision: str = "float32",
+    calibrate: str | None = None,
+    samples: int = 500,
+    seed: int = 0,
     trust_code: bool = False,
     hosts: Sequence[Store] | None = None,
     say: Callable[[str], None] | None = None,
 ) -> ExportResult:
-    """Export the network of model `name` into `out` (default `<name>-<version>-<format>`)
-    and check it on the fidelity set of the model."""
+    """Export the network of model `name` into `out` (default `<name>-<version>-<format>`, then
+    the precision when it is not float32) and check it on the fidelity set of the model.
+
+    `int8` needs `calibrate`, a split as `dataset@version:split`, of which `samples` are drawn
+    with `seed`."""
     from tysirai.api import _fetch, load
     from tysirai.models.fidelity import load_set
 
     if to not in FORMATS:
         raise ExportError(f"format {to!r}: expected one of {list(FORMATS)}")
+    if precision not in PRECISIONS:
+        raise ExportError(f"precision {precision!r}: expected one of {list(PRECISIONS)}")
+    if precision != "float32" and to != "onnx":
+        raise ExportError(f"{precision} is made for ONNX only, not for {to}")
+    if (precision == "int8") != (calibrate is not None):
+        raise ExportError("int8 needs a calibration split (dataset@version:split), others none")
+    if samples < 1:
+        raise ExportError("the calibration needs at least 1 sample")
     say = say or (lambda message: None)
     # resolved once: the model and its fidelity set come from the same version
     folder, _, pinned = _fetch(name, hosts, stacklevel=3)
@@ -242,14 +266,18 @@ def export(
     if card is None or card.fidelity is None:
         raise ExportError(f"{name}: no card with a fidelity set, so the export cannot be checked")
     title = f"{card.name}@{card.version}"
-    target = (
-        Path(out) if out is not None else Path(f"{card.name.split('/')[-1]}-{card.version}-{to}")
-    )
+    default = f"{card.name.split('/')[-1]}-{card.version}-{to}"
+    if precision != "float32":
+        default += f"-{precision}"
+    target = Path(out if out is not None else default)
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise ExportError(f"{target} is not an empty folder")
     model.eval()
     cut = find_cut(model.graph, model.executor, start, ends)
     _want(model, cut)
+    calibration, rows = None, None
+    if calibrate is not None:  # before the slow part: a refused split stops the export here
+        calibration, rows = _calibration(model, cut, calibrate, samples, seed)
     say(f"network of {title}: {cut.start} -> {', '.join(cut.ends)} ({len(cut.nodes)} nodes)")
     from tysirai.models.cards import _inside
 
@@ -276,6 +304,19 @@ def export(
             say("checking the TensorFlow Lite file on the fidelity set")
             runner = _tflite_runner(tflite_file, names, x.shape)
             report, diffs = _passed(model, cut, inputs, expected, runner, card, atol, rtol)
+        if precision != "float32":
+            small = Path(tmp) / f"model-{precision}.onnx"
+            if rows is None:
+                say("converting the ONNX file to fp16")
+                _fp16(onnx_file, small)
+            else:
+                say(f"calibrating int8 on {len(rows)} samples of {calibrate}")
+                _int8(onnx_file, small, names[0], _pixels(model, cut, rows))
+            files.append(small)
+            say(f"running the {precision} file on the fidelity set")
+            report, diffs = _runs(
+                model, cut, inputs, expected, _onnx_runner(small, names), card, atol, rtol
+            )
         target.mkdir(parents=True, exist_ok=True)
         for one in files:
             shutil.move(str(one), target / one.name)
@@ -285,18 +326,22 @@ def export(
         "model": title,
         "provenance": model.provenance,
         "format": to,
+        "precision": precision,
         "file": file.name,
         "sha256": _sha256(file),
+        "bytes": file.stat().st_size,
         **(
             {"onnx": {"file": "model.onnx", "sha256": _sha256(target / "model.onnx")}}
-            if to != "onnx"
+            if len(files) > 1
             else {}
         ),
+        **({"calibration": calibration} if calibration else {}),
         "input": _port(names[0], cut.start, x),
         "outputs": [_port(n, key, values[key]) for n, key in zip(names[1:], cut.ends, strict=True)],
         "network": cut.nodes,
         "python": {"before": cut.before, "after": cut.after},
         "check": {
+            "equal": report.ok,
             "set": card.fidelity.set,
             "samples": int(x.shape[0]),
             "atol": atol,
@@ -355,7 +400,9 @@ def load_export(folder: Path, *, trust_code: bool = False) -> GraphModel:
     replace = _replacer(cut, run)
     first = next(n for n in cut.nodes if start in model.graph.nodes[n].inputs.values())
     model.executor.stand_ins = {n: replace if n == first else _skip for n in cut.nodes}
-    model.export = {"format": kind, "sha256": digest, "engine": engine}
+    precision = manifest.get("precision", "float32")  # a folder of v0.1.7 has no such field
+    made = kind if precision == "float32" else f"{kind} {precision}"
+    model.export = {"format": made, "sha256": digest, "engine": engine}
     return model
 
 
@@ -462,6 +509,113 @@ def _passed(
     return report, diffs
 
 
+def _runs(
+    model: GraphModel,
+    cut: Cut,
+    inputs: dict[str, torch.Tensor],
+    expected: dict[str, Any],
+    network: Callable[[np.ndarray], list[np.ndarray]],
+    card: Any,
+    atol: float,
+    rtol: float,
+) -> tuple[FidelityReport, dict[str, float]]:
+    """`_check` of a file of reduced precision, whose outputs may differ: it must run and give
+    finite values where the network does."""
+    report, diffs = _check(model, cut, inputs, expected, network, card, atol, rtol)
+    if not diffs:  # the run itself failed
+        raise ExportError(report.failures[0].detail)
+    if broken := [key for key, diff in diffs.items() if not math.isfinite(diff)]:
+        raise ExportError(f"the reduced precision gives values that are not finite: {broken}")
+    return report, diffs
+
+
+def _calibration(
+    model: GraphModel, cut: Cut, split: str, samples: int, seed: int
+) -> tuple[dict[str, Any], Any]:
+    """The record of the calibration samples, and their rows."""
+    from tysirai.catalog.benchmarks import test_parts
+    from tysirai.catalog.scanner import Registry
+    from tysirai.data.loaders import read_split, resolve_split
+
+    dataset, colon, part = split.rpartition(":")
+    if not colon or not dataset or not part:
+        raise ExportError(f"calibration {split!r}: expected dataset@version:split")
+    if len(model.graph.document.inputs) != 1:
+        raise ExportError("int8 is made for models with one input, the image")
+    registry = Registry()
+    source = resolve_split(dataset, part, registry=registry, stacklevel=4)
+    dataset = f"{source.card.name}@{source.card.version}"
+    refs = [*test_parts(dataset, part), *_scored_by(dataset, part)]
+    if refs or part.lower().startswith("test"):
+        why = f"tested on by {', '.join(refs)}" if refs else "named as a test split"
+        raise ExportError(f"{dataset} {part} is {why}: calibrate on training or validation data")
+    data = read_split(source, registry)
+    if "image" not in data.column_names:
+        raise ExportError(f"{dataset} has no media 'image' to calibrate on")
+    chosen = sorted(random.Random(seed).sample(range(len(data)), min(samples, len(data))))
+    rows = data.select(chosen)
+    record = {
+        "dataset": dataset, "split": part, "seed": seed, "samples": len(chosen),
+        "ids": [str(i) for i in rows["sample_id"]],
+    }  # fmt: skip
+    return record, rows
+
+
+def _scored_by(dataset: str, split: str) -> list[str]:
+    """The protocols of the catalog that score a model on this split."""
+    from tysirai.catalog.tiers import core_root
+    from tysirai.eval.protocol import Protocol
+
+    protocols = map(Protocol.load, sorted((core_root() / "protocols").glob("*/*.yaml")))
+    return [
+        p.ref for p in protocols
+        if any(e.dataset == dataset and split in e.splits for e in p.datasets)
+    ]  # fmt: skip
+
+
+def _pixels(model: GraphModel, cut: Cut, rows: Any) -> Iterator[np.ndarray]:
+    """What the network reads for each row, a batch of one."""
+    from tysirai.eval.evaluator import _to_tensor
+
+    (name,) = model.graph.document.inputs
+    for row in rows:
+        values: dict[str, Any] = {name: [_to_tensor(row["image"])]}
+        with torch.inference_mode():
+            for node in cut.before:
+                model.executor.step(node, values)
+        yield values[cut.start].cpu().numpy()
+
+
+def _fp16(source: Path, file: Path) -> None:
+    """The weights and the arithmetic in float16; the input and the outputs stay float32."""
+    import onnx
+    from onnxruntime.transformers.float16 import convert_float_to_float16
+
+    try:
+        onnx.save(convert_float_to_float16(onnx.load(source), keep_io_types=True), file)
+    except Exception as exc:  # the converter raises many types
+        raise ExportError(f"the conversion to fp16 failed: {exc}") from exc
+
+
+def _int8(source: Path, file: Path, name: str, pixels: Iterator[np.ndarray]) -> None:
+    """Static quantization of ONNX Runtime, with one scale per channel of the weights. Operators
+    without an int8 version (LSTM) stay in float32."""
+    from onnxruntime.quantization import CalibrationDataReader, quantize_static
+    from onnxruntime.quantization.shape_inference import quant_pre_process
+
+    class Reader(CalibrationDataReader):
+        def get_next(self) -> dict[str, np.ndarray] | None:
+            batch = next(pixels, None)
+            return None if batch is None else {name: batch}
+
+    ready = file.with_name("prepared.onnx")
+    try:
+        quant_pre_process(str(source), str(ready))
+        quantize_static(str(ready), str(file), Reader(), per_channel=True)
+    except Exception as exc:  # the quantizer raises many types
+        raise ExportError(f"the conversion to int8 failed: {exc}") from exc
+
+
 def _onnx_runner(file: Path, names: list[str]) -> Callable[[np.ndarray], list[np.ndarray]]:
     try:
         import onnxruntime as ort
@@ -558,7 +712,9 @@ def _check(
         return FidelityReport([OutputResult("<run>", False, f"the export failed: {exc}")]), diffs
     for key in cut.ends:
         a, b = reference[key].detach().cpu().double(), got[key].double()
-        diffs[key] = float((a - b).abs().max()) if a.numel() else 0.0
+        # equal infinities (a masked logit) differ by 0, not by nan
+        apart = torch.where(a == b, 0.0, (a - b).abs())
+        diffs[key] = float(apart.max()) if a.numel() else 0.0
     public = {k: got[ref] for k, ref in model.graph.document.outputs.items()}
     report = FidelityReport()
     for output in sorted(expected):

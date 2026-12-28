@@ -44,7 +44,14 @@ from tysirai.devices import (
     reset_peak_memory,
     synchronize,
 )
-from tysirai.eval.evaluator import EvaluationError, _predict, _predict_scores, _read_all
+from tysirai.eval.evaluator import (
+    EvaluationError,
+    _predict,
+    _predict_scores,
+    _public_name,
+    _read_all,
+    load_model,
+)
 from tysirai.eval.protocol import Protocol, load_protocol
 
 __all__ = ["benchmark_latency"]
@@ -82,9 +89,11 @@ def benchmark_latency(
         raise ValueError("n, batch_size and repeats give fewer than 2 timed calls")
     name = model if isinstance(model, str) else model.loaded_from
     if isinstance(model, str):
-        from tysirai.api import load
-
-        model = load(model, trust_code=trust_code)
+        model = load_model(model, trust_code=trust_code)
+    if model.export is not None:
+        if device not in (None, "cpu"):
+            raise EvaluationError(f"an exported file runs on the CPU, not on {device}")
+        device, name = "cpu", _public_name(model)
     if isinstance(protocol, str):
         protocol = load_protocol(protocol, catalogs)
     scores = protocol.multiclass is not None or protocol.multilabel is not None

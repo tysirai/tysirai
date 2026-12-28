@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
@@ -20,6 +21,7 @@ from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, Text
 from tysirai.eval import evaluator
 from tysirai.hosts.filesystem import FilesystemHost
+from tysirai.models import export as export_module
 from tysirai.models.cards import make_card
 from tysirai.models.export import MANIFEST, ExportError, export, find_cut, load_export
 from tysirai.models.fidelity import make_fidelity_set
@@ -291,3 +293,131 @@ def test_a_changed_export_is_refused(exported: Path) -> None:
     changed("its network is not", network=["proj"])
     changed("with a file beside it", file="../model.onnx")
     changed("not a valid export manifest", input=None)
+
+
+def test_fp16_is_written_beside_the_checked_file(tmp_path: Path) -> None:
+    folder = published(tmp_path)
+    result = export(f"file://{folder}", tmp_path / "out", precision="fp16")
+    manifest = result.manifest
+    assert result.file.name == "model-fp16.onnx" and manifest["precision"] == "fp16"
+    assert manifest["bytes"] == result.file.stat().st_size
+    assert manifest["onnx"]["file"] == "model.onnx" and (tmp_path / "out" / "model.onnx").is_file()
+    import onnx
+
+    kinds = {w.data_type for w in onnx.load(result.file).graph.initializer}
+    assert onnx.TensorProto.FLOAT16 in kinds and onnx.TensorProto.FLOAT not in kinds
+
+
+@pytest.mark.parametrize(
+    ("options", "message"),
+    [
+        ({"precision": "int4"}, "expected one of"),
+        ({"precision": "fp16", "to": "tflite"}, "for ONNX only"),
+        ({"precision": "int8"}, "needs a calibration split"),
+        ({"precision": "fp16", "calibrate": "a/b@v1:train"}, "others none"),
+        ({"precision": "int8", "calibrate": "a/b@v1:train", "samples": 0}, "at least 1"),
+        ({"precision": "int8", "calibrate": "train"}, "expected dataset@version:split"),
+    ],
+)
+def test_wrong_precision_options_are_refused(
+    tmp_path: Path, options: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ExportError, match=message):
+        export(f"file://{published(tmp_path)}", tmp_path / "out", **options)
+    assert not (tmp_path / "out").exists()
+
+
+def features(row: int) -> torch.Tensor:
+    return torch.randn(1, 16, generator=torch.Generator().manual_seed(row))
+
+
+@pytest.fixture
+def split(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """A registered split of 20 rows; the processor of the toy model reads 16 numbers, so the
+    rows are turned into them here."""
+    from datasets import Dataset
+
+    rows = Dataset.from_dict({"sample_id": [f"s/{i}" for i in range(20)], "image": range(20)})
+    source = SimpleNamespace(card=SimpleNamespace(name="lab/toy", version="v1"))
+    monkeypatch.setattr("tysirai.data.loaders.resolve_split", lambda *a, **k: source)
+    monkeypatch.setattr("tysirai.data.loaders.read_split", lambda *a, **k: rows)
+    monkeypatch.setattr(export_module, "_scored_by", lambda *a: [])
+    monkeypatch.setattr(
+        export_module, "_pixels",
+        lambda model, cut, rows: (2 * features(i).numpy() for i in rows["image"]),  # as Scale
+    )  # fmt: skip
+
+
+def test_int8_records_its_calibration_and_is_evaluated_apart(
+    exported: Path, tmp_path: Path, split: Any
+) -> None:
+    def make(out: str, seed: int) -> dict[str, Any]:
+        return export(
+            "tysirai/toy@v1", tmp_path / out, precision="int8", calibrate="lab/toy:train",
+            samples=5, seed=seed,
+        ).manifest  # fmt: skip
+
+    manifest = make("int8", 0)
+    used = manifest["calibration"]
+    assert (used["dataset"], used["split"], used["samples"]) == ("lab/toy@v1", "train", 5)
+    assert len(set(used["ids"])) == 5
+    assert manifest["check"]["equal"] is False  # the probabilities are not within 1e-4
+    assert make("again", 0)["calibration"] == used != make("other", 1)["calibration"]
+    model = load_export(tmp_path / "int8")
+    assert evaluator._model_section(model)["name"] == "tysirai/toy@v1 (onnx int8 export)"
+    x = torch.cat([features(int(i.removeprefix("s/"))) for i in used["ids"]])
+    got, want = model(x=x)["cls:probs"], load("tysirai/toy@v1")(x=x)["cls:probs"]
+    assert torch.allclose(got, want, atol=0.05)  # close on the samples of the calibration
+
+
+def test_int8_is_not_calibrated_on_a_test_split(
+    tmp_path: Path, split: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = published(tmp_path)
+
+    def refused(part: str, message: str) -> None:
+        with pytest.raises(ExportError, match=message):
+            export(
+                f"file://{folder}", tmp_path / "out", precision="int8",
+                calibrate=f"lab/toy@v1:{part}",
+            )  # fmt: skip
+        assert not (tmp_path / "out").exists()
+
+    refused("test_b", "named as a test split")
+    monkeypatch.setattr(export_module, "_scored_by", lambda *a: ["toy/board@v1"])
+    refused("curve", "tested on by toy/board@v1")
+
+
+def test_a_split_scored_by_a_protocol_is_found() -> None:
+    found = export_module._scored_by("tysirai/Union14M-L-STR@v1", "benchmark_curve")
+    assert "str/benchmark@v1" in found
+    assert not export_module._scored_by("tysirai/Union14M-L-STR@v1", "train")
+
+
+def test_a_reduced_file_with_values_that_are_not_finite_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = published(tmp_path)
+    real = export_module._fp16
+
+    def overflow(source: Path, file: Path) -> None:
+        import onnx
+
+        real(source, file)
+        model = onnx.load(file)
+        for weight in model.graph.initializer:
+            if weight.data_type == onnx.TensorProto.FLOAT16:
+                weight.raw_data = b"\x00\x7e" * (len(weight.raw_data) // 2)  # nan
+        onnx.save(model, file)
+
+    monkeypatch.setattr(export_module, "_fp16", overflow)
+    with pytest.raises(ExportError, match="not finite"):
+        export(f"file://{folder}", tmp_path / "out", precision="fp16")
+    assert not (tmp_path / "out").exists()
+
+
+def test_an_exported_file_is_timed_on_the_cpu_only(exported: Path) -> None:
+    from tysirai.eval.latency import benchmark_latency
+
+    with pytest.raises(evaluator.EvaluationError, match="runs on the CPU"):
+        benchmark_latency(f"file://{exported}", device="cuda")
