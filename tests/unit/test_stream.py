@@ -14,6 +14,7 @@ from tysirai.core.executor import ExecutionError, Executor
 from tysirai.core.graph import Graph
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
+from tysirai.core.schema.runtime import EdgeSpec
 from tysirai.core.types import Port, Tensor
 from tysirai.runtime.links import Link
 from tysirai.runtime.stream import StreamExecutor, _gather_batch, _Run
@@ -680,6 +681,22 @@ def test_a_batch_key_is_joined_with_another_path() -> None:
     for (_, out), item in zip(got, inputs, strict=True):
         assert torch.equal(out["out"], eager(**item)["out"])
     assert stream.batched()["p:y"]["largest"] > 1
+
+
+def test_a_joined_key_does_not_keep_the_batches_small() -> None:
+    g = joined("streamtest.Affine@1")
+    edges = {"p:y": EdgeSpec(policy="BATCH", max=32, timeout_ms=5000)}
+    stream = StreamExecutor(g, edges=edges)
+    assert len(list(stream.run(items(96)))) == 96
+    stats = stream.batched()["p:y"]
+    assert (stats["batches"], stats["largest"]) == (3, 32)  # full batches, no timeout
+    assert stream.links["j"]["r:y"].size == 64
+    small = {**edges, "r:y": EdgeSpec(policy="FIFO", max=8)}
+    with pytest.warns(RuntimeWarning, match=r"'r:y' \(max 8\) is joined to the BATCH key 'p:y'"):
+        assert StreamExecutor(g, edges=small)._link("r:y", "j").size == 8
+    for policy, size in (("LIFO", 1), ("CONSTANT", 8)):
+        kept = StreamExecutor(g, edges={**edges, "r:y": EdgeSpec(policy=policy)})
+        assert kept._link("r:y", "j").size == size
 
 
 def test_an_item_dropped_on_the_joined_path_is_left_out_of_the_batch() -> None:

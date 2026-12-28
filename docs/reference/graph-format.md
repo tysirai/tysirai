@@ -167,7 +167,10 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
    reference executor, up to the numerics of a larger batch. A batching executor batches one
    key. Its other streaming keys are joined to the items of the batch by their number and
    merged in the same way; each must have the rows of the batch key, item by item, and an item
-   that one of them dropped (a `LIFO` path) is left out of the batch. A `CONSTANT` key it reads
+   that one of them dropped (a `LIFO` path) is left out of the batch. A joined key without a `max`
+   of its own holds two batches, as the `BATCH` key does; with a `max` smaller than the batch it
+   can fill first and stop their common producer, so each batch waits for its timeout, and a
+   warning says so when the executor is built. A `CONSTANT` key it reads
    gives one value per batch, as is, which its rowwise nodes apply to every row. The graph
    outputs cannot read a `BATCH` key; items of
    other shapes, dtypes or devices, or an output whose first dimension is not the batch's, stop
