@@ -15,7 +15,8 @@ through the library (`cache_dir`), so nothing is downloaded again.
    (`inputs.safetensors`, uint8 `(B, 3, H, W)`), resized to the native resolution of the model
    (224, or 512 for the ResNet, as `scripts/model_calibrate.py`), with the calibration on, as
    `model(img)` does by default, and prints the largest difference with the expected outputs
-   of our port.
+   of our port. It exits with 1 when it is above `ATOL`. `.github/workflows/original.yml` runs
+   it each week with the latest torchxrayvision.
 
 Built on: torchxrayvision, torch, safetensors.
 """
@@ -32,6 +33,9 @@ from safetensors.torch import load_file, save_file
 from torchvision.transforms import Compose
 
 NAMES = ("all", "nih", "pc", "chex", "rsna", "mimic_nb", "mimic_ch", "resnet50-res512-all")
+
+ATOL = 1e-5
+"""Largest difference of a probability: the tolerance of the cards."""
 
 
 def _model(weights: str, folder: str) -> torch.nn.Module:
@@ -76,13 +80,12 @@ def check(folder: str, fidelity: str, weights: str) -> None:
     with torch.no_grad():
         probs = model(torch.stack(batch)).double()
     labels = list(model.pathologies)
-    for key, ours in expected.items():
-        if not key.endswith("probs"):
-            continue
-        names = json.loads(Path(fidelity, "classes.json").read_text(encoding="utf-8"))
-        original = probs[:, [labels.index(n) for n in names]]
-        diff = (original - ours.double()).abs().max().item()
-        print(f"{key}: max abs difference {diff:.3g} over {len(images)} images")
+    names = json.loads(Path(fidelity, "classes.json").read_text(encoding="utf-8"))
+    original = probs[:, [labels.index(n) for n in names]]
+    diff = (original - expected["multilabel:probs"].double()).abs().max().item()
+    print(f"multilabel:probs: max abs difference {diff:.3g} over {len(images)} images")
+    if not diff <= ATOL:  # NaN fails too
+        raise SystemExit(f"the port differs from the original by more than {ATOL}")
 
 
 if __name__ == "__main__":
