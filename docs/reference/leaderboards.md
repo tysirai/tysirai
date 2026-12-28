@@ -86,7 +86,10 @@ For each model, the build reads the run stores (`--runs`, repeatable; default: t
 On a board with `protocols`, every row needs such a run on each protocol. All the runs of a
 board read the same data (card, variant and files, as their records list them), for every kind
 of protocol, since their rows are ranked against each other; set `data_variant` when copies of
-several variants exist.
+several variants exist. A run made before its card got a cluster (`samples.cluster`), or before
+the dataset was renamed, has read the same card: only the statistics of the board use the
+cluster, and they take it from the card of today. Any other change of the card is refused, and
+the message names what differs.
 
 The runs of a protocol are also scored with the same [metric cards](metrics.md), name and
 version, as their records list them (`metric_cards`); a run made before the record listed

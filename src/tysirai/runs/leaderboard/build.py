@@ -1002,25 +1002,46 @@ def _statistic(protocol: Protocol, metric: str) -> str | None:
 def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[Any]) -> list[str]:
     """For each protocol, the runs that read other data than the first run: the rows of a board
     are ranked against each other, so every run must read the same card, variant and files
-    (#470); paired statistics also pair the samples by their place in the files read."""
+    (#470); paired statistics also pair the samples by their place in the files read. A card that
+    changed in its name or cluster only is the same card (`current_data`)."""
     problems = []
+    known: dict[str, Any] = {}  # many rows record the same data, and a card is slow to read
+
+    def current(data: Any) -> Any:
+        key = canonical_hash(data)
+        if key not in known:
+            known[key] = current_data(data)
+        return known[key]
+
     for part in parts:
         if not chosen:
             continue
         first_name, _, first = chosen[0]
-        want = current_data(first[part.ref].record["identity"].get("data"))
+        want = first[part.ref].record["identity"].get("data")
         problems += [
             f"{name}: run {runs[part.ref].id} records no data (identity.data) on {part.ref}"
             for name, _, runs in chosen
             if not runs[part.ref].record["identity"].get("data")
         ]
-        problems += [
-            f"{name}: run {runs[part.ref].id} read other data than run {first[part.ref].id} of "
-            f"{first_name} on {part.ref} (card, variant or files); set data_variant"
-            for name, _, runs in chosen[1:]
-            if current_data(runs[part.ref].record["identity"].get("data")) != want
-        ]
+        for name, _, runs in chosen[1:]:
+            data = runs[part.ref].record["identity"].get("data")
+            if data == want or current(data) == current(want):
+                continue
+            what = _data_differences(current(data), current(want))
+            problems.append(
+                f"{name}: run {runs[part.ref].id} read other data than run {first[part.ref].id} of "
+                f"{first_name} on {part.ref} (different {', '.join(what)})"
+                + ("; set data_variant" if "variant" in what else "")
+            )
     return problems
+
+
+def _data_differences(a: Any, b: Any) -> list[str]:
+    """The fields of `identity.data` that differ, `card` for the hash of the card."""
+    if not a or not b or len(a) != len(b):
+        return ["datasets"]
+    fields = {k for x, y in zip(a, b, strict=True) for k in x | y if x.get(k) != y.get(k)}
+    return sorted("card" if k == "card_sha256" else k for k in fields)
 
 
 def _answer(value: Any) -> bool:

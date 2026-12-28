@@ -10,7 +10,7 @@ import yaml
 from test_evaluator import env, run  # noqa: F401  (fixtures shared with the evaluator tests)
 from test_leaderboard import CARD, FILES, as_published, build, spec
 
-from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.cards import Cluster, DatasetCard
 from tysirai.catalog.names import NAMES_FILE, Names
 from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.tiers import find_card
@@ -19,6 +19,7 @@ from tysirai.models.cards import ModelCard
 from tysirai.runs import renamed
 from tysirai.runs.compare import _check
 from tysirai.runs.leaderboard import BoardError, PublishedModel
+from tysirai.runs.leaderboard.build import _data_differences
 from tysirai.runs.renamed import current_data, protocol_hashes
 from tysirai.runs.store import canonical_hash
 
@@ -81,6 +82,62 @@ def test_another_change_of_the_card_is_still_refused(
     second_model(env)
     with pytest.raises(BoardError, match="read other data"):
         build(env, env["tmp"] / "both", spec(models=list(MODELS)), models=MODELS.__getitem__)
+
+
+def change_card(env: dict[str, Any], **changes: Any) -> None:  # noqa: F811
+    folder = env["catalogs"][0]
+    DatasetCard.load(folder / "Toy-STR").model_copy(update=changes).save(folder / "Toy-STR")
+
+
+def drop_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Cards are dumped as before they had the field `samples.cluster`."""
+    dump = DatasetCard.model_dump
+
+    def old(self: DatasetCard, **kwargs: Any) -> dict[str, Any]:
+        doc = dump(self, **kwargs)
+        del doc["samples"]["cluster"]
+        return doc
+
+    monkeypatch.setattr(DatasetCard, "model_dump", old)
+
+
+@pytest.mark.parametrize("field", [True, False])
+def test_a_board_takes_runs_from_before_the_card_had_a_cluster(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    field: bool,
+) -> None:
+    monkeypatch.setattr(renamed, "find_card", lambda ref: find_card(ref, env["catalogs"]))
+    as_published(env)
+    with monkeypatch.context() as patch:
+        if not field:
+            drop_field(patch)
+        before = run(env)
+    card = find_card("lab/Toy-STR@v1", env["catalogs"]).card
+    cluster = Cluster(unit="page", pattern="([0-9]+)$")
+    change_card(env, samples=card.samples.model_copy(update={"cluster": cluster}))
+    after = second_model(env)
+    old, new = (env["store"].get(r.id).record["identity"]["data"] for r in (before, after))
+    assert old != new and current_data(old) == new
+    board = spec(models=list(MODELS))
+    rows = build(env, env["tmp"] / "both", board, models=MODELS.__getitem__).rows
+    assert {r["run"] for r in rows} == {before.id, after.id}
+
+
+def test_another_label_column_is_refused_and_named(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(renamed, "find_card", lambda ref: find_card(ref, env["catalogs"]))
+    data = run(env).record["identity"]["data"]
+    card = find_card("lab/Toy-STR@v1", env["catalogs"]).card
+    layers = {k: v.model_copy(update={"scheme": "another"}) for k, v in card.layers.items()}
+    change_card(env, layers=layers)
+    assert current_data(data) == data  # the hash of the run is not one of the card today
+    other = [{**d, "card_sha256": "0" * 64} for d in data]
+    assert _data_differences(data, other) == ["card"]
+    assert _data_differences(data, [{**d, "variant": "x"} for d in data]) == ["variant"]
+    assert _data_differences(data, data[:-1]) == ["datasets"]
 
 
 def test_the_hashes_of_a_renamed_protocol_and_card(
