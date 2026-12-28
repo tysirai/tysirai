@@ -54,7 +54,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, overload
@@ -139,8 +139,26 @@ def _to_tensor(value: Any) -> torch.Tensor:
     return pil_to_tensor(value.convert("RGB"))
 
 
+CUT = "text:cut"
+"""The output of a graph that marks the answers cut by their token limit (`vlm.External@2`)."""
+
+
+def _note_cut(result: Mapping[str, Any], indices: list[int], cut: set[int] | None) -> None:
+    """Add to `cut` the samples of `indices` whose answer the model marks as cut."""
+    if cut is None or CUT not in result:
+        return
+    flags = [bool(f) for f in result[CUT]]
+    if len(flags) != len(indices):
+        raise EvaluationError(f"{CUT!r} is not one value per sample")
+    cut.update(i for i, flag in zip(indices, flags, strict=True) if flag)
+
+
 def _predict(
-    model: GraphModel, protocol: Protocol, images: list[Any], device: torch.device
+    model: GraphModel,
+    protocol: Protocol,
+    images: list[Any],
+    device: torch.device,
+    cut: set[int] | None = None,
 ) -> list[str]:
     """Predictions for a list of images, run in groups of images of the same shape."""
     tensors = [_to_tensor(img) for img in images]
@@ -162,13 +180,19 @@ def _predict(
         texts = list(result[protocol.prediction])
         if len(texts) != len(indices) or not all(isinstance(x, str) for x in texts):
             raise EvaluationError(f"{protocol.prediction!r} is not one string per image")
+        _note_cut(result, indices, cut)
         for i, text in zip(indices, texts, strict=True):
             out[i] = text
     return [x for x in out if x is not None]
 
 
 def _predict_answers(
-    model: GraphModel, protocol: Protocol, card: Any, rows: dict[str, list[Any]], device: Any
+    model: GraphModel,
+    protocol: Protocol,
+    card: Any,
+    rows: dict[str, list[Any]],
+    device: Any,
+    cut: set[int] | None = None,
 ) -> list[str]:
     """One answer per question of a VQA batch: each model input gets its media, the images as
     a list of tensors (sizes differ), the `text` media as a list of strings."""
@@ -191,6 +215,7 @@ def _predict_answers(
     texts = [] if isinstance(found, str) else list(found)  # one string is not a batch
     if len(texts) != len(rows["sample_id"]) or not all(isinstance(x, str) for x in texts):
         raise EvaluationError(f"{protocol.prediction!r} is not one string per question")
+    _note_cut(result, list(range(len(texts))), cut)
     return texts
 
 
@@ -213,6 +238,7 @@ def _predict_numbers(
     device: torch.device,
     sample_ids: list[str] | None = None,
     cache: PrefixCache | None = None,
+    cut: set[int] | None = None,
 ) -> tuple[list[float | None], list[bool] | None, torch.Tensor | None]:
     """Numeric predictions for a list of images, after the prefix: the values, the samples
     where the prefix found its object, and the model input (for the complexity). With a
@@ -247,6 +273,7 @@ def _predict_numbers(
             strict=True,
         ):
             values[i] = v
+        _note_cut(result, indices, cut)
         if sample is None and isinstance(batch, torch.Tensor):
             sample = batch
     return values, found, sample
@@ -442,6 +469,8 @@ class _Batch:
     card: Any
     """The card of the dataset."""
     cache: PrefixCache | None
+    cut: set[int] = field(default_factory=set)
+    """The samples whose answer was cut by its token limit, filled by the predictions."""
 
 
 _Made = tuple[list[dict[str, Any]], torch.Tensor | None]
@@ -477,7 +506,7 @@ def _records_scores(b: _Batch) -> _Made:
 
 
 def _records_vqa(b: _Batch) -> _Made:
-    texts = _predict_answers(b.model, b.protocol, b.card, b.rows, b.device)
+    texts = _predict_answers(b.model, b.protocol, b.card, b.rows, b.device, b.cut)
     kind = None if b.protocol.vqa is None else b.protocol.vqa.kind
     records = []
     for i, sid in enumerate(b.rows["sample_id"]):
@@ -490,7 +519,7 @@ def _records_vqa(b: _Batch) -> _Made:
 
 
 def _records_text(b: _Batch) -> _Made:
-    texts = _predict(b.model, b.protocol, b.media, b.device)
+    texts = _predict(b.model, b.protocol, b.media, b.device, b.cut)
     labels = b.rows[b.protocol.target]
     return [
         {"sample_id": sid, "prediction": text, "label": label}
@@ -501,7 +530,7 @@ def _records_text(b: _Batch) -> _Made:
 def _records_numbers(b: _Batch) -> _Made:
     protocol = b.protocol
     values, found, batch = _predict_numbers(
-        b.model, b.prefix, protocol, b.media, b.device, list(b.rows["sample_id"]), b.cache
+        b.model, b.prefix, protocol, b.media, b.device, list(b.rows["sample_id"]), b.cache, b.cut
     )
     records = []
     for i, sid in enumerate(b.rows["sample_id"]):
@@ -532,6 +561,9 @@ _RECORDS: dict[str, Callable[[_Batch], _Made]] = {
 """Per family of metrics (`Protocol.family`): the prediction records of a batch, made from the
 outputs of the model. A family of `_DATASET_RECORDS` is not here: its records are not made
 batch by batch."""
+
+_ANSWERS = frozenset({"vqa", "text", "number", "binary"})
+"""The families whose records mark a cut answer (`"cut": true`)."""
 
 
 def _check_masks(entry: Any, srcs: list[SplitSource], masks: list[Any], registry: Registry) -> None:
@@ -1289,6 +1321,8 @@ def _evaluate_into(
         prefix.executor.check_ports = True
     input_name, media_name = next(iter(protocol.inputs.items()))  # VQA: `_predict_answers`
     scores: dict[str, Any] = {}
+    marks_cut = CUT in model.graph.document.outputs and protocol.family in _ANSWERS
+    cut: dict[str, int] = {}  # per dataset, the answers cut by their token limit
     sample_input: dict[str, Any] | None = None
     caches: dict[str, str] = {}
     if oracle.oracles(model):  # refused before any entry is scored
@@ -1392,18 +1426,12 @@ def _evaluate_into(
                     )
                     oracle.feed(model, rows)  # the fields the oracles give, if any
                     with torch.inference_mode():
-                        made, batch = _RECORDS[protocol.family](
-                            _Batch(
-                                model,
-                                prefix,
-                                protocol,
-                                torch_device,
-                                rows,
-                                media,
-                                srcs[0].card,
-                                cache,
-                            )
+                        b = _Batch(
+                            model, prefix, protocol, torch_device, rows, media, srcs[0].card, cache
                         )
+                        made, batch = _RECORDS[protocol.family](b)
+                    for i in b.cut:
+                        made[i]["cut"] = True
                     _append_part(part, made)  # saved at once, also when the next batch fails
                     done += len(made)
                     progress.update(done)
@@ -1429,12 +1457,17 @@ def _evaluate_into(
                     sample_input = {input_name: crops[:1].to(torch_device).clone()}
         scores[entry.name], line = score_records(protocol, entry, RecordFile(target))
         say(f"{entry.name}: {line}")
+        if marks_cut:  # from the records: also those of an earlier attempt or of the shards
+            cut[entry.name] = sum(r.get("cut", False) for r in RecordFile(target))
+            if cut[entry.name]:
+                say(f"{entry.name}: {cut[entry.name]} of {n} answers were cut by their token limit")
     if shard is not None:
         return None
     metrics = {
         "protocol": protocol.ref,
         "datasets": {name: s.as_dict() for name, s in scores.items()},
         "averages": protocol.averages(scores),
+        **({"cut": cut} if marks_cut else {}),  # only counted: the scores do not change
     }
     write_json(work / "metrics.json", metrics)
     # an oracle stack has the cost of the stack without the component: not measured

@@ -14,7 +14,7 @@ from tysirai.core.model import GraphModel
 from tysirai.eval.complexity import complexity
 from tysirai.eval.evaluator import model_identity
 from tysirai.packs.str.nodes.vlm import WordParser, parse_word
-from tysirai.vlm.generate import External
+from tysirai.vlm.generate import External, External2
 from tysirai.vlm.prompts import ChatPrompt
 
 TINY = "trl-internal-testing/tiny-Qwen2_5_VLForConditionalGeneration"
@@ -342,3 +342,79 @@ def test_device_map_is_passed_and_a_placed_model_stays_put(
     assert kwargs.get("device_map") == device_map
     assert ("device_map" in kwargs) == (device_map is not None)  # the default adds nothing
     assert loaded.moved == []  # cpu: already on the node's device; auto: never moved
+
+
+def test_cut_marks_an_answer_without_its_end() -> None:
+    class Row(_Model):
+        """Gives the rows of `answers`, after the prompt."""
+
+        def __init__(self, answers: list[list[int]], forced: int | None = None, **kwargs: Any):
+            super().__init__(**kwargs)
+            self.answers, self.at = answers, 0
+            self.generation_config = types.SimpleNamespace(
+                eos_token_id=[8, 9], forced_eos_token_id=forced, stop_strings=None
+            )
+
+        def generate(self, **kwargs: Any) -> torch.Tensor:
+            prompt = kwargs["input_ids"]
+            rows = torch.tensor(self.answers[self.at : self.at + len(prompt)])
+            self.at += len(prompt)
+            return rows if self.config.is_encoder_decoder else torch.cat([prompt, rows], dim=1)
+
+    def cut(fake: Row, processor: Any = None, **args: Any) -> list[bool]:
+        node = External2(model=TINY, revision=TINY_REVISION, max_new_tokens=3, **args)
+        node._loaded = (fake, processor or _Processor())
+        chats = _chats(len(fake.answers)) if processor else [[] for _ in fake.answers]
+        return node(chat=chats)["cut"].tolist()
+
+    # cut; the end token is the last one allowed; a short answer padded in the batch
+    rows = [[1, 2, 3], [1, 2, 9], [8, 0, 0]]
+    assert cut(Row(rows, encoder_decoder=False)) == [True, False, False]
+    assert cut(Row(rows, encoder_decoder=False), max_batch=1) == [True, False, False]
+    assert External2(model=TINY, revision=TINY_REVISION)(chat=[])["cut"].shape == (0,)
+    # an encoder-decoder answer starts with a given token, here the end token
+    rows = [[9, 1, 2, 3], [9, 1, 9, 0]]
+    assert cut(Row(rows, encoder_decoder=True)) == [True, False]
+    # an end token forced at the limit says nothing
+    rows = [[9, 1, 2, 9], [9, 1, 9, 0]]
+    assert cut(Row(rows, forced=9, encoder_decoder=True)) == [True, False]
+    # a stop string of several tokens, found in the text; one known token replaces the end tokens
+    words = _PlainProcessor(stop_id=0)
+    rows = [[1, 2, 3], [1, 4, 5]]
+    args = {"input_mode": "image_only", "stop_strings": "4 5"}
+    assert cut(Row(rows, encoder_decoder=False), words, **args) == [True, False]
+    rows = [[1, 2, 9], [1, 6, 0]]
+    known = _PlainProcessor(stop_id=6)
+    assert cut(Row(rows, encoder_decoder=False), known, **args) == [True, False]
+
+
+def test_cut_with_a_tiny_vlm() -> None:
+    pytest.importorskip("transformers")
+    from huggingface_hub import snapshot_download
+
+    try:
+        snapshot_download(TINY, revision=TINY_REVISION)
+    except Exception as exc:  # no network: the rest of the suite still runs
+        pytest.skip(f"cannot download {TINY}: {type(exc).__name__}")
+    generator = torch.Generator().manual_seed(0)
+    images = torch.randint(0, 256, (4, 3, 32, 100), dtype=torch.uint8, generator=generator)
+    chats = ChatPrompt("Read the word.")(images=images)["chat"]
+    node = External2(model=TINY, revision=TINY_REVISION, max_new_tokens=6)
+    old = External(model=TINY, revision=TINY_REVISION, max_new_tokens=6)
+    with torch.inference_mode():
+        first = node(chat=chats)
+        assert first["cut"].tolist() == [True] * 4  # it never ends its answers
+        assert first["text"] == old(chat=chats)["text"]
+        model, processor = node.load()
+        batch = node._batch(processor, chats)
+        ids = model.generate(**batch, max_new_tokens=6, do_sample=False)[:, -6:]
+        assert ids[3, 0] != ids[3, 1]  # for this seed
+        model.generation_config.eos_token_id = int(ids[3, 1])
+        # the last answer ends at its second token and is padded; the others go on
+        assert node(chat=chats)["cut"].tolist() == [True, True, True, False]
+        node.max_batch = 1
+        assert node(chat=chats)["cut"].tolist() == [True, True, True, False]
+        node.max_new_tokens = 2  # the end token is the last one allowed
+        assert node(chat=chats[3:])["cut"].tolist() == [False]
+        node.max_new_tokens = 1
+        assert node(chat=chats[3:])["cut"].tolist() == [True]

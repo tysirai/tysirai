@@ -1350,3 +1350,56 @@ def test_a_trained_folder_is_checked_by_its_training_record(env: dict[str, Any])
     trained_on("a")  # the whole scored split
     with pytest.raises(EvaluationError, match="split a is the training data of the model"):
         run(env, store=RunStore(env["tmp"] / "s3"))
+
+
+@register_node("evaltest.CutReader@1")
+class CutReader(Reader):
+    """The reader, with the answers DOG cut by a token limit."""
+
+    outputs: ClassVar[dict[str, Port]] = {
+        "labels": Text("B", semantic="text"),
+        "cut": Tensor("B", dtype="bool", semantic="text.cut"),
+    }
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        labels = super().forward(**inputs)["labels"]
+        return {"labels": labels, "cut": torch.tensor([word == "DOG" for word in labels])}
+
+
+def test_cut_answers_are_recorded_and_counted(
+    env: dict[str, Any], tmp_path: Path, monkeypatch
+) -> None:
+    """#825: `cut` in the records, the same count in one piece, resumed and in shards."""
+    from tysirai.eval import evaluator
+
+    plain = run(env, store=RunStore(tmp_path / "plain"))
+    assert "cut" not in plain.metrics
+    assert not any("cut" in r for name in ("A", "B") for r in plain.predictions(name))
+    nodes = {"reader": {"type": "evaltest.CutReader@1", "inputs": {"images": "images"}}}
+    outputs = {"text:labels": "reader:labels", "text:cut": "reader:cut"}
+    env["model"] = GraphModel(GRAPH | {"nodes": nodes, "outputs": outputs})
+    seen: list[str] = []
+    whole = run(env, store=RunStore(tmp_path / "one-piece"), progress=seen.append)
+    assert whole.metrics["cut"] == {"A": 1, "B": 1}
+    assert "A: 1 of 4 answers were cut by their token limit" in seen
+    assert [r.get("cut") for r in whole.predictions("A")] == [None, True, None, None]
+    assert whole.metrics["datasets"] == plain.metrics["datasets"]  # the scores do not change
+
+    for shard in ((1, 2), (2, 2)):
+        made = run(env, store=RunStore(tmp_path / "shards"), shard=shard)
+    assert made is not None and made.metrics == whole.metrics
+
+    calls = {"n": 0}
+    real = evaluator._predict
+
+    def failing(*args: Any) -> list[str]:
+        calls["n"] += 1
+        if calls["n"] == 3:  # dataset A is done, with its cut answer
+            raise RuntimeError("interrupted")
+        return real(*args)
+
+    monkeypatch.setattr(evaluator, "_predict", failing)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        run(env)
+    monkeypatch.setattr(evaluator, "_predict", real)
+    assert run(env).metrics == whole.metrics

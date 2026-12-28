@@ -123,8 +123,9 @@ never a score.
 <store>/<id>/run.json                  identity, model name and provenance, taxonomy
                                        record, settings, environment, complexity,
                                        times, SHA-256 of every file
-<store>/<id>/metrics.json              scores per dataset and averages per group
-<store>/<id>/predictions/<name>.jsonl  sample_id, prediction, label
+<store>/<id>/metrics.json              scores per dataset and averages per group; `cut`, the cut answers
+                                       per dataset, for a VLM that marks them
+<store>/<id>/predictions/<name>.jsonl  sample_id, prediction, label; `cut` when the answer was cut
 <store>/<id>/models/<hash>.json        another model that reused the run: name, provenance
 ```
 
