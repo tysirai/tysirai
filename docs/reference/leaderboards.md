@@ -138,6 +138,10 @@ when every training dataset is a declared part, such as the `train` part of the 
 benchmark, which the evaluator keeps apart by sample ids. It is `null` (unknown) otherwise: the
 card is undisclosed, a training dataset has another name and may hold the test images, or the
 `leak_check` of a run is `unknown` ([evaluation](../guides/evaluation.md), section 1).
+`seeds` lists the seeds that TysirAI trained the model with, read from the `training.json` beside
+the model ([training](../guides/training.md), Section 5); it is `null` for a model that TysirAI did
+not train. The board page writes "one seed" in the "Training data" column of a row with a single
+one: the interval of such a row holds the noise of the test samples, not that of the training.
 
 `made_with` lists what changes predictions and is not in the run id: `device` (the type, for
 example `cuda`), `torch`, `precision` (the dtype of the weights, and the `torch.autocast` if there

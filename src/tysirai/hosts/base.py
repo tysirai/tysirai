@@ -80,6 +80,15 @@ class FileReader(Protocol):
 
 
 @runtime_checkable
+class NoteReader(Protocol):
+    """Read a file that a host keeps beside the versions, such as `training.json`. Optional."""
+
+    def read_note(self, repo: str, rel: str) -> bytes | None:
+        """The content of the file `rel` beside the latest version of `repo`, None if absent."""
+        ...
+
+
+@runtime_checkable
 class Publisher(Protocol):
     """Write access: publish a folder as a new frozen version."""
 

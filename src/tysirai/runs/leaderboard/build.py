@@ -156,6 +156,8 @@ class PublishedModel:
     files: dict[str, str]
     """SHA-256 of every file of the version, as the host publishes them."""
     revision: str | None = None
+    seeds: list[int] | None = None
+    """The seeds that TysirAI trained the version with; None when no training record says so."""
 
 
 def published_model(name: str) -> PublishedModel:
@@ -168,7 +170,26 @@ def published_model(name: str) -> PublishedModel:
     card = ModelCard.load(folder)
     if card.taxonomy is None:  # a model-card/2 card: the record is derived from its graph
         card = card.model_copy(update={"taxonomy": _derived_record(folder)})
-    return PublishedModel(card, dict(resolved.files), resolved.revision)
+    return PublishedModel(card, dict(resolved.files), resolved.revision, _seeds(name, card))
+
+
+def _seeds(name: str, card: ModelCard) -> list[int] | None:
+    """The seed in the training record beside a model that TysirAI trained (`training.json`), if
+    the record is of this version."""
+    from tysirai.api import resolve_ref
+    from tysirai.hosts.base import NoteReader
+    from tysirai.hosts.exporters.huggingface import TRAINING_NAME
+    from tysirai.hosts.names import parse_ref
+
+    ref = parse_ref(name)
+    store, _ = resolve_ref(ref)
+    data = store.read_note(ref.repo, TRAINING_NAME) if isinstance(store, NoteReader) else None
+    if data is None:
+        return None
+    record = json.loads(data)
+    if (record.get("model"), record.get("version")) != (card.name, card.version):
+        return None
+    return [int(record["recipe"]["seed"])]
 
 
 def _derived_record(folder: Path) -> TaxonomyRecord | None:
@@ -496,6 +517,7 @@ def _row(
     else:
         training = _training(card, parts, list(runs.values()))
     complexity = first.record.get("complexity") or {}
+    seeds = [m.seeds for _, m in models.values()]
     org_name, version = name.rsplit("@", 1)
     return {
         "model": org_name,
@@ -526,6 +548,8 @@ def _row(
         "licenses": card.licenses.model_dump(mode="json"),
         **training,
         "regime": next((k for k, names_ in (spec.regimes or {}).items() if name in names_), None),
+        # None: not trained by TysirAI, or without a record
+        "seeds": None if None in seeds else sorted({s for own in seeds for s in own or []}),
     }
 
 

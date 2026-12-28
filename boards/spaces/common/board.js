@@ -116,11 +116,13 @@ function modelCell(row) {
   return { text: row.model.split("/").pop() + mark, href: `${HUB}/${row.model}` };
 }
 
-/** The training datasets of a row (`training` of board rows built since #318). */
+/** The training datasets of a row (`training` of board rows built since #318), and that TysirAI
+ * trained it with one seed only (`seeds`): its interval does not hold the noise of the training. */
 function trainingCell(row) {
   if (row.training === null) return { text: "undisclosed" };
   const names = (row.training || []).map((n) => n.split("/").pop()).join(", ");
-  return { text: row.test_overlap ? `${names} (may include test images)` : names };
+  return { text: names + (row.test_overlap ? " (may include test images)" : "")
+    + ((row.seeds || []).length === 1 ? "; one seed" : "") };
 }
 
 /** The values of one field of `made_with`; null: a run that does not record it. */

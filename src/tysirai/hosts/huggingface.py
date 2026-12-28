@@ -379,6 +379,22 @@ class HuggingFaceHost:
             )
         return check_bytes(rel, Path(path).read_bytes(), resolved.files)
 
+    def read_note(self, repo: str, rel: str) -> bytes | None:
+        """A file beside the latest version that no manifest lists, such as the training record;
+        None when the repository has none, or offline."""
+        self._check_repo(repo)
+        check_relative(rel)
+        if self._offline():
+            return None
+        with self._reached(repo):
+            try:
+                path = self.api.hf_hub_download(repo, rel, revision="main", **self._type)
+            except LocalEntryNotFoundError:  # no connection, not an absent file
+                raise
+            except EntryNotFoundError:
+                return None
+        return Path(path).read_bytes()
+
     def publish(self, folder: Path, repo: str, version: str) -> Resolved:
         """Publish the files of `folder` as `repo@version` (one commit, then the tag)."""
         check_version(version)

@@ -15,7 +15,12 @@ from typing import Any
 
 import pytest
 from huggingface_hub import CommitOperationAdd, CommitOperationDelete
-from huggingface_hub.utils import HfHubHTTPError, LocalEntryNotFoundError, RepositoryNotFoundError
+from huggingface_hub.utils import (
+    EntryNotFoundError,
+    HfHubHTTPError,
+    LocalEntryNotFoundError,
+    RepositoryNotFoundError,
+)
 
 from tysirai.hosts import (
     FileReader,
@@ -562,3 +567,26 @@ def test_a_miss_without_a_token_names_the_token(
     with pytest.raises(NotFoundError) as miss:
         resolve("tysirai/absent", None, [host])
     assert "HF_TOKEN" not in str(miss.value)
+
+
+def test_a_note_is_read_beside_the_versions(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish(make_folder(tmp_path / "m"), "tysirai/m", "v1")
+
+    def absent(*args: Any, **kwargs: Any) -> str:
+        raise _err(EntryNotFoundError, "no such file")
+
+    monkeypatch.setattr(hub, "hf_hub_download", absent)
+    assert host.read_note("tysirai/m", "training.json") is None
+    note = tmp_path / "training.json"
+    note.write_bytes(b"{}")
+    monkeypatch.setattr(hub, "hf_hub_download", lambda *a, **k: str(note))
+    assert host.read_note("tysirai/m", "training.json") == b"{}"
+
+    def lost(*args: Any, **kwargs: Any) -> str:
+        raise LocalEntryNotFoundError("no connection")
+
+    monkeypatch.setattr(hub, "hf_hub_download", lost)
+    with pytest.raises(HostError, match="cannot be reached"):  # not taken for an absent file
+        host.read_note("tysirai/m", "training.json")

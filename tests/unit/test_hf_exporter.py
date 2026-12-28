@@ -623,3 +623,67 @@ def test_a_recipe_with_a_host_source_is_accepted(card: ModelCard, source: str) -
     record = _training_record(card)
     record["recipe"] = {**record["recipe"], "model": source}
     assert "## Training" in training_section(record, card)
+
+
+def _probe_training(card: ModelCard, **changes: Any) -> dict[str, Any]:
+    recipe = {
+        "recipe": "probe/1",
+        "model": "tysirai/FLAIR@v1",
+        "features": "enc:features",
+        "data": {"train": [{"dataset": "tysirai/RFMiD-Cls@v1", "split": "train"}], "val": []},
+        "classes": 2,
+        "C": [0.1, 1.0],
+        "seed": 3,
+    }
+    fit = {"C": 0.1, "metric": "balanced_accuracy", "score": 0.91234, "rows": 100}
+    record = _training_record(card)
+    del record["loss"], record["code_commit"]
+    record |= {"recipe": recipe, "recipe_commit": "a" * 40, "fit": {**fit, "train_rows": 1920}}
+    return {**record, **changes}
+
+
+def test_the_training_section_of_a_probe(card: ModelCard) -> None:
+    from tysirai.hosts.exporters.huggingface import training_section
+
+    text = training_section(_probe_training(card), card)
+    assert (
+        "A linear probe fitted" in text
+        and "| Seed | 3 |" in text
+        and "C = 0.1, of 0.1, 1" in text
+        and "1,920 rows" in text
+    )
+    assert "10% of the training rows; 100 rows, `balanced_accuracy` 0.9123" in text
+    assert "did not record a commit" in text and f"blob/{'a' * 40}/" in text
+    assert "local copy" not in text and "in place of" not in text
+    changed = _probe_training(
+        card, code_commit="b" * 40, local_encoder=True, other_training_data=True
+    )
+    text = training_section(changed, card)
+    assert "code at commit `bbbbbbb`" in text and "local copy" in text and "in place of" in text
+    readme = export_readme(card, None, changed)
+    assert check_readme(readme, card, changed) == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"recipe_commit": "a" * 7},
+        {"code_commit": "main"},
+        {"fit": {"C": 0.1}},
+        {"recipe_file": "../r.yaml"},
+    ],
+)
+def test_a_bad_probe_record_is_refused(card: ModelCard, change: dict[str, Any]) -> None:
+    from tysirai.hosts.exporters.huggingface import training_section
+
+    with pytest.raises(ValueError):
+        training_section(_probe_training(card, **change), card)
+
+
+def test_a_probe_record_names_no_local_encoder(card: ModelCard) -> None:
+    from tysirai.hosts.exporters.huggingface import training_section
+
+    record = _probe_training(card)
+    record["recipe"]["model"] = "file:///data/staged/FLAIR"
+    with pytest.raises(ValueError, match="local sources"):
+        training_section(record, card)

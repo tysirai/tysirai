@@ -182,3 +182,78 @@ def test_only_a_public_file_at_the_commit_counts(
 
     monkeypatch.setattr(training_cards, "urlopen", urlopen)
     assert training_cards.at_commit("a" * 40, "src/tysirai/g.json") == blob
+
+
+RECIPE = """recipe: probe/1
+model: ../graphs/g.json
+features: enc:features
+data: {train: [{dataset: org/d@v1, split: train}]}
+classes: 2
+C: [0.1, 1.0]
+"""
+
+
+def _probe(folder: Path, code: dict | None = None, **recipe: object) -> Path:
+    import yaml
+
+    env = {"gpu": None, "cuda": None, "python": "3.12.1", "libraries": {"torch": "2.14.1"}}
+    ran = {**yaml.safe_load(RECIPE), "model": "file:///home/x/g", **recipe}
+    select = {"metric": "balanced_accuracy", "rows": 9, "scores": {"0.1": 0.8, "1.0": 0.7}}
+    doc = {"recipe": ran, "select": select, "C": 0.1, "train_rows": 90, "environment": env}
+    (folder / "probe.json").write_text(json.dumps({**doc, "code": code}))
+    return folder
+
+
+def _record(run: Path) -> dict:
+    path = "src/tysirai/packs/age/recipes/r.yaml"
+    return training_cards.probe_record(run, "org/m", "v1", path, "a" * 40, RECIPE)
+
+
+def test_the_record_of_a_probe(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    doc = _record(_probe(tmp_path))
+    assert doc["recipe"]["model"] == "src/tysirai/packs/age/graphs/g.json"  # no local path
+    assert "/home/x" not in json.dumps(doc) and doc["local_encoder"] is True
+    assert doc["fit"] == {
+        "C": 0.1,
+        "metric": "balanced_accuracy",
+        "score": 0.8,
+        "rows": 9,
+        "train_rows": 90,
+    }
+    assert (doc["recipe"]["seed"], doc["code_commit"], doc["other_training_data"]) == (
+        0,
+        None,
+        False,
+    )
+    clean = {"commit": "c" * 40, "dirty": False}
+    monkeypatch.setattr(training_cards, "text_at", lambda commit, path: "public")
+    assert _record(_probe(tmp_path, clean))["code_commit"] == "c" * 40
+    assert _record(_probe(tmp_path, {**clean, "dirty": True}))["code_commit"] is None
+    monkeypatch.setattr(training_cards, "text_at", lambda commit, path: None)
+    assert _record(_probe(tmp_path, clean))["code_commit"] is None  # never pushed
+
+
+def test_the_recipe_of_a_probe_record_is_valid(tmp_path: Path) -> None:
+    from tysirai.train.probe import ProbeRecipe
+
+    run = _probe(tmp_path, epsilon=1.0, keep=1.0, interval=5.0)  # as some versions wrote it
+    recipe = ProbeRecipe.model_validate(_record(run)["recipe"])
+    assert recipe.classes == 2 and recipe.seed == 0
+
+
+def test_a_probe_of_another_recipe_is_refused(tmp_path: Path) -> None:
+    fold = {"train": [{"dataset": "org/d@v1", "split": "fold1"}]}
+    assert _record(_probe(tmp_path, data=fold))["other_training_data"] is True
+    with pytest.raises(SystemExit, match="seed"):
+        _record(_probe(tmp_path, seed=1))
+
+
+def test_a_published_head_is_compared_with_the_fit(tmp_path: Path) -> None:
+    import numpy as np
+    from safetensors.numpy import save_file
+
+    save_file({"probe.w": np.ones(3), "enc.w": np.zeros(2)}, tmp_path / "fit")
+    save_file({"probe.w": np.ones(3)}, tmp_path / "same")
+    save_file({"probe.w": np.zeros(3)}, tmp_path / "other")
+    assert training_cards.same_head(tmp_path / "same", tmp_path / "fit")
+    assert not training_cards.same_head(tmp_path / "other", tmp_path / "fit")

@@ -444,6 +444,14 @@ python scripts/training_cards.py tysirai/CRNN-MJST-STR --version v1 --run <out> 
    commit: a run that read an edited copy, or that did not record it, is refused. Without
    `--apply` the script prints the section and writes nothing: read it before publishing. A version whose manifest lists a
    `training.json` of its own is left unchanged.
+4. The folder of a linear probe (`probe.json` and `model/`) works in the same way. The record then
+   holds the chosen `C` with the score that chose it in place of the loss, and `--commit` is a
+   commit whose recipe file is the recipe of the fit. Two differences are allowed and written in
+   the section: an encoder read from a local copy (the record names the published one), and other
+   training data, as for the folds of a cross-validation. If the version publishes only its head
+   (`head.safetensors`), the tensors of the head are compared.
+5. A board reads the seed from the record: the row of a model trained with one seed says so
+   ([leaderboards](../reference/leaderboards.md), Section 3).
 
 ## 6. Heads on frozen embeddings (`pairs/1`)
 

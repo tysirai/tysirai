@@ -33,6 +33,10 @@ const row = (model, extra) => ({
 const flagged = row("tysirai/XRV-DenseNet121-NIH-CXR", {
   training: ["tysirai/NIH-ChestXray14"], test_overlap: true,
 });
+const probe = row("tysirai/Probe-CXR", {
+  training: ["tysirai/CheXpert"], test_overlap: false, seeds: [0],
+});
+const several = { ...probe, seeds: [0, 7] };
 const clean = row("tysirai/Clean-CXR", { training: ["tysirai/CheXpert"], test_overlap: false });
 const secret = row("tysirai/Secret-CXR", { training: null, test_overlap: null });
 const t = B.table(board, [flagged, clean, secret], false);
@@ -47,6 +51,9 @@ assert.strictEqual(t.rows[1][col].text, "CheXpert");
 assert.ok(!t.rows[1][model].text.includes("\u2020"));
 assert.strictEqual(t.rows[2][col].text, "undisclosed");
 assert.strictEqual(t.rows[0][t.headers.indexOf("Mean AUROC (%)")].text, "81.23");
+const seeded = B.table(board, [probe, several], false);
+assert.strictEqual(seeded.rows[0][col].text, "CheXpert; one seed");
+assert.strictEqual(seeded.rows[1][col].text, "CheXpert");
 const old = B.table(board, [row("tysirai/Old-CXR", {})], false);  // a build before #318
 assert.ok(!old.headers.includes("Training data"));
 assert.strictEqual(B.cardUrl(board.datasets[0]),

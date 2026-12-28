@@ -341,24 +341,29 @@ def _repo_graph(ref: str) -> bool:
 
 def training_section(record: dict[str, Any], card: ModelCard) -> str:
     """The Training section of a README from a training record (`TRAINING_SCHEMA`): the recipe
-    as it was run, the code commit, the hardware and the final loss. The record must be of the
-    card's model and version, and its recipe a valid recipe."""
-    from tysirai.hosts.integrity import IntegrityError, check_relative
+    as it was run, the code commit, the hardware and the final loss, or for a `probe/1` recipe
+    the chosen `C` in place of the loss. The record must be of the card's model and version, and
+    its recipe a valid recipe."""
     from tysirai.train.recipe import ADAM, Pretrained, Recipe
 
     if not isinstance(record, dict) or record.get("schema") != TRAINING_SCHEMA:
         raise ValueError(f"{TRAINING_NAME}: schema must be {TRAINING_SCHEMA!r}")
     if (record.get("model"), record.get("version")) != (card.name, card.version):
         raise ValueError(f"{TRAINING_NAME}: the record is not of {card.name}@{card.version}")
-    commit = str(record.get("code_commit"))
+    probe = isinstance(record.get("recipe"), dict) and record["recipe"].get("recipe") == "probe/1"
+    commit = str(record.get("recipe_commit" if probe else "code_commit"))
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        raise ValueError(f"{TRAINING_NAME}: code_commit must be a full commit SHA")
-    missing = [k for k in ("recipe", "recipe_file", "environment", "loss") if k not in record]
+        raise ValueError(f"{TRAINING_NAME}: the commit must be a full commit SHA")
+    fitted = "fit" if probe else "loss"
+    missing = [k for k in ("recipe", "recipe_file", "environment", fitted) if k not in record]
     if missing:
         raise ValueError(f"{TRAINING_NAME}: missing {missing}")
-    env, loss = record["environment"], record["loss"]
+    env = record["environment"]
     if not isinstance(env, dict) or not all(isinstance(v, str) for v in env.values()):
         raise ValueError(f"{TRAINING_NAME}: environment must map names to version strings")
+    if probe:
+        return _probe_section(record, commit)
+    loss = record["loss"]
     number = (int, float)
     if not isinstance(loss, dict) or not all(
         isinstance(loss.get(k), number) and not isinstance(loss.get(k), bool)
@@ -366,18 +371,7 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
     ):
         raise ValueError(f"{TRAINING_NAME}: loss needs the numbers final and mean_last_1000")
     recipe = Recipe.model_validate(record["recipe"])
-    splits = [*recipe.data.train, *recipe.data.val]
-    local = [r for r in [recipe.model, *(d.dataset for d in splits)] if _local(r)]
-    local += [d.ids for d in splits if d.ids is not None and not _relative(d.ids)]
-    if recipe.model in local and _repo_graph(recipe.model):  # public at the code commit
-        local.remove(recipe.model)
-    if local:  # the record is published: a local path would leak the machine's layout
-        raise ValueError(f"{TRAINING_NAME}: the recipe names local sources {local}")
-    file = str(record["recipe_file"])
-    try:
-        check_relative(file)
-    except IntegrityError as exc:  # a path outside the repository
-        raise ValueError(f"{TRAINING_NAME}: {exc}") from exc
+    file = _public_file(record, recipe)
     o = recipe.optimizer
     used = ", ".join(f"{k.replace('_', ' ')} {getattr(o, k)}" for k in _USED[o.name])
     if o.name in ("adam", "adamw"):  # only a change: the README of a published model stays the same
@@ -415,12 +409,94 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
             f"{loss['final']:.4f} (mean of the last 1,000 steps: {loss['mean_last_1000']:.4f})",
         ),
     ]
+    first = (
+        f"Trained by TysirAI with the recipe {_at(file, commit)}, code at commit "
+        f"{_code(commit[:7])}."
+    )
+    return _section(first, rows, record)
+
+
+def _probe_section(record: dict[str, Any], commit: str) -> str:
+    """The Training section of a linear probe (`probe/1`): `fit` of the record holds the chosen
+    `C`, the metric that chose it with its score and rows, and the rows of the fit."""
+    from tysirai.train.probe import ProbeRecipe
+
+    fit = record["fit"]
+    kinds: dict[str, Any] = {"C": (int, float), "metric": str, "score": (int, float), "rows": int}
+    if not isinstance(fit, dict) or not all(
+        isinstance(fit.get(k), kind) and not isinstance(fit.get(k), bool)
+        for k, kind in {**kinds, "train_rows": int}.items()
+    ):
+        raise ValueError(f"{TRAINING_NAME}: fit needs C, metric, score, rows and train_rows")
+    code = record.get("code_commit")
+    if code is not None and not re.fullmatch(r"[0-9a-f]{40}", str(code)):
+        raise ValueError(f"{TRAINING_NAME}: code_commit must be a full commit SHA or null")
+    recipe = ProbeRecipe.model_validate(record["recipe"])
+    file = _public_file(record, recipe)
+
+    def splits(chosen: Sequence[Any]) -> str:
+        return ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in chosen)
+
+    unit = ", whole groups" if recipe.holdout_group else ""
+    chosen_on = splits(recipe.data.val) or f"{recipe.holdout:.0%} of the training rows{unit}"
+    rows = [
+        ("Training data", f"{splits(recipe.data.train)}; {fit['train_rows']:,} rows"),
+        ("Encoder", f"{_code(recipe.model)}, frozen; features {_code(recipe.features)}"),
+        ("Regularization", f"C = {fit['C']:g}, of {', '.join(f'{c:g}' for c in recipe.C)}"),
+        (
+            "C chosen on",
+            f"{chosen_on}; {fit['rows']:,} rows, {_code(fit['metric'])} {fit['score']:.4f}",
+        ),
+        ("Seed", str(recipe.seed)),
+        ("Hardware", _text(", ".join(f"{k} {v}" for k, v in record["environment"].items()))),
+    ]
+    kind = "linear support vector regression" if recipe.labels == "number" else "linear probe"
+    first = f"A {kind} fitted by TysirAI with the recipe {_at(file, commit)}"
+    if record.get("other_training_data"):
+        first += ", with the training data below in place of those of the file"
+    first += (
+        f", code at commit {_code(str(code)[:7])}."
+        if code
+        else ". The fit did not record a commit that holds its code."
+    )
+    if record.get("local_encoder"):
+        first += (
+            " The encoder was read from a local copy; the recipe below names the published one."
+        )
+    return _section(first, rows, record)
+
+
+def _public_file(record: dict[str, Any], recipe: Any) -> str:
+    """The recipe file of the record, a path in the repository; the record is published, so a
+    recipe that names a local source, which would leak the machine's layout, is refused."""
+    from tysirai.hosts.integrity import IntegrityError, check_relative
+
+    splits = [*recipe.data.train, *recipe.data.val]
+    local = [r for r in [recipe.model, *(d.dataset for d in splits)] if _local(r)]
+    local += [d.ids for d in splits if d.ids is not None and not _relative(d.ids)]
+    if recipe.model in local and _repo_graph(recipe.model):  # public at the commit
+        local.remove(recipe.model)
+    if local:
+        raise ValueError(f"{TRAINING_NAME}: the recipe names local sources {local}")
+    file = str(record["recipe_file"])
+    try:
+        check_relative(file)
+    except IntegrityError as exc:  # a path outside the repository
+        raise ValueError(f"{TRAINING_NAME}: {exc}") from exc
+    return file
+
+
+def _at(file: str, commit: str) -> str:
+    """The link to a file of the repository at a commit."""
     url = f"https://github.com/tysirai/tysirai/blob/{commit}/{quote(file)}"  # '#' and spaces
+    return f"[{_code(file)}]({url})"
+
+
+def _section(first: str, rows: list[tuple[str, str]], record: dict[str, Any]) -> str:
     lines = [
         _TRAINING_HEADING,
         "",
-        f"Trained by TysirAI with the recipe [{_code(file)}]({url}), code at commit "
-        f"{_code(commit[:7])}.",
+        first,
         "",
         "| Setting | Value |",
         "|---|---|",

@@ -674,6 +674,37 @@ def test_the_training_regime_of_a_row(env: dict[str, Any]) -> None:  # noqa: F81
     assert {**named, "regime": None} == row  # the rank and the values stay
 
 
+def test_the_seeds_of_a_row(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    for seeds in (None, [0]):
+        out = env["tmp"] / f"board{seeds}"
+        model = PublishedModel(ModelCard.parse(CARD), dict(FILES), "r1", seeds)
+        build(env, out, models=lambda name, model=model: model)
+        (line,) = (out / "results.jsonl").read_text(encoding="utf-8").splitlines()
+        assert json.loads(line)["seeds"] == seeds
+
+
+def test_the_seeds_come_from_the_record_of_the_version(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.runs.leaderboard.build import _seeds
+
+    card = ModelCard.parse(CARD)
+    record: dict[str, Any] = {"model": card.name, "version": card.version, "recipe": {"seed": 5}}
+    notes: dict[str, bytes | None] = {"training.json": json.dumps(record).encode()}
+
+    class Store:
+        def read_note(self, repo: str, rel: str) -> bytes | None:
+            return notes[rel]
+
+    monkeypatch.setattr("tysirai.api.resolve_ref", lambda ref: (Store(), None))
+    name = f"{card.name}@{card.version}"
+    assert _seeds(name, card) == [5]
+    notes["training.json"] = json.dumps({**record, "version": "v9"}).encode()
+    assert _seeds(name, card) is None  # the record of another version
+    notes["training.json"] = None
+    assert _seeds(name, card) is None
+
+
 def test_two_versions_keep_their_own_predictions(env: dict[str, Any]) -> None:  # noqa: F811
     as_published(env)
     run(env)
