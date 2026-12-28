@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
 
 import numpy as np
@@ -114,3 +115,18 @@ def test_report_of_two_splits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     assert report["left"]["n"] == 2 and report["right"]["split"] == "train"
     assert len(report["left"]["card_sha256"]) == 64 and report["reviewed"] is False
     assert min(map(int, report["nearest"]["control"])) > report["method"]["max_distance"]
+
+    from typer.testing import CliRunner
+
+    from tysirai.cli.main import app
+
+    out = tmp_path / "reports" / "overlap.json"
+    args = ["data", "overlap", f"{name}:test", f"{name}:train", "--control", f"{name}:control"]
+    done = CliRunner().invoke(app, [*args, "--out", str(out)])
+    assert done.exit_code == 0, done.output
+    assert "level 1, the same pixels: 1 pairs, 1 left images" in done.output
+    assert json.loads(out.read_text(encoding="utf-8")) == report
+    again = CliRunner().invoke(app, [*args, "--out", str(out)])  # it may hold a review
+    assert again.exit_code == 2 and "exists" in again.output
+    wrong = CliRunner().invoke(app, ["data", "overlap", name, name, "--out", str(tmp_path / "x")])
+    assert wrong.exit_code == 2 and "DATASET:SPLIT" in wrong.output

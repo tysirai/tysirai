@@ -671,6 +671,46 @@ def data_scan(paths: Sequence[Path] = (), verify: bool = False) -> dict[str, Any
     }
 
 
+def _dataset_split(text: str) -> tuple[str, str]:
+    """`NAME@VERSION:SPLIT` as the dataset and its split."""
+    name, _, split = text.rpartition(":")
+    if not name or not split:
+        raise UsageError(f"{text!r}: expected DATASET:SPLIT, e.g. tysirai/IC13-STR@v1:test")
+    return name, split
+
+
+def data_overlap(
+    left: str, right: str, out: Path, control: str | None = None, max_distance: int = 4
+) -> dict[str, Any]:
+    """Compare the images of two local splits (`DATASET:SPLIT`) by content and write the
+    `overlap/1` report into the new file `out` (`tysirai.data.overlap`). `control` is a split known
+    to hold no copy."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.data.overlap import compare_splits
+    from tysirai.hosts.names import RefError
+
+    out = Path(out)
+    first, second = _dataset_split(left), _dataset_split(right)
+    third = None if control is None else _dataset_split(control)
+    if not 0 <= max_distance <= 64:
+        raise UsageError("max_distance is a number of bits, 0 to 64")
+    if out.exists():  # it may hold a review
+        raise UsageError(f"{out} exists; give a new file")
+    failed = (
+        CardError, CatalogError, CatalogUnavailableError, DataNotFoundError, ScanError,
+        ImportError, OSError, ValueError,
+    )  # fmt: skip
+    with _raised(usage=(RefError,), failed=failed):
+        report = compare_splits(*first, *second, control=third, max_distance=max_distance)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return report
+
+
 def data_list() -> list[dict[str, Any]]:
     """The datasets of the catalogs, their terms, and the splits available locally."""
     from tysirai.catalog.cards import CardError

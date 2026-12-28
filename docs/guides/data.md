@@ -166,8 +166,15 @@ image, boxes, landmarks = augment(
 ## 7. The same images in two datasets
 
 Public datasets contain each other's images under other names, and the leak check of an
-evaluation compares names only. `compare_splits` compares the images of two splits that are on
-this machine (needs the `data` extra):
+evaluation compares names only. `tysirai data overlap` compares the images of two splits that are on
+this machine (needs the `data` extra) and writes a report. An existing report is not replaced:
+
+```bash
+tysirai data overlap tysirai/IC03-STR@v1:test tysirai/IC13-STR@v1:test \
+    --control tysirai/SVT-STR@v1:test --out overlap.json
+```
+
+The same in Python:
 
 ```python
 from tysirai.data.overlap import compare_splits

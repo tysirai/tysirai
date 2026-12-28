@@ -441,6 +441,42 @@ def data_scan(
         raise typer.Exit(1)
 
 
+@data_app.command("overlap")
+def data_overlap(
+    left: Annotated[str, typer.Argument(help="DATASET:SPLIT, e.g. tysirai/IC03-STR@v1:test.")],
+    right: Annotated[str, typer.Argument(help="DATASET:SPLIT to search in.")],
+    out: Annotated[Path, typer.Option("--out", help="Report to write (a new JSON file).")],
+    control: Annotated[
+        str | None,
+        typer.Option("--control", help="DATASET:SPLIT known to hold no image of RIGHT."),
+    ] = None,
+    max_distance: Annotated[
+        int, typer.Option("--max-distance", help="Bits that a likely copy can differ in, of 64.")
+    ] = 4,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Search the images of one split in another, by content; write the pairs found."""
+    try:
+        report = service.data_overlap(left, right, out, control, max_distance)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(report, indent=2))
+        return
+    table = Table("Images of", "Samples", "Closest at (bits)")
+    for side in ("left", "control"):
+        if side in report:
+            where = f"{report[side]['dataset']}:{report[side]['split']}"
+            closest = min(map(int, report["nearest"][side]), default="-")
+            table.add_row(escape(where), str(report[side]["n"]), str(closest))
+    console.print(table)
+    for level, meaning in ((1, "the same pixels"), (2, "likely copies, to look at")):
+        pairs = [p for p in report["pairs"] if p["level"] == level]
+        found = len({p["left"] for p in pairs})
+        console.print(f"level {level}, {meaning}: {len(pairs)} pairs, {found} left images")
+    console.print(f"written to {escape(str(out))}")
+
+
 @data_app.command("list")
 def data_list(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,

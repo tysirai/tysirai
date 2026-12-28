@@ -38,6 +38,14 @@
   "data list": [
    "--json"
   ],
+  "data overlap": [
+   "--control",
+   "--json",
+   "--max-distance",
+   "--out",
+   "left",
+   "right"
+  ],
   "data scan": [
    "--json",
    "paths"
@@ -404,6 +412,13 @@
    "*runs"
   ],
   "data_list": [],
+  "data_overlap": [
+   "left",
+   "right",
+   "out",
+   "control",
+   "max_distance"
+  ],
   "data_scan": [
    "paths"
   ],
