@@ -1,11 +1,14 @@
-"""The manifests that the card publisher reads from an earlier published card."""
+"""What the card publisher reads from an earlier published card: its manifests and its name."""
 
 from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from typing import Any
 
 import pytest
+
+from tysirai.catalog.names import Names
 
 pytest.importorskip("huggingface_hub")
 SPEC = importlib.util.spec_from_file_location(
@@ -31,3 +34,44 @@ def test_the_manifests_of_an_earlier_card() -> None:
     assert publish._earlier_card(None) == (None, {})
     assert publish._earlier_card(b"name: x\n") == (None, {})
     assert publish._earlier_card(b"variants: [1]\n") == (None, {})
+
+
+class _Hub:
+    """The tags of one repository, each with the bytes of its card."""
+
+    def __init__(self, **tags: bytes) -> None:
+        self.tags = tags
+
+    def create_tag(self, repo: str, *, tag: str, revision: str, **_: Any) -> None:
+        self.tags.setdefault(tag, self.tags[revision])  # exist_ok: an existing tag stays
+
+    def delete_tag(self, repo: str, *, tag: str, **_: Any) -> None:
+        del self.tags[tag]
+
+
+NAMES = Names.model_validate({"names": "names/1", "renamed": {"org/Faces-Age": "org/Faces"}})
+OLD, NEW, OTHER = b"name: org/Faces-Age\n", b"name: org/Faces\n", b"name: org/Other\n"
+
+
+def _free(monkeypatch: pytest.MonkeyPatch, hub: _Hub, *, apply: bool = True) -> bool:
+    monkeypatch.setattr(publish, "_remote", lambda repo, file, tag: hub.tags.get(tag))
+    freed: bool = publish._free_tag_of_old_name(hub, "org/Faces", "v1", NAMES, apply=apply)
+    return freed
+
+
+def test_the_tag_of_a_card_with_the_old_name_is_freed(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = _Hub(v1=OLD)
+    assert _free(monkeypatch, hub, apply=False) and hub.tags == {"v1": OLD}  # only said
+    assert _free(monkeypatch, hub) and hub.tags == {"v1-old-name": OLD}
+    hub = _Hub(**{"v1": OLD, "v1-old-name": OLD})  # interrupted before the tag was deleted
+    assert _free(monkeypatch, hub) and hub.tags == {"v1-old-name": OLD}
+
+
+def test_the_tag_of_any_other_card_stays(monkeypatch: pytest.MonkeyPatch) -> None:
+    for card in (NEW, OTHER, b"- 1\n"):
+        hub = _Hub(v1=card)
+        assert not _free(monkeypatch, hub) and hub.tags == {"v1": card}
+    hub = _Hub(**{"v1": OLD, "v1-old-name": OTHER})
+    with pytest.raises(SystemExit, match="holds another card"):
+        _free(monkeypatch, hub)
+    assert hub.tags["v1"] == OLD

@@ -26,6 +26,10 @@ earlier card counts as one only with the bytes that card lists. Paths are compar
 names them (`./m.tsv` is `m.tsv`). The manifests of the earlier card that the new card no longer
 lists are removed from main, and only when the tag of the earlier version holds the same card
 and the same bytes of them.
+A repository that was renamed on the Hub holds the card under the old name of the dataset
+(`names.yaml`). Its tag moves once: the old card stays under `<version>-old-name`, and the version
+then names the card with the new name.
+
 Any other existing repository stops the script, so it never tags a private repository or one
 with other files.
 
@@ -49,7 +53,7 @@ from huggingface_hub import DatasetCard as HubCard
 from huggingface_hub.utils import EntryNotFoundError, RepositoryNotFoundError
 
 from tysirai.catalog.cards import DatasetCard, load_catalog
-from tysirai.catalog.names import load_names
+from tysirai.catalog.names import Names, load_names
 from tysirai.eval.protocol import Protocol, dataset_protocols
 from tysirai.hosts.exporters.huggingface import README_NAME, export_dataset_readme
 
@@ -95,6 +99,27 @@ def _tags(api: HfApi, repo: str) -> set[str] | None:
         return None
 
 
+def _free_tag_of_old_name(
+    api: HfApi, name: str, version: str, names: Names, *, apply: bool
+) -> bool:
+    """Free the tag `version` when it holds the card of `name` under an old name (`names.yaml`);
+    that card stays under the tag `<version>-old-name`. Return whether the tag was (or, without
+    `apply`, would be) freed."""
+    tagged = _remote(name, CARD_FILE, version)
+    data = yaml.safe_load(tagged) if tagged else None
+    old = data.get("name") if isinstance(data, dict) else None
+    if not isinstance(old, str) or old == name or names.current(old) != name:
+        return False
+    keep = f"{version}-old-name"
+    print(f"{'move' if apply else 'would move'} the card of {old}@{version} to the tag {keep}")
+    if apply:
+        api.create_tag(name, tag=keep, revision=version, repo_type="dataset", exist_ok=True)
+        if _remote(name, CARD_FILE, keep) != tagged:  # an earlier tag of another card
+            sys.exit(f"{name}: the tag {keep} holds another card; {version} is not moved")
+        api.delete_tag(name, tag=version, repo_type="dataset")
+    return True
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("folder", nargs="?", type=Path, default=DEFAULT, help="dataset catalog")
@@ -126,14 +151,21 @@ def main() -> None:
 
     # of this catalog only: the ones of a user's own catalogs are not for the public page
     root = args.folder.parent
+    names = load_names(root)
     protocols = dataset_protocols(
-        map(Protocol.load, sorted((root / "protocols").glob("*/*.yaml"))), load_names(root)
+        map(Protocol.load, sorted((root / "protocols").glob("*/*.yaml"))), names
     )
     api = HfApi()
     for name, (card, card_bytes, manifests) in sorted(cards.items()):
         readme = export_dataset_readme(card, protocols.get(name, []))
         HubCard(readme).validate(repo_type="dataset")  # the Hub's own check, before any write
         tags = _tags(api, name)
+        if (
+            tags is not None
+            and card.version in tags
+            and _free_tag_of_old_name(api, name, card.version, names, apply=args.apply)
+        ):
+            tags.remove(card.version)
         if tags is not None and card.version in tags:
             published = {CARD_FILE: card_bytes, **manifests}
             if any(_remote(name, f, card.version) != b for f, b in published.items()):
