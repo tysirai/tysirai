@@ -1035,3 +1035,27 @@ def test_set_takes_a_value_with_spaces() -> None:
     for line in ("set n.mean [0.5,0.5]", "set n.mean [0.5, 0.25]", 'set n.title "two words"'):
         command(context, line)  # type: ignore[arg-type]
     assert (node.mean, node.title) == ([0.5, 0.25], "two words")
+
+
+@pytest.mark.parametrize("suffix", ["mp4", "mkv"])
+def test_a_whole_file_with_a_variable_rate_is_not_called_cut(tmp_path: Path, suffix: str) -> None:
+    from fractions import Fraction
+
+    av = pytest.importorskip("av")
+    pytest.importorskip("cv2")
+    from tysirai.runtime.sources import Video
+
+    path = tmp_path / f"phone.{suffix}"
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("mpeg4", rate=30)
+        codec = stream.codec_context
+        codec.width, codec.height, codec.pix_fmt = 64, 48, "yuv420p"
+        stream.time_base = codec.time_base = Fraction(1, 1000)
+        for at in [i / 30 for i in range(60)] + [2 + i / 10 for i in range(40)]:
+            image = torch.zeros((48, 64, 3), dtype=torch.uint8).numpy()
+            frame = av.VideoFrame.from_ndarray(image, format="bgr24")
+            frame.pts, frame.time_base = round(at * 1000), Fraction(1, 1000)
+            out.mux(stream.encode(frame))
+        out.mux(stream.encode())
+    video = Video(path=path)  # the header of the MKV announces 6 s at 30, 180 frames
+    assert len(list(video)) == 100 and video.ended == "end of file" and not video.note
