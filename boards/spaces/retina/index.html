@@ -140,13 +140,14 @@
       <li><strong>Training data.</strong> The last column lists the training datasets of each
         model, as its card states them. A row is marked &dagger; when its training data may
         include test images: FLAIR and UrFound were pretrained on the RFMiD images, test split
-        included.</li>
+        included. A marked row is shown and not ranked.</li>
       <li><strong>Uncertainty.</strong> Kappa and AUROC are not means over images, so the interval
         is a 95% percentile bootstrap of the images: they are resampled 1,000 times and the metric
         is computed again on each resample. The test sets are small (IDRiD has 5 test images of
         retinopathy grade 1, and four RFMiD labels have 2 or 3 test positives), so the intervals are
         wide. Rows share a group when they do not differ significantly from the first row of the
-        group (paired bootstrap, corrected for the number of comparisons), so a small difference is
+        group (one paired bootstrap test
+        over all pairs of rows), so a small difference is
         not shown as a win.</li>
       <li><strong>Cost.</strong> The parameters, the FLOPs of one image and the size of the
         weights.</li>

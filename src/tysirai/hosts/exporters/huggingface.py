@@ -579,6 +579,15 @@ def _body(card: ModelCard) -> str:
         lines.append(f"- Original code: {_link(lineage.original_code)}")
     if lineage.original_weights:
         lines.append(f"- Original weights: {_link(lineage.original_weights)}")
+    if (made := lineage.comparison) is not None and made.max_difference is None:
+        lines.append(f"- Not compared with the original code: {_text(made.not_compared or '')}")
+    elif made is not None and made.max_difference is not None:
+        found = ", ".join(f"{_code(k)} {v:.2g}" for k, v in made.max_difference.items())
+        lines.append(
+            f"- Compared with the original code ({_text(made.original or '')}) on "
+            f"{_text(made.inputs or '')}, by {_code(made.script or '')} at commit "
+            f"{_code((made.commit or '')[:8])}. Largest difference: {found}"
+        )
     if lineage.training_data == "undisclosed":
         lines.append("- Training data: undisclosed")
     else:

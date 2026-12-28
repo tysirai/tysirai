@@ -45,6 +45,7 @@ Built on: mcp (MCPServer), tysirai.service (search, catalog items, literature), 
 from __future__ import annotations
 
 import contextlib
+import itertools
 import json
 import queue
 import re
@@ -56,8 +57,9 @@ from pathlib import Path
 from typing import Any
 
 from tysirai import service
-from tysirai.core.model import CONFIG_NAME, GraphModel, graph_slots
+from tysirai.core.model import CONFIG_NAME, META_NAME, GraphModel, graph_slots
 from tysirai.data.images import ImageDepthError
+from tysirai.hosts.integrity import sha256_file
 from tysirai.hosts.names import redact
 from tysirai.service import read_image, to_json
 
@@ -74,6 +76,10 @@ MAX_COMMANDS = 64
 
 MAX_STACKS = 8
 """Stacks built by `compose` and kept for `run`; the oldest is dropped past this number."""
+
+MAX_MODELS = 8
+"""Models kept loaded for `run`, without the stacks and the models of `--expose`; the one not
+used for the longest time is dropped past this number."""
 
 MAX_FINISHED = 64
 """Finished jobs kept for `run_status`; the oldest is dropped past this number."""
@@ -128,6 +134,11 @@ class Tools:
             if not root.is_dir():
                 raise ToolError(f"{root} is not a folder")
         self._models: dict[str, tuple[GraphModel, Any, str, threading.Lock]] = {}
+        self._files: dict[str, tuple[Any, ...]] = {}  # `_state` of a local folder as loaded
+        self._used: dict[str, int] = {}  # the last use of each model, for MAX_MODELS
+        self._uses = itertools.count()
+        self.exposed: set[str] = set()
+        """The models of `--expose`, which stay loaded."""
         self._loading = threading.Lock()
         self.allow_evaluate = allow_evaluate
         self._jobs: dict[str, dict[str, Any]] = {}
@@ -817,22 +828,62 @@ class Tools:
         return folder, name
 
     def _model(self, name: str) -> tuple[GraphModel, Any, str, threading.Lock]:
-        """A loaded model (kept for the next calls), its card if it has one, its pinned name,
-        and the lock that its calls hold."""
+        """A loaded model (one of the last `MAX_MODELS` used), its card if it has one, its pinned
+        name, and the lock that its calls hold. A pinned version does not change; a local folder
+        can, and is loaded again when its files did."""
         from tysirai.api import load
         from tysirai.models.cards import CARD_NAME, ModelCard
 
-        found = self._models.get(name)  # one read: a stack may be evicted meanwhile
-        if found is not None:  # a loaded model does not wait for another one to load
+        def state() -> tuple[Any, ...]:
+            return _state(self._model_folder(name)[0]) if name.startswith("file://") else ()
+
+        now = state()
+        found = self._models.get(name)  # one read: a model may be evicted meanwhile
+        # a loaded model does not wait for another one to load
+        if found is not None and self._files.get(name, ()) == now:
+            self._used[name] = next(self._uses)
             return found
         with self._loading:
-            if name not in self._models:  # a pinned name does not change: resolved once
+            now = state()
+            if name not in self._models or self._files.get(name, ()) != now:
+                self._models.pop(name, None)  # freed before the new one takes its memory
+                self._files.pop(name, None)
                 folder, pinned = self._model_folder(name)
                 # trust_code stays false: a graph that names foreign code is refused (7.7, 6.1)
                 model = load(pinned, trust_code=False).eval()
                 card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
+                if state() != now:
+                    raise ToolError(f"{name}: its files changed while it was loaded; try again")
+                if now and (folder / META_NAME).is_file():  # tells two saves of a folder apart
+                    model.provenance = {"metadata_sha256": sha256_file(folder / META_NAME)}
+                self._files[name] = now
                 self._models[name] = (model, card, pinned, threading.Lock())
-            return self._models[name]
+            self._used[name] = next(self._uses)
+            found = self._models[name]
+            kept = [n for n in self._models if n not in self._stacks and n not in self.exposed]
+            for old in sorted(kept, key=lambda n: self._used.get(n, 0))[:-MAX_MODELS]:
+                for table in (self._models, self._files, self._used):
+                    table.pop(old, None)
+            return found
+
+
+def _state(folder: Path) -> tuple[Any, ...]:
+    """What changes when a model folder is saved again: the size and time of its files, and the
+    content of the two small ones that name the rest (a time alone can be too coarse)."""
+    from tysirai.models.cards import CARD_NAME
+
+    if not folder.is_dir():  # the load gives the error
+        return ()
+    files = sorted(f for f in folder.iterdir() if f.is_file())
+    return tuple(
+        (
+            f.name,
+            s.st_size,
+            s.st_mtime_ns,
+            sha256_file(f) if f.name in (META_NAME, CARD_NAME) else "",
+        )
+        for f, s in ((f, f.stat()) for f in files)
+    )
 
 
 def _pinned(name: str) -> str:
@@ -1071,6 +1122,7 @@ def model_tool(tools: Tools, name: str) -> tuple[Callable[..., Any], str, str]:
     from typing_extensions import TypedDict
 
     graph_model, card, pinned, _ = tools._model(name)
+    tools.exposed.add(name)
     slots = graph_slots(graph_model.graph)
     inputs = [s for s in slots if s.kind == "In"]
     if len(inputs) != 1 or inputs[0].type != "image":

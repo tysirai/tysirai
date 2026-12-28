@@ -143,6 +143,18 @@ class StreamExecutor:
                     f"executor {group!r} reads the BATCH key {batched[0]!r}, but its nodes "
                     f"{per_item} are not rowwise (Node.rowwise): their rows could mix items"
                 )
+            size = self._batch_size(group)
+            for key in keys if size else []:
+                spec = self.edges.get(key)
+                if spec and spec.policy in ("FIFO", "BROADCAST") and spec.max and spec.max < size:
+                    warnings.warn(
+                        f"the {spec.policy} key {key!r} (max {spec.max}) is joined to the BATCH "
+                        f"key {batched[0]!r} (max {size}): it can fill before a batch is "
+                        f"complete, and each batch then waits for its timeout; give it a max of "
+                        f"{2 * size}, or none",
+                        RuntimeWarning,
+                        stacklevel=2,
+                    )
         if all(self._policy(k) == "CONSTANT" for k in self.reads[""]):
             raise ValueError("the graph outputs must read at least one non-CONSTANT link")
         read = {key for keys in self.reads.values() for key in keys}
@@ -259,7 +271,10 @@ class StreamExecutor:
         next item, not before; a source that can block for long should time out by itself.
         """
         run = _Run(
-            {group: {key: self._link(key) for key in keys} for group, keys in self.reads.items()}
+            {
+                group: {key: self._link(key, group) for key in keys}
+                for group, keys in self.reads.items()
+            }
         )
         self.links = run.links  # for `dropped`; the threads of this run use `run` only
         self.active.set()
@@ -318,9 +333,19 @@ class StreamExecutor:
                 raise error
             raise ExecutionError(f"stream failed: {error}") from error
 
-    def _link(self, key: str) -> Link:
+    def _batch_size(self, group: str) -> int:
+        """The largest batch of the `BATCH` key that `group` reads; 0 without one."""
+        key = next((k for k in self.reads[group] if self._policy(k) == "BATCH"), None)
+        return Link("BATCH", self.edges[key].max).size if key is not None else 0
+
+    def _link(self, key: str, group: str) -> Link:
         spec = self.edges.get(key)
-        return Link(spec.policy, spec.max, spec.timeout_ms) if spec is not None else Link()
+        link = Link(spec.policy, spec.max, spec.timeout_ms) if spec is not None else Link()
+        if link.policy == "FIFO" and (spec is None or spec.max is None):
+            # joined to a batch: it holds as much as the BATCH link, or it fills first, stops
+            # their common producer and the batch waits for its timeout
+            link.size = max(link.size, 2 * self._batch_size(group))
+        return link
 
     def _source(self, run: _Run, inputs: Iterable[dict[str, Any]]) -> None:
         names = set(self.graph.document.inputs)

@@ -36,6 +36,7 @@ __all__ = [
     "SOURCES",
     "Pipeline",
     "RunContext",
+    "SourceLostError",
     "apply_sets",
     "command",
     "frame_group",
@@ -48,7 +49,8 @@ __all__ = [
 
 SOURCES: dict[str, Any] = {}
 """Source node type name to its class: `__init__(**args)`, `types` (port to graph input type),
-`__iter__` giving dicts of port to value, and `paced` (a file read at its own frame rate)."""
+`__iter__` giving dicts of port to value, and `paced` (a file read at its own frame rate). At the
+end `ended` may say why (`source lost` fails the run) and `note` what to tell the user."""
 SINKS: dict[str, Any] = {}
 """Sink node type name to its class: `__init__(**args)`, `start(info)` (the run header, before
 the first item), `write(values, item)` and `close()`; `stopped` set to true ends the run."""
@@ -92,6 +94,10 @@ def register_command(name: str) -> Callable[[Callable[..., str]], Callable[..., 
         return fn
 
     return add
+
+
+class SourceLostError(OSError):
+    """A live source stopped giving frames. The sinks were closed as at the end of a run."""
 
 
 @dataclass
@@ -150,6 +156,8 @@ class Zip:
             f"{n}_{v}" for n, s in self.parts.items() for v in getattr(s, "values", ())
         )
         self.paced = any(getattr(s, "paced", False) for s in self.parts.values())
+        self.ended: str | None = None
+        self.note = ""
 
     @property
     def fps(self) -> float | None:
@@ -164,7 +172,10 @@ class Zip:
                 times = []
                 for name, reader in readers.items():
                     part = next(reader, None)
-                    if part is None:
+                    if part is None:  # its end is the end of the run
+                        self.ended = getattr(self.parts[name], "ended", None)
+                        note = getattr(self.parts[name], "note", "")
+                        self.note = f"{name}: {note}" if note else ""
                         return
                     item.update({f"{name}_{k}": v for k, v in part.items()})
                     if "time" in part:
@@ -455,8 +466,10 @@ def run(
     do: Iterable[str] = (),
     place: Mapping[str, str] | None = None,
     stop: threading.Event | None = None,
-) -> dict[str, int]:
-    """Run a pipeline file; give the numbers of items read, processed and skipped. `do` are
+) -> dict[str, Any]:
+    """Run a pipeline file; give the numbers of items read, processed, skipped and paused, and why
+    the run `ended`: `end of file`, `file incomplete`, `limit`, `cancelled` (also by a sink), or
+    `end of source`. A camera that stops giving frames raises `SourceLostError`. `do` are
     commands run once before any sink opens (for example `gallery DIR`); one that fails stops
     the run. `place` (node or component to device) adds to and overrides `runtime.placement`
     of the file; the other nodes run on `device`."""
@@ -500,7 +513,8 @@ def run(
             "fps": getattr(source, "fps", None),
             "models": provenance(model),
         }
-        counts = {"read": 0, "processed": 0, "skipped": 0, "paused": 0}
+        counts: dict[str, Any] = dict.fromkeys(("read", "processed", "skipped", "paused"), 0)
+        counts["ended"] = "cancelled"  # unless the source comes to its end
 
         def graph_inputs(item: Mapping[str, Any]) -> dict[str, Any]:
             return {name: item[port].to(device) for name, port in pipeline.inputs.items()}
@@ -522,6 +536,9 @@ def run(
                     counts["read"] += 1
                     if deliver(item, model(**graph_inputs(item))):
                         break
+                else:
+                    if stop is None or not stop.is_set():
+                        counts["ended"] = _ended(source)
             else:
                 # every image port of the source, also those only sinks read
                 types = getattr(source, "types", {})
@@ -530,7 +547,17 @@ def run(
                     runner, source, graph_inputs, deliver, counts, commands, images, context, stop
                 )
     counts["skipped"] = counts["read"] - counts["processed"] - counts["paused"]
+    note = getattr(source, "note", "")
+    if counts["ended"] == "source lost":  # the sinks are closed: what they wrote can be read
+        numbers = ", ".join(f"{k} {counts[k]}" for k in ("read", "processed", "skipped", "paused"))
+        raise SourceLostError(f"{note} ({numbers})")
+    if note and counts["ended"] != "cancelled":
+        print(f"warning: {note}", file=sys.stderr)
     return counts
+
+
+def _ended(source: Any) -> str:
+    return getattr(source, "ended", None) or "end of source"
 
 
 def _check_paths(pipeline: Pipeline, document: str | Path | None = None) -> None:
@@ -570,7 +597,7 @@ def _streamed(
     source: Any,
     graph_inputs: Callable[[Mapping[str, Any]], dict[str, Any]],
     deliver: Callable[[Mapping[str, Any], Mapping[str, Any]], bool],
-    counts: dict[str, int],
+    counts: dict[str, Any],
     commands: Iterable[str] | None,
     images: set[str],
     context: RunContext | None = None,
@@ -591,6 +618,8 @@ def _streamed(
         while not stop.is_set():  # checked before each read: no frame is read after cancel
             item = next(frames, None)
             if item is None or stop.is_set():
+                if not stop.is_set():
+                    counts["ended"] = _ended(source)
                 return
             counts["read"] += 1
             # a file at its own rate, as a camera gives it; a cancel ends the wait, with no frame
@@ -613,6 +642,7 @@ def _streamed(
             for old in [k for k in list(kept) if k < seq]:  # items dropped by a LIFO input
                 del kept[old]
             if deliver(kept.pop(seq), out):
+                counts["ended"] = "cancelled"
                 break
     finally:  # also when a sink fails: the reader stops, even while paused, then the stream
         stop.set()

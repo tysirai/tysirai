@@ -21,3 +21,7 @@
   --md-accent-fg-color--transparent: #7aa2ff1a;
   --md-typeset-a-color: #7aa2ff;
 }
+/* browsers ignore mathvariant="bold" of MathML: the indicator 1[...] of the metric formulas */
+.arithmatex [mathvariant="bold"] {
+  font-weight: bold;
+}

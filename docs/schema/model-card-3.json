@@ -1,5 +1,97 @@
 {
   "$defs": {
+    "Comparison": {
+      "additionalProperties": false,
+      "description": "The outputs of a port against those of the original code on the same inputs, made once\nbefore the version is published; or `not_compared`, the reason why there is none.",
+      "properties": {
+        "script": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Script"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{40}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        },
+        "original": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Original"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inputs"
+        },
+        "max_difference": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "propertyNames": {
+                "minLength": 1
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Difference"
+        },
+        "not_compared": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Not Compared"
+        }
+      },
+      "title": "Comparison",
+      "type": "object"
+    },
     "ExternalModel": {
       "additionalProperties": false,
       "description": "A model that an `external` node of the graph loads from its own repository.",
@@ -143,6 +235,17 @@
           ],
           "default": null,
           "title": "Original Weights"
+        },
+        "comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Comparison"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "training_data": {
           "anyOf": [

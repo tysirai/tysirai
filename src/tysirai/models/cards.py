@@ -102,6 +102,34 @@ class TrainingData(_Strict):
         return self
 
 
+class Comparison(_Strict):
+    """The outputs of a port against those of the original code on the same inputs, made once
+    before the version is published; or `not_compared`, the reason why there is none."""
+
+    script: Line | None = None
+    """The script that made the comparison, for example `scripts/cxr_xrv_original.py`."""
+    commit: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")] | None = None
+    """Commit of the repository of the script."""
+    original: Line | None = None
+    """The original code that ran and its version, for example `torchxrayvision 1.5.7`."""
+    inputs: Line | None = None
+    """How many inputs and which, for example `the 8 images of the fidelity set`."""
+    max_difference: dict[NonEmpty, Annotated[float, Field(ge=0, allow_inf_nan=False)]] | None = None
+    """Output name to its largest absolute difference; for an output that is text, the share of
+    the inputs whose text differs."""
+    not_compared: Line | None = None
+
+    @model_validator(mode="after")
+    def _all_or_reason(self) -> Comparison:
+        parts = (self.script, self.commit, self.original, self.inputs, self.max_difference)
+        given = [bool(p) for p in parts]
+        if any(given) if self.not_compared is not None else not all(given):
+            raise ValueError(
+                "give script, commit, original, inputs and max_difference, or only not_compared"
+            )
+        return self
+
+
 class Lineage(_Strict):
     """Where the model comes from. Unknown references stay `[CITATION NEEDED]`."""
 
@@ -110,6 +138,8 @@ class Lineage(_Strict):
     """URL of the original code, if any."""
     original_weights: str | None = None
     """URL of the original weights, if any."""
+    comparison: Comparison | None = None
+    """The check of the port against the original code; absent when it was not recorded."""
     training_data: list[TrainingData] | Literal["undisclosed"] = "undisclosed"
 
 
@@ -497,6 +527,10 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
         unknown = sorted(set(card.fidelity.tolerances) - set(expected.outputs))
         if unknown:
             problems.append(f"fidelity.tolerances: {unknown} are not outputs of the graph")
+    if card.lineage.comparison is not None:
+        unknown = sorted(set(card.lineage.comparison.max_difference or {}) - set(expected.outputs))
+        if unknown:
+            problems.append(f"lineage.comparison: {unknown} are not outputs of the graph")
     if problems:
         raise CardError(problems, source)
     return card

@@ -4,19 +4,23 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import json
 import os
+import threading
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from huggingface_hub import CommitOperationAdd, CommitOperationDelete
-from huggingface_hub.utils import HfHubHTTPError, RepositoryNotFoundError
+from huggingface_hub.utils import HfHubHTTPError, LocalEntryNotFoundError, RepositoryNotFoundError
 
 from tysirai.hosts import (
     FileReader,
     HostConfig,
+    HostError,
     IntegrityError,
     NotFoundError,
     Publisher,
@@ -25,7 +29,7 @@ from tysirai.hosts import (
     UserConfig,
     VersionExistsError,
 )
-from tysirai.hosts.huggingface import HuggingFaceHost
+from tysirai.hosts.huggingface import _HTTP_ERROR, HuggingFaceHost
 from tysirai.hosts.resolver import open_hosts, resolve
 
 
@@ -410,6 +414,139 @@ def test_a_refused_lookup_is_asked_once_more(
 
     monkeypatch.setattr(hub, "list_repo_refs", refs)
     assert host.resolve("tysirai/toy").version == "v1"
+
+
+def _status(status: int) -> Exception:
+    exc = _err(HfHubHTTPError, f"status {status}")
+    exc.response = SimpleNamespace(status_code=status)  # type: ignore[attr-defined]
+    return exc
+
+
+@pytest.mark.parametrize(
+    ("error", "says"),
+    [
+        (_err(RepositoryNotFoundError, "refused"), "not (published|found)"),
+        (_status(429), "HTTP 429"),
+        (_status(503), "HTTP 503"),
+        (_HTTP_ERROR("no route"), "cannot be reached"),
+        (None, "cannot be reached"),  # a Hub that never answers
+    ],
+)
+def test_a_cached_version_needs_no_hub(
+    host: HuggingFaceHost,
+    hub: FakeHub,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    error: Exception | None,
+    says: str,
+) -> None:
+    from tysirai.hosts import huggingface
+
+    monkeypatch.setattr(huggingface, "_RETRY_WAIT", 0)
+    monkeypatch.setattr(huggingface.hf_constants, "HF_HUB_ETAG_TIMEOUT", 0.05)
+    host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    first = host.resolve("tysirai/toy", "v1")
+    folder = host.fetch(first)
+    calls: list[str] = []
+    release = threading.Event()
+
+    def failing(*args: Any, **_: Any) -> Any:
+        calls.append(args[0])
+        if error is None:
+            release.wait(10)
+        raise error or OSError("released")
+
+    for name in ("list_repo_refs", "hf_hub_download", "snapshot_download"):
+        monkeypatch.setattr(hub, name, failing)
+    try:
+        again = host.resolve("tysirai/toy", "v1")
+        assert again == first and host.fetch(again) == folder and not calls
+        for latest in (None, "latest"):  # not chosen silently, but named
+            with pytest.raises(HostError, match=says) as caught:
+                resolve("tysirai/toy", latest, [host])
+            assert "tysirai/toy@v1 is in the cache" in str(caught.value)
+        with pytest.raises(HostError, match=says) as caught:
+            host.resolve("tysirai/toy", "v2")
+        if error is not None and "refused" not in str(error):
+            with pytest.raises(HostError, match=says):  # the download of the files too
+                host.fetch(replace(first, version="v3"))
+    finally:
+        release.set()
+
+
+def test_a_damaged_cache_is_repaired_from_the_hub(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path
+) -> None:
+    host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    first = host.resolve("tysirai/toy", "v1")
+    folder = host.fetch(first)
+    (folder / "config.json").write_text("damaged", encoding="utf-8")
+    host.fetch(host.resolve("tysirai/toy", "v1"))
+    assert (folder / "config.json").read_text(encoding="utf-8") == '{"a": 1}'
+    assert hub.downloads == 2
+    record = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    for damaged in (
+        "{",
+        json.dumps({**record, "revision": None}),
+        json.dumps({**record, "files": {"config.json": None}}),
+        json.dumps({**record, "files": {}}),
+    ):
+        (folder / "manifest.json").write_text(damaged, encoding="utf-8")
+        assert host.resolve("tysirai/toy", "v1") == first
+
+
+def test_the_cached_version_of_an_error_can_be_loaded(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for version in ("v1", "v2", "v3"):
+        host.publish(make_folder(tmp_path / version, version), "tysirai/toy", version)
+        folder = host.fetch(host.resolve("tysirai/toy", version))
+        if version == "v2":
+            (folder / "config.json").unlink()
+        if version == "v3":
+            (folder / "manifest.json").write_text("{", encoding="utf-8")
+
+    def failing(repo: str) -> Any:
+        raise _status(503)
+
+    monkeypatch.setattr(hub, "list_repo_refs", failing)
+    with pytest.raises(HostError, match="toy@v1 is in the cache"):
+        host.resolve("tysirai/toy")
+
+
+def test_requests_without_an_answer_do_not_pile_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.hosts import huggingface
+
+    monkeypatch.setattr(huggingface.hf_constants, "HF_HUB_ETAG_TIMEOUT", 0.02)
+    monkeypatch.setattr(huggingface, "_LISTINGS", threading.Semaphore(2))
+    release, started = threading.Event(), []
+
+    def silent() -> None:
+        started.append(1)
+        release.wait(10)
+
+    try:
+        for _ in range(5):
+            with pytest.raises(TimeoutError):
+                huggingface._within_limit(silent)
+        assert len(started) == 2
+    finally:
+        release.set()
+    monkeypatch.setattr(huggingface.hf_constants, "HF_HUB_ETAG_TIMEOUT", 5)
+    assert huggingface._within_limit(lambda: 3) == 3  # the places are free again
+
+
+def test_a_manifest_the_hub_fails_to_send_is_not_reported_missing(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+
+    def failing(*_: Any, **__: Any) -> Any:
+        raise LocalEntryNotFoundError("cannot locate the file on the Hub")
+
+    monkeypatch.setattr(hub, "hf_hub_download", failing)
+    with pytest.raises(HostError, match="cannot be reached"):
+        host.resolve("tysirai/toy", "v1")
 
 
 def test_a_miss_without_a_token_names_the_token(

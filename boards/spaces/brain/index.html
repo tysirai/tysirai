@@ -161,8 +161,8 @@
       <li><strong>Uncertainty.</strong> The interval is a 95% percentile bootstrap that resamples
         whole patients, since the slices of a patient are not independent: the patients are
         resampled 1,000 times and the metric is computed again on each resample. Rows share a group
-        when they do not differ significantly from the first row of the group (paired bootstrap,
-        corrected for the number of comparisons), so a small difference is not shown as a win. On
+        when they do not differ significantly from the first row of the group (one paired bootstrap test
+        over all pairs of rows), so a small difference is not shown as a win. On
         the five folds, the interval covers the choice of the test patients and not the variation
         between trainings: the training sets of the folds share patients.</li>
       <li><strong>Cost.</strong> The parameters, the FLOPs of one image and the size of the

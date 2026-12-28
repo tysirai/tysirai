@@ -218,7 +218,9 @@ def test_overrides_set_node_arguments_on_a_copy() -> None:
 def test_eager_and_stream_runs_give_every_item_to_the_sinks(stream: bool) -> None:
     Collect.seen.clear()
     counts = pipeline.run(doc(), stream=stream, device="cpu", overrides={"numbers.n": 4})
-    assert counts == {"read": 4, "processed": 4, "skipped": 0, "paused": 0}
+    assert counts == {
+        "read": 4, "processed": 4, "skipped": 0, "paused": 0, "ended": "end of source",
+    }  # fmt: skip
     assert [v["i"] for v in Collect.seen] == [0, 1, 2, 3]
     assert all(torch.equal(v["y"], torch.full((1, 2), 2.0 * v["i"])) for v in Collect.seen)
     assert Collect.info["stream"] is stream and Collect.info["overrides"] == {"numbers.n": 4}
@@ -248,12 +250,14 @@ def test_a_set_stop_ends_an_eager_run() -> None:
     stop.set()
     counts = pipeline.run(doc(), device="cpu", overrides={"numbers.n": 4}, stop=stop)
     assert counts["processed"] == 0 and Collect.seen == []
+    assert counts["ended"] == "cancelled"
 
 
 def test_a_sink_can_stop_the_run() -> None:
     Collect.seen.clear()
     counts = pipeline.run(doc(stop_after=2), device="cpu")
     assert counts["processed"] == 2 and len(Collect.seen) == 2
+    assert counts["ended"] == "cancelled"
 
 
 def test_live_commands_pause_and_set_arguments(capsys: pytest.CaptureFixture[str]) -> None:
@@ -892,6 +896,135 @@ def test_read_video_releases_a_given_capture_that_is_not_open() -> None:
     assert released == [1]
 
 
+@register_node("pipetest.Mean@1")
+class Mean(Node):
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", 3, "H", "W")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": inputs["x"].float().mean((1, 2, 3))[:, None]}
+
+
+def video_doc(log: Path, **video: Any) -> dict[str, Any]:
+    return {
+        "schema": "graph/1",
+        "nodes": {
+            "video": {"type": "io.Video@2", "args": video},
+            "mean": {"type": "pipetest.Mean@1", "inputs": {"x": "video:images"}},
+            "log": {
+                "type": "io.JSONL@1",
+                "args": {"path": str(log), "header": False},
+                "inputs": {"y": "mean:y", "index": "video:index"},
+            },
+        },
+    }
+
+
+@pytest.fixture
+def camera(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A live camera that is lost after 3 frames, and announces no number of frames."""
+    cv2 = pytest.importorskip("cv2")
+
+    class Live(FakeCamera):
+        def get(self, prop: int) -> float:
+            return -1.0 if prop == cv2.CAP_PROP_FRAME_COUNT else self.rate
+
+    monkeypatch.setattr(cv2, "VideoCapture", Live)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_lost_camera_fails_the_run_with_its_log_kept(
+    camera: None, tmp_path: Path, stream: bool
+) -> None:
+    from typer.testing import CliRunner
+
+    from tysirai.cli.main import app
+
+    log, file = tmp_path / "log.jsonl", tmp_path / "pipeline.json"
+    with pytest.raises(pipeline.SourceLostError, match=r"^the camera 0 .* after 3 frames"):
+        pipeline.run(video_doc(log, camera=0), device="cpu", stream=stream)
+    lines = log.read_text(encoding="utf-8").splitlines()  # closed: every line is on disk
+    assert json.loads(lines[-1])["index"] == 2 and (stream or len(lines) == 3)
+    file.write_text(json.dumps(video_doc(log, camera=0)), encoding="utf-8")
+    args = ["run", str(file), "--device", "cpu", *(["--stream"] if stream else [])]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1 and "gives no frame any more" in result.output
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_camera_run_ended_on_purpose_is_a_success(
+    camera: None, tmp_path: Path, stream: bool
+) -> None:
+    log = tmp_path / "log.jsonl"
+    # the limit is the last frame the camera gives: it is not asked for one more
+    counts = pipeline.run(video_doc(log, camera=0, limit=3), device="cpu", stream=stream)
+    assert counts["read"] == 3 and counts["ended"] == "limit"
+    stop = threading.Event()
+    stop.set()
+    counts = pipeline.run(video_doc(log, camera=0), device="cpu", stream=stream, stop=stop)
+    assert counts["ended"] == "cancelled"
+    d = video_doc(log, camera=0)
+    d["nodes"]["window"] = {  # as `q` in the window
+        "type": "pipetest.Collect@1", "args": {"stop_after": 1}, "inputs": {"y": "mean:y"},
+    }  # fmt: skip
+    Collect.seen.clear()
+    assert pipeline.run(d, device="cpu", stream=stream)["ended"] == "cancelled"
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_cut_file_ends_with_a_warning(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], stream: bool
+) -> None:
+    cv2 = pytest.importorskip("cv2")
+    whole, cut, log = tmp_path / "whole.mkv", tmp_path / "cut.mkv", tmp_path / "log.jsonl"
+    writer = cv2.VideoWriter(str(whole), cv2.VideoWriter_fourcc(*"MJPG"), 25.0, (64, 48))
+    if not writer.isOpened():
+        pytest.skip("this OpenCV writes no MKV")
+    noise = torch.randint(0, 255, (40, 48, 64, 3), dtype=torch.uint8).numpy()
+    for image in noise:
+        writer.write(image)
+    writer.release()
+    counts = pipeline.run(
+        video_doc(log, path=str(whole), realtime=False), device="cpu", stream=stream
+    )
+    assert counts["read"] == 40 and counts["ended"] == "end of file"
+    assert "warning" not in capsys.readouterr().err
+    cut.write_bytes(whole.read_bytes()[: whole.stat().st_size // 2])
+    counts = pipeline.run(
+        video_doc(log, path=str(cut), realtime=False), device="cpu", stream=stream
+    )
+    assert 0 < counts["read"] < 40 and counts["ended"] == "file incomplete"
+    told = capsys.readouterr().err
+    assert f"gave {counts['read']} frames, its header announces 40" in told
+
+
+@pytest.mark.parametrize(
+    ("args", "read", "announced", "ended"),
+    [
+        ({"path": "a.mp4"}, 300, 300, "end of file"),
+        ({"path": "a.mp4"}, 295, 300, "end of file"),  # an estimate of the container
+        ({"path": "a.mp4"}, 150, 300, "file incomplete"),
+        ({"path": "a.h264"}, 150, 0, "end of file"),  # no announced number
+        ({"camera": "http://host/a.mp4"}, 300, 300, "end of file"),  # a file by its address
+        ({"camera": 0}, 300, 0, "source lost"),
+    ],
+)
+def test_why_a_video_ended(args: dict[str, Any], read: int, announced: int, ended: str) -> None:
+    from tysirai.runtime.sources import Video
+
+    video = Video(**args)
+    video._end(read, announced)
+    assert video.ended == ended and bool(video.note) == (ended != "end of file")
+
+
+def test_the_lost_camera_of_several_is_named(camera: None) -> None:
+    from tysirai.runtime.sources import Video
+
+    both = pipeline.Zip({"left": Video(camera=0, limit=9), "right": Video(camera=1)})
+    assert len(list(both)) == 3 and both.ended == "source lost"
+    assert both.note.startswith("left: the camera 0 gives no frame")
+
+
 def test_set_takes_a_value_with_spaces() -> None:
     from types import SimpleNamespace
 
@@ -902,3 +1035,27 @@ def test_set_takes_a_value_with_spaces() -> None:
     for line in ("set n.mean [0.5,0.5]", "set n.mean [0.5, 0.25]", 'set n.title "two words"'):
         command(context, line)  # type: ignore[arg-type]
     assert (node.mean, node.title) == ([0.5, 0.25], "two words")
+
+
+@pytest.mark.parametrize("suffix", ["mp4", "mkv"])
+def test_a_whole_file_with_a_variable_rate_is_not_called_cut(tmp_path: Path, suffix: str) -> None:
+    from fractions import Fraction
+
+    av = pytest.importorskip("av")
+    pytest.importorskip("cv2")
+    from tysirai.runtime.sources import Video
+
+    path = tmp_path / f"phone.{suffix}"
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("mpeg4", rate=30)
+        codec = stream.codec_context
+        codec.width, codec.height, codec.pix_fmt = 64, 48, "yuv420p"
+        stream.time_base = codec.time_base = Fraction(1, 1000)
+        for at in [i / 30 for i in range(60)] + [2 + i / 10 for i in range(40)]:
+            image = torch.zeros((48, 64, 3), dtype=torch.uint8).numpy()
+            frame = av.VideoFrame.from_ndarray(image, format="bgr24")
+            frame.pts, frame.time_base = round(at * 1000), Fraction(1, 1000)
+            out.mux(stream.encode(frame))
+        out.mux(stream.encode())
+    video = Video(path=path)  # the header of the MKV announces 6 s at 30, 180 frames
+    assert len(list(video)) == 100 and video.ended == "end of file" and not video.note

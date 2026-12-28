@@ -913,7 +913,7 @@ def run_command(
         _fail(exc)
     errors.print(
         f"read {counts['read']}, processed {counts['processed']}, skipped {counts['skipped']}, "
-        f"paused {counts['paused']}"
+        f"paused {counts['paused']}; ended: {counts['ended']}"
     )
 
 

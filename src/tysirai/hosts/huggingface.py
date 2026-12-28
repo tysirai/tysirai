@@ -11,6 +11,8 @@ the filesystem host. The commit is the host revision, kept as extra information.
   harmless, because only tags are versions.
 - `fetch`: downloads exactly the files of the manifest at the tagged commit into our cache
   (real files, not links into the Hub cache), then checks every checksum.
+- A version named by its tag (`v1`) that is in our cache is resolved from there, without a
+  request: a published version does not change. The latest version always asks the Hub.
 - Offline (`HF_HUB_OFFLINE=1`): versions and resolution use the versions already in our cache.
 - A folder with a model card (`tysirai_card.yaml`) gets its `README.md` generated from the card
   at every publish; a `README.md` of the folder is ignored. The README is host metadata, not a
@@ -34,11 +36,12 @@ import shutil
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import yaml
 from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi, get_token
@@ -46,6 +49,7 @@ from huggingface_hub import constants as hf_constants
 from huggingface_hub.utils import (
     EntryNotFoundError,
     HfHubHTTPError,
+    LocalEntryNotFoundError,
     RepositoryNotFoundError,
     RevisionNotFoundError,
 )
@@ -72,12 +76,17 @@ from tysirai.models.cards import (
     check_card,
 )
 
+T = TypeVar("T")
+
 MANIFEST = HOST_MANIFEST
 logger = logging.getLogger(__name__)
 GITATTRIBUTES = ".gitattributes"
 KEEP = frozenset({GITATTRIBUTES, "README.md"})
 """Files of the repository head that publishing never removes (README.md is exported)."""
 _TAG = re.compile(r"v[1-9][0-9]*")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_LISTINGS = threading.Semaphore(8)
+"""The listings that run at once: one that never ends keeps its thread."""
 _RETRY_WAIT = 1.0  # seconds before the second lookup of a repository reported missing
 # the base error of the HTTP library of huggingface_hub (httpx, or httpx2 in 2.x): its
 # transport errors (connection, timeout) are not an OSError, unlike the HTTP errors of the Hub
@@ -135,12 +144,19 @@ class HuggingFaceHost:
     @staticmethod
     @contextmanager
     def _reached(repo: str) -> Iterator[None]:
-        """A failure to reach the Hub (connection, timeout) as a `HostError`; the HTTP errors
-        of the Hub (`HfHubHTTPError`, an `OSError`) pass unchanged."""
+        """A failure to reach the Hub (connection, timeout) or a busy Hub (HTTP 429 or 5xx) as a
+        `HostError`; its other HTTP errors (`HfHubHTTPError`, an `OSError`) pass unchanged."""
         try:
             yield
-        except _HTTP_ERROR as exc:
-            if isinstance(exc, OSError):
+        # a download reports a Hub that failed as a file missing from its own cache
+        except (_HTTP_ERROR, TimeoutError, LocalEntryNotFoundError) as exc:
+            if isinstance(exc, HfHubHTTPError):
+                status = getattr(getattr(exc, "response", None), "status_code", 0)
+                if status == 429 or status >= 500:
+                    raise HostError(
+                        f"{repo}: the Hugging Face Hub is busy or failing (HTTP {status}); "
+                        "try again later"
+                    ) from exc
                 raise
             raise HostError(
                 f"{repo}: the Hugging Face Hub cannot be reached; "
@@ -151,11 +167,25 @@ class HuggingFaceHost:
         """Version tags of the repository, oldest first (cached versions when offline)."""
         self._check_repo(repo)
         repo = self._cached_case(repo)
-        if self._offline():
-            base = self.cache / repo
-            found = [p.name for p in base.glob("v*") if (p / MANIFEST).is_file()]
-            return sorted((v for v in found if _TAG.fullmatch(v)), key=version_number)
-        return sorted(self._tags(repo), key=version_number)
+        return (
+            self._cached(repo) if self._offline() else sorted(self._tags(repo), key=version_number)
+        )
+
+    def _cached(self, repo: str) -> list[str]:
+        """The versions of the repository in our cache, oldest first."""
+        found = [p.name for p in (self.cache / repo).glob("v*") if (p / MANIFEST).is_file()]
+        return sorted((v for v in found if _TAG.fullmatch(v)), key=version_number)
+
+    def _cached_hint(self, repo: str) -> str:
+        """For an error of the latest version: the newest one that needs no answer of the Hub."""
+        for version in reversed(self._cached(repo)):
+            try:
+                files = self._pinned(repo, version).files
+            except IntegrityError:  # a damaged record needs the Hub
+                continue
+            if all((self.cache / repo / version / rel).is_file() for rel in files):
+                return f"; {repo}@{version} is in the cache and loads without the Hub"
+        return ""
 
     def _tags(self, repo: str) -> dict[str, str]:
         """The version tags of the repository and their commits, in one call of the API (its
@@ -163,7 +193,7 @@ class HuggingFaceHost:
         for attempt in range(2):
             try:
                 with self._reached(repo):
-                    refs = self.api.list_repo_refs(repo)
+                    refs = _within_limit(lambda: self.api.list_repo_refs(repo))
                 break
             except RepositoryNotFoundError:
                 # the Hub also answers a refused request this way (no token, rate limit), and a
@@ -208,7 +238,9 @@ class HuggingFaceHost:
         try:
             with self._models_lock, self._reached(repo):
                 if self._models is None:  # public only: an error text may reach a client
-                    found = self.api.list_models(author=self.namespace, limit=_MAX_LISTED)
+                    found = _within_limit(
+                        lambda: list(self.api.list_models(author=self.namespace, limit=_MAX_LISTED))
+                    )
                     self._models = [str(m.id) for m in found if not getattr(m, "private", False)]
                 models = self._models
             # without the organization, which all of them share and which raises every ratio
@@ -227,13 +259,24 @@ class HuggingFaceHost:
         """Resolve `v1`, `latest` or `None` (latest) to a tagged commit and its files."""
         self._check_repo(repo)
         repo = self._cached_case(repo)
-        tags = {} if self._offline() else self._tags(repo)
+        latest = version is None or version == LATEST
+        if not latest and not self._offline() and version in self._cached(repo):
+            try:
+                return self._pinned(repo, version)
+            except IntegrityError:  # a damaged record gives way to the one of the Hub
+                pass
+        try:
+            tags = {} if self._offline() else self._tags(repo)
+        except HostError as exc:
+            raise HostError(f"{exc}{self._cached_hint(repo) if latest else ''}") from exc
         known = self.versions(repo) if self._offline() else sorted(tags, key=version_number)
         if not known:
             miss = NotFoundError(
                 f"{repo} is not published on host {self.name!r}{self._close_names(repo)}"
             )
-            miss.note = offline_note() if self._offline() else self._refused()
+            miss.note = (
+                offline_note() if self._offline() else self._refused() + self._cached_hint(repo)
+            )
             raise miss
         if version is None or version == LATEST:
             version = known[-1]
@@ -242,8 +285,7 @@ class HuggingFaceHost:
             if version not in known:
                 raise NotFoundError(f"{repo}@{version} not found on {self.name!r}; has {known}")
         if self._offline():
-            record = _read_manifest(self.cache / repo / version / MANIFEST, version)
-            return Resolved(repo, version, self.name, record.get("revision"), record["files"])
+            return self._from_cache(repo, version)
         commit = tags[version]
         try:
             with self._reached(repo):
@@ -252,6 +294,22 @@ class HuggingFaceHost:
             raise IntegrityError(f"{repo}@{version} has no {MANIFEST}") from exc
         record = _read_manifest(Path(path), version)
         return Resolved(repo, version, self.name, commit, record["files"])
+
+    def _from_cache(self, repo: str, version: str) -> Resolved:
+        record = _read_manifest(self.cache / repo / version / MANIFEST, version)
+        return Resolved(repo, version, self.name, record.get("revision"), record["files"])
+
+    def _pinned(self, repo: str, version: str) -> Resolved:
+        """A cached version whose record can replace the one of the Hub: with the commit, for the
+        repair of a file, and a SHA-256 for every file."""
+        found = self._from_cache(repo, version)
+        for rel, digest in found.files.items():
+            check_relative(rel)
+            if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+                raise IntegrityError(f"{repo}@{version}: the cached record has no SHA-256 of {rel}")
+        if not isinstance(found.revision, str) or not found.revision or not found.files:
+            raise IntegrityError(f"{repo}@{version}: the cached record is not complete")
+        return found
 
     def fetch(self, resolved: Resolved) -> Path:
         """Download the files of a version into our cache (once) and check their checksums."""
@@ -272,12 +330,13 @@ class HuggingFaceHost:
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.parent / f".tmp-{uuid.uuid4().hex}"
         try:
-            self.api.snapshot_download(
-                resolved.repo,
-                revision=resolved.revision,
-                allow_patterns=[_literal(p) for p in (*resolved.files, MANIFEST)],
-                local_dir=str(tmp),
-            )
+            with self._reached(resolved.repo):
+                self.api.snapshot_download(
+                    resolved.repo,
+                    revision=resolved.revision,
+                    allow_patterns=[_literal(p) for p in (*resolved.files, MANIFEST)],
+                    local_dir=str(tmp),
+                )
             for extra in tmp.rglob("*"):  # keep only the manifest's files
                 if extra.is_dir() or extra.name == MANIFEST:
                     continue
@@ -408,6 +467,27 @@ def _card(
     if checked != card:
         raise IntegrityError(f"{CARD_NAME} changed while it was published")
     return data, card
+
+
+def _within_limit(call: Callable[[], T]) -> T:
+    """The result of `call`, or a `TimeoutError` after `HF_HUB_ETAG_TIMEOUT` seconds (10): the
+    listings of `HfApi` take no timeout, and its HTTP client has none."""
+    done: Future[T] = Future()
+    end = time.monotonic() + hf_constants.HF_HUB_ETAG_TIMEOUT
+    if not _LISTINGS.acquire(timeout=hf_constants.HF_HUB_ETAG_TIMEOUT):
+        raise TimeoutError("earlier requests still wait for an answer of the Hub")
+
+    def run() -> None:
+        try:
+            done.set_result(call())
+        except BaseException as exc:
+            done.set_exception(exc)
+        finally:
+            _LISTINGS.release()
+
+    # a daemon: a request that never ends must not keep the program from ending
+    threading.Thread(target=run, daemon=True).start()
+    return done.result(max(0.0, end - time.monotonic()))
 
 
 def _literal(path: str) -> str:
