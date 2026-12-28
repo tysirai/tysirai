@@ -39,6 +39,7 @@ NAMES = {
     "verification": ("eer", "eer_roc", "tar@far1"),
     "segmentation": SEGMENTATION_METRICS,
     "vqa": VQA_METRICS,
+    "generation": ("frechet", "mmd"),
 }
 PAIRS = [(family, name) for family, names in NAMES.items() for name in names]
 

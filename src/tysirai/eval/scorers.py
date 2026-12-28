@@ -7,7 +7,8 @@ stays in `tysirai.eval.metrics`, unchanged.
 
 The records are made from the outputs of the model by the evaluator, which runs the model
 (device, prefix, oracles): one function per family, in its table `_RECORDS` (batch by batch)
-or `_DATASET_RECORDS` (from a whole dataset: the trials of a verification protocol).
+or `_DATASET_RECORDS` (from a whole dataset: the trials of a verification protocol, the
+sets of a generation protocol).
 
 A metric of a pack (its card names a scorer, decision 62, item 12) is scored after the family:
 its value is the mean of the values of the records under the scorer of the card, a missing
@@ -128,6 +129,10 @@ def _vqa(p: Protocol, e: DatasetEntry, r: Records) -> Any:
     return p.score_vqa(_column(r, "prediction"), _column(r, "label"), kinds)
 
 
+def _generation(p: Protocol, e: DatasetEntry, r: Records) -> Any:
+    return p.score_sets(r)
+
+
 def _of_total(scores: Any, records: Records) -> str:
     return f"{scores.n} of {scores.total} scored"
 
@@ -144,6 +149,12 @@ SCORERS: dict[str, Scorer] = {
         Scorer("verification", _verification, lambda s, r: f"{s.n} of {len(r)} trials"),
         Scorer("segmentation", _segmentation, lambda s, r: f"{s.n} images"),
         Scorer("vqa", _vqa, lambda s, r: f"{s.n} questions"),
+        Scorer(
+            "generation",
+            _generation,
+            digits=".4g",
+            counted=lambda s, r: f"{s.sets} x {s.n} samples, {s.reference} of the reference",
+        ),
     )
 }
 """The scorer of each family of `tysirai.eval.metrics.card.FAMILIES`."""

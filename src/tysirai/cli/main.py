@@ -614,6 +614,13 @@ def evaluate_command(
             "nothing is downloaded, and no run is written.",
         ),
     ] = False,
+    samples: Annotated[
+        Path | None,
+        typer.Option(
+            help="Generation protocols: the folder of the samples, kept after the run. Those made "
+            "by `tysirai sample` with the settings of the protocol are scored."
+        ),
+    ] = None,
 ) -> None:
     """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
     say = None if as_json else (lambda message: console.print(escape(message)))
@@ -632,7 +639,7 @@ def evaluate_command(
             name, protocol, device=device, batch_size=batch_size, limit=limit,
             trust_code=trust_code, progress=say,
             datasets=names, overrides=overrides or None, shard=part,
-            allow_withdrawn=allow_withdrawn,
+            allow_withdrawn=allow_withdrawn, samples=samples,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)

@@ -1,0 +1,24 @@
+metric: metric/1
+name: frechet
+version: 1
+title: Fréchet distance
+definition: Squared Fréchet distance between two Gaussians, fitted to the features of the generated samples
+  and to those of the reference samples; then the mean over the generated sets. It falls as the sets grow,
+  so only values with the same numbers of samples compare.
+formula: '\mathrm{FD} = \lVert \mu_g - \mu_r \rVert^2 + \operatorname{Tr}\!\left(\Sigma_g + \Sigma_r - 2\,(\Sigma_g \Sigma_r)^{1/2}\right)'
+symbols:
+  '\mu_g': 'mean of the features of the generated samples'
+  '\mu_r': 'mean of the features of the reference samples'
+  '\Sigma_g': 'covariance of the features of the generated samples'
+  '\Sigma_r': 'covariance of the features of the reference samples'
+families:
+- generation
+direction: lower
+unit: score
+range:
+- 0
+- null
+aggregate: pooled
+missing: scored
+built_on: torchmetrics
+reference: Heusel et al., 2017 (the FID, there on the features of an Inception network)

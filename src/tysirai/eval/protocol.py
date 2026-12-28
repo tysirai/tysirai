@@ -59,6 +59,7 @@ from tysirai.catalog.tiers import CatalogError, find_card
 from tysirai.eval.metrics.card import MetricCard, card_for, in_family
 from tysirai.eval.metrics.classification import BinaryScores
 from tysirai.eval.metrics.detection import DetectionScores
+from tysirai.eval.metrics.generation import SetScores
 from tysirai.eval.metrics.multiclass import MulticlassScores
 from tysirai.eval.metrics.multilabel import RESERVED, MultilabelScores, metric_name
 from tysirai.eval.metrics.regression import NumberScores
@@ -97,7 +98,7 @@ CORE_METRIC = re.compile(
     r"|f1|f1_macro_by|balanced_accuracy|f1_macro|auroc|quadratic_kappa"
     r"|eer|eer_roc|tar@far[1-9][0-9]?"
     r"|auroc_[a-z0-9_]+|ece|brier|(ece|brier)_[a-z0-9_]+"
-    r"|(exact_match|token_recall)(_closed|_open)?)"
+    r"|(exact_match|token_recall)(_closed|_open)?|frechet|mmd)"
 )
 """The metrics that the scorers of the families compute; a protocol may add the metrics of a
 pack, whose cards name their scorer (decision 62, item 12)."""
@@ -116,6 +117,7 @@ def pack_card(family: str, name: str) -> MetricCard | None:
 ADDED_FIELDS = (
     "target_std", "prefix", "clip", "age_groups", "classes", "detection", "verification",
     "binary", "multilabel", "vqa", "multiclass", "by_layers",
+    "generation",
 )  # fmt: skip
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
@@ -252,6 +254,40 @@ class Vqa(_Strict):
     """Value of the layer to the kind, for example `{"CLOSED": "closed", "OPEN": "open"}`."""
 
 
+class Features(_Strict):
+    """The encoder whose output is compared, in place of the data."""
+
+    model: NonEmpty
+    """Pinned model, for example `lab/encoder@v1`."""
+    output: NonEmpty
+    """Its output with one row of features per sample, as `node:port`."""
+
+    @model_validator(mode="after")
+    def _pinned(self) -> Features:
+        try:
+            ref = parse_ref(self.model)
+        except RefError as exc:
+            raise ValueError(f"model: {exc}") from None
+        if ref.kind == "file" or ref.version in (None, LATEST):
+            raise ValueError(f"model: pin a version, for example {self.model}@v1")
+        return self
+
+
+class Generation(_Strict):
+    """How the samples of a generative model are drawn (`tysirai.sampling`) and compared, as a
+    set, with each dataset of the protocol, the reference (`tysirai.eval.metrics.generation`)."""
+
+    samples: int = Field(ge=2)
+    """Samples per set. It has no default: the Fréchet distance depends on it."""
+    sets: int = Field(default=1, ge=1)
+    """Independent sets; the scores are their mean, with the standard deviation."""
+    first_seed: int = Field(default=0, ge=0)
+    solver: Literal["euler", "ancestral"]
+    steps: int = Field(ge=1)
+    features: Features | None = None
+    """Without it, the values of the samples themselves are compared."""
+
+
 class Trials(_Strict):
     """The trials file of one dataset: a CSV with the header `left,right,label` (and optional
     columns), one trial per row, `label` 1 for a positive trial and 0 for a negative one."""
@@ -319,13 +355,14 @@ class Protocol(_Strict):
     task: NonEmpty
     inputs: dict[str, NonEmpty] = Field(min_length=1)
     """Model input to the media of the dataset that feeds it, for example `{"images": "image"}`."""
-    target: NonEmpty
-    """Layer of the dataset that holds the label."""
+    target: str = ""
+    """Layer of the dataset that holds the label; every protocol but a generation one has it."""
     target_std: NonEmpty | None = None
     """Layer with the standard deviation of the label (apparent age), for `epsilon_error` of the
     age pack, which reads it from the records (`label_std`)."""
-    prediction: NonEmpty
-    """Output of the model that is scored, for example `text:labels`."""
+    prediction: str = ""
+    """Output of the model that is scored, for example `text:labels`; not of a generation
+    protocol, which scores the samples."""
     preprocessing: Line
     prefix: Prefix | None = None
     normalization: Normalization = Field(default_factory=Normalization)
@@ -360,6 +397,8 @@ class Protocol(_Strict):
     vqa: Vqa | None = None
     """Visual question answering metrics: `exact_match` and `token_recall`; the only metrics
     with two model inputs, the images and the questions."""
+    generation: Generation | None = None
+    """Metrics of generated sets: `frechet` and `mmd`."""
     groups: dict[str, Group] = Field(min_length=1)
     datasets: list[DatasetEntry] = Field(min_length=1)
     notes: list[Line] = Field(default_factory=list)
@@ -373,6 +412,11 @@ class Protocol(_Strict):
             check_version(self.version)
         except RefError as exc:
             problems.append(f"version: {exc}")
+        for name in ("target", "prediction"):
+            if self.generation is None and not getattr(self, name):
+                problems.append(f"{name}: Field required")
+            elif self.generation is not None and getattr(self, name):
+                problems.append(f"{name}: a generation protocol has none")
         if self.primary not in self.metrics:
             problems.append(f"primary: {self.primary!r} is not in metrics")
         if not self.core_metrics:  # the family of a protocol is read from its core metrics
@@ -512,6 +556,17 @@ class Protocol(_Strict):
                 )
         elif self.vqa is not None:
             problems.append("vqa: only for the VQA metrics (exact_match, token_recall)")
+        by_set = {in_family("generation", m) for m in self.core_metrics}
+        if by_set == {True, False}:
+            problems.append("metrics: frechet and mmd are not mixed with other metrics")
+        elif by_set == {True} and self.generation is None:
+            problems.append("generation: frechet and mmd need the `generation` section")
+        elif by_set == {False} and self.generation is not None:
+            problems.append("generation: only for frechet and mmd")
+        if self.generation is not None and (
+            self.prefix or self.clip or self.age_groups or self.target_std or self.classes
+        ):
+            problems.append("generation: takes no prefix, clip or edges")
         if len(self.inputs) > 1 and by_answer != {True}:
             problems.append("inputs: only VQA protocols feed more than one model input")
         names = [d.name.casefold() for d in self.datasets]  # also file names: ignore case
@@ -549,7 +604,7 @@ class Protocol(_Strict):
         kind = None if self.vqa is None else self.vqa.kind
         by = None if self.binary is None else self.binary.by
         named = (self.target, self.target_std, *self.subsets, *self.by_layers, key, kind, by)
-        return {layer for layer in named if layer is not None}
+        return {layer for layer in named if layer}
 
     @property
     def core_metrics(self) -> list[str]:
@@ -571,7 +626,7 @@ class Protocol(_Strict):
             return "segmentation"
         if self.is_detection:
             return "detection"
-        for family in ("vqa", "multilabel", "multiclass", "binary"):
+        for family in ("vqa", "multilabel", "multiclass", "binary", "generation"):
             if getattr(self, family) is not None:
                 return family
         return "text" if self.text else "number"
@@ -770,6 +825,13 @@ class Protocol(_Strict):
 
         return score_trials(scores, labels, metrics=self.core_metrics)
 
+    def score_sets(self, records: Collection[dict[str, Any]]) -> SetScores:
+        """Scores of one dataset with the metrics of generated sets, from the records of the
+        sets (see `tysirai.eval.metrics.generation`)."""
+        from tysirai.eval.metrics.generation import score_sets
+
+        return score_sets(records, self.core_metrics)
+
     def score_images(self, records: Collection[dict[str, Any]]) -> SegmentationScores:
         """Scores of one dataset with segmentation metrics, from the records of the images
         (see `tysirai.eval.metrics.segmentation`)."""
@@ -832,6 +894,7 @@ class Protocol(_Strict):
             | dict[str, MultilabelScores]
             | dict[str, MulticlassScores]
             | dict[str, VqaScores]
+            | dict[str, SetScores]
         ),
     ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
@@ -931,6 +994,7 @@ def _value(
         | MultilabelScores
         | MulticlassScores
         | VqaScores
+        | SetScores
     ),
     metric: str,
 ) -> float | None:
@@ -965,7 +1029,7 @@ def dataset_protocols(protocols: Iterable[Protocol], names: Names) -> dict[str, 
                 {
                     "name": protocol.ref,
                     "task": protocol.task,
-                    "label": protocol.target,
+                    "label": protocol.target or None,
                     "dataset": dataset,
                     "splits": list(dict.fromkeys(used)),
                 }

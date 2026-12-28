@@ -318,7 +318,7 @@ def check_evaluation(
 
         text = checks.make("training data", leaks)
         if text == "":
-            checks.skip("training data", "the evaluation checks the samples of the trials")
+            checks.skip("training data", "the evaluation checks the samples that it compares")
         elif text is not None:
             known = not text.startswith("unknown")
             checks.append(Check("training data", "ok" if known else SKIPPED, text))

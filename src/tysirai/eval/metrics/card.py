@@ -71,7 +71,7 @@ __all__ = [
 
 FAMILIES = (
     "text", "number", "binary", "multiclass", "multilabel",
-    "detection", "verification", "segmentation", "vqa",
+    "detection", "verification", "segmentation", "vqa", "generation",
 )  # fmt: skip
 """The kinds of protocol, each scored by one module of `tysirai.eval.metrics`."""
 

@@ -123,6 +123,8 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `pooled_iou` | `pooled_iou` | segmentation | higher | share | no | scored | numpy |
 | `exact_match` | `exact_match(_closed|_open)?` | vqa | higher | share | yes | scored | the standard library |
 | `token_recall` | `token_recall(_closed|_open)?` | vqa | higher | share | yes | scored | the standard library |
+| `frechet` | `frechet` | generation | lower | score | no | scored | torchmetrics |
+| `mmd` | `mmd` | generation | lower | score | no | scored | torchmetrics |
 
 **Calibration** (#696). `ece` and `brier` measure whether a probability of 0.8 is right 80% of
 the time; they are secondary metrics, and no board ranks by them.
@@ -474,6 +476,19 @@ F_1^{\mathrm{by}} = \frac{1}{|V|} \sum_{v \in V} \frac{2\,TP_v}{2\,TP_v + FP_v +
 - $FP_v$: false positives of class 1 among the samples of value v
 - $FN_v$: false negatives of class 1 among the samples of value v
 
+### `frechet`
+
+Fréchet distance.
+
+```math
+\mathrm{FD} = \lVert \mu_g - \mu_r \rVert^2 + \operatorname{Tr}\!\left(\Sigma_g + \Sigma_r - 2\,(\Sigma_g \Sigma_r)^{1/2}\right)
+```
+
+- $\mu_g$: mean of the features of the generated samples
+- $\mu_r$: mean of the features of the reference samples
+- $\Sigma_g$: covariance of the features of the generated samples
+- $\Sigma_r$: covariance of the features of the reference samples
+
 ### `hd95`
 
 95th percentile Hausdorff distance.
@@ -513,6 +528,20 @@ Mean absolute error.
 - $N$: number of samples with a prediction
 - $\hat{y}_i$: prediction for sample i
 - $y_i$: target of sample i
+
+### `mmd`
+
+Maximum mean discrepancy.
+
+```math
+\mathrm{MMD}^2 = \frac{1}{m(m-1)} \sum_{i \neq j} \left(k(x_i, x_j) + k(y_i, y_j)\right) - \frac{2}{m^2} \sum_{i,j} k(x_i, y_j), \quad k(a, b) = \left(\frac{a^\top b}{D} + 1\right)^3
+```
+
+- $m$: samples in a subset
+- $x_i$: features of a generated sample
+- $y_i$: features of a reference sample
+- $D$: number of features
+- $k$: polynomial kernel
 
 ### `one_minus_ned`
 

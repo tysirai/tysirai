@@ -83,6 +83,7 @@
    "--json",
    "--limit",
    "--protocol",
+   "--samples",
    "--set",
    "--shard",
    "--trust-code",
@@ -369,7 +370,8 @@
    "*progress",
    "*datasets",
    "*overrides",
-   "*shard"
+   "*shard",
+   "*samples"
   ],
   "fetch": [
    "name",
@@ -510,6 +512,7 @@
    "*overrides",
    "*shard",
    "*allow_withdrawn",
+   "*samples",
    "*progress"
   ],
   "evaluate_checkpoints": [

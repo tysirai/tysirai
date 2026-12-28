@@ -22,6 +22,9 @@ model takes clips of different lengths, and scores each trial with the cosine si
 two embeddings. Its predictions file has one row per trial (`left`, `right`, `label`, the
 `prediction` score, and `samples`, the two sample ids); `limit` keeps the first trials.
 
+A generation protocol draws sets of samples from the model and compares each with the split
+(`tysirai.eval.generated`); its predictions file has one row per set.
+
 The run is identified by a hash of the model, the protocol, the data, the limit and the
 framework version (`tysirai.runs.store`): when the store already has that
 run, it is returned without evaluating again. An interrupted run resumes at the first dataset
@@ -77,6 +80,7 @@ from tysirai.data.images import rgb
 from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
 from tysirai.eval.complexity import complexity
+from tysirai.eval.generated import draw_sets, encoder_of, score_generated
 from tysirai.eval.metrics.card import card_for
 from tysirai.eval.overlap_reports import Compared, Without, read_reports
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
@@ -931,6 +935,7 @@ def _score_trials(
     batch_size: int,
     check: Callable[[list[str]], None],
     kept: list[dict[str, Any]],
+    **_: Any,
 ) -> tuple[list[dict[str, Any]], torch.Tensor | None]:
     """The records of the trials of one dataset (see the module docstring); `check` takes the
     sample ids of the clips before any is decoded. `kept`, the records of an earlier attempt,
@@ -992,18 +997,15 @@ def _score_trials(
     return records, first
 
 
-_DatasetMaker = Callable[
-    [
-        GraphModel, Protocol, Any, Any, int | None, torch.device, int,
-        Callable[[list[str]], None], list[dict[str, Any]],
-    ],
-    _Made,
-]  # fmt: skip
-"""Model, protocol, dataset entry, data, limit, device, batch size, check, kept records."""
-_DATASET_RECORDS: dict[str, _DatasetMaker] = {"verification": _score_trials}
+_DatasetMaker = Callable[..., _Made]
+"""Model, protocol, dataset entry, data, limit, device, batch size, check, kept records; by name,
+the sources `srcs` and what a generation protocol adds (`score_generated`)."""
+_DATASET_RECORDS: dict[str, _DatasetMaker] = {
+    "verification": _score_trials, "generation": score_generated
+}  # fmt: skip
 """Per family of metrics whose records are made from a whole dataset, not batch by batch (a
-trial pairs two samples of the dataset): the records of one dataset. Such a run is not split
-in shards."""
+trial pairs two samples of the dataset, a generated set is compared with all of them): the
+records of one dataset. Such a run is not split in shards."""
 
 
 def _scored_ids(records: list[dict[str, Any]]) -> list[str]:
@@ -1032,6 +1034,7 @@ def evaluate(
     datasets: Sequence[str] | None = ...,
     overrides: Mapping[str, Any] | None = ...,
     shard: None = ...,
+    samples: str | Path | None = ...,
 ) -> Run: ...
 
 
@@ -1051,6 +1054,7 @@ def evaluate(
     datasets: Sequence[str] | None = ...,
     overrides: Mapping[str, Any] | None = ...,
     shard: tuple[int, int] | None,
+    samples: str | Path | None = ...,
 ) -> Run | None: ...
 
 
@@ -1069,6 +1073,7 @@ def evaluate(
     datasets: Sequence[str] | None = None,
     overrides: Mapping[str, Any] | None = None,
     shard: tuple[int, int] | None = None,
+    samples: str | Path | None = None,
 ) -> Run | None:
     """Evaluate a model (a name or a `GraphModel`) on a protocol; return the run.
 
@@ -1079,7 +1084,9 @@ def evaluate(
     `{"processing.keep_ratio": True}`; the changed graph is part of the run identity.
     `shard=(I, N)` makes shard I of N (1 <= I <= N) of the run; it returns `None` until the
     last shard completes the run (see the module docstring). The shard is not part of the run
-    identity.
+    identity. `samples` is the folder of the samples of a generation protocol, kept after the
+    run: those of `tysirai sample` with the settings of the protocol are scored, and the missing
+    ones are drawn.
     """
     say = progress or (lambda message: None)
     if isinstance(protocol, str):
@@ -1104,9 +1111,16 @@ def evaluate(
         index, count = shard
         if not 1 <= index <= count:
             raise ValueError(f"shard {index}/{count}: expected 1 <= I <= N")
+        if protocol.generation is not None:
+            raise EvaluationError(
+                "a generation protocol is not sharded: draw the samples with "
+                "`tysirai sample --shard`, then evaluate with --samples"
+            )
         if protocol.is_verification or oracle.oracles(model):
             # shortcut: trials and oracle stacks run in one piece; shard them when one is slow
             raise EvaluationError("a verification protocol or an oracle stack is not sharded")
+    if samples is not None and protocol.generation is None:
+        raise ValueError("samples: only for a protocol with a `generation` section")
     if model.export is not None:
         if device not in (None, "cpu"):
             raise EvaluationError(f"an exported file runs on the CPU, not on {device}")
@@ -1182,6 +1196,7 @@ def evaluate(
             return _make_run(
                 rid, identity, model, protocol, sources, registry, store, device, batch_size,
                 limit, model_id, say, prefix_doc, outside, names,
+                samples=None if samples is None else Path(samples),
             )  # fmt: skip
         if not _ORACLE_RUN.acquire(blocking=False):  # the oracles of a model hold one batch
             raise EvaluationError("another oracle evaluation runs in this process; wait for it")
@@ -1281,6 +1296,10 @@ def run_identity(
         "limit": limit,
         "tysirai": __version__,
     }
+    if protocol.generation is not None:
+        if model.generation is None:
+            raise EvaluationError("the model is not generative: it has no generation.json")
+        identity["generation"] = canonical_hash(model.generation)  # not in the graph or weights
     return identity, prefix_doc
 
 
@@ -1397,6 +1416,7 @@ def _evaluate_into(
     outside: list[Any],
     names: Names,
     shard: tuple[int, int] | None = None,
+    samples: Path | None = None,
 ) -> Run | None:
     """Evaluate into the work folder of the run, then complete it (called under the lock). A
     shard writes the predictions of its samples only, and returns `None`."""
@@ -1446,6 +1466,8 @@ def _evaluate_into(
         else:
             lines = file.read_text(encoding="utf-8").splitlines() if file.is_file() else []
             before = json.loads(lines[-1]) if lines else None
+            if before is not None and _code_key(before) != _code_key(made_by):  # as the predictions
+                shutil.rmtree(work / "samples", ignore_errors=True)
             if not _keep_saved(work / "predictions", before, made_by, say):
                 file.unlink(missing_ok=True)  # nothing of the earlier attempts is in the run
         attempt = {"started": started, "settings": settings,
@@ -1464,13 +1486,30 @@ def _evaluate_into(
     sample_input: dict[str, Any] | None = None
     caches: dict[str, str] = {}
     if oracle.oracles(model):  # refused before any entry is scored
-        if protocol.is_verification:
-            raise EvaluationError("oracles are not supported in verification protocols")
+        if protocol.family in _DATASET_RECORDS:
+            raise EvaluationError(f"oracles are not supported in {protocol.family} protocols")
         for entry, srcs in sources:
             missing = sorted(oracle.fields(model) - set(_read_all(srcs, registry).column_names))
             if missing:
                 raise EvaluationError(f"{entry.name}: the oracles read {missing}, which it has not")
     leak_checks = {}
+    extra: dict[str, Any] = {"say": say}
+    made_with: dict[str, Any] = {}  # of a generation protocol: the samples and the encoder
+    drawn_in = samples or work / "samples"
+    if (spec := protocol.generation) is not None:
+        for entry, srcs in sources:  # refused before the samples are drawn
+            ids = [str(i) for i in _read_all(srcs, registry)["sample_id"][:limit]]
+            _check_training_data(model, entry, srcs, ids, names)
+        extra["encoder"] = encoder_of(spec)
+        extra["drawn"] = draw_sets(
+            model, spec, drawn_in, limit=limit, batch_size=batch_size, device=device, say=say
+        )
+        made_with["samples"] = json.loads((drawn_in / "sample.json").read_text(encoding="utf-8"))
+        made_with["samples"].pop("model")  # the public name is in `model`; this may be a path
+        if extra["encoder"] is not None and spec.features is not None:
+            made_with["features"] = {
+                **spec.features.model_dump(), **model_identity(extra["encoder"])
+            }  # fmt: skip
     for entry, srcs in sources:
         compared = _compared(srcs)
         leak_checks[entry.name] = _leak_check(model, srcs, names, compared)
@@ -1490,9 +1529,10 @@ def _evaluate_into(
             records, first = _DATASET_RECORDS[protocol.family](
                 model, protocol, entry, data, limit, torch_device, batch_size,
                 functools.partial(_check_training_data, model, entry, srcs, names=names), kept,
+                srcs=srcs, **extra,
             )  # fmt: skip
             if records is kept:
-                say(f"{entry.name}: {len(records)} trials kept from an earlier attempt")
+                say(f"{entry.name}: {len(records)} records kept from an earlier attempt")
             else:
                 if sample_input is None and first is not None:
                     sample_input = {input_name: first}
@@ -1606,6 +1646,9 @@ def _evaluate_into(
                 say(f"{entry.name}: {cut[entry.name]} of {n} answers were cut by their token limit")
     if shard is not None:
         return None
+    if made_with and samples is None:
+        extra.clear()  # Windows keeps a mapped file: the parts are let go before their folder
+        shutil.rmtree(drawn_in)
     metrics = {
         "protocol": protocol.ref,
         "datasets": {name: s.as_dict() for name, s in scores.items()},
@@ -1648,6 +1691,7 @@ def _evaluate_into(
         "environment": environment(device),
         "code": code(),  # not hashed: the ids of the published runs stay (#469)
         **used,
+        **made_with,
         "leak_check": leak_checks,  # the board shows unknown rather than no overlap (#472)
         "complexity": measured,
         # the fields given as ground truth: such a run never ranks on a leaderboard

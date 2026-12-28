@@ -260,7 +260,7 @@ tysirai sample file://runs/flow/model --n 1000 --first-seed 0 --steps 50 --out r
 5. **Long runs.** `--resume` keeps the finished parts. `--shard I/N`, one per GPU, writes its parts into the same folder; the folder is complete when all shards are done. Another model or other settings in the same folder are refused.
 6. **Python.** `tysirai.sample("file://runs/flow/model", "runs/flow-samples", n=1000)`, with the options of the command as arguments.
 
-A training checkpoint has no `generation.json`, so only the final model is sampled.
+A training checkpoint has no `generation.json`, so only the final model is sampled. A protocol with a `generation` section scores the samples ([Protocols](../reference/protocols.md), Section 16).
 
 ## 2. Output folder
 

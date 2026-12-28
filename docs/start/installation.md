@@ -39,7 +39,7 @@ pip install "tysirai[vision,text]"    # STR models and str/benchmark@v1
 | `monitor` | xpustat | the energy counter of the device in `tysirai benchmark-latency` |
 | `mlflow` | MLflow | `tysirai train --track mlflow`: training curves in the MLflow UI ([Training](../guides/training.md), Section 3.2) |
 | `peft` | peft | `adapter` in a recipe: LoRA adapters ([Training](../guides/training.md), Section 1.6) |
-| `generate` | diffusers, datasets, pillow | `objective: {type: ddpm}` in a recipe: the noise schedules; `tysirai sample`: the solvers and the files ([Training](../guides/training.md), Sections 1.8 and 1.9) |
+| `generate` | diffusers, datasets, pillow, torchmetrics | `objective: {type: ddpm}` in a recipe: the noise schedules; `tysirai sample`: the solvers and the files ([Training](../guides/training.md), Sections 1.8 and 1.9); the metrics `frechet` and `mmd` |
 | `dev` | pytest, ruff, mypy, pre-commit | working on TysirAI itself |
 
 Extras combine: `pip install "tysirai[vision,text,data]"` evaluates the STR models on local

@@ -45,7 +45,7 @@ from tysirai.service import NotFoundError, UsageError
 from tysirai.signals import exit_on_signals
 
 KINDS: dict[str, tuple[str, ...]] = {
-    "evaluate": (),
+    "evaluate": ("samples",),
     "benchmark_latency": (),
     "export": ("out",),
     "train": ("recipe", "out"),

@@ -1,0 +1,26 @@
+metric: metric/1
+name: mmd
+version: 1
+title: Maximum mean discrepancy
+definition: Unbiased estimate of the squared maximum mean discrepancy between the features of the generated
+  and of the reference samples, with the polynomial kernel of degree 3; the mean over 100 random subsets
+  of 1,000 samples (or of the smaller set, when it has fewer), then over the generated sets. It can be slightly
+  below 0.
+formula: '\mathrm{MMD}^2 = \frac{1}{m(m-1)} \sum_{i \neq j} \left(k(x_i, x_j) + k(y_i, y_j)\right) - \frac{2}{m^2} \sum_{i,j} k(x_i, y_j), \quad k(a, b) = \left(\frac{a^\top b}{D} + 1\right)^3'
+symbols:
+  'm': 'samples in a subset'
+  'x_i': 'features of a generated sample'
+  'y_i': 'features of a reference sample'
+  'D': 'number of features'
+  'k': 'polynomial kernel'
+families:
+- generation
+direction: lower
+unit: score
+range:
+- null
+- null
+aggregate: pooled
+missing: scored
+built_on: torchmetrics
+reference: Bińkowski et al., 2018 (the KID, there on the features of an Inception network)
