@@ -72,6 +72,10 @@ class Sampler:
         self.net = _parts(model, o)[1]
         needed = _upstream(model, o.restore, o.clean)[0] if o.restore else set[str]()
         self.back = [n for n in model.graph.order if n in needed]
+        for ref in filter(None, (o.output, o.restore)):  # no output of the graph may read them
+            name, _, port = ref.partition(":")
+            node = model.executor.node(name)
+            node.wanted = frozenset({*node.wanted, port})
         semantic = model.graph.input_port(o.input)[0].semantic
         self.image = semantic in ("image", "face") and (o.restore is not None or o.prepare is None)
         """Whether a sample is an image of the values 0 to 255."""
@@ -226,10 +230,15 @@ def sample(
     device = device or default_device()
     if isinstance(model, str):
         model = load(model, trust_code=trust_code)
+    if model.loaded_from is None:
+        raise SamplingError(
+            f"the model has no address for {NAME}; save it and load it with tysirai.load"
+        )
     model.to(device).eval()
     sampler = Sampler(model, solver=solver, steps=steps)
     gives: dict[str, Any] = {
-        "schema": "sample/1", **model_identity(model), "generation": model.generation,
+        "schema": "sample/1", **model_identity(model), "overrides": model.overrides,
+        "generation": model.generation,
         "solver": sampler.solver, "steps": steps, "first_seed": first_seed, "n": n, "part": PART,
         "column": "image" if sampler.image else "array", "precision": precision(model, device),
     }  # fmt: skip
@@ -244,7 +253,8 @@ def sample(
             record = _read(out)
             if differs := sorted(k for k, v in gives.items() if record.get(k) != v):
                 raise SamplingError(f"{out} has samples made with another {', '.join(differs)}")
-        elif any(p.name != "sample.lock" for p in out.iterdir()):
+        # a call cut off in its first write leaves only the temporary file of the record
+        elif any(p.name not in ("sample.lock", f"{NAME}.tmp") for p in out.iterdir()):
             raise SamplingError(f"{out} is not empty and has no {NAME}")
         else:
             record = {**gives, "model": model.loaded_from, "made_by": []}

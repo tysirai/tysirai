@@ -65,6 +65,25 @@ class Mix(Node):
         return {"out": torch.tanh(self.weight * inputs["x"] + 0.01 * t)}
 
 
+@register_node("samplingtest.Two@1")
+class Two(Node):
+    """A network whose velocity is an optional output, computed only when it is wanted."""
+
+    inputs = {"x": Tensor("B", ELLIPSIS), "t": Tensor("B")}  # noqa: RUF012
+    outputs: dict[str, Port] = {  # noqa: RUF012
+        "out": Tensor("B", ELLIPSIS, semantic="features", optional=True),
+        "same": Tensor("B", ELLIPSIS, semantic="features"),
+    }
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.weight = torch.nn.Parameter(torch.ones(1))
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        found = {"same": self.weight * inputs["x"]}
+        return {**found, "out": found["same"]} if "out" in self.wanted else found
+
+
 @register_node("samplingtest.Unit@1")
 class Unit(Node):
     """[-1, 1] to [0, 255], or its inverse."""
@@ -102,7 +121,8 @@ def saved(
             "restore": {"type": "samplingtest.Unit@1", "args": {"back": True},
                         "inputs": {"x": "prepare:x"}},
         },
-        "outputs": {"out": "net:out", "sample": "restore:x"},
+        "outputs": {"out": "net:same" if net == "samplingtest.Two@1" else "net:out",
+                    "sample": "restore:x"},
     }  # fmt: skip
     GraphModel(graph).save_pretrained(folder)
     record = {
@@ -202,6 +222,37 @@ def test_the_record_repeats_the_run(tmp_path: Path) -> None:
         r["model"], tmp_path / "b", batch_size=made["batch_size"], device=made["device"], **again
     )
     np.testing.assert_array_equal(values(tmp_path / "a"), values(tmp_path / "b"))
+
+
+def test_the_record_has_the_changed_arguments(tmp_path: Path) -> None:
+    address = saved(tmp_path / "model", net="samplingtest.Pull@1")
+    changed = tysirai.load(address, overrides={"net.value": 0.75})
+    sample(changed, tmp_path / "a", n=2, steps=2, device="cpu")
+    r = json.loads((tmp_path / "a" / "sample.json").read_text(encoding="utf-8"))
+    assert r["overrides"] == {"net.value": 0.75}
+    again = tysirai.load(r["model"], overrides=r["overrides"])
+    sample(again, tmp_path / "b", n=2, steps=2, device="cpu")
+    np.testing.assert_array_equal(values(tmp_path / "a"), values(tmp_path / "b"))
+    with pytest.raises(SamplingError, match="made with another graph, overrides"):
+        sample(address, tmp_path / "a", n=2, steps=2, device="cpu", resume=True)
+    changed.loaded_from = None
+    with pytest.raises(SamplingError, match="has no address"):
+        sample(changed, tmp_path / "c", n=2, device="cpu")
+    assert not (tmp_path / "c").exists()
+
+
+def test_an_optional_port_that_no_output_reads(tmp_path: Path) -> None:
+    address = saved(tmp_path / "model", net="samplingtest.Two@1")
+    sample(address, tmp_path / "out", n=2, steps=2, device="cpu")
+    assert values(tmp_path / "out").shape == (2, 2, 3)
+
+
+def test_a_call_cut_off_in_its_first_write(tmp_path: Path) -> None:
+    (tmp_path / "out").mkdir()
+    (tmp_path / "out" / "sample.json.tmp").write_text("{", encoding="utf-8")
+    assert sample(saved(tmp_path / "model"), tmp_path / "out", n=2, steps=2, device="cpu")[
+        "complete"
+    ]
 
 
 def test_what_is_refused(tmp_path: Path) -> None:
