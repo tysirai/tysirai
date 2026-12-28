@@ -187,3 +187,520 @@ of its family (`n`, `total`, `failures`), nor ends in `_weighted`, and as primar
 no bootstrap interval of the family. The
 `epsilon_error` of the age pack ([`tysirai.packs.age.metrics`](https://github.com/tysirai/tysirai/blob/main/src/tysirai/packs/age/metrics/__init__.py))
 is such a metric, and its values are the values of the core function it replaced.
+
+## 5. The formulas
+
+The equation and the symbols of each card, written from the cards by
+`scripts/metric_formulas.py`. $\mathbf{1}[\cdot]$ is 1 when the condition holds, else 0. The
+`definition` of the card holds the edge cases that an equation leaves out.
+
+<!-- formulas -->
+
+### `accuracy`
+
+Accuracy.
+
+```math
+\mathrm{Accuracy} = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}[\hat{y}_i = y_i]
+```
+
+- $N$: number of samples
+- $\hat{y}_i$: predicted class of sample i
+- $y_i$: label of sample i
+
+### `ap_wider_face`
+
+Average precision, as the evaluation of WIDER FACE.
+
+```math
+\mathrm{AP} = \sum_{t=1}^{1000} (r_t - r_{t-1}) \max_{u \ge t} p_u, \quad p_t = \frac{F_t}{D_t}, \quad r_t = \frac{F_t}{G}, \quad r_0 = 0
+```
+
+- $t$: index of the score threshold 1 - t / 1000
+- $p_t$: precision at threshold t
+- $r_t$: recall at threshold t
+- $F_t$: faces of the subset found by the predictions at or above threshold t, summed over the images
+- $D_t$: predictions at or above threshold t, without those matched to a face outside the subset
+- $G$: number of faces of the subset
+
+### `auroc`
+
+Area under the ROC curve, one label per sample.
+
+```math
+\mathrm{AUROC} = \frac{1}{|C|} \sum_{c \in C} \frac{1}{P_c Q_c} \sum_{i:\, y_i = c} \; \sum_{j:\, y_j \ne c} \left(\mathbf{1}[p_{ic} > p_{jc}] + \tfrac{1}{2}\,\mathbf{1}[p_{ic} = p_{jc}]\right)
+```
+
+- $C$: classes with both label values; class 1 only when there are two classes
+- $P_c$: number of samples of class c
+- $Q_c$: number of samples of the other classes
+- $p_{ic}$: score of class c for sample i
+- $y_i$: label of sample i
+
+### `auroc_class`
+
+Area under the ROC curve of one class.
+
+```math
+\mathrm{AUROC} = \frac{1}{P Q} \sum_{i:\, y_i = 1} \; \sum_{j:\, y_j = 0} \left(\mathbf{1}[p_i > p_j] + \tfrac{1}{2}\,\mathbf{1}[p_i = p_j]\right)
+```
+
+- $P$: number of samples whose label of the class is 1
+- $Q$: number of samples whose label of the class is 0
+- $p_i$: score of the class for sample i
+- $y_i$: label of the class for sample i
+
+### `auroc_mean`
+
+Mean area under the ROC curve over the classes.
+
+```math
+\mathrm{AUROC}_{\mathrm{mean}} = \frac{1}{|C|} \sum_{c \in C} \mathrm{AUROC}_c
+```
+
+- $C$: classes whose AUROC is defined
+- $\mathrm{AUROC}_c$: AUROC of class c (card auroc_class)
+
+### `balanced_accuracy`
+
+Balanced accuracy.
+
+```math
+\mathrm{BA} = \frac{1}{|C|} \sum_{c \in C} \frac{TP_c}{TP_c + FN_c}
+```
+
+- $C$: classes that are a label
+- $TP_c$: samples of class c predicted as c
+- $FN_c$: samples of class c predicted as another class
+
+### `brier`
+
+Brier score.
+
+```math
+\mathrm{BS} = \frac{1}{N} \sum_{i=1}^{N} \sum_{k=1}^{K} (p_{ik} - y_{ik})^2
+```
+
+- $N$: number of samples
+- $K$: number of classes
+- $p_{ik}$: probability of class k for sample i
+- $y_{ik}$: 1 when class k is the label of sample i, else 0
+
+### `brier_class`
+
+Brier score of one class.
+
+```math
+\mathrm{BS} = \frac{1}{N} \sum_{i=1}^{N} (p_i - y_i)^2
+```
+
+- $N$: number of samples whose label of the class is 0 or 1
+- $p_i$: probability of the class for sample i
+- $y_i$: label of the class for sample i
+
+### `brier_mean`
+
+Mean Brier score over the classes.
+
+```math
+\mathrm{BS}_{\mathrm{mean}} = \frac{1}{|C|} \sum_{c \in C} \mathrm{BS}_c
+```
+
+- $C$: classes whose Brier score is defined
+- $\mathrm{BS}_c$: Brier score of class c (card brier_class)
+
+### `class_accuracy`
+
+Accuracy over classes of a number.
+
+```math
+\mathrm{Accuracy} = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}[\hat{c}_i = c_i]
+```
+
+- $N$: number of samples
+- $\hat{c}_i$: predicted class index of sample i, rounded to the nearest integer
+- $c_i$: index of the class that holds the target of sample i; a target below the first edge is never right
+
+### `cs`
+
+Cumulative score.
+
+```math
+\mathrm{CS}@k = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}\big[\,|\hat{y}_i - y_i| \le k\,\big]
+```
+
+- $N$: number of samples
+- $\hat{y}_i$: prediction for sample i
+- $y_i$: target of sample i
+- $k$: largest error counted as right, in the unit of the target
+
+### `dice`
+
+Dice, per image.
+
+```math
+\mathrm{Dice} = \frac{1}{N} \sum_{i=1}^{N} \frac{2\,TP_i + s}{2\,TP_i + FP_i + FN_i + s}
+```
+
+- $N$: number of images
+- $TP_i$: true positives among the pixels of image i
+- $FP_i$: false positives among the pixels of image i
+- $FN_i$: false negatives among the pixels of image i
+- $s$: smoothing term, 1e-7
+
+### `ece`
+
+Expected calibration error.
+
+```math
+\mathrm{ECE} = \sum_{m=1}^{15} \frac{|B_m|}{N} \left|\mathrm{acc}(B_m) - \mathrm{conf}(B_m)\right|
+```
+
+- $N$: number of samples
+- $B_m$: samples whose highest probability is in bin m, ((m - 1) / 15, m / 15]
+- $\mathrm{acc}(B_m)$: share of the samples of the bin whose predicted class is the label
+- $\mathrm{conf}(B_m)$: mean highest probability of the samples of the bin
+
+### `ece_class`
+
+Expected calibration error of one class.
+
+```math
+\mathrm{ECE} = \sum_{m=1}^{15} \frac{|B_m|}{N} \left|\mathrm{pos}(B_m) - \mathrm{conf}(B_m)\right|
+```
+
+- $N$: number of samples whose label of the class is 0 or 1
+- $B_m$: samples whose probability of the class is in bin m, ((m - 1) / 15, m / 15]
+- $\mathrm{pos}(B_m)$: share of the samples of the bin whose label of the class is 1
+- $\mathrm{conf}(B_m)$: mean probability of the class over the samples of the bin
+
+### `ece_mean`
+
+Mean expected calibration error over the classes.
+
+```math
+\mathrm{ECE}_{\mathrm{mean}} = \frac{1}{|C|} \sum_{c \in C} \mathrm{ECE}_c
+```
+
+- $C$: classes whose ECE is defined
+- $\mathrm{ECE}_c$: ECE of class c (card ece_class)
+
+### `eer`
+
+Equal error rate.
+
+```math
+\mathrm{EER} = \frac{\mathrm{FAR}(t^*) + \mathrm{FRR}(t^*)}{2}, \quad t^* = \arg\min_{t \in T} |\mathrm{FAR}(t) - \mathrm{FRR}(t)|
+```
+
+- $T$: scores of the trials
+- $t^*$: threshold where the two rates are closest
+- $\mathrm{FAR}(t)$: share of the negative trials with a score of at least t
+- $\mathrm{FRR}(t)$: share of the positive trials with a score below t
+
+### `eer_roc`
+
+Equal error rate over the ROC points.
+
+```math
+\mathrm{EER} = \frac{\mathrm{FAR}(t^*) + \mathrm{FRR}(t^*)}{2}, \quad t^* = \arg\min_{t \in T} |\mathrm{FAR}(t) - \mathrm{FRR}(t)|
+```
+
+- $T$: thresholds of the points of the ROC curve, collinear points dropped
+- $t^*$: threshold where the two rates are closest
+- $\mathrm{FAR}(t)$: share of the negative trials with a score of at least t
+- $\mathrm{FRR}(t)$: share of the positive trials with a score below t
+
+### `epsilon_error`
+
+Epsilon-error of apparent age.
+
+```math
+\epsilon = \frac{1}{N} \sum_{i=1}^{N} \left(1 - \exp\left(-\frac{(x_i - \mu_i)^2}{2 \sigma_i^2}\right)\right)
+```
+
+- $N$: number of samples with a prediction
+- $x_i$: predicted age of sample i
+- $\mu_i$: mean of the votes of the annotators for sample i
+- $\sigma_i$: standard deviation of these votes
+
+### `exact_match`
+
+Exact match of an answer.
+
+```math
+\mathrm{EM} = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}[\hat{a}_i = a_i]
+```
+
+- $N$: number of questions of the part (all, closed or open)
+- $\hat{a}_i$: normalized answer to question i
+- $a_i$: normalized label of question i
+
+### `f1`
+
+F1 of the positive class.
+
+```math
+F_1 = \frac{2\,TP}{2\,TP + FP + FN}
+```
+
+- $TP$: true positives of class 1
+- $FP$: false positives of class 1
+- $FN$: false negatives of class 1
+
+### `f1_macro`
+
+Macro F1.
+
+```math
+F_1^{\mathrm{macro}} = \frac{1}{|C|} \sum_{c \in C} \frac{2\,TP_c}{2\,TP_c + FP_c + FN_c}
+```
+
+- $C$: classes that are a label or a prediction
+- $TP_c$: samples of class c predicted as c
+- $FP_c$: samples of another class predicted as c
+- $FN_c$: samples of class c predicted as another class
+
+### `f1_macro_by`
+
+Macro F1 over the values of a layer.
+
+```math
+F_1^{\mathrm{by}} = \frac{1}{|V|} \sum_{v \in V} \frac{2\,TP_v}{2\,TP_v + FP_v + FN_v}
+```
+
+- $V$: values of the layer; the F1 of a value is 0 for a zero denominator
+- $TP_v$: true positives of class 1 among the samples of value v
+- $FP_v$: false positives of class 1 among the samples of value v
+- $FN_v$: false negatives of class 1 among the samples of value v
+
+### `hd95`
+
+95th percentile Hausdorff distance.
+
+```math
+\mathrm{HD95} = \frac{1}{N} \sum_{i=1}^{N} P_{95}\!\left(\{d(a, \partial Y_i) : a \in \partial \hat{Y}_i\} \uplus \{d(b, \partial \hat{Y}_i) : b \in \partial Y_i\}\right)
+```
+
+- $N$: number of images
+- $P_{95}$: 95th percentile of the distances of both sets pooled
+- $\partial \hat{Y}_i$: border pixels of the predicted mask of image i
+- $\partial Y_i$: border pixels of the label mask of image i
+- $d$: Euclidean distance from a pixel to the nearest pixel of a border
+
+### `iou`
+
+Intersection over union, per image.
+
+```math
+\mathrm{IoU} = \frac{1}{N} \sum_{i=1}^{N} \frac{TP_i + s}{TP_i + FP_i + FN_i + s}
+```
+
+- $N$: number of images
+- $TP_i$: true positives among the pixels of image i
+- $FP_i$: false positives among the pixels of image i
+- $FN_i$: false negatives among the pixels of image i
+- $s$: smoothing term, 1e-7
+
+### `mae`
+
+Mean absolute error.
+
+```math
+\mathrm{MAE} = \frac{1}{N} \sum_{i=1}^{N} |\hat{y}_i - y_i|
+```
+
+- $N$: number of samples with a prediction
+- $\hat{y}_i$: prediction for sample i
+- $y_i$: target of sample i
+
+### `one_minus_ned`
+
+1 - normalized edit distance.
+
+```math
+1 - \mathrm{NED} = \frac{1}{N} \sum_{i=1}^{N} \left(1 - \frac{d(\hat{t}_i, t_i)}{\max(|\hat{t}_i|, |t_i|)}\right)
+```
+
+- $N$: number of samples
+- $\hat{t}_i$: normalized prediction for sample i
+- $t_i$: normalized label of sample i
+- $d$: Levenshtein distance
+
+### `one_off`
+
+One-off accuracy.
+
+```math
+\mathrm{Accuracy}_{\pm 1} = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}\big[\,|\hat{c}_i - c_i| \le 1\,\big]
+```
+
+- $N$: number of samples
+- $\hat{c}_i$: predicted class index of sample i, rounded to the nearest integer
+- $c_i$: index of the class that holds the target of sample i; a target below the first edge is never right
+
+### `pixel_accuracy`
+
+Pixel accuracy, per image.
+
+```math
+\mathrm{Accuracy} = \frac{1}{N} \sum_{i=1}^{N} \frac{TP_i + TN_i + s}{TP_i + TN_i + FP_i + FN_i + s}
+```
+
+- $N$: number of images
+- $TP_i$: true positives among the pixels of image i
+- $TN_i$: true negatives among the pixels of image i
+- $FP_i$: false positives among the pixels of image i
+- $FN_i$: false negatives among the pixels of image i
+- $s$: smoothing term, 1e-7
+
+### `pixel_precision`
+
+Pixel precision, per image.
+
+```math
+\mathrm{Precision} = \frac{1}{N} \sum_{i=1}^{N} \frac{TP_i + s}{TP_i + FP_i + s}
+```
+
+- $N$: number of images
+- $TP_i$: true positives among the pixels of image i
+- $FP_i$: false positives among the pixels of image i
+- $s$: smoothing term, 1e-7
+
+### `pixel_recall`
+
+Pixel recall, per image.
+
+```math
+\mathrm{Recall} = \frac{1}{N} \sum_{i=1}^{N} \frac{TP_i + s}{TP_i + FN_i + s}
+```
+
+- $N$: number of images
+- $TP_i$: true positives among the pixels of image i
+- $FN_i$: false negatives among the pixels of image i
+- $s$: smoothing term, 1e-7
+
+### `pixel_specificity`
+
+Pixel specificity, per image.
+
+```math
+\mathrm{Specificity} = \frac{1}{N} \sum_{i=1}^{N} \frac{TN_i + s}{TN_i + FP_i + s}
+```
+
+- $N$: number of images
+- $TN_i$: true negatives among the pixels of image i
+- $FP_i$: false positives among the pixels of image i
+- $s$: smoothing term, 1e-7
+
+### `pooled_dice`
+
+Dice, pooled over the images.
+
+```math
+\mathrm{Dice}_{\mathrm{pooled}} = \frac{2 \sum_i TP_i + s}{2 \sum_i TP_i + \sum_i FP_i + \sum_i FN_i + s}
+```
+
+- $TP_i$: true positives among the pixels of image i
+- $FP_i$: false positives among the pixels of image i
+- $FN_i$: false negatives among the pixels of image i
+- $s$: smoothing term, 1e-7
+
+### `pooled_iou`
+
+Intersection over union, pooled over the images.
+
+```math
+\mathrm{IoU}_{\mathrm{pooled}} = \frac{\sum_i TP_i + s}{\sum_i TP_i + \sum_i FP_i + \sum_i FN_i + s}
+```
+
+- $TP_i$: true positives among the pixels of image i
+- $FP_i$: false positives among the pixels of image i
+- $FN_i$: false negatives among the pixels of image i
+- $s$: smoothing term, 1e-7
+
+### `precision`
+
+Precision.
+
+```math
+\mathrm{Precision} = \frac{TP}{TP + FP}
+```
+
+- $TP$: true positives of class 1
+- $FP$: false positives of class 1
+
+### `quadratic_kappa`
+
+Cohen's kappa with quadratic weights.
+
+```math
+\kappa = 1 - \frac{\sum_{i,j} (i - j)^2 \, O_{ij}}{\sum_{i,j} (i - j)^2 \, E_{ij}}, \quad E_{ij} = \frac{1}{N} \sum_{k} O_{ik} \sum_{k} O_{kj}
+```
+
+- $N$: number of samples
+- $O_{ij}$: number of samples of class i predicted as class j
+- $E_{ij}$: number expected by chance from the labels and the predictions
+
+### `recall`
+
+Recall.
+
+```math
+\mathrm{Recall} = \frac{TP}{TP + FN}
+```
+
+- $TP$: true positives of class 1
+- $FN$: false negatives of class 1
+
+### `specificity`
+
+Specificity.
+
+```math
+\mathrm{Specificity} = \frac{TN}{TN + FP}
+```
+
+- $TN$: true negatives of class 1
+- $FP$: false positives of class 1
+
+### `tar_at_far`
+
+True acceptance rate at a false acceptance rate.
+
+```math
+\mathrm{TAR}@x = \frac{1}{P} \sum_{i=1}^{P} \mathbf{1}[s_i \ge \tau], \quad \tau = n_{(r)}, \quad r = \lfloor x Q / 100 \rfloor
+```
+
+- $x$: false acceptance rate in percent
+- $P$: number of positive trials
+- $Q$: number of negative trials
+- $s_i$: score of positive trial i
+- $\tau$: threshold
+- $n_{(r)}$: score of rank r among the negative trials, from the highest, the rank counted from 0
+
+### `token_recall`
+
+Token recall of an answer.
+
+```math
+\mathrm{TR} = \frac{1}{N} \sum_{i=1}^{N} \frac{1}{|W_i|} \sum_{w \in W_i} \mathbf{1}[w \in A_i]
+```
+
+- $N$: number of questions of the part (all, closed or open)
+- $W_i$: words of the normalized label of question i, repeated words counted each time; for a label without words the value is 1 when the answer has none either, else 0
+- $A_i$: set of the words of the normalized answer to question i
+
+### `word_accuracy`
+
+Word accuracy.
+
+```math
+\mathrm{WA} = \frac{1}{N} \sum_{i=1}^{N} \mathbf{1}[\hat{t}_i = t_i]
+```
+
+- $N$: number of samples
+- $\hat{t}_i$: normalized prediction for sample i
+- $t_i$: normalized label of sample i
+
+<!-- /formulas -->
