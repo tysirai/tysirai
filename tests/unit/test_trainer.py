@@ -497,6 +497,22 @@ def test_resume_refuses_a_changed_recipe(tmp_path: Path) -> None:
     train(recipe, tmp_path / "run", data=_data(), device="cpu", resume=True)
 
 
+def test_a_resume_may_add_the_flag_of_a_scored_validation_split(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, steps=4)
+    train(recipe, tmp_path / "run", data=_data(), device="cpu", stop_after=2)
+    flagged = recipe.model_copy(
+        update={"data": recipe.data.model_copy(update={"val_on_test": True})}
+    )
+    train(flagged, tmp_path / "run", data=_data(), device="cpu", resume=True)
+    saved = json.loads((tmp_path / "run" / "recipe.json").read_text(encoding="utf-8"))
+    assert saved["data"]["val_on_test"] is True  # the run says what was permitted
+    train(recipe, tmp_path / "whole", data=_data(), device="cpu")
+    logs = [(tmp_path / r / "log.jsonl").read_text(encoding="utf-8") for r in ("run", "whole")]
+    assert [json.loads(x)["loss"] for x in logs[0].splitlines()] == [
+        json.loads(x)["loss"] for x in logs[1].splitlines()
+    ]
+
+
 def test_filter_targets_keeps_what_the_decoder_reads(tmp_path: Path) -> None:
     from tysirai.train.losses import LossError, target_filter
 

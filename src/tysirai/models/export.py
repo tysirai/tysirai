@@ -536,6 +536,7 @@ def _calibration(
     from tysirai.catalog.benchmarks import test_parts
     from tysirai.catalog.scanner import Registry
     from tysirai.data.loaders import read_split, resolve_split
+    from tysirai.eval.protocol import scored_by
 
     dataset, colon, part = split.rpartition(":")
     if not colon or not dataset or not part:
@@ -545,7 +546,7 @@ def _calibration(
     registry = Registry()
     source = resolve_split(dataset, part, registry=registry, stacklevel=4)
     dataset = f"{source.card.name}@{source.card.version}"
-    refs = [*test_parts(dataset, part), *_scored_by(dataset, part)]
+    refs = [*test_parts(dataset, part), *scored_by(dataset, part)]
     if refs or part.lower().startswith("test"):
         why = f"tested on by {', '.join(refs)}" if refs else "named as a test split"
         raise ExportError(f"{dataset} {part} is {why}: calibrate on a split that no test uses")
@@ -559,18 +560,6 @@ def _calibration(
         "ids": [str(i) for i in rows["sample_id"]],
     }  # fmt: skip
     return record, rows
-
-
-def _scored_by(dataset: str, split: str) -> list[str]:
-    """The protocols of the catalog that score a model on this split."""
-    from tysirai.catalog.tiers import core_root
-    from tysirai.eval.protocol import Protocol
-
-    protocols = map(Protocol.load, sorted((core_root() / "protocols").glob("*/*.yaml")))
-    return [
-        p.ref for p in protocols
-        if any(e.dataset == dataset and split in e.splits for e in p.datasets)
-    ]  # fmt: skip
 
 
 def _pixels(model: GraphModel, cut: Cut, rows: Any) -> Iterator[np.ndarray]:

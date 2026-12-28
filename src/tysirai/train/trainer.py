@@ -670,6 +670,8 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
             run.model_dump(mode="json", by_alias=True),
             recipe.model_dump(mode="json", by_alias=True),
         )
+        for one in (was, now):  # it permits a run and changes no step; a stricter rule may ask
+            one["data"].pop("val_on_test")  # for it after the run started (#876)
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")

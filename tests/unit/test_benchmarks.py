@@ -100,3 +100,36 @@ def test_the_trainer_and_the_probe_refuse_a_validation_on_a_test_part(
     )
     with pytest.raises(ValueError, match=r"set data\.val_on_test: true"):
         fit_probe(probe, tmp_path / "probe")
+
+
+@pytest.mark.parametrize(
+    ("dataset", "split", "protocol"),
+    [
+        ("tysirai/Union14M-L-STR@v1", "benchmark_curve", "str/benchmark@v1"),
+        ("tysirai/COCO-Text-V2-STR", "valid", "str/benchmark@v1"),  # any version
+        ("tysirai/ImageNet-1K@latest", "valid", "cls/imagenet-1k@v1"),
+        ("tysirai/WIDER-FACE-Detection@v1", "val", "face/wider@v1"),
+        ("tysirai/BDNeuro-Brain-Tumor-Cls@v1", "all", "brain/bdneuro@v1"),
+        ("tysirai/FG-NET-Age@v1", "all", "age/fg-net@v1"),
+        ("tysirai/AgeDB-Age@v1", "folder4", "age/agedb@v2"),
+        ("tysirai/UTKFace-Age@v1", "folder4", "age/utkface@v2"),
+    ],
+)
+def test_a_validation_split_that_a_protocol_scores_is_refused(
+    dataset: str, split: str, protocol: str
+) -> None:
+    """The splits of #876, with the protocols of the core catalog."""
+    from tysirai.train.recipe import TrainSplit, val_on_test
+
+    val = [TrainSplit(dataset=dataset, split=split)]
+    refused = val_on_test(val, allowed=False) or ""
+    assert "is scored by" in refused and protocol in refused
+    assert val_on_test(val, allowed=True) is None
+
+
+def test_a_split_that_no_protocol_scores_is_accepted() -> None:
+    from tysirai.eval.protocol import scored_by
+
+    assert scored_by("tysirai/IIIT5K-STR@v1", "train") == []  # calibrates in docs/guides/export.md
+    assert scored_by("tysirai/IIIT5K-STR@v9", "test") == []
+    assert scored_by("tysirai/IIIT5K-STR@v1", "test") == ["str/benchmark@v1"]

@@ -341,7 +341,7 @@ def split(monkeypatch: pytest.MonkeyPatch) -> Any:
     source = SimpleNamespace(card=SimpleNamespace(name="lab/toy", version="v1"))
     monkeypatch.setattr("tysirai.data.loaders.resolve_split", lambda *a, **k: source)
     monkeypatch.setattr("tysirai.data.loaders.read_split", lambda *a, **k: rows)
-    monkeypatch.setattr(export_module, "_scored_by", lambda *a: [])
+    monkeypatch.setattr("tysirai.eval.protocol.scored_by", lambda *a: [])
     monkeypatch.setattr(
         export_module, "_pixels",
         lambda model, cut, rows: (2 * features(i).numpy() for i in rows["image"]),  # as Scale
@@ -384,14 +384,8 @@ def test_int8_is_not_calibrated_on_a_test_split(
         assert not (tmp_path / "out").exists()
 
     refused("test_b", "named as a test split")
-    monkeypatch.setattr(export_module, "_scored_by", lambda *a: ["toy/board@v1"])
+    monkeypatch.setattr("tysirai.eval.protocol.scored_by", lambda *a: ["toy/board@v1"])
     refused("curve", "tested on by toy/board@v1")
-
-
-def test_a_split_scored_by_a_protocol_is_found() -> None:
-    found = export_module._scored_by("tysirai/Union14M-L-STR@v1", "benchmark_curve")
-    assert "str/benchmark@v1" in found
-    assert not export_module._scored_by("tysirai/IIIT5K-STR@v1", "train")  # as in the guide
 
 
 def test_a_reduced_file_with_values_that_are_not_finite_is_refused(

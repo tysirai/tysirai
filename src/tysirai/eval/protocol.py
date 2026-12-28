@@ -946,6 +946,24 @@ def protocol_path(name: str, root: Path | None = None) -> Path:
     return (root or core_root()) / "protocols" / pack / f"{rest}-{version}.yaml"
 
 
+def scored_by(dataset: str, split: str) -> list[str]:
+    """The protocols of the core catalog that score the split `split` of `dataset` (`name` or
+    `name@version`), so that nothing is chosen on it."""
+    from tysirai.hosts.names import LATEST
+
+    name, _, version = dataset.partition("@")
+    found = []
+    for path in sorted((core_root() / "protocols").glob("*/*.yaml")):
+        protocol = Protocol.load(path)
+        for entry in protocol.datasets:
+            on, _, on_version = entry.dataset.partition("@")
+            same = on == name and (version in ("", LATEST) or version == on_version)
+            if same and split in entry.splits:
+                found.append(protocol.ref)
+                break
+    return found
+
+
 def load_protocol(name: str, catalogs: list[Path] | None = None) -> Protocol:
     """Load `<pack>/<name>@<version>`, for example `str/benchmark@v1`.
 

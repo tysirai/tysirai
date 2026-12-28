@@ -118,13 +118,20 @@ def training_data(
 
 def val_on_test(val: list[TrainSplit], allowed: bool) -> str | None:
     """Why the validation splits `val` may not be used: one is the test part of a benchmark
-    (#472) or has the name of a test split. None: they may."""
+    (#472), is scored by a protocol of the catalog (#876) or has the name of a test split. None:
+    they may."""
     from tysirai.catalog.benchmarks import test_parts
+    from tysirai.eval.protocol import scored_by
 
     for s in [] if allowed else val:
         if refs := test_parts(s.dataset, s.split):
             return (
                 f"data.val {s.dataset} {s.split} is the test part of {', '.join(refs)}; "
+                "set data.val_on_test: true to choose on it anyway"
+            )
+        if refs := scored_by(s.dataset, s.split):
+            return (
+                f"data.val {s.dataset} {s.split} is scored by {', '.join(refs)}; "
                 "set data.val_on_test: true to choose on it anyway"
             )
         if s.split.lower().startswith("test"):  # most datasets have no benchmark file
