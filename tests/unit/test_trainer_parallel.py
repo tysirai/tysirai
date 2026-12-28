@@ -295,6 +295,62 @@ def test_fsdp2_validates_and_saves_the_selected_epoch(tmp_path: Path) -> None:
     assert all(torch.equal(weights[k], v) for k, v in load_file(str(saved)).items())
 
 
+def _resumed(rank: int, world: int, store: str, folder: str, case: str) -> None:
+    """A resume where the process 1 has its own copy of the folder, or reads with an error."""
+    import torch.distributed as dist
+
+    from tysirai.train import checkpoint
+    from tysirai.train.trainer import TrainingError
+
+    if case == "other" and rank:
+        folder += "-stale"
+    read = checkpoint.read
+
+    def failing(path: Path) -> Any:
+        if rank and path.name == "step-000000012":
+            if case == "damaged":
+                raise checkpoint.DamagedCheckpointError(f"{path.name}: cut")
+            raise OSError(116, "Stale file handle")
+        return read(path)
+
+    if case != "other":
+        checkpoint.read = failing
+    expected: dict[str, Any] = {
+        "other": (TrainingError, "process 0: 2, the newest step-000000012; process 1: 1, the new"),
+        "error": (OSError, "Stale") if rank else (TrainingError, "process 1 cannot read step-0"),
+    }
+    if case in expected:
+        with pytest.raises(expected[case][0], match=expected[case][1]):
+            _worker(rank, world, store, folder, {"steps": 18}, resume=True)
+    else:
+        _worker(rank, world, store, folder, {"steps": 18}, resume=True)
+    assert not dist.is_initialized()
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_two_processes_resume_from_the_same_checkpoint(tmp_path: Path) -> None:
+    import shutil
+
+    import torch.distributed as dist
+    import torch.multiprocessing as mp
+
+    if not dist.is_available() or not dist.is_gloo_available():
+        pytest.skip("torch.distributed with gloo is not available")
+    _spawn(tmp_path, "whole", {"steps": 18}, {})
+    _spawn(tmp_path, "parts", {"steps": 18}, {"stop_after": 12})
+    folder = tmp_path / "parts" / "checkpoints"
+    shutil.copytree(tmp_path / "parts", tmp_path / "parts-stale")
+    shutil.rmtree(tmp_path / "parts-stale" / "checkpoints" / "step-000000012")
+    for case in ("other", "error", "damaged"):
+        assert len(_losses(tmp_path / "parts")) == 12  # the refused resumes changed nothing
+        store = "file:///" + (tmp_path / f"store-{case}").as_posix().lstrip("/")
+        mp.spawn(_resumed, args=(2, store, str(tmp_path / "parts"), case), nprocs=2)
+    assert (folder / "damaged-step-000000012").is_dir()  # damaged for one: both go back to 6
+    assert _losses(tmp_path / "parts") == _losses(tmp_path / "whole")
+    wa, wb = _weights(tmp_path / "whole" / "model"), _weights(tmp_path / "parts" / "model")
+    assert all(torch.equal(wa[k], wb[k]) for k in wa)
+
+
 def test_a_resume_on_another_number_of_processes_warns(tmp_path: Path) -> None:
     from tysirai.train import checkpoint
 
