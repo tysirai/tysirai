@@ -1,11 +1,11 @@
 """Source nodes of pipelines (`tysirai.runtime.pipeline`).
 
-`io.Video@3` reads a video file or a camera and gives each frame its real time; `io.Video@2` gives
-the index over the declared frame rate instead; `io.Video@1`, as released in 0.1.1, differs only
-from `@2` for a camera, whose rate it gives as 30 without reading it. Their items are `images` (`1, 3,
-H, W` uint8 RGB, a graph input of type `image`), `frames` (the index of the frame in the
-video, type `frame_index`), and, for sinks only, `time` (seconds) and `index` (the same index
-as a number).
+`io.Video@3` reads a video file or a camera and gives each frame its real time; `io.Video@2`
+gives the index over the declared frame rate instead; `io.Video@1`, as released in 0.1.1,
+differs from `@2` only for a camera, whose rate it gives as 30 without reading it. Their items
+are `images` (`1, 3, H, W` uint8 RGB, a graph input of type `image`), `frames` (the index of the
+frame in the video, type `frame_index`), and, for sinks only, `time` (seconds) and `index` (the
+same index as a number).
 
 Built on: OpenCV through `tysirai.data.readers.video`, torch.
 """
