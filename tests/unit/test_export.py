@@ -391,7 +391,7 @@ def test_int8_is_not_calibrated_on_a_test_split(
 def test_a_split_scored_by_a_protocol_is_found() -> None:
     found = export_module._scored_by("tysirai/Union14M-L-STR@v1", "benchmark_curve")
     assert "str/benchmark@v1" in found
-    assert not export_module._scored_by("tysirai/Union14M-L-STR@v1", "train")
+    assert not export_module._scored_by("tysirai/IIIT5K-STR@v1", "train")  # as in the guide
 
 
 def test_a_reduced_file_with_values_that_are_not_finite_is_refused(

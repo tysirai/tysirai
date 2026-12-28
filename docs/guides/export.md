@@ -101,14 +101,14 @@ Measured on the CPU of one machine with onnxruntime 1.32.0 and ai-edge-litert 2.
 ```bash
 tysirai export tysirai/CRNN-STR@v1 --precision fp16 --out crnn-fp16
 tysirai export tysirai/CRNN-STR@v1 --precision int8 --out crnn-int8 \
-  --calibrate tysirai/COCO-Text-V2-STR@v1:valid --samples 500 --seed 0
+  --calibrate tysirai/IIIT5K-STR@v1:train --samples 500 --seed 0
 ```
 
 The float32 ONNX file is made and checked first (Section 2), then converted with the tools of ONNX Runtime. Both files are kept.
 
 1. `fp16` stores the weights and computes in float16. The input and the outputs stay in float32.
 2. `int8` is the static quantization of ONNX Runtime, with one scale per channel of the weights. It needs the range of each tensor, which it measures on `--samples` images (500 by default) of the split given by `--calibrate`, drawn with `--seed`. Their ids are in `tysirai-export.json`. The model must have one input, the image.
-3. A split that a benchmark or a protocol of the catalog tests on, or whose name starts with `test`, is refused: the ranges would be chosen on the test images.
+3. A split that a benchmark or a protocol of the catalog tests on, or whose name starts with `test`, is refused: the ranges would be chosen on the test images. This includes a validation split that a protocol scores (`valid` of COCO-Text in `str/benchmark@v1`), and every fold that a cross-validation protocol tests on.
 4. These files do not give the same outputs, so a difference on the fidelity set is recorded and does not stop the export. A file that does not run, or that gives values that are not finite, is refused.
 5. What the conversion costs is measured by an evaluation. The run is named after the precision, for example `tysirai/CRNN-STR@v1 (onnx int8 export)`.
 6. Only ONNX files are converted. For TensorFlow Lite, see Section 3, item 4.
@@ -117,18 +117,18 @@ The float32 ONNX file is made and checked first (Section 2), then converted with
 
 Three commands give the columns: `tysirai evaluate` the score, `tysirai compare RUN_OF_THE_MODEL RUN_1 RUN_2 ...` the paired differences with their intervals, and `tysirai benchmark-latency file://FOLDER --device cpu` the time. The size is `bytes` in `tysirai-export.json`.
 
-`tysirai/CRNN-STR@v1` on IIIT5K of `str/benchmark@v1` (3000 words):
+`tysirai/CRNN-STR@v1` on IIIT5K of `str/benchmark@v1` (3000 words of its `test` split; int8 is calibrated on 500 images of its `train` split, as in Section 6.1):
 
 | File | Size (MB) | Word accuracy | Difference with the model [95% interval] | Predictions that differ | Median ms per image |
 |---|---|---|---|---|---|
 | the model (PyTorch) | | 80.20 | | | 9.0 |
 | ONNX, float32 | 33.5 | 80.20 | 0.00 [0.00, 0.00] | 0 | 3.8 |
 | ONNX, fp16 | 16.8 | 80.27 | +0.07 [0.00, +0.17] | 17 | 3.9 |
-| ONNX, int8 | 16.3 | 80.07 | -0.13 [-0.83, +0.53] | 343 | 3.2 |
+| ONNX, int8 | 16.3 | 79.90 | -0.30 [-1.07, +0.47] | 398 | 3.0 |
 
 We can observe three things:
 
-1. int8 changes 343 of the 3000 readings, although the accuracy hardly moves: 53 words are lost and 49 are won. The score alone does not show this.
+1. int8 changes 398 of the 3000 readings, although the accuracy moves by 0.3 points only: 70 words are lost and 61 are won. The score alone does not show this.
 2. All 16 samples of the fidelity set are read the same by the fp16 and the int8 file, so the fidelity set does not show it either.
 3. The int8 file is not a quarter of the size, because ONNX Runtime keeps the LSTM layers in float32. fp16 is not faster on this CPU.
 

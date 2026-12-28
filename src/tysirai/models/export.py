@@ -548,7 +548,7 @@ def _calibration(
     refs = [*test_parts(dataset, part), *_scored_by(dataset, part)]
     if refs or part.lower().startswith("test"):
         why = f"tested on by {', '.join(refs)}" if refs else "named as a test split"
-        raise ExportError(f"{dataset} {part} is {why}: calibrate on training or validation data")
+        raise ExportError(f"{dataset} {part} is {why}: calibrate on a split that no test uses")
     data = read_split(source, registry)
     if "image" not in data.column_names:
         raise ExportError(f"{dataset} has no media 'image' to calibrate on")
