@@ -514,9 +514,11 @@ def read_image(path: Path, *, upright: bool = False) -> Any:
     import torch
     from PIL import Image, ImageOps
 
+    from tysirai.data.images import rgb
+
     with Image.open(path) as image:
         turned = ImageOps.exif_transpose(image) if upright else image
-        array = np.asarray(turned.convert("RGB"), dtype=np.uint8)
+        array = np.asarray(rgb(turned, path.name), dtype=np.uint8)
     return torch.from_numpy(array.copy()).permute(2, 0, 1).unsqueeze(0)
 
 

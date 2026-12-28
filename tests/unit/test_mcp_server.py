@@ -75,6 +75,26 @@ def test_run_equals_eager(root: Path) -> None:
     assert result["model"].startswith("file://")
 
 
+def test_run_reads_a_file_as_an_evaluation_does(root: Path) -> None:
+    """A photo is turned as its EXIF orientation says; a 16-bit file is a tool error (#827)."""
+    photo = PIL.new("RGB", (6, 4), (9, 0, 0))
+    exif = photo.getexif()
+    exif[0x0112] = 6
+    photo.save(root / "photo.png", exif=exif)
+    assert service.read_image(root / "photo.png", upright=True).shape == (1, 3, 6, 4)
+    seen: list[tuple[int, ...]] = []
+    tools = Tools([root])
+    model, *_ = tools._model(model_name(root))
+    model.register_forward_pre_hook(
+        lambda module, args, kwargs: seen.append(tuple(kwargs["images"].shape)), with_kwargs=True
+    )
+    tools.run(model_name(root), ["photo.png"])
+    assert seen == [(1, 3, 6, 4)]
+    PIL.fromarray(np.full((4, 6), 4095, np.uint16)).save(root / "xray.png")
+    with pytest.raises(ToolError, match=r"^xray\.png is not an 8-bit image .* 4095 to 4095"):
+        tools.run(model_name(root), ["xray.png"])
+
+
 @pytest.mark.parametrize(
     ("files", "message"),
     [

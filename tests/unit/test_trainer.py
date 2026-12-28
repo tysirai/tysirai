@@ -133,6 +133,16 @@ def test_the_loss_goes_down_and_the_model_reads_the_text(tmp_path: Path) -> None
     assert record["graph_blob"] == git_blob((tmp_path / "graph.json").read_bytes())
 
 
+def test_a_16_bit_image_is_refused_with_its_sample(tmp_path: Path) -> None:
+    rows = _data(4)
+    images = [*rows["image"][:3], PIL.fromarray(np.full((4, 8), 40000, np.uint16))]
+    rows = datasets.Dataset.from_dict(
+        {"sample_id": [f"train/{i}" for i in range(4)], "image": images, "text": rows["text"]}
+    ).cast_column("image", datasets.Image())
+    with pytest.raises(ValueError, match=r"^train/3 is not an 8-bit image .*40000"):
+        train(_recipe(tmp_path, steps=2), tmp_path / "run", data=rows, device="cpu")
+
+
 def test_a_stopped_run_resumes_exactly(tmp_path: Path) -> None:
     recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
     whole = train(recipe, tmp_path / "whole", data=_data(), device="cpu")
@@ -158,11 +168,11 @@ def test_a_run_ended_by_a_signal_has_a_checkpoint_of_its_last_step(
     whole = train(recipe, tmp_path / "whole", data=_data(), device="cpu")
     before, images, calls = signal.getsignal(signal.SIGTERM), trainer._images, []
 
-    def hit(*args: Any) -> Any:  # one batch per step
+    def hit(*args: Any, **more: Any) -> Any:  # one batch per step
         calls.append(1)
         if len(calls) == at:
             signal.raise_signal(signal.SIGTERM)
-        return images(*args)
+        return images(*args, **more)
 
     out = tmp_path / "parts"
     monkeypatch.setattr(signals, "_may_wait", False)  # restored after the test

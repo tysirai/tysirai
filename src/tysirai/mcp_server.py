@@ -57,6 +57,7 @@ from typing import Any
 
 from tysirai import service
 from tysirai.core.model import CONFIG_NAME, GraphModel, graph_slots
+from tysirai.data.images import ImageDepthError
 from tysirai.hosts.names import redact
 from tysirai.service import read_image, to_json
 
@@ -203,7 +204,10 @@ class Tools:
 
         results = []
         for given, path in zip(files, paths, strict=True):
-            image = read_image(path)
+            try:
+                image = read_image(path, upright=True)  # as an evaluation reads the file
+            except ImageDepthError as exc:
+                raise ToolError(str(exc)) from exc
             # the SDK runs tools in threads; a model and its nodes (an OpenCV detector) are not
             # safe to call from two threads at once
             with lock, torch.no_grad():

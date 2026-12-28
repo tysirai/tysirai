@@ -70,6 +70,7 @@ from tysirai.core.graph import Graph
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
+from tysirai.data.images import rgb
 from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
 from tysirai.eval.complexity import complexity
@@ -116,9 +117,9 @@ def _read_rows(
     """The rows of one batch and their media, with the images decoded."""
     rows = data[start : min(start + batch_size, n)]
     media = rows[media_name]
-    for value in media:
+    for i, value in enumerate(media):
         if hasattr(value, "load"):  # a PIL image opens lazily: decode it here, in the thread
-            value.load()
+            media[i] = rgb(value, str(rows["sample_id"][i]))
     return rows, media
 
 
@@ -136,7 +137,7 @@ def _to_tensor(value: Any) -> torch.Tensor:
         from tysirai.data.video import decode_video
 
         return decode_video(value)
-    return pil_to_tensor(value.convert("RGB"))
+    return pil_to_tensor(rgb(value))
 
 
 def _predict(
@@ -384,11 +385,19 @@ def _by_shape(
 
 
 def _read_mask(path: str) -> np.ndarray:
-    """A label mask file as a boolean array: pixels above 127 are foreground."""
+    """A label mask file as a boolean array: pixels above 127 are foreground. A mask with other
+    values above 0 only (0 and 1, for example) would be read as empty, so it is refused."""
     from PIL import Image
 
     with Image.open(path) as image:
-        return np.asarray(image.convert("L")) > 127
+        values = np.asarray(image.convert("L"))
+    if 0 < values.max() <= 127:
+        found = ", ".join(str(v) for v in np.unique(values)[:5])
+        raise EvaluationError(
+            f"{path}: no pixel of the mask is above 127 (its values: {found}), so it would be "
+            "read as empty: save the foreground as 255"
+        )
+    return values > 127
 
 
 def _score_masks(

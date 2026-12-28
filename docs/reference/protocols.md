@@ -188,7 +188,9 @@ setting of each model.
 A segmentation model gives one binary mask per image, at the size of the image (`(B, H, W)` or
 `(B, 1, H, W)`; values above 0.5 are foreground): resizing to its input size and back is part
 of the model. The label is a mask file, read by the label reader of the card (`seg.isic` gives
-`<image name>_segmentation.png`); pixels above 127 are foreground. The run records, per image,
+`<image name>_segmentation.png`); pixels above 127 are foreground. A
+mask that has other values above 0 only, for example 0 and 1, is refused with its values; a mask
+of zeros is an empty mask. The run records, per image,
 the pixel counts `[TP, FP, FN, TN]` and the HD95, not the masks
 (`tysirai.eval.metrics.segmentation`):
 

@@ -73,6 +73,7 @@ from safetensors.torch import load_file
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
+from tysirai.data.images import rgb
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
 from tysirai.train.losses import counted, make_loss, target_filter
@@ -445,7 +446,13 @@ def _train(
                     if features is None:
                         images = _to(
                             _images(
-                                batch[recipe.data.media], recipe, inner, input_name, few, epoch
+                                batch[recipe.data.media],
+                                recipe,
+                                inner,
+                                input_name,
+                                few,
+                                epoch,
+                                names=batch.get("sample_id"),
                             ),
                             accelerator.device,
                         )
@@ -817,8 +824,11 @@ def _prefix_features(
     parts: dict[str, list[torch.Tensor]] = {ref: [] for ref in boundary}
     with torch.no_grad():  # not inference mode: the trained nodes take these as inputs
         for start in range(0, len(rows), batch):
+            few = rows[start : start + batch]
             images = _to(
-                _images(rows[start : start + batch][recipe.data.media], recipe, model, input_name),
+                _images(
+                    few[recipe.data.media], recipe, model, input_name, names=few.get("sample_id")
+                ),
                 device,
             )
             values: dict[str, Any] = {input_name: images}
@@ -1157,7 +1167,13 @@ def _validate(
             for start in range(0, len(rows), size):
                 batch = rows[start : start + size]
                 truth.extend(batch[recipe.data.target])  # a list or a NumPy column
-                inputs = _images(batch[recipe.data.media], recipe, model, input_name)
+                inputs = _images(
+                    batch[recipe.data.media],
+                    recipe,
+                    model,
+                    input_name,
+                    names=batch.get("sample_id"),
+                )
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
                     logits = model.executor.run({input_name: inputs})["values"]
@@ -1301,23 +1317,24 @@ def _images(
     input_name: str,
     rows: list[int] | None = None,
     epoch: int = 0,
+    names: list[str] | None = None,
 ) -> Any:
-    """A batch of images or clips as uint8 tensors: decoded (a clip with
-    `tysirai.data.video`), resized, augmented when `rows` gives the training row numbers, and
+    """A batch of images or clips (`names`: their sample ids) as uint8 tensors: decoded (a clip
+    with `tysirai.data.video`), resized, augmented when `rows` gives the training row numbers, and
     stacked, or a list if the graph accepts items of different sizes."""
     from torchvision.transforms.functional import pil_to_tensor
     from torchvision.transforms.v2.functional import resize
 
     from tysirai.data.video import decode_video
 
-    def tensor(v: Any) -> torch.Tensor:
+    def tensor(v: Any, name: Any) -> torch.Tensor:
         if isinstance(v, torch.Tensor):
             return v
         if isinstance(v, dict | bytes | bytearray):  # a clip read without decoding
             return decode_video(v)
-        return pil_to_tensor(v.convert("RGB"))
+        return pil_to_tensor(rgb(v, str(name)))
 
-    tensors = [tensor(v) for v in values]
+    tensors = [tensor(*v) for v in zip(values, names or [""] * len(values), strict=True)]
     if recipe.data.resize is not None:
         tensors = [resize(t, list(recipe.data.resize), antialias=True) for t in tensors]
     if rows is not None and recipe.data.augment is not None:
