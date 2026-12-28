@@ -224,11 +224,11 @@ def _ended(rank: int, world: int, store: str, folder: str) -> None:
     exit_on_signals(wait=True)
     images, calls = trainer._images, []
 
-    def hit(*args: Any) -> Any:
+    def hit(*args: Any, **more: Any) -> Any:
         calls.append(1)
         if rank == 1 and len(calls) == 5:
             signal.raise_signal(signal.SIGTERM)
-        return images(*args)
+        return images(*args, **more)
 
     trainer._images = hit
     with pytest.raises(SystemExit) as err:
