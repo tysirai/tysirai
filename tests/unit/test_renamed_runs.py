@@ -11,10 +11,12 @@ from test_evaluator import env, run  # noqa: F401  (fixtures shared with the eva
 from test_leaderboard import CARD, FILES, as_published, build, spec
 
 from tysirai.catalog.cards import DatasetCard
-from tysirai.catalog.names import NAMES_FILE
+from tysirai.catalog.names import NAMES_FILE, Names
+from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.tiers import find_card
 from tysirai.eval.protocol import Protocol
 from tysirai.models.cards import ModelCard
+from tysirai.runs import renamed
 from tysirai.runs.compare import _check
 from tysirai.runs.leaderboard import BoardError, PublishedModel
 from tysirai.runs.renamed import current_data, protocol_hashes
@@ -113,6 +115,40 @@ def test_two_runs_across_the_rename_are_compared(
     second = env["store"].get(second_model(env).id)
     monkeypatch.setattr(compare, "load_protocol", lambda ref: env["protocol"])
     assert _check([first, second]) == []
+    second.record["identity"]["protocol"]["prefix"] = "another graph"
+    assert any("another copy of the protocol" in p for p in _check([first, second]))
+    del second.record["identity"]["protocol"]["prefix"]
     changed = env["protocol"].model_copy(update={"title": "Another"})
     monkeypatch.setattr(compare, "load_protocol", lambda ref: changed)
     assert any("another copy of the protocol" in p for p in _check([first, second]))
+
+
+def test_a_private_card_with_the_old_name_is_the_same_data(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = run(env).record["identity"]["data"]
+    private = env["catalogs"][0]
+    rename(env, monkeypatch)
+    want = current_data(data)
+    monkeypatch.setattr(renamed, "find_card", lambda ref: find_card(ref, [private]))
+    monkeypatch.setattr(renamed, "load_names", lambda: Names(renamed={"lab/Toy-STR": "lab/Toy"}))
+    (private.parent / NAMES_FILE).write_text(
+        yaml.safe_dump({"renamed": {"lab/Toy-STR": "lab/Toy"}}), encoding="utf-8"
+    )
+    assert find_card("lab/Toy@v1", [private]).card.name == "lab/Toy-STR"
+    assert current_data(data) == want != data
+
+
+def test_the_core_catalog_is_not_needed(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data = run(env).record["identity"]["data"]
+
+    def offline() -> Names:
+        raise CatalogUnavailableError("offline")
+
+    monkeypatch.setattr(renamed, "load_names", offline)
+    assert protocol_hashes(env["protocol"]) == {canonical_hash(env["protocol"].identity())}
+    assert current_data(data) == data

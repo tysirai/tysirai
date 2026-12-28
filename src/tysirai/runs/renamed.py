@@ -14,7 +14,8 @@ from __future__ import annotations
 from itertools import product
 from typing import Any
 
-from tysirai.catalog.names import load_names
+from tysirai.catalog.names import Names, load_names
+from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.tiers import CatalogError, find_card
 from tysirai.eval.protocol import Protocol
 from tysirai.runs.store import canonical_hash
@@ -22,9 +23,18 @@ from tysirai.runs.store import canonical_hash
 __all__ = ["current_data", "protocol_hashes"]
 
 
+def _names() -> Names:
+    """The names of the core catalog; none when it cannot be fetched, so that a run without a
+    renamed dataset needs no network."""
+    try:
+        return load_names()
+    except CatalogUnavailableError:
+        return Names()
+
+
 def protocol_hashes(protocol: Protocol) -> frozenset[str]:
     """The hash of the protocol, and its hashes under the old names of its datasets."""
-    names = load_names()
+    names = _names()
     used = sorted({d.dataset.partition("@")[0] for d in protocol.datasets})
     found = set()
     for chosen in product(*(dict.fromkeys([name, *names.all(name)]) for name in used)):
@@ -46,7 +56,7 @@ def current_data(data: Any) -> Any:
 
 def _current(entry: dict[str, Any]) -> dict[str, Any]:
     name, _, version = str(entry.get("dataset")).partition("@")
-    new = load_names().current(name)
+    new = _names().current(name)
     if new == name:
         return entry
     try:
@@ -56,5 +66,7 @@ def _current(entry: dict[str, Any]) -> dict[str, Any]:
     before = card.model_copy(update={"name": name})
     if canonical_hash(before.model_dump(mode="json")) != entry.get("card_sha256"):
         return entry
-    sha = canonical_hash(card.model_dump(mode="json"))
-    return {**entry, "dataset": f"{card.name}@{version}", "card_sha256": sha}
+    # a private catalog can still have the card under its old name
+    after = card.model_copy(update={"name": new})
+    sha = canonical_hash(after.model_dump(mode="json"))
+    return {**entry, "dataset": f"{new}@{version}", "card_sha256": sha}

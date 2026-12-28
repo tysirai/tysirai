@@ -116,6 +116,8 @@ def _same_protocol(a: Any, b: Any) -> bool:
     if a == b:
         return True
     try:
+        if {**a, "sha256": None} != {**b, "sha256": None}:  # for example another prefix graph
+            return False
         hashes = protocol_hashes(load_protocol(a["ref"]))
     except (LookupError, OSError, RuntimeError, TypeError, ValueError):  # no catalog or no record
         return False
