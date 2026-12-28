@@ -3,6 +3,7 @@
 
 from pathlib import Path
 
+import datasets
 import numpy as np
 import PIL.Image as PIL
 import pytest
@@ -37,20 +38,11 @@ def test_more_than_8_bits_is_refused(tmp_path: Path, suffix: str, dtype: type, t
     PIL.fromarray((RAMP / 255 * top).astype(dtype)).save(file)
     with pytest.raises(ImageDepthError, match=rf"^xray\.{suffix} is not .* 0 to {top:g}\)"):
         read_image(file)
-    with PIL.open(file) as image, pytest.raises(ImageDepthError, match=r"^test/7 is not an 8-bit"):
-        _read_rows(Rows(sample_id=["test/7"], image=[image]), *READ)
+    rows = datasets.Dataset.from_dict({"sample_id": ["test/7"], "image": [str(file)]})
+    with pytest.raises(ImageDepthError, match=r"^test/7 is not an 8-bit"):
+        _read_rows(rows.cast_column("image", datasets.Image()), 0, 1, 1, "image")
     with PIL.open(file) as image, pytest.raises(ImageDepthError, match=rf"xray\.{suffix} is not"):
         rgb(image)  # no name given: its file
-
-
-class Rows(dict[str, list[object]]):
-    """One batch of a dataset."""
-
-    def __getitem__(self, key: object) -> object:
-        return self if isinstance(key, slice) else super().__getitem__(key)
-
-
-READ = (0, 1, 1, "image")
 
 
 def test_masks_of_0_and_1_are_refused(tmp_path: Path) -> None:
