@@ -17,7 +17,7 @@ from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
-from tysirai.data.loaders import register_labels
+from tysirai.data.loaders import DataNotFoundError, register_labels
 from tysirai.eval.evaluator import evaluate
 from tysirai.eval.metrics.multiclass import (
     _metric,
@@ -285,7 +285,7 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
             },
             "acquire": {"access": "open", "source": "https://example.org"},
             "governance": {"access": "public", "allowed_uses": ["research"]},
-            "samples": {"id": "{path}", "media": {"image": "image"}},
+            "samples": {"id": "{path}", "media": {"image": "image", "depth": "image"}},
             "layers": {"colour": {"type": "cls.label", "scheme": "3 colours"}},
             "splits": {"test": {"size": len(rels)}},
             "variants": {
@@ -293,6 +293,7 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
                     "format": "image-folder",
                     "labels": "multiclassprotocoltest.labels",
                     "columns": {"image": "path", "colour": "colour"},
+                    "without": ["depth"],  # #907: a copy with a part of the dataset
                     "splits": {"test": rels},
                     "files": {rel: sha256_file(copy / rel) for rel in rels},
                 }
@@ -331,6 +332,11 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     lines = (run.path / "predictions" / "test.jsonl").read_text(encoding="utf-8").splitlines()
     first = json.loads(lines[0])
     assert isinstance(first["label"], int) and len(first["prediction"]) == 3
+    depth = Protocol.parse(
+        protocol(metrics, {"classes": CLASSES}) | {"inputs": {"images": "depth"}}
+    )
+    with pytest.raises(DataNotFoundError, match=r"'folder' is without \['depth'\]"):
+        evaluate(model, depth, device="cpu", store=RunStore(tmp_path / "no"), catalogs=[catalog])
     from tysirai.eval.latency import benchmark_latency  # #699: a classification protocol
 
     timed = benchmark_latency(
