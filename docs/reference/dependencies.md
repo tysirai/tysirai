@@ -22,6 +22,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [h5py](https://www.h5py.org/) | BSD-3-Clause | matlab |
 | [httpx](https://github.com/encode/httpx) | BSD-3-Clause | dev |
 | [huggingface_hub](https://github.com/huggingface/huggingface_hub) | Apache Software License; Apache-2.0 | core |
+| [ImageHash](https://github.com/JohannesBuchner/imagehash) | BSD-2-Clause | data |
 | [mcp](https://modelcontextprotocol.io) | MIT; MIT License | mcp |
 | [mlflow](https://mlflow.org) | Apache Software License | mlflow |
 | [mypy](https://www.mypy-lang.org/) | MIT | dev |
@@ -33,7 +34,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [packaging](https://github.com/pypa/packaging) | Apache-2.0 OR BSD-2-Clause | core |
 | [peft](https://github.com/huggingface/peft) | Apache; Apache Software License | peft |
 | [picklescan](https://github.com/mmaitre314/picklescan) | MIT License | core |
-| [pillow](https://python-pillow.org) | MIT-CMU | vision, seg, matlab, cxr, video, vlm, train, mcp |
+| [pillow](https://python-pillow.org) | MIT-CMU | vision, seg, matlab, cxr, video, vlm, train, data, mcp |
 | [platformdirs](https://github.com/tox-dev/platformdirs) | MIT | core |
 | [pre_commit](https://github.com/pre-commit/pre-commit) | MIT | dev |
 | [pydantic](https://github.com/pydantic/pydantic) | MIT | core |
