@@ -40,6 +40,7 @@ _INPUT_TYPES: dict[str, tuple[Port, str | None]] = {
     "features": (Tensor("B", "D", semantic="features"), None),
     "tokens": (Tensor("B", "T", dtype="int64"), None),
     "text": (Text("B", semantic="text"), None),
+    "time": (Tensor("B"), None),  # of a generative model: one time per row
 }
 
 

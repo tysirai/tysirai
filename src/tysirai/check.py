@@ -151,9 +151,9 @@ def check_training(
     with no_downloads():
         model = checks.make("model", lambda: trainer._model(read, trust_code)[0])
         if model is not None:
-            checks.ok("model", f"{read.model}, loss on {read.loss.logits}")
+            checks.ok("model", f"{read.model}, loss on {read.scored}")
         splits = [(s.dataset, s.split) for s in (*read.data.train, *read.data.val)]
-        there = _data(checks, splits, needs=[read.data.media, read.data.target])
+        there = _data(checks, splits, needs=[n for n in (read.data.media, read.data.target) if n])
         lists = checks.make("data", lambda: trainer._read_ids(read, None, None))
         if checks.failed("machine") or model is None or not there or lists is None or not each:
             checks.skip("one batch", "it needs the device, the model, the data and the batch size")
@@ -199,7 +199,9 @@ def _one_step(
             f"{g['node'] or 'the other nodes'}: {g['tensors']} tensors, {g['weights']:,} weights, "
             f"lr {g['lr']:.3g}, weight decay {g['weight_decay']:g}",
         )
-    if recipe.loss.type == "cross_entropy":  # the step read a few rows: now every label
+    if recipe.objective is not None and recipe.objective.restore is not None:
+        checks.make("restore", lambda: _restored(checks, recipe, rows, model))
+    if recipe.kind == "cross_entropy":  # the step read a few rows: now every label
         checks.make("targets", lambda: _class_targets(recipe, rows, model))
         if not checks.failed("targets"):
             checks.ok(
@@ -213,6 +215,18 @@ def _one_step(
     checks.append(Check("disk", "ok" if free > 2 * size else "fail", text))
 
 
+def _restored(checks: _Checks, recipe: Any, rows: Any, model: Any) -> None:
+    """Whether the restore node of an objective undoes the prepare node, on one row: a wrong
+    inverse would only be seen in the samples."""
+    from tysirai.train import trainer
+
+    array, name = trainer._array_spec(recipe), recipe.objective.input
+    images = trainer._images(rows[[0]][recipe.data.media], recipe, model, name, array=array)
+    error = trainer.restore_error(model.eval(), recipe, images)
+    said = f"prepare, then restore, changes the first row by {error:.2%} of its deviation"
+    checks.append(Check("restore", "ok" if error <= 0.1 else "fail", said))
+
+
 def _class_targets(recipe: Any, rows: Any, model: Any) -> None:
     """Every target of the training rows against the number of classes of the model."""
     import torch
@@ -224,7 +238,7 @@ def _class_targets(recipe: Any, rows: Any, model: Any) -> None:
         rows[[0]][recipe.data.media], recipe, model, name, array=trainer._array_spec(recipe)
     )
     with torch.no_grad():
-        scores = trainer._Scores(model.eval(), name, recipe.loss.logits)(images)
+        scores = trainer._Scores(model.eval(), name, recipe.scored)(images)
     trainer.check_class_targets(rows, recipe, scores.shape[-1])
 
 

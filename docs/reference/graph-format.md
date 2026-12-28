@@ -30,6 +30,7 @@ Unknown fields are errors. Names of inputs and nodes use letters, digits and `_`
 | `video` | `Tensor(B, T, C, H, W)`, tag `video` |
 | `tokens` | `Tensor(B, T)`, `int64` |
 | `text` | `Text(B)`, tag `text` |
+| `time` | `Tensor(B)`: one time per row, of a generative model |
 
 Packages can add types with `tysirai.core.graph.register_input_type`.
 

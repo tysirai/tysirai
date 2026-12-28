@@ -390,6 +390,9 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
     data = ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in recipe.data.train)
     length = f"{recipe.steps:,}" if recipe.steps else f"{recipe.epochs} epochs"
     size = recipe.data.resize
+    targets = "only those the decoder can read" if recipe.data.filter_targets else "all"
+    if recipe.objective is not None:
+        targets = "none"
     if isinstance(recipe.init, Pretrained):
         start = "a checkpoint through a weight map; the other weights drawn from the seed"
     else:
@@ -398,8 +401,8 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
         ("Training data", data),
         ("Start", start),
         ("Images", f"resized to {size[0]} x {size[1]}" if size else "as read"),
-        ("Targets", "only those the decoder can read" if recipe.data.filter_targets else "all"),
-        ("Loss", _code(recipe.loss.type)),
+        ("Targets", targets),
+        ("Loss", _code(recipe.objective.type if recipe.objective else recipe.kind)),
         ("Optimizer", f"{_code(o.name)}: {used}"),
         ("Schedule", f"{_code(recipe.schedule.name)}, {recipe.schedule.warmup_steps} warmup steps"),
         ("Steps", f"{length}, batch {recipe.batch_size}"),

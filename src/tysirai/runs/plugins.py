@@ -4,8 +4,9 @@ A run id has the types of the nodes and not their code, so a node that is edited
 version gives the stored scores. The record of a run therefore has the SHA-256 of the sources of
 each package that it used, and a reuse compares them. An entry has:
 
-1. `nodes` and `metrics`: the node types and metric cards of the package that the run used. A
-   class named by its import path is listed by its class name only;
+1. `nodes` and `metrics`: the node types and metric cards of the package that the run used, and
+   `objectives`, only when the training used one of the package. A class
+   named by its import path is listed by its class name only;
 2. `version`: the version of its distribution, `None` for a module without one;
 3. `sha256`: the hash of its Python files, by relative path and content.
 
@@ -51,7 +52,7 @@ def _package(module: str) -> tuple[str, Path] | None:
 def _distribution(module: str) -> str | None:
     """The distribution of `module`: the one whose entry point names it (this also finds an
     editable install), else the one that lists its top package."""
-    for group in ("tysirai.nodes", "tysirai.metrics"):
+    for group in ("tysirai.nodes", "tysirai.metrics", "tysirai.objectives"):
         for point in entry_points(group=group):
             named = point.value.partition(":")[0]
             dist = getattr(point, "dist", None)
@@ -61,9 +62,14 @@ def _distribution(module: str) -> str | None:
     return found[0] if len(set(found)) == 1 else None
 
 
-def plugins(graphs: Iterable[Graph] = (), metrics: Iterable[tuple[str, str]] = ()) -> list[Any]:
-    """One entry per package outside TysirAI that gives a node of `graphs`, or a metric of
-    `metrics` (each a protocol family and the name that the protocol uses)."""
+def plugins(
+    graphs: Iterable[Graph] = (),
+    metrics: Iterable[tuple[str, str]] = (),
+    objectives: Iterable[str] = (),
+) -> list[Any]:
+    """One entry per package outside TysirAI that gives a node of `graphs`, a metric of
+    `metrics` (each a protocol family and the name that the protocol uses), or one of the
+    training `objectives` (their names)."""
     from packaging.utils import canonicalize_name
 
     from tysirai.eval.metrics.card import card_for, package_of
@@ -79,6 +85,11 @@ def plugins(graphs: Iterable[Graph] = (), metrics: Iterable[tuple[str, str]] = (
         card = card_for(family, metric)
         module = card.scorer.partition(":")[0] if card.scorer else package_of(card)
         used.setdefault(module, {}).setdefault("metrics", set()).add(f"{card.name}@{card.version}")
+    wanted = set(objectives)
+    for point in entry_points(group="tysirai.objectives"):
+        if point.name in wanted:
+            module = point.value.partition(":")[0]
+            used.setdefault(module, {}).setdefault("objectives", set()).add(point.name)
 
     found: dict[str, dict[str, Any]] = {}
     for module, names in used.items():
@@ -97,9 +108,9 @@ def plugins(graphs: Iterable[Graph] = (), metrics: Iterable[tuple[str, str]] = (
                 "version": None if dist is None else version(dist), "sha256": sources_hash(file),
             }  # fmt: skip
         for key, values in names.items():
-            found[package][key] |= values
+            found[package].setdefault(key, set()).update(values)
     entries = [
-        {**e, "nodes": sorted(e["nodes"]), "metrics": sorted(e["metrics"])} for e in found.values()
+        {k: sorted(v) if isinstance(v, set) else v for k, v in e.items()} for e in found.values()
     ]
     return sorted(entries, key=lambda e: (e["nodes"], e["metrics"]))
 

@@ -41,7 +41,7 @@ checkpoint_every: 10000
 1. `loss.logits` names the graph output that the loss reads, as `node:port`: an inner output, not a public one. For a CTC model it is the input of its `str.CTCTokenizer` node; list the nodes with `tysirai.load(name).graph.nodes` and their bindings.
 2. `ctc` encodes the labels with the alphabet of the CTC decoder that reads `loss.logits` (class 0 is the blank). As in DTR, a model without upper-case characters reads lower-case labels, and characters outside the alphabet are dropped.
 3. `cross_entropy` reads class scores `(B, K)` and integer targets; `l1` and `mse` read one number per sample, scores `(B,)` or `(B, 1)`, and numeric targets (an age, for example); `bce` reads one logit per class `(B, K)` and, per sample, a list of K labels (multi-label, as the findings of a chest X-ray): 1 positive, 0 negative, -1 uncertain, `null` missing. A missing label is skipped; an uncertain one is skipped, or counted as 0 or 1, as `loss.uncertain` says (`ignore`, the default, `zeros` or `ones`). The loss is the binary cross-entropy averaged over the labels that count in the whole step, however the step is split over processes or `device_batch_size`.
-   These five are the losses of a recipe. A model is a `torch.nn.Module`, so another loss (a focal loss, or one from your own package) is trained in a plain PyTorch loop and the model saved with `save_pretrained`; the [plugin template](https://github.com/tysirai/examples/tree/main/plugin) of the examples does this, with a node, a metric and a protocol of its own.
+   These five are the losses of a recipe; a generative model has an `objective` instead (Section 1.8). A model is a `torch.nn.Module`, so another loss (a focal loss, or one from your own package) is trained in a plain PyTorch loop and the model saved with `save_pretrained`; the [plugin template](https://github.com/tysirai/examples/tree/main/plugin) of the examples does this, with a node, a metric and a protocol of its own.
 4. `schedule`: `constant`, `cosine` or `linear` decay to zero at the last step, after `warmup_steps` of linear warmup.
 5. `resize` is applied when the batch is made. Without it, the images of a batch must have the same size, unless the graph input accepts images of different sizes.
 6. `data.filter_targets: true` keeps only the samples whose label the CTC decoder can read: every character in its alphabet (case folded as the loss does), at most its `max_length` characters, and no more frames than the model gives (one per character, plus a blank between two equal characters). With `resize` the frames are measured on the first sample; without it, on each image size, which decodes every image. The clova STR training code filters on the first two. Without the filter, a label that cannot be aligned to the frames of the model stops the training.
@@ -209,6 +209,44 @@ optimizer:
 
 Without these two fields a recipe gives the same steps as before. Tests: `tests/unit/test_trainer_groups.py`.
 
+### 1.8 Generative models
+
+A diffusion or flow matching model has no target: the noise is drawn, added to the data, and the network is compared with it. An `objective` replaces `loss` and `data.target`:
+
+```yaml
+data: {train: [{dataset: lab/Depth@v1, split: train}], media: depth}
+objective:
+  type: flow_matching               # or ddpm, with schedule: linear | cosine and steps: 1000
+  input: images                     # the graph input that takes the data
+  time: t                           # the graph input that takes the time of each row
+  prepare: "prepare:x"              # optional: the data in the space of the model
+  output: "net:velocity"            # what the network gives
+  restore: "restore:images"         # optional: the unit of the data again
+```
+
+The graph holds the whole model, so a sample is always in the unit of the data:
+
+```yaml
+inputs: {images: image, t: time}
+nodes:
+  prepare: {type: my.ToModelSpace@1, inputs: {images: images}}
+  net: {type: my.UNet@1, inputs: {x: "prepare:x", t: t}}
+  restore: {type: my.ToDataSpace@1, inputs: {x: "prepare:x"}}
+outputs: {velocity: "net:velocity", sample: "restore:images"}
+```
+
+1. **Where the noise is added.** To the output of `prepare`, which must be a float tensor, or to the input without it. An image is uint8, so it needs a `prepare` node. The weights of `prepare` and `restore` are not trained.
+2. **`flow_matching`.** `x_t = (1 - t) x + t noise` with `t` uniform in [0, 1]; the network gives the velocity `noise - x`. The noise is at `t = 1`, as in diffusers; some papers put it at 0.
+3. **`ddpm`.** The network gives the noise that was added at the step `t`, an integer from 0 to `steps - 1`. The schedules are those of diffusers (extra `generate`): `linear` from 0.0001 to 0.02, and `cosine`.
+4. **Refused.** The network must read the time and the noisy value and nothing else: one that also reads the data without the noise would learn to copy it. So only unconditional models are trained.
+5. **Draws.** The time and the noise of a row depend on the seed, the epoch and the row number only. They do not depend on `device_batch_size`, the number of processes or a resume.
+6. **Validation.** The score of the validation rows is their mean `loss`, with the same draws after every epoch, so `select: {metric: loss}` compares the epochs on one task. A lower loss does not always mean better samples.
+7. **Check.** `--check` runs `prepare`, then `restore`, on one row, and fails when the result is more than 10 % of the deviation of the data away from it.
+8. **`generation.json`** in the saved model has the objective, the times of the data and of the noise, and the shape of a sample in the space of the model.
+9. **Own objectives.** A package adds one with an entry point of the group `tysirai.objectives`: a function or class that takes the settings and returns `(run, batch, draws) -> loss`, where `run(x, t)` runs the network and `draws` holds one random generator per row. `train.json` records the package in `plugins`.
+
+Not yet: FSDP2, a condition (a class, a text) and the moving average of the weights. The outputs of frozen nodes are not cached with an objective.
+
 ## 2. Output folder
 
 | File | Content |
@@ -217,7 +255,7 @@ Without these two fields a recipe gives the same steps as before. Tests: `tests/
 | `graph.json` | the graph of the model, with the version of each node, written when the run starts; the checkpoints are read with it (Section 3.4) |
 | `log.jsonl` | one line per step: `step`, `loss`, `lr` |
 | `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several), read with `weights_only=True` |
-| `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model` |
+| `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model`. With an `objective`, also `generation.json` (Section 1.8) |
 | `train.json` | model source, steps, framework version, environment (with the full list of `packages`), the thread settings (`threads`, Section 3), the code (`code`: git commit and `dirty`, `null` for a wheel), the packages outside TysirAI that gave a node (`plugins`, as in [`run.json`](evaluation.md), read when the last attempt started) and `attempts`: the start time, the code and the end of each attempt, with the type of an error and not its text; for a graph file, its git blob id (`graph_blob`) |
 | `attempts.jsonl` | two lines per attempt: its start (`started`, `code`) and its end (`finished`, `state`, `from_step`, `step`). `state` is `done`, `stopped` (`--stop-after`), `cancelled` (Ctrl+C, SIGTERM, SIGHUP) or `failed`, with `error`: the type, the first line and the category of the exception (Section 3.3). An attempt without an end was killed (out of memory, power loss). `--resume` prints how the last attempt ended |
 | `error.txt` | the traceback of each failed attempt; it can hold local paths, so do not publish it |

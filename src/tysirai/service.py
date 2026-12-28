@@ -1137,6 +1137,8 @@ def save_design(document: dict[str, Any], recipe: dict[str, Any]) -> dict[str, s
     except ValidationError as exc:
         problems = [f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors()]
         raise UsageError("the recipe is not valid", problems) from exc
+    if parsed.loss is None:
+        raise UsageError("recipe: the Design tab trains with a loss, not with an objective")
     logits = resolve(parsed.loss.logits, parts)  # an output of a module is that of a node inside
     node, _, port = (logits or "").partition(":")
     nodes = Graph.build(flat.to_dict()).nodes

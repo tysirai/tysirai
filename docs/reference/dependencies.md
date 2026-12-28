@@ -15,6 +15,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [ai-edge-litert](https://developers.google.com/edge/litert) | Apache Software License | tflite |
 | [av](https://pyav.basswood.io) | BSD-3-Clause | video |
 | [datasets](https://github.com/huggingface/datasets) | Apache 2.0; Apache Software License | train, data, ui |
+| [diffusers](https://github.com/huggingface/diffusers) | Apache 2.0 License; Apache Software License | generate |
 | [fastapi](https://github.com/fastapi/fastapi) | MIT | api, ui |
 | [fiftyone](https://github.com/voxel51/fiftyone) | Apache; Apache Software License | ui |
 | [filelock](https://github.com/tox-dev/filelock) | MIT | core |

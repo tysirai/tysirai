@@ -39,6 +39,12 @@ part of the graph and the rows are not augmented):
 
     freeze: [backbone]
 
+A generative model, whose `objective` replaces `loss` and `data.target`
+(`tysirai.train.objectives`):
+
+    objective: {type: flow_matching, input: images, time: t, output: "net:velocity",
+                prepare: "prepare:x", restore: "restore:images"}
+
 (*) A relative `ids` file, or graph file, is read from the current folder as before; when it
 is not there, from the folder of the recipe file (a recipe shipped in a pack with its graphs
 and split files). For the graph `model`, only a name that starts with `./` or `../` is looked
@@ -180,15 +186,23 @@ class Select(_Strict):
     earlier epoch."""
 
     metric: Literal[
-        "accuracy", "precision", "recall", "f1", "specificity", "f1_macro", "mae", "auroc_mean"
+        "accuracy",
+        "precision",
+        "recall",
+        "f1",
+        "specificity",
+        "f1_macro",
+        "mae",
+        "auroc_mean",
+        "loss",
     ]
     mode: Literal["max", "min"] = "max"
-    """`min` by default for `mae`, an error."""
+    """`min` by default for `mae`, an error, and for `loss`, the score of an `objective`."""
 
     @model_validator(mode="before")
     @classmethod
     def _error_is_minimized(cls, data: Any) -> Any:
-        if isinstance(data, dict) and data.get("metric") == "mae" and "mode" not in data:
+        if isinstance(data, dict) and data.get("metric") in ("mae", "loss") and "mode" not in data:
             return {**data, "mode": "min"}
         return data
 
@@ -196,7 +210,8 @@ class Select(_Strict):
 class Data(_Strict):
     train: list[TrainSplit] = Field(min_length=1)
     media: str = "image"
-    target: str = "text"
+    target: str | None = "text"
+    """None with an `objective`, which has no target."""
     resize: tuple[Annotated[int, Field(gt=0)], Annotated[int, Field(gt=0)]] | None = None
     val_on_test: bool = False
     """Allow a `val` split that is the test part of a benchmark of the catalog; the recipe,
@@ -221,6 +236,50 @@ class Loss(_Strict):
     uncertain: Literal["ignore", "zeros", "ones"] | None = None
     """For `bce`: how an uncertain label (-1, as in CheXpert) counts: skipped (`ignore`, the
     default), as a negative (`zeros`) or as a positive (`ones`). A missing label is skipped."""
+
+
+class Objective(_Strict):
+    """What a generative model is trained with instead of a `loss`: noise is added to the data,
+    and the network is compared with what the objective wants (`tysirai.train.objectives`). The
+    other fields are the settings of the `type`, for example `schedule` and `steps` of `ddpm`."""
+
+    model_config = ConfigDict(extra="allow", allow_inf_nan=False)
+
+    type: str
+    input: str
+    """The graph input that takes the data."""
+    time: str
+    """The graph input that takes the time of each row."""
+    output: str
+    """The output of the network, as `node:port`."""
+    prepare: str | None = None
+    """The `node:port` that holds the data in the space of the model (scaled to [-1, 1], for
+    example): the noise is added to it. Without it, to the input. Its nodes are not trained."""
+    restore: str | None = None
+    """The `node:port` that gives the unit of the data back, from the value of `prepare`."""
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        return dict(self.model_extra or {})
+
+    @property
+    def clean(self) -> str:
+        """The value that the noise is added to."""
+        return self.prepare or self.input
+
+    @model_validator(mode="after")
+    def _check(self) -> Objective:
+        from tysirai.train.objectives import OBJECTIVES, make_objective
+
+        for name in ("output", "prepare", "restore"):
+            ref = getattr(self, name)
+            if ref is not None and ":" not in ref:
+                raise ValueError(f"objective.{name}: expected 'node:port', got {ref!r}")
+        if self.restore is not None and self.prepare is None:
+            raise ValueError("objective.restore is the inverse of prepare, which is not given")
+        if self.type in OBJECTIVES:  # one of a package is made when the training starts
+            make_objective(self.type, self.settings)
+        return self
 
 
 class ParamGroup(_Strict):
@@ -367,7 +426,9 @@ class Recipe(_Strict):
     model: str
     init: Literal["scratch", "loaded"] | Pretrained = "scratch"
     data: Data
-    loss: Loss
+    loss: Loss | None = None
+    objective: Objective | None = None
+    """In place of `loss` and `data.target`, for a generative model."""
     optimizer: Optimizer
     schedule: Schedule = Schedule()
     steps: int | None = Field(default=None, gt=0)
@@ -398,19 +459,56 @@ class Recipe(_Strict):
     training row and cached (`TYSIRAI_CACHE/features/`)."""
     adapter: Adapter | None = None
 
+    @property
+    def kind(self) -> str:
+        """The type of the loss, or `objective`."""
+        return "objective" if self.loss is None else self.loss.type
+
+    @property
+    def scored(self) -> str:
+        """The graph output (`node:port`) that the loss or the objective reads."""
+        if self.loss is not None:
+            return self.loss.logits
+        assert self.objective is not None  # one of the two is given
+        return self.objective.output
+
+    @property
+    def read_outputs(self) -> list[str]:
+        """Every graph output that the training reads."""
+        o = self.objective
+        refs = [self.scored] if o is None else [self.scored, o.prepare, o.restore]
+        return [r for r in refs if r is not None]
+
+    @model_validator(mode="after")
+    def _one_goal(self) -> Recipe:
+        if (self.loss is None) == (self.objective is None):
+            raise ValueError("give loss or objective, one of the two")
+        if self.objective is None:
+            if self.data.target is None:
+                raise ValueError("data.target: the loss needs a target column")
+            return self
+        if "target" in self.data.model_fields_set and self.data.target is not None:
+            raise ValueError("data.target: an objective has no target")
+        self.data.target = None
+        if self.data.filter_targets:
+            raise ValueError("data.filter_targets: an objective has no target")
+        if self.select is not None and self.select.metric != "loss":
+            raise ValueError("select.metric: the validation of an objective gives its loss only")
+        return self
+
     @model_validator(mode="after")
     def _check_logits(self) -> Recipe:
-        if ":" not in self.loss.logits:
+        if self.loss is not None and ":" not in self.loss.logits:
             raise ValueError(f"loss.logits: expected 'node:port', got {self.loss.logits!r}")
         if (self.steps is None) == (self.epochs is None):
             raise ValueError("give steps or epochs, not both")
         if self.select is not None and not self.data.val:
             raise ValueError("select needs validation splits (data.val)")
-        if self.data.val and self.loss.type == "ctc":
+        if self.data.val and self.kind == "ctc":
             raise ValueError("validation scores classes or values: not with a ctc loss")
-        if self.loss.uncertain is not None and self.loss.type != "bce":
+        if self.loss is not None and self.loss.uncertain is not None and self.kind != "bce":
             raise ValueError("loss.uncertain is for the bce loss only")
-        if self.select is not None:
+        if self.select is not None and self.loss is not None:
             fits = {"mae": ("l1", "mse"), "auroc_mean": ("bce",)}
             if self.loss.type not in fits.get(self.select.metric, ("cross_entropy",)):
                 raise ValueError(

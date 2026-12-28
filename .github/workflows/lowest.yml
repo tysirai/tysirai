@@ -23,6 +23,7 @@ jobs:
       EXTRAS: >-
         --extra vision --extra data --extra text --extra vlm --extra report --extra face
         --extra seg --extra cxr --extra tracking --extra video --extra mcp --extra api --extra onnx
+        --extra generate
       CPU_INDEX: https://download.pytorch.org/whl/cpu
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

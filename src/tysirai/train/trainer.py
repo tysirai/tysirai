@@ -80,8 +80,10 @@ from tysirai.data.images import rgb
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
 from tysirai.train.losses import counted, make_loss, target_filter
+from tysirai.train.objectives import make_objective
 from tysirai.train.recipe import (
     Adapter,
+    Objective,
     Pretrained,
     Recipe,
     TrainSplit,
@@ -282,7 +284,10 @@ def _train(
         model, blob = _model(
             recipe, trust_code, pretrained=not restoring or recipe.adapter is not None
         )
-    outside = plugins([model.graph]) if main else []  # now: the sources may change meanwhile
+    own = [] if recipe.objective is None else [recipe.objective.type]
+    outside = (
+        plugins([model.graph], objectives=own) if main else []
+    )  # now: the sources may change meanwhile
     drawn_file = out / "init_drawn.json"  # kept for train.json, also across a resume
     if main and not restoring:
         drawn_file.unlink(missing_ok=True)  # the counts of an earlier failed attempt
@@ -314,7 +319,7 @@ def _train(
     _check_ids(out / "ids.json", ids, restoring, main)
     if data is not None and main:  # no name to record for the leak check, also after a resume
         (out / "data-in-code").touch()
-    (input_name,) = _single_input(model)
+    (input_name,) = _single_input(model, recipe.objective)
     rows = data if data is not None else _data(recipe.data.train, recipe, lists)
     checked = val_data
     if checked is None and recipe.data.val:
@@ -354,8 +359,12 @@ def _train(
     if batches_per_epoch == 0:
         raise TrainingError(f"{len(rows)} samples: fewer than one batch of {recipe.batch_size}")
     total = recipe.steps or batches_per_epoch * (recipe.epochs or 0)
-    kind, uncertain = recipe.loss.type, recipe.loss.uncertain
-    loss_fn = make_loss(kind, model, recipe.loss.logits, uncertain)
+    kind = recipe.kind
+    uncertain = None if recipe.loss is None else recipe.loss.uncertain
+    loss_fn = None if recipe.loss is None else make_loss(kind, model, recipe.scored, uncertain)
+    if fsdp and recipe.objective is not None:
+        # shortcut: not tested with sharded weights; add it when a pack needs both
+        raise TrainingError("objective: not with FSDP2 yet; train with DDP")
     if fsdp and (recipe.optimizer.groups or recipe.optimizer.no_decay):
         # shortcut: not tested with the sharded optimizer state; add it when a pack needs both
         raise TrainingError("optimizer.groups and no_decay: not with FSDP2 yet; train with DDP")
@@ -363,10 +372,13 @@ def _train(
     lr_factor = _lr_factor(recipe, total)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
     # the wrapped module returns the loss scores, so DDP averages the gradients of the step
+    # (of an objective: the loss itself)
     wrapped: torch.nn.Module = (
-        _Scores(model, input_name, recipe.loss.logits)
+        _Noisy(model, recipe)
+        if recipe.objective is not None
+        else _Scores(model, input_name, recipe.scored)
         if features is None
-        else _Rest(model, rest, recipe.loss.logits)
+        else _Rest(model, rest, recipe.scored)
     )
     model, optimizer, schedule = accelerator.prepare(wrapped, optimizer, schedule)
     inner: GraphModel = accelerator.unwrap_model(model).model
@@ -499,7 +511,7 @@ def _train(
     try:
         with opened as lines, kept_signals() as asked:
             while step < end:
-                _, picked, mine = rows_of(step)
+                epoch, picked, mine = rows_of(step)
                 if kind == "bce":  # every process knows the whole step: no exchange needed
                     step_labels = (
                         [labels[i] for i in picked.tolist()]
@@ -515,18 +527,20 @@ def _train(
                         images = _to(cpu_images, accelerator.device)
                     else:  # the outputs of the frozen nodes, read from the cache
                         images = {r: t[few].to(accelerator.device) for r, t in features.items()}
+                    # an objective draws the times and the noise of these rows itself
+                    given = (images,) if loss_fn is not None else (images, few, epoch)
                     last_part = start + device_batch >= share
                     # the gradients are averaged over the processes once, at the last batch
                     with contextlib.ExitStack() as syncing:
                         if not last_part:
                             syncing.enter_context(accelerator.no_sync(model))
                         with accelerator.autocast():
-                            targets = batch[recipe.data.target]
-                            scores = model(images)
+                            scores = model(*given)
                             if unchecked:  # every label, once, before a wrong one stops the run
                                 unchecked = False
                                 check_class_targets(rows, recipe, scores.shape[-1])
-                            loss = loss_fn(scores, targets)
+                            targets = None if loss_fn is None else batch[recipe.data.target]
+                            loss = scores if loss_fn is None else loss_fn(scores, targets)
                             if kind != "bce":  # every sample counts: equal parts
                                 loss = loss / micro
                             else:  # weighted by its share of the counted labels of the step, times
@@ -544,7 +558,7 @@ def _train(
                 stopping = ending > 0
                 if not math.isfinite(value):  # raised before the step: the weights are kept
                     with accelerator.autocast():  # the last batch again, a check after each node
-                        where = _not_finite_node(inner, functools.partial(model, images))
+                        where = _not_finite_node(inner, functools.partial(model, *given))
                     found = (
                         f"node {where} gave the first value that is not finite"
                         if where is not None
@@ -648,6 +662,12 @@ def _train(
         folder = _finish(
             out, inner, recipe, accelerator.device, blob, total, outside, selected, groups
         )
+        if recipe.objective is not None:
+            few = _to(
+                _images(rows[[0]][recipe.data.media], recipe, inner, input_name, array=array),
+                accelerator.device,
+            )
+            _record_generation(folder, _Noisy(inner, recipe), few)
         if not (out / "data-in-code").exists():
             _record_training(folder, recipe, out)
         accelerator.wait_for_everyone()
@@ -723,7 +743,7 @@ def check_class_targets(rows: Any, recipe: Recipe, classes: int) -> None:
             where = f"sample {ids[i]!r}" if ids is not None else f"training row {i}"
             raise TrainingError(
                 f"{where}: {recipe.data.target} {value!r} does not fit the cross_entropy loss: "
-                f"{recipe.loss.logits} has {classes} classes, so the labels are 0 to {classes - 1}"
+                f"{recipe.scored} has {classes} classes, so the labels are 0 to {classes - 1}"
             )
 
 
@@ -736,6 +756,84 @@ class _Scores(torch.nn.Module):
 
     def forward(self, images: Any) -> Any:
         return self.model.executor.run({self.input_name: images})["values"][self.logits]
+
+
+def _upstream(model: GraphModel, ref: str, cut: str | None = None) -> tuple[set[str], set[str]]:
+    """The nodes that `ref` needs, and the graph inputs (and `cut`) that they read; the search
+    stops at the value `cut`."""
+    nodes, read, todo = set[str](), set[str](), [ref]
+    while todo:
+        at = todo.pop()
+        if at == cut or ":" not in at:
+            read.add(at)
+        elif (name := at.partition(":")[0]) not in nodes:
+            nodes.add(name)
+            todo += model.graph.nodes[name].inputs.values()
+    return nodes, read
+
+
+def _parts(model: GraphModel, o: Objective) -> tuple[list[str], list[str]]:
+    """The nodes before the noise is added, and those of the network, in their order. A graph
+    whose network sees the data without the noise is refused: its loss would mean nothing."""
+    inputs = sorted(model.document.inputs)
+    if inputs != sorted([o.input, o.time]):
+        raise TrainingError(
+            f"objective: the graph inputs must be {o.input!r} and {o.time!r}, got {inputs}"
+        )
+    before, read = _upstream(model, o.clean) if o.prepare is not None else (set(), {o.input})
+    if read != {o.input}:
+        raise TrainingError(f"objective.prepare: {o.clean} must read {o.input!r} only")
+    net, read = _upstream(model, o.output, o.clean)
+    if read != {o.clean, o.time}:
+        raise TrainingError(
+            f"objective.output: {o.output} must read the noisy value of {o.clean!r} and the time "
+            f"{o.time!r}, and nothing else; it reads {sorted(read)}"
+        )
+    if o.restore is not None and _upstream(model, o.restore, o.clean)[1] != {o.clean}:
+        raise TrainingError(f"objective.restore: {o.restore} must read {o.clean!r} only")
+    return [n for n in model.graph.order if n in before], [n for n in model.graph.order if n in net]
+
+
+def _draws(seed: int, epoch: int, rows: list[int], tag: int) -> list[torch.Generator]:
+    """One generator per row. The tag (1 in training, 2 in validation) keeps the draws apart from
+    those of the augmentation and of the other tag."""
+    key = [np.random.SeedSequence([seed, row, epoch, tag]) for row in rows]
+    return [torch.Generator().manual_seed(int(k.generate_state(1, np.uint64)[0])) for k in key]
+
+
+class _Noisy(torch.nn.Module):
+    """The loss of an objective on a batch: the module that DDP wraps."""
+
+    def __init__(self, model: GraphModel, recipe: Recipe) -> None:
+        super().__init__()
+        assert recipe.objective is not None
+        self.model, self.seed, self.spec = model, recipe.seed, recipe.objective
+        self.objective = make_objective(self.spec.type, self.spec.settings)
+        self.before, self.net = _parts(model, self.spec)
+
+    def clean(self, images: Any) -> torch.Tensor:
+        """The batch in the space of the model."""
+        values: dict[str, Any] = {self.spec.input: images}
+        with torch.no_grad():
+            for name in self.before:
+                self.model.executor.step(name, values)
+        x = values[self.spec.clean]
+        if not isinstance(x, torch.Tensor) or not x.is_floating_point():
+            got = x.dtype if isinstance(x, torch.Tensor) else type(x).__name__
+            raise TrainingError(
+                f"objective: noise is added to one float tensor, but {self.spec.clean!r} is {got}; "
+                "scale the data in a node and name its output in objective.prepare"
+            )
+        return x
+
+    def forward(self, images: Any, rows: list[int], epoch: int, tag: int = 1) -> Any:
+        def run(x: torch.Tensor, t: torch.Tensor) -> Any:
+            values: dict[str, Any] = {self.spec.clean: x, self.spec.time: t}
+            for name in self.net:
+                self.model.executor.step(name, values)
+            return values[self.spec.output]
+
+        return self.objective(run, self.clean(images), _draws(self.seed, epoch, rows, tag))
 
 
 class _Rest(torch.nn.Module):
@@ -833,6 +931,8 @@ def _prefix(
 ) -> tuple[list[str], list[str]] | str:
     """The outputs of the frozen nodes that the other nodes read, and the other nodes in their
     order; or why the outputs of the frozen nodes cannot be cached."""
+    if recipe.objective is not None:
+        return "an objective changes the input of the network in each step"
     if recipe.data.augment is not None:
         return "the training rows are augmented"
     graph = model.graph
@@ -848,7 +948,7 @@ def _prefix(
                 return f"the trained node {name!r} reads the input {ref!r}"
             if ref.partition(":")[0] in frozen and ref not in boundary:
                 boundary.append(ref)
-    if recipe.loss.logits.partition(":")[0] in frozen or not boundary:
+    if recipe.scored.partition(":")[0] in frozen or not boundary:
         return "no trained node lies between the frozen nodes and the loss"
     return boundary, rest
 
@@ -1038,7 +1138,7 @@ def _plain(model: GraphModel, recipe: Recipe, weights: dict[str, Any]) -> GraphM
     """An unsharded copy of the training model `model` (its executor also returns the loss
     scores), with the whole `weights`."""
     plain = GraphModel(model.document)
-    plain.executor = Executor(plain.graph, extra_outputs=[recipe.loss.logits])
+    plain.executor = Executor(plain.graph, extra_outputs=recipe.read_outputs)
     plain.load_state_dict(weights)
     return plain
 
@@ -1071,11 +1171,15 @@ def _model(
         from tysirai.api import load
 
         model = load(recipe.model, trust_code=trust_code)
-    node, _, port = recipe.loss.logits.partition(":")
-    if node not in model.graph.nodes or port not in model.graph.nodes[node].outputs:
-        raise TrainingError(f"loss.logits: the graph has no output {recipe.loss.logits!r}")
+    for ref in recipe.read_outputs:
+        node, _, port = ref.partition(":")
+        if node not in model.graph.nodes or port not in model.graph.nodes[node].outputs:
+            where = "loss.logits" if recipe.objective is None else "objective"
+            raise TrainingError(f"{where}: the graph has no output {ref!r}")
+    if recipe.objective is not None:
+        _parts(model, recipe.objective)  # refused before the weights are drawn
     torch.manual_seed(recipe.seed)
-    trained = Executor(model.graph, extra_outputs=[recipe.loss.logits])  # new random weights
+    trained = Executor(model.graph, extra_outputs=recipe.read_outputs)  # new random weights
     if recipe.init == "loaded":
         _copy_nodes(model.executor, trained)
     elif isinstance(recipe.init, Pretrained) and pretrained:
@@ -1139,7 +1243,7 @@ def _filter_targets(
 
     def fits(target: str, frames: int) -> bool:
         if frames not in checks:
-            checks[frames] = target_filter(recipe.loss.type, model, recipe.loss.logits, frames)
+            checks[frames] = target_filter(recipe.kind, model, recipe.scored, frames)
         return checks[frames](target)
 
     seen: dict[tuple[int, ...], int] = {}
@@ -1149,7 +1253,7 @@ def _filter_targets(
         shape = tuple(images[0].shape)
         if shape not in seen:
             with torch.no_grad():
-                out = model.executor.run({input_name: images})["values"][recipe.loss.logits]
+                out = model.executor.run({input_name: images})["values"][recipe.scored]
             seen[shape] = int(out.shape[1])
         return seen[shape]
 
@@ -1163,8 +1267,10 @@ def _filter_targets(
     )
 
 
-def _single_input(model: GraphModel) -> list[str]:
+def _single_input(model: GraphModel, objective: Objective | None = None) -> list[str]:
     names = list(model.document.inputs)
+    if objective is not None:  # `_parts` checked the two inputs
+        return [objective.input]
     if len(names) != 1:
         raise TrainingError(f"training feeds one graph input; the graph has {names}")
     return names
@@ -1271,12 +1377,16 @@ def _validate(
     with the binary metrics (two classes) or `accuracy` and `f1_macro`; for `l1` and `mse`,
     the MAE of the values; for `bce`, `auroc_mean` and the AUROC of each class (`auroc_<k>`,
     by class index), on the labels 0 and 1."""
+    if recipe.objective is not None:
+        return _validate_objective(
+            model, rows, recipe, input_name, accelerator, batch_size or recipe.batch_size, array
+        )
     from tysirai.eval.metrics.classification import multiclass_metrics, score_binary
     from tysirai.eval.metrics.regression import mae
     from tysirai.train.losses import values
 
-    regression = recipe.loss.type in ("l1", "mse")
-    multilabel = recipe.loss.type == "bce"
+    regression = recipe.kind in ("l1", "mse")
+    multilabel = recipe.kind == "bce"
     predicted: list[Any] = []
     truth: list[Any] = []  # read with the predictions: a custom transform needs whole rows
     classes = 0
@@ -1298,7 +1408,7 @@ def _validate(
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
                     logits = model.executor.run({input_name: inputs})["values"]
-                scores = logits[recipe.loss.logits]
+                scores = logits[recipe.scored]
                 if regression:
                     predicted += values(scores).tolist()
                 elif multilabel:
@@ -1324,6 +1434,36 @@ def _validate(
     names = ["accuracy", "precision", "recall", "f1", "specificity"]
     binary = score_binary([*predicted], labels, metrics=names)
     return {"n": binary.n, **binary.values}
+
+
+def _validate_objective(
+    model: GraphModel,
+    rows: Any,
+    recipe: Recipe,
+    input_name: str,
+    accelerator: Any,
+    size: int,
+    array: ArraySpec | None,
+) -> dict[str, Any]:
+    """The mean loss of an objective on the validation rows. Each row keeps its time and its
+    noise, so the epochs are compared on the same task."""
+    noisy, total = _Noisy(model, recipe), 0.0
+    model.eval()
+    try:
+        with torch.no_grad():
+            for start in range(0, len(rows), size):
+                few = list(range(start, min(start + size, len(rows))))
+                batch = rows[few]
+                images = _images(
+                    batch[recipe.data.media], recipe, model, input_name,
+                    names=batch.get("sample_id"), array=array,
+                )  # fmt: skip
+                with accelerator.autocast():
+                    loss = noisy(_to(images, accelerator.device), few, 0, tag=2)
+                total += float(loss) * len(few)
+    finally:
+        model.train()
+    return {"n": len(rows), "loss": total / len(rows)}
 
 
 def _best(val_log: Path, recipe: Recipe) -> dict[str, Any]:
@@ -1657,6 +1797,40 @@ def _cut_log(log: Path, step: int) -> None:
     tmp = log.with_name(log.name + ".tmp")
     tmp.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n")
     os.replace(tmp, log)  # the log is replaced whole or not at all
+
+
+def restore_error(model: GraphModel, recipe: Recipe, images: Any) -> float:
+    """How far `objective.restore` is from giving the data back after `objective.prepare`: the
+    root mean square of the difference, over the standard deviation of the data."""
+    noisy = _Noisy(model, recipe)
+    assert noisy.spec.restore is not None
+    values: dict[str, Any] = {noisy.spec.clean: noisy.clean(images)}
+    nodes, _ = _upstream(model, noisy.spec.restore, noisy.spec.clean)
+    with torch.no_grad():
+        for name in model.executor.order:
+            if name in nodes:
+                model.executor.step(name, values)
+    back, data = values[noisy.spec.restore].double(), images.double()
+    if back.shape != data.shape:
+        raise TrainingError(
+            f"objective.restore gives {tuple(back.shape)} for data of {tuple(data.shape)}"
+        )
+    size = float(data.square().mean().sqrt())
+    error = float((back - data).square().mean().sqrt())
+    return error / max(float(data.std()), 1e-3 * size, 1e-6)
+
+
+def _record_generation(folder: Path, noisy: _Noisy, images: Any) -> None:
+    """Write `generation.json` beside the model: what a sampler must know of its training."""
+    o = noisy.spec
+    record = {
+        "schema": "generation/1",
+        "objective": o.model_dump(mode="json"),
+        "times": getattr(noisy.objective, "times", None),
+        "shape": list(noisy.clean(images).shape[1:]),
+    }
+    text = json.dumps(record, indent=2) + "\n"
+    (folder / "generation.json").write_text(text, encoding="utf-8")
 
 
 def _record_training(folder: Path, recipe: Recipe, out: Path) -> None:
