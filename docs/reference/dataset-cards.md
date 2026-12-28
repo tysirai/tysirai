@@ -23,7 +23,7 @@ A catalog is a folder with one sub-folder per dataset, named after the dataset:
 | `samples` | `id`, the rule of the stable `sample_id` (for example `{split}/{row}`), `media`, the media names and their data types, and an optional `cluster`: the `unit` whose samples are not independent (`patient`, `subject`, `slide`, `image`) and a `pattern`, a regular expression searched in the `sample_id` whose first group (or whole match) is the cluster id, for example `([0-9]+)_[0-9]+\.png$` for the patient of an NIH image; when the `sample_id` does not name the unit, the file `clusters.tsv` gives it (Section 8). Board intervals resample whole clusters ([leaderboards](leaderboards.md), Section 4). |
 | `layers` | One entry per kind of label: `level` (`sample`, `instance`, ...), semantic `type` (for example `text.labels`), `scheme` (what was annotated and how), `coverage` (share of samples with the label), `sensitive`. |
 | `splits` | One entry per split: `size` (number of samples), `official` (defined by the authors) and an optional `note`. |
-| `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format` (`parquet`, `image-folder`, `records`), `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file), or a `manifest` that lists them (Section 5). |
+| `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format` (`parquet`, `image-folder`, `records`), `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file), or a `manifest` that lists them (Section 5). An optional `maker` writes these files from the official release (Section 9). |
 | `notes` | Facts a user should know, such as a fix applied when reading, a quirk of a copy, or terms of the authors: one line each (optional). |
 
 The checks report every problem with its field path. Besides the types and the closed values
@@ -230,3 +230,47 @@ test/1	camelyon16_test_029
 2. It lists every sample of the splits that a board resamples; a build stops at a sample that is not
    listed. The other splits can be left out.
 3. A card has `samples.cluster` or `clusters.tsv`, not both.
+
+## 9. Makers
+
+Some datasets are released in a form that the loaders do not read, for example an archive of raw
+records. The variant then names a maker, which writes its files from the official release:
+
+```yaml
+variants:
+  release:
+    format: image-folder
+    labels: cifar.name
+    columns: {image: path, label: label}
+    manifest: {path: manifests/release.tsv, sha256: <SHA-256 of the manifest>}
+    maker:
+      name: cifar.binary
+      settings:
+        archive: cifar-10-binary.tar.gz
+        parts: [data_batch_1.bin, ..., test_batch.bin]   # in the order of the samples
+      sources:
+        cifar-10-binary.tar.gz: <SHA-256 of the official file>
+```
+
+1. It is optional. A dataset that loads in its official form has none.
+2. The maker is a function that TysirAI or a pack registers with
+   `tysirai.data.makers.register_maker`. A card names it and never carries code.
+3. The user downloads the official files, under their terms. A maker downloads nothing. The files
+   are checked against `sources` before they are read.
+4. A maker writes the same bytes on every machine, so its files are checked against the SHA-256 of
+   the variant like any other copy. It writes raw pixels or copies files; the output of a compressor
+   changes with its version.
+5. A `sample_id` names one sample, so the samples come in the same order as in the other variants of
+   the card. A variant in another order belongs to a new version of the card.
+6. It starts from the official release, not from a copy of another pipeline, and it does not crop
+   faces, which is a node of the graph.
+
+```python
+from tysirai.data.makers import make_variant
+
+make_variant("org/name@v1", "release", source="downloads", out="data/name")
+```
+
+The folder `out` must be new. The copy is added to the local registry, and nothing is left in `out`
+after an error. A card without a maker keeps the hash that it had before the field existed, so the
+ids of its runs do not change.
