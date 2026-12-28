@@ -16,7 +16,7 @@ import pytest
 import torch
 
 import tysirai.packs.age  # noqa: F401  (the age.real tag)
-from tysirai.core.model import GraphModel
+from tysirai.core.model import GraphModel, IntegrityError
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
@@ -73,6 +73,61 @@ def test_run_equals_eager(root: Path) -> None:
     assert result["results"] == [{"file": "a.png", "outputs": {"score": eager["score"].tolist()}}]
     assert result["results"][0]["outputs"]["score"] == pytest.approx([10.0])
     assert result["model"].startswith("file://")
+
+
+def _save(folder: Path, scale: float) -> None:
+    model = GraphModel({**GRAPH, "task": "facial-age-estimation"})
+    with torch.no_grad():
+        model.executor.node("m").scale.fill_(scale)
+    model.save_pretrained(folder)
+
+
+def _score(result: dict[str, Any]) -> float:
+    return result["results"][0]["outputs"]["score"][0]
+
+
+def test_a_local_model_saved_again_is_loaded_again(root: Path) -> None:
+    from tysirai.models.cards import make_card
+
+    tools, name = Tools([root]), model_name(root)
+    loaded = tools._model(name)
+    first = tools.run(name, ["a.png"])
+    assert tools._model(name) is loaded  # an unchanged folder is loaded once
+    _save(root / "model", 1.0)
+    second = tools.run(name, ["a.png"])
+    assert (_score(first), _score(second)) == pytest.approx((10.0, 20.0))
+    digests = [r["provenance"]["metadata_sha256"] for r in (first, second)]
+    assert digests[0] != digests[1]
+    assert digests[1] == hashlib.sha256((root / "model/tysirai.json").read_bytes()).hexdigest()
+    held = loaded[0](images=service.read_image(root / "a.png"))  # a call that has the old model
+    assert held["score"].tolist() == pytest.approx([10.0])
+    licenses = {"code": "Apache-2.0", "weights": "MIT", "training_data": "unknown"}
+    folder = root / "model"
+    make_card(folder, name="tysirai/toy", version="v1", licenses=licenses).save(folder)
+    assert tools.run(name, ["a.png"])["provenance"]["licenses"]["weights"] == "MIT"
+    weights = folder / "model.safetensors"
+    weights.write_bytes(weights.read_bytes()[:-4] + b"\0\0\0\0")  # a save that is not complete
+    with pytest.raises(IntegrityError, match="does not match"):
+        tools.run(name, ["a.png"])
+
+
+def test_only_the_last_models_used_stay_loaded(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import tysirai.mcp_server as server
+
+    monkeypatch.setattr(server, "MAX_MODELS", 2)
+    names = {}
+    for i in range(4):
+        _save(root / f"m{i}", float(i))
+        names[i] = f"file://{(root / f'm{i}').as_posix()}"
+    tools = Tools([root])
+    server.model_tool(tools, names[0])
+    stack = tools.compose(document=STACK, slots={"scorer": model_name(root)})["model"]
+    for i in (1, 2, 1, 3):
+        assert _score(tools.run(names[i], ["a.png"])) == pytest.approx(20.0 * i)
+    # the exposed model and the stack are kept beside the two last ones used
+    assert set(tools._models) == {names[0], stack, names[1], names[3]}
+    assert set(tools._files) == {names[0], names[1], names[3]}
+    assert _score(tools.run(names[2], ["a.png"])) == pytest.approx(40.0)  # loaded again
 
 
 def test_run_reads_a_file_as_an_evaluation_does(root: Path) -> None:
