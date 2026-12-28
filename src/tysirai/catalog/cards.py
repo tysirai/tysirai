@@ -69,6 +69,7 @@ __all__ = [
 
 CARD_FILE = "card.yaml"
 CLUSTER_FILE = "clusters.tsv"
+OVERLAP_FOLDER = "overlaps"
 DATASET_CARD_SCHEMA: Literal["dataset-card/2"] = "dataset-card/2"
 """`dataset-card/2` adds the manifest of a variant; a `dataset-card/1` card is read as `/2`."""
 MANIFEST_HEADER = "split\tpath\tsha256"
@@ -381,6 +382,7 @@ class DatasetCard(_Strict):
     notes: list[Line] = Field(default_factory=list)
     """Facts a user should know (fixes, quirks of a copy, terms), one line each."""
     _clusters: ClusterList | None = PrivateAttr(default=None)
+    _overlap_reports: list[Path] = PrivateAttr(default_factory=list)
 
     @model_validator(mode="after")
     def _check(self) -> DatasetCard:
@@ -418,6 +420,11 @@ class DatasetCard(_Strict):
     def cluster(self) -> Cluster | ClusterList | None:
         """The unit whose samples are not independent, from the card or `clusters.tsv`."""
         return self.samples.cluster or self._clusters
+
+    @property
+    def overlap_reports(self) -> list[Path]:
+        """The files of `overlaps` beside the card, read by the leak check of an evaluation."""
+        return self._overlap_reports
 
     @property
     def short_name(self) -> str:
@@ -460,6 +467,7 @@ class DatasetCard(_Strict):
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise CardError([f"cannot read the card: {exc}"], str(path)) from None
         card = cls.parse(data, source=str(path), folder=path.parent)
+        card._overlap_reports = sorted((path.parent / OVERLAP_FOLDER).glob("*.json"))
         listed = path.with_name(CLUSTER_FILE)
         if listed.is_file():
             if card.samples.cluster is not None:

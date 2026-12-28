@@ -108,6 +108,15 @@ the `val` splits of a probe), `leak_check` is `selected`: the score is not a tes
 board shows the overlap of such a run as unknown. A record written by v0.1.7 or earlier does not
 name these splits.
 
+When the model was trained on another dataset, a reviewed overlap report
+([data](data.md), section 7) says which test images are also in its training data. `leak_check`
+then has an `overlap`: `samples`, the scored samples that are in the training data, `of`, the
+scored samples, `without`, the scores without them, and `reports`, the files used with their
+SHA-256. The status stays `unknown`, as a search that finds nothing is not a proof. The scores of
+the run, its id and its place on a board do not change. A run that is already in the store keeps
+its record: a report added later counts in new runs only. A model card needs the benchmark and
+part of its training data, and a part of a split chosen by an ids file is not compared.
+
 During an evaluation, each tensor that goes into or out of a node is checked against the port
 the node declares: its rank (a `...` stands for any number of dimensions) and the family of its
 dtype (float, integer, bool), not its width, so a half precision run fits a `float32` port. A

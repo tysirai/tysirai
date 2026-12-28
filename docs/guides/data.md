@@ -198,6 +198,15 @@ report["pairs"]  # [{"left": ..., "right": ..., "level": 2, "distance": 3}, ...]
    X-rays and brain slices of different patients can be close, so a control matters most there.
 4. The report has ids and distances and no pixels. No pair found is not a proof that there is none.
 
+An evaluation reads the report when it is in the folder `overlaps` beside the card of the test
+dataset, `<catalog>/datasets/<name>/overlaps/<any name>.json`:
+
+1. Give the test split as the left one and the training split as the right one.
+2. Look at the pairs, remove the wrong ones from `pairs`, then set `reviewed` to `true`. A report
+   that is not reviewed is named in the output and changes nothing.
+3. A report made for another version of one of the two datasets is refused: it is named and not used.
+4. What the run then records is in the [evaluation guide](evaluation.md), section 1.
+
 Measured with the default of 4 bits:
 
 | Compared | Pairs | Checked by |

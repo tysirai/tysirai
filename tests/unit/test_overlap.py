@@ -75,6 +75,7 @@ def test_blocks_and_empty_sets(right: Hashes, monkeypatch: pytest.MonkeyPatch) -
 def test_report_of_two_splits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("datasets")
     from tysirai.catalog.cards import DatasetCard
+    from tysirai.eval.overlap_reports import Report
     from tysirai.hosts.integrity import sha256_file
     from tysirai.service import data_scan
 
@@ -116,6 +117,7 @@ def test_report_of_two_splits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     ]
     assert report["left"]["n"] == 2 and report["right"]["split"] == "train"
     assert len(report["left"]["card_sha256"]) == 64 and report["reviewed"] is False
+    assert Report.model_validate(report).pairs[0].left == "test/2.png"  # the evaluator reads it
     assert min(map(int, report["nearest"]["control"])) > report["method"]["max_distance"]
 
     from typer.testing import CliRunner

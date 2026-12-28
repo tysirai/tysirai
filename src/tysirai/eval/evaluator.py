@@ -75,6 +75,7 @@ from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_i
 from tysirai.devices import as_device, default_device
 from tysirai.eval.complexity import complexity
 from tysirai.eval.metrics.card import card_for
+from tysirai.eval.overlap_reports import Compared, Without, read_reports
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import RecordFile, count_records, score_records
@@ -685,12 +686,52 @@ def _check_training_data(
             )
 
 
-def _leak_check(model: GraphModel, srcs: list[SplitSource]) -> dict[str, Any]:
+def _compared(srcs: list[SplitSource]) -> Compared:
+    """The overlap reports beside the card of the test dataset (#819)."""
+    card = srcs[0].card
+    try:
+        reports = read_reports(getattr(card, "overlap_reports", []))
+    except ValueError as exc:
+        raise EvaluationError(str(exc)) from exc
+    splits = [s.split for s in srcs] if reports else []
+    return Compared(f"{card.name}@{card.version}", splits, reports)
+
+
+def _overlap(
+    protocol: Protocol, entry: Any, records: Any, compared: Compared, say: Callable[[str], None]
+) -> dict[str, Any]:
+    """`overlap` of the leak check: the scored samples that a reviewed report finds in the
+    training data, and the score without them. The score of the run does not change."""
+    if not compared.used:
+        return {}
+    scored = {i for r in records for i in r.get("samples", [r.get("sample_id")])}
+    found = scored & compared.samples
+    made: dict[str, Any] = {"reports": compared.used, "samples": len(found), "of": len(scored)}
+    if found:
+        kept = Without(records, found)
+        made["without"] = None
+        line = "no other sample is left to score"
+        if len(kept):
+            scores, line = score_records(protocol, entry, kept)
+            made["without"] = scores.as_dict()
+        say(
+            f"{entry.name}: {len(found)} of {len(scored)} test samples are in the training data; "
+            f"without them: {line}"
+        )
+    return {"overlap": made}
+
+
+def _leak_check(
+    model: GraphModel, srcs: list[SplitSource], compared: Compared | None = None
+) -> dict[str, Any]:
     """Whether `_check_training_data` could compare the test samples with every training dataset
     of the card (#472): `checked`, or `unknown` with the reasons, or `selected` when a scored split
     chose the epoch or a value of the recipe (#758). The cases do not depend on the samples read,
-    so they are found once per dataset."""
+    so they are found once per dataset. `compared` gives what the overlap reports know of another
+    dataset, and keeps the samples they found."""
     from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
+
+    compared = compared or _compared(srcs)
 
     card = getattr(model, "card", None)
     used = None if card is None else card.lineage.training_data
@@ -708,9 +749,10 @@ def _leak_check(model: GraphModel, srcs: list[SplitSource]) -> dict[str, Any]:
         if "@" not in split["dataset"]:  # the version that was read is not in the record
             reasons.append(f"trained on {split['dataset']}, without a version")
         elif split["dataset"].partition("@")[0] != tested.name:
-            reasons.append(
-                f"trained on {split['dataset']}, another dataset: its samples are not compared"
-            )
+            known = "its samples are not compared"
+            if split["ids"] is None:  # the ids of a part of a split are not in the record
+                known = compared.reason(split["dataset"], split["split"])
+            reasons.append(f"trained on {split['dataset']}, another dataset: {known}")
         elif not _same_data(split, tested):
             reasons.append(
                 f"trained on {split['dataset']}; the test is on {tested.name}@{tested.version}"
@@ -726,9 +768,8 @@ def _leak_check(model: GraphModel, srcs: list[SplitSource]) -> dict[str, Any]:
         reasons.append("the card says its training data is undisclosed")
     for item in used if isinstance(used, list) else []:
         if item.dataset.split("@")[0] != tested.name:
-            reasons.append(
-                f"trained on {item.dataset}, another dataset: its samples are not compared"
-            )
+            known = _known_of_part(item, compared)
+            reasons.append(f"trained on {item.dataset}, another dataset: {known}")
         elif item.benchmark is None or item.part is None:
             reasons.append(f"trained on {item.dataset} without a benchmark part")
         else:
@@ -754,6 +795,24 @@ def _leak_check(model: GraphModel, srcs: list[SplitSource]) -> dict[str, Any]:
     if chosen:
         return {"status": "selected", "reasons": chosen + reasons}
     return {"status": "unknown", "reasons": reasons} if reasons else {"status": "checked"}
+
+
+def _known_of_part(item: Any, compared: Compared) -> str:
+    """What the overlap reports know of a benchmark part of another dataset."""
+    from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
+
+    unknown = "its samples are not compared"
+    if not compared.reports or item.benchmark is None or item.part is None:
+        return unknown
+    try:
+        benchmark = load_benchmark(item.benchmark)
+        part = benchmark.part(item.part, item.fold or 0)
+        ids = set(benchmark.file_ids(part)) if part.official is None else None
+    except BenchmarkError:  # the benchmark of another dataset may be missing here
+        return unknown
+    if "@" in item.dataset and item.dataset != benchmark.dataset:
+        return unknown
+    return compared.reason(benchmark.dataset, part.official, ids)
 
 
 def _read_trials(protocol: Protocol, entry: Any) -> list[dict[str, str]]:
@@ -1386,7 +1445,8 @@ def _evaluate_into(
                 raise EvaluationError(f"{entry.name}: the oracles read {missing}, which it has not")
     leak_checks = {}
     for entry, srcs in sources:
-        leak_checks[entry.name] = _leak_check(model, srcs)
+        compared = _compared(srcs)
+        leak_checks[entry.name] = _leak_check(model, srcs, compared)
         if (status := leak_checks[entry.name]["status"]) != "checked":
             reasons = "; ".join(leak_checks[entry.name]["reasons"])
             what = (
@@ -1412,6 +1472,7 @@ def _evaluate_into(
             _check_training_data(model, entry, srcs, _scored_ids(records))
             scores[entry.name], line = score_records(protocol, entry, records)
             say(f"{entry.name}: {line}")
+            leak_checks[entry.name] |= _overlap(protocol, entry, records, compared, say)
             continue
         n = len(data) if limit is None else min(limit, len(data))
         cache = None
@@ -1509,6 +1570,7 @@ def _evaluate_into(
                     sample_input = {input_name: crops[:1].to(torch_device).clone()}
         scores[entry.name], line = score_records(protocol, entry, RecordFile(target))
         say(f"{entry.name}: {line}")
+        leak_checks[entry.name] |= _overlap(protocol, entry, RecordFile(target), compared, say)
         if marks_cut:  # from the records: also those of an earlier attempt or of the shards
             cut[entry.name] = sum(r.get("cut", False) for r in RecordFile(target))
             if cut[entry.name]:
