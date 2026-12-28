@@ -184,7 +184,9 @@ def train_pairs(
     names = sorted({r[c] for r in rows for c in ("left", "right", "negative")})
     if embeddings is None:
         entry = protocol.datasets[0]
-        source_split = resolve_split(entry.dataset, recipe.split, catalogs=catalogs)
+        source_split = resolve_split(
+            entry.dataset, recipe.split, catalogs=catalogs, needs=[spec.key, *spec.clips.values()]
+        )
         data = read_split(source_split, Registry())
         keys = list(data[spec.key])
         index = {k: i for i, k in enumerate(keys)}

@@ -100,7 +100,13 @@ def samples(
         splits = [data["split"]] if isinstance(data["split"], str) else list(data["split"])
         with allowing_withdrawn():  # the samples of a run already made: shown, with a warning
             srcs = [
-                resolve_split(data["dataset"], split, registry=registry, catalogs=catalogs)
+                resolve_split(
+                    data["dataset"],
+                    split,
+                    registry=registry,
+                    catalogs=catalogs,
+                    needs=protocol.media | protocol.layers,
+                )
                 for split in splits
             ]
         files = [[rel, s] for src in srcs for rel, s in src.files.items()]

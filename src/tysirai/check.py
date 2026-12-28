@@ -20,7 +20,7 @@ import math
 import os
 import shutil
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -85,13 +85,20 @@ def _not_cached(exc: BaseException) -> bool:
     return False
 
 
-def _data(checks: _Checks, splits: Sequence[tuple[str, str]], catalogs: Any = None) -> bool:
-    """Check the local copy of each split; True when all are there."""
+def _data(
+    checks: _Checks,
+    splits: Sequence[tuple[str, str]],
+    catalogs: Any = None,
+    needs: Collection[str] = (),
+) -> bool:
+    """Check the local copy of each split; True when all are there, with the fields `needs`."""
     from tysirai.data.loaders import resolve_split
 
     fine = True
     for dataset, split in dict.fromkeys(splits):
-        found = checks.make("data", partial(resolve_split, dataset, split, catalogs=catalogs))
+        found = checks.make(
+            "data", partial(resolve_split, dataset, split, catalogs=catalogs, needs=needs)
+        )
         if found is None:
             fine = False
         else:
@@ -146,7 +153,7 @@ def check_training(
         if model is not None:
             checks.ok("model", f"{read.model}, loss on {read.loss.logits}")
         splits = [(s.dataset, s.split) for s in (*read.data.train, *read.data.val)]
-        there = _data(checks, splits)
+        there = _data(checks, splits, needs=[read.data.media, read.data.target])
         lists = checks.make("data", lambda: trainer._read_ids(read, None, None))
         if checks.failed("machine") or model is None or not there or lists is None or not each:
             checks.skip("one batch", "it needs the device, the model, the data and the batch size")
@@ -252,7 +259,11 @@ def check_evaluation(
                 checks.extend(Check("protocol", "fail", p) for p in problems)
             elif problems is not None:
                 checks.ok("protocol", f"{plan.ref} fits the cards of its datasets")
-            there = _data(checks, [(e.dataset, s) for e in plan.datasets for s in e.splits])
+            there = _data(
+                checks,
+                [(e.dataset, s) for e in plan.datasets for s in e.splits],
+                needs=plan.media | plan.layers,
+            )
         model = checks.make(
             "model",
             lambda: evaluator.load_model(name, trust_code=trust_code, overrides=overrides),

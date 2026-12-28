@@ -1146,7 +1146,8 @@ def _data(splits: list[TrainSplit], recipe: Recipe, lists: dict[str, bytes]) -> 
 
     parts = []
     for s in splits:
-        rows = load_dataset(s.dataset, s.split)
+        needs = [recipe.data.media, recipe.data.target, *([recipe.data.id] if s.ids else [])]
+        rows = load_dataset(s.dataset, s.split, needs=[n for n in needs if n is not None])
         if s.ids is not None:
             text = lists[s.ids].decode("utf-8")
             rows = _select(rows, str(recipe.data.id), text, Path(s.ids).name)

@@ -548,7 +548,7 @@ def _calibration(
     if len(model.graph.document.inputs) != 1:
         raise ExportError("int8 is made for models with one input, the image")
     registry = Registry()
-    source = resolve_split(dataset, part, registry=registry, stacklevel=4)
+    source = resolve_split(dataset, part, registry=registry, needs=["image"], stacklevel=4)
     dataset = f"{source.card.name}@{source.card.version}"
     refs = [*test_parts(dataset, part), *scored_by(dataset, part)]
     if refs or part.lower().startswith("test"):

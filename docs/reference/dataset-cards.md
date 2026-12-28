@@ -23,13 +23,13 @@ A catalog is a folder with one sub-folder per dataset, named after the dataset:
 | `samples` | `id`, the rule of the stable `sample_id` (for example `{split}/{row}`), `media`, the media names and their data types, and an optional `cluster`: the `unit` whose samples are not independent (`patient`, `subject`, `slide`, `image`) and a `pattern`, a regular expression searched in the `sample_id` whose first group (or whole match) is the cluster id, for example `([0-9]+)_[0-9]+\.png$` for the patient of an NIH image; when the `sample_id` does not name the unit, the file `clusters.tsv` gives it (Section 8). Board intervals resample whole clusters ([leaderboards](leaderboards.md), Section 4). |
 | `layers` | One entry per kind of label: `level` (`sample`, `instance`, ...), semantic `type` (for example `text.labels`), `scheme` (what was annotated and how), `coverage` (share of samples with the label), `sensitive`. |
 | `splits` | One entry per split: `size` (number of samples), `official` (defined by the authors) and an optional `note`. |
-| `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format` (`parquet`, `image-folder`, `records`), `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file), or a `manifest` that lists them (Section 5). An optional `maker` writes these files from the official release (Section 9). |
+| `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format` (`parquet`, `image-folder`, `records`), `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file), or a `manifest` that lists them (Section 5). An optional `maker` writes these files from the official release (Section 9). An optional `without` lists the media and the layers that the copy does not have (Section 11). |
 | `notes` | Facts a user should know, such as a fix applied when reading, a quirk of a copy, or terms of the authors: one line each (optional). |
 
 The checks report every problem with its field path. Besides the types and the closed values
 above, they require that the name has no version, that each variant lists only splits of the
 card and files it hashes, that each file path stays inside the variant, and that the columns of
-each variant cover exactly the media and the layers.
+each variant cover exactly the media and the layers, but for those it is `without`.
 
 `license.redistribution` is what the terms say, not what the hosts of the copies do. A card of
 data whose terms do not allow redistribution says `no_redistribution` in
@@ -309,3 +309,27 @@ derived_from:                        # other samples, made from those of these d
 An old name still finds its card, in the code, the command line and the recipes. A local copy that
 was scanned under the old name is found too, and a run made under it stays on its boards. The file
 is optional, and it is separate because the hash of a card is in the id of every run.
+
+## 11. Copies with a part of the dataset
+
+A card describes the whole dataset, but a large one is often downloaded in parts. A copy that has
+only some of the sensors or labels says what it is `without`:
+
+```yaml
+variants:
+  lidar-only:
+    format: records
+    labels: drive.scans
+    columns: {lidar: lidar, boxes: boxes}
+    without: [camera_left, camera_right]
+    manifest: {path: manifests/lidar-only.tsv, sha256: <SHA-256 of the manifest>}
+```
+
+1. A field that has no column and is not in `without` is still an error, so a forgotten column is
+   found. A copy has at least one of the media.
+2. An evaluation or a training takes a local copy that has the media and the layers it reads. When
+   there is none, it stops before the model runs and names the missing fields and the variants that
+   have them.
+3. Two partial copies are not joined.
+4. A card without this field keeps the hash that it had, so the ids of its runs do not change.
+   TysirAI 0.1.7 and older refuse a card that has it.

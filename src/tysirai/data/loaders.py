@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import contextlib
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -160,12 +160,16 @@ def resolve_split(
     *,
     registry: Registry | None = None,
     catalogs: list[Path] | None = None,
+    needs: Iterable[str] = (),
     stacklevel: int = 2,
 ) -> SplitSource:
     """The card and the registered copy of a split, without reading or checking the files.
 
+    `needs` names the media and the layers that will be read: a copy that its card says to be
+    `without` one of them is passed over.
+
     Raises `CatalogError` for an unknown name and `DataNotFoundError` when no complete local
-    copy of the split is registered.
+    copy of the split is registered, or none has the fields of `needs`.
     """
     found = find_card(name, catalogs)
     card = found.card
@@ -203,7 +207,20 @@ def resolve_split(
                 else ""
             )
         )
-    copy = copies[0]
+    needed = set(needs)
+    fits = [c for c in copies if needed.isdisjoint(card.variants[c.variant].without)]
+    if not fits:
+        lacks = {
+            c.variant: sorted(needed.intersection(card.variants[c.variant].without)) for c in copies
+        }
+        have = sorted(k for k, v in card.variants.items() if needed.isdisjoint(v.without))
+        raise DataNotFoundError(
+            f"no local copy of {card.name}@{card.version} split {split!r} has all the fields that "
+            "are needed: "
+            + "; ".join(f"{name!r} is without {fields}" for name, fields in sorted(lacks.items()))
+            + (f". Variants that have them: {have}" if have else ". No variant has them")
+        )
+    copy = fits[0]
     variant = card.variants[copy.variant]
     return SplitSource(
         card, copy, split, {rel: variant.files[rel] for rel in variant.splits[split]}
@@ -240,6 +257,8 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
     if rename:
         data = data.rename_columns(rename)
     for name, kind in card.samples.media.items():
+        if name not in variant.columns:
+            continue
         if kind == "audio":  # the bytes of the clip: `tysirai.data.audio.decode_audio` reads them
             data = data.cast_column(name, datasets.Audio(decode=False))
         elif kind == "video":  # the bytes of the clip: `tysirai.data.video.decode_video` reads them
@@ -278,7 +297,7 @@ def _read_images(source: SplitSource, paths: list[Path]) -> Any:
             columns[name] = [labels.get(rel, {}).get(column) for rel in rels]
     data = datasets.Dataset.from_dict(columns)
     for name in card.samples.media:
-        if card.samples.media[name] == "image":
+        if card.samples.media[name] == "image" and name in variant.columns:
             data = data.cast_column(name, datasets.Image())
     return data.select_columns(["sample_id", *variant.columns])
 
@@ -316,7 +335,7 @@ def _read_records(source: SplitSource, paths: list[Path]) -> Any:
         columns[name] = values
     data = datasets.Dataset.from_dict(columns)
     for name, kind in card.samples.media.items():
-        if kind == "image":
+        if kind == "image" and name in variant.columns:
             data = data.cast_column(name, datasets.Image())
     return data.select_columns(["sample_id", *variant.columns])
 
@@ -327,9 +346,11 @@ def load_dataset(
     *,
     registry: Registry | None = None,
     catalogs: list[Path] | None = None,
+    needs: Iterable[str] = (),
     rehash: bool = False,
 ) -> Any:
-    """One split of a dataset as a `datasets.Dataset` with `sample_id` and the card fields.
+    """One split of a dataset as a `datasets.Dataset` with `sample_id` and the card fields that
+    the copy has. With `needs`, a copy without one of these fields is passed over.
 
     The files of the split are checked against the card first; `rehash=True` hashes every file
     instead of trusting the registry for files whose size and time did not change.
@@ -338,5 +359,7 @@ def load_dataset(
     of the split is registered, and `ScanError` when a file of the copy changed.
     """
     registry = registry if registry is not None else Registry()
-    source = resolve_split(name, split, registry=registry, catalogs=catalogs, stacklevel=2)
+    source = resolve_split(
+        name, split, registry=registry, catalogs=catalogs, needs=needs, stacklevel=2
+    )
     return read_split(source, registry, rehash=rehash)

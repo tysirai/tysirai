@@ -160,14 +160,15 @@ def _read(name: str, split: str) -> tuple[dict[str, Any], Hashes]:
     import datasets
 
     from tysirai.catalog.scanner import Registry
+    from tysirai.catalog.tiers import find_card
     from tysirai.data.loaders import read_split, resolve_split
 
     registry = Registry()
-    source = resolve_split(name, split, registry=registry)
-    card = source.card
+    card = find_card(name).card
     fields = [field for field, kind in card.samples.media.items() if kind == "image"]
     if len(fields) != 1:
         raise ValueError(f"{name}: comparing needs one image per sample, the card has {fields}")
+    source = resolve_split(name, split, registry=registry, needs=fields)
     data = read_split(source, registry).select_columns(["sample_id", fields[0]])
     data = data.cast_column(fields[0], datasets.Image())  # a parquet copy can hold plain bytes
     hashes = hash_images((row["sample_id"], row[fields[0]]) for row in data)

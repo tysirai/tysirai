@@ -319,12 +319,16 @@ class Variant(_Strict):
     """SHA-256 of every data file of the variant."""
     maker: Maker | None = None
     """How to write these files from the official release, when it needs a conversion."""
+    without: list[NonEmpty] = Field(default_factory=list)
+    """Media and layers of the card that this copy does not have, for example the cameras in a
+    copy of the lidar scans only."""
 
     @model_serializer(mode="wrap")
-    def _without_unset_maker(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+    def _leave_out_unset(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
-        if data.get("maker") is None:  # the hash of a card is in the id of every run
-            data.pop("maker", None)
+        for name in ("maker", "without"):  # the hash of a card is in the id of every run
+            if not data.get(name):
+                data.pop(name, None)
         return data
 
     @model_validator(mode="after")
@@ -406,7 +410,14 @@ class DatasetCard(_Strict):
             unknown = sorted(set(variant.splits) - set(self.splits))
             if unknown:
                 problems.append(f"variants.{key}.splits: {unknown} are not splits of the card")
-            unmapped = sorted(fields - set(variant.columns))
+            absent = set(variant.without)
+            if wrong := sorted(absent - fields):
+                problems.append(f"variants.{key}.without: {wrong} are not media or layers")
+            if both := sorted(absent & set(variant.columns)):
+                problems.append(f"variants.{key}.without: {both} have a column")
+            if not set(variant.columns) & set(self.samples.media):
+                problems.append(f"variants.{key}.columns: no media")
+            unmapped = sorted(fields - set(variant.columns) - absent)
             if unmapped:
                 problems.append(f"variants.{key}.columns: no column for {unmapped}")
             extra = sorted(set(variant.columns) - fields)

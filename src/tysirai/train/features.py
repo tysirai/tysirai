@@ -82,7 +82,9 @@ def split_features(
         raise ValueError(f"the graph has no output {output!r}")
     (input_name,) = model.document.inputs  # one image input
     registry = Registry()
-    source = resolve_split(dataset, split, registry=registry, catalogs=catalogs)
+    source = resolve_split(
+        dataset, split, registry=registry, catalogs=catalogs, needs=[media, target]
+    )
     data_id: dict[str, Any] = {
         "card": canonical_hash(source.card.model_dump(mode="json")),
         "variant": source.copy.variant,

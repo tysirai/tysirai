@@ -1208,7 +1208,13 @@ def resolve_sources(
     sources: list[tuple[Any, list[SplitSource]]] = []
     for entry in protocol.datasets:
         srcs = [
-            resolve_split(entry.dataset, split, registry=registry, catalogs=catalogs)
+            resolve_split(
+                entry.dataset,
+                split,
+                registry=registry,
+                catalogs=catalogs,
+                needs=protocol.media | protocol.layers,
+            )
             for split in entry.splits
         ]
         variants = sorted({src.copy.variant for src in srcs})

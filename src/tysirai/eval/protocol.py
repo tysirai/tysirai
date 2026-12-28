@@ -537,6 +537,21 @@ class Protocol(_Strict):
         return self
 
     @property
+    def media(self) -> set[str]:
+        """The media of the dataset that the model reads."""
+        source = self.inputs if self.verification is None else self.verification.clips
+        return set(source.values())
+
+    @property
+    def layers(self) -> set[str]:
+        """The layers of the dataset that the scores read."""
+        key = None if self.verification is None else self.verification.key
+        kind = None if self.vqa is None else self.vqa.kind
+        by = None if self.binary is None else self.binary.by
+        named = (self.target, self.target_std, *self.subsets, *self.by_layers, key, kind, by)
+        return {layer for layer in named if layer is not None}
+
+    @property
     def core_metrics(self) -> list[str]:
         """The metrics that the scorer of the family computes."""
         return [m for m in self.metrics if CORE_METRIC.fullmatch(m)]
@@ -653,19 +668,9 @@ class Protocol(_Strict):
                     problems.append(f"{entry.name}: {card.name} has no split {split!r}")
             if entry.benchmark is not None:
                 problems.extend(f"{entry.name}: {p}" for p in _benchmark_problems(entry))
-            key = None if self.verification is None else self.verification.key
-            kind = None if self.vqa is None else self.vqa.kind
-            by = None if self.binary is None else self.binary.by
-            layers = (self.target, self.target_std, *self.subsets, *self.by_layers, key, kind, by)
-            for layer in layers:
-                if layer is not None and layer not in card.layers:
-                    problems.append(f"{entry.name}: {card.name} has no layer {layer!r}")
-            media = (
-                self.inputs.values()
-                if self.verification is None
-                else self.verification.clips.values()
-            )
-            missing = sorted(set(media) - set(card.samples.media))
+            for layer in sorted(self.layers - set(card.layers)):
+                problems.append(f"{entry.name}: {card.name} has no layer {layer!r}")
+            missing = sorted(self.media - set(card.samples.media))
             if missing:
                 problems.append(f"{entry.name}: {card.name} has no media {missing}")
         return problems

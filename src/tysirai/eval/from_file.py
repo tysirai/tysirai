@@ -186,7 +186,9 @@ def score_file(
     sources = []
     for entry in protocol.datasets:
         srcs = [
-            resolve_split(entry.dataset, s, registry=registry, catalogs=listed)
+            resolve_split(  # the predictions are given: the media are not read
+                entry.dataset, s, registry=registry, catalogs=listed, needs=protocol.layers
+            )
             for s in entry.splits
         ]
         sources.append((entry, srcs))
