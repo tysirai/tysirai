@@ -234,6 +234,12 @@ class ParamGroup(_Strict):
     hold a timm model."""
 
 
+_Beta = Annotated[float, Field(ge=0, lt=1)]
+
+ADAM: dict[str, Any] = {"betas": (0.9, 0.999), "eps": 1e-8}
+"""The defaults of torch for `adam` and `adamw`."""
+
+
 class Optimizer(_Strict):
     name: Literal["adamw", "adam", "sgd", "adadelta"] = "adamw"
     lr: float = Field(gt=0)
@@ -243,12 +249,33 @@ class Optimizer(_Strict):
     rho: float = Field(default=0.9, gt=0, lt=1)
     """For `adadelta` only (torch's default; the clova STR models used 0.95)."""
     eps: float = Field(default=1e-6, gt=0)
-    """For `adadelta` only (torch's default; the clova STR models used 1e-8)."""
+    """For `adadelta` (torch's default; the clova STR models used 1e-8), and for `adam` and
+    `adamw`, whose default is 1e-8."""
+    betas: tuple[_Beta, _Beta] | None = None
+    """For `adam` and `adamw` only, whose default is (0.9, 0.999)."""
     groups: list[ParamGroup] = Field(default_factory=list)
     """The weights of the other nodes have the rate `lr`."""
     no_decay: list[Literal["bias", "norm"]] = Field(default_factory=list)
     """Weights without weight decay: `bias`, and `norm`, the other weights with at most one
     dimension (the scales of the normalization layers), as in timm."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _adam_defaults(cls, data: Any) -> Any:
+        if not isinstance(data, Mapping) or data.get("name", "adamw") not in ("adam", "adamw"):
+            return data
+        given = {k: v for k, v in data.items() if k != "betas" or v is not None}
+        # a run saved before `betas` has every other field, with the `eps` of Adadelta, which
+        # its Adam did not use
+        if "rho" in data and "betas" not in data:
+            given.pop("eps", None)
+        return {**ADAM, **given}
+
+    @model_validator(mode="after")
+    def _betas_of_adam(self) -> Optimizer:
+        if self.betas is not None and self.name not in ("adam", "adamw"):
+            raise ValueError(f"betas: {self.name} has none; they are for adam and adamw")
+        return self
 
     @model_validator(mode="after")
     def _one_group(self) -> Optimizer:

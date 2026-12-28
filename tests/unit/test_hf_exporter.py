@@ -513,6 +513,14 @@ def _training_record(card: ModelCard) -> dict[str, Any]:
     }
 
 
+def test_the_training_section_names_the_adam_settings_that_were_changed(card: ModelCard) -> None:
+    record = _training_record(card)
+    record["recipe"]["optimizer"] = {"name": "adamw", "lr": 0.001}
+    assert "`adamw`: lr 0.001, weight decay 0.0 |" in export_readme(card, None, record)
+    record["recipe"]["optimizer"]["betas"] = [0.9, 0.99]
+    assert "weight decay 0.0, betas (0.9, 0.99) |" in export_readme(card, None, record)
+
+
 def test_a_training_record_adds_a_training_section(card: ModelCard) -> None:
     record = _training_record(card)
     text = export_readme(card, None, record)

@@ -1477,10 +1477,9 @@ def _optimizer(
     if o.groups or o.no_decay:
         params, record = _param_groups(recipe, model)
     made: torch.optim.Optimizer
-    if o.name == "adamw":
-        made = torch.optim.AdamW(params, lr=o.lr, weight_decay=o.weight_decay)
-    elif o.name == "adam":
-        made = torch.optim.Adam(params, lr=o.lr, weight_decay=o.weight_decay)
+    if o.name in ("adam", "adamw"):
+        kind: Any = torch.optim.AdamW if o.name == "adamw" else torch.optim.Adam
+        made = kind(params, lr=o.lr, betas=o.betas, eps=o.eps, weight_decay=o.weight_decay)
     elif o.name == "adadelta":
         made = torch.optim.Adadelta(
             params, lr=o.lr, rho=o.rho, eps=o.eps, weight_decay=o.weight_decay

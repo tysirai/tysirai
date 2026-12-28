@@ -343,7 +343,7 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
     as it was run, the code commit, the hardware and the final loss. The record must be of the
     card's model and version, and its recipe a valid recipe."""
     from tysirai.hosts.integrity import IntegrityError, check_relative
-    from tysirai.train.recipe import Pretrained, Recipe
+    from tysirai.train.recipe import ADAM, Pretrained, Recipe
 
     if not isinstance(record, dict) or record.get("schema") != TRAINING_SCHEMA:
         raise ValueError(f"{TRAINING_NAME}: schema must be {TRAINING_SCHEMA!r}")
@@ -379,6 +379,8 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
         raise ValueError(f"{TRAINING_NAME}: {exc}") from exc
     o = recipe.optimizer
     used = ", ".join(f"{k.replace('_', ' ')} {getattr(o, k)}" for k in _USED[o.name])
+    if o.name in ("adam", "adamw"):  # only a change: the README of a published model stays the same
+        used += "".join(f", {k} {getattr(o, k)}" for k, v in ADAM.items() if getattr(o, k) != v)
     if o.no_decay:
         used += f", no weight decay on {' and '.join(o.no_decay)}"
     for g in o.groups:
