@@ -160,6 +160,7 @@ def recipe(tmp_path: Path, classes: int = 3, **extra: Any) -> ProbeRecipe:
 
 def test_the_probe_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from sklearn.linear_model import LogisticRegression
+    from sklearn.preprocessing import StandardScaler
 
     catalog = dataset(tmp_path, monkeypatch)
     spec = recipe(tmp_path)
@@ -182,7 +183,8 @@ def test_the_probe_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     train = split_features(encoder, "enc:features", "lab/Colours@v1", "train", target="colour",
                            catalogs=[catalog])  # fmt: skip
     assert train.cached and not found.cached  # the fit read the train split only
-    mean, std = train.features.mean(axis=0), train.features.std(axis=0)
+    scaler = StandardScaler().fit(train.features)  # as the probe standardizes (#815)
+    mean, std = scaler.mean_, scaler.scale_
     clf = LogisticRegression(C=record["C"], max_iter=1000, random_state=0)
     clf.fit((train.features - mean) / std, train.targets)
     want = clf.predict_proba((found.features - mean) / std)
@@ -252,6 +254,7 @@ def test_the_protocol_primaries_select_c(
 
 def test_a_multilabel_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from sklearn.linear_model import LogisticRegression
+    from sklearn.preprocessing import StandardScaler
 
     catalog = dataset(tmp_path, monkeypatch, multilabel=True)
     spec = recipe(tmp_path, labels="multilabel", select="auroc_mean")
@@ -270,7 +273,8 @@ def test_a_multilabel_probe(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
                            catalogs=[catalog])  # fmt: skip
     found = split_features(encoder, "enc:features", "lab/Colours@v1", "test", target="colour",
                            catalogs=[catalog])  # fmt: skip
-    mean, std = train.features.mean(axis=0), train.features.std(axis=0)
+    scaler = StandardScaler().fit(train.features)  # as the probe standardizes (#815)
+    mean, std = scaler.mean_, scaler.scale_
     want = np.stack(
         [
             LogisticRegression(C=record["C"], max_iter=1000, random_state=0)
@@ -416,3 +420,21 @@ def test_the_strength_is_given_as_alpha_when_scikit_learn_has_it(
     with pytest.raises(Stop):
         probe._fit(x, y, recipe(tmp_path), 0.01)
     assert seen == ({"alpha": 100.0} if new_api else {"C": 0.01})
+
+
+def test_a_constant_feature_gets_no_weight() -> None:
+    from tysirai.train.probe import _fit, _fit_multilabel
+
+    recipe = ProbeRecipe(
+        recipe="probe/1", model="m", features="a:b", classes=2,
+        data={"train": [{"dataset": "d", "split": "s"}]},
+    )  # fmt: skip
+    for seed in (2, 3, 5):  # seeds that gave it a weight near 200,000 (#815)
+        rng = np.random.default_rng(seed)
+        x = rng.normal(size=(5000, 9)).astype(np.float32)
+        y = (x[:, 0] + rng.normal(size=5000) > 1).astype(int)
+        x[:, 8] = 0.1  # float32: its computed std is about 4e-6, not 0
+        weights, _ = _fit(x, y, recipe, 1.0)
+        assert abs(weights[1, 8]) < 1e-3
+        weights, _ = _fit_multilabel(x, np.stack([y, 1 - y], axis=1), recipe, 1.0)
+        assert np.abs(weights[:, 8]).max() < 1e-3

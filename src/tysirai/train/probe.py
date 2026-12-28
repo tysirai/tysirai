@@ -380,8 +380,11 @@ def _multilabels(values: np.ndarray, classes: int) -> np.ndarray:
 
 
 def _standardized(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    mean, std = x.mean(axis=0), x.std(axis=0)
-    return mean, np.where(std > 0, std, 1.0)  # a constant feature stays 0 after centering
+    from sklearn.preprocessing import StandardScaler
+
+    # a scale of 1 for a constant feature, also when float32 gives it a std of 4e-6 (#815)
+    scaler = StandardScaler().fit(x)
+    return scaler.mean_.astype(x.dtype), scaler.scale_.astype(x.dtype)
 
 
 def _classifier(recipe: ProbeRecipe, c: float) -> Any:

@@ -396,3 +396,19 @@ def test_literature(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # a filter without a topic would be ignored
     assert runner.invoke(app, ["literature", "--dataset", "A-Age"]).exit_code == 2
     assert runner.invoke(app, ["literature", "../age"]).exit_code == 2
+
+
+def test_a_name_outside_the_code_page_of_a_redirected_output_is_printed(tmp_path: Path) -> None:
+    import os
+    import shutil
+    import subprocess
+
+    graph = tmp_path / "模型.json"
+    shutil.copy(Path(__file__).parents[2] / "examples" / "classifier.json", graph)
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+    done = subprocess.run(
+        [sys.executable, "-m", "tysirai", "validate", str(graph)],
+        capture_output=True, env=env, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
+    assert "模型.json" in done.stdout.decode("utf-8")  # a pipe gets UTF-8 (#806)

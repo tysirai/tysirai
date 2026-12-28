@@ -890,3 +890,15 @@ def test_read_video_releases_a_given_capture_that_is_not_open() -> None:
     with pytest.raises(OSError, match="cannot open"):
         next(read_video(capture))
     assert released == [1]
+
+
+def test_set_takes_a_value_with_spaces() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.runtime.pipeline import RunContext, command
+
+    node = SimpleNamespace(mean=[0.1, 0.2], title="a")
+    context = RunContext(SimpleNamespace(executor=SimpleNamespace(node=lambda name: node)), "cpu")
+    for line in ("set n.mean [0.5,0.5]", "set n.mean [0.5, 0.25]", 'set n.title "two words"'):
+        command(context, line)  # type: ignore[arg-type]
+    assert (node.mean, node.title) == ([0.5, 0.25], "two words")

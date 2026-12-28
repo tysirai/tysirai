@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -54,6 +55,21 @@ def main(
 ) -> None:
     """TysirAI command line interface."""
     exit_on_signals(wait=True)
+    _printable_output()
+
+
+def _printable_output() -> None:
+    """A path or a name that the code page of the output cannot hold no longer crashes the
+    command after its work (#806): a file or a pipe gets UTF-8, as with PYTHONUTF8=1, and a
+    terminal an escape such as `\\u6a21`."""
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "")
+        if encoding in ("utf8", "utf8sig") or not hasattr(stream, "reconfigure"):
+            continue
+        if stream.isatty():
+            stream.reconfigure(errors="backslashreplace")
+        else:
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
 def _fail(exc: ServiceError, label: str = "error") -> NoReturn:

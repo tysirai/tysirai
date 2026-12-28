@@ -312,14 +312,13 @@ def command(context: RunContext, line: str) -> str:
     word, *rest = line.split(None, 1) or [""]  # any whitespace after the command word
     if word in COMMANDS:
         return COMMANDS[word](context, rest[0].strip() if rest else "")
-    words = line.split(None, 2)
+    words = line.split(None, 2)  # the value may hold spaces, for swap and set (#816)
     if word == "swap" and len(words) == 3:  # a CONSTANT link of the stream, to a JSON value
         if context.stream is None:
             raise ValueError("swap needs a --stream run")
         value = json.loads(words[2])
         context.stream.swap_constant(words[1], torch.as_tensor(value, device=context.device))
         return f"{words[1]} swapped"
-    words = line.split()
     if len(words) != 3 or word != "set" or "." not in words[1]:
         known = ", ".join(
             ["pause", "resume", "cancel", "set NODE.ARG VALUE", "swap KEY VALUE", *sorted(COMMANDS)]
