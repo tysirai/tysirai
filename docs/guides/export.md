@@ -132,7 +132,17 @@ We can observe three things:
 2. All 16 samples of the fidelity set are read the same by the fp16 and the int8 file, so the fidelity set does not show it either.
 3. The int8 file is not a quarter of the size, because ONNX Runtime keeps the LSTM layers in float32. fp16 is not faster on this CPU.
 
-The predictions are compared as text, before the normalization of the protocol. The time is for one image per call, with 500 images, two passes and 4 threads, on one desktop CPU. It includes the image processing and the decoding in Python, and says little about a phone.
+**Transformers: use fp16, not int8.** `tysirai/RAD-DINO-NIH-CXR@v1`, a vision transformer, on the first 400 images of `cxr/nih14@v1`; int8 is calibrated on 100 images of `train_val`:
+
+| File | Size (MB) | Mean AUROC |
+|---|---|---|
+| the model (PyTorch) | | 0.7615 |
+| ONNX, fp16 | 174.7 | not scored: the probabilities of the fidelity set move by at most 0.002 |
+| ONNX, int8 | 90.8 | 0.6563 |
+
+The int8 file loses 0.105 of AUROC. 400 images are too few for the score of the model, but enough to see this loss.
+
+For the CRNN, the predictions are compared as text, before the normalization of the protocol. The time is for one image per call, with 500 images, two passes and 4 threads, on one desktop CPU. It includes the image processing and the decoding in Python, and says little about a phone.
 
 ## 7. Without a local install
 
