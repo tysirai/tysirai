@@ -22,6 +22,7 @@ import os
 import uuid
 from collections import defaultdict
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -46,6 +47,10 @@ __all__ = [
 
 REGISTRY_FILE = "data.json"
 REGISTRY_SCHEMA = "data-registry/1"
+MANY_FILES = 1000
+"""From this number of files, a copy is read by `READERS` threads: opening a small file costs more
+than hashing it. A copy of a few large files is read one file at a time."""
+READERS = 16
 
 
 class ScanError(RuntimeError):
@@ -214,15 +219,22 @@ def check_copy(
 ) -> Copy:
     """Check the files of one variant under `root`: missing, changed, extra, complete splits."""
     copy = Copy(card.name, card.version, key, str(root))
-    for rel, sha in variant.files.items():
+    if registry is not None:
+        registry._index()  # built once, before the threads read it
+
+    def read(rel: str) -> FileRecord | None:
         path = root / rel
-        if not path.is_file():
-            copy.missing.append(rel)
-            continue
-        record = _record(path, registry)
-        copy.files[rel] = record
-        if record.sha256 != sha:
-            copy.changed.append(rel)
+        return _record(path, registry) if path.is_file() else None
+
+    with ThreadPoolExecutor(READERS if len(variant.files) >= MANY_FILES else 1) as pool:
+        records = pool.map(read, variant.files)
+        for (rel, sha), record in zip(variant.files.items(), records, strict=True):
+            if record is None:
+                copy.missing.append(rel)
+                continue
+            copy.files[rel] = record
+            if record.sha256 != sha:
+                copy.changed.append(rel)
     bad = set(copy.missing) | set(copy.changed)
     copy.splits_ok = [s for s, names in variant.splits.items() if not set(names) & bad]
     listed = set(variant.files)
