@@ -357,10 +357,10 @@ samples:
 
 1. A cell is an `.npy` file (an `image-folder` variant, one file per sample, opened
    memory-mapped) or the nested list of a `parquet` column.
-2. `tysirai evaluate` gives the model a float32 tensor of the stored shape, times `scale`. The
-   input of the graph has the type `tensor`.
+2. `tysirai train` and `tysirai evaluate` give the model the same float32 tensor: the stored
+   shape, times `scale`. The input of the graph has the type `tensor`.
 3. A missing cell keeps its stored value: it is not scaled and not filled. The graph decides what
    to do with it.
 4. An array whose type or shape is not the one of the card, or with a value that is not finite and
    not declared missing, stops the run and is named.
-5. `tysirai train` does not read arrays yet. TysirAI 0.1.8 and older refuse a card with `arrays`.
+5. TysirAI 0.1.8 and older refuse a card with `arrays`.

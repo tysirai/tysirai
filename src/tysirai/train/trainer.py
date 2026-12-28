@@ -71,9 +71,11 @@ import numpy as np
 import torch
 from safetensors.torch import load_file
 
+from tysirai.catalog.cards import ArraySpec
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
+from tysirai.data.arrays import ArrayError, read_array
 from tysirai.data.images import rgb
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
@@ -205,6 +207,9 @@ def _train(
         raise TrainingError(f"stop_after must be positive, got {stop_after}")
     if (refused := val_on_test(recipe.data.val, recipe.data.val_on_test)) is not None:
         raise TrainingError(refused)
+    # rows given in code have no card; `tysirai train --check` gives rows read from one
+    of_card = data is None or "sample_id" in getattr(data, "column_names", ())
+    array = _array_spec(recipe) if of_card else None  # refused before a file is written
     out = Path(out)
     if recipe.data.augment is not None and recipe.data.augment.transforms:  # refused before data
         _compose(json.dumps([t.model_dump() for t in recipe.data.augment.transforms]))
@@ -312,7 +317,7 @@ def _train(
         raise TrainingError("the validation splits have no row")
     if recipe.data.filter_targets:
         before = len(rows)
-        rows = _filter_targets(rows, model, recipe, input_name)
+        rows = _filter_targets(rows, model, recipe, input_name, array)
         say(f"filter_targets: kept {len(rows)} of {before} samples")
     frozen = _freeze(model, recipe.freeze)
     if recipe.adapter is not None:
@@ -333,7 +338,7 @@ def _train(
             with accelerator.main_process_first():  # the main process writes the cache file
                 found = _prefix_features(
                     model, frozen, boundary, rows, recipe, input_name, device_batch,
-                    accelerator.device, say,
+                    accelerator.device, say, array,
                 )  # fmt: skip
             if isinstance(found, str):
                 say(f"feature cache: off, {found}")
@@ -454,6 +459,7 @@ def _train(
             few,
             epoch,
             names=batch.get("sample_id"),
+            array=array,
         )
 
     # one part read ahead in a thread while the step runs (#820), where that is safe:
@@ -560,7 +566,7 @@ def _train(
                     # them over the processes when validation time matters
                     with _gathered(model) if fsdp else contextlib.nullcontext():
                         scores = _validate(
-                            inner, checked, recipe, input_name, accelerator, device_batch
+                            inner, checked, recipe, input_name, accelerator, device_batch, array
                         )
                     check_select(recipe, [k for k in scores if k != "n"])
                     scores = {  # an undefined score (NaN, inf) is null: the file stays strict JSON
@@ -850,6 +856,7 @@ def _prefix_features(
     batch: int,
     device: Any,
     say: Callable[[str], None],
+    array: ArraySpec | None = None,
 ) -> dict[str, torch.Tensor] | str:
     """The outputs `boundary` of the frozen nodes on every training row, in row order: from
     `TYSIRAI_CACHE/features/` when the same nodes, weights and rows were seen before, else
@@ -862,10 +869,17 @@ def _prefix_features(
     executor = model.executor
     nodes = torch.nn.ModuleDict({executor.keys[n]: executor.node(n) for n in frozen})
     fingerprint = getattr(rows, "_fingerprint", None)
+    read: dict[str, Any] = {
+        "outputs": boundary,
+        "media": recipe.data.media,
+        "resize": recipe.data.resize,
+    }
+    if array is not None:  # the rows hold the stored values: the card scales them
+        read["array"] = array.model_dump(mode="json")
     key = prefix_key(
         {n: model.document.nodes[n].model_dump(mode="json") for n in frozen},
         {n: model.graph.nodes[n].node_type.name for n in frozen},
-        {"outputs": boundary, "media": recipe.data.media, "resize": recipe.data.resize},
+        read,
         {"rows": fingerprint},
         torch.device(device).type,
         weights=weights_hash(nodes),
@@ -886,7 +900,12 @@ def _prefix_features(
             few = rows[start : start + batch]
             images = _to(
                 _images(
-                    few[recipe.data.media], recipe, model, input_name, names=few.get("sample_id")
+                    few[recipe.data.media],
+                    recipe,
+                    model,
+                    input_name,
+                    names=few.get("sample_id"),
+                    array=array,
                 ),
                 device,
             )
@@ -1103,7 +1122,9 @@ def _load_pretrained(init: Pretrained, executor: Executor) -> list[str]:
     return drawn
 
 
-def _filter_targets(rows: Any, model: GraphModel, recipe: Recipe, input_name: str) -> Any:
+def _filter_targets(
+    rows: Any, model: GraphModel, recipe: Recipe, input_name: str, array: ArraySpec | None = None
+) -> Any:
     """The rows whose target fits the frames of the loss scores of their own image. With
     `data.resize` every image gives the same count, measured on the first one; without it the
     count is measured once per input size, so each image is decoded."""
@@ -1117,7 +1138,7 @@ def _filter_targets(rows: Any, model: GraphModel, recipe: Recipe, input_name: st
     seen: dict[tuple[int, ...], int] = {}
 
     def count(value: Any) -> int:
-        images = _images([value], recipe, model, input_name)
+        images = _images([value], recipe, model, input_name, array=array)
         shape = tuple(images[0].shape)
         if shape not in seen:
             with torch.no_grad():
@@ -1137,6 +1158,33 @@ def _single_input(model: GraphModel) -> list[str]:
     if len(names) != 1:
         raise TrainingError(f"training feeds one graph input; the graph has {names}")
     return names
+
+
+def _array_spec(recipe: Recipe) -> ArraySpec | None:
+    """How the cards of the splits describe `data.media` when it is an array, None for images and
+    clips. An unknown dataset fails when it is read."""
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError, find_card
+
+    d = recipe.data
+    found: dict[str, ArraySpec | None] = {}
+    for name in dict.fromkeys(s.dataset for s in (*d.train, *d.val)):
+        with contextlib.suppress(CatalogError, CatalogUnavailableError):
+            found[name] = find_card(name).card.samples.arrays.get(d.media)
+    first = next(iter(found.values()), None)
+    if differ := [name for name, spec in found.items() if spec != first]:
+        raise TrainingError(
+            f"data.media: {differ} and {next(iter(found))} do not describe {d.media!r} the same "
+            "way in `samples.arrays` of their cards"
+        )
+    if first is not None:
+        for field in ("resize", "augment"):
+            if getattr(d, field) is not None:
+                raise TrainingError(
+                    f"data.{field}: {d.media!r} is an array, not an image; its values are not "
+                    "interpolated or changed"
+                )
+    return first
 
 
 def _data(splits: list[TrainSplit], recipe: Recipe, lists: dict[str, bytes]) -> Any:
@@ -1206,6 +1254,7 @@ def _validate(
     input_name: str,
     accelerator: Any,
     batch_size: int | None = None,
+    array: ArraySpec | None = None,
 ) -> dict[str, Any]:
     """The scores of the validation rows: for `cross_entropy`, the argmax of the loss logits
     with the binary metrics (two classes) or `accuracy` and `f1_macro`; for `l1` and `mse`,
@@ -1233,6 +1282,7 @@ def _validate(
                     model,
                     input_name,
                     names=batch.get("sample_id"),
+                    array=array,
                 )
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
@@ -1378,10 +1428,12 @@ def _images(
     rows: list[int] | None = None,
     epoch: int = 0,
     names: list[str] | None = None,
+    array: ArraySpec | None = None,
 ) -> Any:
     """A batch of images or clips (`names`: their sample ids) as uint8 tensors: decoded (a clip
     with `tysirai.data.video`), resized, augmented when `rows` gives the training row numbers, and
-    stacked, or a list if the graph accepts items of different sizes."""
+    stacked, or a list if the graph accepts items of different sizes. With `array`, the values
+    are arrays, read as float32 (`tysirai.data.arrays`)."""
     from torchvision.transforms.functional import pil_to_tensor
     from torchvision.transforms.v2.functional import resize
 
@@ -1390,6 +1442,11 @@ def _images(
     def tensor(v: Any, name: Any) -> torch.Tensor:
         if isinstance(v, torch.Tensor):
             return v
+        if array is not None:
+            try:
+                return read_array(v, array, str(name))
+            except ArrayError as exc:
+                raise TrainingError(str(exc)) from exc
         if isinstance(v, dict | bytes | bytearray):  # a clip read without decoding
             return decode_video(v)
         return pil_to_tensor(rgb(v, str(name)))
@@ -1409,6 +1466,8 @@ def _images(
         return torch.stack(tensors)
     if model.graph.accepts_ragged(input_name):
         return tensors
+    if array is not None:
+        raise TrainingError("the arrays of a batch differ in shape, and the graph takes no list")
     raise TrainingError("the images of a batch differ in size: set data.resize in the recipe")
 
 

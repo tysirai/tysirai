@@ -71,6 +71,7 @@ def split_features(
 
     from tysirai.catalog.scanner import Registry
     from tysirai.core.executor import Executor
+    from tysirai.data.arrays import read_array
     from tysirai.data.images import rgb
     from tysirai.data.loaders import read_split, resolve_split
     from tysirai.eval.evaluator import _by_shape, _run_prefix, model_identity
@@ -133,12 +134,13 @@ def split_features(
         if cached_ids == ids:
             return SplitFeatures(ids, features, targets, key, True, source_name)
     runner.to(device).eval()
+    array = source.card.samples.arrays.get(media)
     chunks = []
     with torch.inference_mode():
         for start in range(0, len(rows), batch_size):
             batch = rows[start : start + batch_size]
             tensors = [
-                pil_to_tensor(rgb(v, str(i)))
+                pil_to_tensor(rgb(v, str(i))) if array is None else read_array(v, array, str(i))
                 for v, i in zip(batch[media], batch["sample_id"], strict=True)
             ]
             flags = None

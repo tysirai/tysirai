@@ -34,6 +34,7 @@ import torch
 
 from tysirai.catalog.scanner import Registry
 from tysirai.core.model import GraphModel
+from tysirai.data.arrays import read_array
 from tysirai.data.loaders import resolve_split
 from tysirai.devices import (
     as_device,
@@ -115,11 +116,14 @@ def benchmark_latency(
     if len(data) < warmup + n:
         raise EvaluationError(f"{dataset} has {len(data)} samples; {warmup + n} are needed")
     images = data.select(range(warmup + n))[protocol.inputs[input_name]]
+    array = srcs[0].card.samples.arrays.get(protocol.inputs[input_name])
     device = device or default_device()
     torch_device = as_device(device)  # registers torch_npu for an npu string
     model = model.to(torch_device).eval()
 
     def predict(batch: list[Any]) -> list[Any]:
+        if array is not None:  # read in the time, as an image is decoded in it
+            batch = [read_array(value, array) for value in batch]
         if scores:
             return _predict_scores(model, protocol, batch, torch_device)[0]
         return _predict(model, protocol, batch, torch_device)

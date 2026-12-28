@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,7 @@ import numpy as np
 import pytest
 import torch
 
+import tysirai
 from tysirai.catalog.cards import ArraySpec, CardError, DatasetCard
 from tysirai.catalog.scanner import Registry, scan
 from tysirai.core.model import GraphModel
@@ -38,6 +40,19 @@ class Reader(Node):
         return {"labels": [f"{float(x[0, 0, 0]):.3f}" for x in inputs["x"]]}
 
 
+@register_node("arraytest.Mean@1")
+class Mean(Node):
+    """The mean of each channel; keeps the batches it reads."""
+
+    inputs = {"x": Tensor("B", 2, "H", "W", dtype="float32")}  # noqa: RUF012
+    outputs: dict[str, Port] = {"features": Tensor("B", 2)}  # noqa: RUF012
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        SEEN.append(inputs["x"].clone())
+        return {"features": inputs["x"].mean(dim=(2, 3))}
+
+
+register_labels("arraytest.label", lambda root, rels: {r: {"label": int("0.2" in r)} for r in rels})
 register_labels("arraytest.name", lambda root, rels: {r: {"text": Path(r).stem} for r in rels})
 
 
@@ -177,3 +192,98 @@ def test_cards_without_arrays_do_not_name_the_field() -> None:
     from tysirai.catalog.cards import Samples
 
     assert "arrays" not in Samples(id="{row}", media={"image": "image"}).model_dump(mode="json")
+
+
+def test_training_reads_the_arrays_of_the_evaluation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A uint16 column with a scale gives the same float32 values in both, missing cells too."""
+    pytest.importorskip("accelerate")
+    from tysirai.eval.latency import benchmark_latency
+    from tysirai.train.features import split_features
+    from tysirai.train.recipe import Recipe
+    from tysirai.train.trainer import TrainingError, train
+
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    card, root = make(tmp_path, "image-folder")
+    data = card.model_dump(mode="json")
+    np.save(root / "0.250.npy", np.array([[[250, 0]] * 3] * 2, np.uint16).repeat(2, axis=2))
+    data["variants"]["v"]["files"]["0.250.npy"] = sha256_file(root / "0.250.npy")
+    data["layers"] = {"label": {"type": "cls.label", "scheme": "two depths"}}
+    data["variants"]["v"] |= {
+        "columns": {"depth": "path", "label": "label"}, "labels": "arraytest.label"
+    }  # fmt: skip
+    data["splits"] = {"part": {"size": 2}}
+    data["variants"]["v"]["splits"] = {"part": ["1.500.npy", "0.250.npy"]}
+    card = DatasetCard.parse(data)
+    card.save(tmp_path / "catalog" / "Depth")
+    (tmp_path / "home").mkdir(exist_ok=True)
+    config = json.dumps({"catalogs": [str(tmp_path / "catalog")]})  # JSON is YAML
+    (tmp_path / "home" / "config.yaml").write_text(config, encoding="utf-8")
+    registry = Registry()
+    registry.update(scan([root], [card], registry), [root])
+    registry.save()
+    graph = {
+        "schema": "graph/1", "task": "toy/depth", "inputs": {"x": "tensor"},
+        "nodes": {
+            "mean": {"type": "arraytest.Mean@1", "inputs": {"x": "x"}},
+            "head": {"type": "cls.LinearHead@1", "args": {"in_features": 2, "num_classes": 2},
+                     "inputs": {"features": "mean:features"}},
+        },
+        "outputs": {"cls:logits": "head:logits", "cls:probs": "head:probs"},
+    }  # fmt: skip
+    (tmp_path / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+    split = {"dataset": "lab/Depth@v1", "split": "part"}
+    fields = {
+        "recipe": "recipe/1", "model": str(tmp_path / "graph.json"),
+        "data": {"train": [split], "val": [split], "media": "depth", "target": "label"},
+        "loss": {"type": "cross_entropy", "logits": "head:logits"},
+        "optimizer": {"name": "sgd", "lr": 0.1}, "schedule": {"name": "constant"},
+        "steps": 2, "batch_size": 2,
+    }  # fmt: skip
+    SEEN.clear()
+    out = train(Recipe.model_validate(fields), tmp_path / "run", device="cpu")
+    trained = [t for t in SEEN if len(t) == 2]
+    assert trained and all(t.dtype == torch.float32 for t in SEEN)
+    files = [read_array(str(root / n), ArraySpec(**DEPTH)) for n in ("1.500.npy", "0.250.npy")]
+    assert all(any(torch.equal(x, f) for f in files) for t in trained for x in t)
+    assert files[1][0, 0].tolist() == [0.25, 0.25, 0.0, 0.0]  # 0 is missing and stays
+    model = tysirai.load(f"file://{out.as_posix()}")
+    found = split_features(
+        model, "mean:features", "lab/Depth@v1", "part", media="depth", target="label"
+    )
+    assert found.features[:, 0].tolist() == pytest.approx([1.5, 0.125])
+    protocol = Protocol.parse(
+        {
+            "protocol": "protocol/2", "name": "toy/depth", "version": "v1", "title": "Toy",
+            "task": "toy/depth", "inputs": {"x": "depth"}, "target": "label",
+            "prediction": "cls:probs", "preprocessing": "none", "metrics": ["accuracy"],
+            "primary": "accuracy", "multiclass": {"classes": ["far", "near"]},
+            "groups": {"all": {"title": "All"}},
+            "datasets": [{"name": "D", **split, "group": "all"}],
+        }
+    )  # fmt: skip
+    SEEN.clear()
+    benchmark_latency(model, protocol, n=2, warmup=0, repeats=1, batch_size=1, device="cpu")
+    assert all(any(torch.equal(x, f) for f in files) for t in SEEN for x in t)
+    from tysirai.check import check_training
+
+    (tmp_path / "recipe.yaml").write_text(json.dumps(fields), encoding="utf-8")
+    checks = check_training(tmp_path / "recipe.yaml", tmp_path / "checked", device="cpu")
+    said = {c.area: c.status for c in checks}
+    assert said["one batch"] == said["targets"] == "ok", checks
+    for change, match in (
+        ({"resize": [2, 2]}, "data.resize: 'depth' is an array"),
+        ({"augment": {"hflip": 0.5}}, "data.augment: 'depth' is an array"),
+    ):
+        wrong = Recipe.model_validate({**fields, "data": {**fields["data"], **change}})
+        with pytest.raises(TrainingError, match=match):
+            train(wrong, tmp_path / "refused", device="cpu")
+        assert not (tmp_path / "refused").exists()
+    data["name"], data["samples"]["arrays"] = "lab/Millimetres", {"depth": {**DEPTH, "scale": 1.0}}
+    DatasetCard.parse(data).save(tmp_path / "catalog" / "Millimetres")
+    mixed = {**fields["data"], "val": [{**split, "dataset": "lab/Millimetres@v1"}]}
+    with pytest.raises(TrainingError, match=r"\['lab/Millimetres@v1'\] and lab/Depth@v1 do not"):
+        train(Recipe.model_validate({**fields, "data": mixed}), tmp_path / "refused", device="cpu")

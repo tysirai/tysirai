@@ -220,7 +220,9 @@ def _class_targets(recipe: Any, rows: Any, model: Any) -> None:
     from tysirai.train import trainer
 
     (name,) = trainer._single_input(model)
-    images = trainer._images(rows[[0]][recipe.data.media], recipe, model, name)
+    images = trainer._images(
+        rows[[0]][recipe.data.media], recipe, model, name, array=trainer._array_spec(recipe)
+    )
     with torch.no_grad():
         scores = trainer._Scores(model.eval(), name, recipe.loss.logits)(images)
     trainer.check_class_targets(rows, recipe, scores.shape[-1])
