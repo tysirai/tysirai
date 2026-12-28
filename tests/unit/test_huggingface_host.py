@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import json
 import os
 import threading
 import uuid
@@ -483,8 +484,56 @@ def test_a_damaged_cache_is_repaired_from_the_hub(
     host.fetch(host.resolve("tysirai/toy", "v1"))
     assert (folder / "config.json").read_text(encoding="utf-8") == '{"a": 1}'
     assert hub.downloads == 2
-    (folder / "manifest.json").write_text("{", encoding="utf-8")
-    assert host.resolve("tysirai/toy", "v1") == first
+    record = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    for damaged in (
+        "{",
+        json.dumps({**record, "revision": None}),
+        json.dumps({**record, "files": {"config.json": None}}),
+        json.dumps({**record, "files": {}}),
+    ):
+        (folder / "manifest.json").write_text(damaged, encoding="utf-8")
+        assert host.resolve("tysirai/toy", "v1") == first
+
+
+def test_the_cached_version_of_an_error_can_be_loaded(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for version in ("v1", "v2", "v3"):
+        host.publish(make_folder(tmp_path / version, version), "tysirai/toy", version)
+        folder = host.fetch(host.resolve("tysirai/toy", version))
+        if version == "v2":
+            (folder / "config.json").unlink()
+        if version == "v3":
+            (folder / "manifest.json").write_text("{", encoding="utf-8")
+
+    def failing(repo: str) -> Any:
+        raise _status(503)
+
+    monkeypatch.setattr(hub, "list_repo_refs", failing)
+    with pytest.raises(HostError, match="toy@v1 is in the cache"):
+        host.resolve("tysirai/toy")
+
+
+def test_requests_without_an_answer_do_not_pile_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.hosts import huggingface
+
+    monkeypatch.setattr(huggingface.hf_constants, "HF_HUB_ETAG_TIMEOUT", 0.02)
+    monkeypatch.setattr(huggingface, "_LISTINGS", threading.Semaphore(2))
+    release, started = threading.Event(), []
+
+    def silent() -> None:
+        started.append(1)
+        release.wait(10)
+
+    try:
+        for _ in range(5):
+            with pytest.raises(TimeoutError):
+                huggingface._within_limit(silent)
+        assert len(started) == 2
+    finally:
+        release.set()
+    monkeypatch.setattr(huggingface.hf_constants, "HF_HUB_ETAG_TIMEOUT", 5)
+    assert huggingface._within_limit(lambda: 3) == 3  # the places are free again
 
 
 def test_a_manifest_the_hub_fails_to_send_is_not_reported_missing(

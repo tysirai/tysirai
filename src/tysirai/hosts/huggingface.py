@@ -84,6 +84,9 @@ GITATTRIBUTES = ".gitattributes"
 KEEP = frozenset({GITATTRIBUTES, "README.md"})
 """Files of the repository head that publishing never removes (README.md is exported)."""
 _TAG = re.compile(r"v[1-9][0-9]*")
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_LISTINGS = threading.Semaphore(8)
+"""The listings that run at once: one that never ends keeps its thread."""
 _RETRY_WAIT = 1.0  # seconds before the second lookup of a repository reported missing
 # the base error of the HTTP library of huggingface_hub (httpx, or httpx2 in 2.x): its
 # transport errors (connection, timeout) are not an OSError, unlike the HTTP errors of the Hub
@@ -175,8 +178,14 @@ class HuggingFaceHost:
 
     def _cached_hint(self, repo: str) -> str:
         """For an error of the latest version: the newest one that needs no answer of the Hub."""
-        cached = self._cached(repo)
-        return f"; {repo}@{cached[-1]} is in the cache and loads without the Hub" if cached else ""
+        for version in reversed(self._cached(repo)):
+            try:
+                files = self._pinned(repo, version).files
+            except IntegrityError:  # a damaged record needs the Hub
+                continue
+            if all((self.cache / repo / version / rel).is_file() for rel in files):
+                return f"; {repo}@{version} is in the cache and loads without the Hub"
+        return ""
 
     def _tags(self, repo: str) -> dict[str, str]:
         """The version tags of the repository and their commits, in one call of the API (its
@@ -253,7 +262,7 @@ class HuggingFaceHost:
         latest = version is None or version == LATEST
         if not latest and not self._offline() and version in self._cached(repo):
             try:
-                return self._from_cache(repo, version)
+                return self._pinned(repo, version)
             except IntegrityError:  # a damaged record gives way to the one of the Hub
                 pass
         try:
@@ -289,6 +298,18 @@ class HuggingFaceHost:
     def _from_cache(self, repo: str, version: str) -> Resolved:
         record = _read_manifest(self.cache / repo / version / MANIFEST, version)
         return Resolved(repo, version, self.name, record.get("revision"), record["files"])
+
+    def _pinned(self, repo: str, version: str) -> Resolved:
+        """A cached version whose record can replace the one of the Hub: with the commit, for the
+        repair of a file, and a SHA-256 for every file."""
+        found = self._from_cache(repo, version)
+        for rel, digest in found.files.items():
+            check_relative(rel)
+            if not isinstance(digest, str) or not _SHA256.fullmatch(digest):
+                raise IntegrityError(f"{repo}@{version}: the cached record has no SHA-256 of {rel}")
+        if not isinstance(found.revision, str) or not found.revision or not found.files:
+            raise IntegrityError(f"{repo}@{version}: the cached record is not complete")
+        return found
 
     def fetch(self, resolved: Resolved) -> Path:
         """Download the files of a version into our cache (once) and check their checksums."""
@@ -452,16 +473,21 @@ def _within_limit(call: Callable[[], T]) -> T:
     """The result of `call`, or a `TimeoutError` after `HF_HUB_ETAG_TIMEOUT` seconds (10): the
     listings of `HfApi` take no timeout, and its HTTP client has none."""
     done: Future[T] = Future()
+    end = time.monotonic() + hf_constants.HF_HUB_ETAG_TIMEOUT
+    if not _LISTINGS.acquire(timeout=hf_constants.HF_HUB_ETAG_TIMEOUT):
+        raise TimeoutError("earlier requests still wait for an answer of the Hub")
 
     def run() -> None:
         try:
             done.set_result(call())
         except BaseException as exc:
             done.set_exception(exc)
+        finally:
+            _LISTINGS.release()
 
     # a daemon: a request that never ends must not keep the program from ending
     threading.Thread(target=run, daemon=True).start()
-    return done.result(hf_constants.HF_HUB_ETAG_TIMEOUT)
+    return done.result(max(0.0, end - time.monotonic()))
 
 
 def _literal(path: str) -> str:
