@@ -280,10 +280,11 @@ def check_evaluation(
             if plan.family in evaluator._DATASET_RECORDS:
                 return ""
             unknown = []
+            names = evaluator.known_names()
             for entry, srcs in evaluator.resolve_sources(plan, Registry(), None):
                 ids = evaluator._read_all(srcs, Registry())["sample_id"][:limit]
-                evaluator._check_training_data(model, entry, srcs, list(ids))
-                check = evaluator._leak_check(model, srcs)
+                evaluator._check_training_data(model, entry, srcs, list(ids), names)
+                check = evaluator._leak_check(model, srcs, names)
                 if reasons := check.get("reasons"):
                     unknown.append(f"{check['status']} for {entry.name} ({'; '.join(reasons)})")
             return ", ".join(unknown) or "no test sample is in it"

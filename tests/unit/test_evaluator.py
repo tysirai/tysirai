@@ -894,7 +894,8 @@ def test_the_leak_check_knows_the_other_names_of_a_dataset(
         same_samples={"lab/Toy-STR": [["v1", "v2"]]},
         derived_from={"lab/Crops": ["lab/Toy-STR"]},
     )
-    monkeypatch.setattr(evaluator, "known_names", lambda: table)
+    read: list[Names] = []
+    monkeypatch.setattr(evaluator, "known_names", lambda: read.append(table) or table)
 
     def check() -> dict[str, Any]:  # in a new store: a reused run keeps its first record
         store = RunStore(env["tmp"] / uuid.uuid4().hex)
@@ -915,10 +916,20 @@ def test_the_leak_check_knows_the_other_names_of_a_dataset(
     (reason,) = check()["reasons"]
     assert "lab/Crops@v1, another dataset with a source in common: its samples" in reason
 
+    read.clear()
+    check()
+    assert len(read) == 1  # one table for every check of a run
+
     env["model"].card = None
     folder = env["tmp"] / "trained"
     folder.mkdir()
     env["model"].loaded_from = "file://" + folder.as_posix()
+    data = [{"dataset": "lab/Crops", "split": "a", "ids": None}]
+    (folder / "training.json").write_text(json.dumps({"data": data}), encoding="utf-8")
+    (reason,) = check()["reasons"]
+    assert reason == (
+        "trained on lab/Crops, another dataset with a source in common, without a version"
+    )
     data = [{"dataset": "lab/Toy-Age@v1", "split": "a", "ids": None}]
     (folder / "training.json").write_text(json.dumps({"data": data}), encoding="utf-8")
     with pytest.raises(EvaluationError, match="split a is the training data of the model"):
@@ -1333,23 +1344,23 @@ def test_the_cases_the_leak_check_cannot_decide_are_unknown(
     srcs[0].copy = SimpleNamespace(variant="default")
     card = SimpleNamespace(lineage=SimpleNamespace(training_data="undisclosed"))
     model: Any = SimpleNamespace(card=card)
-    assert _leak_check(model, srcs) == {
+    assert _leak_check(model, srcs, Names()) == {
         "status": "unknown", "reasons": ["the card says its training data is undisclosed"]
     }  # fmt: skip
     model.card = model_card()  # no benchmark part
-    check = _leak_check(model, srcs)
+    check = _leak_check(model, srcs, Names())
     assert check["status"] == "unknown" and "without a benchmark part" in check["reasons"][0]
     model.card = model_card(benchmark="toy/split@v1", part="train")  # a part of v1, v2 is read
-    assert _leak_check(model, srcs) == {
+    assert _leak_check(model, srcs, Names()) == {
         "status": "unknown", "reasons": ["part train of toy/split@v1 is on lab/Toy-STR@v1"]
     }  # fmt: skip
     model.card = model_card("lab/Toy-STR@v2", benchmark="toy/split@v1", part="train")
-    assert _leak_check(model, srcs) == {  # declared on v2, the part is of v1
+    assert _leak_check(model, srcs, Names()) == {  # declared on v2, the part is of v1
         "status": "unknown",
         "reasons": ["trained on lab/Toy-STR@v2; toy/split@v1 is on lab/Toy-STR@v1"],
     }
     model.card = SimpleNamespace(lineage=SimpleNamespace(training_data=[]))  # trained on nothing
-    assert _leak_check(model, srcs) == {"status": "checked"}
+    assert _leak_check(model, srcs, Names()) == {"status": "checked"}
 
 
 def test_a_withdrawn_dataset_is_refused_unless_allowed(env: dict[str, Any]) -> None:

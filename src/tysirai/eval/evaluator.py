@@ -62,7 +62,7 @@ from typing import Any, overload
 import numpy as np
 import torch
 
-from tysirai.catalog.names import known_names
+from tysirai.catalog.names import Names, known_names
 from tysirai.catalog.scanner import Registry, ScanError, verify_files
 from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.source import in_use as catalog_in_use
@@ -633,27 +633,27 @@ def _trained_on(model: GraphModel) -> list[dict[str, Any]] | None:
     return None if record is None else list(record["data"])
 
 
-def _same_data(item: dict[str, Any], tested: Any) -> bool:
+def _same_data(item: dict[str, Any], tested: Any, names: Names) -> bool:
     """The training split `item` is of the tested card, under any of its names (#891), in a
     version with the same samples when it names one."""
-    names, ref = known_names(), f"{tested.name}@{tested.version}"
+    ref = f"{tested.name}@{tested.version}"
     return (names.same_version if "@" in item["dataset"] else names.same)(item["dataset"], ref)
 
 
 def _check_training_data(
-    model: GraphModel, entry: Any, srcs: list[SplitSource], ids: list[str]
+    model: GraphModel, entry: Any, srcs: list[SplitSource], ids: list[str], names: Names
 ) -> None:
     """Refuse a run whose scored samples `ids` are in the training data of the model, as its
     card names it by benchmark and part. Sample ids are unique within
     a card, so an official part is the set of the ids of its split."""
     from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 
-    names, tested = known_names(), f"{srcs[0].card.name}@{srcs[0].card.version}"
+    tested = f"{srcs[0].card.name}@{srcs[0].card.version}"
     card = getattr(model, "card", None)
     for local in _trained_on(model) or []:
         # a whole split of the tested card: every scored sample of that split was trained on
         whole = local["ids"] is None and any(s.split == local["split"] for s in srcs)
-        if whole and _same_data(local, srcs[0].card):
+        if whole and _same_data(local, srcs[0].card, names):
             raise EvaluationError(
                 f"{entry.name}: split {local['split']} is the training data of the model "
                 "(the splits recorded by its training)"
@@ -725,7 +725,7 @@ def _overlap(
 
 
 def _leak_check(
-    model: GraphModel, srcs: list[SplitSource], compared: Compared | None = None
+    model: GraphModel, srcs: list[SplitSource], names: Names, compared: Compared | None = None
 ) -> dict[str, Any]:
     """Whether `_check_training_data` could compare the test samples with every training dataset
     of the card (#472): `checked`, or `unknown` with the reasons, or `selected` when a scored split
@@ -739,7 +739,7 @@ def _leak_check(
     card = getattr(model, "card", None)
     used = None if card is None else card.lineage.training_data
     tested = srcs[0].card
-    names, ref = known_names(), f"{tested.name}@{tested.version}"
+    ref = f"{tested.name}@{tested.version}"
 
     def other(dataset: str) -> str:
         source = " with a source in common" if names.related(dataset, ref) else ""
@@ -750,19 +750,21 @@ def _leak_check(
     chosen = [
         f"the model was selected on split {s['split']}, which is scored here"
         for s in record.get("selected_on", [])
-        if _same_data(s, tested) and any(src.split == s["split"] for src in srcs)
+        if _same_data(s, tested, names) and any(src.split == s["split"] for src in srcs)
     ]
     if local is not None and record.get("init", "scratch") != "scratch":
         reasons.append("the training started from other weights, whose data is not recorded")
     for split in local or []:  # ids are unique in a card, so another split shares no sample
         if "@" not in split["dataset"]:  # the version that was read is not in the record
-            reasons.append(f"trained on {split['dataset']}, without a version")
+            same = names.same(split["dataset"], ref)
+            what = f"trained on {split['dataset']}" if same else other(split["dataset"])
+            reasons.append(f"{what}, without a version")
         elif not names.same(split["dataset"], ref):
             known = "its samples are not compared"
             if split["ids"] is None:  # the ids of a part of a split are not in the record
                 known = compared.reason(split["dataset"], split["split"])
             reasons.append(f"{other(split['dataset'])}: {known}")
-        elif not _same_data(split, tested):
+        elif not _same_data(split, tested, names):
             reasons.append(f"trained on {split['dataset']}; the test is on {ref}")
         elif split["ids"] is not None and any(s.split == split["split"] for s in srcs):
             reasons.append(
@@ -775,7 +777,7 @@ def _leak_check(
         reasons.append("the card says its training data is undisclosed")
     for item in used if isinstance(used, list) else []:
         if not names.same(item.dataset, ref):
-            known = _known_of_part(item, compared)
+            known = _known_of_part(item, compared, names)
             reasons.append(f"{other(item.dataset)}: {known}")
         elif item.benchmark is None or item.part is None:
             reasons.append(f"trained on {item.dataset} without a benchmark part")
@@ -804,7 +806,7 @@ def _leak_check(
     return {"status": "unknown", "reasons": reasons} if reasons else {"status": "checked"}
 
 
-def _known_of_part(item: Any, compared: Compared) -> str:
+def _known_of_part(item: Any, compared: Compared, names: Names) -> str:
     """What the overlap reports know of a benchmark part of another dataset."""
     from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 
@@ -817,7 +819,7 @@ def _known_of_part(item: Any, compared: Compared) -> str:
         ids = set(benchmark.file_ids(part)) if part.official is None else None
     except BenchmarkError:  # the benchmark of another dataset may be missing here
         return unknown
-    if "@" in item.dataset and not known_names().same_version(item.dataset, benchmark.dataset):
+    if "@" in item.dataset and not names.same_version(item.dataset, benchmark.dataset):
         return unknown
     return compared.reason(benchmark.dataset, part.official, ids)
 
@@ -1104,6 +1106,7 @@ def evaluate(
     registry = registry if registry is not None else Registry()
     store = store if store is not None else RunStore()
     sources = resolve_sources(protocol, registry, catalogs)
+    names = known_names()  # read once, so that every check of this run knows the same names
     identity, prefix_doc = run_identity(model, protocol, sources, limit, trust_code)
     model_id = identity["model"]
     rid = run_id(identity)
@@ -1114,7 +1117,7 @@ def evaluate(
     if existing is not None:
         for entry, srcs in sources:  # the samples the stored run scored
             scored = _scored_ids(existing.predictions(entry.name))
-            _check_training_data(model, entry, srcs, scored)
+            _check_training_data(model, entry, srcs, scored, names)
         store.add_model(existing, _model_section(model))
         say(f"run {rid} exists; reused")
         _reused(rid, existing, say, device, batch_size, outside)
@@ -1122,7 +1125,7 @@ def evaluate(
     if protocol.family not in _DATASET_RECORDS:  # those check the samples of their trials
         for entry, srcs in sources:  # before any file: a refused shard would block the run id
             ids = _read_all(srcs, registry)["sample_id"][:limit]
-            _check_training_data(model, entry, srcs, list(ids))
+            _check_training_data(model, entry, srcs, list(ids), names)
     if shard is not None:
         index, count = shard
         with store.lock(rid):  # the count is chosen once, before any shard predicts
@@ -1133,7 +1136,7 @@ def evaluate(
             with store.lock(f"{rid}.shard-{index}-of-{count}"):  # shards run side by side
                 _make_run(
                     rid, identity, model, protocol, sources, registry, store, device,
-                    batch_size, limit, model_id, say, prefix_doc, outside, shard,
+                    batch_size, limit, model_id, say, prefix_doc, outside, names, shard,
                 )  # fmt: skip
         with store.lock(rid):
             existing = store.get(rid)
@@ -1147,14 +1150,14 @@ def evaluate(
             say(f"all {count} shards are in; completing run {rid}")
             return _make_run(
                 rid, identity, model, protocol, sources, registry, store, device, batch_size,
-                limit, model_id, say, prefix_doc, outside,
+                limit, model_id, say, prefix_doc, outside, names,
             )  # fmt: skip
     with store.lock(rid):  # one writer per run id; a second one waits, then reuses the run
         existing = store.get(rid)
         if existing is not None:
             for entry, srcs in sources:
                 scored = _scored_ids(existing.predictions(entry.name))
-                _check_training_data(model, entry, srcs, scored)
+                _check_training_data(model, entry, srcs, scored, names)
             store.add_model(existing, _model_section(model))
             say(f"run {rid} was made meanwhile; reused")
             _reused(rid, existing, say, device, batch_size, outside)
@@ -1168,14 +1171,14 @@ def evaluate(
         if not oracle.oracles(model):
             return _make_run(
                 rid, identity, model, protocol, sources, registry, store, device, batch_size,
-                limit, model_id, say, prefix_doc, outside,
+                limit, model_id, say, prefix_doc, outside, names,
             )  # fmt: skip
         if not _ORACLE_RUN.acquire(blocking=False):  # the oracles of a model hold one batch
             raise EvaluationError("another oracle evaluation runs in this process; wait for it")
         try:
             return _make_run(
                 rid, identity, model, protocol, sources, registry, store, device, batch_size,
-                limit, model_id, say, prefix_doc, outside,
+                limit, model_id, say, prefix_doc, outside, names,
             )  # fmt: skip
         finally:
             oracle.feed(model, None)  # no ground truth is left in the model, even on a failure
@@ -1376,6 +1379,7 @@ def _evaluate_into(
     say: Callable[[str], None],
     prefix_doc: dict[str, Any] | None,
     outside: list[Any],
+    names: Names,
     shard: tuple[int, int] | None = None,
 ) -> Run | None:
     """Evaluate into the work folder of the run, then complete it (called under the lock). A
@@ -1453,7 +1457,7 @@ def _evaluate_into(
     leak_checks = {}
     for entry, srcs in sources:
         compared = _compared(srcs)
-        leak_checks[entry.name] = _leak_check(model, srcs, compared)
+        leak_checks[entry.name] = _leak_check(model, srcs, names, compared)
         if (status := leak_checks[entry.name]["status"]) != "checked":
             reasons = "; ".join(leak_checks[entry.name]["reasons"])
             what = (
@@ -1468,7 +1472,7 @@ def _evaluate_into(
             kept = _read_jsonl(target) if target.is_file() else []
             records, first = _DATASET_RECORDS[protocol.family](
                 model, protocol, entry, data, limit, torch_device, batch_size,
-                functools.partial(_check_training_data, model, entry, srcs), kept,
+                functools.partial(_check_training_data, model, entry, srcs, names=names), kept,
             )  # fmt: skip
             if records is kept:
                 say(f"{entry.name}: {len(records)} trials kept from an earlier attempt")
@@ -1476,7 +1480,7 @@ def _evaluate_into(
                 if sample_input is None and first is not None:
                     sample_input = {input_name: first}
                 _write_jsonl(target, records)
-            _check_training_data(model, entry, srcs, _scored_ids(records))
+            _check_training_data(model, entry, srcs, _scored_ids(records), names)
             scores[entry.name], line = score_records(protocol, entry, records)
             say(f"{entry.name}: {line}")
             leak_checks[entry.name] |= _overlap(protocol, entry, records, compared, say)
