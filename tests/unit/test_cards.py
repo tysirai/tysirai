@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from tysirai.core.model import GraphModel
+from tysirai.hosts.exporters.huggingface import _body
 from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import (
     CARD_NAME,
@@ -388,6 +389,46 @@ def test_a_record_round_trips_through_the_card_file(folder: Path) -> None:
     )
     full = card.model_copy(update={"taxonomy": record})
     assert ModelCard.parse(yaml.safe_load(full.to_yaml())) == full
+
+
+COMPARISON = {
+    "script": "scripts/toy_original.py",
+    "commit": "a" * 40,
+    "original": "toy 1.0",
+    "inputs": "8 random inputs",
+    "max_difference": {"cls:probs": 6e-8},
+}
+
+
+def test_comparison_with_the_original_code(folder: Path) -> None:
+    def card(comparison: dict) -> ModelCard:
+        lineage = {"comparison": comparison}
+        return make_card(
+            folder, name="tysirai/toy", version="v1", licenses=LICENSES, lineage=lineage
+        )
+
+    made = card(COMPARISON)
+    made.save(folder)
+    assert check_card(folder) == made  # the YAML keeps the small value
+    assert "Largest difference: `cls:probs` 6e-08" in _body(made)
+    reason = card({"not_compared": "trained by us"})
+    assert "Not compared with the original code: trained by us" in _body(reason)
+    carded(folder)
+    assert "comparison" not in (folder / CARD_NAME).read_text(encoding="utf-8")
+
+    for wrong in (
+        {},
+        {k: v for k, v in COMPARISON.items() if k != "commit"},
+        COMPARISON | {"max_difference": {}},
+        COMPARISON | {"not_compared": "both"},
+    ):
+        with pytest.raises(CardError, match="or only not_compared"):
+            card(wrong)
+    with pytest.raises(CardError, match="max_difference"):
+        card(COMPARISON | {"max_difference": {"cls:probs": float("nan")}})
+    card(COMPARISON | {"max_difference": {"other": 0.0}}).save(folder)
+    with pytest.raises(CardError, match=r"lineage\.comparison: \['other'\] are not outputs"):
+        check_card(folder)
 
 
 def test_committed_json_schema_is_current() -> None:

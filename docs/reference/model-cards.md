@@ -13,7 +13,7 @@ generated from it.
 | `kind` | `hosted` (the weights are in the repository) or `rebuild` (they are produced locally). |
 | `task` | Task of the graph, for example `str/recognition`. |
 | `interface` | Public inputs, outputs and parameters, generated from the graph. |
-| `lineage` | Paper, original code, original weights, training data (`undisclosed` if unknown). Each training dataset can name the [benchmark](benchmarks.md), `part` and `fold` it was trained on; the evaluator then refuses tests on those samples. |
+| `lineage` | Paper, original code, original weights, training data (`undisclosed` if unknown). Each training dataset can name the [benchmark](benchmarks.md), `part` and `fold` it was trained on; the evaluator then refuses tests on those samples. `comparison` is the check of the port against the original code (below). |
 | `licenses` | `code`, `weights` and `training_data`, all required (`unknown` is allowed). |
 | `files` | SHA-256 of every file of the model folder, except the card and the files of the hosts: `manifest.json` and `README.md` (generated from the card). |
 | `taxonomy` | The taxonomy record, generated from the graph: the task, the version of its taxonomy, and the nodes in each role with their family and method (see [Taxonomy](taxonomy.md)). |
@@ -27,6 +27,29 @@ generated from it.
 The page and the date at which a license was read can be recorded in the catalog, in
 `models/<name>/evidence.yaml` ([Evidence of the terms](dataset-cards.md)). It is not in the folder
 of the model, whose published files do not change.
+
+`lineage.comparison` says how close the port was to the original code when the version was
+published. A passed fidelity set does not say that ([Fidelity sets](fidelity.md)):
+
+```yaml
+lineage:
+  original_code: https://github.com/mlmed/torchxrayvision
+  comparison:
+    script: scripts/cxr_xrv_original.py
+    commit: <full commit SHA of the repository of the script>
+    original: torchxrayvision 1.5.7
+    inputs: the 8 images of the fidelity set
+    max_difference:
+      multilabel:probs: 6.0e-08
+```
+
+1. `max_difference` has the largest absolute difference of each compared output. For an output
+   that is text, it is the share of the inputs whose text differs.
+2. The five fields are given together. A port that was not compared has `not_compared` with the
+   reason instead.
+3. The field is optional. A card without it does not say whether a comparison was made: the
+   versions published before v0.1.8 have none, and a published version does not change.
+4. TysirAI 0.1.7 and older refuse a card with this field.
 
 A reference that has not been checked is written `[CITATION NEEDED]`; it is the default of
 `lineage.paper`.
