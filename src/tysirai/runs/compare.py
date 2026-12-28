@@ -43,6 +43,7 @@ import numpy as np
 from tysirai.catalog.cards import Cluster, ClusterList
 from tysirai.eval.metrics.card import card_for
 from tysirai.eval.protocol import Protocol, load_protocol
+from tysirai.runs.renamed import current_data, protocol_hashes
 from tysirai.runs.store import Run
 
 __all__ = ["CompareError", "compare_runs", "differences", "holm", "latex", "mcnemar"]
@@ -110,6 +111,17 @@ def _cluster_index(protocol: Protocol, averaged: list[str], run: Run) -> list[An
     return out if any(c is not None for c in out) else None
 
 
+def _same_protocol(a: Any, b: Any) -> bool:
+    """The same content, or content that differs in the old names of its datasets only."""
+    if a == b:
+        return True
+    try:
+        hashes = protocol_hashes(load_protocol(a["ref"]))
+    except (LookupError, OSError, RuntimeError, TypeError, ValueError):  # no catalog or no record
+        return False
+    return a["sha256"] in hashes and b["sha256"] in hashes
+
+
 def _check(runs: Sequence[Run]) -> list[str]:
     first = runs[0]
     problems = []
@@ -119,9 +131,13 @@ def _check(runs: Sequence[Run]) -> list[str]:
                 f"run {run.id} is of {run.record['protocol']}, run {first.id} of "
                 f"{first.record['protocol']}: runs of one protocol only"
             )
-        elif run.record["identity"].get("protocol") != first.record["identity"].get("protocol"):
+        elif not _same_protocol(
+            run.record["identity"].get("protocol"), first.record["identity"].get("protocol")
+        ):
             problems.append(f"run {run.id} was scored under another copy of the protocol")
-        elif run.record["identity"].get("data") != first.record["identity"].get("data"):
+        elif current_data(run.record["identity"].get("data")) != current_data(
+            first.record["identity"].get("data")
+        ):
             problems.append(f"run {run.id} read other data than run {first.id}")
     return problems
 

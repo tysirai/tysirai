@@ -67,6 +67,7 @@ from tysirai.runs.leaderboard.build import (
     published_model,
 )
 from tysirai.runs.leaderboard.spec import BoardProtocol
+from tysirai.runs.renamed import protocol_hashes
 from tysirai.runs.store import Run, RunStore, canonical_hash
 
 __all__ = ["REPORT_SCHEMA", "ReportError", "ReportSpec", "build_report", "load_report"]
@@ -334,7 +335,8 @@ def build_report(
     protocol = protocol or load_protocol(spec.protocol)
     if protocol.ref != spec.protocol:
         raise ReportError([f"the protocol {protocol.ref} is not {spec.protocol}"])
-    part = _Part(BoardProtocol(ref=protocol.ref), protocol, canonical_hash(protocol.identity()), [])
+    sha, accepted = canonical_hash(protocol.identity()), protocol_hashes(protocol)
+    part = _Part(BoardProtocol(ref=protocol.ref), protocol, sha, [], accepted=accepted)
     columns = _columns(protocol)
     problems = []
     for table in spec.tables:
@@ -359,7 +361,7 @@ def build_report(
         except Exception as exc:  # a host error names the model; the report lists all
             problems.append(f"{name}: {exc}")
             continue
-        run, why = _choose(name, model, runs, part.ref, part.sha)
+        run, why = _choose(name, model, runs, part.ref, part.accepted)
         if run is None:
             problems.append(str(why))
         else:

@@ -67,7 +67,7 @@ import os
 import re
 import shutil
 import uuid
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import Any
@@ -100,6 +100,7 @@ from tysirai.eval.stats import (
 from tysirai.models.cards import ModelCard
 from tysirai.runs.leaderboard.spec import BoardError, BoardProtocol, BoardSpec
 from tysirai.runs.provenance import run_codes, run_parts
+from tysirai.runs.renamed import current_data, protocol_hashes
 from tysirai.runs.store import Run, RunError, RunStore, canonical_hash
 
 __all__ = [
@@ -203,6 +204,9 @@ class _Part:
     own_averaged: list[str]
     names: dict[str, str] = field(default_factory=dict)
     """Name of each dataset on the board to its name in the runs (`_board_names`)."""
+    accepted: frozenset[str] = frozenset()
+    """The hashes that a run of the protocol can record: `sha`, and those under the old names of
+    its datasets."""
 
     @property
     def ref(self) -> str:
@@ -390,7 +394,7 @@ def _choose(
     model: PublishedModel,
     runs: list[Run],
     ref: str,
-    protocol_sha: str,
+    protocol_shas: Collection[str],
     variant: str | None = None,
 ) -> tuple[Run | None, str | None]:
     """The run of one model on the protocol `ref`, or why there is none."""
@@ -418,7 +422,7 @@ def _choose(
             why.append(f"{r.id} was made by a checkout with changed source files")
         elif overrides:
             why.append(f"{r.id} changed node arguments of {name}: {sorted(overrides)}")
-        elif (identity.get("protocol") or {}).get("sha256") != protocol_sha:
+        elif (identity.get("protocol") or {}).get("sha256") not in protocol_shas:
             why.append(f"{r.id} was made with another content of {ref}")
         elif provenance.get("files") != model.files:
             why.append(f"{r.id} was made with other files than the published {name}")
@@ -1004,7 +1008,7 @@ def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[A
         if not chosen:
             continue
         first_name, _, first = chosen[0]
-        want = first[part.ref].record["identity"].get("data")
+        want = current_data(first[part.ref].record["identity"].get("data"))
         problems += [
             f"{name}: run {runs[part.ref].id} records no data (identity.data) on {part.ref}"
             for name, _, runs in chosen
@@ -1014,7 +1018,7 @@ def _different_data(chosen: list[tuple[str, Any, dict[str, Run]]], parts: list[A
             f"{name}: run {runs[part.ref].id} read other data than run {first[part.ref].id} of "
             f"{first_name} on {part.ref} (card, variant or files); set data_variant"
             for name, _, runs in chosen[1:]
-            if runs[part.ref].record["identity"].get("data") != want
+            if current_data(runs[part.ref].record["identity"].get("data")) != want
         ]
     return problems
 
@@ -1357,6 +1361,7 @@ def build_board(
             raise BoardError([f"the protocol {read[-1].ref} is not {entry.ref}"])
     for entry, loaded, shown in zip(spec.entries, read, _board_names(read), strict=True):
         sha = canonical_hash(loaded.identity())  # of the protocol as published
+        accepted = protocol_hashes(loaded)
         if list(shown) != list(shown.values()):
             renamed = zip(loaded.datasets, shown, strict=True)
             loaded = loaded.model_copy(
@@ -1365,7 +1370,7 @@ def build_board(
         own = [d.name for d in loaded.datasets if loaded.groups[d.group].average]
         if not own and entry.average:
             raise BoardError([f"{entry.ref} has no averaged dataset to rank the rows"])
-        parts.append(_Part(entry, loaded, sha, own, shown))
+        parts.append(_Part(entry, loaded, sha, own, shown, accepted))
     for part in parts:
         if part.entry.average and spec.primary.metric not in part.protocol.metrics:
             raise BoardError(
@@ -1416,7 +1421,7 @@ def build_board(
         for part in parts:
             own_name = of_row[part.ref]
             run, why = _choose(
-                own_name, published[own_name], runs, part.ref, part.sha, spec.data_variant
+                own_name, published[own_name], runs, part.ref, part.accepted, spec.data_variant
             )
             if run is None:
                 problems.append(str(why))

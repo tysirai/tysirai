@@ -25,7 +25,8 @@ from typing import Any
 
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.hosts.config import home
-from tysirai.runs.store import Run, canonical_hash
+from tysirai.runs.renamed import protocol_hashes
+from tysirai.runs.store import Run
 
 GROUP_METRICS = frozenset({"class_accuracy", "one_off"})
 
@@ -79,7 +80,7 @@ def samples(
 
     identity = run.record["identity"]
     protocol = protocol if protocol is not None else load_protocol(identity["protocol"]["ref"])
-    if canonical_hash(protocol.identity()) != identity["protocol"]["sha256"]:
+    if identity["protocol"]["sha256"] not in protocol_hashes(protocol):
         warnings.warn(
             f"run {run.id}: the protocol {protocol.name}@{protocol.version} changed since the "
             "run; the per-sample values follow the current one",
