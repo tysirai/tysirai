@@ -27,7 +27,7 @@ const values = {
 };
 const board = (ref, name) => ({
   protocol: { ref }, averaged: [name],
-  datasets: [{ name, card: "tysirai/VQA-RAD-VQA@v1", group: "test" }],
+  datasets: [{ name, card: "tysirai/VQA-RAD@v1", group: "test" }],
 });
 const row = (model, primary) => ({
   rank: 1, model, primary, average: values, groups: { test: values },

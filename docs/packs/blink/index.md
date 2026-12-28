@@ -39,8 +39,8 @@ flowchart LR
 
 | Dataset card | Protocols |
 |---|---|
-| `HUST-LBEW-Blink` | `blink/hust-lbew-10@v1`, `blink/hust-lbew-13@v1`, and the same with AUC (`-auc`) |
-| `Epan-EyeBlink2-Blink` | `blink/epan-eyeblink2-10@v1`, `blink/epan-eyeblink2-13@v1`, and the same with AUC (`-auc`) |
+| `HUST-LBEW` | `blink/hust-lbew-10@v1`, `blink/hust-lbew-13@v1`, and the same with AUC (`-auc`) |
+| `Epan-EyeBlink2` | `blink/epan-eyeblink2-10@v1`, `blink/epan-eyeblink2-13@v1`, and the same with AUC (`-auc`) |
 
 The numbers 10 and 13 are the frames per clip. The primary metric is the F1 of the blink class, with the other binary classification metrics ([protocols](../../reference/protocols.md), Section 11).
 

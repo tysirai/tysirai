@@ -11,7 +11,7 @@ benchmark: benchmark/1
 name: isic/isic2016-split80
 version: v1
 title: ISIC 2016, 80/20 split of the training images, official test set
-dataset: tysirai/ISIC-2016-Seg@v1
+dataset: tysirai/ISIC-2016@v1
 defined_by: "[CITATION NEEDED]"
 kind: file
 folds:
@@ -98,7 +98,7 @@ class Benchmark(_Strict):
     version: NonEmpty
     title: Line
     dataset: NonEmpty
-    """Pinned card, for example `tysirai/ISIC-2016-Seg@v1`."""
+    """Pinned card, for example `tysirai/ISIC-2016@v1`."""
     defined_by: Line
     """Who defined the split: a citation, or `[CITATION NEEDED]`."""
     kind: Literal["official", "file"]

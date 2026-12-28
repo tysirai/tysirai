@@ -43,8 +43,8 @@ Two catalog cards, both under CC BY 4.0 ([retina dataset licenses](dataset-licen
 
 | Card | Release | Splits | Layers | Label reader |
 |---|---|---|---|---|
-| `tysirai/IDRiD-Cls@v1` | "B. Disease Grading" of IDRiD | train 413, test 103 | `dr_grade` (0 to 4), `dme_grade` (0 to 2) | `retina.idrid` |
-| `tysirai/RFMiD-Cls@v1` | "B. RFMiD_Challenge_Dataset" of RFMiD | train 1,920, valid 640, test 640 | `diseases` (28 labels), `disease_risk` (0 or 1) | `retina.rfmid` |
+| `tysirai/IDRiD-Grading@v1` | "B. Disease Grading" of IDRiD | train 413, test 103 | `dr_grade` (0 to 4), `dme_grade` (0 to 2) | `retina.idrid` |
+| `tysirai/RFMiD@v1` | "B. RFMiD_Challenge_Dataset" of RFMiD | train 1,920, valid 640, test 640 | `diseases` (28 labels), `disease_risk` (0 or 1) | `retina.rfmid` |
 
 1. Both releases keep one folder of images and one CSV file of labels per split, and the image names restart in each split (`IDRiD_001.jpg` is in train and in test). The readers match an image by its split (Training, Validation or Testing in the name of its folder) and its file name.
 2. RFMiD has two releases of the same 3,200 images: A labels 45 conditions, B merges the diseases of 10 images or fewer into OTHER, 28 labels in all. The card uses B, the labels of the RIADD challenge; `retina.rfmid` refuses the label files of A.
@@ -80,7 +80,7 @@ One recipe `probe/1` ([training](../../guides/training.md), section 7) per encod
 | `DINOv2-ViT-L` | 0.592 [0.436, 0.725] | 0.736 [0.605, 0.845] | 0.971 [0.959, 0.981] | 0.867 [0.841, 0.893] | 0.01, 0.1, 0.01, 0.01 |
 | `ViT-L-IN21k` | 0.536 [0.383, 0.663] | 0.685 [0.541, 0.811] | 0.970 [0.958, 0.981] | 0.880 [0.855, 0.908] | 0.1, 1, 0.01, 0.01 |
 
-1. Test overlap. FLAIR and UrFound were pretrained on the images of RFMiD, test split included, so their RFMiD scores are not those of models that never saw the test images. FLAIR: `local_data/prepare_partitions.py` of github.com/jusiro/FLAIR (the same file at the commit of section 2) reads the training, validation and test splits of RFMiD, with their labels written as text. UrFound: table 1 of its README lists RFMiD (3,170 images) among its pretraining data. The cards of their RFMiD probes name `tysirai/RFMiD-Cls` among the training data, so the boards mark these rows (`test_overlap`).
+1. Test overlap. FLAIR and UrFound were pretrained on the images of RFMiD, test split included, so their RFMiD scores are not those of models that never saw the test images. FLAIR: `local_data/prepare_partitions.py` of github.com/jusiro/FLAIR (the same file at the commit of section 2) reads the training, validation and test splits of RFMiD, with their labels written as text. UrFound: table 1 of its README lists RFMiD (3,170 images) among its pretraining data. The cards of their RFMiD probes name `tysirai/RFMiD` among the training data, so the boards mark these rows (`test_overlap`).
 2. IDRiD. FLAIR read the training images of the disease grading set (with their grades) and of the segmentation set, not the test images of the grading set; none of the 54 training images of the segmentation set is byte-identical to one of the 103 grading test images. UrFound lists no IDRiD set. The model cards of the two RETFound checkpoints name no IDRiD or RFMiD set (the card of the DINOv2 checkpoint names a part of the AlzEye data). These rows are not marked.
 3. The edges of the grid. Two fits kept an end of the grid of `C`: `RETFound-MAE-CFP` on the DR grade (10; the holdout kappa was 0.81 to 0.84 for every `C` of 0.01 to 10) and `FLAIR` on the disease risk (0.00001; the validation AUROC was 0.960 to 0.965 for every `C`). The scores are flat there, so the grid was not widened.
 4. The intervals are wide on IDRiD (103 test images, 5 of DR grade 1), and `C` is chosen on 41 images, so the IDRiD ranking is uncertain. 506 of the 640 RFMiD test images are abnormal, and four labels have 2 or 3 test positives (section 3).

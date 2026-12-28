@@ -1,6 +1,6 @@
 """The published ids of the files of a local copy, to join the age board predictions.
 
-    python -m tysirai.packs.age.ids tysirai/UTKFace-Age@v1 <root of the copy>
+    python -m tysirai.packs.age.ids tysirai/UTKFace@v1 <root of the copy>
 
 When its specification sets `sample_ids: sha256`, the age board names each sample by
 `hashed_id` of the card and the path of the file in the copy

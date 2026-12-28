@@ -24,7 +24,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))  # the scripts next to this one
 
-DATASET = "tysirai/NIH-ChestXray14-Cls@v1"
+DATASET = "tysirai/NIH-ChestXray14@v1"
 BENCHMARK = "cxr/nih14-official@v1"
 PROTOCOL = "cxr/nih14@v1"
 FOLDER = "src/tysirai/packs/cxr/recipes"

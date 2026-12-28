@@ -98,12 +98,12 @@ def test_only_hub_dataset_ids_enter_the_metadata(card: ModelCard) -> None:
         update={
             "training_data": [
                 TrainingData(dataset=d)
-                for d in ("tysirai/NIH-ChestXray14-Cls", "RSNA Pneumonia", "PadChest", "café")
+                for d in ("tysirai/NIH-ChestXray14", "RSNA Pneumonia", "PadChest", "café")
             ]
         }
     )
     text = export_readme(card.model_copy(update={"lineage": named}))
-    assert HubCard(text).data.to_dict()["datasets"] == ["tysirai/NIH-ChestXray14-Cls", "PadChest"]
+    assert HubCard(text).data.to_dict()["datasets"] == ["tysirai/NIH-ChestXray14", "PadChest"]
     assert "RSNA Pneumonia" in text and "café" in text  # the body lists every dataset
     rsna = [TrainingData(dataset="RSNA Pneumonia")]
     only = card.lineage.model_copy(update={"training_data": rsna})
@@ -456,9 +456,9 @@ def test_dataset_readme_is_the_card_without_data() -> None:
     )
     meta = DatasetCard(export_dataset_readme(other)).data.to_dict()
     assert meta["license"] == "other" and meta["license_name"] == "vgg-terms-of-access"
-    age = DatasetCard(export_dataset_readme(cards["tysirai/AgeDB-Age"])).data.to_dict()
+    age = DatasetCard(export_dataset_readme(cards["tysirai/AgeDB"])).data.to_dict()
     assert "task_categories" not in age and "face/age/real" in age["tags"]  # no Hub task
-    wider = DatasetCard(export_dataset_readme(cards["tysirai/WIDER-FACE-Detection"])).data
+    wider = DatasetCard(export_dataset_readme(cards["tysirai/WIDER-FACE"])).data
     assert wider.to_dict()["task_categories"] == ["object-detection"]
 
 

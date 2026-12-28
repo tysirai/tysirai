@@ -5,8 +5,8 @@ recipe: probe/1
 model: tysirai/DINOv2-ViT-L@v1
 features: enc:features
 data:
-  train: [{dataset: tysirai/RFMiD-Cls@v1, split: train}]
-  val: [{dataset: tysirai/RFMiD-Cls@v1, split: valid}]
+  train: [{dataset: tysirai/RFMiD@v1, split: train}]
+  val: [{dataset: tysirai/RFMiD@v1, split: valid}]
   media: image
   target: disease_risk
 classes: 2

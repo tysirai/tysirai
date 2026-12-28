@@ -14,8 +14,8 @@ pip install "tysirai[vision,data,report,matlab]"   # matlab: h5py, the MATLAB v7
 
 | Card | Slices | Patients | Classes | Splits | License |
 |---|---|---|---|---|---|
-| `tysirai/Figshare-Brain-Tumor-Cls@v1` | 3,064 | 233 | meningioma 708, glioma 1,426, pituitary tumor 930 | the 5 folds of `cvind.mat`, by patient | CC BY 4.0 |
-| `tysirai/BDNeuro-Brain-Tumor-Cls@v1`, variant `without-figshare` | 412 images | not known | meningioma 167, glioma 121, pituitary tumor 124 | `all` (not official) | CC BY 4.0 |
+| `tysirai/Figshare-Brain-Tumor@v1` | 3,064 | 233 | meningioma 708, glioma 1,426, pituitary tumor 930 | the 5 folds of `cvind.mat`, by patient | CC BY 4.0 |
+| `tysirai/BDNeuro-Brain-Tumor@v1`, variant `without-figshare` | 412 images | not known | meningioma 167, glioma 121, pituitary tumor 124 | `all` (not official) | CC BY 4.0 |
 
 The release of Cheng et al. (figshare, version 8) holds one MATLAB v7.3 file per slice. The label reader `brain.figshare` reads the slice, its tumor type and its patient from each file; the image is the slice converted to 8 bits as the README of the release does it (`uint8(255/(max-min)*(im-min))`, MATLAB rounding), in the three channels of an RGB image. The card reads a copy in which each file of the release, unchanged, is in the folder of its patient:
 

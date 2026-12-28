@@ -1,6 +1,6 @@
 """Brain pack: tumor type on 2D MRI slices (#586).
 
-Two label readers. The first is for the copy of the catalog card `tysirai/Figshare-Brain-Tumor-Cls`:
+Two label readers. The first is for the copy of the catalog card `tysirai/Figshare-Brain-Tumor`:
 `brain.figshare` reads the slices of the brain tumor dataset of Cheng et al. (figshare,
 version 8, 2024; PLoS ONE 2015). Each slice is a MATLAB v7.3 file (HDF5) with a struct
 `cjdata`: `image` (int16, 512 x 512 for most slices), `label` (1 meningioma, 2 glioma,
@@ -16,7 +16,7 @@ each file of the release, unchanged, in the folder of its patient (`<PID>/<n>.ma
 the sample id names the patient and the board resamples whole patients. A file whose patient
 is not its folder is refused.
 
-The second, `brain.bdneuro`, is for the copy of `tysirai/BDNeuro-Brain-Tumor-Cls`, the release of
+The second, `brain.bdneuro`, is for the copy of `tysirai/BDNeuro-Brain-Tumor`, the release of
 BDNeuro-MRI (Mendeley Data, version 9): `<split>/<class>/<file>.jpg`. It gives `image`, the file as
 an RGB image (the release mixes gray, RGB and RGBA files), and `tumor`, the class folder as an
 index into `TUMORS`. Images of the folder `no_tumor` have no labels.

@@ -205,7 +205,7 @@ def stage(weights: Path, staging: Path) -> None:
                         {"dataset": "NCT-CRC-HE-100K-NONORM"}
                         if kather
                         else {
-                            "dataset": "tysirai/PatchCamelyon-Cls@v1",
+                            "dataset": "tysirai/PatchCamelyon@v1",
                             "benchmark": "histo/pcam-official@v1",
                             "part": "train",
                         }

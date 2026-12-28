@@ -22,7 +22,7 @@ benchmark.file_ids(
 |---|---|
 | `name`, `version` | `<domain>/<name>` and `v1`, `v2`, ...; changing a sample gives a new version. |
 | `title` | Description, in one line. |
-| `dataset` | The card, with a pinned version: `tysirai/ISIC-2018-Seg@v1`. |
+| `dataset` | The card, with a pinned version: `tysirai/ISIC-2018-Task1-2@v1`. |
 | `defined_by` | Who defined the split: a citation, or `[CITATION NEEDED]`. |
 | `kind` | `official` (every part is an official split of the card) or `file` (at least one part is a file of sample ids). |
 | `folds` | One or more folds (one for a fixed split, 5 for a 5-fold split); each has `parts`. |
@@ -34,7 +34,7 @@ benchmark: benchmark/1
 name: isic/isic2016-split80
 version: v1
 title: ISIC 2016, 80/20 split of the training images, official test set
-dataset: tysirai/ISIC-2016-Seg@v1
+dataset: tysirai/ISIC-2016@v1
 defined_by: '[CITATION NEEDED]'
 kind: file
 folds:
@@ -60,7 +60,7 @@ A model card names the benchmark, part and fold it was trained on, in `lineage.t
 ```yaml
 lineage:
   training_data:
-    - {dataset: tysirai/ISIC-2018-Seg, version: v1, benchmark: isic/isic2018-official@v1, part: train}
+    - {dataset: tysirai/ISIC-2018-Task1-2, version: v1, benchmark: isic/isic2018-official@v1, part: train}
 ```
 
 The evaluator refuses a run in which a tested sample is in that part: for an official part,

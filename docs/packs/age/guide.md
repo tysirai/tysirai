@@ -23,13 +23,13 @@ TysirAI hosts none of these datasets. You download each one from its official so
 
 | Dataset | Card | Protocols | Target | Test sets | Commercial use |
 |---|---|---|---|---|---|
-| FG-NET | `tysirai/FG-NET-Age@v1` | `age/fg-net@v1`, `age/fg-net-groups@v1` | real age | all 1,002 images | unstated |
-| UTKFace | `tysirai/UTKFace-Age@v1` | `age/utkface@v1`, `@v2`, `age/utkface-groups@v1` | real age | 5 splits of 10 folders (24,107 images) | forbidden |
-| AgeDB | `tysirai/AgeDB-Age@v1` | `age/agedb@v1`, `@v2`, `age/agedb-groups@v1` | real age | 5 subject-exclusive splits of 10 folders | forbidden |
-| CACD | `tysirai/CACD-Age@v1` | `age/cacd@v1`, `age/cacd-groups@v1` | real age | test folder, 10,571 images | forbidden |
-| APPA-REAL | `tysirai/APPA-REAL-Age@v1` | `age/appa-real@v1`, `@v2` | apparent age | official test split, 1,978 images | unstated |
-| IMDB-Clean | `tysirai/IMDB-Clean-Age@v1` | `age/imdb-clean@v1` | real age | official test split | forbidden (images) |
-| FACES | `tysirai/FACES-Age@v1` | none yet | age groups | none yet | unstated |
+| FG-NET | `tysirai/FG-NET@v1` | `age/fg-net@v1`, `age/fg-net-groups@v1` | real age | all 1,002 images | unstated |
+| UTKFace | `tysirai/UTKFace@v1` | `age/utkface@v1`, `@v2`, `age/utkface-groups@v1` | real age | 5 splits of 10 folders (24,107 images) | forbidden |
+| AgeDB | `tysirai/AgeDB@v1` | `age/agedb@v1`, `@v2`, `age/agedb-groups@v1` | real age | 5 subject-exclusive splits of 10 folders | forbidden |
+| CACD | `tysirai/CACD@v1` | `age/cacd@v1`, `age/cacd-groups@v1` | real age | test folder, 10,571 images | forbidden |
+| APPA-REAL | `tysirai/APPA-REAL@v1` | `age/appa-real@v1`, `@v2` | apparent age | official test split, 1,978 images | unstated |
+| IMDB-Clean | `tysirai/IMDB-Clean@v1` | `age/imdb-clean@v1` | real age | official test split | forbidden (images) |
+| FACES | `tysirai/FACES@v1` | none yet | age groups | none yet | unstated |
 
 1. **Where to get them.** The official source and the terms of each dataset are in [age dataset licenses](dataset-licenses.md) and on its card (`acquire` and `license`). AgeDB needs a password from its authors, and FACES a registration.
 2. **Splits.** UTKFace, AgeDB and CACD use the split files of Paplham and Franc (CVPR 2024). A dataset with 10 folders has 5 test sets of 2 folders each, and its score is the unweighted mean over the 5. FG-NET is tested on every image once. The details are in [protocols](../../reference/protocols.md), Section 5.
@@ -44,7 +44,7 @@ tysirai data list                      # the cards, the terms, the splits found 
 ```python
 import tysirai
 
-fgnet = tysirai.load_dataset("tysirai/FG-NET-Age@v1", split="all")
+fgnet = tysirai.load_dataset("tysirai/FG-NET@v1", split="all")
 fgnet[0]  # {"sample_id": ..., "image": <PIL image>, "age": ...}
 ```
 

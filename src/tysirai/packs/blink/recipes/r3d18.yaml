@@ -13,8 +13,8 @@ init:
       - drop: {match: 'fc\..*'}
       - rename: {match: '(.*)', to: 'nodes.model.net.\1'}
 data:
-  train: [{dataset: tysirai/HUST-LBEW-Blink@v1, split: train, ids: ../splits/13/train-sub.txt}]
-  val: [{dataset: tysirai/HUST-LBEW-Blink@v1, split: train, ids: ../splits/13/val.txt}]
+  train: [{dataset: tysirai/HUST-LBEW@v1, split: train, ids: ../splits/13/train-sub.txt}]
+  val: [{dataset: tysirai/HUST-LBEW@v1, split: train, ids: ../splits/13/val.txt}]
   id: path
   media: video
   target: label

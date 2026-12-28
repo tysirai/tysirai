@@ -41,7 +41,7 @@ from typing import Any
 import torch
 import yaml
 
-DATASET = "tysirai/Figshare-Brain-Tumor-Cls@v1"
+DATASET = "tysirai/Figshare-Brain-Tumor@v1"
 BENCHMARK = "brain/figshare-folds@v1"
 SPLITS = ["fold1", "fold2", "fold3", "fold4", "fold5"]
 """A probe is trained on four of them; fold k of the benchmark tests on split fold(k+1)."""

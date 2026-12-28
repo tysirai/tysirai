@@ -9,8 +9,8 @@ states nothing on the point: it does not mean that the use is allowed.
 
 | Dataset | Terms | Redistribution | Commercial use | Checked |
 |---|---|---|---|---|
-| ISIC 2016, skin lesion segmentation (`tysirai/ISIC-2016-Seg`) | [CC0-1.0](https://challenge.isic-archive.com/data/) | allowed | allowed | 2026-12-10 |
-| ISIC 2017, skin lesion segmentation (`tysirai/ISIC-2017-Seg`) | [CC0-1.0](https://challenge.isic-archive.com/data/) | allowed | allowed | 2026-12-10 |
-| ISIC 2018, skin lesion segmentation (`tysirai/ISIC-2018-Seg`) | [CC0-1.0](https://challenge.isic-archive.com/data/) | allowed | allowed | 2026-12-10 |
+| ISIC 2016, skin lesion segmentation (`tysirai/ISIC-2016`) | [CC0-1.0](https://challenge.isic-archive.com/data/) | allowed | allowed | 2026-12-10 |
+| ISIC 2017, skin lesion segmentation (`tysirai/ISIC-2017`) | [CC0-1.0](https://challenge.isic-archive.com/data/) | allowed | allowed | 2026-12-10 |
+| ISIC 2018, skin lesion segmentation (`tysirai/ISIC-2018-Task1-2`) | [CC0-1.0](https://challenge.isic-archive.com/data/) | allowed | allowed | 2026-12-10 |
 
 This page is written by `scripts/dataset_licenses.py` from the cards.

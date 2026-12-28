@@ -112,8 +112,8 @@ def test_evidence_is_of_the_card_of_its_folder_and_does_not_change_it(tmp_path: 
     from tysirai.catalog.cards import load_catalog
     from tysirai.runs.store import canonical_hash
 
-    source = ROOT / "catalog" / "datasets" / "PatchCamelyon-Cls"
-    folder = tmp_path / "datasets" / "PatchCamelyon-Cls"
+    source = ROOT / "catalog" / "datasets" / "PatchCamelyon"
+    folder = tmp_path / "datasets" / "PatchCamelyon"
     shutil.copytree(source, folder)
     (folder / "evidence.yaml").unlink(missing_ok=True)
 
@@ -123,10 +123,10 @@ def test_evidence_is_of_the_card_of_its_folder_and_does_not_change_it(tmp_path: 
 
     before = card()
     entry = {"of": "data", "kind": "email", "checked": "2026-12-27", "sha256": "0" * 64}
-    data = {"evidence": "evidence/1", "card": "tysirai/PatchCamelyon-Cls@v1", "licenses": [entry]}
+    data = {"evidence": "evidence/1", "card": "tysirai/PatchCamelyon@v1", "licenses": [entry]}
     (folder / "evidence.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
     assert card() == before and len(load_evidence(tmp_path)) == 1
-    data["card"] = "tysirai/PatchCamelyon-Cls@v9"
+    data["card"] = "tysirai/PatchCamelyon@v9"
     (folder / "evidence.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
     with pytest.raises(ValueError, match="the card is"):
         load_evidence(tmp_path)

@@ -9,7 +9,7 @@ states nothing on the point: it does not mean that the use is allowed.
 
 | Dataset | Terms | Redistribution | Commercial use | Checked |
 |---|---|---|---|---|
-| IDRiD disease grading, diabetic retinopathy and macular edema grades (`tysirai/IDRiD-Cls`) | [CC-BY-4.0](https://ieee-dataport.org/open-access/indian-diabetic-retinopathy-image-dataset-idrid) | allowed | allowed | 2026-12-23 |
-| RFMiD challenge release, 28 retinal disease labels and disease risk (`tysirai/RFMiD-Cls`) | [CC-BY-4.0](https://ieee-dataport.org/open-access/retinal-fundus-multi-disease-image-dataset-rfmid) | allowed | allowed | 2026-12-23 |
+| IDRiD disease grading, diabetic retinopathy and macular edema grades (`tysirai/IDRiD-Grading`) | [CC-BY-4.0](https://ieee-dataport.org/open-access/indian-diabetic-retinopathy-image-dataset-idrid) | allowed | allowed | 2026-12-23 |
+| RFMiD challenge release, 28 retinal disease labels and disease risk (`tysirai/RFMiD`) | [CC-BY-4.0](https://ieee-dataport.org/open-access/retinal-fundus-multi-disease-image-dataset-rfmid) | allowed | allowed | 2026-12-23 |
 
 This page is written by `scripts/dataset_licenses.py` from the cards.

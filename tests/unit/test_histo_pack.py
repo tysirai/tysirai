@@ -446,7 +446,7 @@ def test_a_probe_is_staged_only_with_the_fit_of_its_recipe() -> None:
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
 
-    pcam, crc = "tysirai/PatchCamelyon-Cls@v1", "tysirai/NCT-CRC-HE-Cls@v1"
+    pcam, crc = "tysirai/PatchCamelyon@v1", "tysirai/NCT-CRC-HE@v1"
 
     def fit(dataset: str = pcam, classes: int = 2, train: str = "train", **recipe: Any) -> dict:
         val = [{"dataset": pcam, "split": "valid"}] if dataset == pcam else []

@@ -4,8 +4,8 @@ recipe: probe/1
 model: tysirai/Virchow@v1
 features: enc:features
 data:
-  train: [{dataset: tysirai/PatchCamelyon-Cls@v1, split: train}]
-  val: [{dataset: tysirai/PatchCamelyon-Cls@v1, split: valid}]
+  train: [{dataset: tysirai/PatchCamelyon@v1, split: train}]
+  val: [{dataset: tysirai/PatchCamelyon@v1, split: valid}]
   media: image
   target: label
 classes: 2

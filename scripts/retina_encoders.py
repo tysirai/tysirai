@@ -518,14 +518,14 @@ def stage(name: str, staging: Path, originals: Path, device: str) -> None:
 # three splits of RFMiD and the training images of the IDRiD grading set; UrFound, table 1 of its
 # README, lists RFMiD (3,170 images) and no IDRiD set. The RETFound cards name neither.
 IDRID_TRAIN = {
-    "dataset": "tysirai/IDRiD-Cls@v1",
+    "dataset": "tysirai/IDRiD-Grading@v1",
     "role": "pretrain",
     "benchmark": "retina/idrid-official@v1",
     "part": "train",
 }
 PRETRAINED_ON: dict[str, list[dict[str, str]]] = {
-    "FLAIR": [{"dataset": "tysirai/RFMiD-Cls@v1", "role": "pretrain"}, IDRID_TRAIN],
-    "UrFound": [{"dataset": "tysirai/RFMiD-Cls@v1", "role": "pretrain"}],
+    "FLAIR": [{"dataset": "tysirai/RFMiD@v1", "role": "pretrain"}, IDRID_TRAIN],
+    "UrFound": [{"dataset": "tysirai/RFMiD@v1", "role": "pretrain"}],
 }
 RECIPES = {
     "RETFound-MAE-CFP": "retfound-mae",
@@ -536,7 +536,7 @@ RECIPES = {
     "ViT-L-IN21k": "vitl-in21k",
 }
 IDRID = {
-    "dataset": "tysirai/IDRiD-Cls@v1",
+    "dataset": "tysirai/IDRiD-Grading@v1",
     "benchmark": "retina/idrid-official@v1",
     "test": "IDRiD",
     "val": [],
@@ -546,7 +546,7 @@ IDRID = {
     "metrics": ("quadratic_kappa", "accuracy", "balanced_accuracy", "f1_macro"),
 }
 RFMID = {
-    "dataset": "tysirai/RFMiD-Cls@v1",
+    "dataset": "tysirai/RFMiD@v1",
     "benchmark": "retina/rfmid-official@v1",
     "test": "RFMiD",
     "val": ["valid"],

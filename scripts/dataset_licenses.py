@@ -24,14 +24,14 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKS = {  # pack folder: (title, catalog dataset folders)
     "cxr": (
         "Chest X-ray",
-        ["NIH-ChestXray14-Cls", "CheXpert-Cls", "MIMIC-CXR-JPG-Cls", "VinDr-CXR-Cls"],
+        ["NIH-ChestXray14", "CheXpert", "MIMIC-CXR-JPG", "VinDr-CXR"],
     ),
-    "medvqa": ("Medical VQA", ["VQA-RAD-VQA", "SLAKE-VQA"]),
-    "histo": ("Histopathology", ["NCT-CRC-HE-Cls", "PatchCamelyon-Cls"]),
-    "retina": ("Retina", ["IDRiD-Cls", "RFMiD-Cls"]),
-    "brain": ("Brain MRI", ["Figshare-Brain-Tumor-Cls", "BDNeuro-Brain-Tumor-Cls"]),
-    "seg": ("Skin lesion segmentation", ["ISIC-2016-Seg", "ISIC-2017-Seg", "ISIC-2018-Seg"]),
-    "blink": ("Eye blink", ["HUST-LBEW-Blink", "Epan-EyeBlink2-Blink"]),
+    "medvqa": ("Medical VQA", ["VQA-RAD", "SLAKE"]),
+    "histo": ("Histopathology", ["NCT-CRC-HE", "PatchCamelyon"]),
+    "retina": ("Retina", ["IDRiD-Grading", "RFMiD"]),
+    "brain": ("Brain MRI", ["Figshare-Brain-Tumor", "BDNeuro-Brain-Tumor"]),
+    "seg": ("Skin lesion segmentation", ["ISIC-2016", "ISIC-2017", "ISIC-2018-Task1-2"]),
+    "blink": ("Eye blink", ["HUST-LBEW", "Epan-EyeBlink2"]),
 }
 
 INTRO = [

@@ -4,7 +4,7 @@ recipe: probe/1
 model: tysirai/Virchow@v1
 features: enc:features
 data:
-  train: [{dataset: tysirai/NCT-CRC-HE-Cls@v1, split: train}]
+  train: [{dataset: tysirai/NCT-CRC-HE@v1, split: train}]
   val: []
   media: image
   target: tissue

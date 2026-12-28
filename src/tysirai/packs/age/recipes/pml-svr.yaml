@@ -15,9 +15,9 @@ output: age:years
 semantic: age.real
 data:
   train:
-    - {dataset: tysirai/UTKFace-Age@v1, split: folder6}
-    - {dataset: tysirai/UTKFace-Age@v1, split: folder7}
-    - {dataset: tysirai/CACD-Age@v1, split: valid}
+    - {dataset: tysirai/UTKFace@v1, split: folder6}
+    - {dataset: tysirai/UTKFace@v1, split: folder7}
+    - {dataset: tysirai/CACD@v1, split: valid}
   prefix: age/utkface@v2  # the faces are detected and aligned as in the protocols
   media: image
   target: age

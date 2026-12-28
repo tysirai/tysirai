@@ -9,7 +9,7 @@ states nothing on the point: it does not mean that the use is allowed.
 
 | Dataset | Terms | Redistribution | Commercial use | Checked |
 |---|---|---|---|---|
-| NCT-CRC-HE-100K and CRC-VAL-HE-7K, colorectal tissue classes (`tysirai/NCT-CRC-HE-Cls`) | [CC-BY-4.0](https://zenodo.org/records/1214456) | allowed | allowed | 2026-12-17 |
-| PatchCamelyon (PCam), metastasis in lymph node patches (`tysirai/PatchCamelyon-Cls`) | [CC0-1.0](https://github.com/basveeling/pcam) | allowed | allowed | 2026-12-17 |
+| NCT-CRC-HE-100K and CRC-VAL-HE-7K, colorectal tissue classes (`tysirai/NCT-CRC-HE`) | [CC-BY-4.0](https://zenodo.org/records/1214456) | allowed | allowed | 2026-12-17 |
+| PatchCamelyon (PCam), metastasis in lymph node patches (`tysirai/PatchCamelyon`) | [CC0-1.0](https://github.com/basveeling/pcam) | allowed | allowed | 2026-12-17 |
 
 This page is written by `scripts/dataset_licenses.py` from the cards.

@@ -507,7 +507,7 @@ RECIPES = {
 DATA: dict[str, dict[str, Any]] = {
     "crc": {
         "suffix": "NCT-CRC",
-        "dataset": "tysirai/NCT-CRC-HE-Cls@v1",
+        "dataset": "tysirai/NCT-CRC-HE@v1",
         "benchmark": "histo/nct-crc-official@v1",
         "license": "CC-BY-4.0",
         "test": "CRC-VAL-HE-7K",
@@ -521,7 +521,7 @@ DATA: dict[str, dict[str, Any]] = {
     },
     "pcam": {
         "suffix": "PCam",
-        "dataset": "tysirai/PatchCamelyon-Cls@v1",
+        "dataset": "tysirai/PatchCamelyon@v1",
         "benchmark": "histo/pcam-official@v1",
         "license": "CC0-1.0",
         "test": "PCam",

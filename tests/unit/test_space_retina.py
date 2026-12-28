@@ -30,10 +30,10 @@ const row = (model, primary, values) => ({
   rank: 1, model, primary, average: values, groups: { test: values },
   datasets: { X: { n: 103, ...values } },
   complexity: { parameters: 23561152, flops: null, weights_bytes: 98472264 },
-  training: ["tysirai/IDRiD-Cls@v1"], test_overlap: null,
+  training: ["tysirai/IDRiD-Grading@v1"], test_overlap: null,
 });
 const url = () => B.fileUrl("live", "board.json");
-let t = B.table(board("retina/idrid-dr@v1", "IDRiD", "tysirai/IDRiD-Cls@v1"),
+let t = B.table(board("retina/idrid-dr@v1", "IDRiD", "tysirai/IDRiD-Grading@v1"),
   [row("tysirai/FLAIR-IDRiD-DR", 0.774, grades)], false);
 assert.ok(t.headers.includes("Quadratic kappa (%)") && t.headers.includes("Macro F1 (%)"));
 assert.strictEqual(t.headers.length, new Set(t.headers).size);
@@ -44,14 +44,14 @@ assert.ok(url().includes("/tysirai/Retina-IDRiD-DME-Leaderboard-results/"));
 globalThis.SPACE = rfmid;
 assert.strictEqual(rfmid.averageColumns.length, 28);
 const labels = Object.fromEntries(rfmid.averageColumns.map((c) => [c.key, 0.9]));
-t = B.table(board("retina/rfmid@v1", "RFMiD", "tysirai/RFMiD-Cls@v1"),
+t = B.table(board("retina/rfmid@v1", "RFMiD", "tysirai/RFMiD@v1"),
   [row("tysirai/FLAIR-RFMiD", 0.896, { auroc_mean: 0.896, ...labels })], false);
 assert.ok(t.headers.includes("Mean AUROC (%)") && t.headers.includes("OTHER"));
 assert.strictEqual(t.rows[0][t.headers.indexOf("Mean AUROC (%)")].text, "89.60");
 assert.ok(url().includes("/tysirai/Retina-RFMiD-Leaderboard-results/"));
 globalThis.SPACE = risk;
 const binary = { auroc: 0.98, accuracy: 0.9, balanced_accuracy: 0.85, f1_macro: 0.8 };
-t = B.table(board("retina/rfmid-risk@v1", "RFMiD", "tysirai/RFMiD-Cls@v1"),
+t = B.table(board("retina/rfmid-risk@v1", "RFMiD", "tysirai/RFMiD@v1"),
   [row("tysirai/FLAIR-RFMiD-Risk", 0.98, binary)], false);
 assert.ok(t.headers.includes("AUROC (%)") && !t.headers.includes("Macro F1 (%)"));
 assert.strictEqual(t.rows[0][t.headers.indexOf("AUROC (%)")].text, "98.00");

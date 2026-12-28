@@ -166,18 +166,15 @@ def test_load_catalog_reports_every_problem(tmp_path: Path) -> None:
 
 HUB_VARIANTS = {
     # our parquet copy of the official HDF5 files, every patch and label checked against them
-    "tysirai/PatchCamelyon-Cls",
+    "tysirai/PatchCamelyon",
     # the eye clip packs exist only on the Hub: their lineage says they are derived from the
     # original releases, which give no clips
-    "tysirai/HUST-LBEW-Blink",
-    "tysirai/Epan-EyeBlink2-Blink",
+    "tysirai/HUST-LBEW",
+    "tysirai/Epan-EyeBlink2",
     # parquet copies on the Hub pinned by revision and SHA-256 (tysirai/catalog#49)
     "tysirai/CIFAR-10",
     "tysirai/CIFAR-100",
 }
-IMAGE_CLASSIFICATION = {"tysirai/ImageNet-1K", "tysirai/CIFAR-10", "tysirai/CIFAR-100"}
-"""Cards of the literature topic image-classification: named as the literature tables name them,
-without a task suffix."""
 
 
 def test_catalog() -> None:
@@ -186,36 +183,17 @@ def test_catalog() -> None:
     rules."""
     cards = load_catalog(ROOT / "catalog" / "datasets")
     assert sum(n.endswith("-STR") for n in cards) == 13
-    assert sum(n.endswith("-Age") for n in cards) >= 7
+    # the personal data by the first part of a task; a card can have several tasks (#891)
+    personal = {"face": "faces", "video": "faces", "medical": "health", "audio": "voice"}
+    task_endings = ("-Age", "-Detection", "-Seg", "-Kinship", "-Cls", "-VQA", "-Blink")
     for name, card in cards.items():
-        suffixes = ("-STR", "-Age", "-Detection", "-Seg", "-Kinship", "-Cls", "-VQA", "-Blink")
         assert name.startswith("tysirai/"), name
-        assert name.endswith(suffixes) or name in IMAGE_CLASSIFICATION, name
-        if name in IMAGE_CLASSIFICATION:
-            assert card.tasks == ["image-classification"], name
-        elif name.endswith("-STR"):
-            assert card.tasks == ["str/recognition"], name
-        elif name.endswith("-Detection"):
-            assert card.tasks == ["face/detection"], name
-            assert "faces" in card.governance.personal_data, name
-        elif name.endswith("-Seg"):
-            assert card.tasks == ["medical/segmentation/2d"], name
-            assert "health" in card.governance.personal_data, name
-        elif name.endswith("-Kinship"):
-            assert card.tasks == ["audio/kinship/verification"], name
-            assert "voice" in card.governance.personal_data, name
-        elif name.endswith(("-Cls", "-VQA")):
-            if name.endswith("-Cls"):
-                assert all(t.startswith("medical/classification/") for t in card.tasks), name
-            else:
-                assert card.tasks == ["medical/vqa"], name
-            assert "health" in card.governance.personal_data, name
-        elif name.endswith("-Blink"):
-            assert card.tasks == ["video/blink/classification"], name
-            assert "faces" in card.governance.personal_data, name
-        else:
-            assert all(t.startswith("face/age/") for t in card.tasks), name
-            assert "faces" in card.governance.personal_data, name
+        assert not name.endswith(task_endings), f"{name}: a card has the name of the dataset only"
+        for task in card.tasks:
+            domain = task.partition("/")[0]
+            assert domain in {*personal, "str", "image-classification"}, f"{name}: {task}"
+            if domain in personal:
+                assert personal[domain] in card.governance.personal_data, name
         # cards name only official sources, but for the Hub copies of HUB_VARIANTS
         for variant in card.variants.values() if name not in HUB_VARIANTS else ():
             assert variant.host is None and variant.repo is None, name
@@ -225,6 +203,20 @@ def test_catalog() -> None:
             assert "no_redistribution" in card.governance.allowed_uses, name
         if card.license.commercial == "forbidden":
             assert "no_commercial" in card.governance.allowed_uses, name
+
+
+def test_one_dataset_serves_several_tasks() -> None:
+    """The protocol chooses the task and the layer; the dataset is the same card (#891)."""
+    used: dict[str, set[str]] = {}
+    for path in (ROOT / "catalog" / "protocols").glob("*/*.yaml"):
+        protocol = yaml.safe_load(path.read_text(encoding="utf-8"))
+        for entry in protocol["datasets"]:
+            used.setdefault(entry["dataset"], set()).add(protocol["task"])
+    assert used["tysirai/RFMiD@v1"] == {
+        "medical/classification/multilabel",
+        "medical/classification/multiclass",
+    }
+    assert used["tysirai/UTKFace@v1"] == {"face/age/real", "face/age/group"}
 
 
 def test_independent_problems_are_reported_apart() -> None:

@@ -5,7 +5,7 @@ recipe: probe/1
 model: tysirai/DINOv2-ViT-L@v1
 features: enc:features
 data:
-  train: [{dataset: tysirai/IDRiD-Cls@v1, split: train}]
+  train: [{dataset: tysirai/IDRiD-Grading@v1, split: train}]
   val: []
   media: image
   target: dme_grade

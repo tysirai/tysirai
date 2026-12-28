@@ -61,7 +61,7 @@ RELEASE = "https://github.com/mlmed/torchxrayvision/releases/download/v1/"
 MODELS = {
     "nih": (
         "XRV-DenseNet121-NIH-CXR",
-        ["tysirai/NIH-ChestXray14-Cls"],
+        ["tysirai/NIH-ChestXray14"],
         "Trained on NIH ChestX-ray14 with a random patient-wise 80/20 split of TorchXRayVision "
         "(scripts/train_model.py, GroupShuffleSplit, seed 0), not the official split: images of "
         "the official test split are likely in its training data.",
@@ -69,8 +69,8 @@ MODELS = {
     ),
     "all": (
         "XRV-DenseNet121-All-CXR",
-        ["tysirai/NIH-ChestXray14-Cls", "PadChest", "tysirai/CheXpert-Cls",
-         "tysirai/MIMIC-CXR-JPG-Cls", "Google labels of NIH", "OpenI", "RSNA Pneumonia"],
+        ["tysirai/NIH-ChestXray14", "PadChest", "tysirai/CheXpert",
+         "tysirai/MIMIC-CXR-JPG", "Google labels of NIH", "OpenI", "RSNA Pneumonia"],
         "Trained on NIH ChestX-ray14, PadChest, CheXpert, MIMIC-CXR, the Google labels, OpenI "
         "and RSNA Pneumonia with random patient-wise splits of TorchXRayVision, not the official "
         "NIH split: images of the official NIH test split are likely in its training data.",
@@ -78,8 +78,8 @@ MODELS = {
     ),
     "resnet50-res512-all": (
         "XRV-ResNet50-512-All-CXR",
-        ["PadChest", "tysirai/NIH-ChestXray14-Cls", "RSNA Pneumonia", "SIIM-ACR Pneumothorax",
-         "tysirai/VinDr-CXR-Cls"],
+        ["PadChest", "tysirai/NIH-ChestXray14", "RSNA Pneumonia", "SIIM-ACR Pneumothorax",
+         "tysirai/VinDr-CXR"],
         "Trained at 512 x 512 on PadChest, NIH ChestX-ray14, RSNA Pneumonia, SIIM-ACR "
         "Pneumothorax and VinDr-CXR (model_urls of TorchXRayVision). The training script of "
         "TorchXRayVision splits the images at random by patient, not with the official NIH "

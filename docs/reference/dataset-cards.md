@@ -193,7 +193,7 @@ what was read:
 
 ```yaml
 evidence: evidence/1
-card: tysirai/PatchCamelyon-Cls@v1
+card: tysirai/PatchCamelyon@v1
 licenses:
   - of: data                # data for a dataset; code, weights or training_data for a model
     kind: license_file      # license_file, web_page, agreement or email
@@ -278,3 +278,32 @@ make_variant("org/name@v1", "release", source="downloads", out="data/name")
 `--variant` names the variant when several have a maker. The folder `out` must be new. The copy is added to the local registry, and nothing is left in `out`
 after an error. A card without a maker keeps the hash that it had before the field existed, so the
 ids of its runs do not change.
+
+## 10. Names
+
+A card has the name of its dataset, without a task or a domain: `UTKFace`, not `UTKFace-Age`.
+
+1. Same samples, same card. Each kind of label is a layer of the card (age, gender, ethnicity) and
+   each sensor is a medium with its own name (`camera_front`, `lidar`). The protocol or the recipe
+   chooses the layers and the media.
+2. A dataset does not belong to one task: several protocols, of different tasks, can name the same
+   card. `retina/rfmid@v1` (multi-label) and `retina/rfmid-risk@v1` (multiclass) both use
+   `tysirai/RFMiD@v1`. The `tasks` of a card say what it is known to serve and limit nothing.
+3. Other samples are another card, for example the word crops of a photo dataset.
+4. A new kind of label is a new version of the card. The splits and the sample ids stay the same.
+
+`names.yaml`, at the root of the catalog, keeps what the cards cannot say about each other:
+
+```yaml
+names: names/1
+renamed:                             # old name: the name of the card
+  org/Faces-Age: org/Faces
+same_samples:                        # versions of a card that differ in their labels only
+  org/Faces: [[v1, v2]]
+derived_from:                        # other samples, made from those of these datasets
+  org/Faces-Crops: [org/Faces]
+```
+
+An old name still finds its card, in the code, the command line and the recipes. A local copy that
+was scanned under the old name is found too, and a run made under it stays on its boards. The file
+is optional, and it is separate because the hash of a card is in the id of every run.

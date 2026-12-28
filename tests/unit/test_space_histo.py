@@ -25,7 +25,7 @@ assert.strictEqual(globalThis.SPACE, crc);
 const values = { balanced_accuracy: 0.768, accuracy: 0.778, f1_macro: 0.71, auroc: 0.942 };
 const board = (ref, name) => ({
   protocol: { ref }, averaged: [name],
-  datasets: [{ name, card: "tysirai/NCT-CRC-HE-Cls@v1", group: "test" }],
+  datasets: [{ name, card: "tysirai/NCT-CRC-HE@v1", group: "test" }],
 });
 const row = (model, primary) => ({
   rank: 1, model, primary, average: values, groups: { test: values },

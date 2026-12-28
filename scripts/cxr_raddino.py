@@ -44,7 +44,7 @@ PAPER = (
     "Perez-Garcia et al., Exploring scalable medical image encoders beyond text supervision, "
     "Nature Machine Intelligence, 2025, doi:10.1038/s42256-024-00965-w"
 )
-DATASET = "tysirai/NIH-ChestXray14-Cls@v1"
+DATASET = "tysirai/NIH-ChestXray14@v1"
 PROTOCOL = "cxr/nih14@v1"
 PATIENT, HOLDOUT = r"(\d{8})_", 0.1  # the patient id of an NIH image name, and its share
 RECIPE = "src/tysirai/packs/cxr/recipes/rad-dino-nih14-v1.yaml"
@@ -63,7 +63,7 @@ PRETRAINING = (
 )
 RESEARCH = "RAD-DINO is shared for research purposes only (its README); not for clinical use."
 VERSION = "v2"  # v1: the same files; its card named the NIH pretraining images only in a note
-NIH = "tysirai/NIH-ChestXray14-Cls"  # no version: all releases hold the 112,120 images
+NIH = "tysirai/NIH-ChestXray14"  # no version: all releases hold the 112,120 images
 PRETRAIN = [  # the pretraining set of the README; NIH by its dataset name, so boards see it
     {"dataset": d, "role": "pretrain"} for d in ("MIMIC-CXR", "CheXpert", NIH, "PadChest", "BRAX")
 ]

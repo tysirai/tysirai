@@ -1233,10 +1233,13 @@ def runs_list(
 ) -> list[dict[str, Any]]:
     """The runs of the run store; a run that cannot be read has its `error`, and no filter
     leaves it out. `dataset`, `model` (also a model that reused the run) and `protocol` keep the
-    runs that used them; a name without a version matches every version. `outdated` keeps the
-    runs with a dataset whose card in the catalogs is not the card of the run any more, and
-    adds `cards`: each dataset with `same`, `changed` or `unknown` (not in the catalogs)."""
+    runs that used them; a name without a version matches every version, and a renamed dataset is
+    found under each of its names. `outdated` keeps the runs with a dataset whose card in the
+    catalogs is not the card of the run any more, and adds `cards`: each dataset with `same`,
+    `changed` or `unknown` (not in the catalogs)."""
     from tysirai.catalog.cards import CardError
+    from tysirai.catalog.names import Names, NamesError, load_names
+    from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.catalog.tiers import all_cards
     from tysirai.runs.store import RunError, RunStore, canonical_hash
 
@@ -1248,6 +1251,15 @@ def runs_list(
                 f"{c.name}@{c.version}": canonical_hash(c.model_dump(mode="json"))
                 for c in all_cards()
             }
+    with _raised(failed=(NamesError, OSError)):
+        try:
+            names = load_names() if dataset or outdated else Names()
+        except CatalogUnavailableError:  # offline: the names as the runs have them
+            names = Names()
+
+    def current(ref: str) -> str:
+        return ref.replace(ref.partition("@")[0], names.current(ref), 1)
+
     store = RunStore()
     rows: list[dict[str, Any]] = []
     with _raised(failed=(OSError,)):
@@ -1273,13 +1285,14 @@ def runs_list(
         if not (
             _named(row["protocol"], protocol)
             and any(_named(m, model) for m in row["models"])
-            and any(_named(d, dataset) for d in used)
+            and any(_named(current(d), dataset and current(dataset)) for d in used)
         ):
             continue
         if outdated:
             row["cards"] = {
-                d: "unknown" if d not in now else "same" if now[d] == sha else "changed"
+                d: "unknown" if card is None else "same" if card == sha else "changed"
                 for d, sha in used.items()
+                for card in [now.get(d) or now.get(current(d))]
             }
             if set(row["cards"].values()) <= {"same"}:
                 continue

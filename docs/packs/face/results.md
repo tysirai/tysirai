@@ -66,7 +66,7 @@ the node defaults are higher ([face nodes](index.md), Section 4).
 
 ## 5. Reproduce
 
-With a local copy of WIDER FACE val (the card `tysirai/WIDER-FACE-Detection@v1` says which
+With a local copy of WIDER FACE val (the card `tysirai/WIDER-FACE@v1` says which
 file to download and gives the hashes), registered with `tysirai data scan`
 ([datasets](../../guides/data.md)):
 

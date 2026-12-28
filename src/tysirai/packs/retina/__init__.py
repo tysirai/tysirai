@@ -2,8 +2,8 @@
 
 The encoders of the photographs are in `tysirai.packs.retina.nodes`.
 
-Two label readers, for the copies of the catalog cards `tysirai/IDRiD-Cls` and
-`tysirai/RFMiD-Cls`. Both releases keep one folder of images per split and one CSV file of
+Two label readers, for the copies of the catalog cards `tysirai/IDRiD-Grading` and
+`tysirai/RFMiD`. Both releases keep one folder of images per split and one CSV file of
 labels per split, and the image names restart in each split, so an image is matched by its
 split (the word Training, Validation or Testing in the name of its folder) and its file name
 without the extension:

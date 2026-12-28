@@ -22,7 +22,7 @@ require(process.argv[3]);
 const B = require(process.argv[2]);
 const board = {
   protocol: { ref: "cxr/nih14@v1" }, averaged: ["NIH14"],
-  datasets: [{ name: "NIH14", card: "tysirai/NIH-ChestXray14-Cls@v1", group: "test" }],
+  datasets: [{ name: "NIH14", card: "tysirai/NIH-ChestXray14@v1", group: "test" }],
 };
 const auroc = { auroc_mean: 0.8123, auroc_atelectasis: 0.8, auroc_hernia: 0.9 };
 const row = (model, extra) => ({
@@ -31,9 +31,9 @@ const row = (model, extra) => ({
   complexity: { parameters: 6955906, flops: null, weights_bytes: 27900000 }, ...extra,
 });
 const flagged = row("tysirai/XRV-DenseNet121-NIH-CXR", {
-  training: ["tysirai/NIH-ChestXray14-Cls"], test_overlap: true,
+  training: ["tysirai/NIH-ChestXray14"], test_overlap: true,
 });
-const clean = row("tysirai/Clean-CXR", { training: ["tysirai/CheXpert-Cls"], test_overlap: false });
+const clean = row("tysirai/Clean-CXR", { training: ["tysirai/CheXpert"], test_overlap: false });
 const secret = row("tysirai/Secret-CXR", { training: null, test_overlap: null });
 const t = B.table(board, [flagged, clean, secret], false);
 assert.ok(t.headers.includes("Mean AUROC (%)") && t.headers.includes("Hernia"));
@@ -41,16 +41,16 @@ assert.strictEqual(t.headers.length, new Set(t.headers).size);
 const findings = globalThis.SPACE.averageColumns.map((c) => c.title);
 assert.ok(findings.length === 14 && findings.every((f) => t.headers.includes(f)));
 const col = t.headers.indexOf("Training data"), model = t.headers.indexOf("Model");
-assert.strictEqual(t.rows[0][col].text, "NIH-ChestXray14-Cls (may include test images)");
+assert.strictEqual(t.rows[0][col].text, "NIH-ChestXray14 (may include test images)");
 assert.ok(t.rows[0][model].text.endsWith(" \u2020"));
-assert.strictEqual(t.rows[1][col].text, "CheXpert-Cls");
+assert.strictEqual(t.rows[1][col].text, "CheXpert");
 assert.ok(!t.rows[1][model].text.includes("\u2020"));
 assert.strictEqual(t.rows[2][col].text, "undisclosed");
 assert.strictEqual(t.rows[0][t.headers.indexOf("Mean AUROC (%)")].text, "81.23");
 const old = B.table(board, [row("tysirai/Old-CXR", {})], false);  // a build before #318
 assert.ok(!old.headers.includes("Training data"));
 assert.strictEqual(B.cardUrl(board.datasets[0]),
-  "https://github.com/tysirai/catalog/blob/main/datasets/NIH-ChestXray14-Cls/card.yaml");
+  "https://github.com/tysirai/catalog/blob/main/datasets/NIH-ChestXray14/card.yaml");
 assert.ok(B.summary(board, [clean], "live").includes("14 findings"));
 assert.ok(B.fileUrl("live", "board.json").includes("/tysirai/Chest-X-ray-Leaderboard-results/"));
 console.log("ok");

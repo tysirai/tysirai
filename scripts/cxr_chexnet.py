@@ -140,7 +140,7 @@ def stage(checkpoint: str, staging: str) -> None:
                     "paper": PAPER,
                     "original_code": "https://github.com/arnoweng/CheXNet",
                     "original_weights": WEIGHTS,
-                    "training_data": [{"dataset": "tysirai/NIH-ChestXray14-Cls"}],
+                    "training_data": [{"dataset": "tysirai/NIH-ChestXray14"}],
                 },
                 fidelity={"set": "fidelity", "tolerances": {"multilabel:probs": {"atol": 1e-5}}},
                 rebuild={"method": "remap", "sources": [source], "map": MAP_NAME},

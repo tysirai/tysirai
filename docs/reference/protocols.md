@@ -176,7 +176,7 @@ Hard), against 0.8844, 0.8656 and 0.7503 in the YuNet README of opencv_zoo at co
 
 ## 8. `face/wider@v1`
 
-The 3,226 images of the WIDER FACE validation set (`tysirai/WIDER-FACE-Detection@v1`), each
+The 3,226 images of the WIDER FACE validation set (`tysirai/WIDER-FACE@v1`), each
 image at its own size; the metrics are AP on the Easy, Medium and Hard subsets of the official
 evaluation (`ap@easy`, `ap@medium`, `ap@hard`; primary `ap@hard`). The boxes and the subsets
 come from the ground-truth files of the evaluation tools, read by the face pack (label reader
@@ -295,7 +295,7 @@ A score is a probability or a logit: the AUROC depends only on the order of the 
 
 ## 13. `voice/kinship-matched@v1` and `voice/kinship-legacy@v1`
 
-Parent-child trials of the test split of KinshipVoice (`tysirai/KinshipVoice-Kinship@v1`,
+Parent-child trials of the test split of KinshipVoice (`tysirai/KinshipVoice@v1`,
 Bekhouche et al.), clips named `<pair_id>/parent` and `<pair_id>/child`.
 
 1. `voice/kinship-matched@v1` (the primary protocol of the paper): 315 positives, each genuine
@@ -341,11 +341,11 @@ its runs have no complexity report yet (the model has two inputs). A board can r
 metric ([leaderboards](leaderboards.md), Section 4), as the medical VQA boards rank by exact match. Tests: `tests/unit/test_vqa.py`.
 
 The protocol `medvqa/vqa-rad@v1` scores the 451 questions of the official test split of
-VQA-RAD (`tysirai/VQA-RAD-VQA@v1`). Its mirror has no answer type, so a question is closed
+VQA-RAD (`tysirai/VQA-RAD@v1`). Its mirror has no answer type, so a question is closed
 when its answer is yes or no (251 of the 451); the original answer type differs.
 
 The protocol `medvqa/slake@v1` scores the 1,061 English questions of the official test split
-of SLAKE (`tysirai/SLAKE-VQA@v1`, a `records` copy read by `medvqa.slake`), with the answer
+of SLAKE (`tysirai/SLAKE@v1`, a `records` copy read by `medvqa.slake`), with the answer
 type of the release (`vqa: {kind: answer_type, values: {CLOSED: closed, OPEN: open}}`): 416
 closed and 645 open questions.
 

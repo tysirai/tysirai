@@ -6,10 +6,10 @@ model: tysirai/DINOv2-ViT-L@v1
 features: enc:features
 data:
   train:
-  - {dataset: tysirai/Figshare-Brain-Tumor-Cls@v1, split: fold2}
-  - {dataset: tysirai/Figshare-Brain-Tumor-Cls@v1, split: fold3}
-  - {dataset: tysirai/Figshare-Brain-Tumor-Cls@v1, split: fold4}
-  - {dataset: tysirai/Figshare-Brain-Tumor-Cls@v1, split: fold5}
+  - {dataset: tysirai/Figshare-Brain-Tumor@v1, split: fold2}
+  - {dataset: tysirai/Figshare-Brain-Tumor@v1, split: fold3}
+  - {dataset: tysirai/Figshare-Brain-Tumor@v1, split: fold4}
+  - {dataset: tysirai/Figshare-Brain-Tumor@v1, split: fold5}
   val: []
   media: image
   target: tumor

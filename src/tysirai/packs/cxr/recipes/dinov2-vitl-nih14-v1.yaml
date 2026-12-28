@@ -5,7 +5,7 @@ recipe: probe/1
 model: tysirai/DINOv2-ViT-L@v1
 features: enc:features
 data:
-  train: [{dataset: tysirai/NIH-ChestXray14-Cls@v1, split: train_val}]
+  train: [{dataset: tysirai/NIH-ChestXray14@v1, split: train_val}]
   val: []
   media: image
   target: findings

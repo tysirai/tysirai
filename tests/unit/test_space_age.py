@@ -22,8 +22,8 @@ const B = require(process.argv[2]);
 const board = {
   protocols: [{ ref: "age/fg-net@v1" }, { ref: "age/appa-real@v1" }], averaged: ["FG-NET"],
   datasets: [
-    { name: "FG-NET", card: "tysirai/FG-NET-Age@v1", group: "test" },
-    { name: "APPA-REAL", card: "tysirai/APPA-REAL-Age@v1", group: "test" },
+    { name: "FG-NET", card: "tysirai/FG-NET@v1", group: "test" },
+    { name: "APPA-REAL", card: "tysirai/APPA-REAL@v1", group: "test" },
   ],
   statistics: { confidence: 0.95 },
 };

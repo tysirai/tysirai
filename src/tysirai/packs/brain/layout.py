@@ -1,4 +1,4 @@
-"""Lay out the Figshare brain tumor dataset by patient (card `tysirai/Figshare-Brain-Tumor-Cls`).
+"""Lay out the Figshare brain tumor dataset by patient (card `tysirai/Figshare-Brain-Tumor`).
 
     python -m tysirai.packs.brain.layout RELEASE OUT
 

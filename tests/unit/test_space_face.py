@@ -21,7 +21,7 @@ require(process.argv[3]);
 const B = require(process.argv[2]);
 const board = {
   protocol: { ref: "face/wider@v1" }, averaged: ["WIDER-FACE"],
-  datasets: [{ name: "WIDER-FACE", card: "tysirai/WIDER-FACE-Detection@v1", group: "val" }],
+  datasets: [{ name: "WIDER-FACE", card: "tysirai/WIDER-FACE@v1", group: "val" }],
 };
 const ap = { "ap@easy": 0.88, "ap@medium": 0.86, "ap@hard": 0.75 };
 const row = {
@@ -33,7 +33,7 @@ const t = B.table(board, [row], false);
 assert.ok(t.headers.includes("AP Hard") && t.headers.includes("AP Easy"));
 assert.ok(!t.headers.includes("Validation"));  // the single group is not a column
 assert.strictEqual(B.cardUrl(board.datasets[0]),
-  "https://github.com/tysirai/catalog/blob/main/datasets/WIDER-FACE-Detection/card.yaml");
+  "https://github.com/tysirai/catalog/blob/main/datasets/WIDER-FACE/card.yaml");
 assert.ok(B.summary(board, [row], "live").includes("AP on the Hard subset of WIDER FACE val"));
 assert.deepStrictEqual(B.points([row], "GFLOPs", "AP Hard"), []);  // not counted: no point
 assert.ok(B.fileUrl("live", "board.json").includes("/tysirai/Face-Detection-Leaderboard-results/"));

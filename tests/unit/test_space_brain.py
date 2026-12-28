@@ -25,13 +25,13 @@ assert.strictEqual(globalThis.SPACE, figshare);
 const values = { balanced_accuracy: 0.9347, accuracy: 0.9354, f1_macro: 0.9253 };
 const board = {
   protocol: { ref: "brain/figshare@v1" }, averaged: ["Figshare"],
-  datasets: [{ name: "Figshare", card: "tysirai/Figshare-Brain-Tumor-Cls@v1", group: "test" }],
+  datasets: [{ name: "Figshare", card: "tysirai/Figshare-Brain-Tumor@v1", group: "test" }],
 };
 const row = {
   rank: 1, model: "tysirai/ViT-L-IN21k-Figshare", primary: 0.9347, average: values,
   groups: { test: values }, datasets: { Figshare: { n: 542, ...values } },
   complexity: { parameters: 303304707, flops: null, weights_bytes: 1213218828 },
-  training: ["tysirai/Figshare-Brain-Tumor-Cls@v1"], test_overlap: null,
+  training: ["tysirai/Figshare-Brain-Tumor@v1"], test_overlap: null,
 };
 const t = B.table(board, [row], false);
 assert.ok(t.headers.includes("Balanced accuracy (%)") && t.headers.includes("Macro F1 (%)"));

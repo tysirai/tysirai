@@ -4,7 +4,7 @@
     python scripts/brain_bdneuro.py manifest RELEASE SCORES.tsv MANIFEST.tsv
 
 RELEASE is the unzipped release of BDNeuro-MRI version 9 (train, val, test, one folder per class);
-FIGSHARE_BY_PATIENT is the copy of `tysirai/Figshare-Brain-Tumor-Cls@v1`, variant `by-patient`.
+FIGSHARE_BY_PATIENT is the copy of `tysirai/Figshare-Brain-Tumor@v1`, variant `by-patient`.
 
 1. `match` gives every BDNeuro image four scores against its closest Figshare slice:
    - `plain`: the pixel correlation of the two images as 128 x 128 gray;

@@ -548,7 +548,7 @@ def test_runs_are_found_by_what_they_used(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from tysirai import service
-    from tysirai.catalog import tiers
+    from tysirai.catalog import names, tiers
 
     made = run(env)
     env["store"].add_model(made, {"name": "lab/Mine@v2"})
@@ -570,8 +570,16 @@ def test_runs_are_found_by_what_they_used(
     assert row["cards"] == {"lab/Toy-STR@v1": "changed"}
     result = CliRunner().invoke(app, ["runs", "list", "--outdated"], env={"COLUMNS": "200"})
     assert result.exit_code == 0 and "card changed" in result.output
+    card = cards.pop()
     cards.clear()
     assert service.runs_list(outdated=True)[0]["cards"] == {"lab/Toy-STR@v1": "unknown"}
+
+    renamed = names.Names(renamed={"lab/Toy-STR": "lab/Toy"})  # the run keeps the old name (#891)
+    monkeypatch.setattr(names, "load_names", lambda: renamed)
+    assert ids(dataset="lab/Toy") == ids(dataset="lab/Toy-STR@v1") == [made.id]
+    assert ids(dataset="lab/Toy@v2") == []
+    cards.append(card.model_copy(update={"name": "lab/Toy"}))
+    assert service.runs_list(outdated=True)[0]["cards"] == {"lab/Toy-STR@v1": "changed"}
 
     (made.path / "metrics.json").write_text("{}", encoding="utf-8")
     assert "error" in service.runs_list(dataset="lab/Other")[0]  # unreadable: never left out

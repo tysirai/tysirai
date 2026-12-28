@@ -219,8 +219,8 @@ def test_probe_staging_takes_only_a_fit_of_its_recipe() -> None:
     spec.loader.exec_module(script)
 
     def record(val: list[str], holdout: float, classes: int, target: str = "diseases") -> dict:
-        data: dict = {"train": [{"dataset": "tysirai/RFMiD-Cls@v1", "split": "train"}]}
-        data["val"] = [{"dataset": "tysirai/RFMiD-Cls@v1", "split": s} for s in val]
+        data: dict = {"train": [{"dataset": "tysirai/RFMiD@v1", "split": "train"}]}
+        data["val"] = [{"dataset": "tysirai/RFMiD@v1", "split": s} for s in val]
         data |= {"media": "image", "target": target}
         return {"recipe": {"data": data, "holdout": holdout, "classes": classes}}
 
@@ -238,5 +238,5 @@ def test_probe_staging_takes_only_a_fit_of_its_recipe() -> None:
         script.check_fit(record(["valid"], 0.1, 28), script.graph("FLAIR"), "UrFound", "rfmid")
     # the overlap the boards flag: FLAIR and UrFound name the RFMiD images, RETFound does not
     named = {e: {t["dataset"] for t in script.PRETRAINED_ON.get(e, [])} for e in script.MODELS}
-    assert "tysirai/RFMiD-Cls@v1" in named["FLAIR"] & named["UrFound"]
+    assert "tysirai/RFMiD@v1" in named["FLAIR"] & named["UrFound"]
     assert not named["RETFound-MAE-CFP"] and not named["DINOv2-ViT-L"]

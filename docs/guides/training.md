@@ -426,7 +426,7 @@ recipe: probe/1
 model: tysirai/<encoder>@v1          # a model name, a file:// folder, or a graph file
 features: encoder:features           # the node:port read as features, (B, D)
 data:
-  train: [{dataset: tysirai/NCT-CRC-HE-Cls@v1, split: train}]
+  train: [{dataset: tysirai/NCT-CRC-HE@v1, split: train}]
   val: []                            # empty: `holdout` of the training rows choose C
   media: image
   target: tissue
