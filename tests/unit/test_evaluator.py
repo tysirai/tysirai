@@ -323,6 +323,72 @@ def test_an_interrupted_test_set_resumes_from_its_saved_batches(
     check_run(result.path)
 
 
+OLD, NEW = ({"commit": "abc", "dirty": True, "sources": c * 64} for c in "01")
+
+
+@pytest.mark.parametrize("shard", [None, (1, 1)])
+@pytest.mark.parametrize("stop", [2, 3])  # in the middle of A, or in B once A is complete
+def test_an_interrupted_attempt_of_other_code_is_made_again(
+    env: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shard: Any, stop: int
+) -> None:
+    """#838: two edits of one commit are two codes, and a run never mixes them."""
+    from tysirai.eval import evaluator
+
+    clean = run(env, store=RunStore(tmp_path / "clean"))
+    real = evaluator._predict
+    calls = {"n": 0}
+
+    def wrong_then_stop(*args: Any) -> list[str]:
+        calls["n"] += 1
+        if calls["n"] == stop:
+            raise RuntimeError("interrupted")
+        return ["wrong"] * len(real(*args))
+
+    monkeypatch.setattr(evaluator, "code", lambda: OLD)
+    monkeypatch.setattr(evaluator, "_predict", wrong_then_stop)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        run(env, shard=shard)
+    monkeypatch.setattr(evaluator, "code", lambda: NEW)
+    again: list[str] = []
+
+    def counted(*args: Any) -> list[str]:
+        texts = real(*args)
+        again.extend(texts)
+        return texts
+
+    monkeypatch.setattr(evaluator, "_predict", counted)
+    seen: list[str] = []
+    made = run(env, shard=shard, progress=seen.append)
+    assert any("the code changed since the interrupted attempt" in m for m in seen), seen
+    assert len(again) == 4 + 3  # every sample of A and B, none kept
+    assert made.id == clean.id and made.metrics == clean.metrics
+    for name in ("A", "B"):
+        assert made.predictions(name) == clean.predictions(name)
+    assert "attempts" not in made.record  # nothing of the first attempt is in the run
+    assert all(s["code"] == NEW for s in made.record.get("shards", []))
+
+
+def test_shards_of_other_code_are_combined_with_a_warning(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: OLD)
+    assert run(env, shard=(1, 2)) is None
+    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: NEW)
+    seen: list[str] = []
+    made = run(env, shard=(2, 2), progress=seen.append)
+    assert any("has shards made by other code" in m for m in seen)
+    assert [s["code"] for s in made.record["shards"]] == [OLD, NEW]
+
+
+def test_a_commit_that_leaves_the_sources_alone_is_the_same_code() -> None:
+    from tysirai.eval.evaluator import _code_key
+
+    code = {"commit": "a", "dirty": False, "sources": "0" * 64}
+    assert _code_key({"code": code}) == _code_key({"code": {**code, "commit": "b"}})
+    assert _code_key({"code": code}) != _code_key({"code": code, "plugins": [{"sha256": "1"}]})
+    assert _code_key({"code": {"commit": "a"}}) != _code_key({"code": {"commit": "b"}})
+
+
 def test_a_resumed_run_records_each_attempt(env: dict[str, Any], monkeypatch) -> None:
     """#475: a whole run resumed with another batch size lists both attempts and says so; a run
     made in one attempt has no `attempts`."""
@@ -1038,13 +1104,13 @@ def test_the_code_of_a_checkout() -> None:
     from tysirai.runs.provenance import code
 
     found = code()
-    assert set(found) == {"commit", "dirty"}
+    assert set(found) == {"commit", "dirty", "sources"} and len(found["sources"]) == 64
     root = Path(__file__).resolve().parents[2]
     if shutil.which("git") and (root / ".git").exists():  # this test runs from a checkout
         assert len(found["commit"]) in (40, 64)  # SHA-1 or SHA-256 object names
         assert isinstance(found["dirty"], bool)
     else:
-        assert found == {"commit": None, "dirty": None}
+        assert found["commit"] is None and found["dirty"] is None
 
 
 def test_the_check_of_an_evaluation_that_can_run(
@@ -1171,7 +1237,7 @@ def test_a_run_in_shards_records_the_settings_of_each_shard(env: dict[str, Any])
     shards = made.record["shards"]
     assert [s["shard"] for s in shards] == [1, 2]
     assert [s["settings"]["batch_size"] for s in shards] == [1, 3]
-    assert all(s["environment"]["python"] and set(s["code"]) == {"commit", "dirty"} for s in shards)
+    assert all(s["environment"]["python"] and "dirty" in s["code"] for s in shards)
     assert not (made.path / "shards.json").exists()  # in the record, not a file of the run
 
 

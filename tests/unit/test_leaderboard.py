@@ -253,6 +253,21 @@ def test_a_run_with_a_shard_of_changed_source_files_is_refused(
         build(env, env["tmp"] / "board")
 
 
+def test_a_run_with_an_attempt_of_changed_source_files_is_refused(
+    env: dict[str, Any],  # noqa: F811
+) -> None:
+    """#838: a run resumed before the code was compared can hold such an attempt."""
+    as_published(env)
+    made = run(env)
+    file = made.path / "run.json"
+    record = json.loads(file.read_text(encoding="utf-8"))
+    codes = [{"commit": "abc", "dirty": True}, {"commit": "abc", "dirty": False}]
+    record |= {"code": codes[1], "attempts": [{"code": c} for c in codes]}
+    file.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(BoardError, match="a checkout with changed source files"):
+        build(env, env["tmp"] / "board")
+
+
 def test_a_row_says_what_its_run_was_made_with(env: dict[str, Any]) -> None:  # noqa: F811
     """#787: the device, precision, versions and commit; `board.json` lists what differs."""
     import torch

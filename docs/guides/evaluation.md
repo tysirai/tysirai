@@ -72,9 +72,9 @@ output depends on the batch then gives predictions of mixed settings).
 
 The code is not hashed either. `run.json` records it as `code`: the git commit and whether the
 source files of the package were changed (`dirty`), when TysirAI runs from a git checkout, and
-`null` for both from an installed package. A reused run made by another commit, or a reuse from
+`null` for both from an installed package, and `sources`, the SHA-256 of its Python files. A reused run made by another commit, or a reuse from
 a changed checkout, prints a warning: remove the run from the store to evaluate the new code. A
-leaderboard does not take a run made from a changed checkout.
+leaderboard does not take a run made from a changed checkout, in any of its shards or attempts.
 
 A node or a metric can come from a package outside TysirAI (a plugin, or a class named by its
 import path with `--trust-code`). `run.json` then has `plugins`, one entry per such package that
@@ -140,7 +140,11 @@ The store is `TYSIRAI_RUNS`, or `runs` in the TysirAI folder (`TYSIRAI_HOME`, or
 and moved in place when complete, under a lock per run id. Each batch of predictions is appended to
 `predictions/<dataset>.jsonl.part` as it is made, so an interrupted run, run again with the same command,
 resumes after the last saved batch (the saved samples must be the first ones of the dataset, in order;
-else the dataset starts again). A line cut by the interruption is dropped. While it runs, the command prints
+else the dataset starts again). Predictions are kept only when the same code made them: the attempt
+records the SHA-256 of the Python files of TysirAI and of the packages that give a node or a metric,
+and whether the checkout had changes. If one of them differs, `evaluate` prints `the code changed
+since the interrupted attempt: its predictions are made again` and starts the run, or the shard,
+again. Another commit with the same source files is the same code. A line cut by the interruption is dropped. While it runs, the command prints
 `<dataset>: <done> of <total> samples, <rate>/s, about <time> left` at the first batch, then at most once a
 minute, and at the end of the dataset. Verification protocols (trials) keep the older rule: a dataset is
 kept only when it is complete. Runs hold no local path or machine name: the environment lists
@@ -227,7 +231,8 @@ wait
 2. The shard that finishes last finds all N, puts the predictions back in protocol order, removes
    the shards and completes the run as a run made in one piece: the same id, predictions,
    metrics and files. The other shards print that they are done and return no run.
-3. An interrupted shard resumes like a run: run it again. Shards of another N in the same work
+3. An interrupted shard resumes like a run, by the same code only: run it again. Shards made by
+   different code are combined with a warning, and the record lists the code of each. Shards of another N in the same work
    folder are refused; remove them, or keep the same N.
 4. On several machines, each one runs its shards into its own store, with the same model,
    catalog and data files (they are in the run id). `runs merge STORE` copies the finished

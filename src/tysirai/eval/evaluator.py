@@ -1263,24 +1263,36 @@ def _evaluate_into(
     used = {"plugins": outside} if outside else {}  # not hashed, as the code
     settings = {"device": device, "batch_size": batch_size, **precision(model, device)}
     work = store.partial(rid)
+    made_by = {"code": code(), **used}
     if shard is not None:  # each shard may run elsewhere: its own settings go in the run (#475)
         own = work / "shards" / f"{shard[0]}-of-{shard[1]}"
         own.mkdir(parents=True, exist_ok=True)
         # shortcut: a shard resumed with other settings records those of its first attempt (the
         # ones of its saved predictions); record each attempt if mixed shards become common
-        if not (own / "settings.json").is_file() or not any(own.glob("*.jsonl*")):
+        file = own / "settings.json"
+        before = json.loads(file.read_text(encoding="utf-8")) if file.is_file() else None
+        if not _keep_saved(own, before, made_by, say):
             write_json(
-                own / "settings.json",
+                file,
                 {
                     "shard": shard[0], "settings": settings,
-                    "environment": environment(device), "code": code(), **used,
+                    "environment": environment(device), **made_by,
                 },
             )  # fmt: skip
     else:  # a whole run may resume on another device: each attempt goes in the record (#475)
-        work.mkdir(parents=True, exist_ok=True)
+        file = work / "attempts.jsonl"
+        if (work / "shards.json").is_file():  # combined shards: the record names their code
+            shards = json.loads((work / "shards.json").read_text(encoding="utf-8"))
+            if any(_code_key(s) != _code_key(made_by) for s in shards):
+                say(f"warning: run {rid} has shards made by other code than this call")
+        else:
+            lines = file.read_text(encoding="utf-8").splitlines() if file.is_file() else []
+            before = json.loads(lines[-1]) if lines else None
+            if not _keep_saved(work / "predictions", before, made_by, say):
+                file.unlink(missing_ok=True)  # nothing of the earlier attempts is in the run
         attempt = {"started": started, "settings": settings,
-                   "environment": environment(device), "code": code(), **used}  # fmt: skip
-        with (work / "attempts.jsonl").open("a", encoding="utf-8") as out:
+                   "environment": environment(device), **made_by}  # fmt: skip
+        with file.open("a", encoding="utf-8") as out:
             out.write(json.dumps(attempt) + "\n")
     model = model.to(device).eval()
     torch_device = torch.device(device)
@@ -1589,6 +1601,30 @@ def _append_part(part: Path, records: list[dict[str, Any]]) -> None:
     if records:
         with part.open("a", encoding="utf-8", newline="\n") as f:
             f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records))
+
+
+def _code_key(part: dict[str, Any]) -> list[Any]:
+    """What tells the code of two attempts apart: the sources, not the commit, since most commits
+    do not touch the package (a record without `sources` has its commit only)."""
+    made = part.get("code") or {}
+    return [made.get("sources") or made.get("commit"), made.get("dirty"), part.get("plugins") or []]
+
+
+def _keep_saved(
+    folder: Path,
+    before: dict[str, Any] | None,
+    now: dict[str, Any],
+    say: Callable[[str], None],
+) -> bool:
+    """Whether `folder` holds predictions to resume from. Those of an attempt (`before`) made by
+    other code, or by code that was not recorded, are removed: a run has one code (#838)."""
+    saved = list(folder.glob("*.jsonl*"))
+    if saved and (before is None or _code_key(before) != _code_key(now)):
+        say("the code changed since the interrupted attempt: its predictions are made again")
+        for file in saved:
+            file.unlink()
+        return False
+    return bool(saved)
 
 
 def _attempts(work: Path, rid: str, say: Callable[[str], None]) -> list[dict[str, Any]]:

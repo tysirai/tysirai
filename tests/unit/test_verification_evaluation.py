@@ -348,6 +348,33 @@ def test_a_run_stopped_in_the_middle_of_its_trials_scores_them_all_again(
     assert scores["eer"] == 0.0 and (scores["positives"], scores["negatives"]) == (2, 3)
 
 
+@pytest.mark.parametrize("edited", [False, True])
+def test_the_complete_trials_of_other_code_are_scored_again(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, edited: bool
+) -> None:
+    """#838: stopped after the trials were written; the next attempt has other code, or not."""
+    import tysirai.eval.evaluator as evaluator
+
+    protocol = Protocol.load(env["protocol"])
+    options = {"device": "cpu", "store": env["store"], "catalogs": env["catalogs"]}
+
+    def stop(*args: Any, **kwargs: Any) -> Any:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(evaluator, "score_records", stop)
+        with pytest.raises(KeyboardInterrupt):
+            evaluate(GraphModel(MODEL), protocol, **options)
+    (file,) = env["store"].root.glob(".partial/*/predictions/kin.jsonl")
+    rows = [{**json.loads(x), "prediction": 0.5} for x in file.read_text().splitlines()]
+    file.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    if edited:
+        code = {"commit": "abc", "dirty": True, "sources": "1" * 64}
+        monkeypatch.setattr(evaluator, "code", lambda: code)
+    run = evaluate(GraphModel(MODEL), protocol, **options)
+    assert run.metrics["datasets"]["kin"]["eer"] == (0.0 if edited else 0.5)
+
+
 def test_a_changed_trials_file_is_refused(env: dict[str, Any]) -> None:
     (env["protocol"].parent / "trials" / "kin.csv").write_bytes(
         (TRIALS + "A/first,D/second,0,x\n").encode()

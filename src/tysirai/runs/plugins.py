@@ -13,12 +13,11 @@ Run folders are published as they are, so the name of the package, which may be 
 in the entry. A package that TysirAI depends on (torch, timm) is not listed: its version is in
 `environment.packages`.
 
-Built on: importlib.metadata, importlib.util, hashlib.
+Built on: importlib.metadata, importlib.util.
 """
 
 from __future__ import annotations
 
-import hashlib
 import sys
 from collections.abc import Iterable
 from importlib.metadata import entry_points, packages_distributions, version
@@ -26,7 +25,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from tysirai.runs.provenance import packages
+from tysirai.runs.provenance import packages, sources_hash
 
 if TYPE_CHECKING:
     from tysirai.core.graph import Graph
@@ -62,16 +61,6 @@ def _distribution(module: str) -> str | None:
     return found[0] if len(set(found)) == 1 else None
 
 
-def _sources(file: Path) -> str:
-    """SHA-256 of the Python files of the package of `file`, or of a single-file module."""
-    root = file.parent
-    files = root.rglob("*.py") if file.name == "__init__.py" else [file]
-    h = hashlib.sha256()
-    for rel, path in sorted((p.relative_to(root).as_posix(), p) for p in files):
-        h.update(f"{rel}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\n".encode())
-    return h.hexdigest()
-
-
 def plugins(graphs: Iterable[Graph] = (), metrics: Iterable[tuple[str, str]] = ()) -> list[Any]:
     """One entry per package outside TysirAI that gives a node of `graphs`, or a metric of
     `metrics` (each a protocol family and the name that the protocol uses)."""
@@ -105,7 +94,7 @@ def plugins(graphs: Iterable[Graph] = (), metrics: Iterable[tuple[str, str]] = (
                 continue
             found[package] = {
                 "nodes": set(), "metrics": set(),
-                "version": None if dist is None else version(dist), "sha256": _sources(file),
+                "version": None if dist is None else version(dist), "sha256": sources_hash(file),
             }  # fmt: skip
         for key, values in names.items():
             found[package][key] |= values

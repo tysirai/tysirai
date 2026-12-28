@@ -1,11 +1,13 @@
 """The environment of a run: library versions and hardware, without any local path or name,
-and the code: the git commit of a checkout, and whether its source was changed (#469).
+and the code: the git commit of a checkout, whether its source was changed (#469), and the hash
+of the sources (#838).
 
-Built on: importlib.metadata, platform, subprocess (git), torch.
+Built on: hashlib, importlib.metadata, platform, subprocess (git), torch.
 """
 
 from __future__ import annotations
 
+import hashlib
 import platform
 import shutil
 import subprocess
@@ -23,6 +25,7 @@ __all__ = [
     "precision",
     "run_codes",
     "run_parts",
+    "sources_hash",
 ]
 
 LIBRARIES = ("tysirai", "torch", "torchvision", "pillow", "timm", "datasets", "rapidfuzz", "numpy")
@@ -135,14 +138,26 @@ def precision(model: Any, device: str) -> dict[str, Any]:
     return {"dtype": sorted(found), "autocast": autocast(device)}
 
 
+def sources_hash(file: Path) -> str:
+    """SHA-256 of the Python files of the package of `file`, or of a single-file module."""
+    root = file.parent
+    files = root.rglob("*.py") if file.name == "__init__.py" else [file]
+    h = hashlib.sha256()
+    for rel, path in sorted((p.relative_to(root).as_posix(), p) for p in files):
+        h.update(f"{rel}\0{hashlib.sha256(path.read_bytes()).hexdigest()}\n".encode())
+    return h.hexdigest()
+
+
 def code() -> dict[str, Any]:
     """The code that runs: `commit` and `dirty` (a changed source of the package) when it runs
-    from a git checkout, both `None` for an installed wheel. Read at each call: a long process
+    from a git checkout, both `None` for an installed wheel; `sources`, the hash of its Python
+    files, which tells two edits of one commit apart (#838). Read at each call: a long process
     can see its checkout change."""
     package = Path(__file__).resolve().parents[1]
+    sources = sources_hash(package / "__init__.py")
     git = shutil.which("git")
     if git is None or not any((p / ".git").exists() for p in package.parents):
-        return {"commit": None, "dirty": None}
+        return {"commit": None, "dirty": None, "sources": sources}
 
     def ask(*args: str) -> str | None:
         try:
@@ -158,10 +173,12 @@ def code() -> dict[str, Any]:
         return done.stdout.strip() if done.returncode == 0 else None
 
     if ask("ls-files", "--error-unmatch", "__init__.py") is None:
-        return {"commit": None, "dirty": None}  # a wheel installed inside another checkout
+        # a wheel installed inside another checkout
+        return {"commit": None, "dirty": None, "sources": sources}
     commit = ask("rev-parse", "HEAD")
     changes = ask("status", "--porcelain", "--", ".")  # an untracked source file is a change too
-    return {"commit": commit, "dirty": None if changes is None else bool(changes)}
+    dirty = None if changes is None else bool(changes)
+    return {"commit": commit, "dirty": dirty, "sources": sources}
 
 
 def run_parts(record: dict[str, Any]) -> list[dict[str, Any]]:
@@ -171,6 +188,5 @@ def run_parts(record: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def run_codes(record: dict[str, Any]) -> list[dict[str, Any]]:
-    """The `code` of each shard of a run record, or of the run itself (one piece, or older)."""
-    shards = [s.get("code") or {} for s in record.get("shards") or []]
-    return shards or [record.get("code") or {}]
+    """The `code` of each part of a run record (`run_parts`)."""
+    return [part.get("code") or {} for part in run_parts(record)]
