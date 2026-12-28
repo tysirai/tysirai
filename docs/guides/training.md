@@ -238,7 +238,7 @@ outputs: {velocity: "net:velocity", sample: "restore:images"}
 1. **Where the noise is added.** To the output of `prepare`, which must be a float tensor, or to the input without it. An image is uint8, so it needs a `prepare` node. The weights of `prepare` and `restore` are not trained.
 2. **`flow_matching`.** `x_t = (1 - t) x + t noise` with `t` uniform in [0, 1]; the network gives the velocity `noise - x`. The noise is at `t = 1`, as in diffusers; some papers put it at 0.
 3. **`ddpm`.** The network gives the noise that was added at the step `t`, an integer from 0 to `steps - 1`. The schedules are those of diffusers (extra `generate`): `linear` from 0.0001 to 0.02, and `cosine`.
-4. **Refused.** The network must read the time and the noisy value and nothing else: one that also reads the data without the noise would learn to copy it. So only unconditional models are trained.
+4. **Refused.** The network must read the time and the noisy value and nothing else: one that also reads the data without the noise would learn to copy it. So only unconditional models are trained. `output` and `restore` must also be outputs of the graph, since the saved model has only the nodes that an output needs.
 5. **Draws.** The time and the noise of a row depend on the seed, the epoch and the row number only. They do not depend on `device_batch_size`, the number of processes or a resume.
 6. **Validation.** The score of the validation rows is their mean `loss`, with the same draws after every epoch, so `select: {metric: loss}` compares the epochs on one task. A lower loss does not always mean better samples.
 7. **Check.** `--check` runs `prepare`, then `restore`, on one row, and fails when the result is more than 10 % of the deviation of the data away from it.

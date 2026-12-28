@@ -307,6 +307,15 @@ def test_a_network_that_sees_the_data_is_refused(
         train(recipe(tmp_path, nodes=nodes), tmp_path / "run", device="cpu", data=points())
 
 
+def test_a_network_that_is_not_saved_is_refused(tmp_path: Path) -> None:
+    made = recipe(tmp_path)
+    graph = json.loads((tmp_path / "graph.json").read_text(encoding="utf-8"))
+    del graph["outputs"]["out"]  # only the sample is public: nothing reads the network
+    (tmp_path / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+    with pytest.raises(TrainingError, match=r"needs the nodes \['net'\]"):
+        train(made, tmp_path / "run", device="cpu", data=points())
+
+
 def test_integers_and_wrong_shapes_are_refused(tmp_path: Path) -> None:
     whole = rows([[1, 2]] * 32)
     plain = {k: v for k, v in FLOW.items() if k not in ("prepare", "restore")}

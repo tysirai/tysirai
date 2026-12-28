@@ -1177,7 +1177,15 @@ def _model(
             where = "loss.logits" if recipe.objective is None else "objective"
             raise TrainingError(f"{where}: the graph has no output {ref!r}")
     if recipe.objective is not None:
-        _parts(model, recipe.objective)  # refused before the weights are drawn
+        # refused before the weights are drawn. The saved model holds only the nodes that a public
+        # output needs: without this check, the trained network could be left out of it
+        used = set[str]().union(*_parts(model, recipe.objective))
+        used |= {ref.partition(":")[0] for ref in recipe.read_outputs}
+        if lost := sorted(used - set(model.executor.order)):
+            raise TrainingError(
+                f"objective: no output of the graph needs the nodes {lost}, so the saved model "
+                "would not have them; add objective.output and objective.restore to its outputs"
+            )
     torch.manual_seed(recipe.seed)
     trained = Executor(model.graph, extra_outputs=recipe.read_outputs)  # new random weights
     if recipe.init == "loaded":
