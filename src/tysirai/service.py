@@ -621,8 +621,8 @@ def models_rebuild(name: str, originals: Sequence[Path], *, trust_code: bool = F
 def models_check(
     name: str, *, weights: Path | None = None, trust_code: bool = False
 ) -> dict[str, Any]:
-    """Run a model on its fidelity set: `name`, `ok`, `results` (one per output) and
-    `warnings`."""
+    """Run a model on its fidelity set: `name`, `ok`, `results` (one per output), `warnings` and
+    `comparison`, what the card records about the original code (None when it says nothing)."""
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
     from tysirai.models.cards import CardError
@@ -632,7 +632,13 @@ def models_check(
     failed = (CardError, FidelityError, HostError, IntegrityError, OSError, RuntimeError)
     with _raised(usage=(RefError,), failed=failed), _warnings(caught):
         card, report = check_model(name, trust_code=trust_code, weights=weights)
-    return {"name": f"{card.name}@{card.version}", **report.to_dict(), "warnings": caught}
+    made = card.lineage.comparison
+    return {
+        "name": f"{card.name}@{card.version}",
+        **report.to_dict(),
+        "warnings": caught,
+        "comparison": None if made is None else made.model_dump(mode="json", exclude_none=True),
+    }
 
 
 # --- data ---------------------------------------------------------------------------------
