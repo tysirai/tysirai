@@ -278,6 +278,7 @@ def literature_command(
         for row in answer["topics"]:
             topics.add_row(escape(row["topic"]), str(row["papers"]), str(row["values"]))
         console.print(topics)
+        console.print(f"Tables: {escape(answer.get('version', 'no version'))}")
         return
     table = Table(
         "Year", "Method", "Dataset", "Metric", Column("Value", justify="right"), "Status", "Paper"
@@ -292,7 +293,7 @@ def literature_command(
     unchecked = sum(not row["checked"] for row in answer["results"])
     console.print(
         f"{len(answer['results'])} of {answer['total']} results, {unchecked} not yet compared "
-        "with the paper by a person"
+        f"with the paper by a person; tables: {escape(answer.get('version', 'no version'))}"
     )
     console.print("Values under different protocols are not comparable; --json shows them.")
     if "hint" in answer:

@@ -1473,9 +1473,11 @@ def board(spec: str) -> dict[str, Any]:
 
 KINDS = ("model", "dataset", "protocol", "board")
 
-LITERATURE = "https://tysirai.com/literature"
-"""Where the literature tables are published (the build of `tysirai/literature`); the setting
-`TYSIRAI_LITERATURE` names another address or a local build (`file:///path/to/build`)."""
+LITERATURE = "tysirai/literature@v1"
+"""The version of the literature tables that this release reads: a tag of the dataset repository
+on the Hub, moved by the release pull request (CONTRIBUTING.md). The setting `TYSIRAI_LITERATURE`
+names another version, `tysirai/literature` for the latest, or an address that is read at each
+call and has no version (`https://tysirai.com/literature`, `file:///path/to/build`)."""
 STATUSES = ("reproduced", "differs", "not_comparable", "not_on_board", "no_board", "not_covered")
 """The statuses of a reported result after the join with the boards (`literature-table/1`)."""
 MAX_REPORTED = 200
@@ -1661,14 +1663,20 @@ def _catalog_items() -> list[dict[str, Any]]:
 def _literature_file(
     name: str, schema: str, lists: tuple[str, ...] = ("topics",)
 ) -> dict[str, Any]:
-    """A file of the published literature tables, checked for its schema and its `lists`."""
+    """A file of the literature tables, checked for its schema and its `lists`, with the
+    `version` it was read from, if it has one."""
     import os
     import urllib.request
 
     base = (os.environ.get("TYSIRAI_LITERATURE") or LITERATURE).rstrip("/")
+    version = None
     try:
-        with urllib.request.urlopen(f"{base}/{name}", timeout=30) as response:
-            doc = json.load(response)
+        if "://" in base:
+            with urllib.request.urlopen(f"{base}/{name}", timeout=30) as response:
+                doc = json.load(response)
+        else:
+            folder, version = _literature_version(base)
+            doc = json.loads((folder / "tables" / name).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         # the address is a setting of the host: it may hold a path or a token, so it is not given
         raise ServiceError(f"the literature table {name} cannot be read") from exc
@@ -1678,7 +1686,24 @@ def _literature_file(
         or not all(isinstance(doc.get(key), list) for key in lists)
     ):
         raise ServiceError(f"the literature table {name} is not a {schema} document")
-    return doc
+    return {"version": version, **doc} if version else doc
+
+
+def _literature_version(name: str) -> tuple[Path, str]:
+    """The folder of a published version of the tables, checked against its SHA-256 and kept in
+    the cache, and the name of that version."""
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.config import cache_dir
+    from tysirai.hosts.huggingface import HuggingFaceHost
+    from tysirai.hosts.names import RefError, parse_ref
+
+    with _raised(usage=(RefError,), failed=(HostError, IntegrityError, OSError)):
+        ref = parse_ref(name)
+        host = HuggingFaceHost(
+            "hf", ref.repo.partition("/")[0], repo_type="dataset", cache=cache_dir() / "datasets"
+        )
+        found = host.resolve(ref.repo, ref.version)
+        return host.fetch(found), f"{found.repo}@{found.version}"
 
 
 def _topics_with(dataset: str) -> list[str]:
@@ -1700,10 +1725,11 @@ def literature(
     query: str = "",
     limit: int = 50,
 ) -> dict[str, Any]:
-    """The topics of the literature tables, or the reported results of one topic
-    that pass every filter, up to `limit` (at most `MAX_REPORTED`), with their papers; `total`
-    counts all that match. A filter without a topic is refused. A `dataset` that the topic does
-    not have adds a `hint`: the datasets of the topic and the topics that have this dataset."""
+    """The topics of the literature tables, or the reported results of one topic that pass every
+    filter, up to `limit` (at most `MAX_REPORTED`), with their papers; `total` counts all that
+    match, and `version` names the tables. A filter without a topic is refused. A `dataset` that
+    the topic does not have adds a `hint`: the datasets of the topic and the topics that have
+    this dataset."""
     if topic is None:
         if dataset or metric or year is not None or status or query:
             raise UsageError("a filter needs a topic; without topic and filters: the topics")
@@ -1727,6 +1753,7 @@ def literature(
         ]
         shown = found[: max(0, min(limit, MAX_REPORTED))]
         answer = {
+            **({"version": table["version"]} if "version" in table else {}),
             "topic": topic,
             "coverage": table.get("coverage"),
             "total": len(found),

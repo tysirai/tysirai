@@ -254,7 +254,7 @@ async function literature() {
       const t = await api("literature?" + params);
       if (!current()) return;
       out.replaceChildren(el("p", {class: "muted"}, t.total + " reported results" + (t.total > t.results.length ? ", first " + t.results.length + " shown" : "") +
-        ". Values are copied from the papers, not run here; checked: a person compared the value with the paper."),
+        ". Values are copied from the papers, not run here; checked: a person compared the value with the paper. Tables: " + (t.version || "no version") + "."),
         table([
           {title: "Paper", value: r => (t.papers[r.paper] || {}).title || r.paper},
           {title: "Year", value: r => (t.papers[r.paper] || {}).year, num: true},

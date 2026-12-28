@@ -21,7 +21,7 @@ tysirai ui --port 8010          # another port
 4. **Datasets**: the datasets of the catalogs, their terms, and the splits found locally by
    `tysirai data scan`.
 5. **Literature**: the results that papers report on a topic, filtered by dataset, metric,
-   status or words ([literature tables](https://tysirai.com/literature/)).
+   status or words, with the version of the tables ([literature tables](https://tysirai.com/literature/)).
 6. **Design**: a canvas for stacks of models and for new models and for reusable
    modules (Sections 2 to 4).
 7. **Jobs**: start an evaluation (a board links each model without a local run to it) or any
