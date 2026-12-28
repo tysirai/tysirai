@@ -79,11 +79,22 @@ explain how to rebuild; each card says where the original data is and under whic
 
 ### Without network
 
-Models and the catalog are kept in the cache after the first use. On a machine without
-network (a compute node, for example), set `HF_HUB_OFFLINE=1`: the cached versions are used: a
-model name without a version gives the latest cached version of that model, and the catalog stays
-at the version in use until `tysirai catalog refresh` runs with network. Without it, a command first tries to reach
-the Hub and fails after a timeout.
+Models and the catalog are kept in the cache after the first use.
+
+1. A name with a version (`tysirai/CRNN-STR@v1`) that is in the cache loads without asking the
+   Hub, so it also works when the Hub is down or refuses the request. Its files are checked
+   against their SHA-256 at every load, and a damaged file is downloaded again.
+2. A name without a version, or a version that is not in the cache, needs the Hub. A request for
+   the versions of a model that gets no answer ends with an error after 10 seconds
+   (`HF_HUB_ETAG_TIMEOUT` changes the limit). For a name without a version, the error names the
+   newest version in the cache.
+3. On a machine without network (a compute node, for example), set `HF_HUB_OFFLINE=1`: only the
+   cached versions are used. A model name without a version gives the latest cached version of
+   that model, and the catalog stays at the version in use until `tysirai catalog refresh` runs
+   with network.
+
+A published version does not change, so a load does not notice that a version was removed from
+the Hub. To ask the Hub again, delete the folder of that version in the cache.
 
 ## 5. Combine it with other models
 
