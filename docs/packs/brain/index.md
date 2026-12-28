@@ -131,7 +131,7 @@ Notes:
 tysirai leaderboard build brain-figshare --out BOARD_DIR
 ```
 
-The board resamples patients for its intervals, so they are wider than those of `tysirai evaluate` (sections 4 and 5). Its groups in snapshot `2026.3`: the six probes (1) and the three zero-shot models (2). The Space [tysirai/Brain-Leaderboard](https://huggingface.co/spaces/tysirai/Brain-Leaderboard) shows it; the snapshot is in [brain results](results.md).
+The board resamples patients for its intervals, so they are wider than those of `tysirai evaluate` (sections 4 and 5). Its groups in snapshot `2026.3`: the six probes (1) and the three zero-shot models (2). The Space [tysirai/Brain-Leaderboard](https://huggingface.co/spaces/tysirai/Brain-Leaderboard) shows it; the snapshot is in [brain results](results.md). The board `brain-figshare-5fold` ranks the same models over the five folds, with one probe per fold (`tysirai/<encoder>-Figshare-fold<k>@v1` for folds 2 to 5).
 
 ## 7. External test: BDNeuro-MRI
 

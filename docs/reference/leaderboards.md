@@ -445,8 +445,10 @@ python scripts/publish_space.py --folder boards/spaces/retina --space tysirai/Re
 The brain Space, from [boards/spaces/brain/](https://github.com/tysirai/tysirai/tree/main/boards/spaces/brain),
 shows the board `brain-figshare` on `brain/figshare@v1` (the tumor type of fold 1 of Figshare,
 ranked by balanced accuracy; the intervals resample whole patients). It is published as
-`tysirai/Brain-Leaderboard`, with the results in `tysirai/Brain-Figshare-Leaderboard-results`,
-with:
+`tysirai/Brain-Leaderboard`, with the results in `tysirai/Brain-Figshare-Leaderboard-results`.
+It also shows `brain-figshare-5fold`, the mean over the five folds with one model per fold
+(Section 1; results in `tysirai/Brain-Figshare-5fold-Leaderboard-results`), and the external test
+`brain-bdneuro`:
 
 ```bash
 python scripts/publish_space.py --folder boards/spaces/brain --space tysirai/Brain-Leaderboard

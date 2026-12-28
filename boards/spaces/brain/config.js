@@ -1,5 +1,5 @@
 // Settings of the Brain Tumor Leaderboard Space, read by board.js and app.js.
-// The Space shows two boards; the "Board" selector swaps globalThis.SPACE between them.
+// The Space shows three boards; the "Board" selector swaps globalThis.SPACE between them.
 "use strict";
 
 const COLUMNS = [
@@ -24,6 +24,20 @@ globalThis.SPACES = [
     title: "Figshare, brain tumor type",
     resultsRepo: "tysirai/Brain-Figshare-Leaderboard-results",
     ranking: "the balanced accuracy (%) of the tumor type on fold 1 of Figshare",
+    samplesTitle: "Slices",
+  },
+  {
+    ...COMMON,
+    title: "Figshare, five folds",
+    resultsRepo: "tysirai/Brain-Figshare-5fold-Leaderboard-results",
+    // one column per fold: its balanced accuracy
+    groupTitles: {
+      "brain/figshare": "Fold 1", "brain/figshare-fold2": "Fold 2",
+      "brain/figshare-fold3": "Fold 3", "brain/figshare-fold4": "Fold 4",
+      "brain/figshare-fold5": "Fold 5",
+    },
+    showGroups: true,
+    ranking: "the mean of the balanced accuracy (%) of the tumor type over the five folds of Figshare",
     samplesTitle: "Slices",
   },
   {

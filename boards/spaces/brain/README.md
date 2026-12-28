@@ -16,6 +16,7 @@ tags:
   - image-classification
 datasets:
   - tysirai/Brain-Figshare-Leaderboard-results
+  - tysirai/Brain-Figshare-5fold-Leaderboard-results
   - tysirai/Brain-BDNeuro-Leaderboard-results
 ---
 
@@ -23,9 +24,11 @@ datasets:
 
 Brain tumor type (meningioma, glioma, pituitary tumor) on 2D MRI slices, evaluated by
 [TysirAI](https://github.com/tysirai/tysirai) on `brain/figshare@v1`, fold 1 of the Figshare
-dataset (542 slices of 45 patients), and on `brain/bdneuro@v1`, an external test on the 412
-BDNeuro-MRI images that are no Figshare slice, both ranked by balanced accuracy. Results:
-[tysirai/Brain-Figshare-Leaderboard-results](https://huggingface.co/datasets/tysirai/Brain-Figshare-Leaderboard-results)
+dataset (542 slices of 45 patients), on its five folds (3,064 slices of 233 patients), and on
+`brain/bdneuro@v1`, an external test on the 412 BDNeuro-MRI images that are no Figshare slice,
+all ranked by balanced accuracy. Results:
+[tysirai/Brain-Figshare-Leaderboard-results](https://huggingface.co/datasets/tysirai/Brain-Figshare-Leaderboard-results),
+[tysirai/Brain-Figshare-5fold-Leaderboard-results](https://huggingface.co/datasets/tysirai/Brain-Figshare-5fold-Leaderboard-results)
 and [tysirai/Brain-BDNeuro-Leaderboard-results](https://huggingface.co/datasets/tysirai/Brain-BDNeuro-Leaderboard-results).
 
 It is a static page: the browser reads the published results; no model and no server code run

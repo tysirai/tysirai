@@ -1,5 +1,5 @@
 """The brain Space (boards/spaces/brain): its card, its page, and board.js run with Node with
-the settings of its two boards (config.js sets globalThis.SPACES; the page swaps
+the settings of its three boards (config.js sets globalThis.SPACES; the page swaps
 globalThis.SPACE between them)."""
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ CHECKS = r"""
 const assert = require("assert");
 require(process.argv[3]);
 const B = require(process.argv[2]);
-const [figshare, bdneuro] = globalThis.SPACES;
+const [figshare, folds, bdneuro] = globalThis.SPACES;
 assert.strictEqual(globalThis.SPACE, figshare);
 const values = { balanced_accuracy: 0.9347, accuracy: 0.9354, f1_macro: 0.9253 };
 const board = {
@@ -38,6 +38,24 @@ assert.ok(t.headers.includes("Balanced accuracy (%)") && t.headers.includes("Mac
 assert.strictEqual(t.headers.length, new Set(t.headers).size);
 assert.strictEqual(t.rows[0][t.headers.indexOf("Balanced accuracy (%)")].text, "93.47");
 assert.ok(B.fileUrl("live", "board.json").includes("/tysirai/Brain-Figshare-Leaderboard-results/"));
+globalThis.SPACE = folds;
+const ff = "/tysirai/Brain-Figshare-5fold-Leaderboard-results/";
+assert.ok(B.fileUrl("live", "board.json").includes(ff));
+const refs = ["brain/figshare", "brain/figshare-fold2", "brain/figshare-fold3",
+              "brain/figshare-fold4", "brain/figshare-fold5"];
+const names = refs.map((r, i) => `Figshare-fold${i + 1}`);
+const five = {
+  protocols: refs.map((r) => ({ ref: `${r}@v1` })), averaged: names,
+  datasets: names.map((name, i) => ({ name, card: board.datasets[0].card, group: refs[i] })),
+};
+const mean = {
+  ...row,
+  groups: Object.fromEntries(refs.map((r, i) => [r, { balanced_accuracy: 0.9 + i / 100 }])),
+  datasets: Object.fromEntries(names.map((n) => [n, { n: 600, ...values }])),
+};
+const f = B.table(five, [mean], false);
+refs.forEach((r, i) =>
+  assert.strictEqual(f.rows[0][f.headers.indexOf(`Fold ${i + 1}`)].text, (90 + i).toFixed(2)));
 globalThis.SPACE = bdneuro;
 const bd = "/tysirai/Brain-BDNeuro-Leaderboard-results/";
 assert.ok(B.fileUrl("2026.1", "board.json").includes(bd));
@@ -67,6 +85,7 @@ def test_space_card_and_page() -> None:
     assert front["sdk"] == "static" and front["app_file"] == "index.html"
     assert front["datasets"] == [
         "tysirai/Brain-Figshare-Leaderboard-results",
+        "tysirai/Brain-Figshare-5fold-Leaderboard-results",
         "tysirai/Brain-BDNeuro-Leaderboard-results",
     ]
     page = (SPACE / "index.html").read_text(encoding="utf-8")
