@@ -220,10 +220,11 @@ class ArraySpec(_Strict):
         if self.stored.startswith("float"):
             import numpy as np
 
-            with np.errstate(over="ignore"):  # rounded as the reader does: -9999.9 is allowed
-                held = np.dtype(self.stored).type(self.missing)
-            if self.missing != "nan" and np.isinf(held):  # it would match an infinity
-                raise _Problems([f"missing: {self.stored} cannot hold {self.missing}"])
+            for kind in (self.stored, "float32"):  # as stored, and as the reader gives it
+                with np.errstate(over="ignore"):  # rounded, so -9999.9 is allowed
+                    held = np.dtype(kind).type(self.missing)
+                if np.isinf(held):  # it would match an infinity, or become one
+                    raise _Problems([f"missing: {kind} cannot hold {self.missing}"])
             return self
         bits = int(self.stored.lstrip("uint"))
         low = 0 if self.stored[0] == "u" else -(2 ** (bits - 1))

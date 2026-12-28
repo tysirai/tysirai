@@ -115,15 +115,17 @@ def benchmark_latency(
     data = _read_all(srcs, registry)
     if len(data) < warmup + n:
         raise EvaluationError(f"{dataset} has {len(data)} samples; {warmup + n} are needed")
-    images = data.select(range(warmup + n))[protocol.inputs[input_name]]
+    chosen = data.select(range(warmup + n))
+    images = list(zip(chosen["sample_id"], chosen[protocol.inputs[input_name]], strict=True))
     array = srcs[0].card.samples.arrays.get(protocol.inputs[input_name])
     device = device or default_device()
     torch_device = as_device(device)  # registers torch_npu for an npu string
     model = model.to(torch_device).eval()
 
-    def predict(batch: list[Any]) -> list[Any]:
-        if array is not None:  # read in the time, as an image is decoded in it
-            batch = [read_array(value, array) for value in batch]
+    def predict(named: list[Any]) -> list[Any]:
+        batch = [  # an array is read in the time, as an image is decoded in it
+            value if array is None else read_array(value, array, str(name)) for name, value in named
+        ]
         if scores:
             return _predict_scores(model, protocol, batch, torch_device)[0]
         return _predict(model, protocol, batch, torch_device)
@@ -139,11 +141,11 @@ def benchmark_latency(
         return [items[i : i + batch_size] for i in range(0, len(items), batch_size)]
 
     with torch.inference_mode():
-        for batch in chunks(list(images[:warmup])):
+        for batch in chunks(images[:warmup]):
             timed(batch)
         reset_peak_memory(torch_device)
         before = _reading(torch_device)
-        timed_set = chunks(list(images[warmup:]))
+        timed_set = chunks(images[warmup:])
         passes = [[timed(batch) for batch in timed_set] for _ in range(repeats)]
         after = _reading(torch_device)
     sizes = [len(batch) for batch in timed_set] * repeats

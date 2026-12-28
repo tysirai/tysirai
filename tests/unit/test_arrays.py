@@ -184,6 +184,7 @@ def test_the_card_checks_its_arrays(tmp_path: Path) -> None:
         ({"depth": {**DEPTH, "scale": 0}}, "scale"),
         ({"depth": {**DEPTH, "stored": "float16", "missing": 1e5}}, "float16 cannot hold"),
         ({"depth": {**DEPTH, "stored": "float32", "missing": 1e39}}, "float32 cannot hold"),
+        ({"depth": {**DEPTH, "stored": "float64", "missing": -1e100}}, "float32 cannot hold"),
     ):
         data["samples"]["arrays"] = arrays
         with pytest.raises(CardError, match=match):
@@ -296,7 +297,28 @@ def test_training_reads_the_arrays_of_the_evaluation(
     SEEN.clear()
     benchmark_latency(model, protocol, n=2, warmup=0, repeats=1, batch_size=1, device="cpu")
     assert all(any(torch.equal(x, f) for f in files) for t in SEEN for x in t)
+    from datasets import Dataset
+
     from tysirai.check import check_training
+
+    # rows given in code: with a sample_id they hold the stored values of the card, also in
+    # torch format; without one they are fed as they are, and the validation still reads the card
+    raw = np.stack([np.load(root / n) for n in ("1.500.npy", "0.250.npy")])
+    given = {"depth": raw.tolist(), "label": [0, 1]}
+    for extra, scale in (
+        ({"sample_id": ["a", "b"]}, 0.001),
+        ({"depth": raw.astype(float).tolist()}, 1.0),
+    ):
+        SEEN.clear()
+        rows = Dataset.from_dict({**given, **extra}).with_format(
+            "torch", columns=["depth"], output_all_columns=True
+        )
+        train(Recipe.model_validate(fields), tmp_path / f"rows-{scale}", device="cpu", data=rows)
+        fed = {round(float(x[0, 0, 0]), 4) for t in SEEN for x in t}
+        assert fed == {1.5, 0.25} | {1500 * scale, 250 * scale}
+    bad = Dataset.from_dict({"sample_id": ["first", "second"], **given, "depth": [[1], [2]]})
+    with pytest.raises(TrainingError, match=r"^(first|second): shape"):
+        train(Recipe.model_validate(fields), tmp_path / "bad", device="cpu", data=bad)
 
     (tmp_path / "recipe.yaml").write_text(json.dumps(fields), encoding="utf-8")
     checks = check_training(tmp_path / "recipe.yaml", tmp_path / "checked", device="cpu")

@@ -208,8 +208,14 @@ def _train(
     if (refused := val_on_test(recipe.data.val, recipe.data.val_on_test)) is not None:
         raise TrainingError(refused)
     # rows given in code have no card; `tysirai train --check` gives rows read from one
-    of_card = data is None or "sample_id" in getattr(data, "column_names", ())
-    array = _array_spec(recipe) if of_card else None  # refused before a file is written
+    of_card, val_of_card = (
+        given is None or "sample_id" in getattr(given, "column_names", ())
+        for given in (data, val_data)
+    )
+    spec = _array_spec(  # refused before a file is written
+        recipe, [*(recipe.data.train * of_card), *(recipe.data.val * val_of_card)]
+    )
+    array, val_array = spec if of_card else None, spec if val_of_card else None
     out = Path(out)
     if recipe.data.augment is not None and recipe.data.augment.transforms:  # refused before data
         _compose(json.dumps([t.model_dump() for t in recipe.data.augment.transforms]))
@@ -566,8 +572,9 @@ def _train(
                     # them over the processes when validation time matters
                     with _gathered(model) if fsdp else contextlib.nullcontext():
                         scores = _validate(
-                            inner, checked, recipe, input_name, accelerator, device_batch, array
-                        )
+                            inner, checked, recipe, input_name, accelerator, device_batch,
+                            val_array,
+                        )  # fmt: skip
                     check_select(recipe, [k for k in scores if k != "n"])
                     scores = {  # an undefined score (NaN, inf) is null: the file stays strict JSON
                         k: None if isinstance(x, float) and not math.isfinite(x) else x
@@ -1137,8 +1144,8 @@ def _filter_targets(
 
     seen: dict[tuple[int, ...], int] = {}
 
-    def count(value: Any) -> int:
-        images = _images([value], recipe, model, input_name, array=array)
+    def count(value: Any, name: Any = "") -> int:
+        images = _images([value], recipe, model, input_name, names=[name], array=array)
         shape = tuple(images[0].shape)
         if shape not in seen:
             with torch.no_grad():
@@ -1150,7 +1157,10 @@ def _filter_targets(
     if recipe.data.resize is not None:
         frames = count(rows[0][media])
         return rows.filter(lambda t: fits(t, frames), input_columns=target)
-    return rows.filter(lambda t, v: fits(t, count(v)), input_columns=[target, media])
+    named = ["sample_id"] if "sample_id" in rows.column_names else []
+    return rows.filter(
+        lambda t, v, *name: fits(t, count(v, *name)), input_columns=[target, media, *named]
+    )
 
 
 def _single_input(model: GraphModel) -> list[str]:
@@ -1160,15 +1170,16 @@ def _single_input(model: GraphModel) -> list[str]:
     return names
 
 
-def _array_spec(recipe: Recipe) -> ArraySpec | None:
-    """How the cards of the splits describe `data.media` when it is an array, None for images and
-    clips. An unknown dataset fails when it is read."""
+def _array_spec(recipe: Recipe, splits: list[TrainSplit] | None = None) -> ArraySpec | None:
+    """How the cards of `splits` (default: all of the recipe) describe `data.media` when it is an
+    array, None for images and clips. An unknown dataset fails when it is read."""
     from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.catalog.tiers import CatalogError, find_card
 
     d = recipe.data
     found: dict[str, ArraySpec | None] = {}
-    for name in dict.fromkeys(s.dataset for s in (*d.train, *d.val)):
+    splits = [*d.train, *d.val] if splits is None else splits
+    for name in dict.fromkeys(s.dataset for s in splits):
         with contextlib.suppress(CatalogError, CatalogUnavailableError):
             found[name] = find_card(name).card.samples.arrays.get(d.media)
     first = next(iter(found.values()), None)
@@ -1440,13 +1451,13 @@ def _images(
     from tysirai.data.video import decode_video
 
     def tensor(v: Any, name: Any) -> torch.Tensor:
-        if isinstance(v, torch.Tensor):
-            return v
-        if array is not None:
+        if array is not None:  # before the tensors: rows in torch format hold stored values too
             try:
                 return read_array(v, array, str(name))
             except ArrayError as exc:
                 raise TrainingError(str(exc)) from exc
+        if isinstance(v, torch.Tensor):
+            return v
         if isinstance(v, dict | bytes | bytearray):  # a clip read without decoding
             return decode_video(v)
         return pil_to_tensor(rgb(v, str(name)))

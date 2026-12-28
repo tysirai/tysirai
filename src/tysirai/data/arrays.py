@@ -64,7 +64,7 @@ def _from_lists(value: Any, spec: ArraySpec, name: str) -> np.ndarray:
             raise ValueError(f"values of type {found.dtype}")
         with np.errstate(over="ignore", invalid="ignore"):
             raw = found.astype(spec.stored)
-    except ValueError as exc:
+    except (TypeError, ValueError) as exc:
         raise ArrayError(f"{name}: not a numeric array ({exc})") from exc
     if raw.dtype.kind in "iu" and not np.array_equal(raw, found):
         raise ArrayError(f"{name}: values that {spec.stored}, the type in the card, cannot hold")
