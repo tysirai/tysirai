@@ -3,7 +3,7 @@
 The core catalog is `datasets/` of the catalog folder given by `tysirai.catalog.source` (the
 published `tysirai/catalog`, kept in the cache, or a local folder). A card is found by its
 logical name and version (`tysirai/IIIT5K-STR@v1`); the first catalog in order that has the
-name gives the card.
+name gives the card. A renamed card is found by its old names too (`tysirai.catalog.names`).
 
 Built on: the dataset cards (`tysirai.catalog.cards`) and the user configuration.
 """
@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tysirai.catalog.cards import CARD_FILE, DatasetCard, load_catalog
+from tysirai.catalog.names import load_names
 from tysirai.catalog.source import core_root
 from tysirai.hosts.config import load_config
 from tysirai.hosts.names import LATEST, RefError, parse_ref
@@ -89,7 +90,9 @@ def find_card(name: str, dirs: list[Path] | None = None) -> Found:
     """The card of `org/name@v1`, `org/name@latest` or `org/name` (latest, `pinned=False`).
 
     With a version, the first catalog in order that has that version of the name gives the
-    card; without one (or with `latest`), the first catalog that has the name.
+    card; without one (or with `latest`), the first catalog that has the name. A name that no
+    catalog has is searched again under the other names of the dataset (`names.yaml` of the core
+    catalog, or beside the last folder of `dirs`).
     """
     try:
         ref = parse_ref(name)
@@ -98,28 +101,31 @@ def find_card(name: str, dirs: list[Path] | None = None) -> Found:
     if ref.kind != "logical":
         raise CatalogError(f"{name!r}: a dataset is named 'org/name@v1'")
 
-    short = ref.repo.split("/", 1)[1]
-
-    def search(folders: list[Path]) -> list[Found]:
+    def search(folders: list[Path], repos: list[str]) -> list[Found]:
         # a card lives only in the folder of its short name (load_catalog refuses any other),
         # so reading that one file finds what a parse of the whole catalog would find
         found = []
         for folder in folders:
-            path = folder / short / CARD_FILE
-            if os.path.lexists(path):  # an unreadable card of the name is an error, not absent
-                card = DatasetCard.load(path)
-                if card.name == ref.repo:
-                    found.append(Found(card, folder, ref.version is not None))
+            for repo in repos:
+                path = folder / repo.split("/", 1)[1] / CARD_FILE
+                if os.path.lexists(path):  # an unreadable card of the name is an error, not absent
+                    card = DatasetCard.load(path)
+                    if card.name == repo:
+                        found.append(Found(card, folder, ref.version is not None))
         return found
 
-    if dirs is not None:
-        found = search(dirs)
-    else:  # the core catalog is fetched only when the earlier catalogs do not have the card
-        found = search(catalog_dirs(core=False))
+    def enough(found: list[Found]) -> bool:
         latest = ref.version is None or ref.version == LATEST
-        if not (found and (latest or any(f.card.version == ref.version for f in found))):
-            core = core_catalog()
-            found += search([core] if core.is_dir() else [])
+        return bool(found) and (latest or any(f.card.version == ref.version for f in found))
+
+    folders = dirs if dirs is not None else catalog_dirs(core=False)
+    found = search(folders, [ref.repo])
+    if not enough(found):
+        if dirs is None:  # the core catalog is fetched only when the others do not have the card
+            folders = catalog_dirs()
+        names = load_names(folders[-1].parent).all(ref.repo) if folders else [ref.repo]
+        # the name asked first, then the others: a private catalog can still have the old one
+        found = search(folders, [ref.repo, *(n for n in names if n != ref.repo)])
     if not found:
         raise CatalogError(f"{ref.repo} is in no catalog")
     if ref.version is None or ref.version == LATEST:

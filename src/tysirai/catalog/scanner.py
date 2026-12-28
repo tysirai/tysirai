@@ -178,15 +178,27 @@ class Registry:
 
     def find(self, name: str, version: str, split: str) -> list[Copy]:
         """Copies of `name@version` where `split` is complete and whose folder is there now (the
-        record of another one is kept: its disk may only be disconnected)."""
-        return [
-            c
-            for c in self.copies.values()
-            if c.name == name
-            and c.version == version
-            and split in c.splits_ok
-            and Path(c.root).is_dir()
-        ]
+        record of another one is kept: its disk may only be disconnected). A copy scanned under
+        an old name of the dataset is found when there is no other."""
+        from tysirai.catalog.names import load_names
+        from tysirai.catalog.source import CatalogUnavailableError
+
+        def named(names: list[str]) -> list[Copy]:
+            return [
+                c
+                for c in self.copies.values()
+                if c.name in names
+                and c.version == version
+                and split in c.splits_ok
+                and Path(c.root).is_dir()
+            ]
+
+        if found := named([name]):
+            return found
+        try:
+            return named(load_names().all(name))
+        except CatalogUnavailableError:  # offline, with private catalogs only: no other names
+            return []
 
     def save(self) -> Path:
         """Write the registry through a temporary file."""

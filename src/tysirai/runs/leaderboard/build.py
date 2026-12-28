@@ -78,6 +78,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
 from tysirai.catalog.cards import Cluster, ClusterList, DatasetCard
+from tysirai.catalog.names import load_names
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
@@ -565,33 +566,33 @@ def _mixed(rows: Sequence[dict[str, Any]]) -> dict[str, list[str | None]]:
 
 def _training(card: ModelCard, parts: list[_Part], runs: Sequence[Run] = ()) -> dict[str, Any]:
     """The training datasets of the card (None: undisclosed) and `test_overlap`: true when one
-    of them is a test dataset of the board (any version) without a benchmark part on that exact
-    version; false only when every training dataset is such a part, which the evaluator keeps
-    apart by sample ids; None (unknown) otherwise, for example a training dataset of another
-    name, which may hold the test images, or a run whose `leak_check` is unknown (#472)."""
+    of them is a test dataset of the board (any version, under any of its names) without a
+    benchmark part on the same samples, or shares its source (`derived_from` of
+    `tysirai.catalog.names`); false only when every training dataset is such a part, which the
+    evaluator keeps apart by sample ids; None (unknown) otherwise, for example another training
+    dataset, which may hold the test images, or a run whose `leak_check` is unknown (#472)."""
     data = card.lineage.training_data
     if data == "undisclosed":
         return {"training": None, "test_overlap": None}
     tested = {d.dataset for p in parts for d in p.protocol.datasets}
-    names = {ref.split("@")[0] for ref in tested}
+    names = load_names()
 
     def kept_apart(item: Any, ref: str) -> bool:
         if item.benchmark is None or item.part is None:
             return False
-        if "@" in item.dataset and item.dataset != ref:  # declared on another version
+        if "@" in item.dataset and not names.same_version(item.dataset, ref):  # other samples
             return False
         try:
-            return load_benchmark(item.benchmark).dataset == ref
+            return names.same_version(load_benchmark(item.benchmark).dataset, ref)
         except BenchmarkError:  # not in this catalog: warn rather than fail the build
             return False
 
     overlap = any(
-        not kept_apart(t, ref)
+        names.related(t.dataset, ref) or (names.same(t.dataset, ref) and not kept_apart(t, ref))
         for t in data
         for ref in tested
-        if ref.split("@")[0] == t.dataset.split("@")[0]
     )
-    unknown = any(t.dataset.split("@")[0] not in names for t in data) or any(
+    unknown = any(not any(names.same(t.dataset, ref) for ref in tested) for t in data) or any(
         check.get("status") in ("unknown", "selected")
         for run in runs
         for check in (run.record.get("leak_check") or {}).values()

@@ -189,12 +189,18 @@ def test_parts(dataset: str, split: str, root: Path | None = None) -> list[str]:
 
     shortcut: official test parts only; a test part given as a file of ids is not compared with
     the ids of the split, add it when a benchmark of the catalog has one."""
-    name, _, version = dataset.partition("@")
+    from tysirai.catalog.names import load_names
+
+    names = load_names(root)
+    version = dataset.partition("@")[2]
     found = []
     for path in sorted(((root or core_root()) / "benchmarks").glob("*/*.yaml")):
         benchmark = Benchmark.load(path)
-        on, _, on_version = benchmark.dataset.partition("@")
-        if on != name or (version not in ("", LATEST) and version != on_version):
+        if version in ("", LATEST):
+            on_it = names.same(dataset, benchmark.dataset)
+        else:
+            on_it = names.same_version(dataset, benchmark.dataset)
+        if not on_it:
             continue
         if any((p := f.parts.get("test")) and p.official == split for f in benchmark.folds):
             found.append(benchmark.ref)
