@@ -5,17 +5,20 @@ from __future__ import annotations
 import copy
 import hashlib
 import io
+import json
 import tarfile
 from pathlib import Path
 
 import numpy as np
 import pytest
+from typer.testing import CliRunner
 
 from tysirai.catalog.cards import DatasetCard, load_catalog
 from tysirai.catalog.scanner import Registry
+from tysirai.cli.main import app
 from tysirai.core.model import IntegrityError
 from tysirai.data.cifar import HEADER
-from tysirai.data.loaders import load_dataset
+from tysirai.data.loaders import DataNotFoundError, load_dataset
 from tysirai.data.makers import MakerError, make_variant, register_maker
 from tysirai.eval.evaluator import canonical_hash
 
@@ -86,7 +89,7 @@ def toy(tmp_path: Path) -> dict:
     return {"card": card, "records": records, "source": source, "tmp": tmp_path}
 
 
-def _make(toy: dict, card: dict | None = None, variant: str = "release") -> Path:
+def _make(toy: dict, card: dict | None = None, variant: str | None = "release") -> Path:
     catalog = toy["tmp"] / "catalog"
     DatasetCard.model_validate(card or toy["card"]).save(catalog / "Toy")
     out = toy["tmp"] / "made"
@@ -150,6 +153,33 @@ def test_a_variant_without_a_known_maker(toy: dict) -> None:
         _make(toy, card)
     with pytest.raises(MakerError, match="no variant 'other'"):
         _make(toy, card, "other")
+
+
+def test_the_variant_can_be_left_out_when_one_has_a_maker(toy: dict) -> None:
+    card = copy.deepcopy(toy["card"])
+    card["variants"]["other"] = copy.deepcopy(card["variants"]["release"])
+    with pytest.raises(MakerError, match=r"name one: \['other', 'release'\]"):
+        _make(toy, card, None)
+    del card["variants"]["other"]["maker"], card["variants"]["release"]["maker"]
+    with pytest.raises(MakerError, match="has no maker; its official source"):
+        _make(toy, card, None)
+
+
+def test_the_command(toy: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    catalog, out = toy["tmp"] / "core", toy["tmp"] / "made"
+    DatasetCard.model_validate(toy["card"]).save(catalog / "datasets" / "Toy")
+    (catalog / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_CATALOG", catalog.as_uri())
+    monkeypatch.setenv("TYSIRAI_HOME", str(toy["tmp"] / "home"))
+    with pytest.raises(DataNotFoundError, match="tysirai data make tysirai/Toy@v1"):
+        load_dataset("tysirai/Toy@v1", "test")
+    args = ["data", "make", "tysirai/Toy@v1", "--from", str(toy["source"]), "--out", str(out)]
+    done = CliRunner().invoke(app, [*args, "--json"])
+    assert done.exit_code == 0, done.output
+    assert json.loads(done.stdout)["splits_ok"] == ["train", "test"]
+    assert Registry().find("tysirai/Toy", "v1", "test")
+    again = CliRunner().invoke(app, args)
+    assert again.exit_code != 0 and "exists" in again.output
 
 
 def test_a_name_is_registered_once() -> None:

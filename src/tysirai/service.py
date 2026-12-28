@@ -671,6 +671,26 @@ def data_scan(paths: Sequence[Path] = (), verify: bool = False) -> dict[str, Any
     }
 
 
+def data_make(name: str, source: Path, out: Path, variant: str | None = None) -> dict[str, Any]:
+    """Write a variant of a dataset from its official files in the folder `source` into the new
+    folder `out`, and record the copy (`tysirai.data.makers`). `variant` can be left out when one
+    variant of the card has a maker."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.makers import MakerError, make_variant
+    from tysirai.hosts.integrity import IntegrityError
+    from tysirai.hosts.names import RefError
+
+    failed = (
+        CardError, CatalogError, CatalogUnavailableError, IntegrityError, MakerError, ScanError,
+        OSError,
+    )  # fmt: skip
+    with _raised(usage=(RefError,), failed=failed):
+        return make_variant(name, variant, source, out).summary()
+
+
 def data_list() -> list[dict[str, Any]]:
     """The datasets of the catalogs, their terms, and the splits available locally."""
     from tysirai.catalog.cards import CardError

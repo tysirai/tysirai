@@ -441,6 +441,33 @@ def data_scan(
         raise typer.Exit(1)
 
 
+@data_app.command("make")
+def data_make(
+    name: Annotated[str, typer.Argument(help="Dataset, e.g. tysirai/CIFAR-10@v1.")],
+    source: Annotated[
+        Path, typer.Option("--from", help="Folder of the official files, as downloaded.")
+    ],
+    out: Annotated[Path, typer.Option("--out", help="Folder to write (new).")],
+    variant: Annotated[
+        str | None,
+        typer.Option("--variant", help="Variant to write (default: the one with a maker)."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Write a dataset from its official files, when its card has a maker, and record the copy."""
+    try:
+        copy = service.data_make(name, source, out, variant)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(copy, indent=2))
+        return
+    console.print(
+        f"{escape(copy['name'])}@{escape(copy['version'])} {escape(copy['variant'])}: "
+        f"{escape(', '.join(copy['splits_ok']))} written to {escape(copy['root'])}"
+    )
+
+
 @data_app.command("list")
 def data_list(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,

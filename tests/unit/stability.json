@@ -38,6 +38,13 @@
   "data list": [
    "--json"
   ],
+  "data make": [
+   "--from",
+   "--json",
+   "--out",
+   "--variant",
+   "name"
+  ],
   "data scan": [
    "--json",
    "paths"
@@ -404,6 +411,12 @@
    "*runs"
   ],
   "data_list": [],
+  "data_make": [
+   "name",
+   "source",
+   "out",
+   "variant"
+  ],
   "data_scan": [
    "paths"
   ],
