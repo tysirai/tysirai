@@ -114,6 +114,7 @@ class HuggingFaceHost:
         cache: Path | None = None,
         api: Any | None = None,
         private: bool = True,
+        repo_type: str = "model",
     ) -> None:
         self.name = name
         self.namespace = namespace
@@ -121,6 +122,8 @@ class HuggingFaceHost:
         self.api = api if api is not None else HfApi(token=token)
         self.cache = cache if cache is not None else cache_dir() / "hosts" / name
         self.private = private
+        self._type: dict[str, Any] = {} if repo_type == "model" else {"repo_type": repo_type}
+        """For the reads of dataset repositories (the literature tables); `publish` makes models."""
         self._models: list[str] | None = None  # the public models of the namespace, on a miss
         self._models_lock = threading.Lock()
 
@@ -193,7 +196,7 @@ class HuggingFaceHost:
         for attempt in range(2):
             try:
                 with self._reached(repo):
-                    refs = _within_limit(lambda: self.api.list_repo_refs(repo))
+                    refs = _within_limit(lambda: self.api.list_repo_refs(repo, **self._type))
                 break
             except RepositoryNotFoundError:
                 # the Hub also answers a refused request this way (no token, rate limit), and a
@@ -233,7 +236,7 @@ class HuggingFaceHost:
         """`; did you mean ...` with the published models close to `repo`, or nothing.
 
         Called only when `repo` is not found; reads the models of the namespace once."""
-        if self._offline():
+        if self._offline() or self._type:  # the names are those of models
             return ""
         try:
             with self._models_lock, self._reached(repo):
@@ -289,7 +292,7 @@ class HuggingFaceHost:
         commit = tags[version]
         try:
             with self._reached(repo):
-                path = self.api.hf_hub_download(repo, MANIFEST, revision=commit)
+                path = self.api.hf_hub_download(repo, MANIFEST, revision=commit, **self._type)
         except (EntryNotFoundError, RevisionNotFoundError) as exc:
             raise IntegrityError(f"{repo}@{version} has no {MANIFEST}") from exc
         record = _read_manifest(Path(path), version)
@@ -336,6 +339,7 @@ class HuggingFaceHost:
                     revision=resolved.revision,
                     allow_patterns=[_literal(p) for p in (*resolved.files, MANIFEST)],
                     local_dir=str(tmp),
+                    **self._type,
                 )
             for extra in tmp.rglob("*"):  # keep only the manifest's files
                 if extra.is_dir() or extra.name == MANIFEST:
@@ -370,13 +374,17 @@ class HuggingFaceHost:
         if rel not in resolved.files:  # before a download of a file that is not ours
             raise IntegrityError(f"{rel} is not a file of the version")
         with self._reached(resolved.repo):
-            path = self.api.hf_hub_download(resolved.repo, rel, revision=resolved.revision)
+            path = self.api.hf_hub_download(
+                resolved.repo, rel, revision=resolved.revision, **self._type
+            )
         return check_bytes(rel, Path(path).read_bytes(), resolved.files)
 
     def publish(self, folder: Path, repo: str, version: str) -> Resolved:
         """Publish the files of `folder` as `repo@version` (one commit, then the tag)."""
         check_version(version)
         self._check_repo(repo)
+        if self._type:
+            raise ValueError("a dataset repository is only read, not published to")
         folder = Path(folder)
         if not folder.is_dir():
             raise NotFoundError(f"{folder} is not a folder")

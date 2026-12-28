@@ -278,6 +278,7 @@ def literature_command(
         for row in answer["topics"]:
             topics.add_row(escape(row["topic"]), str(row["papers"]), str(row["values"]))
         console.print(topics)
+        console.print(f"Tables: {escape(answer.get('version', 'no version'))}")
         return
     table = Table(
         "Year", "Method", "Dataset", "Metric", Column("Value", justify="right"), "Status", "Paper"
@@ -292,7 +293,7 @@ def literature_command(
     unchecked = sum(not row["checked"] for row in answer["results"])
     console.print(
         f"{len(answer['results'])} of {answer['total']} results, {unchecked} not yet compared "
-        "with the paper by a person"
+        f"with the paper by a person; tables: {escape(answer.get('version', 'no version'))}"
     )
     console.print("Values under different protocols are not comparable; --json shows them.")
     if "hint" in answer:
@@ -376,6 +377,15 @@ def models_check(
         shown = "[green]ok[/]" if r["ok"] else "[bold red]differs[/]"
         table.add_row(escape(r["name"]), shown, diff, escape(r["detail"]))
     console.print(table)
+    made = result["comparison"]
+    if made is None:
+        told = "the card records no comparison"
+    elif "not_compared" in made:
+        told = f"not compared: {made['not_compared']}"
+    else:
+        largest = ", ".join(f"{k} {v:.3g}" for k, v in made["max_difference"].items())
+        told = f"{made['original']}, {made['inputs']}, largest difference: {largest}"
+    console.print(f"original code (from the card, not run again): {escape(told)}")
     if result["ok"]:
         console.print(f"{escape(result['name'])}: fidelity set passed")
         return
@@ -439,6 +449,70 @@ def data_scan(
         )
     if bad:
         raise typer.Exit(1)
+
+
+@data_app.command("overlap")
+def data_overlap(
+    left: Annotated[str, typer.Argument(help="DATASET:SPLIT, e.g. tysirai/IC03-STR@v1:test.")],
+    right: Annotated[str, typer.Argument(help="DATASET:SPLIT to search in.")],
+    out: Annotated[Path, typer.Option("--out", help="Report to write (a new JSON file).")],
+    control: Annotated[
+        str | None,
+        typer.Option("--control", help="DATASET:SPLIT known to hold no image of RIGHT."),
+    ] = None,
+    max_distance: Annotated[
+        int, typer.Option("--max-distance", help="Bits that a likely copy can differ in, of 64.")
+    ] = 4,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Search the images of one split in another, by content; write the pairs found."""
+    try:
+        report = service.data_overlap(left, right, out, control, max_distance)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(report, indent=2))
+        return
+    table = Table("Images of", "Samples", "Closest at (bits)")
+    for side in ("left", "control"):
+        if side in report:
+            where = f"{report[side]['dataset']}:{report[side]['split']}"
+            closest = min(map(int, report["nearest"][side]), default="-")
+            table.add_row(escape(where), str(report[side]["n"]), str(closest))
+    console.print(table)
+    for level, meaning in ((1, "the same pixels"), (2, "likely copies, to look at")):
+        found = report["pairs"][str(level)]
+        console.print(
+            f"level {level}, {meaning}: {found['pairs']} pairs, {found['left']} left images"
+        )
+    console.print(f"written to {escape(report['out'])}")
+
+
+@data_app.command("make")
+def data_make(
+    name: Annotated[str, typer.Argument(help="Dataset, e.g. tysirai/CIFAR-10@v1.")],
+    source: Annotated[
+        Path, typer.Option("--from", help="Folder of the official files, as downloaded.")
+    ],
+    out: Annotated[Path, typer.Option("--out", help="Folder to write (new).")],
+    variant: Annotated[
+        str | None,
+        typer.Option("--variant", help="Variant to write (default: the one with a maker)."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Write a dataset from its official files, when its card has a maker, and record the copy."""
+    try:
+        copy = service.data_make(name, source, out, variant)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(copy, indent=2))
+        return
+    console.print(
+        f"{escape(copy['name'])}@{escape(copy['version'])} {escape(copy['variant'])}: "
+        f"{escape(', '.join(copy['splits_ok']))} written to {escape(copy['root'])}"
+    )
 
 
 @data_app.command("list")

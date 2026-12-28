@@ -265,12 +265,16 @@ variants:
 6. It starts from the official release, not from a copy of another pipeline, and it does not crop
    faces, which is a node of the graph.
 
+```bash
+tysirai data make org/name@v1 --from downloads --out data/name
+```
+
 ```python
-from tysirai.data.makers import make_variant
+from tysirai.data.makers import make_variant  # the same in Python
 
 make_variant("org/name@v1", "release", source="downloads", out="data/name")
 ```
 
-The folder `out` must be new. The copy is added to the local registry, and nothing is left in `out`
+`--variant` names the variant when several have a maker. The folder `out` must be new. The copy is added to the local registry, and nothing is left in `out`
 after an error. A card without a maker keeps the hash that it had before the field existed, so the
 ids of its runs do not change.

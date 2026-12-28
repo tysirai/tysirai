@@ -111,16 +111,19 @@ Chance is 0.333. The probes of section 4, trained on folds 2 to 5, score 0.29 to
 
 Notes:
 
-1. Two other orders of the options (`scripts/brain_medgemma.py stage --order` and `order`), on the same 542 slices:
+1. All six orders of the options (`scripts/brain_medgemma.py stage --order` and `order`), on the same 542 slices, run together on one NVIDIA A100 (#786):
 
    | Options | Balanced accuracy | Same class as the protocol order | Slices answered meningioma, glioma, pituitary tumor |
    |---|---|---|---|
-   | A. meningioma, B. glioma, C. pituitary tumor (protocol) | 0.460 | | 113, 330, 99 |
-   | A. pituitary tumor, B. glioma, C. meningioma | 0.522 | 472 (87.1%) | 83, 344, 115 |
-   | A. glioma, B. pituitary tumor, C. meningioma | 0.512 | 454 (83.8%) | 74, 337, 131 |
+   | A. meningioma, B. glioma, C. pituitary tumor (protocol) | 0.455 | | 117, 329, 96 |
+   | A. meningioma, B. pituitary tumor, C. glioma | 0.400 | 89.9% | 117, 362, 63 |
+   | A. glioma, B. meningioma, C. pituitary tumor | 0.427 | 83.9% | 176, 269, 97 |
+   | A. glioma, B. pituitary tumor, C. meningioma | 0.514 | 83.0% | 77, 333, 132 |
+   | A. pituitary tumor, B. meningioma, C. glioma | 0.499 | 84.9% | 64, 365, 113 |
+   | A. pituitary tumor, B. glioma, C. meningioma | 0.522 | 85.8% | 79, 345, 118 |
 
-   The scores depend on the position of an option, not only on its name. The board keeps the protocol order, fixed before the scores were seen.
-2. Fold 1 holds 112 meningioma, 245 glioma and 185 pituitary tumor slices. The model answers glioma for 330 to 344 slices whether glioma is option A or B, so the excess of glioma is a preference for that class, not for the middle letter.
+   The mean of the six is 0.470, and 65.5% of the slices get the same class in all six. The 95% bootstrap interval of the mean over the orders and the patients is [0.397, 0.539]. The scores depend on the position of an option, not only on its name. The row above (0.460) is an earlier run of the protocol order on an NVIDIA L4; two of the other orders gave 0.522 and 0.512 there. The board keeps the protocol order, fixed before the scores were seen.
+2. Fold 1 holds 112 meningioma, 245 glioma and 185 pituitary tumor slices. The model answers glioma for 269 to 365 slices, more than there are in every order, so the excess of glioma is a preference for that class, not for one letter.
 3. The README of MedGemma lists no brain MRI dataset among its training data, and part of the data is not published, so whether Figshare slices are among it is not known.
 
 ## 6. Board

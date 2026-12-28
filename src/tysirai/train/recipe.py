@@ -326,6 +326,10 @@ class Recipe(_Strict):
     seed: int = Field(default=0, ge=0)
     seeds: list[Annotated[int, Field(ge=0)]] | None = Field(default=None, min_length=1)
     """One run per seed, each in its own folder `seed-<seed>`; `seed` is then not used."""
+    order: Literal["seed+epoch", "pair"] = "seed+epoch"
+    """How the order of the rows of an epoch is drawn. `seed+epoch` (the default, as before)
+    seeds it with `seed + epoch`, so seed 42 at epoch 1 reads the order of seed 43 at epoch 0;
+    `pair` seeds it from the pair (seed, epoch), so every seed and epoch get their own order."""
     select: Select | None = None
     precision: Literal["no", "fp16", "bf16"] = "no"
     grad_clip: float | None = Field(default=None, gt=0)

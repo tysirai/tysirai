@@ -39,6 +39,21 @@
   "data list": [
    "--json"
   ],
+  "data make": [
+   "--from",
+   "--json",
+   "--out",
+   "--variant",
+   "name"
+  ],
+  "data overlap": [
+   "--control",
+   "--json",
+   "--max-distance",
+   "--out",
+   "left",
+   "right"
+  ],
   "data scan": [
    "--json",
    "--verify",
@@ -419,6 +434,19 @@
    "*runs"
   ],
   "data_list": [],
+  "data_make": [
+   "name",
+   "source",
+   "out",
+   "variant"
+  ],
+  "data_overlap": [
+   "left",
+   "right",
+   "out",
+   "control",
+   "max_distance"
+  ],
   "data_scan": [
    "paths",
    "verify"

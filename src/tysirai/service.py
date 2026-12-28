@@ -621,8 +621,8 @@ def models_rebuild(name: str, originals: Sequence[Path], *, trust_code: bool = F
 def models_check(
     name: str, *, weights: Path | None = None, trust_code: bool = False
 ) -> dict[str, Any]:
-    """Run a model on its fidelity set: `name`, `ok`, `results` (one per output) and
-    `warnings`."""
+    """Run a model on its fidelity set: `name`, `ok`, `results` (one per output), `warnings` and
+    `comparison`, what the card records about the original code (None when it says nothing)."""
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
     from tysirai.models.cards import CardError
@@ -632,7 +632,13 @@ def models_check(
     failed = (CardError, FidelityError, HostError, IntegrityError, OSError, RuntimeError)
     with _raised(usage=(RefError,), failed=failed), _warnings(caught):
         card, report = check_model(name, trust_code=trust_code, weights=weights)
-    return {"name": f"{card.name}@{card.version}", **report.to_dict(), "warnings": caught}
+    made = card.lineage.comparison
+    return {
+        "name": f"{card.name}@{card.version}",
+        **report.to_dict(),
+        "warnings": caught,
+        "comparison": None if made is None else made.model_dump(mode="json", exclude_none=True),
+    }
 
 
 # --- data ---------------------------------------------------------------------------------
@@ -669,6 +675,71 @@ def data_scan(paths: Sequence[Path] = (), verify: bool = False) -> dict[str, Any
         "lost": [c.summary() for c in lost],
         "registry": str(registry.path),
     }
+
+
+def _dataset_split(text: str) -> tuple[str, str]:
+    """`NAME@VERSION:SPLIT` as the dataset and its split."""
+    name, _, split = text.rpartition(":") if isinstance(text, str) else ("", "", "")
+    if not name or not split:
+        raise UsageError(f"{text!r}: expected DATASET:SPLIT, e.g. tysirai/IC13-STR@v1:test")
+    return name, split
+
+
+def data_overlap(
+    left: str, right: str, out: Path, control: str | None = None, max_distance: int = 4
+) -> dict[str, Any]:
+    """Compare the images of two local splits (`DATASET:SPLIT`) by content and write the
+    `overlap/1` report into the new file `out` (`tysirai.data.overlap`). `control` is a split known
+    to hold no copy. Returns the report with the pairs counted by level: they can be many, and the
+    result of a job is read with the list of jobs."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.data.overlap import compare_splits
+    from tysirai.hosts.names import RefError
+
+    out = Path(out)
+    first, second = _dataset_split(left), _dataset_split(right)
+    third = None if control is None else _dataset_split(control)
+    if type(max_distance) is not int or not 0 <= max_distance <= 64:  # HTTP passes any JSON
+        raise UsageError("max_distance is a number of bits, 0 to 64")
+    if out.exists():  # it may hold a review
+        raise UsageError(f"{out} exists; give a new file")
+    failed = (
+        CardError, CatalogError, CatalogUnavailableError, DataNotFoundError, ScanError,
+        ImportError, OSError, ValueError,
+    )  # fmt: skip
+    with _raised(usage=(RefError,), failed=failed):
+        report = compare_splits(*first, *second, control=third, max_distance=max_distance)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(report, indent=2) + "\n"
+        with open(out, "x", encoding="utf-8", newline="\n") as file:  # not one made meanwhile
+            file.write(text)
+    pairs = {str(level): [p for p in report["pairs"] if p["level"] == level] for level in (1, 2)}
+    found = {k: {"pairs": len(v), "left": len({p["left"] for p in v})} for k, v in pairs.items()}
+    return {**report, "pairs": found, "out": str(out)}
+
+
+def data_make(name: str, source: Path, out: Path, variant: str | None = None) -> dict[str, Any]:
+    """Write a variant of a dataset from its official files in the folder `source` into the new
+    folder `out`, and record the copy (`tysirai.data.makers`). `variant` can be left out when one
+    variant of the card has a maker."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.makers import MakerError, make_variant
+    from tysirai.hosts.integrity import IntegrityError
+    from tysirai.hosts.names import RefError
+
+    failed = (
+        CardError, CatalogError, CatalogUnavailableError, IntegrityError, MakerError, ScanError,
+        OSError,
+    )  # fmt: skip
+    with _raised(usage=(RefError,), failed=failed):
+        return make_variant(name, variant, source, out).summary()
 
 
 def data_list() -> list[dict[str, Any]]:
@@ -1484,9 +1555,11 @@ def board(spec: str) -> dict[str, Any]:
 
 KINDS = ("model", "dataset", "protocol", "board")
 
-LITERATURE = "https://tysirai.com/literature"
-"""Where the literature tables are published (the build of `tysirai/literature`); the setting
-`TYSIRAI_LITERATURE` names another address or a local build (`file:///path/to/build`)."""
+LITERATURE = "tysirai/literature@v1"
+"""The version of the literature tables that this release reads: a tag of the dataset repository
+on the Hub, moved by the release pull request (CONTRIBUTING.md). The setting `TYSIRAI_LITERATURE`
+names another version, `tysirai/literature` for the latest, or an address that is read at each
+call and has no version (`https://tysirai.com/literature`, `file:///path/to/build`)."""
 STATUSES = ("reproduced", "differs", "not_comparable", "not_on_board", "no_board", "not_covered")
 """The statuses of a reported result after the join with the boards (`literature-table/1`)."""
 MAX_REPORTED = 200
@@ -1672,14 +1745,20 @@ def _catalog_items() -> list[dict[str, Any]]:
 def _literature_file(
     name: str, schema: str, lists: tuple[str, ...] = ("topics",)
 ) -> dict[str, Any]:
-    """A file of the published literature tables, checked for its schema and its `lists`."""
+    """A file of the literature tables, checked for its schema and its `lists`, with the
+    `version` it was read from, if it has one."""
     import os
     import urllib.request
 
     base = (os.environ.get("TYSIRAI_LITERATURE") or LITERATURE).rstrip("/")
+    version = None
     try:
-        with urllib.request.urlopen(f"{base}/{name}", timeout=30) as response:
-            doc = json.load(response)
+        if "://" in base:
+            with urllib.request.urlopen(f"{base}/{name}", timeout=30) as response:
+                doc = json.load(response)
+        else:
+            folder, version = _literature_version(base)
+            doc = json.loads((folder / "tables" / name).read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         # the address is a setting of the host: it may hold a path or a token, so it is not given
         raise ServiceError(f"the literature table {name} cannot be read") from exc
@@ -1689,7 +1768,24 @@ def _literature_file(
         or not all(isinstance(doc.get(key), list) for key in lists)
     ):
         raise ServiceError(f"the literature table {name} is not a {schema} document")
-    return doc
+    return {"version": version, **doc} if version else doc
+
+
+def _literature_version(name: str) -> tuple[Path, str]:
+    """The folder of a published version of the tables, checked against its SHA-256 and kept in
+    the cache, and the name of that version."""
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.config import cache_dir
+    from tysirai.hosts.huggingface import HuggingFaceHost
+    from tysirai.hosts.names import RefError, parse_ref
+
+    with _raised(usage=(RefError,), failed=(HostError, IntegrityError, OSError)):
+        ref = parse_ref(name)
+        host = HuggingFaceHost(
+            "hf", ref.repo.partition("/")[0], repo_type="dataset", cache=cache_dir() / "datasets"
+        )
+        found = host.resolve(ref.repo, ref.version)
+        return host.fetch(found), f"{found.repo}@{found.version}"
 
 
 def _topics_with(dataset: str) -> list[str]:
@@ -1711,10 +1807,11 @@ def literature(
     query: str = "",
     limit: int = 50,
 ) -> dict[str, Any]:
-    """The topics of the literature tables, or the reported results of one topic
-    that pass every filter, up to `limit` (at most `MAX_REPORTED`), with their papers; `total`
-    counts all that match. A filter without a topic is refused. A `dataset` that the topic does
-    not have adds a `hint`: the datasets of the topic and the topics that have this dataset."""
+    """The topics of the literature tables, or the reported results of one topic that pass every
+    filter, up to `limit` (at most `MAX_REPORTED`), with their papers; `total` counts all that
+    match, and `version` names the tables. A filter without a topic is refused. A `dataset` that
+    the topic does not have adds a `hint`: the datasets of the topic and the topics that have
+    this dataset."""
     if topic is None:
         if dataset or metric or year is not None or status or query:
             raise UsageError("a filter needs a topic; without topic and filters: the topics")
@@ -1738,6 +1835,7 @@ def literature(
         ]
         shown = found[: max(0, min(limit, MAX_REPORTED))]
         answer = {
+            **({"version": table["version"]} if "version" in table else {}),
             "topic": topic,
             "coverage": table.get("coverage"),
             "total": len(found),

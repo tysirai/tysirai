@@ -162,3 +162,50 @@ image, boxes, landmarks = augment(
     tv_tensors.KeyPoints(landmarks, canvas_size=(h, w)),
 )
 ```
+
+## 7. The same images in two datasets
+
+Public datasets contain each other's images under other names, and the leak check of an
+evaluation compares names only. `tysirai data overlap` compares the images of two splits that are on
+this machine (needs the `data` extra) and writes a report. An existing report is not replaced:
+
+```bash
+tysirai data overlap tysirai/IC03-STR@v1:test tysirai/IC13-STR@v1:test \
+    --control tysirai/SVT-STR@v1:test --out overlap.json
+```
+
+The same in Python:
+
+```python
+from tysirai.data.overlap import compare_splits
+
+report = compare_splits(
+    "tysirai/IC03-STR@v1",
+    "test",
+    "tysirai/IC13-STR@v1",
+    "test",
+    control=("tysirai/SVT-STR@v1", "test"),
+)
+report["pairs"]  # [{"left": ..., "right": ..., "level": 2, "distance": 3}, ...]
+```
+
+1. Level 1 is certain: the same decoded pixels, also in another file format.
+2. Level 2 is a candidate to look at: a perceptual hash (pHash, 64 bits) that differs in at most
+   `max_distance` bits (default 4), the best over the 8 flips and rotations. It finds copies that
+   are resized, compressed, mirrored or turned. It does not find crops.
+3. `nearest` counts the samples by the distance to their closest image in the other split.
+   `control` names a split known to hold no copy: choose `max_distance` below what it reaches.
+   X-rays and brain slices of different patients can be close, so a control matters most there.
+4. The report has ids and distances and no pixels. No pair found is not a proof that there is none.
+
+Measured with the default of 4 bits:
+
+| Compared | Pairs | Checked by |
+|---|---|---|
+| 1,500 x 1,500 different synthetic images | 0 (the closest at 12 bits) | made different |
+| IC03 (1,110) x IC13 (1,095) | 103, all of level 2 | the text is the same in all 103 |
+| IC13 x IC15 (2,077), SVT (647) x IC15, CUTE80 (288) x IC13 | 0 | |
+
+At 10 bits, IC03 x IC13 gives 405 pairs, 12 of them with different texts, so 4 bits misses copies.
+Two splits of 100,000 images keep about 51 MB of hashes each, and their comparison takes about
+4 minutes on a desktop CPU, after the images are decoded.

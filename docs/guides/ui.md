@@ -21,7 +21,7 @@ tysirai ui --port 8010          # another port
 4. **Datasets**: the datasets of the catalogs, their terms, and the splits found locally by
    `tysirai data scan`.
 5. **Literature**: the results that papers report on a topic, filtered by dataset, metric,
-   status or words ([literature tables](https://tysirai.com/literature/)).
+   status or words, with the version of the tables ([literature tables](https://tysirai.com/literature/)).
 6. **Design**: a canvas for stacks of models and for new models and for reusable
    modules (Sections 2 to 4).
 7. **Jobs**: start an evaluation (a board links each model without a local run to it) or any
@@ -134,7 +134,7 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
    answer has `error`, the message of the command line, and `problems`.
 4. Paths in a request (`validate`, `describe`, `render`) are paths on the machine of the server.
 5. The long commands (evaluate, benchmark-latency, export, train, run, doctor, the `models`
-   commands, data scan, runs merge, runs score, catalog refresh, leaderboard build, report,
+   commands, data scan, data overlap, data make, runs merge, runs score, catalog refresh, leaderboard build, report,
    compare, score, sweep, evaluate-checkpoints) are jobs:
 
    ```bash
