@@ -17,10 +17,14 @@ from typing import Any, ClassVar
 
 import torch
 
-from tysirai.data.readers.video import read_video
+from tysirai.data.readers.video import read_video, redact
 from tysirai.runtime.pipeline import register_source
 
 __all__ = ["Video", "Video1"]
+
+SHORT = 0.02
+"""The part of the announced frames that a whole file may miss: some containers give an estimate
+(the duration times the rate)."""
 
 
 @register_source("io.Video@2")
@@ -32,6 +36,10 @@ class Video:
     name: ClassVar[str] = "io.Video@2"
     types: ClassVar[dict[str, str]] = {"images": "image", "frames": "frame_index"}
     values: ClassVar[tuple[str, ...]] = ("time", "index")
+    ended: str | None = None
+    """Why the last iteration ended: `limit`, `end of file`, `file incomplete`, `source lost`."""
+    note: str = ""
+    """What to tell the user about that end, for the last two."""
 
     def __init__(
         self,
@@ -102,12 +110,15 @@ class Video:
             self.rate = None  # a next iteration reads the rate of the source again
 
     def _items(self, source: Any) -> Generator[dict[str, Any]]:
+        self.ended, self.note = None, ""
         frames = read_video(source, every=self.every)
         try:
             n = 0
             while self.limit is None or n < self.limit:  # never asks for a frame past the limit
-                frame = next(frames, None)
-                if frame is None:
+                try:
+                    frame = next(frames)
+                except StopIteration as end:
+                    self._end(*(end.value or (0, 0)))
                     return
                 n += 1
                 yield {
@@ -116,8 +127,25 @@ class Video:
                     "time": frame.time,
                     "index": frame.index,
                 }
+            self.ended = "limit"
         finally:
             frames.close()  # releases the camera
+
+    def _end(self, read: int, announced: int) -> None:
+        """Record why the source gave no frame after `read` ones. A `camera` that announces a
+        number of frames is a file given by its address."""
+        what = redact(self.target)
+        if not self.file and not announced:
+            self.ended = "source lost"
+            self.note = f"the camera {what!r} gives no frame any more, after {read} frames"
+        elif announced - read > max(2, announced * SHORT):
+            self.ended = "file incomplete"
+            self.note = (
+                f"{what!r} gave {read} frames, its header announces {announced}: the file may be "
+                "cut or damaged"
+            )
+        else:
+            self.ended = "end of file"
 
 
 @register_source("io.Video@1")
