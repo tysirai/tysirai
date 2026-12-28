@@ -117,6 +117,23 @@ FITS: dict[str, dict[str, str]] = {
 }
 """The classical models, by the encoder graph of their recipe."""
 
+PARTS = {
+    ("tysirai/UTKFace@v1", "folder6"): ("age/utkface-folders@v1", "folder6"),
+    ("tysirai/UTKFace@v1", "folder7"): ("age/utkface-folders@v1", "folder7"),
+    ("tysirai/CACD@v1", "valid"): ("age/cacd-folders@v1", "val"),
+}
+"""The benchmark part of each training split of the recipes. The card names it, so that a run on one
+of these samples is refused and the board keeps the training data apart from its tests."""
+
+
+def trained_on(splits: list[dict[str, str]]) -> list[dict[str, str]]:
+    """`training_data` of the card, from the training splits of the recipe."""
+    found = []
+    for s in splits:
+        benchmark, part = PARTS[s["dataset"], s["split"]]
+        found.append({"dataset": s["dataset"], "benchmark": benchmark, "part": part})
+    return found
+
 
 def _drawn_faces() -> Any:
     spec = importlib.util.spec_from_file_location("age_vlms", ROOT / "scripts" / "age_vlms.py")
@@ -225,10 +242,7 @@ def cmd_stage_fit(options: argparse.Namespace) -> None:
         },
         lineage={
             "paper": spec["paper"],
-            "training_data": [
-                {"dataset": d}
-                for d in dict.fromkeys(s["dataset"] for s in record["recipe"]["data"]["train"])
-            ],
+            "training_data": trained_on(record["recipe"]["data"]["train"]),
         },
         fidelity={"set": FIDELITY, "tolerances": {"age:years": {"atol": 1e-2}}},
         notes=[
