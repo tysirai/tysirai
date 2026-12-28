@@ -400,7 +400,9 @@ with the results in
 [tysirai/Chest-X-ray-Leaderboard-results](https://huggingface.co/datasets/tysirai/Chest-X-ray-Leaderboard-results)
 (CC BY 4.0; first snapshot `2026.1`: six models; `2026.2` adds `RAD-DINO-NIH-CXR@v2`, a
 linear probe on RAD-DINO, with `test_overlap`; from `2026.3` the intervals resample whole
-patients, the `cluster` of the NIH ChestX-ray14 card). It is published with:
+patients, the `cluster` of the NIH ChestX-ray14 card; `2026.4` adds three linear probes fitted
+on the official train_val split, and the rows with `test_overlap` are not ranked). It is
+published with:
 
 ```bash
 python scripts/publish_space.py --folder boards/spaces/cxr --space tysirai/Chest-X-ray-Leaderboard

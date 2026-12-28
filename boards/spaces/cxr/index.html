@@ -85,21 +85,23 @@
         protocol with the same content, and every image of the split.</li>
       <li><strong>Test setting.</strong> Every model reads the stored PNG images; the resizing, the
         normalization and any calibration are part of the model, fixed by its card as its
-        authors use them. No model uses test-time augmentation.</li>
+        authors use them. CheXNet averages ten crops of each image, as its code does; the other
+        models read each image once.</li>
       <li><strong>Training data.</strong> The last column lists the training datasets of each model,
         as its card states them. A model trained on NIH ChestX-ray14 with another split than the
         official one (a random split of all images, as TorchXRayVision and several CheXNet
-        reimplementations use) has likely seen test images: its row is marked &dagger;, and its
-        values are not comparable with the other rows. The official split also keeps three test
+        reimplementations use) has likely seen test images, and RAD-DINO was pretrained without
+        labels on all NIH images. Such a row is marked &dagger;, shown and not ranked: its values
+        are not comparable with the other rows. The official split also keeps three test
         images that have pixel-identical copies in the training split (four pairs); they stay
         in the test split.</li>
       <li><strong>Ranking.</strong> The mean AUROC over the 14 findings. The AUROC of each finding
         is shown next to it. Click a column header to sort.</li>
       <li><strong>Uncertainty.</strong> AUROC is not a mean over images, so the interval is a 95%
-        percentile bootstrap of the images: the 25,596 images are resampled 1,000 times and the
-        AUROCs are computed again on each resample. Rows share a group when they do not differ
-        significantly from the first row of the group (paired bootstrap, corrected for the number of
-        comparisons), so a small difference is not shown as a win.</li>
+        percentile bootstrap of the patients: the 2,797 patients are resampled 1,000 times, each
+        with all of their images, and the AUROCs are computed again on each resample. Rows share a
+        group when they do not differ significantly from the first row of the group (one paired
+        bootstrap test over all pairs of rows), so a small difference is not shown as a win.</li>
       <li><strong>Cost.</strong> The parameters, the FLOPs of one image and the size of the
         weights.</li>
       <li><strong>Predictions.</strong> Published for every row, without labels: the labels belong

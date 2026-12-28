@@ -70,9 +70,9 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 - [STR results](packs/str/results.md): the STR models and the VLMs on `str/benchmark@v1`, complexity, and the differences with DTR.
 - [Age results](packs/age/results.md): MiVOLO v2, five VLMs, two classical models and the FairFace age-group model on the age protocols, with published values for comparison.
 - [Face detection results](packs/face/results.md): four face detectors on WIDER FACE val, with the published values and the test settings.
-- [Chest X-ray results](packs/cxr/results.md): the chest X-ray models on the NIH ChestX-ray14 board, snapshot `2026.3`.
-- [Medical VQA results](packs/medvqa/results.md): five VLMs zero-shot on VQA-RAD and SLAKE, snapshot `2026.1`.
-- [Histopathology results](packs/histo/results.md): the histopathology models on the CRC and PCam boards, snapshot `2026.2`.
+- [Chest X-ray results](packs/cxr/results.md): the chest X-ray models on the NIH ChestX-ray14 board, snapshot `2026.4`.
+- [Medical VQA results](packs/medvqa/results.md): five VLMs zero-shot on VQA-RAD and SLAKE, snapshot `2026.2`.
+- [Histopathology results](packs/histo/results.md): the histopathology models on the CRC (`2026.2`) and PCam (`2026.3`) boards.
 
 ## Dataset licenses
 
