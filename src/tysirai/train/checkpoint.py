@@ -18,12 +18,15 @@ Built on: safetensors, torch.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import shutil
 import warnings
 from pathlib import Path
 from typing import Any
 
 import torch
+from safetensors.torch import load as load_bytes
 from safetensors.torch import load_file, save_file
 from torch import nn
 
@@ -94,6 +97,54 @@ def newest_first(folder: Path) -> list[Path]:
     return sorted((p for p in folder.glob("step-*") if (p / STATE).is_file()), reverse=True)
 
 
+def set_aside(checkpoint: Path) -> None:
+    """Rename a damaged checkpoint to `damaged-<name>`, so that no later resume takes it. Nothing
+    is deleted. Without effect when another process did it."""
+    target, n = checkpoint.with_name(f"damaged-{checkpoint.name}"), 1
+    while target.exists():  # the same step was damaged before
+        n += 1
+        target = checkpoint.with_name(f"damaged-{checkpoint.name}-{n}")
+    with contextlib.suppress(FileNotFoundError):
+        checkpoint.rename(target)
+
+
+def read(checkpoint: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The weights and the state of a checkpoint. `DamagedCheckpointError` is for files whose
+    content is wrong; an error of the disk or of the memory is raised as it is, since the
+    checkpoint may be good."""
+    try:
+        return load_file(str(checkpoint / WEIGHTS)), _state(checkpoint / STATE)
+    except Exception as exc:
+        if _no_memory(exc):
+            raise
+    # The type of the error does not tell a cut file from a failed read (torch gives an OSError
+    # for a cut file on Windows). The bytes do: they are read, which can fail, then parsed.
+    try:
+        weights = (checkpoint / WEIGHTS).read_bytes()
+        state = (checkpoint / STATE).read_bytes()
+    except FileNotFoundError as exc:  # a bad copy: a checkpoint is written whole
+        raise DamagedCheckpointError(f"{checkpoint.name}: {exc.strerror}") from exc
+    try:
+        return load_bytes(weights), _state(io.BytesIO(state))
+    except Exception as exc:
+        if _no_memory(exc):
+            raise
+        why = (str(exc).splitlines() or [""])[0]  # torch explains its loader on many lines
+        raise DamagedCheckpointError(f"{checkpoint.name}: {type(exc).__name__}: {why}") from exc
+
+
+def _no_memory(exc: Exception) -> bool:
+    """Whether the memory was too small: a RuntimeError when torch allocates it."""
+    return isinstance(exc, MemoryError) or (
+        isinstance(exc, RuntimeError) and "memory" in str(exc).lower()
+    )
+
+
+def _state(file: Any) -> dict[str, Any]:
+    state: dict[str, Any] = torch.load(file, map_location="cpu", weights_only=True)
+    return state
+
+
 def process_rng(device: Any = None) -> dict[str, Any]:
     """The random states of this process, as `save` keeps them for each process."""
     return {"rng": torch.get_rng_state(), "device_rng": get_rng_states(device)}
@@ -109,6 +160,7 @@ def load(
     count: int = 1,
     sharded: nn.Module | None = None,
     strict: bool = True,
+    content: tuple[dict[str, Any], dict[str, Any]] | None = None,
 ) -> int:
     """Restore the state of a checkpoint for process `process` of `count`; return its step.
     A run resumed on another number of processes than it had is not exact: a process without
@@ -116,12 +168,9 @@ def load(
     of a run sharded with FSDP2 (the one the optimizer was prepared with): every process then
     reads the full state and keeps its shard, so the checkpoint folder must be readable from
     every process. `strict=False` reads a checkpoint that holds some of the weights (`save`
-    with `keep`); the others keep their values."""
-    try:  # both files are read before anything is restored
-        weights: dict[str, Any] = load_file(str(checkpoint / WEIGHTS))
-        state = torch.load(checkpoint / STATE, map_location="cpu", weights_only=True)
-    except Exception as exc:  # safetensors, pickle and OS errors of a cut file
-        raise DamagedCheckpointError(f"{checkpoint.name}: {type(exc).__name__}: {exc}") from exc
+    with `keep`); the others keep their values. `content` is what `read` gave, if it was called."""
+    # both files are read before anything is restored
+    weights, state = read(checkpoint) if content is None else content
     if sharded is not None:
         from torch.distributed.checkpoint.state_dict import (
             StateDictOptions,

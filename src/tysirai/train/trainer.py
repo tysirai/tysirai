@@ -73,6 +73,7 @@ from safetensors.torch import load_file
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
+from tysirai.data.images import rgb
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
 from tysirai.train.losses import counted, make_loss, target_filter
@@ -259,7 +260,9 @@ def _train(
         attempt.start(out, code())  # the code of each attempt (#697) and its end (#736)
 
     torch.manual_seed(recipe.seed)
-    restoring = resume and checkpoint.latest(ckpt_dir) is not None
+    checkpoints = checkpoint.newest_first(ckpt_dir) if resume else []
+    _same_checkpoints([c.name for c in checkpoints], world)
+    restoring = bool(checkpoints)
     # a resumed run takes its weights from its checkpoint: the pretrained file is not needed,
     # unless the checkpoints hold the adapter weights only. The main process fetches it first;
     # the others then read it from the cache
@@ -296,7 +299,7 @@ def _train(
         os.replace(part, graph)
     lists = _read_ids(recipe, data, val_data)  # read once: the bytes hashed are those used
     ids = {k: hashlib.sha256(v).hexdigest() for k, v in lists.items()}
-    _check_ids(out / "ids.json", ids, resume and checkpoint.latest(ckpt_dir) is not None, main)
+    _check_ids(out / "ids.json", ids, restoring, main)
     if data is not None and main:  # no name to record for the leak check, also after a resume
         (out / "data-in-code").touch()
     (input_name,) = _single_input(model)
@@ -368,20 +371,17 @@ def _train(
 
     step = 0
     log, val_log = out / "log.jsonl", out / "val.jsonl"
-    if resume and (checkpoints := checkpoint.newest_first(ckpt_dir)):
-        for last in checkpoints:  # a damaged checkpoint gives way to the one before
-            try:
-                step = checkpoint.load(
-                    last, inner, optimizer, schedule, accelerator.scaler, process=rank,
-                    count=world, sharded=model if fsdp else None, strict=kept is None,
-                )  # fmt: skip
-                break
-            except checkpoint.DamagedCheckpointError as exc:
-                say(f"checkpoint {exc}; taking the one before")
-        else:
-            raise TrainingError(
-                f"resume: no checkpoint of {ckpt_dir} can be read; remove them to start again"
-            )
+    if restoring:
+        last, content, damaged = _read_newest(checkpoints, world, say)
+        with accelerator.main_process_first():  # the others: for a folder that is not shared
+            for bad in damaged:
+                if bad.is_dir():
+                    checkpoint.set_aside(bad)
+        step = checkpoint.load(
+            last, inner, optimizer, schedule, accelerator.scaler, process=rank, count=world,
+            sharded=model if fsdp else None, strict=kept is None, content=content,
+        )  # fmt: skip
+        del content
         if main:
             _cut_log(log, step)
             _cut_val(val_log, step)
@@ -445,7 +445,13 @@ def _train(
                     if features is None:
                         images = _to(
                             _images(
-                                batch[recipe.data.media], recipe, inner, input_name, few, epoch
+                                batch[recipe.data.media],
+                                recipe,
+                                inner,
+                                input_name,
+                                few,
+                                epoch,
+                                names=batch.get("sample_id"),
                             ),
                             accelerator.device,
                         )
@@ -817,8 +823,11 @@ def _prefix_features(
     parts: dict[str, list[torch.Tensor]] = {ref: [] for ref in boundary}
     with torch.no_grad():  # not inference mode: the trained nodes take these as inputs
         for start in range(0, len(rows), batch):
+            few = rows[start : start + batch]
             images = _to(
-                _images(rows[start : start + batch][recipe.data.media], recipe, model, input_name),
+                _images(
+                    few[recipe.data.media], recipe, model, input_name, names=few.get("sample_id")
+                ),
                 device,
             )
             values: dict[str, Any] = {input_name: images}
@@ -1157,7 +1166,13 @@ def _validate(
             for start in range(0, len(rows), size):
                 batch = rows[start : start + size]
                 truth.extend(batch[recipe.data.target])  # a list or a NumPy column
-                inputs = _images(batch[recipe.data.media], recipe, model, input_name)
+                inputs = _images(
+                    batch[recipe.data.media],
+                    recipe,
+                    model,
+                    input_name,
+                    names=batch.get("sample_id"),
+                )
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
                     logits = model.executor.run({input_name: inputs})["values"]
@@ -1301,23 +1316,24 @@ def _images(
     input_name: str,
     rows: list[int] | None = None,
     epoch: int = 0,
+    names: list[str] | None = None,
 ) -> Any:
-    """A batch of images or clips as uint8 tensors: decoded (a clip with
-    `tysirai.data.video`), resized, augmented when `rows` gives the training row numbers, and
+    """A batch of images or clips (`names`: their sample ids) as uint8 tensors: decoded (a clip
+    with `tysirai.data.video`), resized, augmented when `rows` gives the training row numbers, and
     stacked, or a list if the graph accepts items of different sizes."""
     from torchvision.transforms.functional import pil_to_tensor
     from torchvision.transforms.v2.functional import resize
 
     from tysirai.data.video import decode_video
 
-    def tensor(v: Any) -> torch.Tensor:
+    def tensor(v: Any, name: Any) -> torch.Tensor:
         if isinstance(v, torch.Tensor):
             return v
         if isinstance(v, dict | bytes | bytearray):  # a clip read without decoding
             return decode_video(v)
-        return pil_to_tensor(v.convert("RGB"))
+        return pil_to_tensor(rgb(v, str(name)))
 
-    tensors = [tensor(v) for v in values]
+    tensors = [tensor(*v) for v in zip(values, names or [""] * len(values), strict=True)]
     if recipe.data.resize is not None:
         tensors = [resize(t, list(recipe.data.resize), antialias=True) for t in tensors]
     if rows is not None and recipe.data.augment is not None:
@@ -1371,6 +1387,63 @@ def _copy_nodes(source: Executor, target: Executor) -> None:
     for name in target.keys:
         if name in source.keys:
             target.node(name).load_state_dict(source.node(name).state_dict())
+
+
+def _from_each(value: Any, world: int) -> list[Any]:
+    """`value` of each process of the run, by process index. Every process must call it."""
+    if world == 1:
+        return [value]
+    from accelerate.utils import gather_object
+
+    return list(gather_object([value]))
+
+
+def _same_checkpoints(names: list[str], world: int) -> None:
+    """Refuse a resume whose processes see different checkpoints (newest first): each would go
+    on from its own step."""
+    every = _from_each(names, world)
+    if any(other != every[0] for other in every):
+        seen = "; ".join(
+            f"process {i}: {len(found)}, the newest {found[0]}" if found else f"process {i}: none"
+            for i, found in enumerate(every)
+        )
+        raise TrainingError(
+            f"resume: the processes see different checkpoints ({seen}); without a shared folder, "
+            "copy the run folder of the main process to every machine first"
+        )
+
+
+def _read_newest(
+    checkpoints: list[Path], world: int, say: Callable[[str], None]
+) -> tuple[Path, tuple[dict[str, Any], dict[str, Any]], list[Path]]:
+    """The newest checkpoint that every process can read, with its content, and the damaged ones
+    passed over: one damaged for a process is passed over by all. An error that is not damage (the
+    disk, the memory) stops the resume: the checkpoint may be good."""
+    problems: list[str] = []
+    for i, last in enumerate(checkpoints):
+        content, damage, failure = None, None, None
+        try:
+            content = checkpoint.read(last)
+        except checkpoint.DamagedCheckpointError as exc:
+            damage = str(exc)
+        except Exception as exc:  # told to the other processes first: they would wait
+            failure = exc
+        every = _from_each((damage, failure and f"{type(failure).__name__}: {failure}"), world)
+        if failure is not None:
+            raise failure
+        for process, (_, error) in enumerate(every):
+            if error:
+                raise TrainingError(f"resume: process {process} cannot read {last.name}: {error}")
+        found = [(process, text) for process, (text, _) in enumerate(every) if text]
+        if not found and content is not None:
+            return last, content, checkpoints[:i]
+        process, text = found[0]
+        problems.append(text if world == 1 else f"{text} (process {process})")
+        say(f"checkpoint {problems[-1]}; taking the one before")
+    raise TrainingError(
+        f"resume: every checkpoint of {checkpoints[0].parent} is damaged: {'; '.join(problems)}. "
+        "Restore one of them from a copy, or train in another folder"
+    )
 
 
 def _cut_log(log: Path, step: int) -> None:

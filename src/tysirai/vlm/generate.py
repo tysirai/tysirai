@@ -26,9 +26,11 @@ import torch
 
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
-from tysirai.core.types import Chat, Port, Text
+from tysirai.core.types import Chat, Port, Tensor, Text, register_tag
 
-__all__ = ["External"]
+__all__ = ["External", "External2"]
+
+CUT = register_tag("text.cut")
 
 COMMIT = re.compile(r"^[0-9a-f]{40}$")
 """A full commit SHA: the only revision that fixes the files of a repository."""
@@ -212,33 +214,74 @@ class External(Node):
     def forward(self, **inputs: Any) -> dict[str, Any]:
         chats = list(inputs["chat"])
         if not chats:
-            return {"text": []}
+            return self._joined([])
         model, processor = self.load()
         size = self.max_batch or len(chats)
-        texts: list[str] = []
-        for start in range(0, len(chats), size):
-            texts += self._generate(model, processor, chats[start : start + size])
-        return {"text": texts}
+        parts = [
+            self._generate(model, processor, chats[start : start + size])
+            for start in range(0, len(chats), size)
+        ]
+        return self._joined(parts)
 
-    def _generate(self, model: Any, processor: Any, chats: list[Any]) -> list[str]:
+    def _joined(self, parts: list[tuple[list[str], list[bool]]]) -> dict[str, Any]:
+        return {"text": [text for texts, _ in parts for text in texts]}
+
+    def _generate(
+        self, model: Any, processor: Any, chats: list[Any]
+    ) -> tuple[list[str], list[bool]]:
+        """The answers, and whether each one was cut by `max_new_tokens`."""
         batch = self._batch(processor, chats).to(model.device)
         if self.input_mode != "chat":
             batch["pixel_values"] = batch["pixel_values"].to(model.dtype)
+        stop = self._stop(model, processor)
         out = model.generate(
             **batch,
             max_new_tokens=self.max_new_tokens,
             do_sample=False,
             num_beams=1,
             return_dict_in_generate=False,  # a tensor, whatever the repository's configuration
-            **self._stop(model, processor),
+            **stop,
         )
         # A decoder-only model returns the prompt and the answer; an encoder-decoder model
         # returns the answer only.
-        start = (
-            0 if getattr(model.config, "is_encoder_decoder", False) else batch["input_ids"].shape[1]
-        )
-        answers = out[:, start:]
-        return list(processor.batch_decode(answers, skip_special_tokens=True))
+        seq2seq = getattr(model.config, "is_encoder_decoder", False)
+        answers = out[:, 0 if seq2seq else batch["input_ids"].shape[1] :]
+        texts = list(processor.batch_decode(answers, skip_special_tokens=True))
+        # the first decoder token is given, not generated; it can be the end token (BART)
+        return texts, self._cut(model, processor, answers[:, int(seq2seq) :], stop)
+
+    def _cut(
+        self, model: Any, processor: Any, new: torch.Tensor, stop: dict[str, Any]
+    ) -> list[bool]:
+        """Whether each answer of `new` tokens ended without an end token or a stop string. In a
+        batch, an answer that ended early holds its end token before the padding."""
+        config = getattr(model, "generation_config", None)
+        end = stop.get("eos_token_id", getattr(config, "eos_token_id", None))
+        ends = torch.as_tensor([] if end is None else end, device=new.device).reshape(-1)
+        seen = new
+        if getattr(config, "forced_eos_token_id", None) is not None:
+            # written at the limit whatever the model gives (Florence-2): not a sign of an end
+            seen = new[:, : self.max_new_tokens - 1]
+        done: list[bool] = torch.isin(seen, ends).any(1).tolist()
+        if (string := stop.get("stop_strings")) is not None:
+            whole = processor.batch_decode(new, skip_special_tokens=False)
+            done = [d or string in text for d, text in zip(done, whole, strict=True)]
+        return [not d for d in done]
+
+
+@register_node("vlm.External@2", roles={"generate": "vlm"})
+class External2(External):
+    """`vlm.External@1` with one more output, `cut`: true for an answer that reached
+    `max_new_tokens` before its end. The answers are the same."""
+
+    outputs: ClassVar[dict[str, Port]] = {
+        "text": Text("B", semantic="text"),
+        "cut": Tensor("B", dtype="bool", semantic=CUT),
+    }
+
+    def _joined(self, parts: list[tuple[list[str], list[bool]]]) -> dict[str, Any]:
+        cut = [c for _, cuts in parts for c in cuts]
+        return {**super()._joined(parts), "cut": torch.tensor(cut, dtype=torch.bool)}
 
 
 def _image_and_text(chat: list[dict[str, Any]]) -> tuple[Any, str]:

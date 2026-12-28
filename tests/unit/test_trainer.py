@@ -133,6 +133,16 @@ def test_the_loss_goes_down_and_the_model_reads_the_text(tmp_path: Path) -> None
     assert record["graph_blob"] == git_blob((tmp_path / "graph.json").read_bytes())
 
 
+def test_a_16_bit_image_is_refused_with_its_sample(tmp_path: Path) -> None:
+    rows = _data(4)
+    images = [*rows["image"][:3], PIL.fromarray(np.full((4, 8), 40000, np.uint16))]
+    rows = datasets.Dataset.from_dict(
+        {"sample_id": [f"train/{i}" for i in range(4)], "image": images, "text": rows["text"]}
+    ).cast_column("image", datasets.Image())
+    with pytest.raises(ValueError, match=r"^train/3 is not an 8-bit image .*40000"):
+        train(_recipe(tmp_path, steps=2), tmp_path / "run", data=rows, device="cpu")
+
+
 def test_a_stopped_run_resumes_exactly(tmp_path: Path) -> None:
     recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
     whole = train(recipe, tmp_path / "whole", data=_data(), device="cpu")
@@ -158,11 +168,11 @@ def test_a_run_ended_by_a_signal_has_a_checkpoint_of_its_last_step(
     whole = train(recipe, tmp_path / "whole", data=_data(), device="cpu")
     before, images, calls = signal.getsignal(signal.SIGTERM), trainer._images, []
 
-    def hit(*args: Any) -> Any:  # one batch per step
+    def hit(*args: Any, **more: Any) -> Any:  # one batch per step
         calls.append(1)
         if len(calls) == at:
             signal.raise_signal(signal.SIGTERM)
-        return images(*args)
+        return images(*args, **more)
 
     out = tmp_path / "parts"
     monkeypatch.setattr(signals, "_may_wait", False)  # restored after the test
@@ -655,8 +665,68 @@ def test_a_damaged_last_checkpoint_resumes_from_the_one_before(tmp_path: Path) -
     train(recipe, stopped, data=_data(), device="cpu", stop_after=8)
     for step in checkpoint.newest_first(stopped / "checkpoints"):
         (step / checkpoint.STATE).write_bytes(b"cut")
-    with pytest.raises(TrainingError, match=r"no checkpoint of .* can be read"):
+    with pytest.raises(
+        TrainingError,
+        match=r"every checkpoint of .* is damaged: step-000000008: .*; step-000000004: ",
+    ):
         train(recipe, stopped, data=_data(), device="cpu", resume=True)
+    assert len(checkpoint.newest_first(stopped / "checkpoints")) == 2  # not renamed: none is left
+
+
+@pytest.mark.parametrize("name", ["state.pt", "model.safetensors"])
+def test_a_damaged_checkpoint_is_not_taken_by_a_later_resume(tmp_path: Path, name: str) -> None:
+    recipe = _recipe(tmp_path, steps=12, checkpoint_every=4)
+    whole = train(recipe, tmp_path / "whole", data=_data(), device="cpu")
+    out = tmp_path / "run"
+    train(recipe, out, data=_data(), device="cpu", stop_after=8)
+    file = out / "checkpoints" / "step-000000008" / name
+    good = file.read_bytes()
+    file.write_bytes(good[: len(good) // 2])
+    train(recipe, out, data=_data(), device="cpu", resume=True, stop_after=1)  # step 5
+    aside = out / "checkpoints" / "damaged-step-000000008"
+    (aside / name).write_bytes(good)  # readable again: still not taken
+    parts = train(recipe, out, data=_data(), device="cpu", resume=True)
+    lines = (out / "log.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["step"] for line in lines] == list(range(1, 13))
+    a = GraphModel.from_pretrained(whole).state_dict()
+    b = GraphModel.from_pretrained(parts).state_dict()
+    assert all(torch.equal(a[k], b[k]) for k in a)
+
+
+@pytest.mark.parametrize("error", [OSError(116, "Stale file handle"), MemoryError()])
+def test_a_failed_read_of_a_checkpoint_stops_the_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    from tysirai.train import checkpoint
+
+    recipe = _recipe(tmp_path, steps=12, checkpoint_every=4)
+    out = tmp_path / "run"
+    train(recipe, out, data=_data(), device="cpu", stop_after=8)
+
+    def state() -> dict[str, bytes]:
+        files = [*(out / "checkpoints").rglob("*.*"), out / "log.jsonl"]
+        return {str(f): f.read_bytes() for f in files if f.is_file()}
+
+    def fails(*args: Any, **kwargs: Any) -> Any:
+        raise error
+
+    before = state()
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoint, "load_file", fails)
+        patch.setattr(Path, "read_bytes", fails)
+        with pytest.raises(type(error)):
+            train(recipe, out, data=_data(), device="cpu", resume=True)
+    assert state() == before
+    seen: list[str] = []
+    with monkeypatch.context() as patch:  # one failed read: the second one passes
+        patch.setattr(checkpoint, "load_file", fails)
+        if isinstance(error, OSError):
+            train(recipe, out, data=_data(), device="cpu", resume=True, stop_after=1,
+                  progress=seen.append)  # fmt: skip
+            assert any("resumed at step 8 from step-000000008" in line for line in seen)
+    train(recipe, out, data=_data(), device="cpu", resume=True, progress=seen.append)
+    lines = (out / "log.jsonl").read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["step"] for line in lines] == list(range(1, 13))
 
 
 @pytest.mark.parametrize(

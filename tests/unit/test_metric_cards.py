@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -110,6 +112,14 @@ def test_a_segmentation_protocol_gets_the_pixel_card() -> None:
     assert card_for("binary", "accuracy").name == "accuracy"
     with pytest.raises(KeyError):
         card_for("text", "accuracy")
+
+
+def test_the_reference_page_has_the_formulas_of_the_cards() -> None:
+    script = Path(__file__).parents[2] / "scripts" / "metric_formulas.py"
+    done = subprocess.run(
+        [sys.executable, str(script), "--check"], capture_output=True, text=True, check=False
+    )
+    assert done.returncode == 0, done.stderr
 
 
 def test_the_reference_page_lists_every_card() -> None:

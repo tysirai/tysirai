@@ -33,6 +33,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from tysirai.core.taxonomy import register_taxonomy
+from tysirai.data.images import rgb
 from tysirai.data.loaders import register_labels
 
 register_taxonomy(files("tysirai.packs.brain") / "taxonomy.yaml")
@@ -116,7 +117,7 @@ def read_bdneuro(root: Path, rels: list[str]) -> dict[str, dict[str, Any]]:
         folder = PurePosixPath(rel).parent.name
         if folder in index:
             with Image.open(root / rel) as image:
-                out[rel] = {"image": image.convert("RGB"), "tumor": index[folder]}
+                out[rel] = {"image": rgb(image, rel), "tumor": index[folder]}
     return out
 
 

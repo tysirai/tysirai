@@ -64,6 +64,13 @@ checks detect changes of your own copy; they do not protect files that another p
 while they are read. A name without a version gives a warning. Loading uses no network
 once the core catalog is in the cache, so it works offline.
 
+Image files are read with Pillow. An evaluation, a training and `run` turn them as their EXIF
+orientation says and give the model 8-bit RGB: gray, palette and CMYK files are converted, and the
+alpha channel is dropped. A file with 16-bit, 32-bit or float values (an X-ray exported from DICOM,
+for example) is refused with its range of values, since the right window depends on the data:
+convert such files to 8 bits first. A label mask has its foreground at 255 (above 127); a mask with
+the values 0 and 1 is refused too.
+
 The `governance` of a card is acted on in three ways:
 
 1. `status: withdrawn`: reading the dataset raises `WithdrawnDatasetError`. To read it anyway, for

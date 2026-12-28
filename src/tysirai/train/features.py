@@ -71,6 +71,7 @@ def split_features(
 
     from tysirai.catalog.scanner import Registry
     from tysirai.core.executor import Executor
+    from tysirai.data.images import rgb
     from tysirai.data.loaders import read_split, resolve_split
     from tysirai.eval.evaluator import _by_shape, _run_prefix, model_identity
     from tysirai.hosts.config import cache_dir
@@ -134,7 +135,10 @@ def split_features(
     with torch.inference_mode():
         for start in range(0, len(rows), batch_size):
             batch = rows[start : start + batch_size]
-            tensors = [pil_to_tensor(v.convert("RGB")) for v in batch[media]]
+            tensors = [
+                pil_to_tensor(rgb(v, str(i)))
+                for v, i in zip(batch[media], batch["sample_id"], strict=True)
+            ]
             flags = None
             if before is not None and protocol is not None:
                 images, flags = _run_prefix(
