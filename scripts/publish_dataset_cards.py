@@ -135,7 +135,7 @@ def main() -> None:
         card = DatasetCard.parse(
             yaml.safe_load(card_bytes), source=name, folder=args.folder / short
         )
-        if card != checked:
+        if card.model_dump() != checked.model_dump():  # `==` also compares the read clusters.tsv
             sys.exit(f"{name}: the card changed while it was read; run the script again")
         manifests: dict[str, bytes] = {}
         for variant in card.variants.values():

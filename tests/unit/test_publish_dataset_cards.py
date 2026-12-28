@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -75,3 +76,16 @@ def test_the_tag_of_any_other_card_stays(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(SystemExit, match="holds another card"):
         _free(monkeypatch, hub)
     assert hub.tags["v1"] == OLD
+
+
+def test_a_card_with_a_cluster_file_is_not_a_changed_card(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    catalog = Path(__file__).resolve().parents[2] / "catalog"
+    shutil.copytree(catalog / "datasets" / "SLAKE", tmp_path / "datasets" / "SLAKE")
+    assert (tmp_path / "datasets" / "SLAKE" / "clusters.tsv").is_file()
+    monkeypatch.setattr(publish, "_tags", lambda api, repo: None)  # no page yet
+    monkeypatch.setattr(publish.HubCard, "validate", lambda self, repo_type: None)
+    monkeypatch.setattr("sys.argv", ["publish", str(tmp_path / "datasets")])
+    publish.main()
+    assert "tysirai/SLAKE@v1" in capsys.readouterr().out
