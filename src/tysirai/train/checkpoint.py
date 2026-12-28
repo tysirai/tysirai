@@ -2,7 +2,8 @@
 
 A checkpoint is a folder `checkpoints/step-<N>/` with the weights (`model.safetensors`) and
 the rest of the state (`state.pt`: step, optimizer, schedule, random states, and the gradient
-scaler of fp16 runs; in a run on several processes, the random states of each process),
+scaler of fp16 runs; in a run on several processes, the random states of each process; with
+`ema`, the averaged weights),
 written to a
 temporary folder first and renamed, so an interrupted save leaves the last good checkpoint.
 `state.pt` holds tensors and plain values only and is read with `weights_only=True`: no
@@ -47,12 +48,14 @@ def save(
     processes: list[dict[str, Any]] | None = None,
     full: tuple[dict[str, Any], dict[str, Any]] | None = None,
     keep: set[str] | None = None,
+    average: nn.Module | None = None,
 ) -> Path:
     """Write the checkpoint of `step` under `folder`; return its path. The random state of
     `device` (the device of the run) must be read, or no checkpoint is written. `processes`
     holds the random states of each process of the run (`process_rng`), by process index.
     `full` holds the weights and the optimizer state of a sharded run (`full_state`). `keep`
-    names the weights written, when not all of them are trained (adapters)."""
+    names the weights written, when not all of them are trained (adapters). `average` is the
+    `AveragedModel` of a recipe with `ema`."""
     target = folder / f"step-{step:09d}"
     tmp = folder / f".step-{step:09d}.tmp"
     shutil.rmtree(tmp, ignore_errors=True)
@@ -76,6 +79,9 @@ def save(
         "scaler": scaler.state_dict() if scaler is not None else {},
         "processes": processes or [],
     }
+    if average is not None:
+        found = average.state_dict()  # with the number of its updates
+        state["average"] = {k: v.detach().to("cpu", copy=True) for k, v in found.items()}
     torch.save(state, tmp / STATE)
     shutil.rmtree(target, ignore_errors=True)
     tmp.rename(target)
@@ -133,6 +139,15 @@ def read(checkpoint: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         raise DamagedCheckpointError(f"{checkpoint.name}: {type(exc).__name__}: {why}") from exc
 
 
+def used_weights(checkpoint: Path, averaged: bool) -> dict[str, Any]:
+    """The weights that an evaluation of the checkpoint uses: with `ema`, the averaged ones."""
+    if averaged:
+        found = _state(checkpoint / STATE)["average"]
+        prefix = "module."  # the rest is the counter of AveragedModel
+        return {k.removeprefix(prefix): v for k, v in found.items() if k.startswith(prefix)}
+    return load_file(str(checkpoint / WEIGHTS))
+
+
 def _no_memory(exc: Exception) -> bool:
     """Whether the memory was too small: a RuntimeError when torch allocates it."""
     return isinstance(exc, MemoryError) or (
@@ -161,6 +176,7 @@ def load(
     sharded: nn.Module | None = None,
     strict: bool = True,
     content: tuple[dict[str, Any], dict[str, Any]] | None = None,
+    average: nn.Module | None = None,
 ) -> int:
     """Restore the state of a checkpoint for process `process` of `count`; return its step.
     A run resumed on another number of processes than it had is not exact: a process without
@@ -168,7 +184,8 @@ def load(
     of a run sharded with FSDP2 (the one the optimizer was prepared with): every process then
     reads the full state and keeps its shard, so the checkpoint folder must be readable from
     every process. `strict=False` reads a checkpoint that holds some of the weights (`save`
-    with `keep`); the others keep their values. `content` is what `read` gave, if it was called."""
+    with `keep`); the others keep their values. `content` is what `read` gave, if it was called.
+    `average` is the `AveragedModel` to restore, of a recipe with `ema`."""
     # both files are read before anything is restored
     weights, state = read(checkpoint) if content is None else content
     if sharded is not None:
@@ -186,6 +203,8 @@ def load(
         if unexpected:
             raise ValueError(f"{checkpoint}: weights the model does not have: {unexpected[:5]}")
         optimizer.load_state_dict(state["optimizer"])
+    if average is not None:
+        average.load_state_dict(state["average"])
     schedule.load_state_dict(state["schedule"])
     if scaler is not None and state.get("scaler"):
         scaler.load_state_dict(state["scaler"])

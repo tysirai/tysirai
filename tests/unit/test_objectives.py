@@ -131,9 +131,10 @@ def test_the_samples_follow_the_data(tmp_path: Path) -> None:
 
 
 def test_a_stopped_run_resumes_exactly(tmp_path: Path) -> None:
-    whole = train(recipe(tmp_path), tmp_path / "whole", device="cpu", data=points())
-    train(recipe(tmp_path), tmp_path / "part", device="cpu", data=points(), stop_after=4)
-    again = train(recipe(tmp_path), tmp_path / "part", device="cpu", data=points(), resume=True)
+    made = recipe(tmp_path, ema={"decay": 0.9})
+    whole = train(made, tmp_path / "whole", device="cpu", data=points())
+    train(made, tmp_path / "part", device="cpu", data=points(), stop_after=4)
+    again = train(made, tmp_path / "part", device="cpu", data=points(), resume=True)
     assert losses(tmp_path / "part") == losses(tmp_path / "whole")
     a, b = (GraphModel.from_pretrained(f).state_dict() for f in (whole, again))
     assert all(torch.equal(a[k], b[k]) for k in a)

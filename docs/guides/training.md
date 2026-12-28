@@ -295,6 +295,29 @@ the first 12 of 48 steps:
 The time of the step itself varied between 0.2 and 1.0 s on this GPU, and a run of 48 steps was not
 shorter in total, because of the start and the end of the workers. They pay off in long runs.
 
+### 1.11 Moving average of the weights
+
+A generative model usually gives better samples with an average of its weights over the last steps
+than with the weights of the last step:
+
+```yaml
+ema: {decay: 0.9999}
+```
+
+1. **The average.** After each step, `average = decay * average + (1 - decay) * weights`, with
+   `AveragedModel` of torch. It starts as the weights after the first step. A decay of 0.9999
+   averages over about 10,000 steps, so a short run needs a smaller one.
+2. **What uses it.** The validation, `select`, the saved model and an evaluation of a checkpoint
+   (Section 3.4) all use the average. `train.json` says so with `ema`. The training itself does not
+   read it: the losses are those of a run without `ema`.
+3. **Buffers.** The statistics of a batch normalization are copied from the training, not averaged.
+4. **Checkpoints.** `model.safetensors` of a checkpoint holds the weights of the training, and
+   `state.pt` the average, so a resume is exact. The average takes the memory of the model once
+   more, on the device and in each checkpoint.
+5. **Not used** with adapters or FSDP2 yet: both are refused.
+
+A recipe without `ema` trains as before. Tests: `tests/unit/test_trainer_ema.py`.
+
 ## 2. Output folder
 
 | File | Content |
@@ -302,7 +325,7 @@ shorter in total, because of the start and the end of the workers. They pay off 
 | `recipe.json` | the recipe as it was run |
 | `graph.json` | the graph of the model, with the version of each node, written when the run starts; the checkpoints are read with it (Section 3.4) |
 | `log.jsonl` | one line per step: `step`, `loss`, `lr` |
-| `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several), read with `weights_only=True` |
+| `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several; with `ema`, the averaged weights), read with `weights_only=True` |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model`. With an `objective`, also `generation.json` (Section 1.8) |
 | `train.json` | model source, steps, framework version, environment (with the full list of `packages`), the thread settings (`threads`, Section 3), the code (`code`: git commit and `dirty`, `null` for a wheel), the packages outside TysirAI that gave a node (`plugins`, as in [`run.json`](evaluation.md), read when the last attempt started) and `attempts`: the start time, the code and the end of each attempt, with the type of an error and not its text; for a graph file, its git blob id (`graph_blob`) |
 | `attempts.jsonl` | two lines per attempt: its start (`started`, `code`) and its end (`finished`, `state`, `from_step`, `step`). `state` is `done`, `stopped` (`--stop-after`), `cancelled` (Ctrl+C, SIGTERM, SIGHUP) or `failed`, with `error`: the type, the first line and the category of the exception (Section 3.3). An attempt without an end was killed (out of memory, power loss). `--resume` prints how the last attempt ended |

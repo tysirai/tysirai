@@ -419,6 +419,15 @@ class Adapter(_Strict):
     dropout: float = Field(default=0.0, ge=0, lt=1)
 
 
+class Ema(_Strict):
+    """An exponential moving average of the weights: after each step, `average = decay * average +
+    (1 - decay) * weights`, from the weights of the first step on. The validation, `select`, the
+    saved model and an evaluation of a checkpoint use the average; the training itself does not.
+    The buffers, such as the statistics of a batch normalization, are copied."""
+
+    decay: float = Field(gt=0, lt=1)
+
+
 class Recipe(_Strict):
     _folder: Path | None = PrivateAttr(default=None)
 
@@ -458,6 +467,7 @@ class Recipe(_Strict):
     the input) and the recipe has no augmentation, their outputs are computed once per
     training row and cached (`TYSIRAI_CACHE/features/`)."""
     adapter: Adapter | None = None
+    ema: Ema | None = None
 
     @property
     def kind(self) -> str:
@@ -522,6 +532,9 @@ class Recipe(_Strict):
             both := sorted(set(self.adapter.nodes) & set(self.freeze))
         ):
             raise ValueError(f"adapter.nodes and freeze both name {both}")
+        if self.ema is not None and self.adapter is not None:
+            # shortcut: the checkpoints of adapters hold them only; add it when a pack needs both
+            raise ValueError("ema: not with adapter yet")
         grouped = {n for g in self.optimizer.groups for n in g.nodes}
         if both := sorted(grouped & set(self.freeze)):
             raise ValueError(f"optimizer.groups and freeze both name {both}")

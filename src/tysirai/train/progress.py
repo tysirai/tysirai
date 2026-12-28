@@ -1,7 +1,8 @@
 """Evaluation of the checkpoints of a training (#740).
 
 `load_checkpoint_model` makes a model of `<out>/checkpoints/step-<N>/`: the graph is `graph.json`
-of the run folder, written when the training starts, and the weights are those of the checkpoint.
+of the run folder, written when the training starts, and the weights are those of the checkpoint
+(with `ema`, the averaged ones, as in the final model).
 `tysirai.load` calls it for a `file://` address of a checkpoint, so every command reads one.
 
 `evaluate_checkpoints` evaluates the checkpoints of a run folder on one protocol, with the
@@ -24,7 +25,6 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from safetensors.torch import load_file
 
 from tysirai.core.model import CONFIG_NAME, GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
@@ -61,7 +61,7 @@ def load_checkpoint_model(folder: Path, *, trust_code: bool = False) -> GraphMod
             "Review the file, then load with trust_code=True"
         )
     recipe = Recipe.model_validate_json((out / "recipe.json").read_text(encoding="utf-8"))
-    weights = load_file(str(folder / checkpoint.WEIGHTS))
+    weights = checkpoint.used_weights(folder, recipe.ema is not None)
     if recipe.adapter is None:
         trained = _plain(GraphModel(document), recipe, weights)
     else:

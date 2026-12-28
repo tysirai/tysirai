@@ -68,7 +68,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import torch
@@ -379,6 +379,9 @@ def _train(
     if fsdp and (recipe.optimizer.groups or recipe.optimizer.no_decay):
         # shortcut: not tested with the sharded optimizer state; add it when a pack needs both
         raise TrainingError("optimizer.groups and no_decay: not with FSDP2 yet; train with DDP")
+    if fsdp and recipe.ema is not None:
+        # shortcut: an average of sharded weights is not tested; add it when a pack needs both
+        raise TrainingError("ema: not with FSDP2 yet; train with DDP")
     optimizer, groups = _optimizer(recipe, model)
     lr_factor = _lr_factor(recipe, total)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
@@ -393,6 +396,15 @@ def _train(
     )
     model, optimizer, schedule = accelerator.prepare(wrapped, optimizer, schedule)
     inner: GraphModel = accelerator.unwrap_model(model).model
+    average = None
+    if recipe.ema is not None:
+        from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
+
+        # every process keeps the same one, since their weights are the same
+        average = AveragedModel(inner, multi_avg_fn=get_ema_multi_avg_fn(recipe.ema.decay))
+        average.requires_grad_(False)
+        say("ema: the validation, the selection and the saved model use the averaged weights")
+    judged = inner if average is None else cast(GraphModel, average.module)
     # with adapters, the checkpoints hold the trained weights and the buffers only
     kept = None if recipe.adapter is None else _trained(inner)
     if kept is not None:  # the checkpoints do not hold the base: a resume must find the same one
@@ -419,6 +431,7 @@ def _train(
         step = checkpoint.load(
             last, inner, optimizer, schedule, accelerator.scaler, process=rank, count=world,
             sharded=model if fsdp else None, strict=kept is None, content=content,
+            average=average,
         )  # fmt: skip
         del content
         if main:
@@ -598,6 +611,9 @@ def _train(
                 # the rate of the recipe, whatever the scale of the groups
                 lr = recipe.optimizer.lr * lr_factor(schedule.scheduler.last_epoch)
                 optimizer.step()
+                # fp16 skips a step whose gradients are not finite: the average waits as well
+                if average is not None and not accelerator.optimizer_step_was_skipped:
+                    average.update_parameters(inner)
                 schedule.step()
                 optimizer.zero_grad()
                 step += 1
@@ -615,7 +631,7 @@ def _train(
                     # them over the processes when validation time matters
                     with _gathered(model) if fsdp else contextlib.nullcontext():
                         scores = _validate(
-                            inner, checked, recipe, input_name, accelerator, device_batch,
+                            judged, checked, recipe, input_name, accelerator, device_batch,
                             val_array,
                         )  # fmt: skip
                     check_select(recipe, [k for k in scores if k != "n"])
@@ -656,6 +672,7 @@ def _train(
                             every,
                             full=full,
                             keep=kept,
+                            average=average,
                         )
                     accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
                     say(
@@ -677,12 +694,14 @@ def _train(
         if not main:
             accelerator.wait_for_everyone()  # the main process writes the model
             return out / "model"
-        selected = None
+        selected, inner = None, judged
         if recipe.select is not None:
             selected = _best(val_log, recipe)
-            weights = ckpt_dir / f"step-{selected['step']:09d}" / checkpoint.WEIGHTS
+            chosen = ckpt_dir / f"step-{selected['step']:09d}"
+            weights = chosen / checkpoint.WEIGHTS
             if not fsdp:
-                inner.load_state_dict(load_file(str(weights)), strict=kept is None)
+                best = checkpoint.used_weights(chosen, average is not None)
+                inner.load_state_dict(best, strict=kept is None)
             say(f"selected epoch {selected['epoch']} ({recipe.select.metric} "
                 f"{selected[recipe.select.metric]})")  # fmt: skip
         if fsdp:  # the sharded weights are not whole here: a plain copy takes those of the
@@ -2011,6 +2030,8 @@ def _finish(
         record["param_groups"] = groups
     if recipe.epochs is not None:
         record["epochs"] = recipe.epochs
+    if recipe.ema is not None:  # the saved weights are the averaged ones
+        record["ema"] = recipe.ema.model_dump()
     if selected is not None:
         record["selected"] = {"epoch": selected["epoch"], "step": selected["step"]}
     if blob:

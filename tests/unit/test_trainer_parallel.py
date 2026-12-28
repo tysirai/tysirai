@@ -202,7 +202,7 @@ def test_two_processes_with_dropout_resume_exactly(tmp_path: Path) -> None:
 
     if not dist.is_available() or not dist.is_gloo_available():
         pytest.skip("torch.distributed with gloo is not available")
-    changes = {"dropout": 0.5}
+    changes = {"dropout": 0.5, "ema": {"decay": 0.9}}
     _spawn(tmp_path, "whole", changes, {})
     _spawn(tmp_path, "parts", changes, {"stop_after": 5}, {"resume": True, "workers": 1})  # (#820)
     assert _losses(tmp_path / "parts") == _losses(tmp_path / "whole")
