@@ -106,9 +106,14 @@ def weights_hash(model: torch.nn.Module) -> str:
 
 
 def model_identity(model: GraphModel) -> dict[str, str]:
-    """What identifies a model in a run: its graph and the bytes of its weights."""
+    """What identifies a model in a run: its graph and the bytes of its weights, and the
+    exported file that runs in place of its network, if any."""
     document = json.loads(model.document.to_json())
-    return {"graph": canonical_hash(document), "weights": weights_hash(model)}
+    return {
+        "graph": canonical_hash(document),
+        "weights": weights_hash(model),
+        **({"export": model.export["sha256"]} if model.export else {}),
+    }
 
 
 def _read_rows(
@@ -124,9 +129,12 @@ def _read_rows(
 
 
 def _public_name(model: GraphModel) -> str | None:
-    """The name the model was loaded from, unless it is a local path."""
+    """The name the model was loaded from, unless it is a local path. An exported file is named
+    apart, so that no board takes its run for one of the model."""
     name = model.loaded_from
-    return None if name is None or name.startswith("file://") else name
+    if name is None or name.startswith("file://"):
+        return None
+    return f"{name} ({model.export['format']} export)" if model.export else name
 
 
 def _to_tensor(value: Any) -> torch.Tensor:
@@ -1006,9 +1014,7 @@ def evaluate(
             f"protocol {protocol.name} does not match its datasets: " + "; ".join(problems)
         )
     if isinstance(model, str):
-        from tysirai.api import load
-
-        model = load(model, trust_code=trust_code, overrides=overrides)
+        model = load_model(model, trust_code=trust_code, overrides=overrides)
     elif overrides:
         raise ValueError("overrides apply to a model given by name; build the changed graph")
     _check_oracles(model)  # before a stored run is reused
@@ -1023,6 +1029,10 @@ def evaluate(
         if protocol.is_verification or oracle.oracles(model):
             # shortcut: trials and oracle stacks run in one piece; shard them when one is slow
             raise EvaluationError("a verification protocol or an oracle stack is not sharded")
+    if model.export is not None:
+        if device not in (None, "cpu"):
+            raise EvaluationError(f"an exported file runs on the CPU, not on {device}")
+        device = "cpu"
     device = device or default_device()
     as_device(device)  # registers torch_npu before the model is moved to an npu string
     registry = registry if registry is not None else Registry()
@@ -1106,6 +1116,22 @@ def evaluate(
             _ORACLE_RUN.release()
 
 
+def load_model(
+    name: str, *, trust_code: bool = False, overrides: Mapping[str, Any] | None = None
+) -> GraphModel:
+    """`tysirai.load`, and the folder of `tysirai export` too (its `file://` address)."""
+    from tysirai.api import load
+    from tysirai.hosts.names import parse_ref
+    from tysirai.models.export import MANIFEST, load_export
+
+    ref = parse_ref(name)
+    if ref.path is None or not (folder := Path(ref.path).expanduser() / MANIFEST).is_file():
+        return load(name, trust_code=trust_code, overrides=overrides)
+    if overrides:
+        raise ValueError("an exported file has no overrides; export the changed model")
+    return load_export(folder.parent, trust_code=trust_code)
+
+
 def resolve_sources(
     protocol: Protocol, registry: Registry, catalogs: list[Path] | None
 ) -> list[tuple[Any, list[SplitSource]]]:
@@ -1178,10 +1204,13 @@ _ORACLE_RUN = threading.Lock()
 
 def _model_section(model: GraphModel) -> dict[str, Any]:
     """The `model` section of a run record: the name, provenance and overrides of the model."""
+    # the engine of an export is in the settings: another version of it is not another model
+    exported = {k: v for k, v in (model.export or {}).items() if k != "engine"}
     return {
         "name": _public_name(model),
         "provenance": model.provenance,
         **({"overrides": model.overrides} if model.overrides else {}),
+        **({"export": exported} if exported else {}),
         **({"checkpoint": {k: v for k, v in model.checkpoint.items() if k != "training"}}
            if model.checkpoint else {}),
     }  # fmt: skip
@@ -1303,6 +1332,8 @@ def _evaluate_into(
     }
     used = {"plugins": outside} if outside else {}  # not hashed, as the code
     settings = {"device": device, "batch_size": batch_size, **precision(model, device)}
+    if model.export:
+        settings["engine"] = model.export["engine"]
     work = store.partial(rid)
     made_by = {"code": code(), **used}
     if shard is not None:  # each shard may run elsewhere: its own settings go in the run (#475)
@@ -1491,10 +1522,11 @@ def _evaluate_into(
         **({"cut": cut} if marks_cut else {}),  # only counted: the scores do not change
     }
     write_json(work / "metrics.json", metrics)
-    # an oracle stack has the cost of the stack without the component: not measured
+    # an oracle stack has the cost of the stack without the component, and the counts read the
+    # PyTorch network, which an export does not run: not measured
     measured = (
         None
-        if oracle.oracles(model)
+        if oracle.oracles(model) or model.export
         else _complexity(store, model_id, model, sample_input, protocol.ref)
     )
     shards_file = work / "shards.json"  # the settings of the shards that made the run

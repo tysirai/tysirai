@@ -166,13 +166,13 @@ def test_a_run_ended_by_a_signal_has_a_checkpoint_of_its_last_step(
 
     recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
     whole = train(recipe, tmp_path / "whole", data=_data(), device="cpu")
-    before, images, calls = signal.getsignal(signal.SIGTERM), trainer._images, []
+    before, moved, calls = signal.getsignal(signal.SIGTERM), trainer._to, []
 
-    def hit(*args: Any, **more: Any) -> Any:  # one batch per step
-        calls.append(1)
+    def hit(*args: Any) -> Any:  # one batch per step, moved to the device in the step itself
+        calls.append(1)  # (_images may read the batch of the next step ahead, #820)
         if len(calls) == at:
             signal.raise_signal(signal.SIGTERM)
-        return images(*args, **more)
+        return moved(*args)
 
     out = tmp_path / "parts"
     monkeypatch.setattr(signals, "_may_wait", False)  # restored after the test
@@ -180,7 +180,7 @@ def test_a_run_ended_by_a_signal_has_a_checkpoint_of_its_last_step(
     try:
         signals.exit_on_signals(wait=True)
         with monkeypatch.context() as patch:
-            patch.setattr(trainer, "_images", hit)
+            patch.setattr(trainer, "_to", hit)
             with pytest.raises(SystemExit) as err:
                 train(recipe, out, data=_data(), device="cpu")
     finally:
@@ -769,3 +769,19 @@ def test_train_json_records_the_thread_settings(tmp_path: Path) -> None:
         "torch": torch.get_num_threads(), "interop": torch.get_num_interop_threads(),
         "OMP_NUM_THREADS": "3", "MKL_NUM_THREADS": None,
     }  # fmt: skip
+
+
+def test_a_batch_read_ahead_gives_the_same_training(tmp_path: Path) -> None:
+    recipe = _recipe(tmp_path, steps=12, checkpoint_every=100)
+    said: list[str] = []
+    ahead = train(recipe, tmp_path / "ahead", data=_data(), device="cpu", progress=said.append)
+    assert "data: the next batch is read ahead" in said
+    # a transform of the dataset keeps the reading in the loop (#820)
+    custom = _data().with_transform(lambda batch: batch)
+    said.clear()
+    loop = train(recipe, tmp_path / "loop", data=custom, device="cpu", progress=said.append)
+    assert "data: read in the loop, the rows have a transform of the dataset" in said
+    assert _losses(tmp_path / "ahead") == _losses(tmp_path / "loop")
+    a = GraphModel.from_pretrained(ahead).state_dict()
+    b = GraphModel.from_pretrained(loop).state_dict()
+    assert all(torch.equal(a[k], b[k]) for k in a)

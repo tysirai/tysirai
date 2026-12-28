@@ -68,20 +68,44 @@ Exported on CPU from the published models. "Same outputs" is the check of Sectio
 | `tysirai/PARSeq-STR@v1` | | fails to trace: the decoder stops when every sequence has ended, a test on the values | |
 | `tysirai/MiVOLO-v2-Age@v1`, `tysirai/RetinaFace-MobileNet0.25-FaceDet@v1` | | nothing to export: no node has torch weights | |
 
-The text decoders stay in Python, so the differences of the logits do not change the text on these samples; a sample whose two best characters are nearly tied can still read differently.
+The text decoders stay in Python, so the differences of the logits do not change the text on these samples; a sample whose two best characters are nearly tied can still read differently. Section 6 measures it on a whole test set.
 
-## 6. Without a local install
+## 6. Evaluating the exported file
+
+The check of Section 2 reads a few samples. To know the score of the file that is deployed, evaluate the folder of the export on a protocol, then compare its run with the one of the model:
+
+```bash
+tysirai export tysirai/CRNN-STR@v1 --out crnn
+tysirai evaluate tysirai/CRNN-STR@v1 --protocol str/benchmark@v1 --datasets IIIT5K --device cpu
+tysirai evaluate file://crnn --protocol str/benchmark@v1 --datasets IIIT5K
+tysirai compare RUN_OF_THE_MODEL RUN_OF_THE_FILE
+```
+
+1. The original model is loaded from the address in `tysirai-export.json` (`provenance`), and its network is replaced by the file. The nodes before and after the network run as in the original.
+2. The run is refused when the SHA-256 of the file is not the one of `tysirai-export.json`, or when the files of the model are not those that were exported. The export of a local model (`file://`) has no address to load the original from, so it is not evaluated.
+3. The run has its own id: the SHA-256 of the file is part of it. It is named `tysirai/CRNN-STR@v1 (onnx export)`, so no board takes it for a run of the model. The engine and its version are in the settings of the run (`onnxruntime 1.32.0`).
+4. The file runs on the CPU, and another `--device` is refused. A TensorFlow Lite file runs one sample at a time, whatever the batch size.
+5. The training data are those of the original model, so the leak check is the same. The parameters and FLOPs are not measured.
+
+| Model | File | Dataset | Samples | Word accuracy, model | Word accuracy, file | Predictions that differ |
+|---|---|---|---|---|---|---|
+| `tysirai/CRNN-STR@v1` | ONNX, float32 | IIIT5K of `str/benchmark@v1` | 3000 | 80.20 | 80.20 | 0 |
+| `tysirai/CRNN-STR@v1` | TensorFlow Lite, float32 | IIIT5K of `str/benchmark@v1` | 3000 | 80.20 | 80.20 | 0 |
+
+Measured on the CPU of one machine with onnxruntime 1.32.0 and ai-edge-litert 2.4.1.
+
+## 7. Without a local install
 
 1. **GitHub workflow.** In the repository, open Actions, then "Export a model", then "Run workflow". Give the pinned model name and the format. The workflow runs `tysirai export` on a GitHub runner (CPU) and keeps the folder (the files and `tysirai-export.json`) as an artifact of the run, named after the model and the format. An export that fails the check fails the run and keeps nothing.
 2. **MCP tool.** `tysirai mcp --root FOLDER --allow-export` offers an `export` tool to agents ([MCP server](mcp.md)): `model` (pinned) and `to` (`onnx` or `tflite`). It runs the same export in the background and writes the folder to `exports/<job>/` under the first root; `run_status` gives its progress and, when done, the manifest.
 
-## 7. A demo in the browser
+## 8. A demo in the browser
 
 The folder `str/` of [tysirai/examples](https://github.com/tysirai/examples/tree/main/str) is a static page that reads a word with the ONNX file of `tysirai/CRNN-STR@v1` in the browser, with ONNX Runtime Web; the image is not uploaded. The steps that stay in Python (Section 4, `python`) are written again in JavaScript: the image processing before the network and the CTC decoding after it. Its notebook exports the network with a pinned release, checks that the JavaScript gives the network input of Python value for value, and reads a word with both.
 
 <a id="7-limits-of-this-version"></a>
 
-## 8. Limits of this version
+## 9. Limits of this version
 
 1. TensorFlow SavedModel is not written: onnx2tf writes TensorFlow Lite directly.
 2. VLMs are not exported: they run in `transformers` and their size is several GB.

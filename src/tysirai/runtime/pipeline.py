@@ -164,6 +164,10 @@ class Zip:
         rates = [r for s in self.parts.values() if (r := getattr(s, "fps", None))]
         return min(rates) if rates else None
 
+    @property
+    def times(self) -> dict[str, str]:
+        return {n: t for n, s in self.parts.items() if (t := getattr(s, "times", None))}
+
     def __iter__(self) -> Iterator[dict[str, Any]]:
         readers = {n: iter(s) for n, s in self.parts.items()}
         try:
@@ -513,6 +517,8 @@ def run(
             "fps": getattr(source, "fps", None),
             "models": provenance(model),
         }
+        if times := getattr(source, "times", None):  # else the index over the frame rate
+            info["time"] = times
         counts: dict[str, Any] = dict.fromkeys(("read", "processed", "skipped", "paused"), 0)
         counts["ended"] = "cancelled"  # unless the source comes to its end
 

@@ -54,6 +54,8 @@ class Link:
         """`BATCH`: the batches given, their items in all and the largest one."""
         self.batched = 0
         self.largest = 0
+        self.groups = 0
+        """`BATCH`: the runs of the nodes, one per size of the items in each batch."""
         self.waited = 0.0
         """`BATCH`: the seconds the batches waited after their first item, in all."""
         self.closed = False

@@ -196,6 +196,12 @@ def resolve_split(
         raise DataNotFoundError(
             f"no local copy of {card.name}@{card.version} split {split!r}. Obtain the data "
             f"({source}), then run: tysirai data scan FOLDER"
+            + (
+                f"; or, to write it from the official files: tysirai data make "
+                f"{card.name}@{card.version} --from FOLDER --out NEW_FOLDER"
+                if any(v.maker is not None for v in card.variants.values())
+                else ""
+            )
         )
     copy = copies[0]
     variant = card.variants[copy.variant]

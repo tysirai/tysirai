@@ -160,6 +160,8 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
 6. **Batches.** An executor that reads a `BATCH` key concatenates the values of the items of a
    batch along their first dimension (tensors, or lists), runs its nodes once, and splits each
    output back per item by the sizes of the inputs; each item goes on with its own number.
+   When the items of a batch have several shapes after the first dimension (images of two sizes,
+   for example), the nodes run once per shape, and the items still go on in their order.
    This is right only for nodes whose row i depends on row i of the inputs alone, with as
    many rows (`Node.rowwise`), so every node of a batching executor must be rowwise: a node
    that pads to the largest item (such as a detector that pads its boxes) or that turns images
@@ -173,9 +175,10 @@ stream.set_param("det", "max_size", 480)  # applied before the next step of "det
    warning says so when the executor is built. A `CONSTANT` key it reads
    gives one value per batch, as is, which its rowwise nodes apply to every row. The graph
    outputs cannot read a `BATCH` key; items of
-   other shapes, dtypes or devices, or an output whose first dimension is not the batch's, stop
+   several dtypes or devices, or an output whose first dimension is not the batch's, stop
    the run. With gradients on, the items of a batch share one forward graph. `stream.batched()` gives, per key, the number of
-   batches, their items, the largest batch and the time they waited.
+   batches, their items, the largest batch, the time they waited and the groups of one shape
+   that ran: many more groups than batches means that mixed shapes keep the runs small.
 
 ### 7.2 Placement
 
@@ -221,7 +224,8 @@ with Server(model, device="cuda", edges=batch) as server:
 
 1. `submit(inputs)` returns a future with the outputs of that request; `infer` waits for them.
    On lossless links, each request gets the outputs of the reference executor on its inputs,
-   up to the numerics of a larger batch.
+   up to the numerics of a larger batch. Requests of different sizes can share a batch; the
+   nodes then run once per size.
 2. Placement: `runtime.placement` of the graph, with `place` on top, as `tysirai run` does
    (Section 7.2); without a placement, `device` moves the whole model.
    The server puts the model in evaluation mode (`eval`), as `tysirai run` does: dropout is

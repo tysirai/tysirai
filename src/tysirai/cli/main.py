@@ -377,6 +377,15 @@ def models_check(
         shown = "[green]ok[/]" if r["ok"] else "[bold red]differs[/]"
         table.add_row(escape(r["name"]), shown, diff, escape(r["detail"]))
     console.print(table)
+    made = result["comparison"]
+    if made is None:
+        told = "the card records no comparison"
+    elif "not_compared" in made:
+        told = f"not compared: {made['not_compared']}"
+    else:
+        largest = ", ".join(f"{k} {v:.3g}" for k, v in made["max_difference"].items())
+        told = f"{made['original']}, {made['inputs']}, largest difference: {largest}"
+    console.print(f"original code (from the card, not run again): {escape(told)}")
     if result["ok"]:
         console.print(f"{escape(result['name'])}: fidelity set passed")
         return
@@ -440,6 +449,33 @@ def data_scan(
         )
     if bad:
         raise typer.Exit(1)
+
+
+@data_app.command("make")
+def data_make(
+    name: Annotated[str, typer.Argument(help="Dataset, e.g. tysirai/CIFAR-10@v1.")],
+    source: Annotated[
+        Path, typer.Option("--from", help="Folder of the official files, as downloaded.")
+    ],
+    out: Annotated[Path, typer.Option("--out", help="Folder to write (new).")],
+    variant: Annotated[
+        str | None,
+        typer.Option("--variant", help="Variant to write (default: the one with a maker)."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Write a dataset from its official files, when its card has a maker, and record the copy."""
+    try:
+        copy = service.data_make(name, source, out, variant)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(copy, indent=2))
+        return
+    console.print(
+        f"{escape(copy['name'])}@{escape(copy['version'])} {escape(copy['variant'])}: "
+        f"{escape(', '.join(copy['splits_ok']))} written to {escape(copy['root'])}"
+    )
 
 
 @data_app.command("list")

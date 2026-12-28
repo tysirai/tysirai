@@ -356,3 +356,18 @@ def test_a_card_of_a_configured_catalog_needs_no_core_catalog(
     assert find_card("lab/Toy-STR@v1").catalog == env["catalog"]
     with pytest.raises(CatalogUnavailableError):
         find_card("tysirai/IIIT5K-STR@v1")
+
+
+def test_threads_give_the_same_copy(env: dict[str, Path], monkeypatch) -> None:
+    """A copy of many files is read by several threads, with the same result."""
+    (env["copy"] / TRAIN).unlink()
+    write_parquet(env["copy"] / TEST, ["changed"])
+    found = []
+    for many in (scanner.MANY_FILES, 1):  # one thread, then several
+        monkeypatch.setattr(scanner, "MANY_FILES", many)
+        card = find_card("lab/Toy-STR").card
+        variant = card.variants["parquet"]
+        copy = scanner.check_copy(card, "parquet", variant, env["copy"], Registry())
+        found.append((copy.missing, copy.changed, copy.splits_ok, copy.files))
+    assert found[0] == found[1]
+    assert found[0][:3] == ([TRAIN], [TEST], [])

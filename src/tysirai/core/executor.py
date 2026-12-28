@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import itertools
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
 from typing import Any, cast
 
@@ -73,6 +73,9 @@ class Executor(nn.Module):
         """Check the rank and the dtype of each tensor that goes into or out of a node against
         its declared port (`evaluate` turns it on)."""
         """Node to the device its inputs are moved to before it runs (set by `place`)."""
+        self.stand_ins: dict[str, Callable[[dict[str, Any]], None]] = {}
+        """Node to what `step` calls on the values in its place: an exported network
+        (`tysirai.models.export.load_export`)."""
         self.keys = _module_keys(self.order)
         """Graph node name to its key in `nodes` (the same name unless it clashes)."""
         with torch.device(device) if device is not None else nullcontext():
@@ -184,6 +187,9 @@ class Executor(nn.Module):
 
     def step(self, name: str, values: dict[str, Any]) -> None:
         """Run one node on `values` (input names and `node:port` keys) and add its outputs."""
+        if name in self.stand_ins:
+            self.stand_ins[name](values)
+            return
         node = self.node(name)
         bound = self.graph.nodes[name]
         kwargs = {port: values[ref] for port, ref in bound.inputs.items()}

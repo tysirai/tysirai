@@ -7,6 +7,7 @@ its nodes.
 from importlib.resources import files
 
 from tysirai.core.taxonomy import register_blueprint
+from tysirai.data import cifar as cifar
 from tysirai.nodes import glue, heads, images, oracle, texture, video
 from tysirai.vlm import generate, prompts, score
 

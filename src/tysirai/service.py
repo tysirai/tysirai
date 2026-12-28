@@ -621,8 +621,8 @@ def models_rebuild(name: str, originals: Sequence[Path], *, trust_code: bool = F
 def models_check(
     name: str, *, weights: Path | None = None, trust_code: bool = False
 ) -> dict[str, Any]:
-    """Run a model on its fidelity set: `name`, `ok`, `results` (one per output) and
-    `warnings`."""
+    """Run a model on its fidelity set: `name`, `ok`, `results` (one per output), `warnings` and
+    `comparison`, what the card records about the original code (None when it says nothing)."""
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
     from tysirai.models.cards import CardError
@@ -632,7 +632,13 @@ def models_check(
     failed = (CardError, FidelityError, HostError, IntegrityError, OSError, RuntimeError)
     with _raised(usage=(RefError,), failed=failed), _warnings(caught):
         card, report = check_model(name, trust_code=trust_code, weights=weights)
-    return {"name": f"{card.name}@{card.version}", **report.to_dict(), "warnings": caught}
+    made = card.lineage.comparison
+    return {
+        "name": f"{card.name}@{card.version}",
+        **report.to_dict(),
+        "warnings": caught,
+        "comparison": None if made is None else made.model_dump(mode="json", exclude_none=True),
+    }
 
 
 # --- data ---------------------------------------------------------------------------------
@@ -669,6 +675,26 @@ def data_scan(paths: Sequence[Path] = (), verify: bool = False) -> dict[str, Any
         "lost": [c.summary() for c in lost],
         "registry": str(registry.path),
     }
+
+
+def data_make(name: str, source: Path, out: Path, variant: str | None = None) -> dict[str, Any]:
+    """Write a variant of a dataset from its official files in the folder `source` into the new
+    folder `out`, and record the copy (`tysirai.data.makers`). `variant` can be left out when one
+    variant of the card has a maker."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.makers import MakerError, make_variant
+    from tysirai.hosts.integrity import IntegrityError
+    from tysirai.hosts.names import RefError
+
+    failed = (
+        CardError, CatalogError, CatalogUnavailableError, IntegrityError, MakerError, ScanError,
+        OSError,
+    )  # fmt: skip
+    with _raised(usage=(RefError,), failed=failed):
+        return make_variant(name, variant, source, out).summary()
 
 
 def data_list() -> list[dict[str, Any]]:
@@ -757,7 +783,7 @@ def evaluate(
 
     failed = (
         CardError, CatalogError, DataNotFoundError, EvaluationError, HostError,
-        IntegrityError, RunError, ScanError, OSError, RuntimeError, ValueError,
+        ImportError, IntegrityError, RunError, ScanError, OSError, RuntimeError, ValueError,
     )  # fmt: skip
     _check_bool("allow_withdrawn", allow_withdrawn)
     with (

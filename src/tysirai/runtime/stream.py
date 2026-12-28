@@ -235,17 +235,20 @@ class StreamExecutor:
 
     def batched(self) -> dict[str, dict[str, float]]:
         """The `BATCH` links of the current run, per producer key: the number of batches, the
-        items in them, the largest batch and the milliseconds the batches waited in all."""
+        items in them, the largest batch, the groups of items of one size that ran (as many as
+        the batches when all sizes are equal) and the milliseconds the batches waited in all."""
         out: dict[str, dict[str, float]] = {}
         for links in self.links.values():
             for key, link in links.items():
                 if link.policy == "BATCH":  # summed over the executors that read the key
                     stats = out.setdefault(
-                        key, {"batches": 0, "items": 0, "largest": 0, "waited_ms": 0.0}
+                        key,
+                        {"batches": 0, "items": 0, "largest": 0, "groups": 0, "waited_ms": 0.0},
                     )
                     stats["batches"] += link.batches
                     stats["items"] += link.batched
                     stats["largest"] = max(stats["largest"], link.largest)
+                    stats["groups"] += link.groups
                     stats["waited_ms"] += 1000 * link.waited
         return out
 
@@ -375,28 +378,36 @@ class StreamExecutor:
         try:
             with run.modes():
                 while True:
-                    sizes: list[int] | None = None
+                    many: list[_Group] = []
                     if batch is None:
                         one = _gather(links)
                         if one is None:
                             break
-                        seqs, values = [one[0]], one[1]
+                        seq, values = one
                     else:
-                        many = _gather_batch(links, batch, ahead)
-                        if many is None or not _constants(links, many[2]):
+                        gathered = _gather_batch(links, batch, ahead)
+                        constants: dict[str, Any] = {}  # one value for the whole batch
+                        if gathered is None or not _constants(links, constants):
                             break
-                        seqs, sizes, values = many
+                        many = gathered
                     while not control.empty():
                         message = control.get()
                         setattr(self.eager.node(message.node), message.name, message.value)
-                    for name in names:
-                        self.eager.step(name, values)
-                    if sizes is None:
-                        run.send(outputs, seqs[0], values)
+                    if batch is None:
+                        for name in names:
+                            self.eager.step(name, values)
+                        run.send(outputs, seq, values)
                         continue
-                    parts = {key: _split(key, values[key], sizes) for key in outputs}
-                    for i, seq in enumerate(seqs):
-                        run.send(outputs, seq, {key: part[i] for key, part in parts.items()})
+                    done: dict[int, dict[str, Any]] = {}
+                    for seqs, sizes, merged in many:
+                        values = {**merged, **constants}
+                        for name in names:
+                            self.eager.step(name, values)
+                        parts = {key: _split(key, values[key], sizes) for key in outputs}
+                        for i, seq in enumerate(seqs):
+                            done[seq] = {key: part[i] for key, part in parts.items()}
+                    for seq in sorted(done):  # the groups mix the order of the items
+                        run.send(outputs, seq, done[seq])
                 run.finish(outputs)
         except Closed:
             pass
@@ -476,11 +487,14 @@ class _Run:
                 link.put(END)
 
 
-def _gather_batch(
-    links: dict[str, Link], key: str, ahead: dict[str, Any]
-) -> tuple[list[int], list[int], dict[str, Any]] | None:
-    """The items of one batch of the `BATCH` link `key`: their sequence numbers, their sizes
-    along the first dimension and the merged values; `None` at the end of the stream.
+_Group = tuple[list[int], list[int], dict[str, Any]]
+"""Items that run together: their sequence numbers, their sizes along the first dimension and
+the merged values."""
+
+
+def _gather_batch(links: dict[str, Link], key: str, ahead: dict[str, Any]) -> list[_Group] | None:
+    """The items of one batch of the `BATCH` link `key`, in groups whose values have the same
+    shape after the first dimension; `None` at the end of the stream.
 
     The other streaming links are joined item by item: each gives its item of the same
     number, read past older ones; an item that another path dropped is left out of the batch
@@ -509,11 +523,10 @@ def _gather_batch(
                 rows.append((seq, row))
         if rows:
             break
-    seqs = [seq for seq, _ in rows]
-    values: dict[str, Any] = {}
+    keys = [key, *joined]
     sizes: list[int] = []
-    for k in [key, *joined]:
-        values[k] = _merge(k, [row[k] for _, row in rows])
+    for k in keys:
+        _check_kinds(k, [row[k] for _, row in rows])
         rowed = [len(row[k]) for _, row in rows]
         if k == key:
             sizes = rowed
@@ -522,18 +535,37 @@ def _gather_batch(
                 f"BATCH {key!r}: the joined key {k!r} has {rowed} rows per item, not {sizes}; "
                 "rowwise nodes would mix items"
             )
-    return seqs, sizes, values
+    alike: dict[tuple[Any, ...], list[tuple[int, dict[str, Any]]]] = {}
+    for seq, row in rows:
+        shapes = tuple(v.shape[1:] if isinstance(v, torch.Tensor) else None for v in row.values())
+        alike.setdefault(shapes, []).append((seq, row))
+    links[key].groups += len(alike)
+    return [
+        (
+            [seq for seq, _ in group],
+            [len(row[key]) for _, row in group],
+            {k: _merge([row[k] for _, row in group]) for k in keys},
+        )
+        for group in alike.values()
+    ]
 
 
-def _merge(key: str, parts: list[Any]) -> Any:
-    """The values of the items of a batch, merged along the first dimension."""
-    if all(isinstance(v, torch.Tensor) and v.dim() > 0 for v in parts):
-        kinds = sorted({f"{v.dtype} {tuple(v.shape[1:])} on {v.device}" for v in parts})
-        if len(kinds) > 1:  # `cat` would promote a dtype, or pad an empty item to a shape
-            raise ExecutionError(f"BATCH {key!r}: items of {kinds} cannot be batched")
+def _merge(parts: list[Any]) -> Any:
+    """The values of the items of a group, merged along the first dimension."""
+    if isinstance(parts[0], torch.Tensor):
         return torch.cat(parts)
+    return [x for v in parts for x in v]
+
+
+def _check_kinds(key: str, parts: list[Any]) -> None:
+    """The values of a batch must be lists, or tensors of one dtype on one device."""
+    if all(isinstance(v, torch.Tensor) and v.dim() > 0 for v in parts):
+        kinds = sorted({f"{v.dtype} on {v.device}" for v in parts})
+        if len(kinds) > 1:  # `cat` would promote a dtype
+            raise ExecutionError(f"BATCH {key!r}: items of {kinds} cannot be batched")
+        return
     if all(isinstance(v, list) for v in parts):
-        return [x for v in parts for x in v]
+        return
     names = sorted({type(v).__name__ for v in parts})
     raise ExecutionError(f"BATCH {key!r}: only tensors and lists are batched, got {names}")
 

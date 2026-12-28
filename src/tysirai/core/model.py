@@ -84,6 +84,9 @@ class GraphModel(nn.Module):
         self.checkpoint: dict[str, Any] | None = None
         """For the model of a training checkpoint: its `step`, and the `training` splits for the
         leak check (`tysirai.train.progress`)."""
+        self.export: dict[str, str] | None = None
+        """For a model whose network runs from an exported file (`models.export.load_export`):
+        the `format`, the `sha256` of the file and the `engine` that runs it."""
         self.card: Any = None
         """The model card of the folder, if it has one (`ModelCard`), set by `tysirai.load`."""
 

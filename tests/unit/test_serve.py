@@ -121,6 +121,18 @@ def test_each_request_gets_its_outputs_and_requests_are_batched_together() -> No
     assert max(affine.calls) > 3  # rows of several requests in one call
 
 
+def test_requests_of_different_sizes_share_a_batch() -> None:
+    m = model({"edges": {"x": {"policy": "BATCH", "max": 4, "timeout_ms": 5000}}})
+    inputs = [torch.full((2, d), float(i)) for i, d in enumerate((3, 5, 3, 5))]
+    with Server(m) as server:
+        futures = [server.submit({"x": x}) for x in inputs]
+        for x, future in zip(inputs, futures, strict=True):
+            assert torch.equal(future.result(30)["y"], 2 * x + 1)
+        stats = server.batched()["x"]
+    assert (stats["batches"], stats["groups"]) == (1, 2)
+    assert m.executor.node("f").calls == [4, 4]
+
+
 def test_a_full_queue_and_a_late_request() -> None:
     m = model()
     m.executor.node("f").delay = 0.3

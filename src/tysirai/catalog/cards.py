@@ -32,7 +32,16 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SerializerFunctionWrapHandler,
+    ValidationError,
+    model_serializer,
+    model_validator,
+)
 
 from tysirai.hosts.integrity import IntegrityError, check_relative
 from tysirai.hosts.names import RefError, check_version, parse_ref
@@ -50,6 +59,7 @@ __all__ = [
     "DatasetLineage",
     "Governance",
     "Layer",
+    "Maker",
     "Manifest",
     "Samples",
     "Split",
@@ -252,6 +262,29 @@ def read_manifest(text: str) -> tuple[dict[str, str], dict[str, list[str]]]:
     return files, splits
 
 
+class Maker(_Strict):
+    """How the files of a variant are written from the official release (`tysirai.data.makers`)."""
+
+    name: NonEmpty
+    """A maker registered by TysirAI or a pack (`tysirai.data.makers.register_maker`)."""
+    settings: dict[str, bool | int | float | str | list[str]] = Field(default_factory=dict)
+    """Keyword arguments of the maker."""
+    sources: dict[str, Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(min_length=1)
+    """Files of the official release to their SHA-256, relative to the folder of the download."""
+
+    @model_validator(mode="after")
+    def _check(self) -> Maker:
+        problems = []
+        for rel in self.sources:
+            try:
+                check_relative(rel)
+            except IntegrityError as exc:
+                problems.append(f"sources: {exc}")
+        if problems:
+            raise _Problems(problems)
+        return self
+
+
 class Variant(_Strict):
     """One known copy of the data: its files, how they map to the card, and where it is.
 
@@ -283,6 +316,15 @@ class Variant(_Strict):
     """Split name to its files, in reading order."""
     files: dict[str, str] = Field(min_length=1)
     """SHA-256 of every data file of the variant."""
+    maker: Maker | None = None
+    """How to write these files from the official release, when it needs a conversion."""
+
+    @model_serializer(mode="wrap")
+    def _without_unset_maker(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if data.get("maker") is None:  # the hash of a card is in the id of every run
+            data.pop("maker", None)
+        return data
 
     @model_validator(mode="after")
     def _check(self) -> Variant:

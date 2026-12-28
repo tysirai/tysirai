@@ -222,15 +222,15 @@ def _ended(rank: int, world: int, store: str, folder: str) -> None:
     from tysirai.train import trainer
 
     exit_on_signals(wait=True)
-    images, calls = trainer._images, []
+    moved, calls = trainer._to, []  # in the step itself: _images may read ahead (#820)
 
     def hit(*args: Any, **more: Any) -> Any:
         calls.append(1)
         if rank == 1 and len(calls) == 5:
             signal.raise_signal(signal.SIGTERM)
-        return images(*args, **more)
+        return moved(*args)
 
-    trainer._images = hit
+    trainer._to = hit
     with pytest.raises(SystemExit) as err:
         _worker(rank, world, store, folder, {"dropout": 0.5})
     assert err.value.code == 143

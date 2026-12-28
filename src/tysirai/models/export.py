@@ -24,6 +24,9 @@ The folder gets the ONNX file (and the TensorFlow Lite file) and `tysirai-export
 model and its provenance, the input and outputs with the graph values they stand for, the
 nodes left in Python, the check and the versions of the tools.
 
+`load_export` reads such a folder back for `tysirai evaluate`: the published model, with its
+network replaced by the file.
+
 Built on: torch.onnx (the dynamo exporter, with onnxscript), onnx, onnxruntime; onnx2tf and
 ai-edge-litert for TensorFlow Lite.
 """
@@ -57,7 +60,10 @@ if TYPE_CHECKING:
     from tysirai.hosts.base import Store
     from tysirai.models.fidelity import FidelityReport
 
-__all__ = ["FORMATS", "MANIFEST", "Cut", "ExportError", "ExportResult", "export", "find_cut"]
+__all__ = [
+    "FORMATS", "MANIFEST", "Cut", "ExportError", "ExportResult", "export", "find_cut",
+    "load_export",
+]  # fmt: skip
 
 FORMATS = ("onnx", "tflite")
 MANIFEST = "tysirai-export.json"
@@ -243,10 +249,7 @@ def export(
         raise ExportError(f"{target} is not an empty folder")
     model.eval()
     cut = find_cut(model.graph, model.executor, start, ends)
-    for key in cut.ends:  # an end given by hand may be an output no node is asked for
-        node, _, port = key.partition(":")
-        built = model.executor.node(node)
-        built.wanted = frozenset({*built.wanted, port})
+    _want(model, cut)
     say(f"network of {title}: {cut.start} -> {', '.join(cut.ends)} ({len(cut.nodes)} nodes)")
     from tysirai.models.cards import _inside
 
@@ -271,7 +274,7 @@ def export(
             tflite_file, tools["onnx2tf"] = _onnx2tf(onnx_file, Path(tmp) / "tflite")
             files.append(tflite_file)
             say("checking the TensorFlow Lite file on the fidelity set")
-            runner = _tflite_runner(tflite_file, names, x)
+            runner = _tflite_runner(tflite_file, names, x.shape)
             report, diffs = _passed(model, cut, inputs, expected, runner, card, atol, rtol)
         target.mkdir(parents=True, exist_ok=True)
         for one in files:
@@ -305,6 +308,81 @@ def export(
     }
     (target / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return ExportResult(target, file, manifest)
+
+
+def load_export(folder: Path, *, trust_code: bool = False) -> GraphModel:
+    """The published model of an export folder, with its network replaced by the exported file:
+    the nodes before and after it run as in the original (`GraphModel.export` tells the two
+    apart). The file and the files of the model must be those of the manifest."""
+    from tysirai.api import load
+
+    try:
+        manifest = json.loads((folder / MANIFEST).read_text(encoding="utf-8"))
+        kind, name, digest = manifest["format"], manifest["file"], manifest["sha256"]
+        source = manifest["provenance"]
+        start, shape = manifest["input"]["from"], manifest["input"]["shape"]
+        ends = [o["from"] for o in manifest["outputs"]]
+        names = [manifest["input"]["name"], *(o["name"] for o in manifest["outputs"])]
+        network = manifest["network"]
+        pinned, files = (source["name"], source["files"]) if source else (None, None)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ExportError(f"{MANIFEST} is not a valid export manifest: {exc!r}") from exc
+    if manifest.get("export") != "export/1" or kind not in FORMATS or Path(name).name != name:
+        raise ExportError(f"{MANIFEST}: not an export/1 of {list(FORMATS)} with a file beside it")
+    if pinned is None:
+        raise ExportError(
+            f"{MANIFEST} names no published model: the export of a local model has no address "
+            "to load the original from"
+        )
+    file = folder / name
+    if (found := _sha256(file)) != digest:
+        raise ExportError(f"{name}: its SHA-256 is {found}, {MANIFEST} says {digest}")
+    model = load(pinned, trust_code=trust_code)
+    if (model.provenance or {}).get("files") != files:
+        raise ExportError(f"{pinned} has other files than the model that was exported")
+    cut = find_cut(model.graph, model.executor, start, ends)
+    if cut.nodes != network or cut.ends != ends:
+        raise ExportError(f"{MANIFEST}: its network is not the one of {pinned} from {start}")
+    _want(model, cut)
+    if kind == "onnx":
+        run = _onnx_runner(file, names)
+        import onnxruntime  # its GPU builds are other packages: the version is read here
+
+        engine = f"onnxruntime {onnxruntime.__version__}"
+    else:
+        run = _tflite_runner(file, names, shape)
+        engine = f"ai-edge-litert {metadata.version('ai-edge-litert')}"
+    replace = _replacer(cut, run)
+    first = next(n for n in cut.nodes if start in model.graph.nodes[n].inputs.values())
+    model.executor.stand_ins = {n: replace if n == first else _skip for n in cut.nodes}
+    model.export = {"format": kind, "sha256": digest, "engine": engine}
+    return model
+
+
+def _skip(values: dict[str, Any]) -> None:
+    """A node inside the exported file: the first one already gave the outputs of the file."""
+
+
+def _want(model: GraphModel, cut: Cut) -> None:
+    """Ask the nodes for the ends of `cut`: one given by hand may be an output no node is
+    asked for."""
+    for key in cut.ends:
+        node, _, port = key.partition(":")
+        built = model.executor.node(node)
+        built.wanted = frozenset({*built.wanted, port})
+
+
+def _replacer(
+    cut: Cut, network: Callable[[np.ndarray], list[np.ndarray]]
+) -> Callable[[dict[str, Any]], None]:
+    """Adds the ends of `cut` to the values, computed by `network` from its start."""
+
+    def replace(values: dict[str, Any]) -> None:
+        outs = network(values[cut.start].detach().cpu().numpy())
+        for key, out in zip(cut.ends, outs, strict=True):
+            values[key] = torch.from_numpy(out)
+
+    return replace
 
 
 def _values(
@@ -422,7 +500,7 @@ def _onnx2tf(onnx_file: Path, folder: Path) -> tuple[Path, str]:
 
 
 def _tflite_runner(
-    file: Path, names: list[str], x: torch.Tensor
+    file: Path, names: list[str], shape: Sequence[Any]
 ) -> Callable[[np.ndarray], list[np.ndarray]]:
     """Runs the TensorFlow Lite file one sample at a time: its batch size is 1."""
     try:
@@ -432,10 +510,10 @@ def _tflite_runner(
     interpreter = Interpreter(model_content=file.read_bytes())  # a path stays open on Windows
     interpreter.allocate_tensors()
     (given,) = interpreter.get_input_details()
-    if list(given["shape"][1:]) != list(x.shape[1:]):
+    if list(given["shape"][1:]) != list(shape[1:]):
         raise ExportError(
             f"the TensorFlow Lite input has the shape {list(given['shape'])}, "
-            f"the network reads {['batch', *x.shape[1:]]}"
+            f"the network reads {['batch', *shape[1:]]}"
         )
     found = {d["name"]: d["index"] for d in interpreter.get_output_details()}
     missing = [n for n in names[1:] if n not in found]
@@ -473,15 +551,9 @@ def _check(
     from tysirai.models.fidelity import FidelityReport, OutputResult, _compare
 
     diffs: dict[str, float] = {}
-
-    def replace(values: dict[str, Any]) -> None:
-        outs = network(values[cut.start].detach().cpu().numpy())
-        for key, out in zip(cut.ends, outs, strict=True):
-            values[key] = torch.from_numpy(out)
-
     reference = _values(model, inputs)
     try:
-        got = _values(model, inputs, replace, cut)
+        got = _values(model, inputs, _replacer(cut, network), cut)
     except Exception as exc:  # a failure of the exported network is a failed check
         return FidelityReport([OutputResult("<run>", False, f"the export failed: {exc}")]), diffs
     for key in cut.ends:

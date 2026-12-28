@@ -2,7 +2,8 @@
 
 1. `io.JSONL@1` writes JSON lines: a header (the models of the graph, as loaded) and one line
    per item, or with `rows: PORT` one line per row of that port.
-2. `io.VideoWriter@1` writes the frames, with boxes and labels when given, as MP4.
+2. `io.VideoWriter@2` writes the frames, with boxes and labels when given, as MP4, each at its
+   time; `io.VideoWriter@1` writes them one after the other.
 3. `io.Window@1` shows them in a window; `q` in the window ends the run.
 
 The video sinks read `images` (`1, 3, H, W` or `3, H, W` uint8 RGB) and, to draw, `boxes`
@@ -25,7 +26,7 @@ import torch
 
 from tysirai.runtime.pipeline import register_sink
 
-__all__ = ["JSONL", "VideoWriter", "Window", "annotate", "plain"]
+__all__ = ["JSONL", "VideoWriter", "VideoWriter2", "Window", "annotate", "plain"]
 
 DRAWN = ("images", "boxes")
 
@@ -140,6 +141,8 @@ class JSONL:
 class VideoWriter:
     """An MP4 video at `path`, at `fps` (by default the frame rate of the source)."""
 
+    name = "io.VideoWriter@1"
+
     def __init__(self, path: str, fps: float | None = None, label: str | None = None) -> None:
         self.path, self.fps, self.label = Path(path), fps, label
         self.writer: Any = None
@@ -152,23 +155,63 @@ class VideoWriter:
         return _frame(values, self.label)
 
     def write(self, values: dict[str, Any], item: dict[str, Any]) -> None:
-        import cv2
-
         frame = self.frame(values)
         if frame is None:
             return
+        self._put(frame, item)
+
+    def _put(self, frame: np.ndarray, item: dict[str, Any]) -> None:
+        self._write(frame)
+
+    def _write(self, frame: np.ndarray) -> None:
+        import cv2
+
         if self.writer is None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             size = (frame.shape[1], frame.shape[0])
             fourcc = cv2.VideoWriter.fourcc(*"mp4v")
             self.writer = cv2.VideoWriter(str(self.path), fourcc, float(self.fps or 30.0), size)
             if not self.writer.isOpened():
-                raise OSError(f"io.VideoWriter@1: cannot write {self.path}")
+                raise OSError(f"{self.name}: cannot write {self.path}")
         self.writer.write(frame)
 
     def close(self) -> None:
         if self.writer is not None:
             self.writer.release()
+
+
+@register_sink("io.VideoWriter@2")
+class VideoWriter2(VideoWriter):
+    """`io.VideoWriter@1` with each frame at the `time` of its item: a frame is repeated until the
+    next one, so the video lasts as long as its source, also when frames were skipped. Of two
+    frames nearer than `1 / fps`, the later one is kept."""
+
+    name = "io.VideoWriter@2"
+
+    def __init__(self, path: str, fps: float | None = None, label: str | None = None) -> None:
+        super().__init__(path, fps, label)
+        self.last: np.ndarray | None = None  # shown from its time on, written with the next one
+        self.written = 0
+
+    def _put(self, frame: np.ndarray, item: dict[str, Any]) -> None:
+        after = self.written + (self.last is not None)  # a source without times: one by one
+        time = item.get("time")
+        slot = after if time is None else round(float(time) * float(self.fps or 30.0))
+        # before the first frame of a stream that skipped some: that frame
+        self._fill(frame if self.last is None else self.last, slot)
+        self.last = frame
+
+    def _fill(self, frame: np.ndarray, end: int) -> None:
+        while self.written < end:
+            self._write(frame)
+            self.written += 1
+
+    def close(self) -> None:
+        try:
+            if self.last is not None:
+                self._fill(self.last, self.written + 1)
+        finally:
+            super().close()
 
 
 @register_sink("io.Window@1")
