@@ -119,4 +119,20 @@ RAD-DINO (Perez-Garcia et al., Nature Machine Intelligence, 2025), `microsoft/ra
 3. The pretraining set of RAD-DINO holds all 112,120 images of NIH ChestX-ray14 (its README and the `training_images.csv` of the repository), the 25,596 official test images included, without their labels. The score on the test split is therefore not that of an encoder that never saw the test images; the cards state it. The v1 cards named these images in a note only, under the training data entry "the pretraining set of microsoft/rad-dino", so the board could not see them. The v2 cards (`tysirai/RAD-DINO@v2`, `tysirai/RAD-DINO-NIH-CXR@v2`: the files of v1, unchanged) list the five pretraining datasets, NIH ChestX-ray14 as `tysirai/NIH-ChestXray14-Cls`, so the chest X-ray board, which lists `RAD-DINO-NIH-CXR@v2` from snapshot `2026.2`, marks the overlap in its row (#402).
 4. Result on the official test split (`cxr/nih14@v1`, 25,596 images): mean AUROC 0.809 (95% bootstrap interval 0.805 to 0.813), on an NVIDIA A100. The grid of `C` is 0.00001 to 10; the first fit, on 0.001 to 10, chose 0.001, the edge of the grid, and scored 0.810 (0.806 to 0.813). The wider grid chose `C` = 0.0003 (mean AUROC on the held-out patients 0.843, against 0.842 at 0.001). On the chest X-ray board it ranks third of seven in snapshot `2026.3` (80.91, interval 80.20 to 81.53, resampling patients; the board run on an NVIDIA L4 gives the same mean AUROC): below CheXNet (0.850) and the TorchXRayVision ResNet-50 (0.817), above the two TorchXRayVision DenseNet-121 models (0.717 and 0.672), and above every zero-shot model of sections 5 to 7 (at most 0.696, CheXzero).
 
+## 9. Linear probes fitted on the official split
+
+Three encoders whose cards name no NIH ChestX-ray14 image in the pretraining data, each with one logistic regression per finding on its frozen features, as section 8. The recipes are `biomedclip-nih14-v1.yaml`, `dinov2-vitl-nih14-v1.yaml` and `vitl-in21k-nih14-v1.yaml` in `src/tysirai/packs/cxr/recipes/`.
+
+| Model | Pretraining | `C` | Mean AUROC, held-out patients | Mean AUROC, official test split | 95% interval |
+|---|---|---|---|---|---|
+| `tysirai/BiomedCLIP-NIH-CXR` | figures and captions of medical papers (PMC-15M) | 10 | 0.770 | 0.752 | [0.748, 0.757] |
+| `tysirai/DINOv2-ViT-L-NIH-CXR` | natural images, without labels (LVD-142M) | 0.001 | 0.778 | 0.751 | [0.747, 0.756] |
+| `tysirai/ViT-L-IN21k-NIH-CXR` | natural images with labels (ImageNet-21k, then ImageNet-1k) | 0.001 | 0.772 | 0.746 | [0.742, 0.751] |
+
+1. The heads are fitted on the 86,524 images of the official train_val split. `C` is chosen by the mean AUROC on 8,652 of them, drawn as whole patients, and never on the test split. The scores are those of `cxr/nih14@v1` (25,596 images, no failure); the bootstrap interval resamples images, so it is narrower than that of a board, which resamples patients.
+2. The three probes are close to each other, and we can observe that the medical encoder is not clearly better than the two encoders of natural images. By finding they differ more: BiomedCLIP is higher on cardiomegaly (0.843, against 0.779 and 0.786 for DINOv2 and ViT-L) and mass (0.748, against 0.699 and 0.695), and lower on hernia (0.792, against 0.895 and 0.885).
+3. The same BiomedCLIP encoder scores 0.605 zero-shot (section 5).
+4. For BiomedCLIP, a first grid that ended at 10 chose 10, its edge. The grid of the recipe goes to 1,000 and chooses 10 again.
+5. `scripts/cxr_probes.py` checks the fit and its run and writes the model folders. They hold the linear head only: the weights of the encoders come from their own repositories on the Hub, at a pinned commit.
+
 The ranking of these models on the board `cxr` is in [Chest X-ray results](results.md).
