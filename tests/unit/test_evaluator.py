@@ -1138,6 +1138,27 @@ def test_the_check_of_an_evaluation_that_can_run(
     assert check()["one batch"].status != "ok"
 
 
+def test_an_exported_file_has_its_own_run(env: dict[str, Any]) -> None:
+    before = run(env)
+    model = GraphModel(GRAPH)
+    model.executor.stand_ins["reader"] = lambda values: values.update(
+        {"reader:labels": ["CAT"] * len(values["images"])}
+    )
+    model.export = {"format": "onnx", "sha256": "0" * 64, "engine": "onnxruntime 1.0"}
+    made = run({**env, "model": model}, device=None)  # the CPU, also where there is a GPU
+    assert made.id != before.id and not made.reused
+    assert {r["prediction"] for r in made.predictions("A")} == {"CAT"}
+    assert made.record["settings"]["device"] == "cpu"
+    assert made.record["settings"]["engine"] == "onnxruntime 1.0"
+    assert made.record["model"]["export"] == {"format": "onnx", "sha256": "0" * 64}
+    assert made.record["complexity"] is None  # it counts the network of the graph
+    assert run(env).id == before.id  # the original keeps its own run
+    limited = run({**env, "model": model}, limit=2, shard=(1, 2))
+    assert limited is None and run({**env, "model": model}, limit=2, shard=(2, 2)) is not None
+    with pytest.raises(EvaluationError, match="runs on the CPU"):
+        run({**env, "model": model}, device="cuda")
+
+
 @pytest.fixture
 def plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     """An installed distribution `acme-private` with a node and a metric."""

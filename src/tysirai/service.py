@@ -757,7 +757,7 @@ def evaluate(
 
     failed = (
         CardError, CatalogError, DataNotFoundError, EvaluationError, HostError,
-        IntegrityError, RunError, ScanError, OSError, RuntimeError, ValueError,
+        ImportError, IntegrityError, RunError, ScanError, OSError, RuntimeError, ValueError,
     )  # fmt: skip
     _check_bool("allow_withdrawn", allow_withdrawn)
     with (

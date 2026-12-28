@@ -49,7 +49,8 @@ failed; the [training guide](training.md) describes the statuses.
 A run is identified by a hash of:
 
 1. the model: the hash of its graph and of the bytes of its weights, so a changed weight gives a
-   new run, whatever name it was loaded under;
+   new run, whatever name it was loaded under; for an exported file, its SHA-256 too
+   ([Exporting a model](export.md), Section 6);
 2. the protocol: its name, version and content;
 3. the data: for each dataset of the protocol, the SHA-256 of its card, its version, its split,
    the variant that was read (a derived copy such as `crops-2021` is named in the run), and the

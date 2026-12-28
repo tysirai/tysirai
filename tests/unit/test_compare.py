@@ -138,6 +138,26 @@ def test_a_per_sample_metric_is_paired_on_the_common_samples(setup: Any) -> None
     assert by_patient["pairs"][0]["interval"] != pair["interval"]
 
 
+def test_runs_of_some_datasets_are_compared_on_those(setup: Any) -> None:
+    entry = {"dataset": "lab/A@v1", "split": "test"}
+    setup.protocol = _protocol(
+        ["mae"],
+        groups={"all": {"title": "All"}, "extra": {"title": "Extra", "average": False}},
+        datasets=[
+            {**entry, "name": "A", "group": "all"},
+            {**entry, "name": "B", "group": "all"},
+            {**entry, "name": "C", "group": "extra"},
+        ],
+    )
+    rows = [{"sample_id": f"s{i}", "prediction": float(i), "label": 0.0} for i in range(4)]
+    runs = [_run(r, rows, {"mae": 1.5}) for r in ("r0", "r1")]  # evaluate --datasets A
+    assert compare.compare_runs(runs, resamples=50)["datasets"] == ["A"]
+    for r in runs:
+        r.metrics = {"datasets": {"C": {"mae": 1.5}}}
+    with pytest.raises(compare.CompareError, match="no dataset"):
+        compare.compare_runs(runs, resamples=50)
+
+
 def test_runs_that_cannot_be_compared_are_refused(setup: Any) -> None:
     setup.protocol = _protocol(["mae"])
     rows = [{"sample_id": "a", "prediction": 1.0, "label": 1.0}]

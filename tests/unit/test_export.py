@@ -12,13 +12,16 @@ import pytest
 import torch
 from typer.testing import CliRunner
 
+from tysirai.api import load
 from tysirai.cli.main import app
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, Text
+from tysirai.eval import evaluator
+from tysirai.hosts.filesystem import FilesystemHost
 from tysirai.models.cards import make_card
-from tysirai.models.export import MANIFEST, ExportError, export, find_cut
+from tysirai.models.export import MANIFEST, ExportError, export, find_cut, load_export
 from tysirai.models.fidelity import make_fidelity_set
 
 pytest.importorskip("onnxscript")
@@ -225,3 +228,66 @@ def test_tflite_export_is_checked(tmp_path: Path) -> None:
     assert manifest["onnx"]["file"] == "model.onnx" and (tmp_path / "out" / "model.onnx").is_file()
     assert all(r["ok"] for r in manifest["check"]["outputs"])
     assert "onnx2tf" in manifest["tools"]
+
+
+@pytest.fixture
+def exported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The export of a model published on a host of the user configuration."""
+    root = tmp_path / "store"
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "config.yaml").write_text(
+        json.dumps({"hosts": [{"name": "lab", "kind": "filesystem", "root": root.as_posix()}]}),
+        encoding="utf-8",
+    )
+    FilesystemHost("lab", str(root)).publish(published(tmp_path), "tysirai/toy", "v1")
+    return export("tysirai/toy@v1", tmp_path / "out").folder
+
+
+def test_a_loaded_export_runs_the_file_between_the_python_nodes(exported: Path) -> None:
+    original = load("tysirai/toy@v1")
+    model = load_export(exported)
+    assert model.export is not None and model.export["format"] == "onnx"
+    assert model.card.name == "tysirai/toy" and model.provenance is not None
+    x = torch.randn(5, 16)
+    want = original(x=x)
+    with torch.no_grad():  # the network of the graph is not what runs
+        for weight in model.parameters():
+            weight.zero_()
+    model.executor.check_ports = True
+    got = model(x=x)
+    assert got["text:labels"] == want["text:labels"]
+    assert torch.allclose(got["cls:probs"], want["cls:probs"], atol=1e-5)
+
+
+def test_the_run_of_an_export_is_not_the_one_of_the_model(exported: Path) -> None:
+    original, model = load("tysirai/toy@v1"), load_export(exported)
+    identity = evaluator.model_identity(model)
+    assert identity == {**evaluator.model_identity(original), "export": model.export["sha256"]}
+    section = evaluator._model_section(model)
+    assert section["name"] == "tysirai/toy@v1 (onnx export)"  # no board selects this name
+    assert "engine" not in section["export"]
+    with pytest.raises(ValueError, match="no overrides"):
+        evaluator.load_model(f"file://{exported}", overrides={"head.num_classes": 3})
+
+
+def test_a_changed_export_is_refused(exported: Path) -> None:
+    file, manifest = exported / "model.onnx", exported / MANIFEST
+    original, text = file.read_bytes(), manifest.read_text(encoding="utf-8")
+    file.write_bytes(original + b"\0")
+    with pytest.raises(ExportError, match="SHA-256"):
+        load_export(exported)
+    file.write_bytes(original)
+
+    def changed(message: str, **fields: Any) -> None:
+        manifest.write_text(json.dumps({**json.loads(text), **fields}), encoding="utf-8")
+        with pytest.raises(ExportError, match=message):
+            load_export(exported)
+
+    source = json.loads(text)["provenance"]
+    changed("other files", provenance={**source, "files": {}})
+    changed("no published model", provenance=None)
+    changed("its network is not", network=["proj"])
+    changed("with a file beside it", file="../model.onnx")
+    changed("not a valid export manifest", input=None)
