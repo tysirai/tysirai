@@ -18,7 +18,9 @@ default (CVE-2025-32434).
 2. `check` scores the images of a fidelity set (`inputs.safetensors`, uint8 `(B, 3, H, W)`) with
    the original model: the preprocessing of open_clip on PIL images, `encode_image` and
    `encode_text`, then for each finding the softmax over its prompt pair, scaled by the logit
-   scale. It prints the largest difference with the expected outputs of our port.
+   scale. It prints the largest difference with the expected outputs of our port, and exits with
+   1 when it is above `ATOL` or the exported prompt embeddings differ from the model.
+   `.github/workflows/original.yml` runs it each week with the latest open_clip.
 
 The prompt pairs are ours: BiomedCLIP is trained on single labels ("this is a photo of "
 followed by a label in its README); a finding is scored by its pair, a positive and a negative
@@ -45,6 +47,8 @@ CHECKPOINT = "open_clip_pytorch_model.bin"
 SHA256 = "52cc993c5c5ff962bd0c60931874bc001e7e9b41666a385530f4a036294576be"
 TEMPLATE = "this is a photo of "
 CONTEXT = 256
+ATOL = 1e-5
+"""Largest difference of a probability: the tolerance of the card."""
 
 
 def prompt_pair(finding: str) -> list[str]:
@@ -118,6 +122,8 @@ def check(folder: str, exported: str, fidelity: str) -> None:
     same = torch.allclose(torch.tensor(stored["text"]), text, atol=1e-6)
     print(f"multilabel:probs: max abs difference {diff:.3g} over {len(images)} images")
     print("exported prompt embeddings match the model:", same)
+    if not (diff <= ATOL and same):  # NaN fails too
+        raise SystemExit(f"the port differs from the original by more than {ATOL}")
 
 
 if __name__ == "__main__":

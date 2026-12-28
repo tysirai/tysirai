@@ -204,7 +204,12 @@ def compare_runs(
     metric = metric or protocol.primary
     if metric not in protocol.metrics:
         raise CompareError([f"{metric} is not a metric of {protocol.ref}"])
-    averaged = [d.name for d in protocol.datasets if protocol.groups[d.group].average]
+    made = runs[0].metrics["datasets"]  # `evaluate --datasets` makes some of them only
+    averaged = [
+        d.name for d in protocol.datasets if protocol.groups[d.group].average and d.name in made
+    ]
+    if not averaged:
+        raise CompareError([f"the runs have no dataset that {protocol.ref} averages"])
     kind = build._statistic(protocol, metric)
     if kind is None:
         raise CompareError([f"{metric} has no per-sample values and no resampling: no pairing"])

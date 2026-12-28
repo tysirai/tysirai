@@ -1,0 +1,73 @@
+name: Original code
+
+# The chest X-ray ports against the original packages (#788): the published fidelity sets hold the
+# outputs of our ports, and the original code runs on the same images. The packages are the latest
+# of PyPI on purpose, so that a new version that changes an output is seen; the job has no secret
+# and only reads. The other comparisons need code that is not on PyPI and are run by hand
+# (docs/reference/fidelity.md, Section 5).
+on:
+  schedule:
+    - cron: "47 4 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/original.yml
+      - scripts/cxr_xrv_original.py
+      - scripts/cxr_biomedclip_original.py
+
+concurrency:
+  group: original-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  original:
+    name: ${{ matrix.model }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - model: XRV-DenseNet121-NIH-CXR
+            packages: torchxrayvision
+            weights: nih
+          - model: XRV-DenseNet121-All-CXR
+            packages: torchxrayvision
+            weights: all
+          - model: XRV-ResNet50-512-All-CXR
+            packages: torchxrayvision
+            weights: resnet50-res512-all
+          - model: BiomedCLIP-ZeroShot-CXR
+            packages: open_clip_torch transformers
+    env:
+      MODEL: ${{ matrix.model }}
+      PACKAGES: ${{ matrix.packages }}
+      WEIGHTS: ${{ matrix.weights }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.13"
+      - name: Install the original package
+        run: |
+          uv venv
+          uv pip install --torch-backend cpu $PACKAGES safetensors huggingface_hub
+          uv pip list
+      - name: Download the fidelity set
+        run: uv run --no-project hf download "tysirai/$MODEL" --revision v3 --include "fidelity/*" --local-dir model
+      - name: Compare with TorchXRayVision
+        if: matrix.packages == 'torchxrayvision'
+        run: |
+          mkdir weights
+          uv run --no-project python scripts/cxr_xrv_original.py check weights model/fidelity "$WEIGHTS"
+      - name: Compare with BiomedCLIP
+        if: matrix.packages != 'torchxrayvision'
+        run: |
+          uv run --no-project hf download microsoft/BiomedCLIP-PubMedBERT_256-vit_base_patch16_224 --revision 9f341de24bfb00180f1b847274256e9b65a3a32e --include "open_clip*" --local-dir original
+          uv run --no-project python scripts/cxr_biomedclip_original.py export original exported
+          uv run --no-project python scripts/cxr_biomedclip_original.py check original exported model/fidelity

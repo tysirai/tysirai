@@ -313,12 +313,24 @@ def test_a_batch_link_needs_one_reader_and_splittable_outputs() -> None:
     stream = StreamExecutor(chain({"policy": "BATCH", "max": 2, "timeout_ms": 1000}))
     with pytest.raises(ExecutionError, match="cannot be batched"):
         list(stream.run(mixed))  # float64 would be promoted: refused, not converted
-    stream = StreamExecutor(chain({"policy": "BATCH", "max": 2, "timeout_ms": 1000}))
-    with pytest.raises(ExecutionError, match="cannot be batched"):
-        list(stream.run([{"x": torch.zeros(0)}, {"x": torch.zeros(1, 3)}]))  # (0,) is not (0, 3)
     stream = StreamExecutor(chain({"policy": "BATCH", "max": 4}, "streamtest.Total@1"))
     with pytest.raises(ExecutionError, match="cannot be split back per item"):
         list(stream.run(items(8)))
+
+
+def test_items_of_several_shapes_run_in_groups_and_keep_their_order() -> None:
+    policy = {"policy": "BATCH", "max": 6, "timeout_ms": 5000}
+    shapes = [(1, 3), (2, 4), (1, 3), (0,), (3, 4), (2, 3)]  # an empty item of another shape too
+    inputs = [{"x": torch.full(shape, float(i))} for i, shape in enumerate(shapes * 2)]
+    for g in (chain(policy), joined("streamtest.Affine@1", policy | {"policy": "FIFO"})):
+        stream = StreamExecutor(g, edges={"p:y": EdgeSpec(**policy)})
+        got = list(stream.run_indexed(inputs))
+        eager = Executor(g)
+        assert [seq for seq, _ in got] == list(range(12))
+        for (_, out), item in zip(got, inputs, strict=True):
+            assert torch.equal(out["out"], eager(**item)["out"])
+        stats = stream.batched()["p:y"]
+        assert (stats["batches"], stats["groups"]) == (2, 6)  # (N, 3), (N, 4) and (0,)
 
 
 def test_a_batch_is_given_at_max_items_or_at_the_timeout() -> None:
@@ -743,7 +755,7 @@ def test_a_dropped_item_still_reads_the_other_joined_links() -> None:
     for link in (x, a, b):
         link.close()  # frees a stuck worker
     assert got and got[0] is not None, "item 0 of `b` was never read: the source is stuck"
-    assert got[0][0] == [1]
+    assert [seqs for seqs, _, _ in got[0]] == [[1]]
 
 
 def test_closing_the_run_closes_the_indexed_run_at_once(monkeypatch: pytest.MonkeyPatch) -> None:

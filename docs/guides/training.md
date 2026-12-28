@@ -339,6 +339,7 @@ tysirai evaluate-checkpoints runs/crnn --protocol lab/str-val@v1 --every 2 --dev
 1. Several GPUs run data parallel (DDP) or sharded with FSDP2 (Section 3.1.1). Several machines were checked only as two accelerate nodes on one machine (Section 3.1.2): runs on separate hosts are untested.
 2. Augmentation in the recipe changes the image only: the transforms get no boxes, masks or keypoints, since the trainer reads none.
 3. Validation during training scores classes and single values only; for other tasks (text, detection), evaluate the checkpoints (Section 3.4) or the final model (`file://<out>/model`).
+4. The images of the next batch are read, decoded, resized and augmented in one thread while the step runs, and the run says `data: the next batch is read ahead`. The order of the rows and the augmentation of a row depend on the seed, the row and the epoch only, so the result is the same as a reading in the loop, and a part read ahead before a stop is read again at the resume. The reading stays in the loop, and the run says `data: read in the loop` with the reason, with `augment.transforms` (they draw from the generator of torch, which the step also uses), with a transform of the dataset (`with_transform`), and with the feature cache. There are no worker processes yet: when one thread cannot read a batch in the time of a step, the GPU still waits.
 
 ## 5. Training record on the Hub
 

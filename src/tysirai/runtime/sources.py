@@ -1,10 +1,11 @@
 """Source nodes of pipelines (`tysirai.runtime.pipeline`).
 
-`io.Video@2` reads a video file or a camera; `io.Video@1`, as released in 0.1.1, differs only
-for a camera, whose rate it gives as 30 without reading it. Their items are `images` (`1, 3,
-H, W` uint8 RGB, a graph input of type `image`), `frames` (the index of the frame in the
-video, type `frame_index`), and, for sinks only, `time` (seconds) and `index` (the same index
-as a number).
+`io.Video@3` reads a video file or a camera and gives each frame its real time; `io.Video@2`
+gives the index over the declared frame rate instead; `io.Video@1`, as released in 0.1.1,
+differs from `@2` only for a camera, whose rate it gives as 30 without reading it. Their items
+are `images` (`1, 3, H, W` uint8 RGB, a graph input of type `image`), `frames` (the index of the
+frame in the video, type `frame_index`), and, for sinks only, `time` (seconds) and `index` (the
+same index as a number).
 
 Built on: OpenCV through `tysirai.data.readers.video`, torch.
 """
@@ -20,8 +21,10 @@ import torch
 from tysirai.data.readers.video import read_video, redact
 from tysirai.runtime.pipeline import register_source
 
-__all__ = ["Video", "Video1"]
+__all__ = ["Video", "Video1", "Video3"]
 
+FRAMES = 7
+"""`cv2.CAP_PROP_FRAME_COUNT`, without the import of OpenCV."""
 SHORT = 0.02
 """The part of the announced frames that a whole file may miss: some containers give an estimate
 (the duration times the rate)."""
@@ -111,7 +114,7 @@ class Video:
 
     def _items(self, source: Any) -> Generator[dict[str, Any]]:
         self.ended, self.note = None, ""
-        frames = read_video(source, every=self.every)
+        frames = read_video(source, every=self.every, **self._times(source))
         try:
             n = 0
             while self.limit is None or n < self.limit:  # never asks for a frame past the limit
@@ -130,6 +133,10 @@ class Video:
             self.ended = "limit"
         finally:
             frames.close()  # releases the camera
+
+    def _times(self, source: Any) -> dict[str, str]:
+        """What the reader takes as the time of a frame."""
+        return {}
 
     def _end(self, read: int, announced: int) -> None:
         """Record why the source gave no frame after `read` ones. A `camera` that announces a
@@ -168,3 +175,23 @@ class Video1(Video):
 
     def __iter__(self) -> Generator[dict[str, Any]]:
         yield from self._items(self.target)
+
+
+@register_source("io.Video@3")
+class Video3(Video):
+    """`io.Video@2` with the real time of each frame: its timestamp in a file, and for a camera
+    the seconds since its first frame, on the clock of the machine, when the frame is read."""
+
+    name: ClassVar[str] = "io.Video@3"
+
+    @property
+    def times(self) -> str:
+        """Where the times come from, for the header of the logs."""
+        if self.rate is None:
+            self._open()
+        return self._times(self.capture)["times"]
+
+    def _times(self, source: Any) -> dict[str, str]:
+        # a `camera` that announces a number of frames is a file given by its address
+        announced = 0 if self.file or not hasattr(source, "get") else source.get(FRAMES)
+        return {"times": "timestamps" if self.file or announced > 0 else "clock"}

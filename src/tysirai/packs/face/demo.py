@@ -8,7 +8,8 @@
 3. `face.DemoLog@1` writes one JSON line per face: `frame`, `time`, `track`, `box`, `score`,
    `age` (null below `min_quality` or when the model gives no number), `quality` and, once a
    gallery is set, `identity` (a name or null), `similarity` and `gallery` (its number).
-4. `face.DemoVideo@1` draws the same faces on the frames, as an MP4 video.
+4. `face.DemoVideo@1` draws the same faces on the frames, as an MP4 video; `face.DemoVideo@2`
+   puts each frame at its time, as `io.VideoWriter@2`.
 
 Built on: tysirai.build, OpenCV, torch.
 """
@@ -26,12 +27,13 @@ import torch
 from tysirai.core.compose import SEP
 from tysirai.core.schema.graph import load_document
 from tysirai.runtime.pipeline import RunContext, register_command, register_sink
-from tysirai.runtime.sinks import JSONL, VideoWriter, annotate
+from tysirai.runtime.sinks import JSONL, VideoWriter, VideoWriter2, annotate
 
 __all__ = [
     "GALLERY_STACK",
     "DemoLog",
     "DemoVideo",
+    "DemoVideo2",
     "Enrolment",
     "check_detector",
     "check_embed",
@@ -338,6 +340,13 @@ class DemoVideo(_Faces, VideoWriter):
             return None
         rows = face_rows(values, self.names, self.min_quality)
         return annotate(values["images"], [r["box"] for r in rows], [label(r) for r in rows])
+
+
+@register_sink("face.DemoVideo@2")
+class DemoVideo2(DemoVideo, VideoWriter2):
+    """`face.DemoVideo@1` with each frame at its time, as `io.VideoWriter@2`."""
+
+    name = "face.DemoVideo@2"
 
 
 def label(row: dict[str, Any]) -> str:

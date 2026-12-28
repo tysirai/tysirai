@@ -1037,25 +1037,138 @@ def test_set_takes_a_value_with_spaces() -> None:
     assert (node.mean, node.title) == ([0.5, 0.25], "two words")
 
 
-@pytest.mark.parametrize("suffix", ["mp4", "mkv"])
-def test_a_whole_file_with_a_variable_rate_is_not_called_cut(tmp_path: Path, suffix: str) -> None:
+def _video(path: Path, times: list[float]) -> Path:
+    """A video whose frame `i` is shown at `times[i]` seconds."""
     from fractions import Fraction
 
     av = pytest.importorskip("av")
-    pytest.importorskip("cv2")
-    from tysirai.runtime.sources import Video
-
-    path = tmp_path / f"phone.{suffix}"
     with av.open(str(path), "w") as out:
         stream = out.add_stream("mpeg4", rate=30)
         codec = stream.codec_context
         codec.width, codec.height, codec.pix_fmt = 64, 48, "yuv420p"
         stream.time_base = codec.time_base = Fraction(1, 1000)
-        for at in [i / 30 for i in range(60)] + [2 + i / 10 for i in range(40)]:
-            image = torch.zeros((48, 64, 3), dtype=torch.uint8).numpy()
+        for i, at in enumerate(times):
+            image = torch.full((48, 64, 3), i, dtype=torch.uint8).numpy()
             frame = av.VideoFrame.from_ndarray(image, format="bgr24")
             frame.pts, frame.time_base = round(at * 1000), Fraction(1, 1000)
             out.mux(stream.encode(frame))
         out.mux(stream.encode())
-    video = Video(path=path)  # the header of the MKV announces 6 s at 30, 180 frames
+    return path
+
+
+@pytest.mark.parametrize("suffix", ["mp4", "mkv"])
+def test_io_video_3_gives_the_timestamps_of_a_file(tmp_path: Path, suffix: str) -> None:
+    from tysirai.runtime.sources import Video3
+
+    pytest.importorskip("cv2")
+    varies = [i / 30 for i in range(30)] + [1 + i / 10 for i in range(20)]  # 30, then 10 a second
+    source = Video3(path=_video(tmp_path / f"varies.{suffix}", varies))
+    assert source.times == "timestamps"
+    assert [i["time"] for i in source] == pytest.approx(varies, abs=1e-3)
+    kept = [i["time"] for i in Video3(path=source.target, every=7)]
+    assert kept == pytest.approx(varies[::7], abs=1e-3)
+    assert source.ended == "end of file" and not source.note  # the MKV announces 90 frames
+
+
+def test_io_video_3_gives_the_times_of_io_video_2_at_a_constant_rate(tmp_path: Path) -> None:
+    from tysirai.runtime.sources import Video, Video3
+
+    cv2 = pytest.importorskip("cv2")
+    even = tmp_path / "even.mp4"
+    writer = cv2.VideoWriter(str(even), cv2.VideoWriter.fourcc(*"mp4v"), 25, (64, 48))
+    for _ in range(30):
+        writer.write(torch.zeros((48, 64, 3), dtype=torch.uint8).numpy())
+    writer.release()
+    old = [i["time"] for i in Video(path=even)]
+    assert [i["time"] for i in Video3(path=even)] == pytest.approx(old, abs=1e-3)
+
+
+def test_io_video_3_reads_the_clock_for_a_camera(
+    monkeypatch: pytest.MonkeyPatch, camera: None
+) -> None:
+    from tysirai.data.readers import video as reader
+    from tysirai.runtime.sources import Video, Video3
+
+    ticks = iter([100.0, 100.2, 100.4])  # 5 frames a second; the camera declares 25
+    monkeypatch.setattr(reader, "clock", type("Clock", (), {"monotonic": lambda: next(ticks)}))
+    source = Video3(camera=0)
+    assert source.times == "clock" and source.fps == 25.0
+    assert [i["time"] for i in source] == pytest.approx([0.0, 0.2, 0.4])
+    assert [i["time"] for i in Video(camera=0)] == pytest.approx([0.0, 0.04, 0.08])
+    both = pipeline.Zip({"a": Video3(camera=0), "b": Video(camera=0)})
+    assert both.times == {"a": "clock"}  # `b` declares none: the frame rate
+
+
+def test_a_file_without_good_timestamps_takes_the_frame_rate() -> None:
+    cv2 = pytest.importorskip("cv2")
+    from tysirai.data.readers.video import read_video
+
+    class Zeros(FakeCamera):
+        def get(self, prop: int) -> float:
+            return self.rate if prop == cv2.CAP_PROP_FPS else 0.0
+
+    found = [f.time for f in read_video(Zeros(0), times="timestamps")]
+    assert found == pytest.approx([0.0, 0.04, 0.08])
+    with pytest.raises(ValueError, match="unknown times"):
+        next(read_video(Zeros(0), times="later"))
+
+
+def test_a_video_places_each_frame_at_its_time(tmp_path: Path) -> None:
+    from tysirai.runtime.sinks import VideoWriter2
+
+    def order(times: list[float | None]) -> list[int]:
+        sink, put = VideoWriter2(str(tmp_path / "x.mp4"), fps=10), []
+        sink._write = lambda frame: put.append(int(frame.max()))  # type: ignore[method-assign]
+        for i, at in enumerate(times, 1):
+            image = torch.full((1, 3, 4, 4), i, dtype=torch.uint8)
+            sink.write({"images": image}, {} if at is None else {"time": at})
+        sink.close()
+        return put
+
+    assert order([0.0, 0.1, 0.2]) == [1, 2, 3]
+    assert order([0.0, 0.3, 0.4]) == [1, 1, 1, 2, 3]  # skipped frames: the one before stays
+    assert order([0.2, 0.3]) == [1, 1, 1, 2]  # the first frames were skipped
+    assert order([0.0, 0.1, 0.12, 0.2]) == [1, 3, 4]  # two frames for one place: the later one
+    assert order([None, None, None]) == [1, 2, 3]  # a source without times
+    assert order([]) == []
+
+
+def test_a_stream_that_skips_frames_writes_a_video_as_long_as_its_source(tmp_path: Path) -> None:
+    cv2 = pytest.importorskip("cv2")
+    source = _video(tmp_path / "in.mp4", [i / 25 for i in range(50)])
+
+    class Slow(Mean):
+        def forward(self, **inputs: Any) -> dict[str, Any]:
+            time.sleep(0.15)
+            return super().forward(**inputs)
+
+    register_node("pipetest.SlowMean@1")(Slow)
+    log, out = tmp_path / "log.jsonl", tmp_path / "out.mp4"
+    d = video_doc(log, path=str(source))
+    d["nodes"]["video"]["type"] = "io.Video@3"
+    d["nodes"]["mean"]["type"] = "pipetest.SlowMean@1"
+    d["nodes"]["log"]["args"]["header"] = True
+    d["nodes"]["log"]["inputs"]["time"] = "video:time"
+    d["nodes"]["out"] = {
+        "type": "io.VideoWriter@2", "args": {"path": str(out)},
+        "inputs": {"images": "video:images"},
+    }  # fmt: skip
+    counts = pipeline.run(d, device="cpu", stream=True)
+    assert counts["skipped"] > 0
+    header, *rows = [json.loads(x) for x in log.read_text(encoding="utf-8").splitlines()]
+    assert header["time"] == "timestamps"
+    capture = cv2.VideoCapture(str(out))
+    frames, rate = capture.get(cv2.CAP_PROP_FRAME_COUNT), capture.get(cv2.CAP_PROP_FPS)
+    capture.release()
+    assert frames == round(rows[-1]["time"] * rate) + 1 and rate == pytest.approx(25, rel=0.02)
+    assert abs(frames - 50) <= 1  # the last frame is never skipped
+
+
+@pytest.mark.parametrize("suffix", ["mp4", "mkv"])
+def test_a_whole_file_with_a_variable_rate_is_not_called_cut(tmp_path: Path, suffix: str) -> None:
+    from tysirai.runtime.sources import Video
+
+    pytest.importorskip("cv2")
+    times = [i / 30 for i in range(60)] + [2 + i / 10 for i in range(40)]
+    video = Video(path=_video(tmp_path / f"phone.{suffix}", times))  # the MKV announces 180
     assert len(list(video)) == 100 and video.ended == "end of file" and not video.note

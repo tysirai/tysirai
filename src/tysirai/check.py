@@ -224,7 +224,6 @@ def check_evaluation(
     overrides: Mapping[str, Any] | None = None,
 ) -> list[Check]:
     """The checks of `tysirai evaluate NAME --protocol PROTOCOL`."""
-    from tysirai.api import load
     from tysirai.catalog.scanner import Registry
     from tysirai.eval import evaluator
     from tysirai.eval.protocol import load_protocol
@@ -247,7 +246,10 @@ def check_evaluation(
             elif problems is not None:
                 checks.ok("protocol", f"{plan.ref} fits the cards of its datasets")
             there = _data(checks, [(e.dataset, s) for e in plan.datasets for s in e.splits])
-        model = checks.make("model", lambda: load(name, trust_code=trust_code, overrides=overrides))
+        model = checks.make(
+            "model",
+            lambda: evaluator.load_model(name, trust_code=trust_code, overrides=overrides),
+        )
         if model is not None:
             checks.ok("model", model.loaded_from or name)
         if model is None or not there or checks.failed("protocol"):

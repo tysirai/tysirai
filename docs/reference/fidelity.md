@@ -75,3 +75,23 @@ the core or of a node that changes an output of a published model fails it.
    none), the models that load a gated repository.
 2. Locally it runs with `TYSIRAI_ZOO=1 pytest tests/zoo`; without the variable it is skipped,
    so the other test jobs do not download the models.
+
+## 5. Against the original code
+
+A passed check says that the model has not changed since its fidelity set was made. The sets of
+the STR models converted from an original release hold the outputs of the original code
+(`scripts/str_models.py`, stage `reference`), so the check also compares them with it. The other
+sets hold the outputs of our port. For these the comparison is a separate step: the original
+code runs on the inputs of the set, and its outputs are compared with the expected ones.
+
+| Models | Script | Run | Largest difference |
+|---|---|---|---|
+| `XRV-DenseNet121-NIH-CXR@v3`, `XRV-DenseNet121-All-CXR@v3`, `XRV-ResNet50-512-All-CXR@v3` | `scripts/cxr_xrv_original.py` | each week | 6e-8 of a probability, torchxrayvision 1.5.7, 8 images |
+| `BiomedCLIP-ZeroShot-CXR@v3` | `scripts/cxr_biomedclip_original.py` | each week | 1.8e-6 of a probability, open_clip 2.23.0 and 4.3.0, 8 images |
+| CheXzero | `scripts/cxr_chexzero_original.py` | by hand | [Chest X-ray](../packs/cxr/index.md) |
+| MiVOLO v2 | `scripts/age_mivolo_original.py` | by hand | [Age models](../packs/age/index.md) |
+
+`.github/workflows/original.yml` runs the weekly ones, with the latest versions of the original
+packages, and fails above 1e-5, the tolerance of the cards. The zoo test checks the port on the
+same fidelity sets. The others need code that is not on PyPI. A model that is not named here has its comparison, if
+one was made, on the page of its pack.

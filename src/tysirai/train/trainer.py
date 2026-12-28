@@ -63,6 +63,7 @@ import types
 import zipfile
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -399,7 +400,6 @@ def _train(
     attempt.begin(step)
     end = total if stop_after is None else min(total, step + stop_after)
     model.train()
-    order_epoch, order = -1, torch.empty(0, dtype=torch.long)
     share = device_batch * micro  # rows of a step for one process
     # bce counts some labels of a row and not others, so its parts are weighted by their
     # counted labels (losses.counted). The column is read alone, without the images, unless
@@ -422,15 +422,68 @@ def _train(
             say(f"MLflow: {redact_text(str(exc))}; training goes on without the curves")
     failed = stopping = False
     unchecked = kind == "cross_entropy"
+    orders: dict[int, torch.Tensor] = {}
+
+    def rows_of(at: int) -> tuple[int, torch.Tensor, list[int]]:
+        """The epoch of step `at`, the rows of the step, and those of this process. They depend
+        on the seed and the epoch only, so a batch can be read before its step."""
+        epoch, index = divmod(at, batches_per_epoch)
+        if epoch not in orders:
+            orders.clear()  # this epoch and the next one at most
+            generator = torch.Generator().manual_seed(recipe.seed + epoch)
+            orders[epoch] = torch.randperm(len(rows), generator=generator)
+        picked = orders[epoch][index * recipe.batch_size : (index + 1) * recipe.batch_size]
+        return epoch, picked, picked[rank * share : (rank + 1) * share].tolist()
+
+    def read_part(at: int, start: int) -> tuple[Any, Any]:
+        """The rows of part `start` of step `at`, and its images on the CPU."""
+        epoch, _, mine = rows_of(at)
+        few = mine[start : start + device_batch]
+        batch = rows[few]
+        if features is not None:
+            return batch, None
+        return batch, _images(
+            batch[recipe.data.media],
+            recipe,
+            inner,
+            input_name,
+            few,
+            epoch,
+            names=batch.get("sample_id"),
+        )
+
+    # one part read ahead in a thread while the step runs (#820), where that is safe:
+    # augment.transforms seeds the global generator of torch, which the step also draws from,
+    # and a transform of the dataset runs code of the user
+    in_loop: str | None = (
+        "the feature cache is read instead" if features is not None
+        else "augment.transforms draws from the generator of torch" if (
+            recipe.data.augment is not None and recipe.data.augment.transforms
+        )
+        else "the rows have a transform of the dataset" if custom
+        else None
+    )  # fmt: skip
+    if features is None:
+        say(
+            f"data: {'read in the loop, ' + in_loop if in_loop else 'the next batch is read ahead'}"
+        )
+    reader = ThreadPoolExecutor(max_workers=1) if in_loop is None else None
+    ahead: dict[tuple[int, int], Future[tuple[Any, Any]]] = {}
+
+    def next_part(at: int, start: int) -> tuple[Any, Any]:
+        """Part `start` of step `at`, read ahead or now; then the next part is asked for."""
+        if reader is None:
+            return read_part(at, start)
+        found = ahead.pop((at, start), None) or reader.submit(read_part, at, start)
+        nxt = (at, start + device_batch) if start + device_batch < share else (at + 1, 0)
+        if nxt[0] < end:
+            ahead[nxt] = reader.submit(read_part, *nxt)
+        return found.result()
+
     try:
         with opened as lines, kept_signals() as asked:
             while step < end:
-                epoch, index = divmod(step, batches_per_epoch)
-                if epoch != order_epoch:
-                    generator = torch.Generator().manual_seed(recipe.seed + epoch)
-                    order_epoch, order = epoch, torch.randperm(len(rows), generator=generator)
-                picked = order[index * recipe.batch_size : (index + 1) * recipe.batch_size]
-                mine = picked[rank * share : (rank + 1) * share].tolist()
+                _, picked, mine = rows_of(step)
                 if kind == "bce":  # every process knows the whole step: no exchange needed
                     step_labels = (
                         [labels[i] for i in picked.tolist()]
@@ -441,20 +494,9 @@ def _train(
                 total_loss = torch.zeros((), device=accelerator.device)
                 for start in range(0, share, device_batch):
                     few = mine[start : start + device_batch]
-                    batch = rows[few]
+                    batch, cpu_images = next_part(step, start)
                     if features is None:
-                        images = _to(
-                            _images(
-                                batch[recipe.data.media],
-                                recipe,
-                                inner,
-                                input_name,
-                                few,
-                                epoch,
-                                names=batch.get("sample_id"),
-                            ),
-                            accelerator.device,
-                        )
+                        images = _to(cpu_images, accelerator.device)
                     else:  # the outputs of the frozen nodes, read from the cache
                         images = {r: t[few].to(accelerator.device) for r, t in features.items()}
                     last_part = start + device_batch >= share
@@ -595,6 +637,8 @@ def _train(
         failed = True
         raise
     finally:  # the selection and the model are part of the run: a failure there is FAILED
+        if reader is not None:  # a part read ahead after a stop is dropped: the resume reads it
+            reader.shutdown(cancel_futures=True)
         if tracker is not None:
             tracker.end("FAILED" if failed else "FINISHED")
 

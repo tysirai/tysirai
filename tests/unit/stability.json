@@ -38,6 +38,13 @@
   "data list": [
    "--json"
   ],
+  "data make": [
+   "--from",
+   "--json",
+   "--out",
+   "--variant",
+   "name"
+  ],
   "data overlap": [
    "--control",
    "--json",
@@ -412,6 +419,12 @@
    "*runs"
   ],
   "data_list": [],
+  "data_make": [
+   "name",
+   "source",
+   "out",
+   "variant"
+  ],
   "data_overlap": [
    "left",
    "right",
