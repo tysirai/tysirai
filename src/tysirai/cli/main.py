@@ -559,6 +559,17 @@ def _overrides(set_args: list[str] | None) -> dict[str, Any]:
     return overrides
 
 
+def _shard(shard: str | None) -> tuple[int, int] | None:
+    """`--shard I/N` as `(I, N)`."""
+    if shard is None:
+        return None
+    given = re.fullmatch(r"([0-9]+)/([0-9]+)", shard)  # ASCII digits: int() takes them all
+    if given is None:
+        errors.print(f"[bold red]error[/]: --shard {escape(shard)}: expected I/N, e.g. 2/4")
+        raise typer.Exit(2)
+    return int(given[1]), int(given[2])
+
+
 @app.command("evaluate")
 def evaluate_command(
     name: Annotated[str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1.")],
@@ -607,13 +618,7 @@ def evaluate_command(
     """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
     say = None if as_json else (lambda message: console.print(escape(message)))
     overrides = _overrides(set_args)
-    part = None
-    if shard is not None:
-        given = re.fullmatch(r"([0-9]+)/([0-9]+)", shard)  # ASCII digits: int() takes them all
-        if given is None:
-            errors.print(f"[bold red]error[/]: --shard {escape(shard)}: expected I/N, e.g. 2/4")
-            raise typer.Exit(2)
-        part = (int(given[1]), int(given[2]))
+    part = _shard(shard)
     names = [d.strip() for d in datasets.split(",") if d.strip()] if datasets else None
     try:
         if check:  # the same for every shard
@@ -708,6 +713,45 @@ def evaluate_checkpoints_command(
         shown = ["-" if found[n] is None else f"{found[n]:.4f}" for n in names]
         table.add_row(str(row["step"]), *shown, row["run"])
     console.print(table)
+
+
+@app.command("sample")
+def sample_command(
+    name: Annotated[str, typer.Argument(help="Generative model, e.g. file://runs/flow/model.")],
+    out: Annotated[Path, typer.Option("--out", help="Folder of the samples.")],
+    n: Annotated[int, typer.Option("--n", "-n", help="Samples to draw.")],
+    first_seed: Annotated[int, typer.Option(help="Seed of the first sample; one per sample.")] = 0,
+    solver: Annotated[
+        str | None,
+        typer.Option(help="euler (flow_matching) or ancestral (ddpm); default: the one that fits."),
+    ] = None,
+    steps: Annotated[int, typer.Option(help="Steps of the solver.")] = 50,
+    batch_size: Annotated[int, typer.Option(help="Samples per batch, at most 128.")] = 64,
+    device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, ...")] = None,
+    resume: Annotated[bool, typer.Option("--resume", help="Keep the finished parts.")] = False,
+    shard: Annotated[
+        str | None,
+        typer.Option(help="Draw shard I of N, e.g. 2/4 (one per GPU), into the same folder."),
+    ] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Draw samples from a generative model, one seed per sample."""
+    say = None if as_json else (lambda message: console.print(escape(message)))
+    try:
+        result = service.sample(
+            name, out, n=n, first_seed=first_seed, solver=solver, steps=steps,
+            batch_size=batch_size, device=device, resume=resume, shard=_shard(shard),
+            trust_code=trust_code, progress=say,
+        )  # fmt: skip
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    console.print(f"{result['done']} of {result['parts']} parts in {escape(result['path'])}")
 
 
 @app.command("benchmark-latency")

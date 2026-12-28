@@ -14,7 +14,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [accelerate](https://github.com/huggingface/accelerate) | Apache; Apache Software License | vlm, train |
 | [ai-edge-litert](https://developers.google.com/edge/litert) | Apache Software License | tflite |
 | [av](https://pyav.basswood.io) | BSD-3-Clause | video |
-| [datasets](https://github.com/huggingface/datasets) | Apache 2.0; Apache Software License | train, data, ui |
+| [datasets](https://github.com/huggingface/datasets) | Apache 2.0; Apache Software License | train, data, ui, generate |
 | [diffusers](https://github.com/huggingface/diffusers) | Apache 2.0 License; Apache Software License | generate |
 | [fastapi](https://github.com/fastapi/fastapi) | MIT | api, ui |
 | [fiftyone](https://github.com/voxel51/fiftyone) | Apache; Apache Software License | ui |
@@ -35,7 +35,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [packaging](https://github.com/pypa/packaging) | Apache-2.0 OR BSD-2-Clause | core |
 | [peft](https://github.com/huggingface/peft) | Apache; Apache Software License | peft |
 | [picklescan](https://github.com/mmaitre314/picklescan) | MIT License | core |
-| [pillow](https://python-pillow.org) | MIT-CMU | vision, seg, matlab, cxr, video, vlm, train, data, mcp |
+| [pillow](https://python-pillow.org) | MIT-CMU | vision, seg, matlab, cxr, video, vlm, train, data, mcp, generate |
 | [platformdirs](https://github.com/tox-dev/platformdirs) | MIT | core |
 | [pre_commit](https://github.com/pre-commit/pre-commit) | MIT | dev |
 | [pydantic](https://github.com/pydantic/pydantic) | MIT | core |

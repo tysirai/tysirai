@@ -49,6 +49,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "benchmark_latency": (),
     "export": ("out",),
     "train": ("recipe", "out"),
+    "sample": ("out",),
     "run": ("pipeline",),
     "run_image": ("image",),
     "doctor": ("stack",),
@@ -69,7 +70,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "evaluate_checkpoints": ("out",),
 }
 """The service functions run as jobs, with the arguments that are paths (a path or a list)."""
-PROGRESS = ("evaluate", "export", "train", "sweep", "evaluate_checkpoints")
+PROGRESS = ("evaluate", "export", "train", "sample", "sweep", "evaluate_checkpoints")
 """The functions that take a `progress` callback; their lines go to the log."""
 MAX_WAITING = 16
 """Jobs queued or running at once; `start` refuses more."""
@@ -415,7 +416,7 @@ def work(folder: Path) -> None:
                     args["progress"] = lambda line: print(line, flush=True)
                 if _streaming(job):
                     args["commands"] = _follow(folder / "commands.txt")
-                if kind == "evaluate" and isinstance(args.get("shard"), list):
+                if kind in ("evaluate", "sample") and isinstance(args.get("shard"), list):
                     args["shard"] = tuple(args["shard"])
                 result = getattr(service, kind)(**args)
             except service.ServiceError as exc:

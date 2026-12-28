@@ -133,7 +133,7 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
 3. A wrong request gives 400, an unknown run, board or item 404, and a failure 500; the
    answer has `error`, the message of the command line, and `problems`.
 4. Paths in a request (`validate`, `describe`, `render`) are paths on the machine of the server.
-5. The long commands (evaluate, benchmark-latency, export, train, run, doctor, the `models`
+5. The long commands (evaluate, benchmark-latency, export, train, sample, run, doctor, the `models`
    commands, data scan, data overlap, data make, runs merge, runs score, catalog refresh, leaderboard build, report,
    compare, score, sweep, evaluate-checkpoints) are jobs:
 

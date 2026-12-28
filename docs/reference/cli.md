@@ -30,6 +30,7 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | `tysirai catalog status` | Show the catalog setting, the version in use and the latest version. | [Datasets](../guides/data.md) |
 | `tysirai catalog refresh` | Fetch the latest version of the catalog (or the pinned one) and use it. | [Datasets](../guides/data.md) |
 | `tysirai evaluate MODEL --protocol P` | Evaluate a model on a protocol; the run is written to the run store, or reused. `--shard I/N` makes one shard of the run, for one GPU each. `--check` only checks that the evaluation can run. | [Evaluation and runs](../guides/evaluation.md) |
+| `tysirai sample MODEL --n N --out FOLDER` | Draw N samples from a generative model, one seed per sample; `--first-seed`, `--solver`, `--steps`, `--resume`, `--shard I/N`. | [Training](../guides/training.md) |
 | `tysirai benchmark-latency MODEL` | Time a model on a text or image classification protocol, `--batch-size` images per call; print its latency, throughput and peak memory as JSON. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs list` | List the runs of the run store; `--dataset`, `--model` and `--protocol` keep those that used a name, with or without its version, and `--outdated` those with a dataset card that changed since. | [Evaluation and runs](../guides/evaluation.md) |
 | `tysirai runs score RUN METRIC...` | Score a stored run again from its predictions with other metrics of its protocol family, such as `ece` and `brier`, and print JSON; the model does not run. | [Metrics](metrics.md) |

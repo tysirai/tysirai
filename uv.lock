@@ -7694,7 +7694,9 @@ face = [
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and extra == 'extra-7-tysirai-face') or (extra == 'extra-7-tysirai-face' and extra == 'extra-7-tysirai-ui')" },
 ]
 generate = [
+    { name = "datasets" },
     { name = "diffusers" },
+    { name = "pillow" },
 ]
 matlab = [
     { name = "h5py" },
@@ -7791,6 +7793,7 @@ requires-dist = [
     { name = "ai-edge-litert", marker = "extra == 'tflite'", specifier = ">=2.1" },
     { name = "av", marker = "extra == 'video'", specifier = ">=14" },
     { name = "datasets", marker = "extra == 'data'", specifier = ">=5.0.1" },
+    { name = "datasets", marker = "extra == 'generate'", specifier = ">=5.0.1" },
     { name = "datasets", marker = "extra == 'train'", specifier = ">=5.0.1" },
     { name = "datasets", marker = "extra == 'ui'", specifier = ">=5.0.1" },
     { name = "diffusers", marker = "extra == 'generate'", specifier = ">=0.43" },
@@ -7820,6 +7823,7 @@ requires-dist = [
     { name = "picklescan", specifier = ">=1.0.4" },
     { name = "pillow", marker = "extra == 'cxr'", specifier = ">=13.0" },
     { name = "pillow", marker = "extra == 'data'", specifier = ">=13.0" },
+    { name = "pillow", marker = "extra == 'generate'", specifier = ">=13.0" },
     { name = "pillow", marker = "extra == 'matlab'", specifier = ">=13.0" },
     { name = "pillow", marker = "extra == 'mcp'", specifier = ">=13.0" },
     { name = "pillow", marker = "extra == 'seg'", specifier = ">=13.0" },

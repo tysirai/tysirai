@@ -25,6 +25,7 @@ Built on: the host backends (`tysirai.hosts`) and `GraphModel.from_pretrained`.
 
 from __future__ import annotations
 
+import json
 import re
 import warnings
 from collections.abc import Mapping, Sequence
@@ -107,6 +108,8 @@ def load(
     )
     model.loaded_from = pinned
     model.card = card
+    if (folder / "generation.json").is_file():
+        model.generation = json.loads((folder / "generation.json").read_text(encoding="utf-8"))
     if resolved is not None:
         model.provenance = {
             "name": pinned,

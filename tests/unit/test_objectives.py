@@ -16,11 +16,13 @@ import torch
 pytest.importorskip("accelerate")
 pytest.importorskip("datasets")
 
+import tysirai
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.runs import plugins
+from tysirai.sampling import Sampler
 from tysirai.train import objectives, trainer
 from tysirai.train.recipe import Recipe
 from tysirai.train.trainer import TrainingError, train
@@ -119,16 +121,8 @@ def test_the_samples_follow_the_data(tmp_path: Path) -> None:
     record = json.loads((out / "generation.json").read_text(encoding="utf-8"))
     assert record["schema"] == "generation/1" and record["shape"] == [2]
     assert record["times"] == {"data": 0, "noise": 1} and record["objective"]["restore"]
-    model = GraphModel.from_pretrained(out).eval()
-    x = torch.randn(500, 2, generator=torch.Generator().manual_seed(0))
-    with torch.no_grad():
-        for i in range(50, 0, -1):  # from the noise at t = 1 to the data at t = 0
-            values = {"prepare:x": x, "t": torch.full((500,), i / 50)}
-            model.executor.step("net", values)
-            x = x - values["net:out"] / 50
-        values = {"prepare:x": x}
-        model.executor.step("restore", values)
-    x = values["restore:x"]  # in the unit of the data
+    pytest.importorskip("diffusers")
+    x = Sampler(tysirai.load(f"file://{out}")).draw(range(500))  # in the unit of the data
     left = x[:, 0] < 120
     assert 0.35 < left.float().mean() < 0.65
     assert x[left, 0].mean() == pytest.approx(100, abs=4)

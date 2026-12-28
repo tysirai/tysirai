@@ -78,7 +78,7 @@ api = ["fastapi>=0.115", "starlette>=1.0.1", "uvicorn>=0.30"]  # tysirai api: th
 ui = ["fiftyone>=1.22", "datasets>=5.0.1", "rapidfuzz>=3.0", "fastapi>=0.115", "starlette>=1.0.1", "uvicorn>=0.30"]  # tysirai runs show: the FiftyOne app; rapidfuzz: the text predictions are scored again; fastapi, uvicorn: tysirai ui
 mlflow = ["mlflow>=3.18"]  # tysirai train --track mlflow: the curves, and their UI (mlflow ui); its server (graphene) keeps python-dateutil below 3
 peft = ["peft>=0.17"]  # adapter in a recipe: LoRA weights on the layers of a node
-generate = ["diffusers>=0.43"]  # objective ddpm in a recipe: the noise schedules
+generate = ["diffusers>=0.43", "datasets>=5.0.1", "pillow>=13.0"]  # objective ddpm in a recipe: the noise schedules; tysirai sample: the solvers, and datasets and pillow for its files
 
 [project.scripts]
 tysirai = "tysirai.cli.main:app"

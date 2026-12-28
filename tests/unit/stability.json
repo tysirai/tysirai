@@ -204,6 +204,21 @@
    "--remote",
    "run_id"
   ],
+  "sample": [
+   "--batch-size",
+   "--device",
+   "--first-seed",
+   "--json",
+   "--n",
+   "--out",
+   "--resume",
+   "--shard",
+   "--solver",
+   "--steps",
+   "--trust-code",
+   "-n",
+   "name"
+  ],
   "score": [
    "--json",
    "--name",
@@ -372,7 +387,22 @@
    "split",
    "*registry",
    "*catalogs",
+   "*needs",
    "*rehash"
+  ],
+  "sample": [
+   "model",
+   "out",
+   "*n",
+   "*first_seed",
+   "*solver",
+   "*steps",
+   "*batch_size",
+   "*device",
+   "*resume",
+   "*shard",
+   "*trust_code",
+   "*progress"
   ],
   "train": [
    "*args",
@@ -597,6 +627,20 @@
   "runs_score": [
    "run_id",
    "metrics"
+  ],
+  "sample": [
+   "name",
+   "out",
+   "*n",
+   "*first_seed",
+   "*solver",
+   "*steps",
+   "*batch_size",
+   "*device",
+   "*resume",
+   "*shard",
+   "*trust_code",
+   "*progress"
   ],
   "save_design": [
    "document",

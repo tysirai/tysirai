@@ -1037,6 +1037,36 @@ def train(
     return str(folder)
 
 
+def sample(
+    name: str,
+    out: Path,
+    *,
+    n: int,
+    first_seed: int = 0,
+    solver: str | None = None,
+    steps: int = 50,
+    batch_size: int = 64,
+    device: str | None = None,
+    resume: bool = False,
+    shard: tuple[int, int] | None = None,
+    trust_code: bool = False,
+    progress: Say = None,
+) -> dict[str, Any]:
+    """Draw `n` samples of a generative model into the folder `out` (`tysirai.sampling`)."""
+    _check_device(device)
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+    from tysirai.sampling import sample as draw
+
+    failed = (HostError, ImportError, IntegrityError, OSError, RuntimeError)
+    with _raised(usage=(RefError, ValueError), failed=failed):
+        return draw(
+            name, out, n=n, first_seed=first_seed, solver=solver, steps=steps,
+            batch_size=batch_size, device=device, resume=resume, shard=shard,
+            trust_code=trust_code, progress=progress,
+        )  # fmt: skip
+
+
 def check_training(
     recipe: Path,
     out: Path,

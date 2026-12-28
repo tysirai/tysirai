@@ -89,6 +89,8 @@ class GraphModel(nn.Module):
         the `format`, the `sha256` of the file and the `engine` that runs it."""
         self.card: Any = None
         """The model card of the folder, if it has one (`ModelCard`), set by `tysirai.load`."""
+        self.generation: dict[str, Any] | None = None
+        """`generation.json` of a generative model, for `tysirai.sample`; set by `tysirai.load`."""
 
     @property
     def document(self) -> GraphDocument:
