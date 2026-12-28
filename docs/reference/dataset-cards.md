@@ -289,6 +289,8 @@ A card has the name of its dataset, without a task or a domain: `UTKFace`, not `
 2. A dataset does not belong to one task: several protocols, of different tasks, can name the same
    card. `retina/rfmid@v1` (multi-label) and `retina/rfmid-risk@v1` (multiclass) both use
    `tysirai/RFMiD@v1`. The `tasks` of a card say what it is known to serve and limit nothing.
+   `tysirai search RFMiD --kind dataset` gives the protocols of the dataset and the boards that rank
+   on each. The list is made from the protocol files; a card does not name its protocols.
 3. Other samples are another card, for example the word crops of a photo dataset.
 4. A new kind of label is a new version of the card. The splits and the sample ids stay the same.
 

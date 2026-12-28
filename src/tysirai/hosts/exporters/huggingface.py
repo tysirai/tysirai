@@ -35,6 +35,7 @@ import json
 import keyword
 import re
 import unicodedata
+from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -429,10 +430,11 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
     return "\n".join(lines) + "\n"
 
 
-def export_dataset_readme(card: DatasetCard) -> str:
+def export_dataset_readme(card: DatasetCard, protocols: Sequence[Mapping[str, Any]] = ()) -> str:
     """The Hugging Face `README.md` of a dataset card: metadata header and generated body.
 
     The repository holds the card only: the body says so, and where the data comes from.
+    `protocols` are those of the dataset (`tysirai.eval.protocol.dataset_protocols`).
     """
     license = _hub_license(card.license.name)
     data = DatasetCardData(
@@ -484,6 +486,20 @@ def export_dataset_readme(card: DatasetCard) -> str:
         f"| {_cell(_code(name))} | {_cell(_code(layer.type))} | {_cell(_text(layer.scheme))} |"
         for name, layer in card.layers.items()
     ]
+    if protocols:
+        lines += [
+            "",
+            "## Protocols",
+            "",
+            "| Protocol | Task | Label | Splits |",
+            "|---|---|---|---|",
+        ]
+        lines += [
+            "| "
+            + " | ".join(_cell(_code(p[key])) for key in ("name", "task", "label"))
+            + f" | {', '.join(_cell(_code(s)) for s in p['splits'])} |"
+            for p in protocols
+        ]
     if card.notes:
         lines += ["", "## Notes", "", *[f"- {_text(n)}" for n in card.notes]]
     lines += [

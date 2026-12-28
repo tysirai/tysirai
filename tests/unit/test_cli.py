@@ -361,6 +361,11 @@ def test_search_joins_the_words_and_shows_unknown_licenses(monkeypatch: pytest.M
     assert result.exit_code == 0 and asked == [("face age", None, "MIT")]
     assert "a/D@v1" in result.output and "a/M@v1" in result.output and "2 found" in result.output
     assert "license not checked: gone" in result.output
+    used = {"name": "x/p@v1", "task": "t", "label": "age", "boards": ["b"]}
+    items[0]["protocols"] = [used, {**used, "name": "x/q@v1", "boards": []}]
+    result = runner.invoke(app, ["search"], env={"COLUMNS": "200"})
+    assert "x/p@v1: age, t (board b)" in result.output
+    assert "x/q@v1: age, t" in result.output and result.output.count("board b") == 1
     shown = runner.invoke(app, ["search", "--json"])
     assert json.loads(shown.output) == items and asked[-1] == ("", None, None)
 

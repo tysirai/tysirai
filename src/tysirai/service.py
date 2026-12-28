@@ -1581,12 +1581,26 @@ MAX_REPORTED = 200
 
 def _items() -> list[dict[str, Any]]:
     """The searchable records of the catalogs: datasets, protocols, boards and board models."""
+    from tysirai.catalog.names import load_names
     from tysirai.catalog.source import core_root
     from tysirai.catalog.tiers import catalog_dirs, list_cards
-    from tysirai.eval.protocol import Protocol, protocol_path
+    from tysirai.eval.protocol import Protocol, dataset_protocols, protocol_path
     from tysirai.runs.leaderboard import load_board
 
     root = core_root()
+    protocols: dict[str, Protocol] = {}
+    # the extra catalogs first, as `load_protocol` searches: a name is taken from the first
+    for each in [*catalog_dirs(core=False), root]:
+        for path in sorted((each / "protocols").glob("*/*.yaml")):
+            protocol = Protocol.load(path)
+            protocols.setdefault(protocol.ref, protocol)
+    specs = [load_board(path) for path in sorted((root / "boards").glob("*.yaml"))]
+    boards: dict[str, list[str]] = {}
+    for spec in specs:
+        for entry in spec.entries:
+            boards.setdefault(entry.ref, []).append(spec.name)
+    of_dataset = dataset_protocols(protocols.values(), load_names())
+
     items: list[dict[str, Any]] = []
     for found in list_cards().values():
         card = found.card
@@ -1597,32 +1611,26 @@ def _items() -> list[dict[str, Any]]:
                 "title": card.title,
                 "tasks": list(card.tasks),
                 "license": card.license.name,
+                "protocols": [
+                    {**p, "boards": boards.get(p["name"], [])}
+                    for p in of_dataset.get(card.name, [])
+                ],
             }
         )
-    tasks = {}
-    # the extra catalogs first, as `load_protocol` searches: a name is taken from the first
-    files = [
-        path
-        for each in [*catalog_dirs(core=False), root]
-        for path in sorted((each / "protocols").glob("*/*.yaml"))
-    ]
-    for path in files:
-        protocol = Protocol.load(path)
-        if protocol.ref in tasks:
-            continue
-        tasks[protocol.ref] = protocol.task
+    for protocol in protocols.values():
         items.append(
             {
                 "kind": "protocol",
                 "name": protocol.ref,
                 "title": protocol.title,
                 "task": protocol.task,
+                "datasets": list(dict.fromkeys(e.dataset for e in protocol.datasets)),
+                "boards": boards.get(protocol.ref, []),
             }
         )
-    for path in sorted((root / "boards").glob("*.yaml")):
-        spec = load_board(path)
+    for spec in specs:
         refs = [e.ref for e in spec.entries]
-        task = tasks.get(refs[0])
+        task = protocols[refs[0]].task if refs[0] in protocols else None
         if task is None and protocol_path(refs[0], root).is_file():
             task = Protocol.load(protocol_path(refs[0], root)).task
         items.append(
@@ -1745,12 +1753,13 @@ def catalog_item(name: str) -> dict[str, Any] | None:
 def _catalog_items() -> list[dict[str, Any]]:
     """`_items`, with a catalog that cannot be fetched or read as a service error."""
     from tysirai.catalog.cards import CardError
+    from tysirai.catalog.names import NamesError
     from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.eval.protocol import ProtocolError
     from tysirai.hosts.names import RefError
     from tysirai.runs.leaderboard import BoardError
 
-    failed = (CatalogUnavailableError, CardError, ProtocolError, BoardError, OSError)
+    failed = (CatalogUnavailableError, NamesError, CardError, ProtocolError, BoardError, OSError)
     with _raised(usage=(RefError,), failed=failed):
         return _items()
 

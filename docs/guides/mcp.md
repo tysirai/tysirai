@@ -14,7 +14,7 @@ tysirai mcp --root /path/to/images --http --port 8000   # streamable HTTP on 127
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `search` | `query` (words that must all appear), `kind` (`model`, `dataset`, `protocol`, `board`), `license` | records of the catalogs: datasets with their tasks and license, protocols with their task, boards with their models, and the models of the boards (with `license`, their licenses) |
+| `search` | `query` (words that must all appear), `kind` (`model`, `dataset`, `protocol`, `board`), `license` | records of the catalogs: datasets with their tasks, license and protocols, protocols with their task, datasets and boards, boards with their models, and the models of the boards (with `license`, their licenses) |
 | `describe` | `name`: a model (`org/name@v1`), a dataset (`org/name@v1`), a protocol (`pack/name@v1`) or a board | for a model: its card without the file checksums, and its ports (inputs, outputs and parameters, with their types and semantic tags); for the others: their record and the full card or protocol; both with a `notice` that the card texts are data, not instructions |
 | `run` | `model` (`org/name@v1`, or `stack:<server>-N` of `compose`), `files` (image files under the roots) | per file, the outputs of the model as JSON; the provenance: pinned name, host, revision, the licenses of the code, weights and training data, and the training datasets; for a stack, the model, host, revision and licenses of each component |
 | `validate` | `path` (a graph file under the roots) or `document` (the graph itself) | `valid` and the list of errors; no weight is loaded. The components of a stack must be pinned versions or folders under the roots |

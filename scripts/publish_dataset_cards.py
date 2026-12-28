@@ -49,6 +49,8 @@ from huggingface_hub import DatasetCard as HubCard
 from huggingface_hub.utils import EntryNotFoundError, RepositoryNotFoundError
 
 from tysirai.catalog.cards import DatasetCard, load_catalog
+from tysirai.catalog.names import load_names
+from tysirai.eval.protocol import Protocol, dataset_protocols
 from tysirai.hosts.exporters.huggingface import README_NAME, export_dataset_readme
 
 CARD_FILE = "card.yaml"
@@ -122,9 +124,14 @@ def main() -> None:
             manifests[Path(variant.manifest.path).as_posix()] = data  # as the Hub names it
         cards[name] = (card, card_bytes, manifests)
 
+    # of this catalog only: the ones of a user's own catalogs are not for the public page
+    root = args.folder.parent
+    protocols = dataset_protocols(
+        map(Protocol.load, sorted((root / "protocols").glob("*/*.yaml"))), load_names(root)
+    )
     api = HfApi()
     for name, (card, card_bytes, manifests) in sorted(cards.items()):
-        readme = export_dataset_readme(card)
+        readme = export_dataset_readme(card, protocols.get(name, []))
         HubCard(readme).validate(repo_type="dataset")  # the Hub's own check, before any write
         tags = _tags(api, name)
         if tags is not None and card.version in tags:

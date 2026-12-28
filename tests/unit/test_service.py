@@ -13,6 +13,8 @@ from types import SimpleNamespace
 import pytest
 
 from tysirai import service
+from tysirai.catalog.names import Names
+from tysirai.eval.protocol import dataset_protocols, load_protocol
 from tysirai.service import ServiceError, UsageError
 
 
@@ -139,6 +141,43 @@ def test_search_and_catalog_items() -> None:
     assert service.catalog_item("no/such@v1") is None
     with pytest.raises(UsageError, match="kind"):
         service.search(kind="paper")
+
+
+def test_a_dataset_is_listed_with_its_protocols_and_their_boards() -> None:
+    items = {i["name"]: i for i in service.search() if i["kind"] in ("dataset", "protocol")}
+    found = {p["name"]: p for p in items["tysirai/RFMiD@v1"]["protocols"]}
+    assert {p["task"] for p in found.values()} == {
+        "medical/classification/multilabel",
+        "medical/classification/multiclass",
+    }
+    assert found["retina/rfmid-risk@v1"] == {
+        "name": "retina/rfmid-risk@v1",
+        "task": "medical/classification/multiclass",
+        "label": "disease_risk",
+        "dataset": "tysirai/RFMiD@v1",
+        "splits": ["test"],
+        "boards": ["retina-rfmid-risk"],
+    }
+    folds = {p["name"]: p for p in items["tysirai/UTKFace@v1"]["protocols"]}["age/utkface@v2"]
+    assert folds["boards"] == ["age"] and len(folds["splits"]) == len(set(folds["splits"]))
+    assert items["tysirai/FACES@v1"]["protocols"] == []  # no protocol yet
+    age = items["age/utkface@v2"]
+    assert age["datasets"] == ["tysirai/UTKFace@v1"] and age["boards"] == ["age"]
+    assert items["age/utkface@v1"]["boards"] == []
+
+
+def test_a_protocol_with_an_old_name_is_listed_under_the_card() -> None:
+    protocol = load_protocol("retina/rfmid@v1")
+    old = protocol.model_copy(
+        update={
+            "datasets": [
+                d.model_copy(update={"dataset": "tysirai/RFMiD-Cls@v1"}) for d in protocol.datasets
+            ]
+        }
+    )
+    found = dataset_protocols([old], Names(renamed={"tysirai/RFMiD-Cls": "tysirai/RFMiD"}))
+    assert list(found) == ["tysirai/RFMiD"]
+    assert found["tysirai/RFMiD"][0]["dataset"] == "tysirai/RFMiD-Cls@v1"
 
 
 def test_literature_refuses_a_wrong_topic_or_status() -> None:

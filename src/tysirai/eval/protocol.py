@@ -46,13 +46,14 @@ from __future__ import annotations
 
 import difflib
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
+from tysirai.catalog.names import Names
 from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
 from tysirai.eval.metrics.card import MetricCard, card_for, in_family
@@ -944,6 +945,27 @@ def protocol_path(name: str, root: Path | None = None) -> Path:
         raise ProtocolError([str(exc)]) from None
     pack, rest = base.split("/", 1)
     return (root or core_root()) / "protocols" / pack / f"{rest}-{version}.yaml"
+
+
+def dataset_protocols(protocols: Iterable[Protocol], names: Names) -> dict[str, list[Any]]:
+    """The protocols of each dataset, by the name of its card: a card does not name them (#909).
+    Each has its `name`, its `task`, the `label` and the `dataset` and `splits` that it scores."""
+    found: dict[str, list[Any]] = {}
+    for protocol in sorted(protocols, key=lambda p: p.ref):
+        splits: dict[str, list[str]] = {}
+        for entry in protocol.datasets:
+            splits.setdefault(entry.dataset, []).extend(entry.splits)
+        for dataset, used in splits.items():
+            found.setdefault(names.current(dataset), []).append(
+                {
+                    "name": protocol.ref,
+                    "task": protocol.task,
+                    "label": protocol.target,
+                    "dataset": dataset,
+                    "splits": list(dict.fromkeys(used)),
+                }
+            )
+    return found
 
 
 def scored_by(dataset: str, split: str) -> list[str]:

@@ -450,7 +450,9 @@ def test_dataset_readme_is_the_card_without_data() -> None:
     assert meta["license"] == "unknown" and meta["task_categories"] == ["image-to-text"]
     assert meta["tysirai"] == {"name": "tysirai/IIIT5K-STR", "version": "v1"}
     assert "holds the card only, not the data" in text
-    assert "| `test` | 3000 | yes |" in text
+    assert "| `test` | 3000 | yes |" in text and "## Protocols" not in text
+    used = {"name": "a/p@v1", "task": "x/y", "label": "age", "splits": ["a", "b"]}
+    assert "| `a/p@v1` | `x/y` | `age` | `a`, `b` |" in export_dataset_readme(card, [used])
     other = card.model_copy(
         update={"license": card.license.model_copy(update={"name": "VGG Terms of Access"})}
     )

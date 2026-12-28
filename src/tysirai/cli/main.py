@@ -231,6 +231,9 @@ def search_command(
     for item in items:
         task = item.get("task") or ", ".join(item.get("tasks", ()))
         title = item.get("title") or item.get("board") or ""
+        for p in item.get("protocols", ()):  # of a dataset, with the boards that rank on each
+            on = f" (board {', '.join(p['boards'])})" if p["boards"] else ""
+            title += f"\n{p['name']}: {p['label']}, {p['task']}{on}"
         table.add_row(item["kind"], escape(item["name"]), escape(task), escape(title))
     console.print(table)
     console.print(f"{len(items)} found")
