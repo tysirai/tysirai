@@ -131,7 +131,7 @@ Notes:
 tysirai leaderboard build brain-figshare --out BOARD_DIR
 ```
 
-The board resamples patients for its intervals, so they are wider than those of `tysirai evaluate` (sections 4 and 5). Its groups in snapshot `2026.3`: the six probes (1) and the three zero-shot models (2). The Space [tysirai/Brain-Leaderboard](https://huggingface.co/spaces/tysirai/Brain-Leaderboard) shows it; the snapshot is in [brain results](results.md). The board `brain-figshare-5fold` ranks the same models over the five folds, with one probe per fold (`tysirai/<encoder>-Figshare-fold<k>@v1` for folds 2 to 5).
+The board resamples patients for its intervals, so they are wider than those of `tysirai evaluate` (sections 4 and 5). Its groups in snapshot `2026.4`: MedSigLIP, ViT-L-IN21k, BiomedCLIP and RAD-DINO (1), RadImageNet and DINOv2 (2), the two zero-shot CLIP models (3) and MedGemma 4B (4). The Space [tysirai/Brain-Leaderboard](https://huggingface.co/spaces/tysirai/Brain-Leaderboard) shows it; the snapshot is in [brain results](results.md). The board `brain-figshare-5fold` ranks the same models over the five folds, with one probe per fold (`tysirai/<encoder>-Figshare-fold<k>@v1` for folds 2 to 5).
 
 ## 7. External test: BDNeuro-MRI
 
@@ -152,4 +152,4 @@ The published models, by their Hub names, on `brain/bdneuro@v1`: the 412 tumor i
 1. Every probe loses 0.20 to 0.45 of balanced accuracy from fold 1 of Figshare to BDNeuro. The two zero-shot CLIP models, which never saw Figshare labels, score higher on BDNeuro than on Figshare; BiomedCLIP zero-shot is level with the MedSigLIP probe (0.669 against 0.666) and above the other four probes.
 2. The probes of the two encoders pretrained on image and text pairs of medical papers (BiomedCLIP, MedSigLIP) hold up best; the probes of the encoders pretrained on images alone (ViT-L-IN21k, RadImageNet, RAD-DINO, DINOv2) fall to 0.44 to 0.53 (chance is 0.333).
 3. BDNeuro mixes sources, sequences and sizes (the card), while Figshare holds T1-weighted contrast-enhanced slices of two hospitals; the drop measures the shift between the two, not a single cause.
-4. The board `brain-bdneuro` of the catalog ranks the same nine models from runs of the models read from the Hub; the Space shows it beside `brain-figshare`, and its snapshot `2026.1` is in [brain results](results.md), section 3.
+4. The board `brain-bdneuro` of the catalog ranks the same nine models from runs of the models read from the Hub; the Space shows it beside `brain-figshare`, and its snapshot `2026.2` is in [brain results](results.md), section 3.

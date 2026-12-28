@@ -422,7 +422,7 @@ with the results in
 and
 [tysirai/Histopathology-PCam-Leaderboard-results](https://huggingface.co/datasets/tysirai/Histopathology-PCam-Leaderboard-results)
 (CC BY 4.0; first snapshot `2026.1`: four models on each board; `2026.2` adds the probes of
-the five gated encoders). It is published with:
+the five gated encoders; from `2026.3` of the PCam board the intervals resample whole slides). It is published with:
 
 ```bash
 python scripts/publish_space.py --folder boards/spaces/histo --space tysirai/Histopathology-Leaderboard
@@ -433,7 +433,8 @@ shows four single-protocol boards of the linear probes of the retina pack: `reti
 `retina/idrid-dr@v1` and `retina-idrid-dme` on `retina/idrid-dme@v1` (IDRiD, ranked by quadratic
 weighted kappa), `retina-rfmid` on `retina/rfmid@v1` (RFMiD, 28 labels, ranked by the mean AUROC)
 and `retina-rfmid-risk` on `retina/rfmid-risk@v1` (ranked by AUROC). A probe answers one protocol,
-so each target has its own board. The Space is published as `tysirai/Retina-Leaderboard` (snapshot `2026.1`),
+so each target has its own board. The Space is published as `tysirai/Retina-Leaderboard` (first snapshot `2026.1`; from `2026.2` the RFMiD
+boards show FLAIR and UrFound without a rank, since they were pretrained on RFMiD),
 with the results in `tysirai/Retina-IDRiD-DR-Leaderboard-results`,
 `tysirai/Retina-IDRiD-DME-Leaderboard-results`, `tysirai/Retina-RFMiD-Leaderboard-results` and
 `tysirai/Retina-RFMiD-Risk-Leaderboard-results`, with:
