@@ -50,7 +50,11 @@ def read_array(value: Any, spec: ArraySpec, name: str = "array") -> torch.Tensor
     if not (np.isfinite(raw) | gone).all():
         raise ArrayError(f"{name}: a value is not finite and the card does not call it missing")
     scaled = raw.astype(np.float64) * spec.scale
-    return torch.from_numpy(np.where(gone, raw, scaled).astype(np.float32))
+    with np.errstate(over="ignore"):
+        found = np.where(gone, raw, scaled).astype(np.float32)
+    if not (np.isfinite(found) | gone).all():
+        raise ArrayError(f"{name}: a value times the scale {spec.scale} is too large for float32")
+    return torch.from_numpy(found)
 
 
 def _from_lists(value: Any, spec: ArraySpec, name: str) -> np.ndarray:

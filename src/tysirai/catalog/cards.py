@@ -215,7 +215,15 @@ class ArraySpec(_Strict):
 
     @model_validator(mode="after")
     def _check(self) -> ArraySpec:
-        if self.missing is None or self.stored.startswith("float"):
+        if self.missing is None:
+            return self
+        if self.stored.startswith("float"):
+            import numpy as np
+
+            with np.errstate(over="ignore"):  # rounded as the reader does: -9999.9 is allowed
+                held = np.dtype(self.stored).type(self.missing)
+            if self.missing != "nan" and np.isinf(held):  # it would match an infinity
+                raise _Problems([f"missing: {self.stored} cannot hold {self.missing}"])
             return self
         bits = int(self.stored.lstrip("uint"))
         low = 0 if self.stored[0] == "u" else -(2 ** (bits - 1))

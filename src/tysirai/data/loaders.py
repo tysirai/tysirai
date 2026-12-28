@@ -263,6 +263,12 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
             data = data.cast_column(name, datasets.Audio(decode=False))
         elif kind == "video":  # the bytes of the clip: `tysirai.data.video.decode_video` reads them
             data = data.cast_column(name, datasets.Video(decode=False))
+        elif kind == "array" and isinstance(data.features[name], datasets.Value):
+            # text would be opened as a path: a file that the card does not list, never checked
+            raise DataNotFoundError(
+                f"{card.name}: the array column {name!r} of a parquet file must hold the numbers "
+                f"as lists, not {data.features[name].dtype}"
+            )
     ids = [card.samples.id.format(split=split, row=row) for row in range(len(data))]
     data = data.add_column("sample_id", ids)
     return data.select_columns(["sample_id", *variant.columns])

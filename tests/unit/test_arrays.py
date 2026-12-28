@@ -18,7 +18,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, Text
 from tysirai.data.arrays import ArrayError, read_array
-from tysirai.data.loaders import register_labels
+from tysirai.data.loaders import DataNotFoundError, SplitSource, read_split, register_labels
 from tysirai.eval.evaluator import EvaluationError, evaluate
 from tysirai.eval.protocol import Protocol
 from tysirai.hosts.integrity import sha256_file
@@ -76,6 +76,7 @@ def test_scale_and_missing(tmp_path: Path) -> None:
         ([[1.0, 2.0]], {"shape": [2], "stored": "float32"}, "shape"),
         ([1.0, float("nan")], {"shape": [2], "stored": "float32"}, "not finite"),
         ([1, 70000], {"shape": [2], "stored": "uint16"}, "cannot hold"),
+        ([1.0], {"shape": [1], "stored": "float32", "scale": 1e39}, "too large for float32"),
         ([1, None], {"shape": [2], "stored": "uint16"}, "not a numeric array"),
         ([[1], [1, 2]], {"shape": [2, None], "stored": "uint8"}, "not a numeric array"),
     ],
@@ -181,10 +182,37 @@ def test_the_card_checks_its_arrays(tmp_path: Path) -> None:
         ({"depth": {**DEPTH, "missing": "nan"}}, "cannot hold nan"),
         ({"depth": {**DEPTH, "missing": -1}}, "cannot hold -1"),
         ({"depth": {**DEPTH, "scale": 0}}, "scale"),
+        ({"depth": {**DEPTH, "stored": "float16", "missing": 1e5}}, "float16 cannot hold"),
+        ({"depth": {**DEPTH, "stored": "float32", "missing": 1e39}}, "float32 cannot hold"),
     ):
         data["samples"]["arrays"] = arrays
         with pytest.raises(CardError, match=match):
             DatasetCard.parse(data)
+
+
+def test_the_lowest_float_can_mean_missing() -> None:
+    lowest = ArraySpec(shape=[2], stored="float32", missing=-3.4028235e38)  # a common choice
+    assert read_array([1.0, -3.4028235e38], lowest)[1] == torch.finfo(torch.float32).min
+
+
+def test_a_path_in_a_parquet_cell_is_never_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    datasets = pytest.importorskip("datasets")
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    card, root = make(tmp_path, "parquet")
+    np.save(tmp_path / "outside.npy", np.zeros((2, 3, 4), np.uint16))
+    rows = {"depth": [str(tmp_path / "outside.npy")] * 2, "text": ["a", "b"]}
+    datasets.Dataset.from_dict(rows).to_parquet(str(root / "a.parquet"))
+    data = card.model_dump(mode="json")
+    data["variants"]["v"]["files"]["a.parquet"] = sha256_file(root / "a.parquet")
+    card = DatasetCard.parse(data)
+    registry = Registry(tmp_path / "registry.json")
+    registry.update(scan([root], [card], registry), [root])
+    copy = registry.find(card.name, card.version, "test")[0]
+    source = SplitSource(card, copy, "test", dict(card.variants["v"].files))
+    with pytest.raises(DataNotFoundError, match="must hold the numbers as lists"):
+        read_split(source, registry)
 
 
 def test_cards_without_arrays_do_not_name_the_field() -> None:
