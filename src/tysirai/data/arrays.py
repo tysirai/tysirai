@@ -64,9 +64,12 @@ def sensor_meaning(sensor: LidarSensor) -> dict[str, Any]:
     """What makes two lidars differ, for models that convert scans to range images: the beams,
     their start, the way to find the row and the pose. The width, the edges and the range of the
     image are a choice of the model."""
+    angles, heights = sensor.angles(), sensor.heights
+    if heights is None and "heights" not in (sensor.per_sample or {}):
+        heights = [0.0] * len(angles)  # the default, so it is the same as heights of 0
     return {
-        "beams": sensor.angles() or None,
-        "heights": sensor.heights,
+        "beams": angles or None,
+        "heights": heights or None,
         "rows": sensor.model_dump(mode="json").get("rows"),
         "pose": sensor.pose,
     }
@@ -95,7 +98,7 @@ def compare_meanings(
     if known := trained.get("sensor"):  # recorded for a model with a lidar node only
         here = tested.get("sensor")
         if here is None:
-            unknown.append("the card does not describe the sensor")
+            wrong.append("the card does not describe the sensor")
         else:
             wrong += [f"{k} of the sensor differ" for k in known if known[k] != here.get(k)]
     for what, a, b in pairs:

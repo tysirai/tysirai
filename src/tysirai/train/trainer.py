@@ -79,7 +79,7 @@ from tysirai.catalog.cards import ArraySpec
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
-from tysirai.data.arrays import ArrayError, read_array, sensor_meaning
+from tysirai.data.arrays import ArrayError, read_array
 from tysirai.data.images import rgb
 from tysirai.files import replace
 from tysirai.signals import kept as kept_signals
@@ -233,9 +233,8 @@ def _train(
         given is None or "sample_id" in getattr(given, "column_names", ())
         for given in (data, val_data)
     )
-    spec = _array_spec(  # refused before a file is written
-        recipe, [*(recipe.data.train * of_card), *(recipe.data.val * val_of_card)]
-    )
+    of_cards = [*(recipe.data.train * of_card), *(recipe.data.val * val_of_card)]
+    spec = _array_spec(recipe, of_cards)  # refused before a file is written
     array, val_array = spec if of_card else None, spec if val_of_card else None
     out = Path(out)
     if recipe.data.augment is not None and recipe.data.augment.transforms:  # refused before data
@@ -341,7 +340,7 @@ def _train(
     if data is not None and main:  # no name to record for the leak check, also after a resume
         (out / "data-in-code").touch()
     (input_name,) = _single_input(model, recipe.objective)
-    _check_sensor(model, recipe.data.media, spec)
+    _check_sensors(model, recipe, of_cards)
     rows = data if data is not None else _data(recipe.data.train, recipe, lists)
     checked = val_data
     if checked is None and recipe.data.val:
@@ -1459,9 +1458,11 @@ def _single_input(model: GraphModel, objective: Objective | None = None) -> list
     return names
 
 
-def _array_spec(recipe: Recipe, splits: list[TrainSplit] | None = None) -> ArraySpec | None:
-    """How the cards of `splits` (default: all of the recipe) describe `data.media` when it is an
-    array, None for images and clips. An unknown dataset fails when it is read."""
+def _array_specs(
+    recipe: Recipe, splits: list[TrainSplit] | None = None
+) -> dict[str, ArraySpec | None]:
+    """What the card of each dataset of `splits` (default: all of the recipe) says of `data.media`
+    in `samples.arrays`. An unknown dataset fails when it is read."""
     from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.catalog.tiers import CatalogError, find_card
 
@@ -1471,8 +1472,19 @@ def _array_spec(recipe: Recipe, splits: list[TrainSplit] | None = None) -> Array
     for name in dict.fromkeys(s.dataset for s in splits):
         with contextlib.suppress(CatalogError, CatalogUnavailableError):
             found[name] = find_card(name).card.samples.arrays.get(d.media)
+    return found
+
+
+def _array_spec(recipe: Recipe, splits: list[TrainSplit] | None = None) -> ArraySpec | None:
+    """How the cards of `splits` (default: all of the recipe) describe `data.media` when it is an
+    array, None for images and clips. Their sensors can differ, for a model of points."""
+    d, found = recipe.data, _array_specs(recipe, splits)
+
+    def read_as(spec: ArraySpec | None) -> ArraySpec | None:
+        return None if spec is None else spec.model_copy(update={"sensor": None})
+
     first = next(iter(found.values()), None)
-    if differ := [name for name, spec in found.items() if spec != first]:
+    if differ := [name for name, spec in found.items() if read_as(spec) != read_as(first)]:
         raise TrainingError(
             f"data.media: {differ} and {next(iter(found))} do not describe {d.media!r} the same "
             "way in `samples.arrays` of their cards"
@@ -2145,20 +2157,16 @@ def _record_training(folder: Path, recipe: Recipe, out: Path, model: GraphModel)
     (folder / TRAINING_RECORD).write_text(text, encoding="utf-8")
 
 
-def _check_sensor(model: GraphModel, media: str, spec: ArraySpec | None) -> None:
-    """Refuse a lidar node whose sensor is not the one of the card of the scans."""
-    from tysirai.nodes.lidar import lidar_sensors
+def _check_sensors(model: GraphModel, recipe: Recipe, splits: list[TrainSplit]) -> None:
+    """Refuse a lidar node whose sensor is not the one of the card of each dataset."""
+    from tysirai.nodes.lidar import check_sensors
 
-    if spec is None or spec.sensor is None:
-        return
-    card = sensor_meaning(spec.sensor)
-    for name, sensor in lidar_sensors(model.document).items():
-        node = sensor_meaning(sensor)
-        if wrong := [key for key in card if card[key] != node[key]]:
-            raise TrainingError(
-                f"nodes.{name}.args.sensor: {wrong} differ from the sensor of {media!r} in the "
-                "card of the dataset"
-            )
+    for name, spec in _array_specs(recipe, splits).items():
+        if spec is not None:
+            try:
+                check_sensors(model.document, spec, f"{recipe.data.media!r} of {name}")
+            except ValueError as exc:
+                raise TrainingError(str(exc)) from exc
 
 
 def training_record(recipe: Recipe, out: Path, model: GraphModel) -> dict[str, Any]:

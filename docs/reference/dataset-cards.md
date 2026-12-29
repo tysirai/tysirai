@@ -449,5 +449,5 @@ arrays:
    manual, or measured.
 4. A model that converts scans keeps the sensor of its training in its nodes and in
    `training.json`. A training or an evaluation on a card with other `beams`, `heights`, `rows` or
-   `pose` is refused. The columns, the azimuth and the range can differ: they choose the part and
+   `pose`, or without a `sensor`, is refused. The columns, the azimuth and the range can differ: they choose the part and
    the size of the image.

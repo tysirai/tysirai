@@ -362,8 +362,8 @@ def test_training_and_evaluation_through_a_range_image(
     pytest.importorskip("accelerate")
     from tysirai import load
     from tysirai.eval.evaluator import EvaluationError
-    from tysirai.train.recipe import Recipe
-    from tysirai.train.trainer import TrainingError, train
+    from tysirai.train.recipe import Recipe, TrainSplit
+    from tysirai.train.trainer import TrainingError, _array_spec, _check_sensors, train
 
     data = make(tmp_path, monkeypatch)
 
@@ -418,6 +418,19 @@ def test_training_and_evaluation_through_a_range_image(
         train(recipe, tmp_path / "other", device="cpu")
     assert not (tmp_path / "other" / "model").exists()
 
+    # two datasets with different sensors: fine for a model of points, not for this one
+    two = DatasetCard.load(tmp_path / "catalog" / "Scans").model_dump(mode="json")
+    two["samples"]["arrays"]["lidar"].pop("sensor")
+    DatasetCard.parse({**two, "name": "lab/More"}).save(tmp_path / "catalog" / "More")
+    more = {"dataset": "lab/More@v1", "split": "test"}
+    both = recipe.model_copy(update={"data": recipe.data.model_copy(
+        update={"train": [*recipe.data.train, TrainSplit.model_validate(more)]})})  # fmt: skip
+    spec = _array_spec(both)
+    assert spec is not None and spec.fields == KITTI["fields"]
+    card_with(LIDAR)
+    with pytest.raises(TrainingError, match="does not describe the sensor of 'lidar' of lab/More"):
+        _check_sensors(trained, both, both.data.train)
+
 
 def test_the_sensor_values_of_a_sample_are_columns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -451,3 +464,5 @@ def test_the_sensor_values_of_a_sample_are_columns(
             assert sensor.filled({"beams": found[1]["angles"]}).angles() == angles
     with pytest.raises(CardError, match=r"per_sample of 'lidar' uses \['label'\]"):
         card_with("label")
+    with pytest.raises(CardError, match=r"uses \['scan'\]"):  # the column of another field
+        card_with("scan")

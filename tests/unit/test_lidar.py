@@ -15,7 +15,7 @@ from tysirai.catalog.cards import ArraySpec, LidarSensor
 from tysirai.core.model import GraphModel
 from tysirai.core.schema.graph import load_document
 from tysirai.data.arrays import array_meaning, compare_meanings
-from tysirai.nodes.lidar import from_range_image, model_meaning, to_range_image
+from tysirai.nodes.lidar import check_sensors, from_range_image, model_meaning, to_range_image
 
 FIELDS = ["x", "y", "z", "intensity", "ring"]
 UNITS = {"x": "m", "y": "m", "z": "m", "intensity": None, "ring": None}
@@ -320,6 +320,36 @@ def test_the_formulas_of_the_waymo_paper() -> None:
     assert np.abs(found["scans"][0].numpy() - want).max() < 1e-5
 
 
+def test_a_rounded_pose_loses_no_point() -> None:
+    """A published rotation is not exactly one; the way back takes its transpose."""
+    exact = np.array(turned(100, 5, (1.2, -0.3, 1.8)))
+    rough = np.column_stack([exact[:, :3] * 1.0003, exact[:, 3]]).tolist()
+    about = sensor(pose=rough)
+    image, mask = random_image(8, 90)
+    image[:, 0] = 70.0 * mask[:, 0]  # at the end of the range
+    scans = from_range_image(image, mask, about, FIELDS, ["intensity"])["scans"]
+    again = to_range_image(scans, about, FIELDS, ["intensity"])
+    assert torch.equal(again["mask"], mask) and again["left_out"].tolist() == [0, 0]
+    assert torch.allclose(again["image"], image, atol=2e-5)
+
+
+@pytest.mark.parametrize("kind", ["lidar.ToRangeImage@1", "lidar.ToRangeImage"])
+def test_the_record_has_the_sensor_of_the_node(kind: str) -> None:
+    args = {"sensor": sensor().model_dump(), "fields": FIELDS}
+    document = load_document({
+        "schema": "graph/1", "inputs": {"x": "tensor"}, "outputs": {"image": "to:image"},
+        "nodes": {"to": {"type": kind, "args": args, "inputs": {"scans": "x"}}},
+    })  # fmt: skip
+    changed = {**POINTS, "sensor": sensor(beams=[*BEAMS[:-1], 3]).model_dump()}
+    card = ArraySpec.model_validate(changed)  # the card was changed after the training
+    assert model_meaning(document, card)["sensor"]["beams"] == BEAMS
+    with pytest.raises(ValueError, match=r"nodes\.to\.args\.sensor: \['beams'\] differ"):
+        check_sensors(document, card, "'lidar' of D")
+    with pytest.raises(ValueError, match="the card does not describe the sensor of 'lidar' of D"):
+        check_sensors(document, ArraySpec.model_validate(POINTS), "'lidar' of D")
+    check_sensors(document, ArraySpec.model_validate({**POINTS, "sensor": args["sensor"]}), "D")
+
+
 def test_wrong_input_of_the_functions() -> None:
     scan, about = torch.ones(3, 5), sensor()
     image, mask = random_image(8, 90)
@@ -356,7 +386,9 @@ def test_another_sensor_than_that_of_the_training() -> None:
     assert compared(beams=[*BEAMS[:-1], 3])[0] == ["beams of the sensor differ"]
     assert compared(pose=None)[0] == ["pose of the sensor differ"]
     without = array_meaning(ArraySpec.model_validate(POINTS))
-    assert compare_meanings(trained, without)[1] == ["the card does not describe the sensor"]
+    assert compare_meanings(trained, without)[0] == ["the card does not describe the sensor"]
+    assert compared(heights=[0.0] * 8) == ([], [])  # the default
+    assert compared(heights=HEIGHTS)[0] == ["heights of the sensor differ"]
     points = {"schema": "graph/1", "inputs": {"x": "tensor"}, "outputs": {"cls:logits": "h:logits"},
               "nodes": {"h": {"type": "cls.LinearHead@1", "inputs": {"features": "x"},
                               "args": {"in_features": 5, "num_classes": 2}}}}  # fmt: skip

@@ -198,7 +198,7 @@ def split_features(
     from tysirai.data.loaders import read_split, resolve_split
     from tysirai.eval.evaluator import _run_prefix, check_arrays, model_identity
     from tysirai.hosts.config import cache_dir
-    from tysirai.nodes.lidar import model_meaning
+    from tysirai.nodes.lidar import check_sensors, model_meaning
     from tysirai.runs.store import canonical_hash
 
     (input_name,) = model.document.inputs  # one image input
@@ -219,6 +219,7 @@ def split_features(
     meaning = None
     if array is not None:
         check_arrays(model, source_name, media, array, partial(warnings.warn, stacklevel=2))
+        check_sensors(model.document, array, f"{media!r} of {source_name}")
         meaning = model_meaning(model.document, array)
     rows = read_split(source, registry)  # checks the copy, even when the features are cached
     for column in (media, target):

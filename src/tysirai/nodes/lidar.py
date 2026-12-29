@@ -32,11 +32,12 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.schema.graph import GraphDocument
 from tysirai.core.types import Port, Tensor, Text, register_tag
-from tysirai.data.arrays import array_meaning
+from tysirai.data.arrays import array_meaning, sensor_meaning
 
 __all__ = [
     "FromRangeImage",
     "ToRangeImage",
+    "check_sensors",
     "from_range_image",
     "lidar_sensors",
     "model_meaning",
@@ -89,8 +90,16 @@ def _lidar(sensor: LidarSensor, columns: int | None, device: torch.device) -> _L
         near=sensor.range[0],
         far=sensor.range[1],
         columns=columns or sensor.columns,
-        pose=None if sensor.pose is None else torch.tensor(sensor.pose, dtype=real, device=device),
+        pose=None if sensor.pose is None else _exact(sensor.pose).to(device, real),
     )
+
+
+def _exact(pose: list[list[float]]) -> torch.Tensor:
+    """The pose with the nearest true rotation: published poses are rounded, and the way back
+    takes the transpose as the inverse."""
+    found = torch.tensor(pose, dtype=torch.float64)
+    left, _, right = torch.linalg.svd(found[:, :3])
+    return torch.cat([left @ right, found[:, 3:]], dim=1)
 
 
 def _in_range(distance: torch.Tensor, lidar: _Lidar) -> torch.Tensor:
@@ -325,21 +334,32 @@ def from_range_image(
 
 def lidar_sensors(document: GraphDocument) -> dict[str, LidarSensor]:
     """The sensor of each lidar node of a graph, by the name of the node."""
-    types = ("lidar.ToRangeImage@", "lidar.FromRangeImage@")
+    types = ("lidar.ToRangeImage", "lidar.FromRangeImage")
     return {
         name: LidarSensor.model_validate(node.args["sensor"])
         for name, node in document.nodes.items()
-        if node.type.startswith(types)
+        if node.type.partition("@")[0] in types
     }
 
 
+def check_sensors(document: GraphDocument, spec: ArraySpec, what: str) -> None:
+    """Raise `ValueError` when a lidar node of a graph has another sensor than the card, whose
+    `spec` describes the scans `what`, or when the card does not describe it."""
+    for name, sensor in lidar_sensors(document).items():
+        where = f"nodes.{name}.args.sensor"
+        if spec.sensor is None:
+            raise ValueError(f"{where}: the card does not describe the sensor of {what}")
+        node, card = sensor_meaning(sensor), sensor_meaning(spec.sensor)
+        if wrong := [key for key in card if card[key] != node[key]]:
+            raise ValueError(f"{where}: {wrong} differ from the sensor of {what} in the card")
+
+
 def model_meaning(document: GraphDocument, spec: ArraySpec) -> dict[str, Any]:
-    """`array_meaning` of the training data of a graph: the sensor counts only for a graph that
-    converts the scans, since a model of points can read those of another sensor."""
-    found = array_meaning(spec)
-    if not lidar_sensors(document):
-        found.pop("sensor", None)
-    return found
+    """`array_meaning` of the training data of a graph, with the sensor of its lidar node. A graph
+    without one has no sensor: a model of points can read those of any lidar."""
+    found = array_meaning(spec.model_copy(update={"sensor": None}))
+    sensors = list(lidar_sensors(document).values())
+    return {**found, "sensor": sensor_meaning(sensors[0])} if sensors else found
 
 
 def _ring(sensor: LidarSensor) -> str | None:

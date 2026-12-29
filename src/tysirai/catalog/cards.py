@@ -681,7 +681,7 @@ class DatasetCard(_Strict):
                 problems.append(f"variants.{key}.columns: {extra} are not media or layers")
             for name in sorted(set(variant.columns) & fields):
                 spec = self.samples.arrays.get(name)
-                taken = fields | {"sample_id"}
+                taken = fields | {"sample_id", *variant.columns.values()}
                 if spec and spec.sensor and spec.sensor.per_sample:
                     if variant.format == "image-folder":
                         problems.append(f"variants.{key}: per_sample of {name!r} needs a column")
