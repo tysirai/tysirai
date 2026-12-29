@@ -193,6 +193,12 @@ def _one_step(
         trained = json.loads((run / "train.json").read_text(encoding="utf-8"))
         size = sum(f.stat().st_size for f in (run / "checkpoints").rglob("*") if f.is_file())
     checks.ok("one batch", "one training step passed" + (", with a validation" if val else ""))
+    augment = recipe.data.augment
+    epochs = recipe.epochs or recipe.steps / max(1, len(rows) // recipe.batch_size)
+    if augment is not None and augment.redraw == "per_run" and epochs > 1:
+        said = "redraw: per_run: every epoch sees the same changed rows, never the original ones"
+        fix = "leave redraw out for a new draw in every epoch"
+        checks.append(Check("augment", "warn", said, fix))
     for g in trained.get("param_groups", []):
         checks.ok(
             "parameter group",

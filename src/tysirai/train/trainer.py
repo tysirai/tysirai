@@ -266,6 +266,8 @@ def _train(
     device_batch = device_batch_of(recipe, world)
     micro = recipe.batch_size // (device_batch * world)  # batches accumulated per step
     ckpt_dir = out / "checkpoints"
+    if resume:
+        recipe = with_redraw_of(out, recipe)
     check_folder(out, recipe, resume)
     accelerator.wait_for_everyone()  # every process checked the folder before anything is written
     saved = out / "recipe.json"
@@ -400,6 +402,11 @@ def _train(
     model, optimizer, schedule = accelerator.prepare(wrapped, optimizer, schedule)
     inner: GraphModel = accelerator.unwrap_model(model).model
     average = None
+    if recipe.data.augment is not None:
+        draws = "a new draw in every epoch"
+        if recipe.data.augment.redraw == "per_run":
+            draws = "one draw per row for the whole run"
+        say(f"augment: {draws} (redraw: {recipe.data.augment.redraw})")
     if recipe.ema is not None:
         from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
@@ -770,10 +777,7 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
         raise TrainingError(f"{out} is not empty; give another folder or resume=True")
     saved = out / "recipe.json"
     if resume and saved.is_file():
-        try:  # read with the current schema: fields added since the run take their defaults
-            run = Recipe.model_validate_json(saved.read_text(encoding="utf-8"))
-        except ValueError as exc:
-            raise TrainingError(f"{saved}: not readable ({exc}); restore it to resume") from None
+        run, recipe = _run_recipe(saved), with_redraw_of(out, recipe)
         was, now = (
             run.model_dump(mode="json", by_alias=True),
             recipe.model_dump(mode="json", by_alias=True),
@@ -783,6 +787,32 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
+
+
+def _run_recipe(saved: Path) -> Recipe:
+    """The recipe of a started run, read with the current schema: fields added since the run take
+    their defaults, but `redraw`, whose default was `per_run` before v0.1.9."""
+    try:
+        data = json.loads(saved.read_text(encoding="utf-8"))
+        if (augment := data["data"].get("augment")) is not None:
+            augment.setdefault("redraw", "per_run")
+        return Recipe.model_validate(data)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise TrainingError(f"{saved}: not readable ({exc}); restore it to resume") from None
+
+
+def with_redraw_of(out: Path, recipe: Recipe) -> Recipe:
+    """`recipe` with the `redraw` of the run in `out` when it gives none: a run started with the
+    older default goes on as it began."""
+    augment, saved = recipe.data.augment, out / "recipe.json"
+    if augment is None or "redraw" in augment.model_fields_set or not saved.is_file():
+        return recipe
+    if (was := _run_recipe(saved).data.augment) is None or was.redraw == augment.redraw:
+        return recipe
+    data = recipe.data.model_copy(
+        update={"augment": augment.model_copy(update={"redraw": was.redraw})}
+    )
+    return recipe.model_copy(update={"data": data})
 
 
 def _order_seed(recipe: Recipe, epoch: int) -> int:

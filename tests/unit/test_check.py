@@ -133,6 +133,14 @@ def test_a_recipe_that_passes_the_check_trains(place: Path) -> None:
     assert result.exit_code == 0, result.output
 
 
+def test_the_check_warns_of_one_draw_for_the_whole_run(place: Path) -> None:
+    recipe = yaml.safe_load(Path(_recipe(place)).read_text(encoding="utf-8"))
+    for redraw, warned in (("per_run", True), ("per_epoch", False)):
+        data = {**recipe["data"], "augment": {"hflip": 0.5, "redraw": redraw}}
+        code, found = _train(place, _recipe(place, data=data, steps=None, epochs=3))
+        assert code == 0 and ("augment" in found) == warned
+
+
 @pytest.mark.parametrize("place", [[0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 5, 1]], indirect=True)
 def test_a_label_further_in_the_data_fails_the_check_and_the_run(place: Path) -> None:
     recipe = _recipe(place, select=None, data={

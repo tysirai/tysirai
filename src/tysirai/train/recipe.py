@@ -170,8 +170,10 @@ class Augment(_Strict):
     """Range of the contrast factor, drawn uniformly (1 keeps the row)."""
     transforms: list[Transform] = Field(default_factory=list)
     """Applied after the flip, brightness and contrast, in order, as one `v2.Compose`."""
-    redraw: Literal["per_run", "per_epoch"] = "per_run"
-    """`per_run`: one draw per row for the whole run; `per_epoch`: a new draw every epoch."""
+    redraw: Literal["per_run", "per_epoch"] = "per_epoch"
+    """`per_epoch`: a new draw every epoch; `per_run`: one draw per row for the whole run, to
+    reproduce a training on images that were augmented once, before it (the default before
+    v0.1.9)."""
     mixup: float | None = Field(default=None, gt=0)
     """Mixup with this alpha: each image and its target are averaged with those of another row,
     with a weight drawn from Beta(alpha, alpha). For the `cross_entropy` loss."""
