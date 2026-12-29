@@ -343,14 +343,19 @@ def export_readme(
     return f"---\n{data.to_yaml()}\n---\n\n{body}"
 
 
-_OUTPUT, _INTERFACE = "\n### Output\n", "\n## Interface\n"
+_INTERFACE = "\n## Interface\n"
+_OUTPUT = re.compile(r"\n### Output\n(?:(?!#{1,3} |```).*\n|```.*\n(?:(?!```).*\n)*```\n)*")
+"""The section up to the next heading of its level or above, outside a code block."""
 
 
 def split_output(readme: str) -> tuple[str, str]:
     """A README without its section `### Output`, and that section (empty without one)."""
     before, interface, after = readme.partition(_INTERFACE)
-    page, heading, section = before.partition(_OUTPUT)
-    return page + interface + after, heading + section
+    found = _OUTPUT.search(before)
+    if found is None:
+        return readme, ""
+    section = found[0].rstrip("\n") + "\n"  # the blank line belongs to what follows
+    return before.replace(section, "", 1) + interface + after, section
 
 
 def with_output(readme: str, section: str) -> str:

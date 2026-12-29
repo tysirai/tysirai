@@ -81,5 +81,18 @@ def test_an_output_needs_the_example_it_was_run_with() -> None:
     with pytest.raises(ValueError, match="change it first"):
         example_pages.changed_page(old, CARD, OUTPUT)
     page = example_pages.changed_page(old, CARD)
-    with pytest.raises(ValueError, match="not one section"):
-        example_pages.changed_page(page, CARD, "text\n")
+    for text in ("text\n", OUTPUT + "\n" + OUTPUT, OUTPUT + "\n## Interface\n"):
+        with pytest.raises(ValueError, match="not one section"):
+            example_pages.changed_page(page, CARD, text)
+
+
+def test_a_section_after_the_output_is_not_taken_for_it() -> None:
+    page = example_pages.changed_page(HEAD.format(task="") + OLD + REST, CARD)
+    commented = OUTPUT.replace("cls:label", "# a comment\n### Output\ncls:label")
+    shown = example_pages.changed_page(page, CARD, commented)  # headings in a code block are text
+    assert example_pages.split_output(shown) == (page, "\n" + commented)
+    by_hand = shown.replace("\n" + REST, "\n### Caveat\n\nMine.\n\n" + REST)
+    without, section = example_pages.split_output(by_hand)
+    assert section == "\n" + commented and "\n### Caveat\n\nMine.\n" in without
+    with pytest.raises(ValueError, match="not the one of the exporter"):
+        example_pages.changed_page(by_hand, CARD, OUTPUT)

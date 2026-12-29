@@ -69,9 +69,10 @@ def changed_page(text: str, card: ModelCard, output: str | None = None) -> str:
         return keep_output(page, old)
     if example != new:
         raise ValueError("its example is not today's: change it first, then run it")
-    if not output.startswith("### Output\n") or END in output:
+    section = "\n" + output.rstrip() + "\n"
+    if split_output(f"{section}\n{END}") != (f"\n{END}", section):
         raise ValueError("its output file is not one section ### Output")
-    return with_output(page, "\n" + output.rstrip() + "\n")
+    return with_output(page, section)
 
 
 def _text(repo: str, filename: str, revision: str) -> str:
