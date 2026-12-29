@@ -45,7 +45,8 @@ class Pull(Node):
             return {"out": self.weight * (x - self.value) / t}
         from diffusers import DDPMScheduler
 
-        a = DDPMScheduler(num_train_timesteps=100).alphas_cumprod[t]
+        made = DDPMScheduler(num_train_timesteps=100, beta_start=0.001, beta_end=0.2)
+        a = made.alphas_cumprod[t]
         return {"out": self.weight * (x - a.sqrt() * self.value) / (1 - a).sqrt()}
 
 
