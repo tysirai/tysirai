@@ -16,6 +16,7 @@ Built on: diffusers (the solvers), datasets and pyarrow (the parts), filelock.
 
 from __future__ import annotations
 
+import contextlib
 import json
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -29,12 +30,14 @@ from tysirai.core.model import GraphModel
 if TYPE_CHECKING:
     from datasets import Dataset
 
-__all__ = ["PART", "SOLVERS", "Sampler", "SamplingError", "load_samples", "sample"]
+__all__ = ["PART", "PRECISIONS", "SOLVERS", "Sampler", "SamplingError", "load_samples", "sample"]
 
 PART = 128
 """Samples per file, and the most that `resume` draws again after an interruption."""
 SOLVERS = {"flow_matching": "euler", "ddpm": "ancestral"}
 """The solver of each objective."""
+PRECISIONS = {"no": None, "fp16": torch.float16, "bf16": torch.bfloat16}
+"""The dtype of `torch.autocast` around the network, by the names of the recipes."""
 NAME = "sample.json"
 
 
@@ -43,13 +46,24 @@ class SamplingError(RuntimeError):
 
 
 class Sampler:
-    """Draws samples of `model`, on the device it is on. `solver` is the one of its objective."""
+    """Draws samples of `model`, on the device it is on. `solver` is the one of its objective.
+    `precision` is that of the network only: the noise, the solver and `restore` are float32."""
 
-    def __init__(self, model: GraphModel, *, solver: str | None = None, steps: int = 50) -> None:
+    def __init__(
+        self,
+        model: GraphModel,
+        *,
+        solver: str | None = None,
+        steps: int = 50,
+        precision: str = "no",
+    ) -> None:
         from tysirai.train.objectives import make_objective
         from tysirai.train.recipe import Objective
         from tysirai.train.trainer import _parts, _upstream
 
+        if precision not in PRECISIONS:
+            raise ValueError(f"precision {precision!r}: expected one of {', '.join(PRECISIONS)}")
+        self.dtype = PRECISIONS[precision]
         record = model.generation
         if record is None:
             raise SamplingError(
@@ -100,6 +114,15 @@ class Sampler:
         ddpm.set_timesteps(timesteps=times.tolist())
         return ddpm
 
+    def autocast(self, device: str | torch.device) -> contextlib.AbstractContextManager[Any]:
+        """The context that the network runs in, refused on a device that cannot do it."""
+        if self.dtype is None:
+            return contextlib.nullcontext()
+        kind = torch.device(device).type
+        if kind == "cpu" and self.dtype == torch.float16:  # as in a training
+            raise ValueError("precision fp16 needs a GPU; the CPU draws with bf16 or no")
+        return torch.autocast(kind, dtype=self.dtype)
+
     @torch.no_grad()
     def draw(self, seeds: Sequence[int]) -> torch.Tensor:
         """One sample per seed, in the unit of the data, on the CPU."""
@@ -110,9 +133,13 @@ class Sampler:
         solver = self._schedule()
         for t in solver.timesteps:
             values: dict[str, Any] = {o.clean: x, o.time: t.to(device).expand(len(seeds))}
-            for name in self.net:
-                step(name, values)
-            x = solver.step(values[o.output], t, x, generator=draws, return_dict=False)[0]
+            with self.autocast(device):
+                for name in self.net:
+                    step(name, values)
+            given = values[o.output]
+            if self.dtype is not None:  # the solver rounds the sample to the dtype of the output
+                given = given.float()
+            x = solver.step(given, t, x, generator=draws, return_dict=False)[0]
         values = {o.clean: x}
         for name in self.back:
             step(name, values)
@@ -206,17 +233,20 @@ def sample(
     shard: tuple[int, int] | None = None,
     trust_code: bool = False,
     progress: Callable[[str], None] | None = None,
+    precision: str = "no",
 ) -> dict[str, Any]:
     """Draw `n` samples of a generative model into the folder `out`, with the seeds `first_seed`
     to `first_seed + n - 1`. `shard=(i, m)` draws the part of one of `m` processes, all with the
-    same folder; `resume` keeps the finished parts. Gives `path`, `n`, `parts`, `done` (the
+    same folder; `resume` keeps the finished parts. `precision` (`no`, `fp16` or `bf16`) is that
+    of the network. Gives `path`, `n`, `parts`, `done` (the
     finished parts) and `complete`; `load_samples` reads the folder."""
     from filelock import FileLock
 
     from tysirai.api import load
     from tysirai.devices import default_device
     from tysirai.eval.evaluator import model_identity
-    from tysirai.runs.provenance import code, environment, precision
+    from tysirai.runs.provenance import code, environment
+    from tysirai.runs.provenance import precision as precision_of
 
     for name, value in {"n": n, "steps": steps, "batch_size": batch_size}.items():
         if value < 1:
@@ -238,12 +268,16 @@ def sample(
             f"the model has no address for {NAME}; save it and load it with tysirai.load"
         )
     model.to(device).eval()
-    sampler = Sampler(model, solver=solver, steps=steps)
+    sampler = Sampler(model, solver=solver, steps=steps, precision=precision)
+    with sampler.autocast(device):
+        found = precision_of(model, device)
+    if sampler.dtype is not None and found["autocast"] is None:  # torch only warns
+        raise ValueError(f"precision {precision}: not supported on {device}")
     gives: dict[str, Any] = {
         "schema": "sample/1", **model_identity(model), "overrides": model.overrides,
         "generation": model.generation,
         "solver": sampler.solver, "steps": steps, "first_seed": first_seed, "n": n, "part": PART,
-        "column": "image" if sampler.image else "array", "precision": precision(model, device),
+        "column": "image" if sampler.image else "array", "precision": found,
     }  # fmt: skip
     gives = json.loads(json.dumps(gives))
 

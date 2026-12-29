@@ -151,9 +151,12 @@ def score_multilabel(
     names: Sequence[str],
     metrics: Sequence[str],
     resamples: int = BOOTSTRAP,
+    clusters: np.ndarray | None = None,
 ) -> MultilabelScores:
     """Score one dataset: `predictions[i]` one score per class of `names` (`None` when the
-    model gave none), `labels[i]` one label per class (1, 0; -1 or `None` not scored)."""
+    model gave none), `labels[i]` one label per class (1, 0; -1 or `None` not scored). With
+    `clusters`, the cluster number of each sample (the patient), the interval draws whole
+    clusters; one cluster gives no interval."""
     from tysirai.eval.stats import resampled_ci
 
     # a row with a non-finite score is a failure, as in the evaluator
@@ -177,7 +180,13 @@ def score_multilabel(
     if any(m.split("_")[0] in CALIBRATION for m in metrics):
         found |= calibration_metrics(np.array(rows)[answered], truth[answered], names)
     values = {m: (None if np.isnan(found[m]) else found[m]) for m in metrics}
-    draws = auroc_resamples(scores, truth, resamples=resamples) if resamples else None
+    if clusters is not None and np.unique(clusters).size < 2:
+        resamples = 0
+    draws = (
+        auroc_resamples(scores, truth, resamples=resamples, clusters=clusters)
+        if resamples
+        else None
+    )
     interval = None if draws is None or np.isnan(draws).all() else resampled_ci(draws)
     return MultilabelScores(kept, total, total - kept, values, interval)
 
@@ -197,14 +206,21 @@ def fill_missing(scores: np.ndarray, labels: np.ndarray, answered: np.ndarray) -
 
 
 def auroc_resamples(
-    scores: np.ndarray, labels: np.ndarray, *, resamples: int = BOOTSTRAP, seed: int = 0
+    scores: np.ndarray,
+    labels: np.ndarray,
+    *,
+    resamples: int = BOOTSTRAP,
+    seed: int = 0,
+    clusters: np.ndarray | None = None,
 ) -> np.ndarray:
-    """`auroc_mean` on `resamples` bootstrap resamples of the samples."""
+    """`auroc_mean` on `resamples` bootstrap resamples of the samples, or of their `clusters`."""
+    from tysirai.eval.stats import row_resamples
+
     s, y = _check(scores, labels)
     rng = np.random.default_rng(seed)
     # shortcut: one roc_auc_score per class and resample (seconds for the NIH test split);
     # rank the scores once per class if boards with many resamples get slow
-    draws = (rng.integers(0, len(s), len(s)) for _ in range(resamples))  # one resample in memory
+    draws = row_resamples(len(s), clusters, resamples, rng)  # one resample in memory
     return np.array([_mean(class_aurocs(s[i], y[i])) for i in draws])
 
 

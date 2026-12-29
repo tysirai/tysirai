@@ -365,7 +365,13 @@ samples:
    to do with it.
 4. An array whose type or shape is not the one of the card, or with a value that is not finite and
    not declared missing, stops the run and is named.
-5. TysirAI 0.1.8 and older refuse a card with `arrays`.
+5. `tysirai train` writes the unit and the missing value of its data into `training.json`
+   (`arrays`). An evaluation on a card with another unit or another missing value is refused, and
+   so is a probe on such a model. `stored` and `scale` may differ. When one of the two cards does
+   not say it, or the model has no such record, the evaluation runs and says so.
+6. A unit is compared as it is written, so use one spelling: `m`, `mm`, `cm`, `m/s`, `deg`,
+   `rad`, `dB`, `Hz`, `s`.
+7. TysirAI 0.1.8 and older refuse a card with `arrays`.
 
 ## 13. Lidar scans
 

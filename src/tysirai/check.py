@@ -196,6 +196,12 @@ def _one_step(
     if "model" in recipe.optimizer.no_decay:
         names = trainer.named_without_decay(model)
         checks.ok("no weight decay", f"named by the model: {', '.join(names)}")
+    augment = recipe.data.augment
+    epochs = recipe.epochs or recipe.steps / max(1, len(rows) // recipe.batch_size)
+    if augment is not None and augment.redraw == "per_run" and epochs > 1:
+        said = "redraw: per_run: every epoch sees the same changed rows, never the original ones"
+        fix = "leave redraw out for a new draw in every epoch"
+        checks.append(Check("augment", "warn", said, fix))
     for g in trained.get("param_groups", []):
         checks.ok(
             "parameter group",
@@ -204,12 +210,11 @@ def _one_step(
         )
     if recipe.objective is not None and recipe.objective.restore is not None:
         checks.make("restore", lambda: _restored(checks, recipe, rows, model))
-    if recipe.kind == "cross_entropy":  # the step read a few rows: now every label
-        checks.make("targets", lambda: _class_targets(recipe, rows, model))
-        if not checks.failed("targets"):
-            checks.ok(
-                "targets", f"every {recipe.data.target} of the {len(rows)} training rows fits"
-            )
+    # the step read a few rows: now every target; filter_targets leaves out those that do not fit
+    if recipe.loss is not None and not recipe.data.filter_targets:
+        said = checks.make("targets", lambda: _targets(recipe, rows, val, model))
+        if said is not None:
+            checks.append(said)
     place = out.absolute()
     while not place.exists():
         place = place.parent
@@ -230,19 +235,21 @@ def _restored(checks: _Checks, recipe: Any, rows: Any, model: Any) -> None:
     checks.append(Check("restore", "ok" if error <= 0.1 else "fail", said))
 
 
-def _class_targets(recipe: Any, rows: Any, model: Any) -> None:
-    """Every target of the training rows against the number of classes of the model."""
-    import torch
-
+def _targets(recipe: Any, rows: Any, val: Any, model: Any) -> Check:
+    """Every target of the training and validation rows against the loss and the model."""
     from tysirai.train import trainer
 
     (name,) = trainer._single_input(model)
-    images = trainer._images(
-        rows[[0]][recipe.data.media], recipe, model, name, array=trainer._array_spec(recipe)
+    shapes = trainer.row_shapes(model, rows, recipe, name, "cpu", trainer._array_spec(recipe))
+    each = shapes if recipe.data.resize is None else None
+    warned = trainer.check_targets(rows, recipe, model, shapes(0), each)
+    if val is not None:
+        trainer.check_targets(val, recipe, model, shapes(0), what="validation")
+    if warned is not None:
+        return Check("targets", "warn", warned)
+    return Check(
+        "targets", "ok", f"every {recipe.data.target} of the {len(rows)} training rows fits"
     )
-    with torch.no_grad():
-        scores = trainer._Scores(model.eval(), name, recipe.scored)(images)
-    trainer.check_class_targets(rows, recipe, scores.shape[-1])
 
 
 def check_evaluation(
@@ -319,14 +326,22 @@ def check_evaluation(
                     unknown.append(f"{check['status']} for {entry.name} ({'; '.join(reasons)})")
             return ", ".join(unknown) or "no test sample is in it"
 
+        def arrays() -> list[str]:
+            said: list[str] = []
+            sources = evaluator.resolve_sources(plan, Registry(), None)
+            evaluator._check_arrays(model, plan, sources, said.append)
+            return said
+
+        checks.extend(Check("arrays", SKIPPED, s) for s in checks.make("arrays", arrays) or [])
+
         text = checks.make("training data", leaks)
         if text == "":
             checks.skip("training data", "the evaluation checks the samples that it compares")
         elif text is not None:
             known = not text.startswith("unknown")
             checks.append(Check("training data", "ok" if known else SKIPPED, text))
-        if checks.failed("machine") or checks.failed("training data"):
-            checks.skip("one batch", "it needs the device, and test samples it was not trained on")
+        if any(checks.failed(area) for area in ("machine", "training data", "arrays")):
+            checks.skip("one batch", "it needs the device, and test data that fit the training")
             return checks
 
         def one_batch() -> bool:

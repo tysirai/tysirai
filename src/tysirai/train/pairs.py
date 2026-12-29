@@ -157,11 +157,16 @@ def train_pairs(
         raise ValueError(f"{out} is not empty; give another folder")
     seed = recipe.seed if seed is None else seed
     filled = {**recipe.slots, **(slots or {})}
+    recipe = recipe.model_copy(update={"seed": seed, "slots": filled})  # as it is run
     source = Path(recipe.model)
     if recipe._folder is not None and not source.is_absolute():
         source = recipe._folder / source
     if source.suffix in (".json", ".yaml", ".yml") and source.is_file():
         model = build(source, slots=filled, trust_code=trust_code)
+    elif filled:
+        raise ValueError(
+            f"slots {filled}: they fill the slots of a graph file, and {recipe.model!r} is not one"
+        )
     else:
         model = load(recipe.model, trust_code=trust_code)
     model = model.to(device).eval()
@@ -182,6 +187,7 @@ def train_pairs(
     say(f"{path.name}: {len(rows)} triplets")
 
     names = sorted({r[c] for r in rows for c in ("left", "right", "negative")})
+    given = embeddings is not None
     if embeddings is None:
         entry = protocol.datasets[0]
         source_split = resolve_split(
@@ -250,8 +256,11 @@ def train_pairs(
     from tysirai import __version__
     from tysirai.runs.provenance import code, environment
 
+    # they were computed on `device`, and the head is trained on the CPU
+    where = {k: v for k, v in environment(device).items() if k in ("device", "gpu")}
     meta = {"model": recipe.model, "slots": filled, "seed": seed, "tysirai": __version__,
-            "environment": environment("cpu"), "code": code(),
+            "environment": environment("cpu"), "embeddings": None if given else where,
+            "code": code(),
             "triplets": {"file": file, "sha256": sha256}, "fit": info}  # fmt: skip
     (out / "train.json").write_text(json.dumps(meta, indent=1) + "\n", encoding="utf-8")
     say(f"model written to {folder_out}")

@@ -189,6 +189,7 @@ def fit_probe(
 ) -> Path:
     """Fit the probe of `recipe`; return the folder of the saved model (`OUT/model`)."""
     from tysirai import __version__
+    from tysirai.data.arrays import compare_meanings
     from tysirai.eval.evaluator import TRAINING_RECORD
     from tysirai.eval.metrics.multiclass import multiclass_scores
     from tysirai.eval.metrics.multilabel import class_aurocs
@@ -202,6 +203,7 @@ def fit_probe(
         raise FileExistsError(f"{target} is not empty")
     encoder = _encoder(recipe.model, trust_code)
     number, unread = recipe.labels == "number", 0
+    meanings: list[tuple[str, dict[str, Any]]] = []  # of the arrays of each split
 
     def read(
         splits: list[TrainSplit],
@@ -221,6 +223,13 @@ def fit_probe(
             )
             for s in splits
         ]
+        meanings.extend((p.source, p.meaning) for p in parts if p.meaning is not None)
+        for source, meaning in meanings[1:]:
+            if wrong := compare_meanings(meanings[0][1], meaning)[0]:
+                raise ValueError(
+                    f"{source}: {recipe.data.media!r} is not that of {meanings[0][0]}: "
+                    f"{'; '.join(wrong)}"
+                )
         x = np.concatenate([p.features for p in parts])
         targets = np.concatenate([p.targets for p in parts])
         if number:
@@ -281,7 +290,8 @@ def fit_probe(
     }
     # the encoder is trained before, on data that this fit does not know
     splits = [[s.model_dump() for s in part] for part in (recipe.data.train, recipe.data.val)]
-    trained = training_data(_named(recipe.model), "pretrained", *splits)
+    arrays = {recipe.data.media: meanings[0][1]} if meanings else None
+    trained = training_data(_named(recipe.model), "pretrained", splits[0], splits[1], arrays)
     try:  # the model and its record appear together, or not at all
         _save(encoder, recipe, weights, bias, staging / "model")
         text = json.dumps(trained, indent=2) + "\n"

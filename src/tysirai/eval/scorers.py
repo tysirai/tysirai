@@ -14,6 +14,9 @@ A metric of a pack (its card names a scorer, decision 62, item 12) is scored aft
 its value is the mean of the values of the records under the scorer of the card, a missing
 answer scored as the card says, and it joins the scores of the dataset (`PackScores`).
 
+The 95% interval of a dataset whose card names a cluster (the patient of an X-ray) draws whole
+clusters, as the boards and `compare` do (#919). The scores say what was drawn (`Drawn`).
+
 shortcut: the per-sample values of the boards are still branches of the board build (issue
 #485, step 3).
 
@@ -27,17 +30,20 @@ import math
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
 if TYPE_CHECKING:
+    from tysirai.catalog.cards import Cluster, ClusterList
     from tysirai.eval.protocol import DatasetEntry, Protocol
 
 __all__ = ["SCORERS", "PackScores", "RecordFile", "Scorer", "count_records", "score_records"]
 
 Records = Collection[dict[str, Any]]
 """The records of one dataset: a list, or a `RecordFile`."""
+Clusters = np.ndarray | None
+"""The cluster number of each record, or None: the samples are drawn one by one."""
 
 
 def count_records(path: Path) -> int:
@@ -72,11 +78,13 @@ class RecordFile(Collection[dict[str, Any]]):
 @dataclass(frozen=True)
 class Scorer:
     family: str
-    score: Callable[[Protocol, DatasetEntry, Records], Any]
+    score: Callable[..., Any]
     """The scores of one dataset: an object with `n`, `get(metric)` and `as_dict()`."""
     counted: Callable[[Any, Records], str]
     """What was scored, for the log: `12 of 16 scored`."""
     digits: str = ".4f"
+    interval: bool = False
+    """The scores hold a bootstrap interval: `score` also takes `clusters`."""
 
 
 def _column(records: Records, key: str) -> list[Any]:
@@ -96,18 +104,18 @@ def _number(p: Protocol, e: DatasetEntry, r: Records) -> Any:
     )
 
 
-def _binary(p: Protocol, e: DatasetEntry, r: Records) -> Any:
+def _binary(p: Protocol, e: DatasetEntry, r: Records, clusters: Clusters = None) -> Any:
     assert p.binary is not None
     by = _column(r, "by") if p.binary.by is not None else None
-    return p.score_binary(_column(r, "prediction"), _column(r, "label"), by)
+    return p.score_binary(_column(r, "prediction"), _column(r, "label"), by, clusters)
 
 
-def _multilabel(p: Protocol, e: DatasetEntry, r: Records) -> Any:
-    return p.score_multilabel(_column(r, "prediction"), _column(r, "label"))
+def _multilabel(p: Protocol, e: DatasetEntry, r: Records, clusters: Clusters = None) -> Any:
+    return p.score_multilabel(_column(r, "prediction"), _column(r, "label"), clusters)
 
 
-def _multiclass(p: Protocol, e: DatasetEntry, r: Records) -> Any:
-    return p.score_multiclass(_column(r, "prediction"), _column(r, "label"))
+def _multiclass(p: Protocol, e: DatasetEntry, r: Records, clusters: Clusters = None) -> Any:
+    return p.score_multiclass(_column(r, "prediction"), _column(r, "label"), clusters)
 
 
 def _detection(p: Protocol, e: DatasetEntry, r: Records) -> Any:
@@ -142,9 +150,9 @@ SCORERS: dict[str, Scorer] = {
     for s in (
         Scorer("text", _text, lambda s, r: str(s.n)),
         Scorer("number", _number, _of_total, digits=".4g"),
-        Scorer("binary", _binary, _of_total),
-        Scorer("multilabel", _multilabel, _of_total),
-        Scorer("multiclass", _multiclass, _of_total),
+        Scorer("binary", _binary, _of_total, interval=True),
+        Scorer("multilabel", _multilabel, _of_total, interval=True),
+        Scorer("multiclass", _multiclass, _of_total, interval=True),
         Scorer("detection", _detection, lambda s, r: f"{s.n} images"),
         Scorer("verification", _verification, lambda s, r: f"{s.n} of {len(r)} trials"),
         Scorer("segmentation", _segmentation, lambda s, r: f"{s.n} images"),
@@ -158,6 +166,23 @@ SCORERS: dict[str, Scorer] = {
     )
 }
 """The scorer of each family of `tysirai.eval.metrics.card.FAMILIES`."""
+
+
+@dataclass(frozen=True)
+class Drawn:
+    """Scores with a bootstrap interval, and what a resample draws: the unit of the dataset card
+    (`patient`) with the number of clusters, or `sample`."""
+
+    scores: Any
+    unit: str
+    clusters: int | None
+
+    def as_dict(self) -> dict[str, object]:
+        out = {**self.scores.as_dict(), "resample_unit": self.unit}
+        return out if self.clusters is None else {**out, "clusters": self.clusters}
+
+    def __getattr__(self, name: str) -> Any:  # `get`, `n` and the rest of the family scores
+        return getattr(self.scores, name)
 
 
 @dataclass(frozen=True)
@@ -200,10 +225,44 @@ def _pack_value(protocol: Protocol, metric: str, records: Records) -> float | No
     return float(np.mean(kept)) if kept else None
 
 
-def score_records(protocol: Protocol, entry: DatasetEntry, records: Records) -> tuple[Any, str]:
-    """The scores of one dataset from its prediction records, and the line of the log."""
+def _clusters(
+    entry: DatasetEntry, records: Records, cluster: Cluster | ClusterList | Literal["card"] | None
+) -> tuple[str, Clusters]:
+    """What the interval draws: its unit, and the cluster number of each record."""
+    from tysirai.catalog.tiers import find_card
+    from tysirai.eval.stats import cluster_index
+
+    if cluster == "card":
+        try:
+            cluster = find_card(entry.dataset).card.cluster
+        except LookupError as exc:  # without the card, the unit of the interval is unknown
+            raise ValueError(f"{entry.name}: {exc}") from exc
+    if cluster is None:
+        return "sample", None
+    try:
+        return cluster.unit, cluster_index(cluster, _column(records, "sample_id"))
+    except ValueError as exc:
+        raise ValueError(f"{entry.name}: {exc}") from None
+
+
+def score_records(
+    protocol: Protocol,
+    entry: DatasetEntry,
+    records: Records,
+    *,
+    cluster: Cluster | ClusterList | Literal["card"] | None = "card",
+) -> tuple[Any, str]:
+    """The scores of one dataset from its prediction records, and the line of the log. `cluster` is
+    the cluster of the dataset card, for the interval; by default the card is read from the
+    catalogs."""
     scorer = SCORERS[protocol.family]
-    scores = scorer.score(protocol, entry, records)
+    if scorer.interval:
+        unit, clusters = _clusters(entry, records, cluster)
+        scores = scorer.score(protocol, entry, records, clusters)
+        if scores.interval is not None:
+            scores = Drawn(scores, unit, None if clusters is None else int(clusters.max()) + 1)
+    else:
+        scores = scorer.score(protocol, entry, records)
     if protocol.pack_metrics:
         if clash := sorted(set(protocol.pack_metrics) & scores.as_dict().keys()):
             raise ValueError(f"metrics: {clash} are fields of the {protocol.family} scores")

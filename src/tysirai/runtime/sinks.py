@@ -1,7 +1,8 @@
 """Sink nodes of pipelines (`tysirai.runtime.pipeline`).
 
 1. `io.JSONL@1` writes JSON lines: a header (the models of the graph, as loaded) and one line
-   per item, or with `rows: PORT` one line per row of that port.
+   per item, or with `rows: PORT` one line per row of that port. `io.JSONL@2` takes the list of
+   the ports that have rows.
 2. `io.VideoWriter@2` writes the frames, with boxes and labels when given, as MP4, each at its
    time; `io.VideoWriter@1` writes them one after the other.
 3. `io.Window@1` shows them in a window; `q` in the window ends the run.
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import json
 import math
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +28,7 @@ import torch
 
 from tysirai.runtime.pipeline import register_sink
 
-__all__ = ["JSONL", "VideoWriter", "VideoWriter2", "Window", "annotate", "plain"]
+__all__ = ["JSONL", "JSONL2", "VideoWriter", "VideoWriter2", "Window", "annotate", "plain"]
 
 DRAWN = ("images", "boxes")
 
@@ -104,6 +106,8 @@ class JSONL:
     def __init__(self, path: str, rows: str | None = None, header: bool = True) -> None:
         self.path, self.rows, self.header = Path(path), rows, header
         self.file: Any = None
+        self.seen: dict[str, bool] = {}  # per input, whether it was split in the first image
+        self.warned: set[str] = set()
 
     def start(self, info: dict[str, Any]) -> None:
         # encoded before the file is opened: a header that cannot be written truncates nothing
@@ -126,15 +130,50 @@ class JSONL:
         if self.rows not in data:
             raise ValueError(f"io.JSONL@1: rows {self.rows!r} is not an input")
         n = len(data[self.rows])
+        split = {k for k, v in data.items() if isinstance(v, list) and len(v) == n}
         for i in range(n):
-            self._line(
-                {k: v[i] if isinstance(v, list) and len(v) == n else v for k, v in data.items()}
-            )
+            self._line({k: v[i] if k in split else v for k, v in data.items()})
         self.file.flush()
+        for k in data if n else ():
+            if self.seen.setdefault(k, k in split) != (k in split) and k not in self.warned:
+                self.warned.add(k)
+                warnings.warn(
+                    f"io.JSONL@1: {k!r} is split in some images and repeated in others, as its "
+                    "length happens to be the number of rows; io.JSONL@2 takes the list of the "
+                    "inputs that have rows",
+                    stacklevel=2,
+                )
 
     def close(self) -> None:
         if self.file is not None:
             self.file.close()
+
+
+@register_sink("io.JSONL@2")
+class JSONL2(JSONL):
+    """`io.JSONL@1` whose `rows` is the list of the ports that have one value per row. They are
+    split, and all others are repeated on every line; one number of a tensor is a number."""
+
+    def __init__(self, path: str, rows: list[str] | None = None, header: bool = True) -> None:
+        if rows is not None and (isinstance(rows, str) or not rows):
+            raise ValueError(f"io.JSONL@2: rows is a list of inputs, got {rows!r}")
+        super().__init__(path, None, header)
+        self.split = list(rows or [])
+
+    def write(self, values: dict[str, Any], item: dict[str, Any]) -> None:
+        if absent := [k for k in self.split if k not in values]:
+            raise ValueError(f"io.JSONL@2: rows {absent} are not inputs")
+        single = {
+            k: v.item() if k not in self.split and torch.is_tensor(v) and v.numel() == 1 else v
+            for k, v in values.items()
+        }
+        data: dict[str, Any] = {k: plain(v) for k, v in single.items()}
+        sizes = {k: len(data[k]) if isinstance(data[k], list) else None for k in self.split}
+        if len(set(sizes.values())) > 1 or None in sizes.values():
+            raise ValueError(f"io.JSONL@2: the rows differ in number: {sizes}")
+        for i in range(next(iter(sizes.values())) or 0) if self.split else (None,):
+            self._line({k: v if i is None or k not in sizes else v[i] for k, v in data.items()})
+        self.file.flush()  # a reader follows the log while the run goes on
 
 
 @register_sink("io.VideoWriter@1")

@@ -6,7 +6,8 @@ A clip of a parquet dataset is a Hugging Face `Video` value read without decodin
 (`{"bytes": ..., "path": ...}`, see `tysirai.data.loaders`); a file path or raw bytes are also
 read. Every frame of the first video stream is decoded with PyAV (`frame.to_ndarray(format=
 "rgb24")`), the decoder of the blink reference code. A clip without a frame gives `(0, 3, H, W)`;
-the sampling node decides what to do with it.
+the sampling node decides what to do with it. The rotation tag that phones write is applied, so a
+frame is what a player and `tysirai.data.readers.video` show.
 
 Live sources (files played in real time, cameras) go through `tysirai.data.readers.video`.
 
@@ -16,6 +17,7 @@ Built on: PyAV (the `video` extra), numpy, torch.
 from __future__ import annotations
 
 import io
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -47,8 +49,16 @@ def decode_video(value: Any) -> torch.Tensor:
         if not container.streams.video:
             raise ValueError("the file has no video stream")
         stream = container.streams.video[0]
-        frames = [frame.to_ndarray(format="rgb24") for frame in container.decode(stream)]
+        frames, angle = [], 0
+        for frame in container.decode(stream):
+            frames.append(frame.to_ndarray(format="rgb24"))
+            angle = frame.rotation  # degrees, counterclockwise; one tag for the whole stream
         height, width = stream.codec_context.height, stream.codec_context.width
     if not frames:
         return torch.zeros((0, 3, height, width), dtype=torch.uint8)
-    return torch.from_numpy(np.stack(frames)).permute(0, 3, 1, 2).contiguous()
+    clip = torch.from_numpy(np.stack(frames)).permute(0, 3, 1, 2)
+    if angle % 90:
+        warnings.warn(f"the clip has a rotation of {angle} degrees: not applied", stacklevel=2)
+    else:
+        clip = torch.rot90(clip, angle // 90 % 4, (2, 3))
+    return clip.contiguous()

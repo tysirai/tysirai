@@ -10,16 +10,18 @@ A loss reads the scores of one graph output (`node:port`, from the recipe) and t
 column of the batch. The CTC loss takes its alphabet from the node that decodes those scores
 (`str.CTCTokenizer`: class 0 is the blank), so the labels are encoded as the model decodes them.
 
-Built on: torch.
+Built on: numpy, torch.
 """
 
 from __future__ import annotations
 
 import functools
+import math
 from collections.abc import Callable, Sequence
 from itertools import pairwise
 from typing import Any
 
+import numpy as np
 import torch
 from torch.nn import functional as F
 
@@ -71,10 +73,12 @@ def multilabel_targets(targets: Any, uncertain: str = "ignore") -> torch.Tensor:
     rows = [[float("nan") if v is None else float(v) for v in row] for row in targets]
     if not rows or len({len(r) for r in rows}) != 1:
         raise LossError("bce reads one list of labels per sample, all of one length")
+    if wrong := {v for row in rows for v in row if not (v in (0, 1, -1) or math.isnan(v))}:
+        raise LossError(f"bce reads the labels 1, 0, -1 and null, got {sorted(wrong)[:5]}")
     t = torch.tensor(rows, dtype=torch.float32)
     if uncertain != "ignore":
         t[t == -1] = 1.0 if uncertain == "ones" else 0.0
-    t[(t != 0) & (t != 1)] = float("nan")
+    t[t == -1] = float("nan")
     return t
 
 
@@ -86,6 +90,58 @@ def _bce(scores: torch.Tensor, targets: Any, uncertain: str) -> torch.Tensor:
     if not counted.any():  # no label counts in this batch: no gradient, the step goes on
         return scores.sum() * 0.0
     return F.binary_cross_entropy_with_logits(scores[counted].float(), t[counted])
+
+
+def target_fault(
+    kind: str, model: GraphModel, logits: str, shape: Sequence[int]
+) -> Callable[[Any], str | None]:
+    """Why one target does not fit the loss, or None when it does. `shape` is that of the scores
+    of a batch: it gives the classes, and for `ctc` the frames."""
+    if kind == "cross_entropy":
+        said = f"{logits} has {shape[-1]} classes, so the labels are 0 to {shape[-1] - 1}"
+        return lambda v: (
+            None if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < shape[-1] else said
+        )
+    if kind == "ctc":
+        encode = _encoder(_alphabet(model, logits))
+
+        def fits_frames(text: Any) -> str | None:
+            if not isinstance(text, str):
+                return "the target is not a text"
+            need = _frames(encode(text))
+            return (
+                None if need <= shape[1] else f"it needs {need} frames; the model gives {shape[1]}"
+            )
+
+        return fits_frames
+
+    def number(v: Any) -> float | None:
+        """`v` as a number, None when it is something else."""
+        if isinstance(v, str) or np.ndim(v) != 0:
+            return None
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            return None
+
+    if kind == "bce":
+
+        def labels(row: Any) -> str | None:
+            if isinstance(row, str) or np.ndim(row) != 1 or len(row) != shape[-1]:
+                return f"{logits} has {shape[-1]} classes, so a sample has a list of as many labels"
+            given = [float("nan") if v is None else number(v) for v in row]
+            if all(v is not None and (v in (0, 1, -1) or math.isnan(v)) for v in given):
+                return None
+            return "a label is 1, 0, -1 (uncertain) or null (missing)"
+
+        return labels
+
+    def finite(v: Any) -> str | None:
+        found = number(v)
+        fits = found is not None and math.isfinite(found)
+        return None if fits else "it is not one finite number"
+
+    return finite
 
 
 def values(scores: torch.Tensor) -> torch.Tensor:
@@ -137,7 +193,7 @@ def target_filter(
     return fits
 
 
-def _ctc(alphabet: list[str]) -> Any:
+def _encoder(alphabet: list[str]) -> Callable[[str], list[int]]:
     index = {c: i for i, c in enumerate(alphabet) if i > 0}
     cased = any(c != c.lower() for c in index)
 
@@ -146,14 +202,30 @@ def _ctc(alphabet: list[str]) -> Any:
         text = text if cased else text.lower()
         return [index[c] for c in text if c in index]
 
+    return encode
+
+
+def _frames(code: Sequence[int]) -> int:
+    """The frames that a code needs: each repeat of a character needs a blank between."""
+    return len(code) + sum(a == b for a, b in pairwise(code))
+
+
+def lost_characters(model: GraphModel, logits: str, texts: Sequence[str]) -> int:
+    """The targets with a character that is not in the alphabet of the CTC decoder, which the
+    loss leaves out."""
+    encode = _encoder(_alphabet(model, logits))
+    return sum(len(encode(t)) < len(t) for t in texts)
+
+
+def _ctc(alphabet: list[str]) -> Any:
+    encode = _encoder(alphabet)
+
     def loss(scores: torch.Tensor, targets: Sequence[str]) -> torch.Tensor:
         codes = [encode(t) for t in targets]
         log_probs = scores.float().log_softmax(2).permute(1, 0, 2)  # (T, B, K)
         steps, batch = log_probs.shape[:2]
         for text, code in zip(targets, codes, strict=True):
-            # each repeat of a character needs a blank between: zero_infinity would hide it
-            need = len(code) + sum(a == b for a, b in pairwise(code))
-            if need > steps:
+            if (need := _frames(code)) > steps:  # zero_infinity would hide it
                 raise LossError(f"the target {text!r} needs {need} frames; the model gives {steps}")
         flat = torch.tensor([c for code in codes for c in code], dtype=torch.long)
         return F.ctc_loss(

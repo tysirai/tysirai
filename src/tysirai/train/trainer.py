@@ -65,7 +65,7 @@ import traceback
 import types
 import zipfile
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from fnmatch import fnmatch
 from pathlib import Path
@@ -79,11 +79,17 @@ from tysirai.catalog.cards import ArraySpec
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
-from tysirai.data.arrays import ArrayError, read_array
+from tysirai.data.arrays import ArrayError, array_meaning, read_array
 from tysirai.data.images import rgb
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
-from tysirai.train.losses import counted, make_loss, target_filter
+from tysirai.train.losses import (
+    counted,
+    lost_characters,
+    make_loss,
+    target_fault,
+    target_filter,
+)
 from tysirai.train.objectives import make_objective
 from tysirai.train.recipe import (
     Adapter,
@@ -95,7 +101,7 @@ from tysirai.train.recipe import (
     val_on_test,
 )
 
-__all__ = ["TrainingError", "check_class_targets", "select_ids", "train"]
+__all__ = ["TrainingError", "check_targets", "select_ids", "train"]
 
 
 class TrainingError(RuntimeError):
@@ -267,6 +273,8 @@ def _train(
     device_batch = device_batch_of(recipe, world)
     micro = recipe.batch_size // (device_batch * world)  # batches accumulated per step
     ckpt_dir = out / "checkpoints"
+    if resume:
+        recipe = with_redraw_of(out, recipe)
     check_folder(out, recipe, resume)
     accelerator.wait_for_everyone()  # every process checked the folder before anything is written
     saved = out / "recipe.json"
@@ -401,6 +409,11 @@ def _train(
     model, optimizer, schedule = accelerator.prepare(wrapped, optimizer, schedule)
     inner: GraphModel = accelerator.unwrap_model(model).model
     average = None
+    if recipe.data.augment is not None:
+        draws = "a new draw in every epoch"
+        if recipe.data.augment.redraw == "per_run":
+            draws = "one draw per row for the whole run"
+        say(f"augment: {draws} (redraw: {recipe.data.augment.redraw})")
     if recipe.ema is not None:
         from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
@@ -476,7 +489,9 @@ def _train(
         except Exception as exc:
             say(f"MLflow: {redact_text(str(exc))}; training goes on without the curves")
     failed = stopping = False
-    unchecked = kind == "cross_entropy"
+    # a transform in code may need the other columns, so its targets are checked at their batch
+    unchecked = loss_fn is not None and (kind == "cross_entropy" or not custom)
+    val_custom = getattr(checked, "format", {}).get("type") == "custom"
     orders: dict[int, torch.Tensor] = {}
 
     def rows_of(at: int) -> tuple[int, torch.Tensor, list[int]]:
@@ -561,7 +576,6 @@ def _train(
                         if labels is not None
                         else rows[picked.tolist()][recipe.data.target]
                     )
-                    weight = counted(kind, step_labels, uncertain)
                 total_loss = torch.zeros((), device=accelerator.device)
                 for start in range(0, share, device_batch):
                     few = mine[start : start + device_batch]
@@ -586,7 +600,19 @@ def _train(
                             scores = model(*given)
                             if unchecked:  # every label, once, before a wrong one stops the run
                                 unchecked = False
-                                check_class_targets(rows, recipe, scores.shape[-1])
+                                sizes = None
+                                if recipe.data.resize is None:
+                                    sizes = row_shapes(
+                                        inner, rows, recipe, input_name, accelerator.device, array
+                                    )
+                                if not recipe.data.filter_targets:  # those that fit were kept
+                                    warned = check_targets(rows, recipe, inner, scores.shape, sizes)
+                                    if warned is not None:
+                                        say(f"warning: {warned}")
+                                if checked is not None and not val_custom:
+                                    check_targets(
+                                        checked, recipe, inner, scores.shape, what="validation"
+                                    )
                             if parents is not None:  # a probability for each class
                                 classes = torch.eye(scores.shape[-1], device=scores.device)
                                 targets = parents @ classes[torch.as_tensor(targets).long()]
@@ -595,6 +621,8 @@ def _train(
                                 loss = loss / micro
                             else:  # weighted by its share of the counted labels of the step, times
                                 # the processes, since DDP averages the gradients
+                                if start == 0:
+                                    weight = counted(kind, step_labels, uncertain)
                                 here = counted(kind, targets, uncertain)
                                 loss = loss * (here * world / weight if weight else 0.0)
                         accelerator.backward(loss)
@@ -771,10 +799,7 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
         raise TrainingError(f"{out} is not empty; give another folder or resume=True")
     saved = out / "recipe.json"
     if resume and saved.is_file():
-        try:  # read with the current schema: fields added since the run take their defaults
-            run = Recipe.model_validate_json(saved.read_text(encoding="utf-8"))
-        except ValueError as exc:
-            raise TrainingError(f"{saved}: not readable ({exc}); restore it to resume") from None
+        run, recipe = _run_recipe(saved), with_redraw_of(out, recipe)
         was, now = (
             run.model_dump(mode="json", by_alias=True),
             recipe.model_dump(mode="json", by_alias=True),
@@ -784,6 +809,32 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
+
+
+def _run_recipe(saved: Path) -> Recipe:
+    """The recipe of a started run, read with the current schema: fields added since the run take
+    their defaults, but `redraw`, whose default was `per_run` before v0.1.9."""
+    try:
+        data = json.loads(saved.read_text(encoding="utf-8"))
+        if (augment := data["data"].get("augment")) is not None:
+            augment.setdefault("redraw", "per_run")
+        return Recipe.model_validate(data)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise TrainingError(f"{saved}: not readable ({exc}); restore it to resume") from None
+
+
+def with_redraw_of(out: Path, recipe: Recipe) -> Recipe:
+    """`recipe` with the `redraw` of the run in `out` when it gives none: a run started with the
+    older default goes on as it began."""
+    augment, saved = recipe.data.augment, out / "recipe.json"
+    if augment is None or "redraw" in augment.model_fields_set or not saved.is_file():
+        return recipe
+    if (was := _run_recipe(saved).data.augment) is None or was.redraw == augment.redraw:
+        return recipe
+    data = recipe.data.model_copy(
+        update={"augment": augment.model_copy(update={"redraw": was.redraw})}
+    )
+    return recipe.model_copy(update={"data": data})
 
 
 def _order_seed(recipe: Recipe, epoch: int) -> int:
@@ -802,18 +853,65 @@ def check_select(recipe: Recipe, scores: list[str]) -> None:
         )
 
 
-def check_class_targets(rows: Any, recipe: Recipe, classes: int) -> None:
-    """Refuse a training row whose target is not a class id in `[0, classes)` for the
-    `cross_entropy` loss, naming its sample id (`data.id`) or its row number."""
-    column = rows[recipe.data.target]
-    ids = rows[recipe.data.id] if recipe.data.id in getattr(rows, "column_names", ()) else None
-    for i, value in enumerate(column):
-        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < classes:
-            where = f"sample {ids[i]!r}" if ids is not None else f"training row {i}"
-            raise TrainingError(
-                f"{where}: {recipe.data.target} {value!r} does not fit the cross_entropy loss: "
-                f"{recipe.scored} has {classes} classes, so the labels are 0 to {classes - 1}"
-            )
+def check_targets(
+    rows: Any,
+    recipe: Recipe,
+    model: GraphModel,
+    shape: Sequence[int],
+    row_shape: Callable[[int], Sequence[int]] | None = None,
+    what: str = "training",
+) -> str | None:
+    """Refuse a target that does not fit the loss (`losses.target_fault`): the error has the
+    first row, by its sample id or its number, and the count of the rows. `shape` is that of the
+    loss scores of a batch. Without `data.resize` the frames of a `ctc` model may differ between
+    images: `row_shape` then gives the shape for the image of one row. Returns a warning."""
+    kind, column = recipe.kind, rows[recipe.data.target]
+    fault = target_fault(kind, model, recipe.scored, shape)
+    bad = [(i, v, why) for i, v in enumerate(column) if (why := fault(v)) is not None]
+    if kind == "ctc" and row_shape is not None:
+        bad = [
+            (i, v, why)
+            for i, v, _ in bad
+            if (why := target_fault(kind, model, recipe.scored, row_shape(i))(v)) is not None
+        ]
+    if bad:
+        i, value, why = bad[0]
+        names = getattr(rows, "column_names", ())
+        name = next((n for n in (recipe.data.id, "sample_id") if n in names), None)
+        where = f"{what} row {i}" if name is None else f"sample {rows[name][i]!r}"
+        raise TrainingError(
+            f"{where}: {recipe.data.target} {value!r} does not fit the {kind} loss: {why}; "
+            f"{len(bad)} of the {len(rows[recipe.data.target])} {what} rows do not fit"
+        )
+    if kind == "ctc" and (lost := lost_characters(model, recipe.scored, column)):
+        return (
+            f"{lost} of the {len(column)} targets have characters that are not in the alphabet "
+            "of the model; the loss leaves them out"
+        )
+    return None
+
+
+def row_shapes(
+    model: GraphModel, rows: Any, recipe: Recipe, input_name: str, device: Any, array: Any
+) -> Callable[[int], Sequence[int]]:
+    """The shape of the loss scores for the image of one row, run once per input size."""
+    seen: dict[tuple[int, ...], Sequence[int]] = {}
+
+    def shape(i: int) -> Sequence[int]:
+        images = _images(rows[[i]][recipe.data.media], recipe, model, input_name, array=array)
+        size = tuple(images[0].shape)
+        if size not in seen:
+            training = model.training
+            model.eval()
+            try:
+                with torch.no_grad():
+                    found = model.executor.run({input_name: _to(images, device)})["values"]
+            finally:
+                model.train(training)
+            seen[size] = tuple(found[recipe.scored].shape)
+        return seen[size]
+
+    return shape
 
 
 class _Scores(torch.nn.Module):
@@ -2056,7 +2154,9 @@ def training_record(recipe: Recipe, out: Path) -> dict[str, Any]:
 
     init = recipe.init if isinstance(recipe.init, str) else "pretrained"
     chosen = named(recipe.data.val) if recipe.select is not None else []
-    return training_data(recipe.model, init, named(recipe.data.train), chosen)
+    spec = _array_spec(recipe)
+    arrays = None if spec is None else {recipe.data.media: array_meaning(spec)}
+    return training_data(recipe.model, init, named(recipe.data.train), chosen, arrays)
 
 
 def _finish(

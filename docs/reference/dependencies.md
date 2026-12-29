@@ -43,6 +43,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/changelog.html) | MIT | dev |
 | [PyYAML](https://pyyaml.org/) | MIT; MIT License | core |
 | [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) | MIT | text, report, ui |
+| [regex](https://github.com/mrabarnett/mrab-regex) | Apache-2.0 AND CNRI-Python | core |
 | [rich](https://github.com/Textualize/rich) | MIT; MIT License | core |
 | [ruff](https://docs.astral.sh/ruff) | MIT | dev |
 | [safetensors](https://github.com/huggingface/safetensors) | Apache Software License | core |

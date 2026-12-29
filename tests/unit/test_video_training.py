@@ -201,19 +201,46 @@ def test_resume_reads_an_older_recipe_and_a_torn_validation_line(tmp_path: Path)
         _cut_val(out / "val.jsonl", 9)
 
 
+def test_a_run_of_the_older_redraw_default_goes_on_with_it(tmp_path: Path) -> None:
+    """Before v0.1.9 a recipe without `redraw` drew once per run (#942)."""
+    recipe = _recipe(tmp_path, checkpoint_every=100)
+    assert recipe.data.augment is not None and recipe.data.augment.redraw == "per_epoch"
+
+    def redraw(value: str) -> Any:
+        data = recipe.data.model_dump()
+        return _recipe(
+            tmp_path, checkpoint_every=100,
+            data={**data, "augment": {**data["augment"], "redraw": value}},
+        )  # fmt: skip
+
+    rows, val, out, said = _clips(12), _clips(8, 100), tmp_path / "run", list[str]()
+    whole = train(redraw("per_run"), tmp_path / "whole", data=rows, val_data=val, device="cpu")
+    train(redraw("per_run"), out, data=rows, val_data=val, device="cpu", stop_after=4)
+    with pytest.raises(TrainingError, match="differs from the run"):
+        train(redraw("per_epoch"), out, data=rows, val_data=val, device="cpu", resume=True)
+    done = train(recipe, out, data=rows, val_data=val, device="cpu", resume=True,
+                 progress=said.append)  # fmt: skip
+    assert _lines(out / "log.jsonl") == _lines(tmp_path / "whole" / "log.jsonl")
+    wa, wb = _weights(whole), _weights(done)
+    assert all(torch.equal(wa[k], wb[k]) for k in wa)
+    assert "augment: one draw per row for the whole run (redraw: per_run)" in said
+    saved = json.loads((out / "recipe.json").read_text(encoding="utf-8"))
+    assert saved["data"]["augment"]["redraw"] == "per_run"
+
+
 def test_the_augmentation_draw(tmp_path: Path) -> None:
     clip = torch.arange(2 * 3 * 4 * 4, dtype=torch.uint8).reshape(2, 3, 4, 4) * 2
     run = _recipe(tmp_path, data={**_recipe(tmp_path).data.model_dump(),
                                   "augment": {"hflip": 1.0}})  # fmt: skip
     assert torch.equal(_augment(clip, run, row=0, epoch=0), clip.flip(-1))  # every frame
     jitter = {"brightness": [0.5, 1.5], "contrast": [0.5, 1.5]}
-    per_run = _recipe(tmp_path, data={**run.data.model_dump(), "augment": jitter})
+    per_run = _recipe(
+        tmp_path, data={**run.data.model_dump(), "augment": {**jitter, "redraw": "per_run"}}
+    )
     a, b = _augment(clip, per_run, 3, 0), _augment(clip, per_run, 3, 2)
     assert torch.equal(a, b)  # per_run: the epoch does not change the draw
     assert not torch.equal(a, _augment(clip, per_run, 4, 0))  # another row, another draw
-    per_epoch = _recipe(
-        tmp_path, data={**run.data.model_dump(), "augment": {**jitter, "redraw": "per_epoch"}}
-    )
+    per_epoch = _recipe(tmp_path, data={**run.data.model_dump(), "augment": jitter})  # default
     assert not torch.equal(_augment(clip, per_epoch, 3, 0), _augment(clip, per_epoch, 3, 1))
     same = torch.stack([clip[0], clip[0]])  # one draw per clip: equal frames stay equal
     out = _augment(same, per_run, 3, 0)

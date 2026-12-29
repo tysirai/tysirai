@@ -260,6 +260,21 @@ def test_the_features_of_an_encoder(
     assert again.metrics == run.metrics
 
 
+def test_the_precision_of_the_protocol(lab: Any) -> None:
+    name, options = lab
+    plain = Protocol.parse(PROTOCOL)
+    assert "precision" not in plain.identity()["generation"]  # the hash of earlier protocols
+    said = Protocol.parse({**PROTOCOL, "generation": {**PROTOCOL["generation"], "precision": "no"}})
+    assert said.identity() == plain.identity()
+    half = {**PROTOCOL, "generation": {**PROTOCOL["generation"], "precision": "bf16"}}
+    run = evaluate(name, Protocol.parse(half), **options)
+    assert run.record["samples"]["precision"]["autocast"] == "bfloat16"
+    assert run.id != evaluate(name, plain, **options).id
+    half["generation"]["precision"] = "fp16"
+    with pytest.raises(ValueError, match="needs a GPU"):
+        evaluate(name, Protocol.parse(half), **options)
+
+
 def test_what_an_evaluation_refuses(lab: Any, tmp_path: Path) -> None:
     name, options = lab
     protocol = Protocol.parse(PROTOCOL)

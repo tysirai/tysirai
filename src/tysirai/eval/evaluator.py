@@ -75,11 +75,11 @@ from tysirai.core.graph import Graph
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
-from tysirai.data.arrays import ArrayError, read_array
+from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array
 from tysirai.data.images import rgb
 from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
-from tysirai.eval.complexity import complexity
+from tysirai.eval.complexity import METHOD, complexity
 from tysirai.eval.generated import draw_sets, encoder_of, score_generated
 from tysirai.eval.metrics.card import card_for
 from tysirai.eval.overlap_reports import Compared, Without, read_reports
@@ -647,6 +647,51 @@ def _trained_on(model: GraphModel) -> list[dict[str, Any]] | None:
     return None if record is None else list(record["data"])
 
 
+def _trained_meaning(model: GraphModel, media: str) -> dict[str, Any] | None:
+    """What the values of an array meant in the training of `model`, None without a record."""
+    known = (_training_record(model) or {}).get("arrays")
+    if not known:
+        return None
+    found: dict[str, Any] = known.get(media) or next(iter(known.values()))  # another name of it
+    return found
+
+
+def check_arrays(
+    model: GraphModel, dataset: str, media: str, spec: ArraySpec, say: Callable[[str], None]
+) -> None:
+    """Refuse an array whose unit or missing value is not the one of the training of `model`, as
+    its record says (#931). What one of the two does not say is told by `say`."""
+    trained_on = _trained_meaning(model, media)
+    if trained_on is None:
+        say(
+            f"{dataset}: the unit and the missing value of {media!r} are not compared with the "
+            "training: the model has no record of them"
+        )
+        return
+    wrong, unknown = compare_meanings(trained_on, array_meaning(spec))
+    if wrong:
+        trained = ", ".join(dict.fromkeys(d["dataset"] for d in _trained_on(model) or []))
+        raise EvaluationError(
+            f"{dataset}: {media!r} is not what the model was trained on ({trained}): "
+            f"{'; '.join(wrong)}"
+        )
+    if unknown:
+        say(f"{dataset}: warning: {media!r} may differ from the training: {'; '.join(unknown)}")
+
+
+def _check_arrays(
+    model: GraphModel,
+    protocol: Protocol,
+    sources: list[tuple[Any, list[SplitSource]]],
+    say: Callable[[str], None],
+) -> None:
+    """`check_arrays` for each array that the protocol gives to the model."""
+    for entry, srcs in sources:
+        for media in protocol.inputs.values():
+            if (spec := srcs[0].card.samples.arrays.get(media)) is not None:
+                check_arrays(model, entry.dataset, media, spec, say)
+
+
 def _same_data(item: dict[str, Any], tested: Any, names: Names) -> bool:
     """The training split `item` is of the tested card, under any of its names (#891), in a
     version with the same samples when it names one."""
@@ -715,10 +760,16 @@ def _compared(srcs: list[SplitSource]) -> Compared:
 
 
 def _overlap(
-    protocol: Protocol, entry: Any, records: Any, compared: Compared, say: Callable[[str], None]
+    protocol: Protocol,
+    entry: Any,
+    records: Any,
+    compared: Compared,
+    say: Callable[[str], None],
+    cluster: Any = None,
 ) -> dict[str, Any]:
     """`overlap` of the leak check: the scored samples that a reviewed report finds in the
-    training data, and the score without them. The score of the run does not change."""
+    training data, and the score without them. The score of the run does not change. `cluster` is
+    the one of the dataset card."""
     if not compared.used:
         return {}
     scored = {i for r in records for i in r.get("samples", [r.get("sample_id")])}
@@ -729,7 +780,7 @@ def _overlap(
         made["without"] = None
         line = "no other sample is left to score"
         if len(kept):
-            scores, line = score_records(protocol, entry, kept)
+            scores, line = score_records(protocol, entry, kept, cluster=cluster)
             made["without"] = scores.as_dict()
         say(
             f"{entry.name}: {len(found)} of {len(scored)} test samples are in the training data; "
@@ -1130,6 +1181,7 @@ def evaluate(
     registry = registry if registry is not None else Registry()
     store = store if store is not None else RunStore()
     sources = resolve_sources(protocol, registry, catalogs)
+    _check_arrays(model, protocol, sources, say)  # also before a stored run is given again
     names = known_names()  # read once, so that every check of this run knows the same names
     identity, prefix_doc = run_identity(model, protocol, sources, limit, trust_code)
     model_id = identity["model"]
@@ -1492,6 +1544,15 @@ def _evaluate_into(
             missing = sorted(oracle.fields(model) - set(_read_all(srcs, registry).column_names))
             if missing:
                 raise EvaluationError(f"{entry.name}: the oracles read {missing}, which it has not")
+    arrays = {  # what the values of the test data mean, and those of the training (#931)
+        entry.name: {
+            media: {"test": array_meaning(about), "model": _trained_meaning(model, media)}
+            for media in protocol.inputs.values()
+            if (about := srcs[0].card.samples.arrays.get(media)) is not None
+        }
+        for entry, srcs in sources
+    }
+    arrays = {name: found for name, found in arrays.items() if found}
     leak_checks = {}
     extra: dict[str, Any] = {"say": say}
     made_with: dict[str, Any] = {}  # of a generation protocol: the samples and the encoder
@@ -1538,9 +1599,10 @@ def _evaluate_into(
                     sample_input = {input_name: first}
                 _write_jsonl(target, records)
             _check_training_data(model, entry, srcs, _scored_ids(records), names)
-            scores[entry.name], line = score_records(protocol, entry, records)
+            cluster = srcs[0].card.cluster
+            scores[entry.name], line = score_records(protocol, entry, records, cluster=cluster)
             say(f"{entry.name}: {line}")
-            leak_checks[entry.name] |= _overlap(protocol, entry, records, compared, say)
+            leak_checks[entry.name] |= _overlap(protocol, entry, records, compared, say, cluster)
             continue
         n = len(data) if limit is None else min(limit, len(data))
         cache = None
@@ -1637,9 +1699,14 @@ def _evaluate_into(
                     crops = prefix(**{input_name: [first]})[protocol.prefix.output]
                 if isinstance(crops, torch.Tensor) and len(crops):
                     sample_input = {input_name: crops[:1].to(torch_device).clone()}
-        scores[entry.name], line = score_records(protocol, entry, RecordFile(target))
+        cluster = srcs[0].card.cluster
+        scores[entry.name], line = score_records(
+            protocol, entry, RecordFile(target), cluster=cluster
+        )
         say(f"{entry.name}: {line}")
-        leak_checks[entry.name] |= _overlap(protocol, entry, RecordFile(target), compared, say)
+        leak_checks[entry.name] |= _overlap(
+            protocol, entry, RecordFile(target), compared, say, cluster
+        )
         if marks_cut:  # from the records: also those of an earlier attempt or of the shards
             cut[entry.name] = sum(r.get("cut", False) for r in RecordFile(target))
             if cut[entry.name]:
@@ -1692,6 +1759,7 @@ def _evaluate_into(
         "code": code(),  # not hashed: the ids of the published runs stay (#469)
         **used,
         **made_with,
+        **({"arrays": arrays} if arrays else {}),
         "leak_check": leak_checks,  # the board shows unknown rather than no overlap (#472)
         "complexity": measured,
         # the fields given as ground truth: such a run never ranks on a leaderboard
@@ -1928,7 +1996,8 @@ def _complexity(
     if inputs is None:
         return None
     shape = list(next(iter(inputs.values())).shape)
-    key = canonical_hash({"model": identity, "input_shape": shape})  # FLOPs depend on the shape
+    # FLOPs depend on the shape, and a value of an older way to count is measured again
+    key = canonical_hash({"model": identity, "input_shape": shape, "method": METHOD})
     path = store.root / ".complexity" / f"{key[:16]}.json"
     if path.is_file():
         cached = json.loads(path.read_text(encoding="utf-8"))

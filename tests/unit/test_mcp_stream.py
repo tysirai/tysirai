@@ -98,9 +98,12 @@ def test_stream_sessions_are_off_by_default(tmp_path: Path) -> None:
         Tools([root]).stream_read("x")
 
 
-def test_a_stream_session_runs_reads_and_stops(tmp_path: Path) -> None:
+@pytest.mark.parametrize("sink", ["io.JSONL@1", "io.JSONL@2"])
+def test_a_stream_session_runs_reads_and_stops(tmp_path: Path, sink: str) -> None:
     Ticks.gate.clear()
-    tools, root = started(tmp_path, pipeline_doc())
+    doc = pipeline_doc()
+    doc["nodes"]["log"]["type"] = sink
+    tools, root = started(tmp_path, doc)
     begun = tools.stream_start("pipe.json", device="cpu")
     session = begun["session"]
     assert begun["sinks"] == {"log": f"streams/{session}/out.jsonl"}

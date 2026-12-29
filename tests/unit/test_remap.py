@@ -11,6 +11,7 @@ from packaging.version import Version
 from safetensors.torch import save_file
 
 import tysirai.models.cards as cards
+import tysirai.models.remap as remap
 from tysirai.core.model import CONFIG_NAME, WEIGHTS_NAME, GraphModel
 from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import CARD_NAME, CardError, check_card, make_card
@@ -216,17 +217,20 @@ def test_invalid_maps() -> None:
         WeightMap.parse({"schema": "weight-map/9"})
 
 
-def test_nested_repetitions_are_refused_when_the_map_is_read() -> None:
-    for pattern in [r"(a+)+b", r"(.*)*", r"(?:ab|c+){2,}", r"((a+){3})"]:
-        with pytest.raises(
-            RemapError,
-            match=r"rules\.1\._RenameRule\.rename\.match: Value error, .*repeats a repetition",
-        ):
-            WeightMap.parse({"rules": [
-                {"drop": {"match": "x"}}, {"rename": {"match": pattern, "to": "y"}}
-            ]})  # fmt: skip
-    for pattern in [r"module\.(.*)", r"(.*)\.qkv\.weight", r"(a{2})+", r"(a?)+", r"(a*)?"]:
-        WeightMap.parse({"rules": [{"rename": {"match": pattern, "to": "y"}}]})
+def test_a_pattern_that_takes_too_long_is_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A map comes with a model of somebody else; `(a|aa)+b` can run for hours (#958)."""
+    monkeypatch.setattr(remap, "MATCH_SECONDS", 0.2)
+    slow = WeightMap.parse({"rules": [{"drop": {"match": "x"}}, {"drop": {"match": "(a|aa)+b"}}]})
+    names = {"x": torch.zeros(1), "a" * 80 + "c": torch.zeros(1)}
+    with pytest.raises(RemapError, match=r"rule 2 \(drop .*takes more than 0.2 s"):
+        apply_map(names, slow)
+
+
+def test_a_repeated_group_with_a_repetition_is_read() -> None:
+    """The maps of the published FLAIR models have such a pattern."""
+    wmap = WeightMap.parse({"rules": [{"drop": {"match": r"head\.(?:\w+\.)*weight"}}]})
+    names = ("head.a.b.weight", "head.weight", "head.bias")
+    assert list(apply_map({n: torch.zeros(1) for n in names}, wmap)) == ["head.bias"]
 
 
 def test_card_checks_for_rebuild(tmp_path: Path, model: GraphModel, ckpt: Path) -> None:
