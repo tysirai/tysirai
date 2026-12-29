@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
+from tysirai.core.schema import load_yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 __all__ = ["EVIDENCE_FILE", "Evidence", "EvidenceFile", "load_evidence"]
@@ -84,7 +85,7 @@ def load_evidence(catalog: str | Path) -> dict[Path, EvidenceFile]:
     for path in sorted(root.glob(f"*/*/{EVIDENCE_FILE}")):
         where = path.relative_to(root).as_posix()
         try:
-            file = EvidenceFile.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+            file = EvidenceFile.model_validate(load_yaml(path.read_text(encoding="utf-8")))
             dataset = path.parts[-3] == "datasets"
             if file.card.partition("@")[0].partition("/")[2] != path.parent.name:
                 raise ValueError(f"{file.card} is not the card of this folder")

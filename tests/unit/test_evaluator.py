@@ -705,6 +705,71 @@ def test_a_ragged_input_gets_the_batch_in_order(env: dict[str, Any]) -> None:
     assert result.predictions("B") == run(env, batch_size=4).predictions("B")
 
 
+def test_complexity_counts_the_layers_with_a_fused_kernel() -> None:
+    """The fused kernels of PyTorch have no rule in its counter (#929)."""
+    from torch import nn
+
+    from tysirai.eval.complexity import complexity
+
+    class Layer(nn.Module):
+        def __init__(self, layer: nn.Module, copies: int = 1) -> None:
+            super().__init__()
+            self.layer, self.copies = layer, copies
+
+        def forward(self, x: Any) -> Any:
+            return self.layer(*[x] * self.copies)
+
+    t, d, h = 10, 32, 16  # tokens, width, hidden size
+    attention = 4 * 2 * t * d * d + 2 * 2 * t * t * d
+    lstm = 2 * t * 4 * h * (d + h)
+    layers = [
+        (nn.LSTM(d, h, batch_first=True), 1, lstm),
+        (nn.LSTM(d, h, batch_first=True, bidirectional=True), 1, 2 * lstm),
+        (nn.GRU(d, h, batch_first=True), 1, lstm * 3 // 4),
+        (nn.MultiheadAttention(d, 4, batch_first=True), 3, attention),
+        (nn.TransformerEncoderLayer(d, 4, 64, batch_first=True), 1, attention + 2 * 2 * t * d * 64),
+    ]
+
+    def switches() -> tuple[bool, ...]:
+        b = torch.backends
+        return b.mha.get_fastpath_enabled(), b.mkldnn.enabled, b.cudnn.enabled, b.cudnn.benchmark
+
+    before = switches()
+    for layer, copies, by_hand in layers:
+        model = Layer(layer, copies).eval()
+        assert complexity(model, {"x": torch.zeros(1, t, d)})["flops"] == by_hand, layer
+    with pytest.raises(RuntimeError):
+        complexity(Layer(nn.LSTM(d, h)), {"x": torch.zeros(1, t, d + 1)})
+    assert switches() == before  # also after an error
+
+
+def test_a_kept_complexity_of_an_older_count_is_measured_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from types import SimpleNamespace
+
+    from tysirai.eval import evaluator
+
+    counts: list[int] = []
+
+    def count(model: Any, inputs: Any) -> dict[str, Any]:
+        counts.append(1)
+        return {"flops": len(counts)}
+
+    monkeypatch.setattr(evaluator, "complexity", count)
+    store: Any = SimpleNamespace(root=tmp_path)
+
+    def flops() -> int:
+        x = {"x": torch.zeros(1, 3)}
+        found = evaluator._complexity(store, {"id": "m"}, None, x, "p@v1")  # type: ignore[arg-type]
+        assert found is not None
+        return int(found["flops"])
+
+    assert (flops(), flops()) == (1, 1)  # kept
+    monkeypatch.setattr(evaluator, "METHOD", evaluator.METHOD + 1)
+    assert flops() == 2
+
+
 def test_complexity_counts_grouped_query_attention() -> None:
     """Key and value heads shared by groups of query heads (Qwen3-VL); older torch asserted."""
     from tysirai.eval.complexity import _attention_flops, complexity

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any, ClassVar
 
 import numpy as np
@@ -68,11 +69,20 @@ __all__ = [
     "YuNetDetector",
     "YuNetDetectorAll",
     "fetch_pinned",
+    "file_bytes",
     "pad_detections",
     "similarity",
 ]
 
 KEEP = ("largest", "center")
+
+
+def file_bytes(path: str | Path) -> np.ndarray:
+    """The bytes of a file, for OpenCV: on Windows it cannot open a path with a letter outside the
+    code page (a user named Zoë), so no model and no image is given to it by its path (#955)."""
+    return np.fromfile(path, np.uint8)
+
+
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _IMAGES = Tensor("B", 3, "H", "W", dtype="uint8", semantic="image")
@@ -181,8 +191,9 @@ class YuNetDetector(Node):
         if self._detector is None:
             path = fetch_pinned(self.model_id, self.revision, self.file, self.sha256)
             self._detector = _cv2().FaceDetectorYN.create(
-                str(path), "", (320, 320), self.score_threshold, self.nms_threshold, 5000
-            )
+                "onnx", file_bytes(path), np.zeros(0, np.uint8), (320, 320),
+                self.score_threshold, self.nms_threshold, 5000,
+            )  # fmt: skip
         return self._detector
 
     def external_size(self) -> dict[str, int]:

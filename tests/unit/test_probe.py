@@ -4,6 +4,7 @@ saved graph (encoder, then cls.LinearHead@1) giving the probabilities of scikit-
 from __future__ import annotations
 
 import json
+import warnings
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -11,7 +12,7 @@ import numpy as np
 import pytest
 import torch
 
-from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.cards import Cluster, ClusterList, DatasetCard
 from tysirai.catalog.scanner import Registry, scan
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
@@ -55,6 +56,7 @@ def dataset(
     classes: int = 3,
     multilabel: bool = False,
     mixed: bool = False,
+    cluster: dict[str, str] | None = None,
 ) -> Path:
     """60 patches per split; class k is brightest in channel k, with noise. `multilabel`: the
     label of a patch is the list of its channels made bright (one or two of them). `mixed`: every
@@ -97,7 +99,11 @@ def dataset(
             },
             "acquire": {"access": "open", "source": "https://example.org"},
             "governance": {"access": "public", "allowed_uses": ["research"]},
-            "samples": {"id": "{path}", "media": {"image": "image"}},
+            "samples": {
+                "id": "{path}",
+                "media": {"image": "image"},
+                **({"cluster": cluster} if cluster else {}),
+            },
             "layers": {
                 "colour": {
                     "type": "multilabel.labels" if multilabel else "cls.label",
@@ -310,6 +316,62 @@ def test_the_holdout_takes_whole_groups(tmp_path: Path) -> None:
         _holdout(["other.png"], spec)
     with pytest.raises(ValueError, match="one group"):
         _holdout([f"images/00000001_{k:03d}.png" for k in range(8)], spec)
+
+
+def test_card_groups_of_several_datasets(tmp_path: Path) -> None:
+    """#922: a pattern, a `clusters.tsv` and a dataset without clusters in one recipe."""
+    from tysirai.train.probe import _card_groups, _holdout
+
+    names = {
+        "lab/A@v1": [f"p{p}_{k}.png" for p in range(20) for k in range(5)],
+        "lab/A@v2": [f"new/p{p}_9.png" for p in range(20)],
+        "lab/B@v1": [f"{i}.png" for i in range(100)],
+        "lab/C@v1": [f"face_{i}.png" for i in range(100)],
+    }
+    rows = [(source, "train", sid) for source, ids in names.items() for sid in ids]
+    pattern = Cluster(unit="patient", pattern=r"p(\d+)_")
+    listed = ClusterList("patient", {f"{i}.png": str(i // 5) for i in range(100)})
+    clusters = dict(zip(names, [pattern, pattern, listed, None], strict=True))
+    groups, unit = _card_groups(rows, clusters)
+    assert unit == dict(zip(names, ["patient", "patient", "patient", "row"], strict=True))
+    # patient 3 of A is one group in both versions, and not the patient 3 of B
+    assert len(set(groups)) == 20 + 20 + 100
+    held, kept = _holdout([r[2] for r in rows], recipe(tmp_path, holdout_group="card"), groups)
+    assert not {groups[i] for i in held} & {groups[i] for i in kept}
+    assert 80 <= len(held) < 86 and len(held) + len(kept) == len(rows)  # a quarter of 320
+
+    assert _card_groups(rows[:100], {"lab/A@v1": pattern})[1] == "patient"
+    with pytest.raises(ValueError, match="no card names a cluster"):
+        _card_groups(rows[-100:], {"lab/C@v1": None})
+    with pytest.raises(ValueError, match=r"lab/A@v1: no patient in the sample id 'x\.png'"):
+        _card_groups([("lab/A@v1", "train", "x.png")], {"lab/A@v1": pattern})
+
+
+def test_the_holdout_by_the_card(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#922: ten images per patient, so the 15 rows asked for become two whole patients."""
+    cluster = {"unit": "patient", "pattern": r"(\d\d)\d\.png"}
+    catalog = dataset(tmp_path, monkeypatch, cluster=cluster)
+    records = {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no warning: the holdout uses the card, or a regex
+        for name, group in {"card": "card", "regex": cluster["pattern"]}.items():
+            spec = recipe(tmp_path, holdout_group=group)
+            fit_probe(spec, tmp_path / name, catalogs=[catalog])
+            records[name] = json.loads((tmp_path / name / "probe.json").read_text("utf-8"))
+    chosen = {n: (r["select"]["unit"], r["select"]["groups"]) for n, r in records.items()}
+    assert chosen == {"card": ("patient", 2), "regex": ("group", 2)}
+    assert records["card"]["select"]["rows"] == 20
+    assert records["card"]["select"]["scores"] == records["regex"]["select"]["scores"]
+    with pytest.warns(UserWarning, match=r"lab/Colours@v1 \(patient\)"):
+        fit_probe(recipe(tmp_path), tmp_path / "rows", catalogs=[catalog])
+    record = json.loads((tmp_path / "rows" / "probe.json").read_text("utf-8"))
+    assert (record["select"]["unit"], record["select"]["groups"]) == ("row", 15)
+
+
+def test_one_cluster_cannot_be_held_out(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    catalog = dataset(tmp_path, monkeypatch, cluster={"unit": "patient", "pattern": "^train"})
+    with pytest.raises(ValueError, match="one group"):
+        fit_probe(recipe(tmp_path, holdout_group="card"), tmp_path / "out", catalogs=[catalog])
 
 
 def test_recipes_are_checked(tmp_path: Path) -> None:

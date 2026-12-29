@@ -64,7 +64,7 @@ from tysirai.hosts.names import redact
 from tysirai.service import read_image, to_json
 
 MAX_PENDING = 8
-STREAM_SINKS = frozenset({"io.JSONL@1", "io.VideoWriter@1"})
+STREAM_SINKS = frozenset({"io.JSONL@1", "io.JSONL@2", "io.VideoWriter@1"})
 """The sinks of a stream session: they write only their `path`, which the server moves into
 the folder of the session."""
 STREAM_COMMANDS = frozenset({"pause", "resume", "set", "swap"})
@@ -390,7 +390,7 @@ class Tools:
             raise ToolError("streams/ of the first --root points outside it")
         nodes = raw.get("nodes", {}) if isinstance(raw, dict) else {}
         sinks: dict[str, str] = {}
-        jsonl: list[str] = []  # by type: io.JSONL@1 writes any file name
+        jsonl: list[str] = []  # by type: io.JSONL writes any file name
         for name, spec in nodes.items():
             kind, args = spec.get("type"), spec.setdefault("args", {})
             if kind in SOURCES:
@@ -412,7 +412,7 @@ class Tools:
                 if args["path"] in {str(self.roots[0] / p) for p in sinks.values()}:
                     raise ToolError(f"{name}: two sinks write {Path(args['path']).name}")
                 sinks[name] = (Path("streams") / session / Path(args["path"]).name).as_posix()
-                if kind == "io.JSONL@1":
+                if kind in ("io.JSONL@1", "io.JSONL@2"):
                     jsonl.append(name)
             elif (
                 spec.get("type") == "graph"

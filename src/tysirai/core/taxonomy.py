@@ -34,6 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from tysirai.core.graph import Graph
 from tysirai.core.registry import TERM, load_plugins
+from tysirai.core.schema import load_yaml
 
 __all__ = [
     "TAXONOMY",
@@ -282,7 +283,7 @@ def check_blueprint(
 def _read(path: str | Path | Traversable) -> Any:
     source = Path(path) if isinstance(path, str) else path
     try:
-        return yaml.safe_load(source.read_text(encoding="utf-8"))
+        return load_yaml(source.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise TaxonomyError([f"{source}: cannot read the taxonomy: {exc}"]) from None
 

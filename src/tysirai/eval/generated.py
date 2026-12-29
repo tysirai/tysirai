@@ -54,6 +54,7 @@ def draw_sets(
     sample(
         model, out, n=n * spec.sets, first_seed=spec.first_seed, solver=spec.solver,
         steps=spec.steps, batch_size=batch_size, device=device, resume=True, progress=say,
+        precision=spec.precision,
     )  # fmt: skip
     return load_samples(out)
 

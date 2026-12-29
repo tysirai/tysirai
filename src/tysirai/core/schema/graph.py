@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import warnings
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -105,19 +106,38 @@ def _once(pairs: Iterable[tuple[Any, Any]]) -> dict[Any, Any]:
     return found
 
 
+class RepeatedKeyError(ValueError, yaml.YAMLError):
+    """A mapping of a YAML file gives a key twice. YAML readers drop the first value silently."""
+
+
 class _Loader(yaml.SafeLoader):
     """`yaml.SafeLoader` that refuses a key given twice in one mapping."""
 
     def compose_mapping_node(self, anchor: Any) -> Any:
         # each mapping once, as written: `<<` adds its keys later, and they may be given again
         node = super().compose_mapping_node(anchor)
-        _once((k.value, None) for k, _ in node.value if isinstance(k, yaml.ScalarNode))
+        seen = set()
+        for key, _ in node.value:
+            if isinstance(key, yaml.ScalarNode):
+                if key.value in seen:
+                    line = key.start_mark.line + 1
+                    raise RepeatedKeyError(f"the key {key.value!r} is given twice (line {line})")
+                seen.add(key.value)
         return node
 
 
-def load_yaml(text: str) -> Any:
-    """`yaml.safe_load` that refuses a key given twice in one mapping (`ValueError`)."""
-    return yaml.load(text, Loader=_Loader)  # a SafeLoader
+def load_yaml(text: str | bytes, source: str | Path | None = None, *, strict: bool = True) -> Any:
+    """`yaml.safe_load` that refuses a key given twice in one mapping (`RepeatedKeyError`, a
+    `ValueError` and a `yaml.YAMLError`). `source` is named in the error. With `strict=False` it
+    warns and takes the last value: for files of a published version, which nobody can correct."""
+    try:
+        return yaml.load(text, Loader=_Loader)  # a SafeLoader
+    except RepeatedKeyError as exc:
+        said = f"{source}: {exc}" if source is not None else str(exc)
+        if strict:
+            raise RepeatedKeyError(said) from None
+        warnings.warn(f"{said}; the last value is used", stacklevel=2)
+        return yaml.safe_load(text)
 
 
 def parse_raw(content: bytes, path: str | Path) -> dict[str, Any]:

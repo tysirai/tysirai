@@ -1,7 +1,7 @@
 """Metrics of visual question answering: one free-text answer per question.
 
-Answers and labels are normalized first (`normalize_answer`): lower case, spaces collapsed,
-punctuation at both ends removed. Then, per question:
+Answers and labels are normalized first (`normalize_answer`): composed Unicode form (NFC), lower
+case, spaces collapsed, punctuation at both ends removed. Then, per question:
 
 - `exact_match`: 1 when the normalized answer equals the normalized label, else 0.
 - `token_recall`: the share of the label words (split on spaces and punctuation) found in the
@@ -14,13 +14,14 @@ without a kind, when its label is `yes` or `no`. A metric over no question is `N
 `VqaScores.samples` keeps the value of each question (NaN for a question outside the part of
 the metric), from which the boards compute their intervals.
 
-Built on: the standard library (re).
+Built on: the standard library (re, unicodedata).
 """
 
 from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 
@@ -35,8 +36,9 @@ CLOSED, OPEN = "closed", "open"
 
 
 def normalize_answer(text: str) -> str:
-    """Lower case, spaces collapsed, punctuation at both ends removed: `" Yes."` gives `yes`."""
-    return " ".join(text.lower().split()).strip(_EDGES)
+    """The composed Unicode form (NFC), lower case, spaces collapsed, punctuation at both ends
+    removed: `" Yes."` gives `yes`."""
+    return " ".join(unicodedata.normalize("NFC", text).lower().split()).strip(_EDGES)
 
 
 def token_recall(answer: str, label: str) -> float:

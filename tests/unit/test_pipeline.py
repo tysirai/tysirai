@@ -477,6 +477,45 @@ def test_jsonl_writes_a_header_and_one_line_per_row(tmp_path: Path) -> None:
     ]
 
 
+def test_jsonl_2_splits_the_named_inputs_only(tmp_path: Path) -> None:
+    from tysirai.runtime.sinks import JSONL, JSONL2
+
+    def lines(sink: JSONL) -> list[dict[str, Any]]:
+        sink.start({})
+        for frame, faces in enumerate((1, 2, 0, 3, 2)):
+            values = {"frame": torch.tensor([frame]), "track": torch.arange(faces)}
+            sink.write({**values, "size": torch.tensor([480, 640])}, {})
+        sink.close()
+        return [json.loads(line) for line in sink.path.read_text().splitlines()]
+
+    got = lines(JSONL2(str(tmp_path / "2.jsonl"), rows=["track"], header=False))
+    assert [(r["frame"], r["track"]) for r in got] == [
+        (0, 0), (1, 0), (1, 1), (3, 0), (3, 1), (3, 2), (4, 0), (4, 1),
+    ]  # fmt: skip
+    assert all(r["size"] == [480, 640] for r in got)
+    assert len(lines(JSONL2(str(tmp_path / "all.jsonl"), header=False))) == 5  # one per item
+    with pytest.warns(UserWarning, match="split in some images") as told:
+        old = lines(JSONL(str(tmp_path / "1.jsonl"), rows="track", header=False))
+    assert len(told) == 2 and old[1]["size"] == 480  # `frame` and `size`, once; version 1 stays
+
+
+def test_jsonl_2_refuses_rows_that_do_not_fit(tmp_path: Path) -> None:
+    from tysirai.runtime.sinks import JSONL2
+
+    for rows in ("track", []):
+        with pytest.raises(ValueError, match="rows is a list"):
+            JSONL2(str(tmp_path / "x.jsonl"), rows=rows)  # type: ignore[arg-type]
+    sink = JSONL2(str(tmp_path / "x.jsonl"), rows=["track", "age"], header=False)
+    sink.start({})
+    with pytest.raises(ValueError, match=r"\['age'\] are not inputs"):
+        sink.write({"track": [1]}, {})
+    with pytest.raises(ValueError, match="'track': 2, 'age': 1"):
+        sink.write({"track": [1, 2], "age": torch.tensor([30.0])}, {})
+    with pytest.raises(ValueError, match="'age': None"):
+        sink.write({"track": [1], "age": 30.0}, {})
+    sink.close()
+
+
 def test_jsonl_leaves_the_file_as_it_is_when_the_header_cannot_be_written(
     tmp_path: Path,
 ) -> None:

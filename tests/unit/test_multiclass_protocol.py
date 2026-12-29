@@ -308,6 +308,7 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     core = tmp_path / "core"
     core.mkdir()
     (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
+    card.save(core / "datasets" / "Colours")  # a rescored run reads the cluster of the card
     monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
     model = GraphModel(
         {

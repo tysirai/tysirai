@@ -989,7 +989,7 @@ def _cluster_ids(
 ) -> list[Any] | None:
     """Per averaged dataset, the cluster index (0, 1, ...) of each sample in the order of the
     rows, or None for a dataset without a cluster; None when no dataset has one."""
-    import numpy as np
+    from tysirai.eval.stats import cluster_index
 
     if not chosen or not any(d in clusters for d in averaged):
         return None
@@ -1005,10 +1005,9 @@ def _cluster_ids(
             run = chosen[0][2][where[dataset].ref]
             ids = sorted(str(r["sample_id"]) for r in run.predictions(dataset))
         try:
-            found = [cluster.of(i) for i in ids]
+            out.append(cluster_index(cluster, ids))
         except ValueError as exc:
             raise BoardError([f"{dataset}: {exc}"]) from None
-        out.append(np.unique(found, return_inverse=True)[1])
     return out
 
 

@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, WEIGHTS_NAME, graph_slots, untrusted_types
-from tysirai.core.schema import SchemaError, load_document
+from tysirai.core.schema import SchemaError, load_document, load_yaml
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
 from tysirai.hosts.integrity import HOST_MANIFEST, IntegrityError, check_relative, manifest
 from tysirai.hosts.names import RefError, check_version, parse_ref
@@ -336,7 +336,8 @@ def _read_card(path: str | Path) -> tuple[Any, str]:
     if path.is_dir():
         path = path / CARD_NAME
     try:
-        return yaml.safe_load(path.read_text(encoding="utf-8")), str(path)
+        text = path.read_text(encoding="utf-8")
+        return load_yaml(text, path.name, strict=False), str(path)
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise CardError([f"cannot read the card: {exc}"], str(path)) from None
 

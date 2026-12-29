@@ -16,7 +16,8 @@ on the features of a frozen encoder, saved as a plain graph model (the encoder, 
     select: balanced_accuracy          # or accuracy, f1_macro, quadratic_kappa, auroc;
                                        # auroc_mean for multilabel
     holdout: 0.1
-    holdout_group: null                # or a regex on the sample id: one group per match
+    holdout_group: null                # or card: the patient or subject that the dataset card
+                                       # names; or a regex on the sample id, one group per match
     max_iter: 1000
     seed: 0
     task: medical/classification/multiclass  # of the saved graph; default: the encoder's
@@ -27,7 +28,8 @@ on the features of a frozen encoder, saved as a plain graph model (the encoder, 
    scikit-learn `LogisticRegression` (L-BFGS, multinomial) is fitted for each `C` on the
    training rows, without the validation rows (the `val` splits, or `holdout` of the training
    rows drawn with `seed`; with `holdout_group`, whole groups of rows are drawn, the group of a
-   row being the first group of the regex in its sample id, for example the patient). The
+   row being its cluster in the dataset card, or the first group of the regex in its sample id,
+   for example the patient). The
    `C` with the best `select` on the validation rows is kept, the first on ties, and the head
    is fitted again with it on all training rows.
 3. The standardization is folded into the linear layer (`W / s`, `b - W m / s`), so the saved
@@ -67,6 +69,7 @@ import json
 import re
 import shutil
 import tempfile
+import warnings
 from inspect import signature
 from pathlib import Path
 from typing import Any, Literal
@@ -75,6 +78,7 @@ import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from tysirai.core.schema import load_yaml
 from tysirai.files import replace
 from tysirai.train.recipe import TrainSplit, training_data, val_on_test
 
@@ -117,8 +121,9 @@ class ProbeRecipe(_Strict):
     the multiclass protocols score it."""
     holdout: float = Field(default=0.1, gt=0, lt=1)
     holdout_group: str | None = None
-    """Regex on the sample id; its first group names the group of the row (for example the
-    patient), and the holdout takes whole groups."""
+    """The holdout takes whole groups. `card`: the clusters of the dataset cards (patient,
+    subject); a row of a dataset without them is a group of its own. Otherwise a regex on the
+    sample id, whose first group names the group of the row."""
     max_iter: int = Field(default=1000, gt=0)
     seed: int = 0
     batch_size: int = Field(default=64, gt=0)
@@ -139,7 +144,7 @@ class ProbeRecipe(_Strict):
             raise ValueError("C: the values are positive")
         if any(s.ids for s in self.data.train + self.data.val):
             raise ValueError("data: ids lists are not read by probe recipes")
-        if self.holdout_group is not None:
+        if self.holdout_group is not None and self.holdout_group != "card":
             try:
                 groups = re.compile(self.holdout_group).groups
             except re.error as exc:
@@ -172,7 +177,7 @@ def is_probe_recipe(path: str | Path) -> bool:
 def load_probe_recipe(path: str | Path) -> ProbeRecipe:
     """The recipe at `path`; a graph file is given relative to the recipe or to the current
     folder."""
-    recipe = ProbeRecipe.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+    recipe = ProbeRecipe.model_validate(load_yaml(Path(path).read_text(encoding="utf-8"), path))
     beside = Path(path).parent / recipe.model
     if beside.is_file():
         recipe.model = str(beside)
@@ -189,6 +194,7 @@ def fit_probe(
 ) -> Path:
     """Fit the probe of `recipe`; return the folder of the saved model (`OUT/model`)."""
     from tysirai import __version__
+    from tysirai.data.arrays import compare_meanings
     from tysirai.eval.evaluator import TRAINING_RECORD
     from tysirai.eval.metrics.multiclass import multiclass_scores
     from tysirai.eval.metrics.multilabel import class_aurocs
@@ -202,10 +208,11 @@ def fit_probe(
         raise FileExistsError(f"{target} is not empty")
     encoder = _encoder(recipe.model, trust_code)
     number, unread = recipe.labels == "number", 0
+    meanings: list[tuple[str, dict[str, Any]]] = []  # of the arrays of each split
 
     def read(
         splits: list[TrainSplit],
-    ) -> tuple[np.ndarray, np.ndarray, list[str], set[tuple[str, str, str]], list[str]]:
+    ) -> tuple[np.ndarray, np.ndarray, list[str], list[tuple[str, str, str]], dict[str, Any]]:
         parts = [
             split_features(
                 encoder,
@@ -221,6 +228,13 @@ def fit_probe(
             )
             for s in splits
         ]
+        meanings.extend((p.source, p.meaning) for p in parts if p.meaning is not None)
+        for source, meaning in meanings[1:]:
+            if wrong := compare_meanings(meanings[0][1], meaning)[0]:
+                raise ValueError(
+                    f"{source}: {recipe.data.media!r} is not that of {meanings[0][0]}: "
+                    f"{'; '.join(wrong)}"
+                )
         x = np.concatenate([p.features for p in parts])
         targets = np.concatenate([p.targets for p in parts])
         if number:
@@ -230,24 +244,44 @@ def fit_probe(
         else:
             y = _labels(targets, _classes(recipe))
         rows = [(p.source, s.split, i) for s, p in zip(splits, parts, strict=True) for i in p.ids]
-        ids = set(rows)  # by resolved card, so `name` and `name@v1` are one dataset
-        if len(ids) != len(rows):
-            raise ValueError(f"{len(rows) - len(ids)} rows are read twice")
+        twice = len(rows) - len(set(rows))  # by resolved card: `name` and `name@v1` are one
+        if twice:
+            raise ValueError(f"{twice} rows are read twice")
         if recipe.data.prefix is not None:  # NaN: the prefix found nothing
             nonlocal unread
             seen = ~np.isnan(x[:, 0])
             unread += int((~seen).sum())
             x, y, rows = x[seen], y[seen], [r for r, s in zip(rows, seen, strict=True) if s]
-        return x, y, [p.key for p in parts], ids, [r[2] for r in rows]
+        return x, y, [p.key for p in parts], rows, {p.source: p.cluster for p in parts}
 
-    x, y, keys, train_ids, train_rows = read(recipe.data.train)
+    x, y, keys, train_rows, clusters = read(recipe.data.train)
+    drawn: dict[str, Any] = {}
     if recipe.data.val:
-        vx, vy, val_keys, val_ids, _ = read(recipe.data.val)
-        if train_ids & val_ids:
-            raise ValueError(f"{len(train_ids & val_ids)} validation rows are also training rows")
+        vx, vy, val_keys, val_rows, _ = read(recipe.data.val)
+        if both := set(train_rows) & set(val_rows):
+            raise ValueError(f"{len(both)} validation rows are also training rows")
         fx, fy = x, y
     else:
-        held, kept = _holdout(train_rows, recipe)
+        row_ids = [r[2] for r in train_rows]
+        groups: list[str] | None
+        unit: str | dict[str, str]
+        if recipe.holdout_group == "card":
+            groups, unit = _card_groups(train_rows, clusters)
+        else:
+            groups, unit = _regex_groups(row_ids, recipe), "group"
+            named = [f"{s} ({c.unit})" for s, c in clusters.items() if c is not None]
+            if groups is None:
+                unit = "row"
+                if named:
+                    warnings.warn(
+                        f"the holdout draws single rows, but the card names a cluster: "
+                        f"{', '.join(named)}. The scores in probe.json are then too good; "
+                        "`holdout_group: card` holds out whole clusters",
+                        stacklevel=2,
+                    )
+        held, kept = _holdout(row_ids, recipe, groups)
+        count = len(held) if groups is None else len({groups[i] for i in held})
+        drawn = {"unit": unit, "groups": count}
         fx, fy, vx, vy, val_keys = x[kept], y[kept], x[held], y[held], []
     scores = []
     fit = {"multilabel": _fit_multilabel, "number": _fit_number}.get(recipe.labels, _fit)
@@ -269,6 +303,7 @@ def fit_probe(
         "select": {
             "metric": recipe.select,
             "rows": len(vx),
+            **drawn,
             "scores": dict(zip(map(str, recipe.C), scores, strict=True)),
         },
         "C": chosen,
@@ -281,7 +316,8 @@ def fit_probe(
     }
     # the encoder is trained before, on data that this fit does not know
     splits = [[s.model_dump() for s in part] for part in (recipe.data.train, recipe.data.val)]
-    trained = training_data(_named(recipe.model), "pretrained", *splits)
+    arrays = {recipe.data.media: meanings[0][1]} if meanings else None
+    trained = training_data(_named(recipe.model), "pretrained", splits[0], splits[1], arrays)
     try:  # the model and its record appear together, or not at all
         _save(encoder, recipe, weights, bias, staging / "model")
         text = json.dumps(trained, indent=2) + "\n"
@@ -301,20 +337,53 @@ def _named(model: str) -> str:
     return Path(model).name if Path(model).is_file() else model
 
 
-def _holdout(ids: list[str], recipe: ProbeRecipe) -> tuple[np.ndarray, np.ndarray]:
-    """Indices of the held-out rows and of the others: `holdout` of the rows drawn with `seed`,
-    or with `holdout_group`, whole groups drawn until they hold `holdout` of the rows."""
-    rng = np.random.default_rng(recipe.seed)
-    cut = max(1, round(recipe.holdout * len(ids)))
+def _card_groups(
+    rows: list[tuple[str, str, str]], clusters: dict[str, Any]
+) -> tuple[list[str], str | dict[str, str]]:
+    """The group of each row (dataset, split, sample id) by the clusters of the dataset cards, and
+    the unit: one name, or one per dataset. The dataset is part of the group, without its version:
+    the patient 12 of two datasets is two groups, and of two versions of a dataset one."""
+    if not any(clusters.values()):
+        raise ValueError(f"holdout_group: card, but no card names a cluster: {sorted(clusters)}")
+    groups = []
+    for source, split, sid in rows:
+        if (cluster := clusters[source]) is None:
+            groups.append(f"row\n{source}\n{split}\n{sid}")
+            continue
+        try:
+            groups.append(f"cluster\n{source.rpartition('@')[0]}\n{cluster.of(sid)}")
+        except ValueError as exc:
+            raise ValueError(f"holdout_group: card: {source}: {exc}") from None
+    units = {source: "row" if c is None else c.unit for source, c in clusters.items()}
+    return groups, units if len(set(units.values())) > 1 else next(iter(units.values()))
+
+
+def _regex_groups(ids: list[str], recipe: ProbeRecipe) -> list[str] | None:
+    """The group of each row by the regex `holdout_group`, None without one."""
     if recipe.holdout_group is None:
-        order = rng.permutation(len(ids))
-        return order[:cut], order[cut:]
+        return None
     pattern, groups = re.compile(recipe.holdout_group), []
     for sid in ids:
         match = pattern.search(sid)
         if match is None:
             raise ValueError(f"holdout_group {recipe.holdout_group!r} does not match {sid!r}")
         groups.append(match.group(1))
+    return groups
+
+
+def _holdout(
+    ids: list[str], recipe: ProbeRecipe, groups: list[str] | None = None
+) -> tuple[np.ndarray, np.ndarray]:
+    """Indices of the held-out rows and of the others: `holdout` of the rows drawn with `seed`,
+    or with `groups` (by default those of a regex in `holdout_group`), whole groups drawn until
+    they hold `holdout` of the rows."""
+    if groups is None:
+        groups = _regex_groups(ids, recipe)
+    rng = np.random.default_rng(recipe.seed)
+    cut = max(1, round(recipe.holdout * len(ids)))
+    if groups is None:
+        order = rng.permutation(len(ids))
+        return order[:cut], order[cut:]
     names, index = np.unique(np.array(groups), return_inverse=True)
     if len(names) < 2:
         raise ValueError("holdout_group: the training rows form one group only")

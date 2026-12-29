@@ -108,17 +108,20 @@ def training_data(
     init: str,
     data: list[dict[str, Any]],
     selected_on: list[dict[str, Any]],
+    arrays: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The record that a trainer writes into the model folder for the leak check of an evaluation
     (`tysirai.eval.evaluator.TRAINING_RECORD`): the splits of `data` gave the weights, those of
     `selected_on` chose the epoch or a value of the recipe. A split has `dataset`, `split` and
-    `ids`, the hash of the file that names its samples (None: the whole split)."""
+    `ids`, the hash of the file that names its samples (None: the whole split). `arrays` has what
+    the values of a medium of numbers mean (`tysirai.data.arrays.array_meaning`)."""
     return {
         "training": "training/2",
         "model": model,
         "init": init,
         "data": data,
         "selected_on": selected_on,
+        **({"arrays": arrays} if arrays else {}),
     }
 
 
@@ -170,8 +173,10 @@ class Augment(_Strict):
     """Range of the contrast factor, drawn uniformly (1 keeps the row)."""
     transforms: list[Transform] = Field(default_factory=list)
     """Applied after the flip, brightness and contrast, in order, as one `v2.Compose`."""
-    redraw: Literal["per_run", "per_epoch"] = "per_run"
-    """`per_run`: one draw per row for the whole run; `per_epoch`: a new draw every epoch."""
+    redraw: Literal["per_run", "per_epoch"] = "per_epoch"
+    """`per_epoch`: a new draw every epoch; `per_run`: one draw per row for the whole run, to
+    reproduce a training on images that were augmented once, before it (the default before
+    v0.1.9)."""
     mixup: float | None = Field(default=None, gt=0)
     """Mixup with this alpha: each image and its target are averaged with those of another row,
     with a weight drawn from Beta(alpha, alpha). For the `cross_entropy` loss."""

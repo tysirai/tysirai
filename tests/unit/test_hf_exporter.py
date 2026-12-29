@@ -248,6 +248,104 @@ def test_readme_shows_how_to_run_the_model(card: ModelCard) -> None:
     assert check_readme(text, card) == []
 
 
+def _example_card(card: ModelCard, name: str, task: str, **inputs: str) -> ModelCard:
+    iface = card.interface.model_copy(update={"inputs": inputs or {"images": "image"}})
+    return card.model_copy(update={"name": f"tysirai/{name}", "task": task, "interface": iface})
+
+
+@pytest.mark.parametrize(
+    ("name", "task", "image"),
+    [
+        ("CRNN-STR", "str/recognition", "str/word.png"),
+        ("YuNet-FaceDet", "face/detection", "face/portrait.jpg"),
+        ("ResNet18-CIFAR-100", "image-classification", "cifar/cat.jpg"),
+        ("Virchow", "medical/histopathology/embedding", "histo/colon.png"),
+        ("Virchow-NCT-CRC", "medical/classification/multiclass", "histo/colon.png"),
+        ("Virchow-PCam", "medical/classification/multiclass", "histo/lymph-node.png"),
+        ("FLAIR-IDRiD-DR", "medical/classification/multiclass", "retina/diabetic-retinopathy.jpg"),
+        ("FLAIR-RFMiD", "medical/classification/multilabel", "retina/diabetic-retinopathy.jpg"),
+        ("BiomedCLIP-NIH-CXR", "medical/classification/multilabel", "cxr/chest-pa.jpg"),
+        ("BiomedCLIP-Figshare-fold2", "medical/classification/multiclass", "brain/meningioma.jpg"),
+        ("BiomedCLIP-ZeroShot-Brain", "medical/classification/multiclass", "brain/meningioma.jpg"),
+        ("Other-Skin", "medical/classification/multiclass", None),
+        ("Other-ImageNet", "image-classification", None),
+    ],
+)
+def test_example_loads_the_image_of_the_topic(
+    card: ModelCard, name: str, task: str, image: str | None
+) -> None:
+    import ast
+
+    shown = _example_card(card, name, task)
+    text = export_readme(shown)
+    code = text[text.index("```python\n") + 10 :].split("```", 1)[0]
+    ast.parse(code)
+    assert ("urlopen" in code) == (image is not None)
+    if image is not None:
+        assert f"/tysirai/examples/samples-v1/samples/{image}" in code
+        assert "/blob/samples-v1/samples/README.md" in text  # CC BY: where the credit is
+    assert ("not a diagnosis" in text) == (image is not None and task.startswith("medical/"))
+    assert check_readme(text, shown) == []
+
+
+def test_example_asks_a_question_of_a_vqa_model(card: ModelCard) -> None:
+    vqa = _example_card(card, "X-MedVQA", "medical/vqa", images="image", questions="text")
+    text = export_readme(vqa)
+    assert 'questions = ["Is there a pleural effusion?"]' in text
+    assert "outputs = model(images=images, questions=questions)" in text
+    pair = _example_card(card, "X-MedVQA", "medical/vqa", images="image", other="image")
+    assert "urlopen" not in export_readme(pair)  # inputs that one image does not fill
+
+
+def test_page_from_before_the_examples_had_inputs_stays_valid(card: ModelCard) -> None:
+    from tysirai.hosts.exporters.huggingface import _body
+
+    shown = _example_card(card, "CRNN-STR", "str/recognition")
+    header = export_readme(shown).split("\n\n<!--")[0]
+    older = f"{header}\n\n{_body(shown, call_only=True)}"
+    assert "urlopen" not in older and check_readme(older, shown) == []
+    assert check_readme(older.replace("model(images", "model(x"), shown) != []
+
+
+def test_another_modality_is_one_loader_and_its_samples(
+    card: ModelCard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.hosts.exporters import huggingface as exporter
+
+    voice = _example_card(card, "X-Voice", "voice/toy", clip="audio", prompts="text")
+    assert "urlopen" not in export_readme(voice)  # no loader and no sample yet: the call alone
+    entry = (r"voice/toy .*", {"clip": "voice/one.wav", "prompts": ['Say "a"']})
+    monkeypatch.setattr(exporter, "EXAMPLES", (entry,))
+    assert "urlopen" not in export_readme(voice)  # a sample, but nothing that reads it
+    loaders = {"audio": (("import reader",), "{name} = reader.read(urlopen(url))")}
+    monkeypatch.setattr(exporter, "EXAMPLE_LOADERS", loaders)
+    text = export_readme(voice)
+    code = text[text.index("```python\n") + 10 :].split("```", 1)[0]
+    assert "import reader\n" in code and "PIL" not in code
+    assert '/samples/voice/one.wav"\nclip = reader.read(urlopen(url))\n' in code
+    assert 'prompts = ["Say \\"a\\""]\n' in code and "model(clip=clip, prompts=prompts)" in code
+    assert check_readme(text, voice) == []
+
+
+def test_example_says_how_a_rebuild_model_gets_its_weights(card: ModelCard) -> None:
+    from tysirai.models.cards import Rebuild
+
+    def text(*urls: str) -> str:
+        sources = [{"url": u, "sha256": "0" * 64} for u in urls]
+        made = Rebuild.model_validate({"method": "remap", "sources": sources, "map": "m.yaml"})
+        shown = _example_card(card, "X-CXR", "medical/classification/multilabel")
+        return export_readme(shown.model_copy(update={"kind": "rebuild", "rebuild": made}))
+
+    hub = "https://huggingface.co/org/name/resolve/" + "a" * 40 + "/model.bin"
+    assert "the first load downloads them from Hugging Face" in text(hub)
+    other = text(hub, "https://example.org/w.pt")  # one file that `load` cannot fetch
+    assert (
+        "`tysirai models rebuild tysirai/X-CXR@v1 --original FILE`, with one `--original` per file."
+        in other
+    )
+    assert "first load downloads" not in other
+
+
 def test_usage_keeps_odd_names_literal(card: ModelCard) -> None:
     iface = card.interface.model_copy(
         update={

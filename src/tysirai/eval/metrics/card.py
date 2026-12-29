@@ -51,8 +51,9 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from tysirai.core.schema import load_yaml
 
 if TYPE_CHECKING:
     from tysirai.eval.protocol import Protocol
@@ -172,7 +173,7 @@ def _registry() -> tuple[Mapping[str, MetricCard], Mapping[str, str]]:
         for file in sorted(folder.iterdir(), key=lambda f: f.name):
             if not file.name.endswith(".yaml"):
                 continue
-            card = MetricCard.model_validate(yaml.safe_load(file.read_text(encoding="utf-8")))
+            card = MetricCard.model_validate(load_yaml(file.read_text(encoding="utf-8"), file.name))
             if card.name != file.name.removesuffix(".yaml") or card.name in cards:
                 raise ValueError(f"{file}: the card is not named after its file, or twice")
             cards[card.name] = card

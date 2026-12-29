@@ -1,7 +1,8 @@
 # The graph format (`graph/1`)
 
 A model is a graph declared in one document. JSON is the stored format (`config.json`); YAML
-is accepted for writing graphs by hand. The full JSON Schema is
+is accepted for writing graphs by hand. A key given twice in one mapping is
+refused, here and in every other YAML file of TysirAI (cards, protocols, boards, recipes). The full JSON Schema is
 [`schema/graph-1.json`](../schema/graph-1.json).
 
 ## 1. Top-level fields

@@ -2,6 +2,8 @@
 
 FLOPs are counted by `torch.utils.flop_counter` on one sample, with the input of the protocol;
 operations it does not count (for example Pillow resizing in a processor node) are not included.
+The fused attention and LSTM kernels of PyTorch have no rule there and would count as 0, so they
+are off during the count: the layers then run as matrix products.
 The count depends on the PyTorch version (its rules per operation change), so the version is
 recorded with it.
 
@@ -10,12 +12,17 @@ Built on: torch.utils.flop_counter.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import torch
 from torch import nn
 
-__all__ = ["complexity"]
+__all__ = ["METHOD", "complexity"]
+
+METHOD = 2
+"""Version of the count, part of the key of a kept value. 2: without the fused kernels."""
 
 _ATTENTION = (  # the fused attention kernels behind `scaled_dot_product_attention`
     "_scaled_dot_product_efficient_attention",
@@ -35,6 +42,20 @@ def _attention_flops(query: Any, key: Any, value: Any, *args: Any, **kwargs: Any
 
     heads = query[1]
     return int(sdpa_flop_count(query, (key[0], heads, *key[2:]), (value[0], heads, *value[2:])))
+
+
+@contextmanager
+def _unfused() -> Iterator[None]:
+    """Attention and recurrent layers as matrix products, which the counter knows."""
+    mha, mkldnn, cudnn = torch.backends.mha, torch.backends.mkldnn, torch.backends.cudnn
+    before = mha.get_fastpath_enabled(), mkldnn.enabled, cudnn.enabled
+    try:
+        mha.set_fastpath_enabled(False)
+        mkldnn.enabled = cudnn.enabled = False  # type: ignore[assignment]
+        yield
+    finally:
+        mha.set_fastpath_enabled(before[0])
+        mkldnn.enabled, cudnn.enabled = before[1:]
 
 
 def complexity(model: nn.Module, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -57,7 +78,7 @@ def complexity(model: nn.Module, inputs: dict[str, Any]) -> dict[str, Any]:
     try:
         for p, _ in requires:
             p.requires_grad_(False)
-        with torch.inference_mode(), counter:
+        with torch.inference_mode(), _unfused(), counter:
             model(**inputs)
     finally:
         for p, flag in requires:

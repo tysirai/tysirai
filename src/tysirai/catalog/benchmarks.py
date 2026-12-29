@@ -37,6 +37,7 @@ from typing import Annotated, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
+from tysirai.core.schema import load_yaml
 from tysirai.catalog.source import core_root
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 
@@ -161,7 +162,7 @@ class Benchmark(_Strict):
     def load(cls, path: str | Path) -> Benchmark:
         path = Path(path)
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = load_yaml(path.read_text(encoding="utf-8"))
             benchmark = cls.model_validate(data)
         except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError) as exc:
             raise BenchmarkError(f"{path}: {exc}") from None

@@ -13,7 +13,7 @@ import torch
 from tysirai.core.model import GraphModel
 from tysirai.eval.complexity import complexity
 from tysirai.eval.evaluator import model_identity
-from tysirai.packs.str.nodes.vlm import WordParser, parse_word
+from tysirai.packs.str.nodes.vlm import WordParser, WordParser2, parse_word
 from tysirai.vlm.generate import External, External2
 from tysirai.vlm.prompts import ChatPrompt
 
@@ -59,6 +59,23 @@ GRAPH: dict[str, Any] = {
 )
 def test_extract_mode(text: str, word: str, clean: bool) -> None:
     assert parse_word(text, "extract") == (word, clean)
+
+
+@pytest.mark.parametrize("word", ["OPEN", "DON'T", "12:30", "TEL:555", "ROCK'N'ROLL", "http://a.b"])
+def test_version_2_keeps_a_clean_answer(word: str) -> None:
+    assert parse_word(f" {word}\n", version=2) == (word, True)
+    assert parse_word(f'The word is "{word}".', version=2) == (word, False)
+    assert parse_word(f"It's the word: {word}", version=2) == (word, False)
+
+
+def test_version_2_reads_single_quotes_and_colons_outside_a_word() -> None:
+    assert parse_word("It's the word 'OPEN'", version=2) == ("OPEN", False)
+    assert parse_word("It's the word 'OPEN'") == ("s the word", False)  # version 1 stays
+    assert parse_word("It says 'DON'T'.", version=2) == ("DON'T", False)
+    assert parse_word("**Exit**", version=2) == ("Exit", False)
+    out = WordParser2()(text=["12:30", "The word is: OPEN"])
+    assert out["labels"] == ["12:30", "OPEN"] and out["clean"].tolist() == [True, False]
+    assert WordParser()(text=["12:30"])["labels"] == ["30"]
 
 
 def test_strip_mode_keeps_the_answer() -> None:

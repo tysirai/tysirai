@@ -169,3 +169,27 @@ def test_kind_reads_the_family_not_the_metric_names(monkeypatch: pytest.MonkeyPa
     protocol = Protocol.load(Path(__file__).parents[2] / "catalog/protocols/age/agedb-v1.yaml")
     monkeypatch.setattr(Protocol, "family", property(lambda self: "text"))
     assert kind(protocol) == "text"  # `mae` would give `number` by its name
+
+
+@pytest.mark.parametrize("tag", [None, *range(1, 9)])
+def test_the_size_of_a_photo_is_that_of_the_upright_image(tmp_path: Path, tag: int | None) -> None:
+    """The boxes of a detection run are for the upright photo (#957)."""
+    import io
+
+    import datasets
+    from PIL import Image
+
+    from tysirai.runs.explore import _media
+
+    image = Image.new("RGB", (40, 30))
+    exif = image.getexif()
+    if tag is not None:
+        exif[0x0112] = tag
+    data = io.BytesIO()
+    image.save(data, "JPEG", exif=exif)
+    file = tmp_path / "a.jpg"
+    file.write_bytes(data.getvalue())
+    seen = datasets.Image().decode_example({"path": str(file), "bytes": None}).size
+    assert seen == ((30, 40) if tag in (5, 6, 7, 8) else (40, 30))
+    assert _media({"bytes": None, "path": str(file)}, tmp_path / "b", True)[1] == seen
+    assert _media({"bytes": data.getvalue(), "path": None}, tmp_path / "c", True)[1] == seen

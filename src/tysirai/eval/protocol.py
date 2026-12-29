@@ -50,12 +50,14 @@ from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
 from tysirai.catalog.names import Names
 from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
+from tysirai.core.schema import load_yaml
 from tysirai.eval.metrics.card import MetricCard, card_for, in_family
 from tysirai.eval.metrics.classification import BinaryScores
 from tysirai.eval.metrics.detection import DetectionScores
@@ -284,6 +286,8 @@ class Generation(_Strict):
     first_seed: int = Field(default=0, ge=0)
     solver: Literal["euler", "ancestral"]
     steps: int = Field(ge=1)
+    precision: Literal["no", "fp16", "bf16"] = "no"
+    """Precision of the network while it draws, as `tysirai sample --precision`."""
     features: Features | None = None
     """Without it, the values of the samples themselves are compared."""
 
@@ -700,6 +704,8 @@ class Protocol(_Strict):
                 del data[name]
         if data.get("prefix") and data["prefix"]["valid"] is None:  # added after tysirai 0.1.1
             del data["prefix"]["valid"]
+        if data.get("generation") and data["generation"]["precision"] == "no":  # added in #974
+            del data["generation"]["precision"]
         for entry in data["datasets"]:
             if entry["benchmark"] is None:  # added to the entries in tysirai 0.1
                 del entry["benchmark"]
@@ -767,29 +773,49 @@ class Protocol(_Strict):
         return score_detections(predictions, labels, subsets, metrics=self.core_metrics)
 
     def score_binary(
-        self, predictions: list[float | None], labels: list[float], by: list[str] | None = None
+        self,
+        predictions: list[float | None],
+        labels: list[float],
+        by: list[str] | None = None,
+        clusters: np.ndarray | None = None,
     ) -> BinaryScores:
-        """Scores of one dataset with binary metrics; `by` are the values of the `by` layer."""
+        """Scores of one dataset with binary metrics; `by` are the values of the `by` layer, and
+        `clusters` the cluster number of each sample, for the interval."""
         from tysirai.eval.metrics.classification import score_binary
 
         assert self.binary is not None
         return score_binary(
-            predictions, labels, metrics=self.core_metrics, by=by, names=self.binary.values
+            predictions,
+            labels,
+            metrics=self.core_metrics,
+            by=by,
+            names=self.binary.values,
+            clusters=clusters,
         )
 
     def score_multilabel(
-        self, predictions: list[list[float] | None], labels: list[list[Any]]
+        self,
+        predictions: list[list[float] | None],
+        labels: list[list[Any]],
+        clusters: np.ndarray | None = None,
     ) -> MultilabelScores:
         """Scores of one dataset with multi-label metrics (see `score_multilabel`)."""
         from tysirai.eval.metrics.multilabel import score_multilabel
 
         assert self.multilabel is not None
         return score_multilabel(
-            predictions, labels, names=self.multilabel.classes, metrics=self.core_metrics
+            predictions,
+            labels,
+            names=self.multilabel.classes,
+            metrics=self.core_metrics,
+            clusters=clusters,
         )
 
     def score_multiclass(
-        self, predictions: list[list[float] | None], labels: list[int]
+        self,
+        predictions: list[list[float] | None],
+        labels: list[int],
+        clusters: np.ndarray | None = None,
     ) -> MulticlassScores:
         """Scores of one dataset with single-label metrics (see `score_multiclass`)."""
         from tysirai.eval.metrics.multiclass import score_multiclass
@@ -801,6 +827,7 @@ class Protocol(_Strict):
             k=len(self.multiclass.classes),
             metrics=self.core_metrics,
             primary=self.primary,
+            clusters=clusters,
             # a pack primary has no interval of the family: its scorer gives none
             **({} if self.primary in self.core_metrics else {"resamples": 0}),
         )
@@ -954,7 +981,7 @@ class Protocol(_Strict):
         """Read a protocol file."""
         path = Path(path)
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = load_yaml(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise ProtocolError([f"cannot read the protocol: {exc}"], str(path)) from None
         protocol = cls.parse(data, source=str(path))

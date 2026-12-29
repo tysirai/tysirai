@@ -4,8 +4,8 @@ A `rebuild` repository publishes no weights. Its card names the original checkpo
 (official source, SHA-256 and an optional name prefix of each) and a weight map,
 `weight_map.yaml`, that turns their tensors into the state dict of our graph. The rules run in
 order; each one matches tensor names with a regular expression (`re.fullmatch`) and must match
-at least one name. A pattern that repeats a repetition (`(a+)+`) is refused, since `re` has no
-time limit:
+at least one name. The patterns of one rule may take 10 s in all, since a map comes with a model
+and some patterns, such as `(a|aa)+b`, can take hours on one name:
 
 ```yaml
 schema: weight-map/1
@@ -24,7 +24,7 @@ prefixes its tensor names, merges the files, applies the map, checks the result 
 names, shapes and dtypes of the graph, and writes `model.safetensors`. The file must match the
 SHA-256 recorded in `tysirai.json` at publication, so a rebuilt model loads like a hosted one.
 
-Built on: safetensors, torch, pydantic, pyyaml.
+Built on: safetensors, torch, pydantic, pyyaml, regex.
 """
 
 from __future__ import annotations
@@ -34,11 +34,13 @@ import json
 import os
 import re
 import tempfile
+import time
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import regex
 import torch
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -52,7 +54,7 @@ from tysirai.core.model import (
     UntrustedCodeError,
     untrusted_types,
 )
-from tysirai.core.schema import load_document
+from tysirai.core.schema import load_document, load_yaml
 from tysirai.hosts.integrity import sha256_file
 from tysirai.models.safety import MAX_PICKLE_BYTES, load_checkpoint_bytes, read_limited
 
@@ -72,6 +74,8 @@ DTYPES = {
     "uint8": torch.uint8,
     "bool": torch.bool,
 }
+MATCH_SECONDS = 10.0
+"""Time for the pattern of one rule on all the names; a real map takes a few milliseconds."""
 NonEmpty = Annotated[str, Field(min_length=1)]
 
 
@@ -100,39 +104,11 @@ class _Match(_Strict):
     @classmethod
     def _compiles(cls, value: str) -> str:
         try:
-            re.compile(value)
-        except re.error as exc:
+            re.compile(value)  # the syntax is that of `re`; `regex` has a time limit
+            regex.compile(value)
+        except (re.error, regex.error) as exc:
             raise ValueError(f"not a regular expression: {exc}") from None
-        if _nested_repetition(value):  # `re` has no time limit: such a pattern can run for hours
-            raise ValueError(
-                f"{value!r} repeats a repetition, as (a+)+ does, which can take hours on one "
-                "name; write it without the outer repetition"
-            )
         return value
-
-
-def _nested_repetition(pattern: str) -> bool:
-    """Whether `pattern` has a repetition of variable count (`*`, `+`, `{1,3}`) inside another
-    repetition (`(a+)+`, `(.*)*`): the matching time can then double with each character."""
-    # shortcut: re._parser is private (Python 3.11+); move to the `regex` package and its
-    # timeout if a Python release changes it
-    from re import _parser  # type: ignore[attr-defined]
-
-    repeats = {_parser.MAX_REPEAT, _parser.MIN_REPEAT, _parser.POSSESSIVE_REPEAT}
-
-    def walk(node: Any, inside: bool) -> bool:
-        if isinstance(node, _parser.SubPattern):
-            node = node.data
-        if not isinstance(node, list | tuple):
-            return False
-        if len(node) == 2 and node[0] in repeats:
-            low, high, sub = node[1]
-            if inside and high > max(low, 1):  # a variable count inside a repetition
-                return True
-            return walk(sub, inside or high > 1)
-        return any(walk(item, inside) for item in node)
-
-    return walk(_parser.parse(pattern), False)
 
 
 class Rename(_Match):
@@ -203,7 +179,7 @@ class WeightMap(_Strict):
         """Read a `weight_map.yaml`. Raises `RemapError` listing every problem."""
         path = Path(path)
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = load_yaml(path.read_text(encoding="utf-8"), path.name, strict=False)
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise RemapError([f"{path.name}: cannot read the weight map: {exc}"]) from None
         return cls.parse(data, source=path.name)
@@ -233,8 +209,7 @@ def apply_map(tensors: dict[str, torch.Tensor], wmap: WeightMap) -> dict[str, to
     for number, rule in enumerate(wmap.rules, start=1):
         (op, spec), *_ = rule.model_dump(by_alias=True).items()
         label = f"rule {number} ({op} {spec['match']!r})"
-        pattern = re.compile(spec["match"])
-        matches = [(name, m) for name in sorted(state) if (m := pattern.fullmatch(name))]
+        matches = _matches(spec["match"], sorted(state), label)
         if not matches:
             if spec["optional"]:
                 continue
@@ -243,11 +218,26 @@ def apply_map(tensors: dict[str, torch.Tensor], wmap: WeightMap) -> dict[str, to
     return state
 
 
+def _matches(pattern: str, names: list[str], label: str) -> list[tuple[str, regex.Match[str]]]:
+    compiled, end = regex.compile(pattern), time.monotonic() + MATCH_SECONDS
+    found = []
+    for name in names:
+        try:
+            m = compiled.fullmatch(name, timeout=max(end - time.monotonic(), 0.001))
+        except TimeoutError:
+            raise RemapError(
+                [f"{label}: the pattern takes more than {MATCH_SECONDS:g} s, at {name!r}"]
+            ) from None
+        if m:
+            found.append((name, m))
+    return found
+
+
 def _apply(
     op: str,
     spec: dict[str, Any],
     state: dict[str, torch.Tensor],
-    matches: list[tuple[str, re.Match[str]]],
+    matches: list[tuple[str, regex.Match[str]]],
     label: str,
 ) -> dict[str, torch.Tensor]:
     if op == "concat":
@@ -391,7 +381,9 @@ def rebuild(
     given = iter(checkpoints)
     paths = [Path(next(given)) if s.file is None else folder / s.file for s in spec.sources]
     raw = {name: _read_checked(folder, name, card.files) for name in (CONFIG_NAME, META_NAME)}
-    wmap = WeightMap.parse(yaml.safe_load(_read_checked(folder, spec.map, card.files)), spec.map)
+    wmap = WeightMap.parse(
+        load_yaml(_read_checked(folder, spec.map, card.files), spec.map, strict=False), spec.map
+    )
     originals = [read_limited(path, max_bytes) for path in paths]
     wrong = [
         f"{path.name}: does not match the SHA-256 of {source.url or 'the card'}"

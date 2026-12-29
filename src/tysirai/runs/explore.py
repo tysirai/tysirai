@@ -148,6 +148,13 @@ def samples(
     return protocol, out
 
 
+def _upright(img: Any) -> tuple[int, int]:
+    """Width and height after the EXIF rotation, as the model and a browser see the image."""
+    width, height = img.size
+    turned = img.getexif().get(0x0112, 1) in (5, 6, 7, 8)  # the tag `Orientation`
+    return (height, width) if turned else (width, height)
+
+
 def _media(value: dict[str, Any], stem: Path, sized: bool) -> tuple[str, tuple[int, int] | None]:
     """The file of an image (written from its bytes once) and, when asked, its size."""
     from PIL import Image
@@ -159,9 +166,9 @@ def _media(value: dict[str, Any], stem: Path, sized: bool) -> tuple[str, tuple[i
         if not sized:
             return str(path), None
         with Image.open(path) as img:
-            return str(path), img.size
+            return str(path), _upright(img)
     with Image.open(io.BytesIO(data)) as img:
-        size, fmt = img.size, (img.format or "png").lower()
+        size, fmt = _upright(img), (img.format or "png").lower()
     target = stem.with_suffix(".jpg" if fmt == "jpeg" else f".{fmt}")
     if not target.is_file():
         target.parent.mkdir(parents=True, exist_ok=True)

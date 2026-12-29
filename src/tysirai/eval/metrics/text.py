@@ -5,6 +5,10 @@ metric. The STR benchmark uses lowercase and keeps `[a-z0-9]` only, as the DTR s
 
     normalize("Molly's", lowercase=True, keep="a-z0-9") == "mollys"
 
+Both texts are first brought to the composed Unicode form (NFC), so an `é` stored as `e` and an
+accent equals an `é` stored as one character. Labels that `keep` removes altogether are refused
+(`score_texts`).
+
 1 - NED of one pair is `1 - d / max(len(prediction), len(label))`, with `d` the Levenshtein
 distance (insertion, deletion and substitution cost 1). Two empty strings give 1 (a
 punctuation-only label read as nothing is correct), one empty string gives 0. The values are
@@ -16,6 +20,7 @@ Built on: rapidfuzz.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -29,7 +34,9 @@ def _drop(keep: str) -> re.Pattern[str]:
 
 
 def normalize(text: str, *, lowercase: bool = True, keep: str | None = "a-z0-9") -> str:
-    """Lowercase (optional), then remove every character outside the class `[keep]`."""
+    """The composed Unicode form (NFC), lowercase (optional), then without every character outside
+    the class `[keep]`."""
+    text = unicodedata.normalize("NFC", text)
     if lowercase:
         text = text.lower()
     if keep is not None:
@@ -83,7 +90,10 @@ def score_texts(
     lowercase: bool = True,
     keep: str | None = "a-z0-9",
 ) -> TextScores:
-    """Word accuracy and mean 1 - NED of predictions against labels, after normalization."""
+    """Word accuracy and mean 1 - NED of predictions against labels, after normalization.
+
+    When `keep` removes every character of every label, any prediction in that script would be
+    right: this is refused, unless the labels hold punctuation only."""
     if len(predictions) != len(labels):
         raise ValueError(f"{len(predictions)} predictions for {len(labels)} labels")
     if not labels:
@@ -92,6 +102,12 @@ def score_texts(
         (normalize(p, lowercase=lowercase, keep=keep), normalize(t, lowercase=lowercase, keep=keep))
         for p, t in zip(predictions, labels, strict=True)
     ]
+    if not any(t for _, t in pairs) and any(c.isalnum() for t in labels for c in t):
+        raise ValueError(
+            f"the normalization keep: {keep!r} removes every character of all {len(labels)} labels "
+            f"(for example {next(t for t in labels if any(c.isalnum() for c in t))!r}); choose "
+            "characters of their script, or keep: null"
+        )
     correct = tuple(word_correct(p, t) for p, t in pairs)
     ned = tuple(one_minus_ned(p, t) for p, t in pairs)
     n = len(pairs)
