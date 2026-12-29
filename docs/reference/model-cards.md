@@ -126,12 +126,19 @@ instead. The README metadata carries:
    [leaderboards.md](leaderboards.md), Section 7). A new publish regenerates the README
    without them, until the script runs again.
 
-The body starts with how to load and run the model, built from the interface of the card: the
-call with every input, each output read by name, and one line giving the type of each input.
-For an STR model:
+The body starts with an example that runs as it is copied, built from the interface of the card:
+the inputs, the call with every input, each output read by name, and one line giving the type of
+each input. For an STR model:
 
 ```python
+from urllib.request import urlopen
+
 import tysirai
+from PIL import Image
+from torchvision.transforms.functional import pil_to_tensor
+
+url = "https://raw.githubusercontent.com/tysirai/examples/samples-v1/samples/str/word.png"
+images = pil_to_tensor(Image.open(urlopen(url)).convert("RGB"))[None]  # (1, 3, H, W)
 
 model = tysirai.load("hf://tysirai/CRNN-STR@v1")
 outputs = model(images=images)
@@ -139,6 +146,14 @@ outputs["text:labels"]
 ```
 
 `images` is an input of type `image`.
+
+Input file: [str/word.png](https://github.com/tysirai/examples/blob/samples-v1/samples/str/word.png). [Source and license](https://github.com/tysirai/examples/blob/samples-v1/samples/README.md).
+
+The inputs are files of `samples/` in [tysirai/examples](https://github.com/tysirai/examples), read
+at a fixed tag, or texts. `EXAMPLES` in `tysirai.hosts.exporters.huggingface` names them by the task
+and name of the model, and `EXAMPLE_LOADERS` gives the code that reads a file by the type of the
+input. A model without an entry gets the call alone. `scripts/example_pages.py` puts the example on
+pages that are already published.
 
 An input whose name is not a Python identifier is passed as `**{"name": x0}`. Then the body
 lists the interface, the lineage, the licenses, the notes (a `## Notes` section, when the card
