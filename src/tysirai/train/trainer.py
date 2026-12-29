@@ -578,6 +578,9 @@ def _train(
                         images = _to(cpu_images, accelerator.device)
                     else:  # the outputs of the frozen nodes, read from the cache
                         images = {r: t[few].to(accelerator.device) for r, t in features.items()}
+                    parents = None
+                    if recipe.mixes:
+                        images, parents = _mix(images, recipe, step, rank * share + start)
                     # an objective draws the times and the noise of these rows itself
                     given = (images,) if loss_fn is not None else (images, few, epoch)
                     last_part = start + device_batch >= share
@@ -602,6 +605,9 @@ def _train(
                                     check_targets(
                                         checked, recipe, inner, scores.shape, what="validation"
                                     )
+                            if parents is not None:  # a probability for each class
+                                classes = torch.eye(scores.shape[-1], device=scores.device)
+                                targets = parents @ classes[torch.as_tensor(targets).long()]
                             loss = scores if loss_fn is None else loss_fn(scores, targets)
                             if kind != "bce":  # every sample counts: equal parts
                                 loss = loss / micro
@@ -768,6 +774,11 @@ def device_batch_of(recipe: Recipe, world: int) -> int:
         raise TrainingError(
             f"batch_size {recipe.batch_size} is not a multiple of {world} processes times "
             f"device_batch_size {device_batch}"
+        )
+    if recipe.mixes and device_batch < 2:
+        raise TrainingError(
+            "augment.mixup and cutmix mix the rows of one forward pass, which has one row here: "
+            "use a device_batch_size of 2 or more"
         )
     return device_batch
 
@@ -1677,6 +1688,34 @@ def _augment(tensor: torch.Tensor, recipe: Recipe, row: int, epoch: int) -> torc
     return tensor
 
 
+def _mix(
+    images: Any, recipe: Recipe, step: int, position: int
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """The images of a forward pass after Mixup or CutMix, and `(B, B)` weights: the part of each
+    row in each mixed one. One draw, from the seed, the step and the position of the first row in
+    the global batch."""
+    from torchvision import tv_tensors
+    from torchvision.transforms import v2
+
+    if not isinstance(images, torch.Tensor):
+        raise TrainingError(
+            "augment.mixup and cutmix: the images of a batch differ in size; set data.resize"
+        )
+    draw = np.random.default_rng([recipe.seed, step, position, 3])  # 3: apart from `_draws`
+    name, alpha = list(recipe.mixes.items())[int(draw.integers(len(recipe.mixes)))]
+    batch = images.float() if name == "MixUp" else images
+    clips = batch.ndim == 5
+    rows = torch.eye(len(images), device=images.device)
+    with torch.random.fork_rng(devices=[]):
+        torch.default_generator.manual_seed(int(draw.integers(2**63)))  # CPU only
+        mixed, rows = getattr(v2, name)(alpha=alpha)(
+            tv_tensors.Video(batch) if clips else batch, rows
+        )
+    if not images.is_floating_point():  # the graph reads uint8
+        mixed = mixed.round()
+    return mixed.as_subclass(torch.Tensor).to(images.dtype), rows
+
+
 @functools.cache
 def _compose(spec: str) -> Any:
     """`v2.Compose` of the recipe transforms (JSON, so the result can be cached). Only classes
@@ -2024,6 +2063,8 @@ def _record_generation(folder: Path, noisy: _Noisy, images: Any) -> None:
         "times": getattr(noisy.objective, "times", None),
         "shape": list(noisy.clean(images).shape[1:]),
     }
+    if o.type == "ddpm" and noisy.objective.betas is not None:
+        record["beta_start"], record["beta_end"] = noisy.objective.betas
     text = json.dumps(record, indent=2) + "\n"
     (folder / "generation.json").write_text(text, encoding="utf-8")
 

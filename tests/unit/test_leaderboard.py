@@ -635,6 +635,22 @@ def test_copies_of_one_run_in_two_stores(env: dict[str, Any]) -> None:  # noqa: 
         assert json.loads(first)["prediction"].endswith("!")  # the later copy, in both orders
 
 
+def test_a_sample_without_a_face_has_no_published_prediction(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    made = run(env)
+    path = made.path / "predictions/B.jsonl"
+    records = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines()]
+    records[0]["found"], records[1]["found"] = False, True
+    path.write_text("".join(json.dumps(r) + "\n" for r in records), encoding="utf-8")
+    record = json.loads((made.path / "run.json").read_text(encoding="utf-8"))
+    record["files"]["predictions/B.jsonl"] = sha256_file(path)
+    (made.path / "run.json").write_text(json.dumps(record), encoding="utf-8")
+    build(env, env["tmp"] / "board")
+    text = (env["tmp"] / "board/predictions/lab/toy/v1/B.jsonl").read_text(encoding="utf-8")
+    got = [json.loads(x)["prediction"] for x in text.splitlines()]
+    assert got == [None, records[1]["prediction"], records[2]["prediction"]]
+
+
 def test_hashed_sample_ids_replace_the_file_names(env: dict[str, Any]) -> None:  # noqa: F811
     as_published(env)
     run(env)

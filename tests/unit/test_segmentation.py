@@ -70,6 +70,18 @@ def test_hd95_has_the_values_of_medpy() -> None:
     assert hd95(a.astype(np.uint8) * 255, c.astype(np.uint8)) == pytest.approx(10.059126028197399)
 
 
+def test_an_empty_prediction_on_a_lesion_has_no_precision() -> None:
+    label, empty = square((10, 10), 2, 2, 4), np.zeros((10, 10), dtype=bool)
+    missed, none = image_counts(empty, label), image_counts(empty, empty)
+    false_alarm = image_counts(label, empty)
+    scores = score_images([missed], ALL)
+    assert [scores.get(m) for m in ("precision", "recall")] == pytest.approx([0, 0], abs=1e-6)
+    assert scores.get("specificity") == 1.0 and scores.get("accuracy") == pytest.approx(0.84)
+    assert score_images([none], ALL).values == dict.fromkeys(ALL, 1.0)
+    assert score_images([false_alarm], ALL).get("precision") == pytest.approx(0, abs=1e-6)
+    assert score_images([], ALL).n == 0
+
+
 def test_empty_masks_and_pooled_values() -> None:
     empty = np.zeros((6, 8), dtype=bool)
     both_empty = image_counts(empty, empty)

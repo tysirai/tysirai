@@ -205,9 +205,10 @@ def test_flow_matching_is_the_velocity() -> None:
 def test_ddpm_is_the_noise(tmp_path: Path) -> None:
     diffusers = pytest.importorskip("diffusers")
     x = torch.tensor([[3.0, -1.0], [0.5, 2.0]])
-    for name, schedule in (("linear", "linear"), ("cosine", "squaredcos_cap_v2")):
+    linear = {"beta_schedule": "linear", "beta_start": 0.001, "beta_end": 0.2}
+    for name, given in (("linear", linear), ("cosine", {"beta_schedule": "squaredcos_cap_v2"})):
         made = objectives.make_objective("ddpm", {"schedule": name, "steps": 100})
-        kept = diffusers.DDPMScheduler(num_train_timesteps=100, beta_schedule=schedule)
+        kept = diffusers.DDPMScheduler(num_train_timesteps=100, **given)
 
         def right(noisy: torch.Tensor, t: torch.Tensor, a: Any = kept.alphas_cumprod) -> Any:
             assert t.dtype == torch.int64 and 0 <= int(t.min()) <= int(t.max()) < 100
@@ -218,6 +219,21 @@ def test_ddpm_is_the_noise(tmp_path: Path) -> None:
     out = train(recipe(tmp_path, ddpm), tmp_path / "run", device="cpu", data=points())
     record = json.loads((out / "generation.json").read_text(encoding="utf-8"))
     assert record["times"] == {"data": 0, "noise": 99} and record["objective"]["steps"] == 100
+    assert "beta_start" not in record  # of the linear schedule only
+    ddpm["schedule"] = "linear"
+    out = train(recipe(tmp_path, ddpm), tmp_path / "linear", device="cpu", data=points())
+    record = json.loads((out / "generation.json").read_text(encoding="utf-8"))
+    assert (record["beta_start"], record["beta_end"]) == (0.001, 0.2)
+
+
+def test_the_last_step_of_ddpm_is_noise() -> None:
+    diffusers = pytest.importorskip("diffusers")
+    for schedule in ("linear", "cosine"):
+        for steps in (21, 100, 250, 1000, 4000):
+            made = objectives.make_objective("ddpm", {"schedule": schedule, "steps": steps})
+            assert float(made.scheduler.alphas_cumprod[-1].sqrt()) < 0.01  # what is left of x
+    usual = diffusers.DDPMScheduler(num_train_timesteps=1000).betas  # those of diffusers
+    assert torch.equal(objectives.make_objective("ddpm", {}).scheduler.betas, usual)
 
 
 def test_the_validation_keeps_its_draws_and_selects(tmp_path: Path) -> None:
@@ -271,6 +287,7 @@ def test_an_objective_of_a_package(tmp_path: Path, monkeypatch: pytest.MonkeyPat
         ({"objective": {**FLOW, "speed": 2}}, "flow_matching: .*argument"),
         ({"objective": {**FLOW, "type": "ddpm", "schedule": "sqrt"}}, "linear or cosine"),
         ({"objective": {**FLOW, "type": "ddpm", "steps": 1}}, "steps: a whole number"),
+        ({"objective": {**FLOW, "type": "ddpm", "steps": 20}}, "more than 20 .* cosine"),
         ({"objective": {**FLOW, "prepare": None}}, "restore is the inverse of prepare"),
         ({"objective": {**FLOW, "output": "net"}}, "expected 'node:port'"),
         ({"data": {"train": [{"dataset": "a/b@v1", "split": "s"}], "target": "y"}}, "no target"),

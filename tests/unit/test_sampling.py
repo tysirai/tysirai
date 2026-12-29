@@ -200,6 +200,14 @@ def test_the_solvers_end_at_the_data(tmp_path: Path, steps: int) -> None:
         np.testing.assert_allclose(found.numpy(), 1.5 * 127.5, rtol=1e-3)
 
 
+def test_the_sampler_takes_the_schedule_of_the_record(tmp_path: Path) -> None:
+    model = tysirai.load(saved(tmp_path / "model", DDPM))
+    assert float(Sampler(model).objective.scheduler.betas[-1]) == pytest.approx(0.02)  # older
+    assert model.generation is not None
+    model.generation |= {"beta_start": 0.001, "beta_end": 0.2}
+    assert Sampler(model).objective.scheduler.betas[[0, -1]].tolist() == pytest.approx([0.001, 0.2])
+
+
 def test_images_are_png(tmp_path: Path) -> None:
     model = saved(tmp_path / "model", net="samplingtest.Pull@1", shape=(3, 4, 6), kind="image")
     sample(model, tmp_path / "out", n=2, steps=2, device="cpu")

@@ -65,8 +65,16 @@ class DDPM:
             raise ValueError(f"schedule: linear or cosine, got {schedule!r}")
         if isinstance(steps, bool) or not isinstance(steps, int) or steps < 2:
             raise ValueError(f"steps: a whole number from 2, got {steps!r}")
+        if schedule == "linear" and steps <= 20:  # the last step would add a noise of 1 or more
+            raise ValueError(
+                f"steps: more than 20 for the linear schedule, got {steps}; cosine takes fewer"
+            )
         self.schedule, self.steps = schedule, steps
         self.times = {"data": 0, "noise": steps - 1}
+        # the two numbers are made for 1,000 steps: with fewer, the last step would not be noise
+        scale = 1000 / steps
+        self.betas = (0.0001 * scale, 0.02 * scale) if schedule == "linear" else None
+        """The first and the last beta of `linear`, written to `generation.json`."""
 
     @cached_property
     def scheduler(self) -> Any:
@@ -74,8 +82,10 @@ class DDPM:
             from diffusers import DDPMScheduler
         except ImportError as exc:
             raise ImportError(f"{exc}; ddpm needs the generate extra") from None
-        kind = "linear" if self.schedule == "linear" else "squaredcos_cap_v2"
-        return DDPMScheduler(num_train_timesteps=self.steps, beta_schedule=kind)
+        if self.betas is None:
+            return DDPMScheduler(num_train_timesteps=self.steps, beta_schedule="squaredcos_cap_v2")
+        start, end = self.betas
+        return DDPMScheduler(num_train_timesteps=self.steps, beta_start=start, beta_end=end)
 
     def __call__(self, run: Run, batch: torch.Tensor, draws: Draws) -> torch.Tensor:
         t = torch.stack([torch.randint(self.steps, (), generator=g) for g in draws])

@@ -337,8 +337,11 @@ tysirai compare 0f3a9c2b1d4e5f60 7b8c9d0e1f2a3b4c 5d6e7f8091a2b3c4 --latex compa
 3. Its interval is a paired percentile bootstrap (`--resamples`, default 2,000, `--seed` and
    `--confidence`): both runs are scored on the same resamples. A dataset whose card names a
    cluster (the patient of an X-ray) is resampled by whole clusters, as on the boards.
-4. The p-value is the two-sided bootstrap p-value of a difference of 0; `p_holm` corrects the
-   p-values of one call with Holm's method.
+4. The p-value is the two-sided bootstrap p-value of a difference of 0, `2 (1 + k) / (B + 1)`: `B`
+   is the number of resamples and `k` the number of them on the rarer side of 0. It is never 0;
+   with 2,000 resamples the smallest value is 0.001. `p_holm` corrects the p-values of one call
+   with Holm's method. When `B` is too low for any `p_holm` to reach 0.05 (2,000 resamples with
+   more than 50 pairs, which is 11 runs), a warning names the number of resamples needed.
 5. For a metric that is right or wrong per sample (word accuracy, exact match, single-label
    accuracy), `mcnemar` gives McNemar's exact test: `b` the samples that the first run gets
    right and the second wrong, `c` the reverse, its p-value and `p_holm`. It treats the samples

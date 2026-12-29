@@ -18,13 +18,13 @@ Results of the age models on the age protocols ([protocols](../../reference/prot
 
 ## 2. Tables
 
-The tables below are written by `scripts/age_results.py` from the run directories (Section 4), except the four board tables of Section 2.1, which are the rows of snapshot `2026.4` of the board, read from its results dataset.
+The tables below are written by `scripts/age_results.py` from the run directories (Section 4), except the four board tables of Section 2.1, which are the rows of snapshot `2026.5` of the board, read from its results dataset.
 
 ### 2.1 Official releases
 
-The MAE runs of MiVOLO v2, the five VLMs and the two classical models make the [Facial Age Estimation Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard) (snapshot `2026.4`), which ranks the models by the mean MAE over FG-NET, UTKFace and CACD ([leaderboards](../../reference/leaderboards.md)); APPA-REAL is shown on the board and not averaged. The AgeDB runs and the age-group runs of the FairFace model are not on the board.
+The MAE runs of MiVOLO v2, the five VLMs and the two classical models make the [Facial Age Estimation Leaderboard](https://huggingface.co/spaces/tysirai/Facial-Age-Estimation-Leaderboard) (snapshot `2026.5`), which ranks the models by the mean MAE over FG-NET, UTKFace and CACD ([leaderboards](../../reference/leaderboards.md)); APPA-REAL is shown on the board and not averaged. The AgeDB runs and the age-group runs of the FairFace model are not on the board.
 
-The tables of FG-NET, UTKFace, CACD and APPA-REAL are those of snapshot `2026.4`, from `results.jsonl` of the [results dataset](https://huggingface.co/datasets/tysirai/Facial-Age-Estimation-Leaderboard-results) at that tag. Snapshot `2026.3` adds the two classical models; the other rows are those of `2026.2`. Snapshot `2026.4` has the same models, values and ranks: the two classical models were run again as `v3` with v0.1.8, and the datasets have their new names (`UTKFace` for `UTKFace-Age`). Against snapshot `2026.1`, `2026.2` changed this:
+The tables of FG-NET, UTKFace, CACD and APPA-REAL are those of snapshot `2026.5`, from `results.jsonl` of the [results dataset](https://huggingface.co/datasets/tysirai/Facial-Age-Estimation-Leaderboard-results) at that tag. Snapshot `2026.3` adds the two classical models; the other rows are those of `2026.2`. Snapshot `2026.4` has the same models, values and ranks: the two classical models were run again as `v3` with v0.1.8, and the datasets have their new names (`UTKFace` for `UTKFace-Age`). Snapshot `2026.5` has the same results; its prediction files have `null` for the images in which no face was found, where the earlier snapshots give a number that is not scored. Against snapshot `2026.1`, `2026.2` changed this:
 
 1. UTKFace and APPA-REAL use the `@v2` protocols, which have the test sets of `@v1` and add the MAE by gender and race (on the board, not in these tables). UTKFace has the two images that were missing from splits 2 and 3: 24,108 evaluations instead of 24,104.
 2. The MAE of MiVOLO v2 is the same on FG-NET, CACD and APPA-REAL, and 0.0007 years higher on UTKFace, from the two added images. The MAE of the VLMs moves by at most 0.046 years on a protocol (Qwen3-VL-2B on FG-NET) and 0.015 years on the board average; the ranks are the same.
