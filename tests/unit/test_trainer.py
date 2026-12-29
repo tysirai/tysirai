@@ -448,10 +448,9 @@ def test_cross_entropy_on_class_ids(tmp_path: Path) -> None:
 
 
 def test_a_ctc_target_longer_than_the_frames_is_refused(tmp_path: Path) -> None:
-    from tysirai.train.losses import LossError
 
     rows = _data(4).map(lambda r: {"text": "aaaaa"})  # 5 + 4 repeats > 8 frames
-    with pytest.raises(LossError, match="needs 9 frames"):
+    with pytest.raises(TrainingError, match="it needs 9 frames"):
         train(_recipe(tmp_path, steps=1), tmp_path / "run", data=rows, device="cpu")
 
 
