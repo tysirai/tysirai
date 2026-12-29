@@ -28,7 +28,7 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `prediction` | Output of the model that is scored: `text:labels`, `age:years`. A generation protocol has none. |
 | `preprocessing` | What happens to the data before the model, in one line. |
 | `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), the output that marks the samples where the prefix found its object (`found`), and, for a prefix that gives all the faces of an image, its `(B, N)` mask of face slots (`valid`, optional). |
-| `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels. |
+| `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels after both are brought to the composed Unicode form (NFC). A `keep` that removes every character of all the labels of a dataset is refused, unless they are punctuation only. |
 | `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
 | `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, and `epsilon_error` of the age pack), detection (`ap`, `ap@<subset>`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`), binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`), multi-label (`auroc_mean`, `auroc_<class>`, with `multilabel`), single-label (`accuracy`, `balanced_accuracy`, `f1_macro`, `auroc`, with `multiclass`) or VQA (`exact_match`, `token_recall`, each also with `_closed` and `_open`, with `vqa`) or generated sets (`frechet`, `mmd`, with `generation`), one kind per protocol. A name may also be a card of a pack with a scorer, of the family of the protocol ([Metrics](metrics.md), Section 4); at least one metric is of the core. |
 | `detection` | Detection only: the outputs of the model with the scores and the validity mask of its boxes (`scores`, `valid`); `prediction` names the boxes. |
@@ -318,7 +318,8 @@ pack give the paper's zero-shot numbers ([Voice models](../packs/voice/index.md)
 A protocol with a `vqa` section feeds each model two inputs, the images and the questions,
 and scores one answer per question (a list of strings, for example `text:answers`) against a
 target layer with the answer of the dataset (`tysirai.eval.metrics.vqa`). A sample is one
-question; an image may be asked several. Answers and labels are first put in lower case, with
+question; an image may be asked several. Answers and labels are first put in the composed
+Unicode form (NFC) and in lower case, with
 spaces collapsed and punctuation at both ends removed (`normalize_answer`).
 
 | Metric | Definition |
