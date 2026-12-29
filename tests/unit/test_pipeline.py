@@ -513,6 +513,39 @@ def test_the_video_writer_draws_the_boxes_and_labels(tmp_path: Path) -> None:
         sink.write({"images": image, "boxes": boxes}, {})  # no `track` for the label
 
 
+@pytest.mark.parametrize("kind", ["VideoWriter", "VideoWriter2"])
+def test_a_video_keeps_its_size_when_the_images_change(tmp_path: Path, kind: str) -> None:
+    cv2 = pytest.importorskip("cv2")
+    from tysirai.runtime import sinks
+
+    def write(sink: Any, sizes: list[tuple[int, int]]) -> None:
+        sink.start({})
+        try:
+            for i, (h, w) in enumerate(sizes):
+                image = torch.full((1, 3, h, w), 200, dtype=torch.uint8)
+                sink.write({"images": image}, {"time": i / 10})
+        finally:
+            sink.close()
+
+    turned = [(48, 64)] * 2 + [(64, 48)] * 3
+    path = tmp_path / "fit.mp4"
+    with pytest.warns(UserWarning, match="image 3 is 48 x 64, .* is 64 x 48") as told:
+        write(getattr(sinks, kind)(str(path), fps=10), turned)
+    assert len(told) == 1
+    capture, frames = cv2.VideoCapture(str(path)), []
+    while (read := capture.read())[0]:
+        frames.append(read[1])
+    capture.release()
+    assert len(frames) == 5 and {f.shape for f in frames} == {(48, 64, 3)}
+    assert frames[0].min() > 150  # filled
+    assert frames[-1][:, :10].max() < 60 and frames[-1][:, -10:].max() < 60  # black borders
+    assert frames[-1][:, 24:40].min() > 150
+    with pytest.raises(ValueError, match="image 3 is 48 x 64"):
+        write(getattr(sinks, kind)(str(tmp_path / "e.mp4"), fps=10, resize="error"), turned)
+    with pytest.raises(ValueError, match="fit or error"):
+        getattr(sinks, kind)(str(path), resize="crop")
+
+
 def test_tysirai_run_runs_a_pipeline_file(tmp_path: Path) -> None:
     from typer.testing import CliRunner
 

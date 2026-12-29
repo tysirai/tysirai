@@ -43,7 +43,7 @@ Several sources (two cameras, for example) are read in lockstep: each item has o
 | Type | Arguments | Inputs |
 |---|---|---|
 | `io.JSONL@1` | `path`; `rows` (one line per row of this input); `header` (true) | any; tensors are written as lists, NaN as null |
-| `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source; 30 for a camera of `io.Video@1`, and for one of `io.Video@2` that gives none or whose first open fails, so give it for a camera that may start late); `label` | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
+| `io.VideoWriter@1` | `path`; `fps` (the frame rate of the source; 30 for a camera of `io.Video@1`, and for one of `io.Video@2` that gives none or whose first open fails, so give it for a camera that may start late); `label`; `resize` (`fit` or `error`) | `images`, and to draw, `boxes` (`N, 4` as x, y, w, h) and label fields |
 | `io.VideoWriter@2` | as `io.VideoWriter@1` | as `io.VideoWriter@1`; each frame at its `time` |
 | `io.Window@1` | `title`; `label` | as `io.VideoWriter@1`; `q` in the window ends the run |
 | `face.DemoLog@1` | `path`; `min_quality`; `gallery` (the gallery node, `gallery`) | `frame`, `time`, `track`, `box`, `score`, `age`, `quality`, and `identity`, `similarity`, `gallery`: one line per face, as the [face demo](../packs/face/demo.md) log |
@@ -55,6 +55,7 @@ Several sources (two cameras, for example) are read in lockstep: each item has o
 3. `label` is a Python format string over the other inputs of the sink, one value per box, for example `"#{track} {age:.0f}y"`. A missing value is NaN.
 4. `face.DemoLog@1` and `face.DemoVideo@1` come with the face pack. Their rows are those of `scripts/face_demo.py`: `time` to 0.001 s, `box` and `age` to 0.1, `score`, `quality` and `similarity` to 0.001. `age` is null below `min_quality`. `identity`, `similarity` and `gallery` are written once a gallery is set, with the names of the `gallery` node. The header adds `gallery_people` (the people of the gallery in use at start) and `min_quality`. A face sink whose `identity`, `similarity` or `gallery` input does not read the node named by its `gallery` argument is refused before any sink opens, since it writes the names of that node.
 5. `io.VideoWriter@1` writes one frame per item, one after the other, so a video made with `--stream` plays too fast when frames were skipped. `io.VideoWriter@2` keeps the output rate `fps` constant and places each frame at the `time` of its item: a frame is repeated until the next one, also over a long pause, and of two frames nearer than one output frame the later one is kept. The video then lasts as long as the source and agrees with the `time` of the log. The MCP server takes `io.VideoWriter@1` only.
+6. A video has the size of its first image. With `resize: fit` (the default), an image of another size is scaled to fit and the rest is black, with one warning; boxes and labels are drawn before. With `resize: error` the run stops and names the image and both sizes. The face sinks use `fit`.
 
 ## 4. Running
 

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import math
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -139,13 +140,21 @@ class JSONL:
 
 @register_sink("io.VideoWriter@1")
 class VideoWriter:
-    """An MP4 video at `path`, at `fps` (by default the frame rate of the source)."""
+    """An MP4 video at `path`, at `fps` (by default the frame rate of the source). It has the
+    size of its first image; an image of another size is scaled to fit, on black (`resize: fit`),
+    or stops the run (`error`)."""
 
     name = "io.VideoWriter@1"
 
-    def __init__(self, path: str, fps: float | None = None, label: str | None = None) -> None:
-        self.path, self.fps, self.label = Path(path), fps, label
+    def __init__(
+        self, path: str, fps: float | None = None, label: str | None = None, resize: str = "fit"
+    ) -> None:
+        if resize not in ("fit", "error"):
+            raise ValueError(f"{self.name}: resize is fit or error, got {resize!r}")
+        self.path, self.fps, self.label, self.resize = Path(path), fps, label, resize
         self.writer: Any = None
+        self.size: tuple[int, int] | None = None  # width and height of the video
+        self.images, self.warned = 0, False
 
     def start(self, info: dict[str, Any]) -> None:
         self.fps = self.fps or info.get("fps") or 30.0
@@ -156,9 +165,36 @@ class VideoWriter:
 
     def write(self, values: dict[str, Any], item: dict[str, Any]) -> None:
         frame = self.frame(values)
+        self.images += 1
         if frame is None:
             return
-        self._put(frame, item)
+        self._put(self._fitted(frame), item)
+
+    def _fitted(self, frame: np.ndarray) -> np.ndarray:
+        """The frame in the size of the video: OpenCV drops one of another size silently."""
+        height, width = frame.shape[:2]
+        if self.size is None:
+            self.size = width, height
+        if (width, height) == self.size:
+            return frame
+        wide, high = self.size
+        said = (
+            f"{self.name}: image {self.images} is {width} x {height}, and the video "
+            f"{self.path.name} is {wide} x {high}"
+        )
+        if self.resize == "error":
+            raise ValueError(said)
+        if not self.warned:
+            self.warned = True
+            warnings.warn(f"{said}; images of another size are scaled to fit", stacklevel=2)
+        import cv2
+
+        scale = min(wide / width, high / height)
+        w, h = max(1, round(width * scale)), max(1, round(height * scale))
+        fitted = np.zeros((high, wide, 3), np.uint8)
+        x, y = (wide - w) // 2, (high - h) // 2
+        fitted[y : y + h, x : x + w] = cv2.resize(frame, (w, h), interpolation=cv2.INTER_AREA)
+        return fitted
 
     def _put(self, frame: np.ndarray, item: dict[str, Any]) -> None:
         self._write(frame)
@@ -188,8 +224,10 @@ class VideoWriter2(VideoWriter):
 
     name = "io.VideoWriter@2"
 
-    def __init__(self, path: str, fps: float | None = None, label: str | None = None) -> None:
-        super().__init__(path, fps, label)
+    def __init__(
+        self, path: str, fps: float | None = None, label: str | None = None, resize: str = "fit"
+    ) -> None:
+        super().__init__(path, fps, label, resize)
         self.last: np.ndarray | None = None  # shown from its time on, written with the next one
         self.written = 0
 
