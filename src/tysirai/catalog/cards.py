@@ -58,6 +58,7 @@ __all__ = [
     "ClusterList",
     "DatasetCard",
     "DatasetLicense",
+    "LidarSensor",
     "DatasetLineage",
     "Governance",
     "Layer",
@@ -199,6 +200,106 @@ class ClusterList:
         return self.ids[sample_id]
 
 
+Angle = Annotated[float, Field(allow_inf_nan=False, ge=-90, le=90)]
+Finite = Annotated[float, Field(allow_inf_nan=False)]
+
+
+class EvenBeams(_Strict):
+    """Beams with even steps: beam `i` is at `min + (i + 0.5) / count * (max - min)`."""
+
+    min: Angle
+    max: Angle
+    """The outer borders of the lowest and of the highest row, in degrees."""
+    count: Annotated[int, Field(gt=0)]
+
+
+class RingField(_Strict):
+    """The rows of the points are in the scan."""
+
+    field: NonEmpty
+    """The field whose value is the position of the beam in `beams`, from 0."""
+
+
+class LidarSensor(_Strict):
+    """How a lidar measured a scan, for the way to a range image and back
+    (`tysirai.nodes.lidar`). Angles are in degrees and lengths in metres."""
+
+    beams: Annotated[list[Angle], Field(min_length=1)] | EvenBeams | None = None
+    """The angle of each beam above the horizontal plane of the sensor, in any order."""
+    heights: list[Finite] | None = None
+    """How far above the origin of the sensor each beam starts; 0 by default."""
+    rows: Literal["nearest"] | RingField | None = None
+    """How a point gets its beam; None for scans that are stored as range images."""
+    columns: Annotated[int, Field(gt=0)]
+    azimuth: Annotated[list[Finite], Field(min_length=2, max_length=2)] | None = None
+    """The angle at the left and at the right edge of the image, from the x to the y axis."""
+    range: Annotated[list[Finite], Field(min_length=2, max_length=2)] | None = None
+    """The smallest and the largest distance."""
+    pose: list[list[Finite]] | None = None
+    """3 x 4, from the sensor to the frame of the points; None when they are the same."""
+    per_sample: dict[Literal["beams", "heights", "azimuth", "range", "pose"], NonEmpty] | None = (
+        Field(default=None, min_length=1)
+    )
+    """The keys that each sample gives itself, to the column of the variant that has them."""
+
+    @model_serializer(mode="wrap")
+    def _without_none(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        return {key: value for key, value in handler(self).items() if value is not None}
+
+    @model_validator(mode="after")
+    def _check(self) -> LidarSensor:
+        own = self.per_sample or {}
+        problems = [f"{k}: given here and in per_sample" for k in own if getattr(self, k)]
+        for key in ("beams", "azimuth", "range"):
+            if getattr(self, key) is None and key not in own:
+                problems.append(f"{key}: needed here or in per_sample")
+        if isinstance(self.beams, EvenBeams) and self.beams.min >= self.beams.max:
+            problems.append("beams: min must be below max")
+        angles = self.angles()
+        if len(set(angles)) != len(angles):
+            problems.append("beams: two beams have the same angle")
+        if self.rows == "nearest" and len(angles) == 1:
+            problems.append("rows: nearest needs two beams")
+        if self.heights is not None and angles and len(self.heights) != len(angles):
+            problems.append(f"heights: {len(self.heights)} values for {len(angles)} beams")
+        if self.azimuth is not None and not 0 < abs(self.azimuth[1] - self.azimuth[0]) <= 360:
+            problems.append("azimuth: must cover more than 0 and at most 360 degrees")
+        if self.range is not None and not 0 <= self.range[0] < self.range[1]:
+            problems.append("range: must go up and not start below 0")
+        if self.pose is not None and not _is_rigid(self.pose):
+            problems.append("pose: not a 3 x 4 matrix of a rotation and a translation")
+        if problems:
+            raise _Problems(problems)
+        return self
+
+    def angles(self) -> list[float]:
+        """The angle of each beam; empty when each sample gives them."""
+        if isinstance(self.beams, EvenBeams):
+            low, high, n = self.beams.min, self.beams.max, self.beams.count
+            return [low + (i + 0.5) / n * (high - low) for i in range(n)]
+        return list(self.beams or [])
+
+    def filled(self, values: dict[str, Any]) -> LidarSensor:
+        """The sensor of one sample, with its `values` for exactly the keys of `per_sample`."""
+        if set(values) != set(self.per_sample or {}):
+            raise ValueError(
+                f"the sample gives {sorted(values)}, the sensor needs {sorted(self.per_sample or {})}"
+            )
+        if gone := sorted(key for key, value in values.items() if value is None):
+            raise ValueError(f"the sample has no value for {gone}")
+        return LidarSensor.model_validate({**self.model_dump(exclude={"per_sample"}), **values})
+
+
+def _is_rigid(pose: list[list[float]]) -> bool:
+    import numpy as np
+
+    if len(pose) != 3 or any(len(row) != 4 for row in pose):
+        return False
+    turn = np.array(pose)[:, :3]
+    # published poses are rounded: KITTI and nuScenes give them with 6 digits or more
+    return np.allclose(turn @ turn.T, np.eye(3), atol=1e-3) and np.linalg.det(turn) > 0
+
+
 class ArraySpec(_Strict):
     """What a medium of type `array` or `point-cloud` stores, one array per sample."""
 
@@ -217,6 +318,8 @@ class ArraySpec(_Strict):
     fields: dict[NonEmpty, NonEmpty | None] | None = Field(default=None, min_length=1)
     """Name of each entry of the last axis, in order, to its unit or null: `{x: m, y: m, z: m,
     reflectance: null}` for a lidar scan."""
+    sensor: LidarSensor | None = None
+    """The lidar of a scan of points (`x`, `y`, `z`) or of a stored range image (`range`)."""
 
     @model_serializer(mode="wrap")
     def _without_no_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
@@ -225,6 +328,8 @@ class ArraySpec(_Strict):
             data.pop("fields", None)
         else:  # also where the empty values of a card are left out: null is "no unit"
             data["fields"] = dict(self.fields)
+        if self.sensor is None:
+            data.pop("sensor", None)
         return data
 
     @model_validator(mode="after")
@@ -236,6 +341,8 @@ class ArraySpec(_Strict):
                 )
             if self.unit is not None:
                 raise _Problems(["unit: each of the fields has its own"])
+        if self.sensor is not None and (problems := self._sensor_problems(self.sensor)):
+            raise _Problems([f"sensor.{p}" for p in problems])
         if self.missing is None:
             return self
         if self.stored.startswith("float"):
@@ -255,6 +362,33 @@ class ArraySpec(_Strict):
         ):  # it would never match
             raise _Problems([f"missing: {self.stored} cannot hold {self.missing}"])
         return self
+
+    def _sensor_problems(self, sensor: LidarSensor) -> list[str]:
+        fields = self.fields or {}
+        if points := {"x", "y", "z"} <= set(fields):
+            wrong = [f for f in ("x", "y", "z") if fields[f] != "m"]
+        elif "range" in fields and len(self.shape) >= 3:
+            wrong = ["range"] * (fields["range"] != "m")
+        else:
+            return ["fields: a scan has x, y and z, or range in an image of rows and columns"]
+        problems = [f"fields: {f} must be in m, not {fields[f]!r}" for f in wrong]
+        if points:
+            if sensor.rows is None:
+                problems.append("rows: needed for a scan of points")
+            elif isinstance(sensor.rows, RingField) and (
+                sensor.rows.field not in fields or sensor.rows.field in ("x", "y", "z")
+            ):
+                problems.append(f"rows: {sensor.rows.field!r} is not one of the other fields")
+            return problems
+        if sensor.rows is not None:
+            problems.append("rows: a stored range image has its rows already")
+        for name, given, axis in (
+            ("beams", len(sensor.angles()), self.shape[-3]),
+            ("columns", sensor.columns, self.shape[-2]),
+        ):
+            if given and axis is not None and given != axis:
+                problems.append(f"{name}: {given}, but the shape has {axis}")
+        return problems
 
 
 class Samples(_Strict):
@@ -288,7 +422,9 @@ class Samples(_Strict):
             elif kind == "point-cloud" and (
                 len(spec.shape) != 2 or spec.shape[0] is not None or spec.fields is None
             ):
-                problems.append(f"arrays.{name}: a point-cloud has the shape [null, F] and F fields")
+                problems.append(
+                    f"arrays.{name}: a point-cloud has the shape [null, F] and F fields"
+                )
         if problems:
             raise _Problems(problems)
         return self
@@ -532,7 +668,9 @@ class DatasetCard(_Strict):
                 column
                 for column in set(variant.columns.values())
                 if not self._separate([f for f, c in variant.columns.items() if c == column])
-                or (variant.format != "records" and list(variant.columns.values()).count(column) > 1)
+                or (
+                    variant.format != "records" and list(variant.columns.values()).count(column) > 1
+                )
             )
             if shared:
                 problems.append(
@@ -542,7 +680,17 @@ class DatasetCard(_Strict):
             if extra:
                 problems.append(f"variants.{key}.columns: {extra} are not media or layers")
             for name in sorted(set(variant.columns) & fields):
-                if self.samples.media.get(name) == "point-cloud" and name not in self.samples.arrays:
+                spec = self.samples.arrays.get(name)
+                taken = fields | {"sample_id"}
+                if spec and spec.sensor and spec.sensor.per_sample:
+                    if variant.format == "image-folder":
+                        problems.append(f"variants.{key}: per_sample of {name!r} needs a column")
+                    if twice := sorted(taken & set(spec.sensor.per_sample.values())):
+                        problems.append(f"variants.{key}: per_sample of {name!r} uses {twice}")
+                if (
+                    self.samples.media.get(name) == "point-cloud"
+                    and name not in self.samples.arrays
+                ):
                     problems.append(f"variants.{key}.columns: samples.arrays has no {name!r}")
                 per_point = name in self.layers and self.layers[name].stored is not None
                 if per_point and variant.format == "image-folder":  # one file per sample

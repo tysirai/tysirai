@@ -280,7 +280,25 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
                 f"{source.card.name}: {count} of the {len(data)} samples of split "
                 f"{source.split!r} have no {name!r}; use a split that lists only samples with it"
             )
+    for name in sorted(source.needs & set(source.card.samples.arrays) & set(data.column_names)):
+        for column, key in _sensor_columns(source.card, [name]).items():
+            if count := data.data.column(column).null_count:
+                raise DataNotFoundError(
+                    f"{source.card.name}: {count} of the {len(data)} samples of split "
+                    f"{source.split!r} have no {key} of the sensor of {name!r} ({column!r})"
+                )
     return data
+
+
+def _sensor_columns(card: DatasetCard, names: Iterable[str]) -> dict[str, str]:
+    """The columns with what each sample says of the lidar of its scans `names`, to the key."""
+    specs = [card.samples.arrays.get(name) for name in names]
+    return {
+        column: key
+        for spec in specs
+        if spec is not None and spec.sensor is not None
+        for key, column in (spec.sensor.per_sample or {}).items()
+    }
 
 
 def _read_split(source: SplitSource, registry: Registry, *, rehash: bool) -> Any:
@@ -299,7 +317,8 @@ def _read_split(source: SplitSource, registry: Registry, *, rehash: bool) -> Any
         raise DataNotFoundError(f"{card.name}: format {variant.format!r} cannot be read yet")
     data = datasets.load_dataset("parquet", data_files=[str(p) for p in paths], split="train")
     rename = {column: field for field, column in variant.columns.items() if column != field}
-    data = data.select_columns(list(variant.columns.values()))
+    more = _sensor_columns(card, variant.columns)
+    data = data.select_columns(list(dict.fromkeys([*variant.columns.values(), *more])))
     if rename:
         data = data.rename_columns(rename)
     for name, kind in card.samples.media.items():
@@ -318,7 +337,7 @@ def _read_split(source: SplitSource, registry: Registry, *, rehash: bool) -> Any
             )
     ids = [card.samples.id.format(split=split, row=row) for row in range(len(data))]
     data = data.add_column("sample_id", ids)
-    return data.select_columns(["sample_id", *variant.columns])
+    return data.select_columns(["sample_id", *variant.columns, *more])
 
 
 def _in_files(card: DatasetCard) -> set[str]:
@@ -392,11 +411,13 @@ def _read_records(source: SplitSource, paths: list[Path]) -> Any:
                 )
             values = [str(where[str(v)]) if image or isinstance(v, str) else v for v in values]
         columns[name] = values
+    more = _sensor_columns(card, variant.columns)
+    columns.update({column: [row.get(column) for row in rows] for column in more})
     data = datasets.Dataset.from_dict(columns)
     for name, kind in card.samples.media.items():
         if kind == "image" and name in variant.columns:
             data = data.cast_column(name, datasets.Image())
-    return data.select_columns(["sample_id", *variant.columns])
+    return data.select_columns(["sample_id", *variant.columns, *more])
 
 
 def load_dataset(

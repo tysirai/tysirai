@@ -193,11 +193,12 @@ def split_features(
     from torchvision.transforms.functional import pil_to_tensor
 
     from tysirai.catalog.scanner import Registry
-    from tysirai.data.arrays import array_meaning, read_array
+    from tysirai.data.arrays import read_array
     from tysirai.data.images import rgb
     from tysirai.data.loaders import read_split, resolve_split
     from tysirai.eval.evaluator import _run_prefix, check_arrays, model_identity
     from tysirai.hosts.config import cache_dir
+    from tysirai.nodes.lidar import model_meaning
     from tysirai.runs.store import canonical_hash
 
     (input_name,) = model.document.inputs  # one image input
@@ -218,7 +219,7 @@ def split_features(
     meaning = None
     if array is not None:
         check_arrays(model, source_name, media, array, partial(warnings.warn, stacklevel=2))
-        meaning = array_meaning(array)
+        meaning = model_meaning(model.document, array)
     rows = read_split(source, registry)  # checks the copy, even when the features are cached
     for column in (media, target):
         if column not in rows.column_names:

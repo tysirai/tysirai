@@ -72,7 +72,7 @@ def load_checkpoint_model(folder: Path, *, trust_code: bool = False) -> GraphMod
     model.checkpoint = {
         "step": int(folder.name.removeprefix("step-")),
         # this step was not chosen by the validation, whatever the final model was
-        "training": training_record(recipe, out) | {"selected_on": []} if known else None,
+        "training": training_record(recipe, out, model) | {"selected_on": []} if known else None,
     }
     return model.eval()
 

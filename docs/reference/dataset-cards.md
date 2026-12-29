@@ -406,3 +406,48 @@ layers:
    `bits: [16, 31]`. Such layers can share a column of a `records` variant, if their bits do not
    overlap. Give the bits of the layer to `read_point_labels`.
 7. TysirAI 0.1.8 and older refuse a card with these fields.
+
+### The sensor
+
+`sensor` in the entry of a scan describes the lidar. The nodes `lidar.ToRangeImage@1` and
+`lidar.FromRangeImage@1` read it to convert scans to range images and back
+([lidar scans](../guides/lidar.md)). It is optional, and a card without it does not change.
+
+```yaml
+arrays:
+  lidar_top:
+    shape: [null, 5]
+    stored: float32
+    fields: {x: m, y: m, z: m, intensity: null, ring: null}
+    sensor:
+      beams: [10.67, -10, -30.67]
+      rows: {field: ring}
+      columns: 1085
+      azimuth: [180, -180]
+      range: [1, 70]
+```
+
+| Key | Required | Meaning |
+|---|---|---|
+| `beams` | yes | The angle of each beam above the horizontal plane of the sensor, in degrees: a list in any order, or `{min: -90, max: 30, count: 200}` for even steps. `min` and `max` are the outer borders of the lowest and the highest row: beam `i` is at `min + (i + 0.5) / count * (max - min)`. |
+| `rows` | for points | How a point gets its beam: `{field: NAME}`, where the value of the field is the position in `beams`, from 0, or `nearest`, the beam with the nearest angle. |
+| `columns` | yes | The number of columns of an image. A node can use another number. |
+| `azimuth` | yes | The angle at the left and at the right edge of the image, in degrees, from the x axis to the y axis of the sensor. `[180, -180]` is a full turn, clockwise from above, with the x axis in the middle. |
+| `range` | yes | The smallest and the largest distance in metres. |
+| `heights` | no | How far above the origin of the sensor each beam starts, in metres, one number per beam. |
+| `pose` | no | 3 x 4 matrix, row by row, from the sensor to the frame of the points. Without it the points are in the frame of the sensor. |
+| `per_sample` | no | The keys that each sample gives itself, to the column that has them: `{beams: COLUMN, azimuth: COLUMN, pose: COLUMN}`. Possible for `beams`, `heights`, `azimuth`, `range` and `pose`. |
+
+1. A scan of points has the fields `x`, `y` and `z` in `m`. The sensor can also describe a stored
+   range image, a medium of type `array` with the field `range` in `m` and the last axes rows,
+   columns and fields. It has no `rows`, and the number of beams and columns must be that of the
+   shape, where the shape gives it.
+2. A key is given in the card or in `per_sample`, not in both. `load_dataset` gives the columns of
+   `per_sample` beside the fields of the card; a run that reads the scans stops when a sample has
+   no value.
+3. State the source of the values in the notes of the card, and whether they are nominal, from a
+   manual, or measured.
+4. A model that converts scans keeps the sensor of its training in its nodes and in
+   `training.json`. A training or an evaluation on a card with other `beams`, `heights`, `rows` or
+   `pose` is refused. The columns, the azimuth and the range can differ: they choose the part and
+   the size of the image.

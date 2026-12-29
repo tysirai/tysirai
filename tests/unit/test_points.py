@@ -338,3 +338,116 @@ def test_evaluation_and_training_take_scans_of_different_sizes(
     SEEN.clear()
     train(Recipe.model_validate(recipe), tmp_path / "run", device="cpu")
     assert [(2, 4), (3, 4)] in [sorted(batch) for batch in SEEN]
+
+
+@register_node("pointtest.Pixels@1")
+class Pixels(Node):
+    """The mean of each channel of a range image."""
+
+    inputs = {"image": Tensor("B", 2, "H", "W", dtype="float32")}  # noqa: RUF012
+    outputs: dict[str, Port] = {"features": Tensor("B", 2)}  # noqa: RUF012
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        SEEN.append(inputs["image"])
+        return {"features": inputs["image"].mean(dim=(2, 3))}
+
+
+LIDAR = {"beams": [35, 5, -25], "rows": "nearest", "columns": 8, "azimuth": [180, -180],
+         "range": [1, 80]}  # fmt: skip
+
+
+def test_training_and_evaluation_through_a_range_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("accelerate")
+    from tysirai import load
+    from tysirai.eval.evaluator import EvaluationError
+    from tysirai.train.recipe import Recipe
+    from tysirai.train.trainer import TrainingError, train
+
+    data = make(tmp_path, monkeypatch)
+
+    def card_with(sensor: dict[str, Any]) -> None:
+        arrays = {"lidar": {**KITTI, "sensor": sensor}}
+        DatasetCard.parse({**data, "samples": {**data["samples"], "arrays": arrays}}).save(
+            tmp_path / "catalog" / "Scans"
+        )
+
+    card_with(LIDAR)
+    args = {"sensor": LIDAR, "fields": list(KITTI["fields"]), "channels": ["reflectance"]}
+    graph = {
+        "schema": "graph/1", "task": "toy/scan", "inputs": {"x": "tensor"},
+        "nodes": {
+            "to": {"type": "lidar.ToRangeImage@1", "args": {**args, "columns": 4},
+                   "inputs": {"scans": "x"}},
+            "mean": {"type": "pointtest.Pixels@1", "inputs": {"image": "to:image"}},
+            "head": {"type": "cls.LinearHead@1", "args": {"in_features": 2, "num_classes": 2},
+                     "inputs": {"features": "mean:features"}},
+        },
+        "outputs": {"cls:logits": "head:logits", "cls:probs": "head:probs"},
+    }  # fmt: skip
+    (tmp_path / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+    recipe = Recipe.model_validate({
+        "recipe": "recipe/1", "model": str(tmp_path / "graph.json"),
+        "data": {"train": [{"dataset": "lab/Scans@v1", "split": "test"}], "media": "lidar",
+                 "target": "label"},
+        "loss": {"type": "cross_entropy", "logits": "head:logits"},
+        "optimizer": {"name": "sgd", "lr": 0.1}, "schedule": {"name": "constant"},
+        "steps": 2, "batch_size": 2,
+    })  # fmt: skip
+    SEEN.clear()
+    model = train(recipe, tmp_path / "run", device="cpu")
+    assert SEEN[0].shape == (2, 2, 3, 4) and int((SEEN[0][:, 0] > 0).sum()) == 2
+    record = json.loads((model / "training.json").read_text(encoding="utf-8"))
+    assert record["arrays"]["lidar"]["sensor"]["beams"] == LIDAR["beams"]
+
+    protocol = Protocol.parse({
+        "protocol": "protocol/2", "name": "toy/scan", "version": "v1", "title": "Toy",
+        "task": "toy/scan", "inputs": {"x": "lidar"}, "target": "label",
+        "prediction": "cls:probs", "preprocessing": "none", "metrics": ["accuracy"],
+        "primary": "accuracy", "multiclass": {"classes": ["even", "odd"]},
+        "groups": {"all": {"title": "All"}},
+        "datasets": [{"name": "D", "dataset": "lab/Scans@v1", "split": "test", "group": "all"}],
+    })  # fmt: skip
+    options: dict[str, Any] = {"device": "cpu", "store": RunStore(tmp_path / "runs")}
+    trained = load(f"file://{model.as_posix()}")
+    card_with({**LIDAR, "beams": [35, 5, -20]})
+    with pytest.raises(EvaluationError, match="beams of the sensor differ"):
+        evaluate(trained, protocol, **options)
+    with pytest.raises(TrainingError, match=r"nodes\.to\.args\.sensor: \['beams'\] differ"):
+        train(recipe, tmp_path / "other", device="cpu")
+    assert not (tmp_path / "other" / "model").exists()
+
+
+def test_the_sensor_values_of_a_sample_are_columns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.data import loaders
+
+    data = make(tmp_path, monkeypatch)
+
+    def card_with(column: str) -> DatasetCard:
+        own = {k: v for k, v in LIDAR.items() if k != "beams"} | {"per_sample": {"beams": column}}
+        arrays = {"lidar": {**KITTI, "sensor": own}}
+        return DatasetCard.parse({**data, "samples": {**data["samples"], "arrays": arrays}})
+
+    card = card_with("angles")
+    card.save(tmp_path / "catalog" / "Scans")
+    for angles in ([35.0, 5.0], None):
+        changed = {
+            "pointtest.rows": lambda root, rels, a=angles: [
+                {**r, "angles": a if r["frame"] == "11" else [30.0, 0.0]} for r in rows(root, rels)
+            ]
+        }
+        monkeypatch.setattr(loaders, "_records_readers", changed)
+        if angles is None:
+            load_dataset("lab/Scans@v1", "test", needs=["label"])  # the scans are not read
+            with pytest.raises(DataNotFoundError, match=r"1 of the 2 samples .* have no beams"):
+                load_dataset("lab/Scans@v1", "test", needs=["lidar"])
+        else:
+            found = load_dataset("lab/Scans@v1", "test", needs=["lidar"])
+            sensor = card.samples.arrays["lidar"].sensor
+            assert sensor is not None
+            assert sensor.filled({"beams": found[1]["angles"]}).angles() == angles
+    with pytest.raises(CardError, match=r"per_sample of 'lidar' uses \['label'\]"):
+        card_with("label")
