@@ -36,6 +36,7 @@ dependencies = [
     "platformdirs>=4.0",
     "picklescan>=1.0.4",
     "filelock>=4.3",
+    "regex>=2024.4.16",  # `re` has no time limit for a pattern that comes with a model
 ]
 
 [project.urls]
