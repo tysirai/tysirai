@@ -29,6 +29,8 @@ from typing import Any
 import numpy as np
 import torch
 
+from tysirai.catalog.cards import Cluster, ClusterList
+
 __all__ = ["SplitFeatures", "encoded", "feature_key", "source_identity", "split_features"]
 
 
@@ -44,6 +46,8 @@ class SplitFeatures:
     """True when read from the cache, False when computed by this call."""
     source: str = ""
     """The resolved dataset, `name@version` of its card."""
+    cluster: Cluster | ClusterList | None = None
+    """The unit of the card whose samples are not independent, for example the patient."""
 
 
 def feature_key(identity: dict[str, str], output: str, data: dict[str, Any]) -> str:
@@ -224,7 +228,7 @@ def split_features(
     source_name = f"{source.card.name}@{source.card.version}"
     path = cache_dir() / "features" / f"{key}.npz"
     if (features := _cached(path, ids)) is not None:
-        return SplitFeatures(ids, features, targets, key, True, source_name)
+        return SplitFeatures(ids, features, targets, key, True, source_name, source.card.cluster)
     runner.to(device).eval()
     array = source.card.samples.arrays.get(media)
     chunks = []
@@ -246,7 +250,13 @@ def split_features(
                 block[~np.asarray(flags)] = np.nan
             chunks.append(block)
     found = SplitFeatures(
-        ids, np.concatenate(chunks).astype(np.float32), targets, key, False, source_name
+        ids,
+        np.concatenate(chunks).astype(np.float32),
+        targets,
+        key,
+        False,
+        source_name,
+        source.card.cluster,
     )
     _keep(path, ids, found.features)
     return found
