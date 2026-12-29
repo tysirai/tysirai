@@ -61,6 +61,7 @@ runs:
   steps:
     - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
       with:
+        enable-cache: false  # a restore takes longer than the downloads (#904)
         python-version: ${{ inputs.python-version }}
     - name: Install TysirAI
       shell: bash

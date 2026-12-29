@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          enable-cache: false  # 5 GB: it pushed the other caches out of the 10 GB of the repository (#904)
+          enable-cache: false  # as in ci.yml
           python-version: "3.11"
       - name: Resolve the lowest direct versions
         # the same extras as the test jobs of ci.yml; the test tools come later, at their latest
