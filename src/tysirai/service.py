@@ -1606,7 +1606,7 @@ def board(spec: str) -> dict[str, Any]:
 
 KINDS = ("model", "dataset", "protocol", "board")
 
-LITERATURE = "tysirai/literature@v2"
+LITERATURE = "tysirai/literature@v3"
 """The version of the literature tables that this release reads: a tag of the dataset repository
 on the Hub, moved by the release pull request (CONTRIBUTING.md). The setting `TYSIRAI_LITERATURE`
 names another version, `tysirai/literature` for the latest, or an address that is read at each

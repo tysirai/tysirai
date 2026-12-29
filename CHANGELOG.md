@@ -54,8 +54,12 @@ that reproduce them.
   - Lidar scans are a media type (#962), and a layer can name the `bits` of a stored label (#1001).
   - `lidar.ToRangeImage@1` and `lidar.FromRangeImage@1` convert scans to range images and back, with
     the sensor described in the dataset card (#1011, #1017).
-- Datasets: a copy can have a part of the sensors and labels of its card, and says what it is
-  `without` (#911).
+- Datasets:
+  - A copy can have a part of the sensors and labels of its card, and says what it is `without`
+    (#911).
+  - `tysirai/catalog@v13` has cards for KITTI, KITTI-360, nuScenes and Waymo Open Perception. The
+    lidar values of KITTI and nuScenes are checked on real scans; those of KITTI-360 are nominal.
+- The literature tables are `tysirai/literature@v3`.
 - Training:
   - `--workers` reads the images ahead, with the same result (#967).
   - `ema` keeps a moving average of the weights (#969).
