@@ -45,8 +45,7 @@ class Pull(Node):
             return {"out": self.weight * (x - self.value) / t}
         from diffusers import DDPMScheduler
 
-        made = DDPMScheduler(num_train_timesteps=100, beta_start=0.001, beta_end=0.2)
-        a = made.alphas_cumprod[t]
+        a = DDPMScheduler(num_train_timesteps=100).alphas_cumprod[t]
         return {"out": self.weight * (x - a.sqrt() * self.value) / (1 - a).sqrt()}
 
 
@@ -199,6 +198,14 @@ def test_the_solvers_end_at_the_data(tmp_path: Path, steps: int) -> None:
         found = Sampler(model, steps=steps).draw(range(3))
         assert found.shape == (3, 2, 3)
         np.testing.assert_allclose(found.numpy(), 1.5 * 127.5, rtol=1e-3)
+
+
+def test_the_sampler_takes_the_schedule_of_the_record(tmp_path: Path) -> None:
+    model = tysirai.load(saved(tmp_path / "model", DDPM))
+    assert float(Sampler(model).objective.scheduler.betas[-1]) == pytest.approx(0.02)  # older
+    assert model.generation is not None
+    model.generation |= {"beta_start": 0.001, "beta_end": 0.2}
+    assert Sampler(model).objective.scheduler.betas[[0, -1]].tolist() == pytest.approx([0.001, 0.2])
 
 
 def test_images_are_png(tmp_path: Path) -> None:

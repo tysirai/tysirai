@@ -1953,6 +1953,8 @@ def _record_generation(folder: Path, noisy: _Noisy, images: Any) -> None:
         "times": getattr(noisy.objective, "times", None),
         "shape": list(noisy.clean(images).shape[1:]),
     }
+    if o.type == "ddpm" and noisy.objective.betas is not None:
+        record["beta_start"], record["beta_end"] = noisy.objective.betas
     text = json.dumps(record, indent=2) + "\n"
     (folder / "generation.json").write_text(text, encoding="utf-8")
 

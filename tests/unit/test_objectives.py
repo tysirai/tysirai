@@ -219,6 +219,11 @@ def test_ddpm_is_the_noise(tmp_path: Path) -> None:
     out = train(recipe(tmp_path, ddpm), tmp_path / "run", device="cpu", data=points())
     record = json.loads((out / "generation.json").read_text(encoding="utf-8"))
     assert record["times"] == {"data": 0, "noise": 99} and record["objective"]["steps"] == 100
+    assert "beta_start" not in record  # of the linear schedule only
+    ddpm["schedule"] = "linear"
+    out = train(recipe(tmp_path, ddpm), tmp_path / "linear", device="cpu", data=points())
+    record = json.loads((out / "generation.json").read_text(encoding="utf-8"))
+    assert (record["beta_start"], record["beta_end"]) == (0.001, 0.2)
 
 
 def test_the_last_step_of_ddpm_is_noise() -> None:

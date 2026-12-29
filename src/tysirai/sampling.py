@@ -67,6 +67,9 @@ class Sampler:
             raise SamplingError(f"solver {solver!r}: the objective {o.type} needs {fits!r}")
         self.solver = fits
         self.objective = make_objective(o.type, o.settings)
+        if o.type == "ddpm" and self.objective.betas is not None:
+            # a record without them is from before #945, when they did not depend on the steps
+            self.objective.betas = record.get("beta_start", 0.0001), record.get("beta_end", 0.02)
         if o.type == "ddpm" and steps > self.objective.steps:
             raise SamplingError(f"steps {steps}: the model was trained with {self.objective.steps}")
         self.net = _parts(model, o)[1]

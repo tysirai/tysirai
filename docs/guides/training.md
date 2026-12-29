@@ -242,7 +242,7 @@ outputs: {velocity: "net:velocity", sample: "restore:images"}
 5. **Draws.** The time and the noise of a row depend on the seed, the epoch and the row number only. They do not depend on `device_batch_size`, the number of processes or a resume.
 6. **Validation.** The score of the validation rows is their mean `loss`, with the same draws after every epoch, so `select: {metric: loss}` compares the epochs on one task. A lower loss does not always mean better samples.
 7. **Check.** `--check` runs `prepare`, then `restore`, on one row, and fails when the result is more than 10 % of the deviation of the data away from it.
-8. **`generation.json`** in the saved model has the objective, the times of the data and of the noise, and the shape of a sample in the space of the model.
+8. **`generation.json`** in the saved model has the objective, the times of the data and of the noise, and the shape of a sample in the space of the model. For `ddpm` with the `linear` schedule it also has `beta_start` and `beta_end`; for a model without them the sampler takes 0.0001 and 0.02, which every number of steps had before they were written.
 9. **Own objectives.** A package adds one with an entry point of the group `tysirai.objectives`: a function or class that takes the settings and returns `(run, batch, draws) -> loss`, where `run(x, t)` runs the network and `draws` holds one random generator per row. `train.json` records the package in `plugins`.
 
 Not yet: FSDP2, a condition (a class, a text) and the moving average of the weights. The outputs of frozen nodes are not cached with an objective.
