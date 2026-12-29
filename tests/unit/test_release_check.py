@@ -63,6 +63,12 @@ def test_groups_of_another_rule_are_not_compared() -> None:
     assert release.compare(new, old) == ["lab/a@v1: rank_group changed: 2 -> 1"]
 
 
+def test_intervals_of_another_rule_are_not_compared() -> None:
+    new, old = board(row()), board(row(ci=[0.4, 0.61]))
+    assert release.compare(new, old, intervals=False) == []
+    assert len(release.compare(new, old)) == 1
+
+
 def test_changes_and_missing_models_are_listed() -> None:
     rebuilt = board(row(run="r2"), row("lab/new"))
     published = board(row(), row("lab/old"))

@@ -286,7 +286,7 @@ def test_image_resamples_are_drawn_in_batches_and_never_undefined(
     other = image_curves([miss, hit, hit, miss, hit], [face] * 5, None)
     rows = [[good], [other]]
     whole = build._resampled(rows, 250, 0, ["A"], build._resampled_ap)
-    monkeypatch.setattr(build, "_BATCH", 7)
+    monkeypatch.setattr("tysirai.eval.stats._BATCH", 7)
     batched = build._resampled(rows, 250, 0, ["A"], build._resampled_ap)
     assert all(np.array_equal(a, b) for a, b in zip(whole, batched, strict=True))
     one_face = image_curves([hit] * 5, [face] + [np.zeros((0, 4))] * 4, None)

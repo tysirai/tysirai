@@ -259,7 +259,8 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    items 8, 9 and 11; the mean of a dataset in a resample is over the samples of the drawn
    clusters. Samples of one cluster are not independent, so the intervals of a sample bootstrap
    are too narrow there (on the NIH ChestX-ray14 test set, about 1.4 times, #473). Without a
-   cluster the samples are drawn one by one, as before. `board.json` gives the unit of each
+   cluster the samples are drawn one by one, as before. Averaged datasets that read the same split
+   of one card (folders 3 and 4 of the age splits) share one draw of its samples or clusters. `board.json` gives the unit of each
    dataset in `resample_unit`, and `statistics.method` says so.
 13. **All pairs at once.** The first row of a group is chosen by the same scores that are then
    tested, so the test must hold for any choice. All pairs of ranked rows are tested together, at

@@ -134,8 +134,11 @@ not read from the cache: the prefix runs again on the batch.
 1. The splits come from the split files of Paplham and Franc (CVPR 2024), at a pinned commit of
    their repository (MIT). For the datasets with 10 folders, split `k` tests the folders of its
    `tst` entry in their README: [8, 9], [0, 1], [2, 3], [3, 4], [4, 5]. As written there, splits
-   2 and 3 share folder 3, and folders 6 and 7 are never tested. The average is the unweighted
-   mean over the 5 test sets.
+   2 and 3 share folder 3, splits 3 and 4 share folder 4 (which the notes of the protocols do not
+   say), and folders 6 and 7 are never tested. The average is the unweighted mean over the 5 test
+   sets. Its interval, on the boards and in `tysirai compare`, draws the images or the people of the
+   shared folders once per resample; before TysirAI 0.1.9 it drew each split on its own, and the
+   interval of this mean was about 1.18 times too narrow.
 2. UTKFace has no identities (`no_subject_ids`), so its folders are not subject-exclusive.
 3. Their detector (RetinaFace) is not ours (YuNet), so the numbers are not equal to theirs.
 4. The models are not trained here, so leave-one-person-out on FG-NET reduces to testing on every

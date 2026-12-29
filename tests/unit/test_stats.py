@@ -266,3 +266,36 @@ def test_the_intervals_of_a_run_follow_the_clusters() -> None:
         assert a is not None and b is not None
         assert b[1] - b[0] == pytest.approx(a[1] - a[0], rel=0.15)
     assert intervals(np.zeros(360, int)) == [None, None, None]  # one patient says nothing
+
+
+def test_samples_of_two_datasets_are_drawn_once() -> None:
+    from types import SimpleNamespace
+
+    from tysirai.eval.stats import Shared, _cluster_draws, dataset_clusters
+
+    folders = [(8, 9), (0, 1), (2, 3), (3, 4), (4, 5)]  # the splits of the age protocols
+    entries: list[Any] = [
+        SimpleNamespace(name=f"split{i}", dataset="lab/Age@v1", splits=[f"f{a}", f"f{b}"])
+        for i, (a, b) in enumerate(folders)
+    ]
+    per = 400
+    error = np.random.default_rng(0).random((10, per))
+    data = [np.concatenate([error[a], error[b]]) for a, b in folders]
+    ids = [[f"{f}/{i}" for f in pair for i in range(per)] for pair in folders]
+    none: list[Any] = [None] * 5
+    found = dataset_clusters(entries, none, ids.__getitem__)
+    assert found is not None and found[0] is None and found[1] is None
+    assert all(isinstance(c, Shared) and c.size == 4 * per and c.key == 2 for c in found[2:])
+    assert np.array_equal(found[2].ids[per:], found[3].ids[:per])  # folder 3, the same numbers
+
+    apart = _cluster_draws(data, none, None, 4000, 0)
+    once = _cluster_draws(data, found, None, 4000, 0)
+    assert once.std() / apart.std() == pytest.approx(1.4**0.5, rel=0.05)
+    rows = [data, [d + 0.01 for d in data], [1 - d for d in data]]
+    assert rank_groups(rows, clusters=found) == [1, 2, 2]
+
+    # a dataset read twice says nothing more than once
+    same = dataset_clusters(entries[:1] * 2, [None, None], lambda d: ids[0])
+    twice = _cluster_draws([data[0]] * 2, same or [], None, 50, 0)
+    assert twice == pytest.approx(_cluster_draws(data[:1], (same or [])[:1], None, 50, 0))
+    assert dataset_clusters(entries[:3], none[:3], ids.__getitem__) is None  # nothing is shared

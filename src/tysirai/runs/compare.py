@@ -8,7 +8,7 @@
    mean of the paired differences over the samples that both runs score.
 2. `interval`: its percentile interval by paired bootstrap, the same resamples for both runs;
    a dataset whose card names a cluster (the patient of an X-ray) is resampled by whole
-   clusters, as on the boards.
+   clusters, as on the boards, and samples that two averaged datasets share are drawn once.
 3. `p_value`: the two-sided bootstrap p-value of a difference of 0, `2 (1 + k) / (resamples + 1)`
    with `k` the resamples on the rarer side of 0, and `p_holm` the p-value corrected with Holm's
    method over the pairs of the call. A warning says when `resamples` is too low for any `p_holm`
@@ -43,7 +43,6 @@ from typing import Any
 
 import numpy as np
 
-from tysirai.catalog.cards import Cluster, ClusterList
 from tysirai.eval.metrics.card import card_for
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.runs.renamed import current_data, protocol_hashes
@@ -95,23 +94,19 @@ def _value(run: Run, protocol: Protocol, averaged: list[str], metric: str) -> fl
 
 
 def _cluster_index(protocol: Protocol, averaged: list[str], run: Run) -> list[Any] | None:
-    """Per averaged dataset, the cluster index of each sample in sample id order, or None."""
-    from tysirai.eval.stats import cluster_index
+    """What the bootstrap draws of each averaged dataset (`dataset_clusters`)."""
+    from tysirai.eval.stats import dataset_clusters
     from tysirai.runs.leaderboard.build import dataset_card
 
-    out: list[Any] = []
-    for name in averaged:
-        entry = next(d for d in protocol.datasets if d.name == name)
-        cluster: Cluster | ClusterList | None = dataset_card(entry.dataset).cluster
-        if cluster is None:
-            out.append(None)
-            continue
-        ids = sorted(str(r["sample_id"]) for r in run.predictions(name))
-        try:
-            out.append(cluster_index(cluster, ids))
-        except ValueError as exc:
-            raise CompareError([f"{name}: {exc}"]) from None
-    return out if any(c is not None for c in out) else None
+    entries = [next(d for d in protocol.datasets if d.name == name) for name in averaged]
+    try:
+        return dataset_clusters(
+            entries,
+            [dataset_card(e.dataset).cluster for e in entries],
+            lambda d: sorted(str(r["sample_id"]) for r in run.predictions(averaged[d])),
+        )
+    except ValueError as exc:
+        raise CompareError([str(exc)]) from None
 
 
 def _same_protocol(a: Any, b: Any) -> bool:

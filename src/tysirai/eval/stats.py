@@ -31,9 +31,15 @@ resample, the same resamples for every row (paired):
 - `resampled_ci`: percentile interval of the resampled values of one row;
 - `resampled_rank_groups`: the rule of `rank_groups` on the resampled differences.
 
-`cluster_index` gives the cluster of each sample id of a dataset, from its card: the one lookup of
-the boards, of `compare` and of the scorers. `row_resamples` draws the rows of a resample for a
-metric that is computed again on them.
+Two averaged datasets can read the same split of one card: the splits 2 and 3 of the age protocols
+both hold folder 3. Drawn apart, the luck of these samples would count twice, and the interval would
+be too narrow (#959). `dataset_clusters` gives such datasets one common set of clusters (`Shared`),
+which is drawn once per resample; each dataset takes its samples from this one draw. The other
+datasets are drawn as before.
+
+`cluster_index` gives the cluster of each sample id of one dataset, for the interval of a run, and
+`dataset_clusters` those of the averaged datasets, for the boards and `compare`. `row_resamples`
+draws the rows of a resample for a metric that is computed again on them.
 
 The resamples come from `numpy.random.default_rng(seed)`: the same inputs, seed and library
 versions give the same intervals and groups.
@@ -44,17 +50,21 @@ Built on: scipy.stats.bootstrap, numpy.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
 if TYPE_CHECKING:
     from tysirai.catalog.cards import Cluster, ClusterList
+    from tysirai.eval.protocol import DatasetEntry
 
 __all__ = [
     "NoCommonSamples",
+    "Shared",
     "cluster_index",
+    "dataset_clusters",
     "mean_of_means_ci",
     "rank_groups",
     "resampled_ci",
@@ -80,6 +90,66 @@ class NoCommonSamples(ValueError):
 def cluster_index(cluster: Cluster | ClusterList, ids: Iterable[Any]) -> np.ndarray:
     """The cluster number (0, 1, ...) of each sample id; `ValueError` for an id without one."""
     return np.unique([cluster.of(str(i)) for i in ids], return_inverse=True)[1]
+
+
+@dataclass(frozen=True)
+class Shared:
+    """The clusters of a dataset that shares samples with another averaged dataset."""
+
+    ids: np.ndarray
+    """The cluster number of each sample, in the set that the linked datasets share."""
+    size: int
+    """The clusters of the set."""
+    key: int
+    """The number of the set: the datasets of one set get the same draws."""
+
+
+def dataset_clusters(
+    entries: Sequence[DatasetEntry],
+    clusters: Sequence[Cluster | ClusterList | None],
+    ids: Callable[[int], Sequence[str]],
+) -> list[Any] | None:
+    """Per averaged dataset, what the bootstrap draws: the cluster number of each sample, `Shared`
+    for a dataset that reads a split that another one reads too, or None (single samples). None
+    when it is None for all. `ids(d)` gives the sample ids of dataset `d`, in the order of its
+    values; `ValueError` for a sample without a cluster."""
+    reads = [{(e.dataset, s) for s in e.splits} for e in entries]
+    linked = list(range(len(entries)))  # the first dataset of the set of each dataset
+    for i in range(len(entries)):
+        for j in range(i):
+            if reads[i] & reads[j]:
+                old, new = linked[i], linked[j]
+                linked = [new if k == old else k for k in linked]
+    out: list[Any] = [None] * len(entries)
+    for first in sorted(set(linked)):
+        members = [d for d, k in enumerate(linked) if k == first]
+        cluster = clusters[first]  # the same card for all of them
+        if len(members) == 1 and cluster is None:
+            continue
+        names = []
+        for d in members:
+            try:
+                names.append([str(i) if cluster is None else cluster.of(str(i)) for i in ids(d)])
+            except ValueError as exc:
+                raise ValueError(f"{entries[d].name}: {exc}") from None
+        found, index = np.unique(np.concatenate(names), return_inverse=True)
+        ends = np.cumsum([len(n) for n in names])[:-1]
+        for d, own in zip(members, np.split(index, ends), strict=True):
+            out[d] = own if len(members) == 1 else Shared(own, len(found), first)
+    return out if any(c is not None for c in out) else None
+
+
+def _draw_batches(
+    n: int, resamples: int, rng: np.random.Generator, own: Any, seed: int
+) -> Iterator[tuple[slice, np.ndarray]]:
+    """How often each of `n` clusters is drawn on each resample, in batches (bounded memory). The
+    datasets of one shared set get the same draws, from a generator of their own."""
+    if isinstance(own, Shared):
+        n, rng = own.size, np.random.default_rng([seed, own.key + 1])
+    for start in range(0, resamples, _BATCH):
+        size = min(_BATCH, resamples - start)
+        draws = rng.multinomial(n, np.full(n, 1 / n), size=size).astype(np.float64)
+        yield slice(start, start + size), draws
 
 
 def row_resamples(
@@ -195,17 +265,19 @@ def _cluster_draws(
         keep = ~np.isnan(d)
         if not keep.any():
             raise ValueError("every dataset needs at least one per-sample value")
-        if ids is not None and len(ids) != d.size:
+        own: Any = ids.ids if isinstance(ids, Shared) else ids
+        if own is not None and len(own) != d.size:
             raise ValueError("one cluster id per sample")
-        own = np.arange(d.size) if ids is None else np.asarray(ids)
-        _, inverse = np.unique(own[keep], return_inverse=True)
-        sums = np.bincount(inverse, weights=d[keep])
-        counts = np.bincount(inverse).astype(np.float64)
-        n = sums.size
-        for start in range(0, resamples, _BATCH):
-            size = min(_BATCH, resamples - start)
-            draws = rng.multinomial(n, np.full(n, 1 / n), size=size).astype(np.float64)
-            total[start : start + size] += x * (draws @ sums) / (draws @ counts)
+        own = np.arange(d.size) if own is None else np.asarray(own)
+        if isinstance(ids, Shared):  # every cluster of the set, also those of the other datasets
+            inverse, n = own[keep], ids.size
+        else:
+            found, inverse = np.unique(own[keep], return_inverse=True)
+            n = found.size
+        sums = np.bincount(inverse, weights=d[keep], minlength=n)
+        counts = np.bincount(inverse, minlength=n).astype(np.float64)
+        for at, draws in _draw_batches(n, resamples, rng, ids, seed):
+            total[at] += x * (draws @ sums) / (draws @ counts)
     return total / float(w.sum())
 
 
@@ -254,7 +326,9 @@ def rank_groups(
             pairs = True
         else:
             scored, pairs = np.ones((len(values), 1)), False
-        if own is not None:
+        if isinstance(own, Shared):
+            values, scored = (_sums(v, own.ids, own.size) for v in (values, scored))
+        elif own is not None:
             inverse = np.unique(np.asarray(own), return_inverse=True)[1]
             values, scored = _sums(values, inverse), _sums(scored, inverse)
 
@@ -267,18 +341,17 @@ def rank_groups(
         data = (values, scored, pairs)
         n = len(values)
         observed += x * means(np.ones((1, n)), *data)[0]
-        for start in range(0, resamples, _BATCH):  # every pair on the same draws
-            size = min(_BATCH, resamples - start)
-            draws = rng.multinomial(n, np.full(n, 1 / n), size=size).astype(np.float64)
-            drawn[start : start + size] += x * means(draws, *data)
+        for at, draws in _draw_batches(n, resamples, rng, own, seed):  # the same for every pair
+            drawn[at] += x * means(draws, *data)
     # a resample that drew no sample of a pair says nothing about it
     drawn = np.where(np.isnan(drawn), observed, drawn)
     return _groups(len(rows), _differ(observed, drawn, 1 - confidence))
 
 
-def _sums(values: np.ndarray, inverse: np.ndarray) -> np.ndarray:
-    """The sum of each column over the samples of each cluster."""
-    return np.stack([np.bincount(inverse, weights=column) for column in values.T], axis=1)
+def _sums(values: np.ndarray, inverse: np.ndarray, n: int = 0) -> np.ndarray:
+    """The sum of each column over the samples of each cluster (at least `n` clusters)."""
+    sums = [np.bincount(inverse, weights=column, minlength=n) for column in values.T]
+    return np.stack(sums, axis=1)
 
 
 def _differ(observed: np.ndarray, drawn: np.ndarray, alpha: float) -> np.ndarray:

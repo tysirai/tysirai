@@ -93,6 +93,8 @@ from tysirai.eval.metrics.multilabel import fill_missing as fill_multilabel
 from tysirai.eval.protocol import Protocol, load_protocol, pack_card
 from tysirai.eval.stats import (
     NoCommonSamples,
+    Shared,
+    _draw_batches,
     mean_of_means_ci,
     rank_groups,
     resampled_ci,
@@ -145,6 +147,8 @@ METHOD_NOTE = (
     "ranked"
 )
 """Appended to every method text of `board.json`."""
+SHARED_NOTE = "; samples that two averaged datasets share are drawn once"
+"""Added to the method of a board on which it happens."""
 COVERAGE = 0.95
 """Share of the samples of each averaged dataset a row must answer to be ranked (decision 64)."""
 
@@ -928,14 +932,12 @@ def _resampled(
     share = [] if weights_of is None else [w / sum(weights_of) for w in weights_of]
     for d, name in enumerate(names):
         n = len(rows[0][d][0])
-        # the same draws as `tysirai.eval.stats` makes for clusters (no package draws clusters)
         own = None if clusters is None else clusters[d]
-        drawn = n if own is None else int(np.max(own)) + 1
-        for start in range(0, resamples, _BATCH):
-            size = min(_BATCH, resamples - start)
-            weights = rng.multinomial(drawn, np.full(drawn, 1 / drawn), size=size).astype(float)
-            if own is not None:
-                weights = weights[:, own]
+        index = own.ids if isinstance(own, Shared) else own
+        drawn = n if index is None else int(np.max(index)) + 1
+        for at, weights in _draw_batches(drawn, resamples, rng, own, seed):
+            if index is not None:
+                weights = weights[:, index]
             for value, row in zip(out, rows, strict=True):
                 found = score(row[d], weights)
                 if np.isnan(found).any():  # e.g. no face of the subset: AP is undefined
@@ -946,12 +948,10 @@ def _resampled(
                             "image bootstrap is undefined (too few images)"
                         ]
                     )
-                value[start : start + size] += found * share[d] if share else found / len(names)
+                value[at] += found * share[d] if share else found / len(names)
     return out
 
 
-_BATCH = 100
-"""Resamples drawn at once by `_resampled`."""
 _RESAMPLED = {
     "detection": (_detection_curves, _resampled_ap, DETECTION_METHOD),
     "multilabel": (_multilabel_scores, _resampled_auroc, MULTILABEL_METHOD),
@@ -987,28 +987,27 @@ def _cluster_ids(
     scored: list[tuple[list[list[str]], list[Any]]],
     resampled_metric: bool,
 ) -> list[Any] | None:
-    """Per averaged dataset, the cluster index (0, 1, ...) of each sample in the order of the
-    rows, or None for a dataset without a cluster; None when no dataset has one."""
-    from tysirai.eval.stats import cluster_index
+    """What the bootstrap draws of each averaged dataset (`dataset_clusters`), in the order of the
+    rows; None when every dataset draws single samples of its own."""
+    from tysirai.eval.stats import dataset_clusters
 
-    if not chosen or not any(d in clusters for d in averaged):
+    if not chosen:
         return None
-    out: list[Any] = []
-    for d, dataset in enumerate(averaged):
-        cluster = clusters.get(dataset)
-        if cluster is None:
-            out.append(None)
-            continue
+
+    def ids(d: int) -> list[str]:
         if resampled_metric:
-            ids = scored[0][0][d]
-        else:  # the rows are paired by keys (VQA); the clusters come from the sample ids
-            run = chosen[0][2][where[dataset].ref]
-            ids = sorted(str(r["sample_id"]) for r in run.predictions(dataset))
-        try:
-            out.append(cluster_index(cluster, ids))
-        except ValueError as exc:
-            raise BoardError([f"{dataset}: {exc}"]) from None
-    return out
+            return scored[0][0][d]
+        # the rows are paired by keys (VQA); the clusters come from the sample ids
+        run = chosen[0][2][where[averaged[d]].ref]
+        return sorted(str(r["sample_id"]) for r in run.predictions(averaged[d]))
+
+    entries = [
+        next(e for e in where[name].protocol.datasets if e.name == name) for name in averaged
+    ]
+    try:
+        return dataset_clusters(entries, [clusters.get(name) for name in averaged], ids)
+    except ValueError as exc:
+        raise BoardError([str(exc)]) from None
 
 
 def _statistic(protocol: Protocol, metric: str) -> str | None:
@@ -1634,7 +1633,8 @@ def build_board(
             "made_with": _mixed(rows),
             "statistics": {
                 "method": (_RESAMPLED[family][2] if resampled_metric else STATISTICS_METHOD)
-                + METHOD_NOTE,
+                + METHOD_NOTE
+                + (SHARED_NOTE if any(isinstance(c, Shared) for c in ids or []) else ""),
                 **settings,
             },
         }
