@@ -416,6 +416,11 @@ def test_training_and_evaluation_through_a_range_image(
         evaluate(trained, protocol, **options)
     with pytest.raises(EvaluationError, match=r"nodes\.to\.args\.sensor: \['beams'\] differ"):
         evaluate(GraphModel(graph), protocol, **options)  # a model without a record
+    other = {**graph["nodes"]["to"]["args"], "sensor": {**LIDAR, "beams": [9, 5, -20]}}
+    unused = {**graph["nodes"]["to"], "args": other}  # no output needs it, so it does not run
+    card_with(LIDAR)
+    idle = GraphModel({**graph, "nodes": {**graph["nodes"], "idle": unused}})
+    assert evaluate(idle, protocol, **options).metrics["datasets"]["D"]["n"] == 2
     card_with(LIDAR)
     assert evaluate(GraphModel(graph), protocol, **options).metrics["datasets"]["D"]["n"] == 2
     card_with({**LIDAR, "beams": [35, 5, -20]})

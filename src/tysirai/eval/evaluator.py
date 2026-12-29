@@ -690,6 +690,9 @@ def _check_arrays(
     lidar nodes against the card, also for a model without a record (#1006)."""
     from tysirai.nodes.lidar import check_sensors
 
+    # a node that no output needs does not run
+    run = {n: node for n, node in model.document.nodes.items() if n in model.executor.order}
+    document = model.document.model_copy(update={"nodes": run})
     for entry, srcs in sources:
         scans = []
         for media in protocol.inputs.values():
@@ -700,7 +703,7 @@ def _check_arrays(
         if len(scans) == 1:  # with several lidars, it is not known which node reads which one
             media, spec = scans[0]
             try:
-                check_sensors(model.document, spec, f"{media!r} of {entry.dataset}")
+                check_sensors(document, spec, f"{media!r} of {entry.dataset}")
             except ValueError as exc:
                 raise EvaluationError(str(exc)) from exc
 
