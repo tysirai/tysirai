@@ -258,7 +258,8 @@ def _example_card(card: ModelCard, name: str, task: str, **inputs: str) -> Model
     [
         ("CRNN-STR", "str/recognition", "str/word.png"),
         ("YuNet-FaceDet", "face/detection", "face/portrait.jpg"),
-        ("ResNet18-CIFAR-100", "image-classification", "cifar/cat.jpg"),
+        ("ResNet18-CIFAR-10", "image-classification", "cifar/cat.jpg"),
+        ("ResNet18-CIFAR-100", "image-classification", "cifar/leopard.jpg"),
         ("Virchow", "medical/histopathology/embedding", "histo/colon.png"),
         ("Virchow-NCT-CRC", "medical/classification/multiclass", "histo/colon.png"),
         ("Virchow-PCam", "medical/classification/multiclass", "histo/lymph-node.png"),
@@ -282,8 +283,9 @@ def test_example_loads_the_image_of_the_topic(
     ast.parse(code)
     assert ("urlopen" in code) == (image is not None)
     if image is not None:
-        assert f"/tysirai/examples/samples-v1/samples/{image}" in code
-        assert "/blob/samples-v1/samples/README.md" in text  # CC BY: where the credit is
+        tag = "samples-v2" if image == "cifar/leopard.jpg" else "samples-v1"
+        assert f"/tysirai/examples/{tag}/samples/{image}" in code
+        assert f"/blob/{tag}/samples/README.md" in text  # CC BY: where the credit is
     assert ("not a diagnosis" in text) == (image is not None and task.startswith("medical/"))
     assert check_readme(text, shown) == []
 
