@@ -88,10 +88,11 @@ def save(
         state["average"] = {k: v.detach().to("cpu", copy=True) for k, v in found.items()}
     torch.save(state, tmp / STATE)
     old = folder / f".step-{step:09d}.old"
-    shutil.rmtree(old, ignore_errors=True)
     try:
         if target.exists():  # kept until the new one is in place
+            shutil.rmtree(old, ignore_errors=True)
             replace(target, old, HELD)
+        # without a target, `old` is what an earlier save could not put back: the only one left
         try:
             replace(tmp, target, HELD)
         except OSError:

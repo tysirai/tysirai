@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from filelock import FileLock
@@ -170,7 +171,9 @@ def test_a_file_held_by_another_process_is_tried_again(monkeypatch: pytest.Monke
     from tysirai import files
 
     waits: list[float] = []
-    monkeypatch.setattr(files.time, "sleep", waits.append)
+    spent = [0.0]  # by the attempts
+    clock = SimpleNamespace(sleep=waits.append, monotonic=lambda: sum(waits) + spent[0])
+    monkeypatch.setattr(files, "time", clock)
     calls = []
 
     def held() -> str:
@@ -190,6 +193,17 @@ def test_a_file_held_by_another_process_is_tried_again(monkeypatch: pytest.Monke
     with pytest.raises(PermissionError):
         files.retried(always, 0.2)
     assert len(calls) == 5 and sum(waits[2:]) == pytest.approx(0.2)
+
+    starts = []
+
+    def slow() -> None:
+        starts.append(clock.monotonic())
+        spent[0] += 0.08
+        raise PermissionError("held")
+
+    with pytest.raises(PermissionError):
+        files.retried(slow, 0.2)
+    assert len(starts) == 3 and starts[-1] - starts[0] <= 0.2 + 1e-9  # the attempts count too
 
 
 def test_an_uploaded_file_is_deleted_when_its_job_ends(home: Path) -> None:

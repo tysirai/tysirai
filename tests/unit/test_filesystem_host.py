@@ -6,6 +6,7 @@ import json
 import os
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -286,7 +287,8 @@ def test_a_folder_held_for_a_moment_is_renamed_again(
         real(src, dst)
 
     monkeypatch.setattr(integrity.os, "replace", held)
-    monkeypatch.setattr(files.time, "sleep", waits.append)
+    clock = SimpleNamespace(sleep=waits.append, monotonic=lambda: sum(waits))
+    monkeypatch.setattr(files, "time", clock)
     if failures == 2:
         integrity.commit_folder(tmp, target, {})
         assert target.is_dir() and waits == [0.02, 0.04]
@@ -307,6 +309,7 @@ def test_a_publish_waits_for_a_file_that_is_open(
     make_folder(model)
     host = FilesystemHost("local", str(tmp_path / "store"), cache=tmp_path / "cache")
     real, calls = os.replace, []
+    waits: list[float] = []
 
     def held(src: str, dst: str) -> None:
         calls.append(src)
@@ -315,7 +318,8 @@ def test_a_publish_waits_for_a_file_that_is_open(
         real(src, dst)
 
     monkeypatch.setattr(files.os, "replace", held)
-    monkeypatch.setattr(files.time, "sleep", lambda s: None)
+    clock = SimpleNamespace(sleep=waits.append, monotonic=lambda: sum(waits))
+    monkeypatch.setattr(files, "time", clock)
     if failures == 2:
         host.publish(model, "lab/Net", "v1")
         assert host.versions("lab/Net") == ["v1"]

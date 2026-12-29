@@ -711,12 +711,26 @@ def test_a_checkpoint_that_cannot_be_replaced_is_kept(
             raise PermissionError(13, "held")
         real(source, target, seconds)
 
+    def refuse_both(source: Path, target: Path, seconds: float) -> None:
+        if target == first:
+            raise PermissionError(13, "held")
+        real(source, target, seconds)
+
     with monkeypatch.context() as patch, torch.no_grad():
         patch.setattr(checkpoint, "replace", refuse)
         model.weight.add_(1)
         with pytest.raises(checkpoint.HeldCheckpointError):
             checkpoint.save(tmp_path, 1, model, optimizer, schedule)
-    assert (first / checkpoint.WEIGHTS).read_bytes() == before
+        assert (first / checkpoint.WEIGHTS).read_bytes() == before
+        # the first one can not be put back either, and then the next save fails too
+        patch.setattr(checkpoint, "replace", refuse_both)
+        with pytest.raises(checkpoint.HeldCheckpointError):
+            checkpoint.save(tmp_path, 1, model, optimizer, schedule)
+        assert not first.exists()
+        patch.setattr(checkpoint, "replace", refuse)
+        with pytest.raises(checkpoint.HeldCheckpointError):
+            checkpoint.save(tmp_path, 1, model, optimizer, schedule)
+        assert (first / checkpoint.WEIGHTS).read_bytes() == before
     checkpoint.save(tmp_path, 1, model, optimizer, schedule)
     assert (first / checkpoint.WEIGHTS).read_bytes() != before
     assert [p.name for p in tmp_path.iterdir()] == ["step-000000001"]

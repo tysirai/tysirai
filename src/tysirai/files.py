@@ -16,16 +16,17 @@ __all__ = ["replace", "retried"]
 
 
 def retried(action: Callable[[], Any], seconds: float) -> Any:
-    """Run `action`, again after growing pauses for up to `seconds` on `PermissionError`."""
-    wait, left = 0.02, seconds
+    """Run `action`, again after growing pauses on `PermissionError`. No attempt starts later
+    than `seconds` after the first one, the time of the attempts included."""
+    wait, end = 0.02, time.monotonic() + seconds
     while True:
         try:
             return action()
         except PermissionError:
+            left = end - time.monotonic()
             if left <= 0:
                 raise
             time.sleep(min(wait, left))
-            left -= wait
             wait = min(2 * wait, 1.0)
 
 
