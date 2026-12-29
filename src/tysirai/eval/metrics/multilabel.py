@@ -37,11 +37,13 @@ from typing import Any
 import numpy as np
 
 __all__ = [
+    "THRESHOLD_METRICS",
     "MultilabelScores",
     "auroc_resamples",
     "calibration_metrics",
     "class_aurocs",
     "fill_missing",
+    "is_threshold_metric",
     "metric_name",
     "multilabel_metrics",
     "score_multilabel",
@@ -96,6 +98,13 @@ def metric_name(name: str, metric: str = "auroc") -> str:
 
 
 CALIBRATION = ("ece", "brier")
+THRESHOLD_METRICS = ("sensitivity", "specificity", "f1")
+"""Metrics per class at a decision threshold, which `tysirai.eval.fit` takes from another run."""
+
+
+def is_threshold_metric(name: str) -> bool:
+    """`sensitivity_<class>`, `specificity_<class>`, `f1_<class>` or one of their means."""
+    return name.startswith(tuple(f"{m}_" for m in THRESHOLD_METRICS))
 
 
 def calibration_metrics(

@@ -111,6 +111,12 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `brier_mean` | `brier_mean` | multilabel | lower | score | no | excluded | numpy |
 | `ece_class` | `ece_(?!mean$)[a-z0-9_]+` | multilabel | lower | share | no | excluded | numpy |
 | `ece_mean` | `ece_mean` | multilabel | lower | share | no | excluded | numpy |
+| `f1_class` | `f1_(?!macro(_by)?$\|mean$)[a-z0-9_]+` | multilabel | higher | share | no | wrong | numpy |
+| `f1_mean` | `f1_mean` | multilabel | higher | share | no | wrong | numpy |
+| `sensitivity_class` | `sensitivity_(?!mean$)[a-z0-9_]+` | multilabel | higher | share | no | wrong | numpy |
+| `sensitivity_mean` | `sensitivity_mean` | multilabel | higher | share | no | wrong | numpy |
+| `specificity_class` | `specificity_(?!mean$)[a-z0-9_]+` | multilabel | higher | share | no | wrong | numpy |
+| `specificity_mean` | `specificity_mean` | multilabel | higher | share | no | wrong | numpy |
 | `ap_wider_face` | `ap(@[a-z][a-z0-9_]*)?` | detection | higher | share | no | scored | numpy |
 | `eer` | `eer` | verification | lower | share | no | lowest | numpy |
 | `eer_roc` | `eer_roc` | verification | lower | share | no | lowest | numpy |
@@ -149,6 +155,10 @@ the time; they are secondary metrics, and no board ranks by them.
    each threshold to 0.5, which keeps their AUROC and changes their calibration.
 5. `tysirai runs score RUN ece brier` scores a stored run again from its predictions, with
    metrics that its protocol does not list; the model does not run again.
+
+6. `sensitivity_<class>`, `specificity_<class>`, `f1_<class>` and their means need a decision
+   threshold per class. A protocol does not list them: they are scored from stored runs, with a
+   threshold chosen on a validation run ([Evaluation and runs](../guides/evaluation.md), Section 7).
 
 The modifiers `_closed` and `_open` of the VQA metrics, the subsets of `ap@<subset>` and the
 groups of `mae` are parts of the samples chosen by the protocol ([Protocols](protocols.md)).
@@ -453,6 +463,18 @@ F_1 = \frac{2\,TP}{2\,TP + FP + FN}
 - $FP$: false positives of class 1
 - $FN$: false negatives of class 1
 
+### `f1_class`
+
+F1 of one class at a threshold.
+
+```math
+\frac{2\,TP}{2\,TP + FP + FN}
+```
+
+- $TP$: positive samples with a score at or above the threshold
+- $FP$: negative samples with a score at or above the threshold
+- $FN$: positive samples below the threshold
+
 ### `f1_macro`
 
 Macro F1.
@@ -478,6 +500,17 @@ F_1^{\mathrm{by}} = \frac{1}{|V|} \sum_{v \in V} \frac{2\,TP_v}{2\,TP_v + FP_v +
 - $TP_v$: true positives of class 1 among the samples of value v
 - $FP_v$: false positives of class 1 among the samples of value v
 - $FN_v$: false negatives of class 1 among the samples of value v
+
+### `f1_mean`
+
+Mean F1 over the classes at their thresholds.
+
+```math
+\frac{1}{|C|} \sum_{c \in C} v_c
+```
+
+- $C$: classes with a threshold and a defined value
+- $v_c$: value of class c (card f1_class)
 
 ### `frechet`
 
@@ -685,6 +718,28 @@ Recall.
 - $TP$: true positives of class 1
 - $FN$: false negatives of class 1
 
+### `sensitivity_class`
+
+Sensitivity of one class at a threshold.
+
+```math
+\frac{TP}{TP + FN}
+```
+
+- $TP$: positive samples with a score at or above the threshold
+- $FN$: positive samples below the threshold
+
+### `sensitivity_mean`
+
+Mean sensitivity over the classes at their thresholds.
+
+```math
+\frac{1}{|C|} \sum_{c \in C} v_c
+```
+
+- $C$: classes with a threshold and a defined value
+- $v_c$: value of class c (card sensitivity_class)
+
 ### `specificity`
 
 Specificity.
@@ -695,6 +750,28 @@ Specificity.
 
 - $TN$: true negatives of class 1
 - $FP$: false positives of class 1
+
+### `specificity_class`
+
+Specificity of one class at a threshold.
+
+```math
+\frac{TN}{TN + FP}
+```
+
+- $TN$: negative samples below the threshold
+- $FP$: negative samples with a score at or above the threshold
+
+### `specificity_mean`
+
+Mean specificity over the classes at their thresholds.
+
+```math
+\frac{1}{|C|} \sum_{c \in C} v_c
+```
+
+- $C$: classes with a threshold and a defined value
+- $v_c$: value of class c (card specificity_class)
 
 ### `tar_at_far`
 

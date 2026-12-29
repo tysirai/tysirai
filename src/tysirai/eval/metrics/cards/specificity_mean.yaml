@@ -1,0 +1,18 @@
+metric: metric/1
+name: specificity_mean
+title: Mean specificity over the classes at their thresholds
+definition: Mean of the defined values of specificity_<class>.
+formula: '\frac{1}{|C|} \sum_{c \in C} v_c'
+symbols:
+  'C': 'classes with a threshold and a defined value'
+  'v_c': 'value of class c (card specificity_class)'
+families:
+- multilabel
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: pooled
+missing: wrong
+built_on: numpy

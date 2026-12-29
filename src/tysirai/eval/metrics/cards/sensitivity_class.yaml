@@ -1,0 +1,20 @@
+metric: metric/1
+name: sensitivity_class
+title: Sensitivity of one class at a threshold
+definition: TP / (TP + FN) of one class, over the samples whose label of that class is 0 or 1, at the threshold that
+  tysirai fit-scores chose on a validation run; undefined without a positive sample.
+formula: '\frac{TP}{TP + FN}'
+symbols:
+  'TP': 'positive samples with a score at or above the threshold'
+  'FN': 'positive samples below the threshold'
+families:
+- multilabel
+pattern: sensitivity_(?!mean$)[a-z0-9_]+
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: pooled
+missing: wrong
+built_on: numpy

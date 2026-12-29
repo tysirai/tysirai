@@ -63,7 +63,12 @@ from tysirai.eval.metrics.classification import BinaryScores
 from tysirai.eval.metrics.detection import DetectionScores
 from tysirai.eval.metrics.generation import SetScores
 from tysirai.eval.metrics.multiclass import MulticlassScores
-from tysirai.eval.metrics.multilabel import RESERVED, MultilabelScores, metric_name
+from tysirai.eval.metrics.multilabel import (
+    RESERVED,
+    MultilabelScores,
+    is_threshold_metric,
+    metric_name,
+)
 from tysirai.eval.metrics.regression import NumberScores
 from tysirai.eval.metrics.segmentation import SegmentationScores
 from tysirai.eval.metrics.text import TextScores
@@ -423,6 +428,12 @@ class Protocol(_Strict):
                 problems.append(f"{name}: a generation protocol has none")
         if self.primary not in self.metrics:
             problems.append(f"primary: {self.primary!r} is not in metrics")
+        at_threshold = [m for m in self.metrics if self.multilabel and is_threshold_metric(m)]
+        problems += [
+            f"metrics: {m!r} needs a threshold from a validation run: choose it with "
+            "`tysirai fit-scores`, then `tysirai runs score RUN METRIC --fit FILE`"
+            for m in at_threshold
+        ]
         if not self.core_metrics:  # the family of a protocol is read from its core metrics
             problems.append("metrics: name at least one metric that the family scores itself")
             raise _Problems(problems)
@@ -586,7 +597,7 @@ class Protocol(_Strict):
         if empty:
             problems.append(f"groups: {empty} have no dataset")
         for metric in self.pack_metrics:
-            if pack_card(self.family, metric) is None:
+            if metric not in at_threshold and pack_card(self.family, metric) is None:
                 problems.append(
                     f"metrics: {metric!r} is no metric of the {self.family} family, nor a "
                     "card of a pack with a scorer"

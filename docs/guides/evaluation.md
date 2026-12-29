@@ -398,3 +398,37 @@ The file has one JSON object per line, as `predictions/<name>.jsonl` of a run:
    missing answers (samples not named and `null` predictions) in `scored_from_file`;
    `tysirai compare` reads it. No model ran, so `leaderboard build` and `tysirai report` never
    take it. The same file with the same `--name` on the same data reuses the run.
+
+## 7. Decision thresholds from a validation run
+
+A multi-label model gives one score per finding. The AUROC says how well the scores rank, not at
+which score a finding is reported. The threshold is chosen on a validation run and then applied to
+the test run, unchanged. Both steps read stored predictions; the model does not run again.
+
+```bash
+tysirai evaluate lab/probe@v1 --protocol lab/cxr-val@v1     # gives the run VAL_RUN
+tysirai evaluate lab/probe@v1 --protocol cxr/nih14@v1       # gives the run TEST_RUN
+tysirai fit-scores VAL_RUN --threshold sensitivity=0.95 --out screening.json
+tysirai runs score TEST_RUN --fit screening.json sensitivity_mean specificity_mean f1_effusion
+```
+
+`lab/cxr-val@v1` is a protocol of your own on the validation split, in one of your catalogs.
+
+1. **Rules.** `f1` takes the threshold with the highest F1, `sensitivity=X` the highest threshold
+   with at least that sensitivity, and `specificity=X` the lowest one with at least that
+   specificity. A class is positive at or above its threshold.
+2. **Why not on the test set.** A threshold chosen on the samples that it is scored on looks better
+   than it is. In an example with ten rare findings (#921), the mean F1 was 0.63 with a threshold
+   from the validation set and 0.67 with one from the test set. The 0.04 between them do not exist.
+3. **What is refused.** A validation run on a test split; a run of another graph or other weights;
+   other classes; a sample that is in both runs. A class without a positive or a negative sample
+   gets no threshold and no value.
+4. **What is not checked.** A threshold from samples that the model was trained on is wrong too.
+   `leak_check` in the file says what is known; `unknown` means that nobody compared them.
+5. **The target holds on the validation run only.** `reached` gives, for each class, the value of
+   the rule on the validation run and on the test run.
+6. **Intervals.** They take the threshold as known. `n` in the file has the number of positive and
+   negative samples it comes from: with a few dozen positives, another validation set would give
+   another threshold.
+7. A sample without a prediction is a wrong decision at every threshold. The values are printed
+   and not written to the run, and boards do not show them.

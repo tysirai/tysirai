@@ -231,8 +231,10 @@ def _pack_value(protocol: Protocol, metric: str, records: Records) -> float | No
     return float(np.mean(kept)) if kept else None
 
 
-def _clusters(
-    entry: DatasetEntry, records: Records, cluster: Cluster | ClusterList | Literal["card"] | None
+def dataset_clusters_of(
+    entry: DatasetEntry,
+    records: Records,
+    cluster: Cluster | ClusterList | Literal["card"] | None = "card",
 ) -> tuple[str, Clusters]:
     """What the interval draws: its unit, and the cluster number of each record."""
     from tysirai.catalog.tiers import find_card
@@ -267,7 +269,7 @@ def score_records(
     catalogs."""
     scorer = SCORERS[protocol.family]
     if scorer.interval:
-        unit, clusters = _clusters(entry, records, cluster)
+        unit, clusters = dataset_clusters_of(entry, records, cluster)
         scores = scorer.score(protocol, entry, records, clusters)
         if scores.interval is not None and scores.interval[0] == scores.interval[1]:
             scores.interval = None  # every resample gives the same value: the error is unknown

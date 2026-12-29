@@ -17,6 +17,7 @@ from tysirai.eval.metrics.card import (
 )
 from tysirai.eval.metrics.classification import BINARY_METRICS
 from tysirai.eval.metrics.multiclass import CALIBRATION_METRICS, MULTICLASS_METRICS
+from tysirai.eval.metrics.multilabel import THRESHOLD_METRICS
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS
 from tysirai.eval.metrics.vqa import VQA_METRICS
 from tysirai.eval.protocol import CLASS_METRICS
@@ -34,6 +35,7 @@ NAMES = {
         "ece_edema",
         "brier_mean",
         "brier_edema",
+        *(f"{m}_{c}" for m in THRESHOLD_METRICS for c in ("mean", "edema")),
     ),
     "detection": ("ap", "ap@hard"),
     "verification": ("eer", "eer_roc", "tar@far1"),

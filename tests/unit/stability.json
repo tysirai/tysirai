@@ -115,6 +115,11 @@
    "--trust-code",
    "name"
   ],
+  "fit-scores": [
+   "--out",
+   "--threshold",
+   "run_id"
+  ],
   "leaderboard": [],
   "leaderboard build": [
    "--json",
@@ -194,6 +199,7 @@
    "source"
   ],
   "runs score": [
+   "--fit",
    "metrics",
    "run_id"
   ],
@@ -212,6 +218,7 @@
    "--json",
    "--n",
    "--out",
+   "--precision",
    "--resume",
    "--shard",
    "--solver",
@@ -251,6 +258,7 @@
    "--stop-after",
    "--track",
    "--trust-code",
+   "--workers",
    "recipe"
   ],
   "ui": [
@@ -404,7 +412,8 @@
    "*resume",
    "*shard",
    "*trust_code",
-   "*progress"
+   "*progress",
+   "*precision"
   ],
   "train": [
    "*args",
@@ -541,6 +550,11 @@
    "*trust_code",
    "*progress"
   ],
+  "fit_scores": [
+   "run_id",
+   "out",
+   "threshold"
+  ],
   "leaderboard_build": [
    "spec",
    "out",
@@ -629,7 +643,8 @@
   ],
   "runs_score": [
    "run_id",
-   "metrics"
+   "metrics",
+   "fit"
   ],
   "sample": [
    "name",
@@ -643,7 +658,8 @@
    "*resume",
    "*shard",
    "*trust_code",
-   "*progress"
+   "*progress",
+   "*precision"
   ],
   "save_design": [
    "document",
@@ -679,6 +695,7 @@
    "*trust_code",
    "*seed",
    "*track",
+   "*workers",
    "*allow_withdrawn",
    "*overrides",
    "*progress"

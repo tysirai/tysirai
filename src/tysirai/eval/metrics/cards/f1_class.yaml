@@ -1,0 +1,21 @@
+metric: metric/1
+name: f1_class
+title: F1 of one class at a threshold
+definition: 2 TP / (2 TP + FP + FN) of one class, over the samples whose label of that class is 0 or 1, at the threshold that
+  tysirai fit-scores chose on a validation run; undefined without a positive sample.
+formula: '\frac{2\,TP}{2\,TP + FP + FN}'
+symbols:
+  'TP': 'positive samples with a score at or above the threshold'
+  'FP': 'negative samples with a score at or above the threshold'
+  'FN': 'positive samples below the threshold'
+families:
+- multilabel
+pattern: f1_(?!macro(_by)?$|mean$)[a-z0-9_]+
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: pooled
+missing: wrong
+built_on: numpy

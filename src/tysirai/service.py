@@ -13,6 +13,7 @@ Imports are made in the functions, so `import tysirai.service` stays light.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import re
 import threading
@@ -1338,23 +1339,82 @@ def runs_list(
     return rows
 
 
-def runs_score(run_id: str, metrics: list[str]) -> dict[str, Any]:
-    """Score a stored run again from its predictions with `metrics` of the family of its
-    protocol, for example `ece` and `brier` (#696); the model does not run again. The intervals
-    are those of the family, as in an evaluation with the first metric as primary (multi-label
-    protocols: always the interval of `auroc_mean`, which takes minutes on a large split)."""
-    from tysirai.eval.protocol import Protocol, ProtocolError, load_protocol
-    from tysirai.eval.scorers import score_records
+def _run_and_protocol(run_id: str) -> tuple[Any, Any]:
+    from tysirai.eval.protocol import load_protocol
     from tysirai.runs.store import RunError, RunStore
 
-    if not metrics:
-        raise UsageError("name at least one metric")
     with _raised(failed=(RunError, OSError, ValueError)):
         run = RunStore().get(run_id)
     if run is None:
         raise UsageError(f"no run {run_id} in the run store")
     with _raised(failed=(OSError, ValueError)):
-        protocol = load_protocol(run.record["protocol"])
+        return run, load_protocol(run.record["protocol"])
+
+
+def fit_scores(run_id: str, out: Path, threshold: str) -> dict[str, Any]:
+    """Choose a decision threshold per class on a stored run of a validation split, by the rule
+    `threshold` (`f1`, `sensitivity=0.95` or `specificity=0.9`), and write it to the new file `out`
+    (`fit/1`, see `tysirai.eval.fit`) for `runs_score`."""
+    from tysirai.eval.fit import FitError, fit_thresholds
+    from tysirai.runs.store import write_json
+
+    if out.exists():
+        raise UsageError(f"{out} exists")
+    run, protocol = _run_and_protocol(run_id)
+    with _raised(usage=(FitError,), failed=(OSError, ValueError)):
+        made: dict[str, Any] = fit_thresholds(run, protocol, threshold).model_dump(mode="json")
+        write_json(out, made)
+    return made
+
+
+def _score_with_fit(run: Any, protocol: Any, metrics: list[str], path: Path) -> dict[str, Any]:
+    from tysirai.eval.fit import Fit, FitError, check_fit, score_with_fit
+    from tysirai.eval.scorers import dataset_clusters_of
+    from tysirai.runs.store import RunStore
+
+    with _raised(usage=(FitError,), failed=(OSError, ValueError)):
+        data = path.read_bytes()
+        fit = Fit.model_validate_json(data)
+        fitted = RunStore().get(fit.run)
+        if fitted is None:
+            raise FitError(
+                f"the validation run {fit.run} is not in the run store, so its samples cannot be "
+                "compared with those of this run; copy it with `tysirai runs merge`"
+            )
+        check_fit(fit, run, protocol, fitted)
+        scores = {}
+        for entry in protocol.datasets:
+            records = run.predictions(entry.name)
+            unit, clusters = dataset_clusters_of(entry, records)
+            scores[entry.name] = score_with_fit(records, fit, metrics, clusters)
+            scores[entry.name]["resample_unit"] = unit
+    about = {"file": path.name, "sha256": hashlib.sha256(data).hexdigest()}
+    note = "the intervals take the thresholds as known; `n` has the samples they come from"
+    return {"fit": about | fit.model_dump(mode="json", exclude={"model"}) | {"note": note},
+            "datasets": scores}  # fmt: skip
+
+
+def runs_score(run_id: str, metrics: list[str], fit: Path | None = None) -> dict[str, Any]:
+    """Score a stored run again from its predictions with `metrics` of the family of its
+    protocol, for example `ece` and `brier` (#696); the model does not run again. The intervals
+    are those of the family, as in an evaluation with the first metric as primary (multi-label
+    protocols: always the interval of `auroc_mean`, which takes minutes on a large split).
+
+    The metrics at a decision threshold of a multi-label protocol (`sensitivity_<class>`,
+    `specificity_<class>`, `f1_<class>` and their means) need `fit`, a file of `fit_scores`."""
+    from tysirai.eval.metrics.multilabel import is_threshold_metric
+    from tysirai.eval.protocol import Protocol, ProtocolError
+    from tysirai.eval.scorers import score_records
+
+    if not metrics:
+        raise UsageError("name at least one metric")
+    run, protocol = _run_and_protocol(run_id)
+    if fit is not None:
+        others = [m for m in metrics if not is_threshold_metric(m)]
+        if others:
+            raise UsageError(f"{others} take no threshold: score them without a fit")
+        return {"id": run.id, "protocol": protocol.ref,
+                **_score_with_fit(run, protocol, metrics, fit)}  # fmt: skip
     data = protocol.model_dump(exclude_unset=True) | {"metrics": metrics, "primary": metrics[0]}
     try:
         again = Protocol.model_validate(data)

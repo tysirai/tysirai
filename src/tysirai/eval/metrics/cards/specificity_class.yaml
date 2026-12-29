@@ -1,0 +1,20 @@
+metric: metric/1
+name: specificity_class
+title: Specificity of one class at a threshold
+definition: TN / (TN + FP) of one class, over the samples whose label of that class is 0 or 1, at the threshold that
+  tysirai fit-scores chose on a validation run; undefined without a negative sample.
+formula: '\frac{TN}{TN + FP}'
+symbols:
+  'TN': 'negative samples below the threshold'
+  'FP': 'negative samples with a score at or above the threshold'
+families:
+- multilabel
+pattern: specificity_(?!mean$)[a-z0-9_]+
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: pooled
+missing: wrong
+built_on: numpy
