@@ -1,6 +1,6 @@
 """The usage example and the Hub task of the published model pages on Hugging Face.
 
-    python scripts/example_pages.py [ORG/NAME ...] [--diff] [--apply]
+    python scripts/example_pages.py [ORG/NAME ...] [--outputs FOLDER] [--diff] [--apply]
 
 Without names, every model of the organization. The script replaces two parts of a `README.md`:
 the usage example (from its code block to `## Interface`), by the one that the exporter writes
@@ -8,6 +8,10 @@ today, and the `pipeline_tag` line of the header, when the page has none. Everyt
 as the board results, the training section, the licenses and the notes, stays byte for byte, and
 no model version is made. A page is skipped when its example is not one the exporter wrote for
 this card, so that a text written by hand is never lost.
+
+`--outputs` also puts the file `FOLDER/<NAME>.md` of a model on its page: the section `### Output`,
+what a run of exactly this example gave, with the version of tysirai. Without a file the section of
+the page stays, as long as its example does not change.
 
 Without `--apply` nothing is written; `--diff` prints the changed lines. Each page is one commit
 whose parent is the head that was read, so that a page changed in between is not overwritten.
@@ -34,15 +38,19 @@ from tysirai.hosts.exporters.huggingface import (
     HUB_TASKS,
     README_NAME,
     _example,
+    keep_output,
+    split_output,
+    with_output,
 )
 from tysirai.models.cards import CARD_NAME, ModelCard
 
 START, END = "```python\n", "## Interface\n"
 
 
-def changed_page(text: str, card: ModelCard) -> str:
-    """The page with today's example and Hub task. Raises `ValueError` when its example is not
-    one of the exporter's for this card."""
+def changed_page(text: str, card: ModelCard, output: str | None = None) -> str:
+    """The page with today's example and Hub task, and with the section `output` when given. Raises
+    `ValueError` when its example is not one of the exporter's for this card."""
+    old, text = text, split_output(text)[0]
     header, body = re.fullmatch(r"(---\n.*?\n---\n)(.*)", text, re.DOTALL).groups()  # type: ignore[union-attr]
     before, _, rest = body.partition(START)
     example, _, after = (START + rest).partition(END)
@@ -56,7 +64,14 @@ def changed_page(text: str, card: ModelCard) -> str:
         )
         if count != 1:
             raise ValueError("its header has no tags")
-    return header + before + new + END + after
+    page = header + before + new + END + after
+    if output is None:
+        return keep_output(page, old)
+    if example != new:
+        raise ValueError("its example is not today's: change it first, then run it")
+    if not output.startswith("### Output\n") or END in output:
+        raise ValueError("its output file is not one section ### Output")
+    return with_output(page, "\n" + output.rstrip() + "\n")
 
 
 def _text(repo: str, filename: str, revision: str) -> str:
@@ -67,6 +82,7 @@ def _text(repo: str, filename: str, revision: str) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     parser.add_argument("models", nargs="*", metavar="ORG/NAME")
+    parser.add_argument("--outputs", type=Path, help="folder of NAME.md, the outputs to show")
     parser.add_argument("--diff", action="store_true", help="print the changed lines")
     parser.add_argument("--apply", action="store_true", help="write to Hugging Face")
     args = parser.parse_args()
@@ -79,7 +95,9 @@ def main() -> None:
             try:
                 data = yaml.safe_load(_text(model, CARD_NAME, head))
                 old = _text(model, README_NAME, head)
-                new = changed_page(old, ModelCard.parse(data, source=f"{model}@{head}"))
+                file = args.outputs and args.outputs / f"{model.split('/')[-1]}.md"
+                output = file.read_text(encoding="utf-8") if file and file.is_file() else None
+                new = changed_page(old, ModelCard.parse(data, source=f"{model}@{head}"), output)
             except (EntryNotFoundError, ValueError, AttributeError) as exc:
                 print(f"skip {model}: {str(exc).splitlines()[0]}")
                 counts["skipped"] += 1
@@ -98,7 +116,9 @@ def main() -> None:
                     path_or_fileobj=new.encode("utf-8"),
                     path_in_repo=README_NAME,
                     repo_id=model,
-                    commit_message="Usage example with its inputs",
+                    commit_message="Output of the usage example"
+                    if output
+                    else "Usage example with its inputs",
                     parent_commit=head,  # fails if the head moved since it was read
                 )
             counts["changed"] += 1

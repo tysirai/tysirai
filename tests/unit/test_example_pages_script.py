@@ -61,3 +61,25 @@ def test_an_example_written_by_hand_is_refused() -> None:
     old = HEAD.format(task="") + OLD.replace("image`.", "image`. Mine.") + REST
     with pytest.raises(ValueError, match="not the one of the exporter"):
         example_pages.changed_page(old, CARD)
+
+
+OUTPUT = "### Output\n\n```text\ncls:label  [0]\n```\n"
+
+
+def test_an_output_is_added_once_and_kept() -> None:
+    page = example_pages.changed_page(HEAD.format(task="") + OLD + REST, CARD)
+    shown = example_pages.changed_page(page, CARD, OUTPUT)
+    assert shown == page.replace("\n" + REST, "\n" + OUTPUT + "\n" + REST)
+    assert example_pages.changed_page(shown, CARD, OUTPUT) == shown
+    assert example_pages.changed_page(shown, CARD) == shown
+    other = example_pages.changed_page(shown, CARD, OUTPUT.replace("[0]", "[1]"))
+    assert other == shown.replace("[0]", "[1]")
+
+
+def test_an_output_needs_the_example_it_was_run_with() -> None:
+    old = HEAD.format(task="") + OLD + REST
+    with pytest.raises(ValueError, match="change it first"):
+        example_pages.changed_page(old, CARD, OUTPUT)
+    page = example_pages.changed_page(old, CARD)
+    with pytest.raises(ValueError, match="not one section"):
+        example_pages.changed_page(page, CARD, "text\n")

@@ -22,6 +22,8 @@ the samples of `tysirai/examples` that fit the model: `EXAMPLES`), and lists the
 interface, the lineage, the models loaded from other repositories (with their commit and
 license), the licenses, the notes and the fidelity tolerances.
 `check_readme` reports every disagreement between a README and its card.
+A page may show what a run of its example gave, in the section `### Output` after the example. The
+card does not know it, so `keep_output` carries it over when the page is generated again.
 
 `export_dataset_readme` does the same for a dataset card (`card.yaml`): a dataset repository of
 TysirAI holds the card and this README, never the data.
@@ -339,6 +341,34 @@ def export_readme(
     if training is not None:
         body += "\n" + training_section(training, card)
     return f"---\n{data.to_yaml()}\n---\n\n{body}"
+
+
+_OUTPUT, _INTERFACE = "\n### Output\n", "\n## Interface\n"
+
+
+def split_output(readme: str) -> tuple[str, str]:
+    """A README without its section `### Output`, and that section (empty without one)."""
+    before, interface, after = readme.partition(_INTERFACE)
+    page, heading, section = before.partition(_OUTPUT)
+    return page + interface + after, heading + section
+
+
+def with_output(readme: str, section: str) -> str:
+    """The README with `section` (as `split_output` gives it) in place of its own."""
+    before, interface, after = split_output(readme)[0].partition(_INTERFACE)
+    return before + section + interface + after
+
+
+def keep_output(readme: str, old: str | None) -> str:
+    """The newly generated `readme` with the section `### Output` of the `old` one, when both
+    show the same example: an output of another version or input says nothing about this one."""
+
+    def example(text: str) -> str:
+        return split_output(text)[0].partition(_INTERFACE)[0].partition("```python\n")[2]
+
+    if old is None or example(old) != example(readme):
+        return readme
+    return with_output(readme, split_output(old)[1])
 
 
 _USED = {
@@ -666,7 +696,8 @@ def check_readme(text: str, card: ModelCard, training: dict[str, Any] | None = N
     for key in ("license_name", "datasets"):
         if key in found and key not in readme_metadata(card):
             problems.append(f"{README_NAME}: {key} is not in the card")
-    body = HubCard(text.replace("\r\n", "\n")).text  # a README saved with CRLF as well
+    # a README saved with CRLF as well; the output of a run is not in the card
+    body = split_output(HubCard(text.replace("\r\n", "\n")).text)[0]
     end = "\n" + training_section(training, card) if training is not None else ""
     # a page written before the examples had their inputs shows the call alone
     wants = [_normalize(_body(card, call_only=old) + end) for old in (False, True)]

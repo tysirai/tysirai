@@ -155,6 +155,11 @@ and name of the model, and `EXAMPLE_LOADERS` gives the code that reads a file by
 input. A model without an entry gets the call alone. `scripts/example_pages.py` puts the example on
 pages that are already published.
 
+A page can show what a run of its example gave, in a section `### Output` after the example, with
+the version of `tysirai`. `scripts/example_pages.py --outputs FOLDER` puts it there. A page that is
+generated again keeps the section while its example stays the same, and loses it with a new model
+version, which has to be run again.
+
 An input whose name is not a Python identifier is passed as `**{"name": x0}`. Then the body
 lists the interface, the lineage, the licenses, the notes (a `## Notes` section, when the card
 has notes) and the fidelity tolerances. Card text is written literally: HTML and Markdown are
