@@ -159,7 +159,8 @@ class Transform(_Strict):
 class Augment(_Strict):
     """Random changes of the training rows, one draw per row (a clip gets the same change on
     all its frames): a horizontal flip, then brightness, then contrast. The draw depends only
-    on the seed, the row and, with `redraw: per_epoch`, the epoch."""
+    on the seed, the row and, with `redraw: per_epoch`, the epoch. `mixup` and `cutmix` then mix
+    the rows of a forward pass, with a new draw at every step."""
 
     hflip: float = Field(default=0.0, ge=0, le=1)
     """Probability of a horizontal flip."""
@@ -171,6 +172,12 @@ class Augment(_Strict):
     """Applied after the flip, brightness and contrast, in order, as one `v2.Compose`."""
     redraw: Literal["per_run", "per_epoch"] = "per_run"
     """`per_run`: one draw per row for the whole run; `per_epoch`: a new draw every epoch."""
+    mixup: float | None = Field(default=None, gt=0)
+    """Mixup with this alpha: each image and its target are averaged with those of another row,
+    with a weight drawn from Beta(alpha, alpha). For the `cross_entropy` loss."""
+    cutmix: float | None = Field(default=None, gt=0)
+    """CutMix with this alpha: a box of each image comes from another row, and the target is
+    weighted by its area. With `mixup` too, each forward pass takes one of them, evenly."""
 
     @model_validator(mode="after")
     def _check_ranges(self) -> Augment:
@@ -478,6 +485,13 @@ class Recipe(_Strict):
         return "objective" if self.loss is None else self.loss.type
 
     @property
+    def mixes(self) -> dict[str, float]:
+        """The transforms of torchvision that mix the rows of a forward pass, with their alpha."""
+        a = self.data.augment
+        given = {} if a is None else {"MixUp": a.mixup, "CutMix": a.cutmix}
+        return {name: alpha for name, alpha in given.items() if alpha is not None}
+
+    @property
     def scored(self) -> str:
         """The graph output (`node:port`) that the loss or the objective reads."""
         if self.loss is not None:
@@ -523,6 +537,8 @@ class Recipe(_Strict):
             raise ValueError("loss.uncertain is for the bce loss only")
         if self.loss is not None and self.loss.label_smoothing and self.kind != "cross_entropy":
             raise ValueError("loss.label_smoothing is for the cross_entropy loss only")
+        if self.mixes and self.kind != "cross_entropy":
+            raise ValueError("augment.mixup and cutmix are for the cross_entropy loss only")
         if self.select is not None and self.loss is not None:
             fits = {"mae": ("l1", "mse"), "auroc_mean": ("bce",)}
             if self.loss.type not in fits.get(self.select.metric, ("cross_entropy",)):
