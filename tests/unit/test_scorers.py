@@ -78,6 +78,12 @@ def test_the_interval_draws_the_clusters_of_the_card(monkeypatch: pytest.MonkeyP
 
     single, whole = width(cluster=None), width(cluster=patient)
     assert whole / single == pytest.approx(3, rel=0.3)
+    drawn = score_records(protocol, entry, records, cluster=patient)[0].as_dict()
+    assert (drawn["resample_unit"], drawn["clusters"]) == ("patient", 40)
+    drawn = score_records(protocol, entry, records, cluster=None)[0].as_dict()
+    assert drawn["resample_unit"] == "sample" and "clusters" not in drawn
+    drawn = score_records(protocol, entry, records[:9], cluster=patient)[0].as_dict()
+    assert "resample_unit" not in drawn  # one patient: no interval
     card = SimpleNamespace(card=SimpleNamespace(cluster=patient))
     monkeypatch.setattr("tysirai.catalog.tiers.find_card", lambda ref: card)
     assert width() == whole  # no cluster given: the one of the card

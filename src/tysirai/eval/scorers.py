@@ -15,7 +15,7 @@ its value is the mean of the values of the records under the scorer of the card,
 answer scored as the card says, and it joins the scores of the dataset (`PackScores`).
 
 The 95% interval of a dataset whose card names a cluster (the patient of an X-ray) draws whole
-clusters, as the boards and `compare` do (#919).
+clusters, as the boards and `compare` do (#919). The scores say what was drawn (`Drawn`).
 
 shortcut: the per-sample values of the boards are still branches of the board build (issue
 #485, step 3).
@@ -169,6 +169,23 @@ SCORERS: dict[str, Scorer] = {
 
 
 @dataclass(frozen=True)
+class Drawn:
+    """Scores with a bootstrap interval, and what a resample draws: the unit of the dataset card
+    (`patient`) with the number of clusters, or `sample`."""
+
+    scores: Any
+    unit: str
+    clusters: int | None
+
+    def as_dict(self) -> dict[str, object]:
+        out = {**self.scores.as_dict(), "resample_unit": self.unit}
+        return out if self.clusters is None else {**out, "clusters": self.clusters}
+
+    def __getattr__(self, name: str) -> Any:  # `get`, `n` and the rest of the family scores
+        return getattr(self.scores, name)
+
+
+@dataclass(frozen=True)
 class PackScores:
     """The scores of the family of a dataset, and the values of its pack metrics."""
 
@@ -210,7 +227,8 @@ def _pack_value(protocol: Protocol, metric: str, records: Records) -> float | No
 
 def _clusters(
     entry: DatasetEntry, records: Records, cluster: Cluster | ClusterList | Literal["card"] | None
-) -> Clusters:
+) -> tuple[str, Clusters]:
+    """What the interval draws: its unit, and the cluster number of each record."""
     from tysirai.catalog.tiers import find_card
     from tysirai.eval.stats import cluster_index
 
@@ -220,9 +238,9 @@ def _clusters(
         except LookupError as exc:  # without the card, the unit of the interval is unknown
             raise ValueError(f"{entry.name}: {exc}") from exc
     if cluster is None:
-        return None
+        return "sample", None
     try:
-        return cluster_index(cluster, _column(records, "sample_id"))
+        return cluster.unit, cluster_index(cluster, _column(records, "sample_id"))
     except ValueError as exc:
         raise ValueError(f"{entry.name}: {exc}") from None
 
@@ -239,8 +257,10 @@ def score_records(
     catalogs."""
     scorer = SCORERS[protocol.family]
     if scorer.interval:
-        clusters = _clusters(entry, records, cluster)
+        unit, clusters = _clusters(entry, records, cluster)
         scores = scorer.score(protocol, entry, records, clusters)
+        if scores.interval is not None:
+            scores = Drawn(scores, unit, None if clusters is None else int(clusters.max()) + 1)
     else:
         scores = scorer.score(protocol, entry, records)
     if protocol.pack_metrics:
