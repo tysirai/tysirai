@@ -157,11 +157,16 @@ def train_pairs(
         raise ValueError(f"{out} is not empty; give another folder")
     seed = recipe.seed if seed is None else seed
     filled = {**recipe.slots, **(slots or {})}
+    recipe = recipe.model_copy(update={"seed": seed, "slots": filled})  # as it is run
     source = Path(recipe.model)
     if recipe._folder is not None and not source.is_absolute():
         source = recipe._folder / source
     if source.suffix in (".json", ".yaml", ".yml") and source.is_file():
         model = build(source, slots=filled, trust_code=trust_code)
+    elif filled:
+        raise ValueError(
+            f"slots {filled}: they fill the slots of a graph file, and {recipe.model!r} is not one"
+        )
     else:
         model = load(recipe.model, trust_code=trust_code)
     model = model.to(device).eval()

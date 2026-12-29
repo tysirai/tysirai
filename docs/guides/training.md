@@ -550,10 +550,11 @@ tysirai evaluate file://runs/affine/model --protocol voice/kinship-matched@v1
    embeddings of the paper, the heads give the KinshipVoice numbers exactly, except the
    TripletNet, which standardizes test negatives differently ([Voice models](../packs/voice/index.md),
    Section 4: up to 0.006 EER).
-3. The output folder holds `recipe.json`, `train.json` (the model, the slots, the seed, the
-   triplets file, the framework version, the environment, the code and what `fit` returned) and
+3. `slots` fill the slots of a graph file. With a model name or an address they are refused.
+4. The output folder holds `recipe.json` (the recipe with the seed and the slots that were used),
+   `train.json` (the model, the slots, the seed, the triplets file, the framework version, the environment, the code and what `fit` returned) and
    `model/`. There is no resume: a head trains in seconds to minutes.
-4. `tysirai.train.pairs.train_pairs` takes `seed` and `slots` to override the recipe, and
+5. `tysirai.train.pairs.train_pairs` takes `seed` and `slots` to override the recipe, and
    `embeddings` (clip name to embedding) to train on embeddings computed elsewhere.
 
 ## 7. Linear probe (`probe/1`)
