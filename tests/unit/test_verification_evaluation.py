@@ -724,6 +724,8 @@ def test_train_pairs(env: dict[str, Any], tmp_path: Path) -> None:
     other = train_pairs(tmp_path / "r.yaml", tmp_path / "seven", catalogs=env["catalogs"], seed=7)
     kept = json.loads((tmp_path / "seven" / "recipe.json").read_text(encoding="utf-8"))
     assert kept["seed"] == 7
+    record = json.loads((tmp_path / "seven" / "train.json").read_text(encoding="utf-8"))
+    assert record["embeddings"] == {"device": "cpu"} and record["seed"] == 7
     kept["model"] = str(tmp_path / "head.json")
     (tmp_path / "seven.yaml").write_text(yaml.safe_dump(kept), encoding="utf-8")
     again = train_pairs(tmp_path / "seven.yaml", tmp_path / "again", catalogs=env["catalogs"])
