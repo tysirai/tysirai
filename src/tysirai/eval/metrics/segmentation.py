@@ -9,6 +9,7 @@ numbers, not the masks, and every metric is computed from them:
   `iou` = (TP + s) / (TP + FP + FN + s), `accuracy`, `precision` = TP / (TP + FP),
   `recall` = TP / (TP + FN) and `specificity` = TN / (TN + FP), each with `s = 1e-7` in the
   numerator and the denominator, so an image where both masks are empty has a Dice of 1.
+  `precision` is 0 for an empty prediction on a label that is not empty (version 2 of its card).
 - Pooled over the images: `pooled_dice` and `pooled_iou`, from the sums of the counts.
 - `hd95`: the 95th percentile Hausdorff distance in pixels, 0 when both masks are empty and
   the diagonal of the image when only one is, then averaged. The border of a mask is the
@@ -74,7 +75,7 @@ def _per_image(tp: np.ndarray, fp: np.ndarray, fn: np.ndarray, tn: np.ndarray) -
         "dice": (2 * tp + s) / (2 * tp + fp + fn + s),
         "iou": (tp + s) / (tp + fp + fn + s),
         "accuracy": (tp + tn + s) / (tp + tn + fp + fn + s),
-        "precision": (tp + s) / (tp + fp + s),
+        "precision": np.where((tp + fp == 0) & (fn > 0), 0.0, (tp + s) / (tp + fp + s)),
         "recall": (tp + s) / (tp + fn + s),
         "specificity": (tn + s) / (tn + fp + s),
     }

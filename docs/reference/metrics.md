@@ -22,6 +22,9 @@ still counts as version 2. Version 3 of `quadratic_kappa`, `auroc`, `auroc_mean`
 scores a missing answer as the worst answer for its sample
 ([#839](https://github.com/tysirai/tysirai/issues/839)): in version 2 a model could score higher by
 not answering. It equals versions 1 and 2 when every sample is answered.
+Version 2 of `pixel_precision` gives 0 to an image with an empty prediction and a label that is not
+empty ([#930](https://github.com/tysirai/tysirai/issues/930)); version 1 gave 1. A run scored with
+version 1 keeps its value.
 
 They are read by:
 

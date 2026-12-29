@@ -1,8 +1,9 @@
 metric: metric/1
 name: pixel_precision
-version: 1
+version: 2
 title: Pixel precision, per image
 definition: (TP + s) / (TP + FP + s) over the pixels of each image, s = 1e-7, then the mean over the images.
+  An image with an empty prediction and a label that is not empty has 0; when both are empty it has 1.
 formula: '\mathrm{Precision} = \frac{1}{N} \sum_{i=1}^{N} \frac{TP_i + s}{TP_i + FP_i + s}'
 symbols:
   'N': 'number of images'

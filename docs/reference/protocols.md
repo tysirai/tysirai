@@ -203,7 +203,14 @@ the pixel counts `[TP, FP, FN, TN]` and the HD95, not the masks
 | `hd95` | 95th percentile Hausdorff distance in pixels (the definition of `medpy.metric.binary.hd95`, computed with scipy); 0 when both masks are empty, the image diagonal when one is; averaged. |
 
 The smoothing term is `s = 1e-7`, as the reference code of the ISIC models, so an image whose
-masks are both empty has a Dice of 1. Segmentation metrics take no prefix, clip or age groups,
+masks are both empty has a Dice of 1.
+
+An empty prediction on a label that is not empty has `dice`, `iou`, `recall` and `precision` 0
+(`precision` had 1 in version 1 of its card, [#930](https://github.com/tysirai/tysirai/issues/930)),
+`specificity` 1, the share of background pixels as `accuracy`, and the image diagonal as `hd95`. When
+both masks are empty, all of them have their best value.
+
+Segmentation metrics take no prefix, clip or age groups,
 and are not mixed with other metrics. HD95 needs the `seg` extra. Hand-computed cases are in
 `tests/unit/test_segmentation.py`.
 
