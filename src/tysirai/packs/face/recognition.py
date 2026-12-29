@@ -32,7 +32,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, register_tag
 from tysirai.hosts.pinned import fetch_hub, fetch_pinned
-from tysirai.packs.face.nodes import YUNET_REPOSITORY, YUNET_REVISION
+from tysirai.packs.face.nodes import YUNET_REPOSITORY, YUNET_REVISION, file_bytes
 
 QUALITY = register_tag("face.quality")
 GENERATION = register_tag("id.gallery")
@@ -105,7 +105,7 @@ class EDifFIQA(Node):
         if self._net is None:
             import cv2
 
-            self._net = cv2.dnn.readNetFromONNX(str(self.weights()))
+            self._net = cv2.dnn.readNetFromONNX(file_bytes(self.weights()))
         blob = _unit_input(faces.detach().cpu()).numpy().astype(np.float32)
         out = []
         for one in blob:  # the ONNX file has a batch of one

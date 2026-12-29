@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any, ClassVar
 
 import numpy as np
@@ -68,11 +69,20 @@ __all__ = [
     "YuNetDetector",
     "YuNetDetectorAll",
     "fetch_pinned",
+    "file_bytes",
     "pad_detections",
     "similarity",
 ]
 
 KEEP = ("largest", "center")
+
+
+def file_bytes(path: str | Path) -> np.ndarray:
+    """The bytes of a file, for OpenCV: on Windows it cannot open a path with a letter outside the
+    code page (a user named Zoë), so no model and no image is given to it by its path (#955)."""
+    return np.fromfile(path, np.uint8)
+
+
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 _IMAGES = Tensor("B", 3, "H", "W", dtype="uint8", semantic="image")
@@ -181,8 +191,9 @@ class YuNetDetector(Node):
         if self._detector is None:
             path = fetch_pinned(self.model_id, self.revision, self.file, self.sha256)
             self._detector = _cv2().FaceDetectorYN.create(
-                str(path), "", (320, 320), self.score_threshold, self.nms_threshold, 5000
-            )
+                "onnx", file_bytes(path), np.zeros(0, np.uint8), (320, 320),
+                self.score_threshold, self.nms_threshold, 5000,
+            )  # fmt: skip
         return self._detector
 
     def external_size(self) -> dict[str, int]:
@@ -301,6 +312,18 @@ class KeepOne(Node):
         return {"landmarks": points, "found": found}
 
 
+def _check_points(landmarks: torch.Tensor, found: torch.Tensor) -> None:
+    """Refuse a found face whose 5 landmarks are one point: its crop would be black."""
+    same = (landmarks == landmarks[..., :1, :]).all(-1).all(-1) & found.bool().to(landmarks.device)
+    if same.any():
+        image, *face = same.nonzero()[0].tolist()
+        which = f"face {face[0]} of image {image}" if face else f"the face of image {image}"
+        raise ValueError(
+            f"face.Align5: {which} has the same point for all its landmarks; the detector may "
+            "give none (face.UltraLight does not)"
+        )
+
+
 @register_node("face.Align5@1")
 class Align5(Node):
     """Crops each face by mapping its 5 landmarks to a template (similarity transform, bilinear
@@ -309,7 +332,7 @@ class Align5(Node):
     `template` holds 5 points for a crop of `template_size` pixels (default: the 112 x 112
     template of OpenCV's `alignCrop`); it is scaled to `crop_size`. `margin` adds context: the
     face takes `1 / (1 + margin)` of the crop around its centre. An image without a face
-    (`found` False) gives a black crop.
+    (`found` False) gives a black crop; a found face with five equal landmarks is refused.
     """
 
     inputs: ClassVar[dict[str, Port]] = {
@@ -343,6 +366,7 @@ class Align5(Node):
     def forward(self, **inputs: Any) -> dict[str, Any]:
         cv2 = _cv2()
         images, landmarks, found = inputs["images"], inputs["landmarks"], inputs["found"]
+        _check_points(landmarks, found)
         size = self.crop_size
         crops = torch.zeros(len(images), 3, size, size, dtype=torch.uint8)
         for b, image in enumerate(images):
@@ -371,6 +395,7 @@ class Align5All(Align5):
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         images, landmarks, valid = inputs["images"], inputs["landmarks"], inputs["valid"]
+        _check_points(landmarks, valid)
         b, n = valid.shape
         crops = super().forward(
             images=[image for image in images for _ in range(n)],

@@ -22,7 +22,7 @@ pip install "tysirai[vlm]"
                  "args": {"model": "<repository>", "revision": "<full commit SHA>",
                           "max_new_tokens": 32, "dtype": "bfloat16"},
                  "inputs": {"chat": "prompt:chat"}},
-    "parse": {"type": "str.WordParser@1", "args": {"mode": "extract"},
+    "parse": {"type": "str.WordParser@2", "args": {"mode": "extract"},
               "inputs": {"text": "generate:text"}}
   },
   "outputs": {"text:labels": "parse:labels", "text:clean": "parse:clean"}
@@ -39,7 +39,7 @@ pip install "tysirai[vlm]"
 | `vlm.External@2` (kind `external`) | as `vlm.External@1` | `text` [text], `cut (B)` bool [text.cut] | as `vlm.External@1` |
 | `vlm.YesNoScore@1` (kind `external`) | `images (B, C, H, W)`, or a list of images of different sizes | `probs (B, K)` [multilabel.probs] | `model`, `revision`, `dtype`, `max_batch`, `device_map` (as `vlm.External`), `questions` (one per class), `image_size` (optional square side), `system` (optional system message) |
 | `vlm.ChoiceScore@1` (kind `external`) | `images` as `vlm.YesNoScore` | `probs (B, K)` [cls.probs] | as `vlm.YesNoScore`, with `question` (holds `{options}` once) and `choices` (the class names, 2 to 26) in place of `questions` |
-| `str.WordParser@1` | `text` [text] | `labels` [text], `clean (B)` bool [text.clean] | `mode` (`extract`, `trim` or `strip`; default `extract`), `chars` (for `trim`; default `"'.,!?`) |
+| `str.WordParser@2` | `text` [text] | `labels` [text], `clean (B)` bool [text.clean] | `mode` (`extract`, `trim` or `strip`; default `extract`), `chars` (for `trim`; default `"'.,!?`) |
 | `medvqa.AnswerParser@1` | `text` [text] | `answers` [text], `clean (B)` bool [text.clean] | none |
 
 1. `vlm.ChatPrompt` builds one conversation per image: the optional system message, then a user message with the image and the instruction. The chat template of the model is applied by its processor in `vlm.External`. It handles each image on its own, so its input accepts a list of images of different sizes (`Node.ragged`): the evaluator then passes a batch of consecutive samples as they are, without grouping them by size.
@@ -53,7 +53,8 @@ pip install "tysirai[vlm]"
 4. `str.WordParser` turns an answer into one word:
    - `strip`: the answer without the surrounding white space; the protocol's normalization does the rest.
    - `trim`: the answer without the surrounding white space, then without the characters of `chars` at both ends (the post-processing of the DTR study).
-   - `extract`: the first non-empty line; in it, the first quoted span (`"..."`, curly double quotes, `` `...` ``, `**...**`, `'...'`) if there is one, else the text after the last colon; then without the punctuation at both ends.
+   - `extract`: a clean answer (item 5) as it is; else the first non-empty line; in it, the first quoted span (`"..."`, curly double quotes, `` `...` ``, `**...**`, `'...'`) if there is one, else the text after the last colon followed by a space; then without the punctuation at both ends. A single quote counts only outside a word. It fits a model that answers with a sentence around the word; `trim` fits a model that follows the prompt, and is what the models of the board use.
+   - `str.WordParser@1` differs in `extract` only: it cuts an answer that is one word with a colon or quotes (`12:30` gives `30`, `ROCK'N'ROLL` gives `N`).
 5. `clean` is true when the answer, without the surrounding white space, is one non-empty token without quotes or punctuation at its ends. The rate of false values over a dataset is the rate of answers that did not follow the prompt.
    `clean` does not say that the answer is complete: it is about the format of the answer, and a sentence cut in the middle can be one clean line. `vlm.External@2` gives the same answers as `@1` and `cut`, true for an answer that reached `max_new_tokens` before an end token or its stop string. A cut answer can still parse: "The person looks to be about 35", cut after the 3, gives the age 3. Publish it as the graph output `text:cut` (`"text:cut": "generate:cut"`) and the evaluator writes `"cut": true` in the record of the sample, gives the number of cut answers per dataset under `cut` in `metrics.json`, and prints it when it is not 0. The scores do not change. A high count means that `max_new_tokens` is too low for the model. A model whose generation configuration forces an end token at the limit (Florence-2) is cut whenever it reaches the limit.
 6. `vlm.YesNoScore` scores a multi-label task without generation: each image is asked every question of `questions` (one conversation per pair, through the chat template), the model is run once on each conversation, and the score of a class is `sigmoid(log P(yes) - log P(no))` at the first answer token, each side summing its spellings that are one token (`Yes`, `yes`, ...). A ranking metric such as AUROC needs such a score; a generated yes or no gives only two values. `image_size` resizes each image to a square first, which bounds the image tokens of models with a dynamic resolution. The chest X-ray pack gives its questions (`tysirai.packs.cxr.vlm.yesno_questions`, prompt `cxr_yesno_v1`).

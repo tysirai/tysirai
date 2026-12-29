@@ -122,8 +122,9 @@ were trained on WIDER FACE train (CC BY-NC-ND 4.0).
    suppression (overlap in inclusive pixels for RetinaFace and CenterFace; for Ultra-Light, on
    boxes relative to the image with 1e-5 added to the union, the `candidates` best boxes, 200 by default as in the repository's demo; its WIDER FACE
    evaluation uses `candidates` 800, `top_k` 400 and `score_threshold` 0.1).
-2. `face.UltraLight@1` gives zeros for the landmarks, so its output does not feed
-   `face.Align5@2`.
+2. `face.UltraLight@1` gives zeros for the landmarks, so its output does not feed `face.Align5`: a
+   stack accepts it, and `face.Align5` (`@1` and `@2`) then stops at the first found face, since a
+   face with five equal landmarks has no crop.
 3. The RetinaFace file is a release asset, which has no commit; TysirAI mirrors it unchanged
    at `tysirai/RetinaFace-MobileNet0.25-ONNX` on the Hub.
 

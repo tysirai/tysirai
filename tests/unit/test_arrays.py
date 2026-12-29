@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,7 @@ from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, Text
-from tysirai.data.arrays import ArrayError, read_array
+from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array
 from tysirai.data.loaders import DataNotFoundError, SplitSource, read_split, register_labels
 from tysirai.eval.evaluator import EvaluationError, evaluate
 from tysirai.eval.protocol import Protocol
@@ -299,7 +300,7 @@ def test_training_reads_the_arrays_of_the_evaluation(
     assert all(any(torch.equal(x, f) for f in files) for t in SEEN for x in t)
     from datasets import Dataset
 
-    from tysirai.check import check_training
+    from tysirai.check import check_evaluation, check_training
 
     # rows given in code: with a sample_id they hold the stored values of the card, also in
     # torch format; without one they are fed as they are, and the validation still reads the card
@@ -332,8 +333,74 @@ def test_training_reads_the_arrays_of_the_evaluation(
         with pytest.raises(TrainingError, match=match):
             train(wrong, tmp_path / "refused", device="cpu")
         assert not (tmp_path / "refused").exists()
+    # another meaning of the values is refused by an evaluation, its check and a probe (#931)
+    record = json.loads((out / "training.json").read_text(encoding="utf-8"))
+    assert record["arrays"] == {"depth": {"unit": "m", "missing": 0.0}}
+    store = RunStore(tmp_path / "runs")
+    for name, spec, match in (
+        ("Same", {**DEPTH, "scale": 1.0}, None),
+        ("Millimetre", {**DEPTH, "scale": 1.0, "unit": "mm"}, r"lab/Millimetre@v1: .*unit 'm'"),
+        ("Missing", {**DEPTH, "missing": 9}, r"lab/Missing@v1: .*\(lab/Depth@v1\): missing value"),
+        ("Unsaid", {k: v for k, v in DEPTH.items() if k != "unit"}, None),
+    ):
+        data["name"], data["samples"]["arrays"] = f"lab/{name}", {"depth": spec}
+        other = DatasetCard.parse(data)
+        other.save(tmp_path / "catalog" / name)
+        place = Path(shutil.copytree(root, tmp_path / name))
+        registry.update(scan([place], [other], registry), [place])
+        registry.save()
+        plan = protocol.model_copy(update={"datasets": [
+            protocol.datasets[0].model_copy(update={"dataset": f"lab/{name}@v1"})]})  # fmt: skip
+        said_now: list[str] = []
+        where = {"media": "depth", "target": "label"}
+        if match is None:
+            run = evaluate(model, plan, device="cpu", store=store, progress=said_now.append)
+            meant = {"unit": spec.get("unit"), "missing": 0.0}
+            assert run.record["arrays"] == {
+                "D": {"depth": {"test": meant, "model": record["arrays"]["depth"]}}
+            }
+            warned = [s for s in said_now if "may differ from the training: unit 'm'" in s]
+            assert len(warned) == (name == "Unsaid"), said_now
+            continue
+        with pytest.raises(EvaluationError, match=match):
+            evaluate(model, plan, device="cpu", store=store)
+        with pytest.raises(EvaluationError, match=match):
+            split_features(model, "mean:features", f"lab/{name}@v1", "part", **where)
+        with monkeypatch.context() as patched:
+            patched.setattr("tysirai.eval.protocol.load_protocol", lambda ref, plan=plan: plan)
+            found_now = check_evaluation(f"file://{out}", "toy/depth@v1", device="cpu")
+        assert ("arrays", "fail") in {(c.area, c.status) for c in found_now}, found_now
+        assert not any(c.area == "one batch" and c.status == "ok" for c in found_now)
+    (out / "training.json").unlink()  # a model without the record still runs, with a note
+    said_now = []
+    evaluate(tysirai.load(f"file://{out}"), protocol, device="cpu", store=RunStore(tmp_path / "r2"),
+             progress=said_now.append)  # fmt: skip
+    assert any("no record of them" in s for s in said_now)
     data["name"], data["samples"]["arrays"] = "lab/Millimetres", {"depth": {**DEPTH, "scale": 1.0}}
     DatasetCard.parse(data).save(tmp_path / "catalog" / "Millimetres")
     mixed = {**fields["data"], "val": [{**split, "dataset": "lab/Millimetres@v1"}]}
     with pytest.raises(TrainingError, match=r"\['lab/Millimetres@v1'\] and lab/Depth@v1 do not"):
         train(Recipe.model_validate({**fields, "data": mixed}), tmp_path / "refused", device="cpu")
+
+
+@pytest.mark.parametrize(
+    ("trained", "tested", "wrong", "unknown"),
+    [
+        ({"scale": 0.001, "unit": "m"}, {"stored": "float32", "unit": "m"}, [], []),
+        ({"unit": "m"}, {"unit": "mm"}, ["unit 'm' in the training, 'mm' here"], []),
+        ({"unit": "m"}, {}, [], ["unit 'm' in the training, None here"]),
+        ({"missing": 0}, {"missing": 9}, ["missing value 0.0 in the training, 9.0 here"], []),
+        ({"missing": 0}, {}, [], ["missing value 0.0 in the training, None here"]),
+        ({"fields": {"x": "m", "i": None}}, {"fields": {"x": "m", "i": None}}, [], []),
+        ({"fields": {"x": "m", "i": None}}, {"fields": {"x": "cm", "i": None}},
+         ["unit of x 'm' in the training, 'cm' here"], []),
+        ({"fields": {"x": "m", "i": None}}, {"fields": {"x": "m", "r": None}}, [],
+         ["field 'i' in the training, 'r' here"]),
+    ],
+)  # fmt: skip
+def test_what_two_descriptions_of_an_array_say(
+    trained: dict[str, Any], tested: dict[str, Any], wrong: list[str], unknown: list[str]
+) -> None:
+    base = {"shape": [None, 2], "stored": "uint16"}
+    meant = [array_meaning(ArraySpec.model_validate({**base, **d})) for d in (trained, tested)]
+    assert compare_meanings(*json.loads(json.dumps(meant))) == (wrong, unknown)

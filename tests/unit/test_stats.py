@@ -220,3 +220,49 @@ def test_bootstrap_p_value_is_two_sided() -> None:
     assert _p_value(np.array([np.nan] + [1.0] * 99)) == pytest.approx(2 / 100)  # valid ones only
     assert _p_value(np.array([-1.0, 1.0] * 50)) == 1.0
     assert _p_value(np.array([np.nan, np.nan])) == 1.0
+
+
+def test_rows_are_drawn_one_by_one_or_by_whole_clusters() -> None:
+    from tysirai.eval.stats import row_resamples
+
+    one = list(row_resamples(5, None, 3, np.random.default_rng(0)))
+    rng = np.random.default_rng(0)
+    assert all(np.array_equal(r, rng.integers(0, 5, 5)) for r in one)  # the draws of before
+    clusters = np.array([1, 0, 1, 2, 0])
+    for rows in row_resamples(5, clusters, 50, np.random.default_rng(0)):
+        counts = np.bincount(rows, minlength=5)
+        assert counts[0] == counts[2] and counts[1] == counts[4]  # a cluster is drawn whole
+        assert counts[0] + counts[1] + counts[3] == 3
+    with pytest.raises(ValueError, match="one cluster number per sample"):
+        next(row_resamples(4, clusters, 1, np.random.default_rng(0)))
+
+
+def test_the_intervals_of_a_run_follow_the_clusters() -> None:
+    from tysirai.eval.metrics.classification import score_binary
+    from tysirai.eval.metrics.multiclass import score_multiclass
+    from tysirai.eval.metrics.multilabel import score_multilabel
+
+    rng = np.random.default_rng(0)
+    patient = np.repeat(np.arange(30), 12)
+    label = np.arange(30)[patient] % 2
+    right = (rng.random(30) < 0.8)[patient]  # a patient is right or wrong as a whole
+    pred = np.where(right, label, 1 - label)
+
+    def intervals(clusters: np.ndarray | None) -> list[tuple[float, float] | None]:
+        found = [
+            score_binary([*pred.tolist()], [*label.tolist()], metrics=["f1"], clusters=clusters),
+            score_multiclass(np.eye(2)[pred].tolist(), label.tolist(), k=2, metrics=["accuracy"],
+                             primary="accuracy", clusters=clusters),
+            score_multilabel(pred[:, None].tolist(), label[:, None].tolist(), names=["a"],
+                             metrics=["auroc_mean"], resamples=200, clusters=clusters),
+        ]  # fmt: skip
+        return [x.interval for x in found]
+
+    single, whole = intervals(None), intervals(patient)
+    for a, b in zip(single, whole, strict=True):
+        assert a is not None and b is not None
+        assert (b[1] - b[0]) / (a[1] - a[0]) == pytest.approx(12**0.5, rel=0.25)
+    for a, b in zip(single, intervals(np.arange(360)), strict=True):  # one sample per cluster
+        assert a is not None and b is not None
+        assert b[1] - b[0] == pytest.approx(a[1] - a[0], rel=0.15)
+    assert intervals(np.zeros(360, int)) == [None, None, None]  # one patient says nothing

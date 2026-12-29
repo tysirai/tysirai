@@ -41,7 +41,7 @@ from tysirai.packs.str.nodes.tokenizers import (
     SRNTokenizer,
 )
 from tysirai.packs.str.nodes.transformation import TPSModel
-from tysirai.packs.str.nodes.vlm import WordParser
+from tysirai.packs.str.nodes.vlm import WordParser, WordParser2
 
 register_taxonomy(files("tysirai.packs.str") / "taxonomy.yaml")
 register_blueprint(files("tysirai.packs.str") / "blueprints" / "text-str.yaml")
@@ -86,4 +86,5 @@ __all__ = [
     "TransformerEncoderv1",
     "VGGModel",
     "WordParser",
+    "WordParser2",
 ]

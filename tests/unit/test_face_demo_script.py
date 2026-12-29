@@ -244,11 +244,12 @@ def test_the_gallery_takes_the_largest_face_and_the_mean_per_person(tmp_path: Pa
     import numpy as np
     import torch
 
-    for person, photos in {"ann": ["1.png", "2.png"], "bob": ["1.png", "notes.txt"]}.items():
+    for person, photos in {"anë": ["1.png", "2.png"], "bob": ["1.png", "notes.txt"]}.items():
         (tmp_path / person).mkdir()
         for i, name in enumerate(photos):
             if name.endswith(".png"):
-                cv2.imwrite(str(tmp_path / person / name), np.full((4, 4, 3), i, np.uint8))
+                _, data = cv2.imencode(".png", np.full((4, 4, 3), i, np.uint8))
+                (tmp_path / person / name).write_bytes(data.tobytes())
             else:
                 (tmp_path / person / name).write_text("not a photo")
     (tmp_path / "empty").mkdir()
@@ -259,8 +260,11 @@ def test_the_gallery_takes_the_largest_face_and_the_mean_per_person(tmp_path: Pa
         return {"boxes": boxes, "embedding": torch.tensor([[9.0, 9.0], [v, 1.0]])}
 
     names, means = pack.load_gallery(stack, tmp_path, "cpu")
-    assert names == ["ann", "bob"]
+    assert names == ["anë", "bob"]
     assert torch.equal(means, torch.tensor([[0.5, 1.0], [0.0, 1.0]]))
+    (tmp_path / "bob" / "2.jpg").touch()
+    with pytest.raises(SystemExit, match="cannot read this photo"):
+        pack.load_gallery(stack, tmp_path, "cpu")
 
     with pytest.raises(SystemExit, match="no face"):
         pack.load_gallery(stack, tmp_path / "empty", "cpu")

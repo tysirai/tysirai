@@ -9,7 +9,8 @@
   the metrics are unavailable.
 - `f1_interval`: 95% percentile bootstrap of F1, 2,000 resamples, NumPy `default_rng(0)`.
   Resampling the samples with replacement draws the four counts from a multinomial over the
-  cells of the confusion table, so the interval is drawn from the counts directly.
+  cells of the confusion table, so the interval is drawn from the counts directly. With clusters
+  (the images of one patient) whole clusters are drawn, and their counts are summed.
 - `multiclass_metrics`, for more than two classes: `accuracy` and `f1_macro`, the mean F1 over
   the classes that are a label or a prediction (as scikit-learn `f1_score(average="macro")`).
 
@@ -72,12 +73,22 @@ def binary_metrics(counts: dict[str, int]) -> dict[str, float]:
     }
 
 
-def _f1_interval(counts: dict[str, int]) -> tuple[float, float] | None:
-    n = counts["n"]
-    if n == 0:
+def _f1_interval(
+    pred: np.ndarray, true: np.ndarray, clusters: np.ndarray | None
+) -> tuple[float, float] | None:
+    n = len(true)
+    if n == 0 or (clusters is not None and np.unique(clusters).size < 2):
         return None
-    cells = np.array([counts["tp"], counts["fp"], counts["tn"], counts["fn"]]) / n
-    tp, fp, _, fn = np.random.default_rng(0).multinomial(n, cells, size=BOOTSTRAP).T
+    rng = np.random.default_rng(0)
+    if clusters is None:
+        counts = binary_counts(pred, true)
+        cells = np.array([counts["tp"], counts["fp"], counts["tn"], counts["fn"]]) / n
+        tp, fp, _, fn = rng.multinomial(n, cells, size=BOOTSTRAP).T
+    else:
+        k = int(clusters.max()) + 1
+        draws = rng.multinomial(k, np.full(k, 1 / k), size=BOOTSTRAP)
+        cells = [(pred == 1) & (true == 1), (pred == 1) & (true == 0), (pred == 0) & (true == 1)]
+        tp, fp, fn = (draws @ np.bincount(clusters[c], minlength=k) for c in cells)
     denominator = 2 * tp + fp + fn
     f1 = np.divide(2 * tp, denominator, out=np.zeros(BOOTSTRAP), where=denominator > 0)
     low, high = np.percentile(f1, [2.5, 97.5])
@@ -121,16 +132,20 @@ def score_binary(
     metrics: list[str],
     by: list[str] | None = None,
     names: Mapping[str, str] | None = None,
+    clusters: np.ndarray | None = None,
 ) -> BinaryScores:
     """Score one dataset: `predictions[i]` 0 or 1 (`None` when the model gave none), `labels[i]`
     0 or 1, and `by[i]` the value of the `by` layer of sample `i`, needed by `f1_macro_by`. The
     samples are grouped by that value; `names` gives the name shown for a value, and two values
-    may not be shown under one name."""
+    may not be shown under one name. With `clusters`, the cluster number of each sample, the
+    interval draws whole clusters; one cluster gives no interval."""
     if "f1_macro_by" in metrics and by is None:
         raise ValueError("f1_macro_by needs the values of the `by` layer")
-    sizes = {len(predictions), len(labels), *([len(by)] if by is not None else [])}
+    sizes = {len(x) for x in (predictions, labels, by, clusters) if x is not None}
     if len(sizes) > 1:
-        raise ValueError(f"predictions, labels and by have different lengths: {sorted(sizes)}")
+        raise ValueError(
+            f"predictions, labels, by and clusters have different lengths: {sorted(sizes)}"
+        )
     kept = [i for i, p in enumerate(predictions) if p is not None]
     given = [*labels, *(p for p in predictions if p is not None)]
     bad = sorted({repr(v) for v in given if v not in (0, 1)})
@@ -166,6 +181,6 @@ def score_binary(
         failures=len(predictions) - len(kept),
         counts=counts,
         values=scored,
-        interval=_f1_interval(counts) if kept else None,
+        interval=_f1_interval(pred, true, clusters) if kept else None,
         by=per,
     )

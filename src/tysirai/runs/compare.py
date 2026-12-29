@@ -96,6 +96,7 @@ def _value(run: Run, protocol: Protocol, averaged: list[str], metric: str) -> fl
 
 def _cluster_index(protocol: Protocol, averaged: list[str], run: Run) -> list[Any] | None:
     """Per averaged dataset, the cluster index of each sample in sample id order, or None."""
+    from tysirai.eval.stats import cluster_index
     from tysirai.runs.leaderboard.build import dataset_card
 
     out: list[Any] = []
@@ -107,10 +108,9 @@ def _cluster_index(protocol: Protocol, averaged: list[str], run: Run) -> list[An
             continue
         ids = sorted(str(r["sample_id"]) for r in run.predictions(name))
         try:
-            found = [cluster.of(i) for i in ids]
+            out.append(cluster_index(cluster, ids))
         except ValueError as exc:
             raise CompareError([f"{name}: {exc}"]) from None
-        out.append(np.unique(found, return_inverse=True)[1])
     return out if any(c is not None for c in out) else None
 
 

@@ -20,9 +20,11 @@ from __future__ import annotations
 
 import os
 import tempfile
+import warnings
 import zipfile
 from collections.abc import Iterable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +46,8 @@ class SplitFeatures:
     """True when read from the cache, False when computed by this call."""
     source: str = ""
     """The resolved dataset, `name@version` of its card."""
+    meaning: dict[str, Any] | None = None
+    """What the values of an array mean (`tysirai.data.arrays.array_meaning`)."""
 
 
 def feature_key(identity: dict[str, str], output: str, data: dict[str, Any]) -> str:
@@ -184,10 +188,10 @@ def split_features(
     from torchvision.transforms.functional import pil_to_tensor
 
     from tysirai.catalog.scanner import Registry
-    from tysirai.data.arrays import read_array
+    from tysirai.data.arrays import array_meaning, read_array
     from tysirai.data.images import rgb
     from tysirai.data.loaders import read_split, resolve_split
-    from tysirai.eval.evaluator import _run_prefix, model_identity
+    from tysirai.eval.evaluator import _run_prefix, check_arrays, model_identity
     from tysirai.hosts.config import cache_dir
     from tysirai.runs.store import canonical_hash
 
@@ -204,6 +208,12 @@ def split_features(
         "media": media,
         "target": target,
     }
+    source_name = f"{source.card.name}@{source.card.version}"
+    array = source.card.samples.arrays.get(media)
+    meaning = None
+    if array is not None:
+        check_arrays(model, source_name, media, array, partial(warnings.warn, stacklevel=2))
+        meaning = array_meaning(array)
     rows = read_split(source, registry)  # checks the copy, even when the features are cached
     for column in (media, target):
         if column not in rows.column_names:
@@ -221,12 +231,10 @@ def split_features(
         }
         before.to(device).eval()
     key = feature_key(identity, output, data_id)
-    source_name = f"{source.card.name}@{source.card.version}"
     path = cache_dir() / "features" / f"{key}.npz"
     if (features := _cached(path, ids)) is not None:
-        return SplitFeatures(ids, features, targets, key, True, source_name)
+        return SplitFeatures(ids, features, targets, key, True, source_name, meaning)
     runner.to(device).eval()
-    array = source.card.samples.arrays.get(media)
     chunks = []
     with torch.inference_mode():
         for start in range(0, len(rows), batch_size):
@@ -246,7 +254,7 @@ def split_features(
                 block[~np.asarray(flags)] = np.nan
             chunks.append(block)
     found = SplitFeatures(
-        ids, np.concatenate(chunks).astype(np.float32), targets, key, False, source_name
+        ids, np.concatenate(chunks).astype(np.float32), targets, key, False, source_name, meaning
     )
     _keep(path, ids, found.features)
     return found

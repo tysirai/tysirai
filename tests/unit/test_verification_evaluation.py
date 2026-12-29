@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 import torch
 import yaml
+from safetensors.torch import load_file
 
 from tysirai.catalog.cards import DatasetCard
 from tysirai.catalog.scanner import Registry, scan
@@ -718,3 +719,26 @@ def test_train_pairs(env: dict[str, Any], tmp_path: Path) -> None:
     (tmp_path / "bad.yaml").write_text(yaml.safe_dump(recipe), encoding="utf-8")
     with pytest.raises(ValueError, match="SHA-256"):
         train_pairs(tmp_path / "bad.yaml", tmp_path / "three", catalogs=env["catalogs"])
+
+    # recipe.json is the recipe as it was run: training from it gives the same model (#947)
+    other = train_pairs(tmp_path / "r.yaml", tmp_path / "seven", catalogs=env["catalogs"], seed=7)
+    kept = json.loads((tmp_path / "seven" / "recipe.json").read_text(encoding="utf-8"))
+    assert kept["seed"] == 7
+    record = json.loads((tmp_path / "seven" / "train.json").read_text(encoding="utf-8"))
+    assert record["embeddings"] == {"device": "cpu"} and record["seed"] == 7
+    kept["model"] = str(tmp_path / "head.json")
+    (tmp_path / "seven.yaml").write_text(yaml.safe_dump(kept), encoding="utf-8")
+    again = train_pairs(tmp_path / "seven.yaml", tmp_path / "again", catalogs=env["catalogs"])
+    weights = [load_file(str(f / "model.safetensors")) for f in (first, other, again)]
+    assert all(torch.equal(v, weights[2][k]) for k, v in weights[1].items())
+    assert any(not torch.equal(v, weights[1][k]) for k, v in weights[0].items())
+
+    # slots fill a graph file only, and only the slots that it has
+    slots = {"speaker": "lab/This-Does-Not-Exist@v9"}
+    for model, match in ((f"file://{first}", "slots .* is not one"), ("head.json", "speaker")):
+        recipe = yaml.safe_load((tmp_path / "r.yaml").read_text(encoding="utf-8"))
+        (tmp_path / "slots.yaml").write_text(yaml.safe_dump({**recipe, "model": model}), "utf-8")
+        with pytest.raises(ValueError, match=match):
+            train_pairs(tmp_path / "slots.yaml", tmp_path / "four", slots=slots,
+                        catalogs=env["catalogs"])  # fmt: skip
+        assert not (tmp_path / "four").exists()

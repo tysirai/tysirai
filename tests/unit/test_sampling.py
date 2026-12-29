@@ -84,6 +84,28 @@ class Two(Node):
         return {**found, "out": found["same"]} if "out" in self.wanted else found
 
 
+LINE: list[torch.dtype] = []
+"""The dtypes that the network `samplingtest.Line@1` gave."""
+
+
+@register_node("samplingtest.Line@1")
+class Line(Node):
+    """A network with a linear layer, which autocast runs in half precision."""
+
+    inputs = {"x": Tensor("B", ELLIPSIS), "t": Tensor("B")}  # noqa: RUF012
+    outputs: dict[str, Port] = {"out": Tensor("B", ELLIPSIS, semantic="features")}  # noqa: RUF012
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.line = torch.nn.Linear(3, 3)
+        torch.nn.init.eye_(self.line.weight)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        found = self.line(inputs["x"]) * 0.3
+        LINE.append(found.dtype)
+        return {"out": found}
+
+
 @register_node("samplingtest.Unit@1")
 class Unit(Node):
     """[-1, 1] to [0, 255], or its inverse."""
@@ -255,6 +277,44 @@ def test_an_optional_port_that_no_output_reads(tmp_path: Path) -> None:
     assert values(tmp_path / "out").shape == (2, 2, 3)
 
 
+@pytest.mark.parametrize("objective", [FLOW, DDPM])
+def test_half_precision_is_that_of_the_network_only(
+    tmp_path: Path, objective: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from diffusers import DDPMScheduler, FlowMatchEulerDiscreteScheduler
+
+    model = saved(tmp_path / "model", objective, "samplingtest.Line@1", shape=(4, 3))
+    solver: Any = DDPMScheduler if objective is DDPM else FlowMatchEulerDiscreteScheduler
+    step, seen = solver.step, []
+
+    def watched(self: Any, given: torch.Tensor, t: Any, x: torch.Tensor, **more: Any) -> Any:
+        seen.append((given.dtype, x.dtype))
+        return step(self, given, t, x, **more)
+
+    monkeypatch.setattr(solver, "step", watched)
+    LINE.clear()
+    given: dict[str, Any] = {"n": 6, "steps": 9, "device": "cpu"}
+    sample(model, tmp_path / "full", **given)
+    assert set(LINE) == {torch.float32}
+    LINE.clear()
+    sample(model, tmp_path / "half", precision="bf16", **given)
+    assert set(LINE) == {torch.bfloat16}  # the network ran in it, the solver did not
+    assert set(seen) == {(torch.float32, torch.float32)}
+    full, half = values(tmp_path / "full"), values(tmp_path / "half")
+    assert not np.array_equal(full, half)
+    np.testing.assert_allclose(half, full, atol=0.02 * full.std())
+    said = [json.loads((tmp_path / d / "sample.json").read_text(encoding="utf-8"))["precision"]
+            for d in ("full", "half")]  # fmt: skip
+    assert [p["autocast"] for p in said] == [None, "bfloat16"]
+    assert [p["dtype"] for p in said] == [["float32"], ["float32"]]
+    with pytest.raises(SamplingError, match="another precision"):
+        sample(model, tmp_path / "half", resume=True, **given)
+    for precision, match in (("fp16", "needs a GPU"), ("float16", "expected one of no, fp16")):
+        with pytest.raises(ValueError, match=match):
+            sample(model, tmp_path / "refused", precision=precision, **given)
+    assert not (tmp_path / "refused").exists()
+
+
 def test_a_call_cut_off_in_its_first_write(tmp_path: Path) -> None:
     (tmp_path / "out").mkdir()
     (tmp_path / "out" / "sample.json.tmp").write_text("{", encoding="utf-8")
@@ -297,4 +357,6 @@ def test_the_command(tmp_path: Path) -> None:
     assert json.loads(result.output)["done"] == 1
     assert CliRunner().invoke(app, [*given, "--shard", "2"]).exit_code == 2
     assert CliRunner().invoke(app, [*given, "--steps", "0"]).exit_code == 2
+    result = CliRunner().invoke(app, [*given, "--precision", "fp16"])
+    assert result.exit_code == 2 and "needs a GPU" in result.output
     assert CliRunner().invoke(app, [*given, "--shard", "2/2"]).exit_code == 1  # without --resume

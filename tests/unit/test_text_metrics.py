@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import unicodedata
 from pathlib import Path
 
 import pytest
 
 from tysirai.eval.metrics.text import normalize, one_minus_ned, score_texts
+from tysirai.eval.metrics.vqa import score_answers
 
 pytest.importorskip("rapidfuzz")
 
@@ -43,3 +45,21 @@ def test_score_errors() -> None:
         score_texts(["a"], ["a", "b"])
     with pytest.raises(ValueError, match="no sample"):
         score_texts([], [])
+
+
+@pytest.mark.parametrize("word", ["café", "Zürich", "Tiếng Việt", "한국어", "أحمد"])
+@pytest.mark.parametrize("forms", [("NFC", "NFD"), ("NFD", "NFC")])
+def test_the_unicode_form_of_a_word_does_not_matter(word: str, forms: tuple[str, str]) -> None:
+    answer, label = (unicodedata.normalize(f, word) for f in forms)
+    assert answer != label
+    found = score_texts([answer], [label], keep=None)
+    assert found.word_accuracy == 1.0 and found.one_minus_ned == 1.0
+    assert normalize(answer) == normalize(label)
+    assert score_answers([answer], [label], metrics=["exact_match"]).values["exact_match"] == 1.0
+
+
+def test_a_keep_that_removes_every_label_is_refused() -> None:
+    with pytest.raises(ValueError, match=r"keep: 'a-z0-9' removes every character of all 2"):
+        score_texts(["سارة", "x"], ["أحمد", "..."])
+    assert score_texts(["", "x"], ["...", "!"]).word_accuracy == 0.5  # punctuation only: as before
+    assert score_texts(["b", ""], ["b", "أحمد"]).word_accuracy == 1.0  # some labels only

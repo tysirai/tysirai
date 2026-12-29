@@ -26,6 +26,7 @@ import torch
 
 from tysirai.core.compose import SEP
 from tysirai.core.schema.graph import load_document
+from tysirai.packs.face.nodes import file_bytes
 from tysirai.runtime.pipeline import RunContext, register_command, register_sink
 from tysirai.runtime.sinks import JSONL, VideoWriter, VideoWriter2, annotate
 
@@ -61,7 +62,8 @@ def load_gallery(stack: Any, folder: Path, device: str) -> tuple[list[str], torc
         for photo in sorted(person.iterdir()):
             if photo.suffix.lower() not in PHOTOS:
                 continue
-            bgr = cv2.imread(str(photo))
+            data = file_bytes(photo)
+            bgr = cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
             if bgr is None:  # refused, so the gallery in use stays as it is
                 raise SystemExit(f"{photo}: cannot read this photo")
             image = torch.from_numpy(bgr[..., ::-1].copy()).permute(2, 0, 1)[None]
