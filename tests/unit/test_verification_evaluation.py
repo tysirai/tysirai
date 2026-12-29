@@ -16,7 +16,7 @@ import torch
 import yaml
 from safetensors.torch import load_file
 
-from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.cards import Cluster, DatasetCard
 from tysirai.catalog.scanner import Registry, scan
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
@@ -24,8 +24,16 @@ from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.data.audio import decode_audio
 from tysirai.eval.evaluator import EvaluationError, evaluate
-from tysirai.eval.metrics.verification import eer, eer_interval, eer_roc, score_trials, tar_at_far
+from tysirai.eval.metrics.verification import (
+    eer,
+    eer_interval,
+    eer_interval_clusters,
+    eer_roc,
+    score_trials,
+    tar_at_far,
+)
 from tysirai.eval.protocol import Protocol, ProtocolError
+from tysirai.eval.scorers import score_records
 from tysirai.hosts.integrity import sha256_file
 from tysirai.packs.voice import kinship as kinship
 from tysirai.packs.voice.speakers import EMBEDDING
@@ -90,6 +98,56 @@ def test_eer_interval_is_reproducible_and_contains_the_eer() -> None:
     low, high = eer_interval(pos, neg, n=200)
     assert (low, high) == eer_interval(pos, neg, n=200)
     assert low <= eer(pos, neg) <= high
+
+
+def _speakers(rng: np.random.Generator, speakers: int, clips: int) -> tuple[np.ndarray, ...]:
+    """A balanced list over simulated speakers: score, label and the two speakers of a trial."""
+    hard = rng.uniform(0.6, 1.4, (speakers, 1, 1))
+    x = rng.normal(size=(speakers, 1, 12)) + 1.15 * hard * rng.normal(size=(speakers, clips, 12))
+    flat = (x / np.linalg.norm(x, axis=2, keepdims=True)).reshape(-1, 12)
+    who = np.repeat(np.arange(speakers), clips)
+    i, j = np.triu_indices(len(who), 1)
+    same = np.flatnonzero(who[i] == who[j])
+    other = rng.choice(np.flatnonzero(who[i] != who[j]), len(same), replace=False)
+    i, j = np.r_[i[same], i[other]], np.r_[j[same], j[other]]
+    trials = np.stack([who[i], who[j]], axis=1)
+    return (flat[i] * flat[j]).sum(1), (who[i] == who[j]).astype(int), trials
+
+
+def test_the_interval_of_whole_speakers_holds_the_true_eer() -> None:
+    rng = np.random.default_rng(0)
+    score, label, _ = _speakers(rng, 1000, 10)
+    true = eer(score[label == 1], score[label == 0])
+    trials_hold = speakers_hold = 0
+    for _ in range(40):
+        score, label, who = _speakers(rng, 40, 10)
+        low, high = eer_interval(score[label == 1], score[label == 0], n=100)
+        trials_hold += low <= true <= high
+        found, left_out = eer_interval_clusters(score, label, who, n=200)
+        assert found is not None and left_out == 0
+        speakers_hold += found[0] <= true <= found[1]
+    assert trials_hold <= 32 and speakers_hold >= 34  # of 40; 95% is 38
+
+
+def test_speakers_of_one_trial_each_give_nearly_the_interval_of_the_trials() -> None:
+    rng = np.random.default_rng(0)
+    label = np.repeat([1, 0], 600)
+    score = rng.normal(size=1200) + label
+    who = np.arange(1200)
+    low, high = eer_interval(score[label == 1], score[label == 0])
+    found, _ = eer_interval_clusters(score, label, np.stack([who, who], axis=1))
+    assert found == pytest.approx((low, high), abs=0.006)
+
+
+def test_the_resamples_without_a_kind_of_trial_are_left_out_and_counted() -> None:
+    who = np.array([[0, 0], [1, 1], [0, 1]])  # the negative needs both speakers
+    found = score_trials([0.9, 0.8, 0.1], [1, 1, 0], metrics=["eer"], clusters=who)
+    assert found.interval == (0.0, 0.0)
+    assert 800 < found.left_out < 1200  # half of the draws of two speakers hold one only
+    alone = score_trials([0.9, 0.1], [1, 0], metrics=["eer"], clusters=np.zeros((2, 2), int))
+    assert alone.interval is None  # one speaker
+    with pytest.raises(ValueError, match="two cluster numbers per trial"):
+        score_trials([0.9, 0.1], [1, 0], metrics=["eer"], clusters=np.zeros(2, int))
 
 
 def test_tar_at_far_takes_the_negative_of_its_rank_from_the_top() -> None:
@@ -298,12 +356,18 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     scores = run.metrics["datasets"]["kin"]
     assert scores["eer"] == 0.0 and scores["tar@far10"] == 1.0
     assert (scores["positives"], scores["negatives"], scores["failures"]) == (2, 3, 0)
-    assert scores["eer_interval"] == [0.0, 0.0]
+    assert scores["eer_interval"] == [0.0, 0.0] and scores["resample_unit"] == "trial"
     rows = [
         json.loads(x) for x in (run.path / "predictions" / "kin.jsonl").read_text().splitlines()
     ]
     assert rows[0]["left"] == "A/first" and rows[0]["samples"] == ["test/0", "test/1"]
     assert rows[0]["prediction"] == pytest.approx(1.0, abs=0.01) and rows[2]["label"] == 0
+    # with a speaker in the card, a trial has the speakers of its two samples
+    speaker = Cluster(unit="speaker", pattern="([0-9]+)$")
+    drawn, _ = score_records(protocol, protocol.datasets[0], rows, cluster=speaker)
+    found = drawn.as_dict()
+    people = {i for r in rows for i in r["samples"]}
+    assert (found["resample_unit"], found["clusters"]) == ("speaker", len(people))
     again = evaluate(
         GraphModel(MODEL), protocol, device="cpu", store=env["store"], catalogs=env["catalogs"]
     )

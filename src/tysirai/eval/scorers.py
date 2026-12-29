@@ -43,7 +43,8 @@ __all__ = ["SCORERS", "PackScores", "RecordFile", "Scorer", "count_records", "sc
 Records = Collection[dict[str, Any]]
 """The records of one dataset: a list, or a `RecordFile`."""
 Clusters = np.ndarray | None
-"""The cluster number of each record, or None: the samples are drawn one by one."""
+"""The cluster number of each record (of the two samples of a trial), or None: the samples are drawn
+one by one."""
 
 
 def count_records(path: Path) -> int:
@@ -123,8 +124,8 @@ def _detection(p: Protocol, e: DatasetEntry, r: Records) -> Any:
     return p.score_detections(_column(r, "prediction"), _column(r, "label"), subsets)
 
 
-def _verification(p: Protocol, e: DatasetEntry, r: Records) -> Any:
-    return p.score_trials(_column(r, "prediction"), _column(r, "label"))
+def _verification(p: Protocol, e: DatasetEntry, r: Records, clusters: Clusters = None) -> Any:
+    return p.score_trials(_column(r, "prediction"), _column(r, "label"), clusters)
 
 
 def _segmentation(p: Protocol, e: DatasetEntry, r: Records) -> Any:
@@ -145,6 +146,11 @@ def _of_total(scores: Any, records: Records) -> str:
     return f"{scores.n} of {scores.total} scored"
 
 
+def _of_trials(scores: Any, records: Records) -> str:
+    left = f"; {scores.left_out} resamples left out of the interval" if scores.left_out else ""
+    return f"{scores.n} of {len(records)} trials{left}"
+
+
 SCORERS: dict[str, Scorer] = {
     s.family: s
     for s in (
@@ -154,7 +160,7 @@ SCORERS: dict[str, Scorer] = {
         Scorer("multilabel", _multilabel, _of_total, interval=True),
         Scorer("multiclass", _multiclass, _of_total, interval=True),
         Scorer("detection", _detection, lambda s, r: f"{s.n} images"),
-        Scorer("verification", _verification, lambda s, r: f"{s.n} of {len(r)} trials"),
+        Scorer("verification", _verification, _of_trials, interval=True),
         Scorer("segmentation", _segmentation, lambda s, r: f"{s.n} images"),
         Scorer("vqa", _vqa, lambda s, r: f"{s.n} questions"),
         Scorer(
@@ -171,7 +177,7 @@ SCORERS: dict[str, Scorer] = {
 @dataclass(frozen=True)
 class Drawn:
     """Scores with a bootstrap interval, and what a resample draws: the unit of the dataset card
-    (`patient`) with the number of clusters, or `sample`."""
+    (`patient`) with the number of clusters, or `sample` (`trial` for a verification protocol)."""
 
     scores: Any
     unit: str
@@ -237,9 +243,13 @@ def _clusters(
             cluster = find_card(entry.dataset).card.cluster
         except LookupError as exc:  # without the card, the unit of the interval is unknown
             raise ValueError(f"{entry.name}: {exc}") from exc
+    trials = entry.trials is not None
     if cluster is None:
-        return "sample", None
+        return "trial" if trials else "sample", None
     try:
+        if trials:
+            both = [i for pair in _column(records, "samples") for i in pair]
+            return cluster.unit, cluster_index(cluster, both).reshape(-1, 2)
         return cluster.unit, cluster_index(cluster, _column(records, "sample_id"))
     except ValueError as exc:
         raise ValueError(f"{entry.name}: {exc}") from None

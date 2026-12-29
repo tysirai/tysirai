@@ -243,6 +243,18 @@ first trials (`tysirai.eval.metrics.verification`):
 | `eer_roc` | The same over the operating points of scikit-learn `roc_curve` (`drop_intermediate=True`), which can differ from `eer` in the third decimal. |
 | `tar@far<x>` | The share of positives at or above the negative of rank `floor(x% * n)` from the top, counted from 0, as in the evaluation code it is ported from; `tar@far1` is TAR at FAR 1%. Without ties, `floor(x% * n) + 1` negatives are at or above the threshold, slightly more than `x%` (10 of 901 at 1%). |
 
+**Lists with many trials per speaker.** This interval takes the trials as independent. When a speaker
+or a face is in many trials, as in the usual lists of all pairs or of 40 speakers with thousands of
+trials, it is too narrow: in simulations, the 95% interval held the true EER in 57% to 76% of the
+test sets (#934). Name the speaker of a clip as `cluster` in the dataset card, or in its `clusters.tsv`
+([dataset cards](dataset-cards.md), Section 8). The interval then draws whole speakers: when `a` is
+drawn `w_a` times, a trial between `a` and `b` counts `w_a * w_b` times and a trial inside `a` counts
+`w_a` times. A resample without a positive or a negative trial is left out, and the log says how many
+were. `metrics.json` has the unit and the number of speakers (`resample_unit`, `clusters`; `trial`
+without a cluster).
+A sample has one cluster, so a card whose samples hold clips of two speakers cannot name both. When
+each speaker is in a few trials only, as in a kinship list, the first interval is close to right.
+
 The definitions are those of the evaluation code they are ported from (`evaluate.py`,
 `tar_at_far.py`, MIT, see NOTICE), so its numbers are reproduced to the last digit. Hand-computed cases are in
 `tests/unit/test_verification_evaluation.py`.

@@ -17,7 +17,10 @@ chosen false acceptance rate) still accepts the failed trials.
   `roc_curve` (collinear points dropped, as `drop_intermediate=True`), every trial counted
   (`compute_eer` of the ported code). It can differ from `eer` in the third decimal.
 - EER interval: percentile bootstrap, 2,000 resamples, positives and negatives resampled
-  independently with replacement at their own sizes, NumPy `RandomState(0)`; 95%.
+  independently with replacement at their own sizes, NumPy `RandomState(0)`; 95%. This takes the
+  trials as independent. With clusters (the speaker of each clip) whole clusters are drawn, NumPy
+  `default_rng(0)`: when `a` is drawn `w_a` times, a trial between the clusters `a` and `b` counts
+  `w_a * w_b` times and a trial inside `a` counts `w_a` times (`eer_interval_clusters`).
 - TAR@FAR=x%: the share of positives at or above the negative of rank `floor(x% * n)`
   from the top (`tar_at_far.py` of the ported code).
 
@@ -36,7 +39,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-__all__ = ["VerificationScores", "eer", "eer_interval", "eer_roc", "score_trials", "tar_at_far"]
+__all__ = ["VerificationScores", "eer", "eer_interval", "eer_interval_clusters", "eer_roc",
+           "score_trials", "tar_at_far"]  # fmt: skip
 
 TAR = re.compile(r"^tar@far([1-9][0-9]?)$")
 """`tar@far1`: TAR at a FAR of 1%."""
@@ -97,6 +101,37 @@ def eer_interval(
     return float(low), float(high)
 
 
+def eer_interval_clusters(
+    scores: np.ndarray, labels: np.ndarray, clusters: np.ndarray, *, n: int = BOOTSTRAP
+) -> tuple[tuple[float, float] | None, int]:
+    """95% percentile bootstrap interval of the EER with whole clusters drawn, and the resamples
+    left out because they have no positive or no negative trial. `clusters` holds the cluster
+    numbers of the two clips of each trial, `(trials, 2)`; one cluster gives no interval."""
+    k = int(clusters.max()) + 1 if len(clusters) else 0
+    if np.unique(clusters).size < 2:
+        return None, 0
+    # the scores are sorted once: a resample changes only how often each trial counts
+    thresholds, place = np.unique(np.asarray(scores, dtype=np.float64), return_inverse=True)
+    a, b = clusters.T
+    same, pos = a == b, np.asarray(labels) == 1
+    rng = np.random.default_rng(0)
+    values = []
+    for _ in range(n):
+        drawn = rng.multinomial(k, np.full(k, 1 / k))
+        weight = np.where(same, drawn[a], drawn[a] * drawn[b])
+        p, q = (np.bincount(place[s], weight[s], len(thresholds)) for s in (pos, ~pos))
+        if p.sum() == 0 or q.sum() == 0:
+            continue
+        frr = (np.cumsum(p) - p) / p.sum()
+        far = (q.sum() - (np.cumsum(q) - q)) / q.sum()
+        i = int(np.argmin(np.abs(far - frr)))
+        values.append((far[i] + frr[i]) / 2)
+    if not values:
+        return None, n
+    low, high = np.percentile(values, [2.5, 97.5])
+    return (float(low), float(high)), n - len(values)
+
+
 def tar_at_far(positives: np.ndarray, negatives: np.ndarray, far: float) -> float:
     """Share of positives at or above the threshold of FAR `far`: the negative of rank
     `floor(far * n)` from the top, counted from 0, as in the ported code. Without ties,
@@ -123,6 +158,8 @@ class VerificationScores:
     values: dict[str, float | None] = field(default_factory=dict)
     interval: tuple[float, float] | None = None
     """95% bootstrap interval of the EER."""
+    left_out: int = 0
+    """Resamples without a positive or a negative trial, which the interval leaves out."""
 
     def get(self, metric: str) -> float | None:
         return self.values[metric]
@@ -136,10 +173,17 @@ class VerificationScores:
 
 
 def score_trials(
-    scores: list[float | None], labels: list[int], *, metrics: list[str]
+    scores: list[float | None],
+    labels: list[int],
+    *,
+    metrics: list[str],
+    clusters: np.ndarray | None = None,
 ) -> VerificationScores:
     """Score one dataset of trials: `scores[i]` of trial `i` (`None` when it failed),
-    `labels[i]` 1 for a positive trial, 0 for a negative one."""
+    `labels[i]` 1 for a positive trial, 0 for a negative one. With `clusters`, the cluster numbers
+    of the two clips of each trial (their speakers), the interval draws whole clusters."""
+    if clusters is not None and clusters.shape != (len(scores), 2):
+        raise ValueError("two cluster numbers per trial")
     given = [s for s in scores if s is not None]
     # below the lowest even where 1 is lost (2**54); no score at all: no trial, no metric
     low = float(np.nextafter(min(given) - 1.0, -np.inf)) if given else 0.0
@@ -147,11 +191,15 @@ def score_trials(
     pos = np.array([s for s, y in kept if y == 1], dtype=np.float64)
     neg = np.array([s for s, y in kept if y == 0], dtype=np.float64)
     values: dict[str, float | None] = {}
-    interval = None
+    interval, left_out = None, 0
     for metric in metrics:
         if metric == "eer":
             value = eer(pos, neg)
-            interval = eer_interval(pos, neg)
+            if clusters is None:
+                interval = eer_interval(pos, neg)
+            elif kept:
+                every, truth = (np.array(x) for x in zip(*kept, strict=True))
+                interval, left_out = eer_interval_clusters(every, truth, clusters)
         elif metric == "eer_roc":
             value = eer_roc(pos, neg)
         elif (match := TAR.match(metric)) is not None:
@@ -161,5 +209,5 @@ def score_trials(
         values[metric] = None if np.isnan(value) else value
     return VerificationScores(
         n=len(given), positives=len(pos), negatives=len(neg),
-        failures=len(scores) - len(given), values=values, interval=interval,
+        failures=len(scores) - len(given), values=values, interval=interval, left_out=left_out,
     )  # fmt: skip

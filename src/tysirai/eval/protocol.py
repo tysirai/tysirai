@@ -846,11 +846,16 @@ class Protocol(_Strict):
             kinds = [self.vqa.values[k] for k in kinds]
         return score_answers(answers, labels, metrics=self.core_metrics, kinds=kinds)
 
-    def score_trials(self, scores: list[float | None], labels: list[int]) -> VerificationScores:
+    def score_trials(
+        self,
+        scores: list[float | None],
+        labels: list[int],
+        clusters: np.ndarray | None = None,
+    ) -> VerificationScores:
         """Scores of one dataset with verification metrics (see `score_trials`)."""
         from tysirai.eval.metrics.verification import score_trials
 
-        return score_trials(scores, labels, metrics=self.core_metrics)
+        return score_trials(scores, labels, metrics=self.core_metrics, clusters=clusters)
 
     def score_sets(self, records: Collection[dict[str, Any]]) -> SetScores:
         """Scores of one dataset with the metrics of generated sets, from the records of the
