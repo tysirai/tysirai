@@ -686,11 +686,23 @@ def _check_arrays(
     sources: list[tuple[Any, list[SplitSource]]],
     say: Callable[[str], None],
 ) -> None:
-    """`check_arrays` for each array that the protocol gives to the model."""
+    """`check_arrays` for each array that the protocol gives to the model, and the sensor of its
+    lidar nodes against the card, also for a model without a record (#1006)."""
+    from tysirai.nodes.lidar import check_sensors
+
     for entry, srcs in sources:
+        scans = []
         for media in protocol.inputs.values():
             if (spec := srcs[0].card.samples.arrays.get(media)) is not None:
                 check_arrays(model, entry.dataset, media, spec, say)
+                if spec.sensor is not None or {"x", "y", "z"} <= set(spec.fields or {}):
+                    scans.append((media, spec))
+        if len(scans) == 1:  # with several lidars, it is not known which node reads which one
+            media, spec = scans[0]
+            try:
+                check_sensors(model.document, spec, f"{media!r} of {entry.dataset}")
+            except ValueError as exc:
+                raise EvaluationError(str(exc)) from exc
 
 
 def _same_data(item: dict[str, Any], tested: Any, names: Names) -> bool:
