@@ -299,3 +299,16 @@ def test_every_face_keeps_the_valid_faces_with_their_image() -> None:
         valid=torch.zeros(2, 0, dtype=torch.bool),
     )
     assert empty["faces"].shape == (0, 3, 4, 4) and empty["image"].tolist() == []
+
+
+def test_a_found_face_without_landmarks_is_refused() -> None:
+    image = torch.full((3, 40, 40), 200, dtype=torch.uint8)
+    points = torch.rand(2, 3, 5, 2) * 20 + 5
+    points[1, 2] = 0  # as from a detector without landmarks
+    valid = torch.tensor([[True, True, True], [True, True, False]])
+    assert not Align5All()(images=[image] * 2, landmarks=points, valid=valid)["faces"][1, 2].any()
+    valid[1, 2] = True
+    with pytest.raises(ValueError, match="face 2 of image 1 has the same point"):
+        Align5All()(images=[image] * 2, landmarks=points, valid=valid)
+    with pytest.raises(ValueError, match="the face of image 1 has the same point"):
+        Align5()(images=[image] * 2, landmarks=points[:, 2], found=valid[:, 2])
