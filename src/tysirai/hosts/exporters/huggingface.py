@@ -17,8 +17,8 @@ Hub) carries:
   board row on every dataset and the board average, with the run and the board snapshot as
   source. The values come from the built board, never from hand.
 
-The body shows how to load and run the model (from the interface of the card, on an image of
-`tysirai/examples` when one fits the model: `EXAMPLE_IMAGES`), and lists the
+The body shows how to load and run the model (from the interface of the card, with
+the samples of `tysirai/examples` that fit the model: `EXAMPLES`), and lists the
 interface, the lineage, the models loaded from other repositories (with their commit and
 license), the licenses, the notes and the fidelity tolerances.
 `check_readme` reports every disagreement between a README and its card.
@@ -202,28 +202,46 @@ HUB_TASKS = {
 """Hub task of a TysirAI task (https://huggingface.co/tasks). A task without one (the real and
 apparent age are regressions, which the Hub has no task for) gets no Hub task and keeps its own
 name in the tags and in `model-index`."""
-EXAMPLE_TAG = "images-v1"
-"""Tag of `tysirai/examples` at which the usage example reads its image: a fixed tag, so that a
-changed set of images never changes or breaks a page."""
-EXAMPLE_IMAGES = (
-    (r"str/recognition .*", "str/word.png"),
-    (r"face/detection .*", "face/portrait.jpg"),
-    (r"face/age/\w+ .*", "face/face.png"),
-    (r"image-classification .*-CIFAR-100?", "cifar/cat.jpg"),
-    (r"medical/chest_xray/embedding .*", "cxr/chest-pa.jpg"),
-    (r"medical/histopathology/embedding .*", "histo/colon.png"),
-    (r"medical/retina/embedding .*", "retina/normal.jpg"),
-    (r"medical/brain/embedding .*", "brain/meningioma.jpg"),
-    (r"medical/vqa .*", "cxr/chest-pa.jpg"),
-    (r"medical/classification/\w+ .*-CXR", "cxr/chest-pa.jpg"),
-    (r"medical/classification/\w+ .*-NCT-CRC", "histo/colon.png"),
-    (r"medical/classification/\w+ .*-PCam", "histo/lymph-node.png"),
-    (r"medical/classification/\w+ .*-(IDRiD|RFMiD)(-\w+)?", "retina/diabetic-retinopathy.jpg"),
-    (r"medical/classification/\w+ .*-(Figshare(-fold\d)?|Brain)", "brain/meningioma.jpg"),
+EXAMPLE_TAG = "samples-v1"
+"""Tag of `tysirai/examples` at which the usage example reads its files: a fixed tag, so that a
+changed set of samples never changes or breaks a page."""
+EXAMPLES: tuple[tuple[str, dict[str, str | list[str]]], ...] = (
+    (r"str/recognition .*", {"images": "str/word.png"}),
+    (r"face/detection .*", {"images": "face/portrait.jpg"}),
+    (r"face/age/\w+ .*", {"images": "face/face.png"}),
+    (r"image-classification .*-CIFAR-100?", {"images": "cifar/cat.jpg"}),
+    (r"medical/chest_xray/embedding .*", {"images": "cxr/chest-pa.jpg"}),
+    (r"medical/histopathology/embedding .*", {"images": "histo/colon.png"}),
+    (r"medical/retina/embedding .*", {"images": "retina/normal.jpg"}),
+    (r"medical/brain/embedding .*", {"images": "brain/meningioma.jpg"}),
+    (
+        r"medical/vqa .*",
+        {"images": "cxr/chest-pa.jpg", "questions": ["Is there a pleural effusion?"]},
+    ),
+    (r"medical/classification/\w+ .*-CXR", {"images": "cxr/chest-pa.jpg"}),
+    (r"medical/classification/\w+ .*-NCT-CRC", {"images": "histo/colon.png"}),
+    (r"medical/classification/\w+ .*-PCam", {"images": "histo/lymph-node.png"}),
+    (
+        r"medical/classification/\w+ .*-(IDRiD|RFMiD)(-\w+)?",
+        {"images": "retina/diabetic-retinopathy.jpg"},
+    ),
+    (
+        r"medical/classification/\w+ .*-(Figshare(-fold\d)?|Brain)",
+        {"images": "brain/meningioma.jpg"},
+    ),
 )
-"""Image of the usage example (`images/` of `tysirai/examples`) by a pattern of `<task> <name>`,
-the first that matches. The name is needed because `medical/classification/multiclass` is one task
-for tissue, retina and brain images. A model that matches none gets the example without an image."""
+"""Inputs of the usage example by a pattern of `<task> <name>`, the first that matches: for each
+input of the model a file of `samples/` in `tysirai/examples`, or a list of texts. The name is
+needed because `medical/classification/multiclass` is one task for tissue, retina and brain
+images. A model without an entry for each of its inputs gets the call alone."""
+_IMAGE = (
+    ("from PIL import Image", "from torchvision.transforms.functional import pil_to_tensor"),
+    '{name} = pil_to_tensor(Image.open(urlopen(url)).convert("RGB"))[None]  # (1, 3, H, W)',
+)
+EXAMPLE_LOADERS = {"image": _IMAGE, "face": _IMAGE}
+"""How the example reads a file, by the type of the input: the imports, and the line that makes
+the input `{name}` from `url`. Another modality (audio, video, points) is one entry here, added
+with the first published model that reads it."""
 METRIC_NAMES = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED"}
 
 
@@ -317,7 +335,7 @@ def export_readme(
     if results:
         extra = {"model_name": card.name, "eval_results": results}
     data = ModelCardData(**readme_metadata(card), **extra)
-    body = _body(card, image=_example_image(card))
+    body = _body(card)
     if training is not None:
         body += "\n" + training_section(training, card)
     return f"---\n{data.to_yaml()}\n---\n\n{body}"
@@ -650,8 +668,8 @@ def check_readme(text: str, card: ModelCard, training: dict[str, Any] | None = N
             problems.append(f"{README_NAME}: {key} is not in the card")
     body = HubCard(text.replace("\r\n", "\n")).text  # a README saved with CRLF as well
     end = "\n" + training_section(training, card) if training is not None else ""
-    # a page written before the example images has the example without one
-    wants = [_normalize(_body(card, image=image) + end) for image in (_example_image(card), None)]
+    # a page written before the examples had their inputs shows the call alone
+    wants = [_normalize(_body(card, call_only=old) + end) for old in (False, True)]
     if _normalize(body) not in wants:
         problems.append(f"{README_NAME}: the body differs from the one generated from the card")
     return problems
@@ -684,12 +702,12 @@ def _code(value: str) -> str:
     return f"{fence} {line} {fence}"
 
 
-def _body(card: ModelCard, *, image: str | None = None) -> str:
+def _body(card: ModelCard, *, call_only: bool = False) -> str:
     lines = [GENERATED, "", f"# {card.name} {card.version}", ""]
     lines += [
         f"A {_code(card.kind)} model for the task {_code(card.task)}, published by TysirAI.",
         "",
-        *_example(card, image),
+        *_example(card, call_only=call_only),
         "## Interface",
         "",
         "| Slot | Name | Type |",
@@ -760,44 +778,49 @@ def _body(card: ModelCard, *, image: str | None = None) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _example_image(card: ModelCard) -> str | None:
-    """The image of the usage example; None when the model takes other inputs than an image, and
-    questions for a VQA model, or when no image is known for it."""
-    kinds = dict(card.interface.inputs)
-    if kinds.pop("questions", "text") != "text" or kinds not in (
-        {"images": "image"},
-        {"images": "face"},
-    ):
-        return None
+def _example_inputs(card: ModelCard) -> dict[str, str | list[str]] | None:
+    """The entry of `EXAMPLES` for a card; None when it does not give every input of the model a
+    file that can be read, or texts."""
     key = f"{card.task} {card.name.split('/')[-1]}"
-    return next((path for pattern, path in EXAMPLE_IMAGES if re.fullmatch(pattern, key)), None)
+    given = next((inputs for pattern, inputs in EXAMPLES if re.fullmatch(pattern, key)), None)
+    kinds = card.interface.inputs
+    if given is None or given.keys() != kinds.keys():
+        return None
+    fits = (
+        kinds[name] in EXAMPLE_LOADERS if isinstance(value, str) else kinds[name] == "text"
+        for name, value in given.items()
+    )
+    return given if all(fits) else None
 
 
-def _example(card: ModelCard, image: str | None) -> list[str]:
-    """The usage example, up to the next heading: complete with an image, or the call alone."""
+def _example(card: ModelCard, *, call_only: bool = False) -> list[str]:
+    """The usage example, up to the next heading: complete with its inputs when they are known
+    (`EXAMPLES`), or the call alone, as every page had it before."""
     load = f'model = tysirai.load("hf://{card.name}@{card.version}")'
-    if image is None:
+    given = None if call_only else _example_inputs(card)
+    if given is None:
         return ["```python", "import tysirai", "", load, *_usage(card)]
-    base = "https://raw.githubusercontent.com/tysirai/examples"
-    page = f"https://github.com/tysirai/examples/blob/{EXAMPLE_TAG}/images"
-    lines = [
-        "```python",
-        "from urllib.request import urlopen",
-        "",
-        "import tysirai",
-        "from PIL import Image",
-        "from torchvision.transforms.functional import pil_to_tensor",
-        "",
-        f'url = "{base}/{EXAMPLE_TAG}/images/{image}"',
-        'images = pil_to_tensor(Image.open(urlopen(url)).convert("RGB"))[None]  # (1, 3, H, W)',
-    ]
-    if "questions" in card.interface.inputs:
-        lines.append('questions = ["Is there a pleural effusion?"]')
-    lines += ["", load, *_usage(card)]
-    about = f"The image is [{image}]({page}/{image}); [its source and license]({page}/README.md)."
+    base = f"https://raw.githubusercontent.com/tysirai/examples/{EXAMPLE_TAG}/samples"
+    page = f"https://github.com/tysirai/examples/blob/{EXAMPLE_TAG}/samples"
+    imports: set[str] = set()
+    read = []
+    for name, value in given.items():
+        if isinstance(value, str):
+            needed, line = EXAMPLE_LOADERS[card.interface.inputs[name]]
+            imports.update(needed)
+            read += [f'url = "{base}/{value}"', line.format(name=name)]
+        else:
+            read.append(f"{name} = {json.dumps(value)}")
+    files = [value for value in given.values() if isinstance(value, str)]
+    lines = ["```python", *(["from urllib.request import urlopen", ""] if files else [])]
+    lines += ["import tysirai", *sorted(imports), "", *read, "", load, *_usage(card)]
+    about = [f"Input file: [{file}]({page}/{file})." for file in dict.fromkeys(files)]
+    if files:  # CC BY asks for the credit
+        about.append(f"[Source and license]({page}/README.md).")
     if card.task.startswith("medical/"):
-        about += " This is a software example: the output is not a diagnosis."
-    lines += [about, ""]
+        about.append("This is a software example: the output is not a diagnosis.")
+    if about:
+        lines += [" ".join(about), ""]
     if card.rebuild is not None:
         lines += [_rebuild_note(card), ""]
     return lines
