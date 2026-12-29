@@ -235,7 +235,9 @@ def score_file(
             target.write_text(
                 "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8", newline="\n"
             )
-            scores[entry.name], line = score_records(protocol, entry, records)
+            scores[entry.name], line = score_records(
+                protocol, entry, records, cluster=srcs[0].card.cluster
+            )
             counts[entry.name] = {"samples": len(ids), "missing": missing}
             say(f"{entry.name}: {line}; {missing} samples without a prediction in the file")
         write_json(

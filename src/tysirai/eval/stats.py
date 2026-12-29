@@ -31,6 +31,10 @@ resample, the same resamples for every row (paired):
 - `resampled_ci`: percentile interval of the resampled values of one row;
 - `resampled_rank_groups`: the rule of `rank_groups` on the resampled differences.
 
+`cluster_index` gives the cluster of each sample id of a dataset, from its card: the one lookup of
+the boards, of `compare` and of the scorers. `row_resamples` draws the rows of a resample for a
+metric that is computed again on them.
+
 The resamples come from `numpy.random.default_rng(seed)`: the same inputs, seed and library
 versions give the same intervals and groups.
 
@@ -40,17 +44,22 @@ Built on: scipy.stats.bootstrap, numpy.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Iterable, Iterator, Sequence
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+if TYPE_CHECKING:
+    from tysirai.catalog.cards import Cluster, ClusterList
+
 __all__ = [
     "NoCommonSamples",
+    "cluster_index",
     "mean_of_means_ci",
     "rank_groups",
     "resampled_ci",
     "resampled_rank_groups",
+    "row_resamples",
 ]
 
 _BATCH = 100
@@ -66,6 +75,28 @@ class NoCommonSamples(ValueError):
         )
         self.rows = rows
         self.dataset = dataset
+
+
+def cluster_index(cluster: Cluster | ClusterList, ids: Iterable[Any]) -> np.ndarray:
+    """The cluster number (0, 1, ...) of each sample id; `ValueError` for an id without one."""
+    return np.unique([cluster.of(str(i)) for i in ids], return_inverse=True)[1]
+
+
+def row_resamples(
+    n: int, clusters: np.ndarray | None, resamples: int, rng: np.random.Generator
+) -> Iterator[np.ndarray]:
+    """The row numbers of each bootstrap resample of `n` samples. With `clusters` (the cluster
+    number of each sample) whole clusters are drawn, so the size of a resample can differ."""
+    if clusters is None:
+        for _ in range(resamples):
+            yield rng.integers(0, n, n)
+        return
+    if len(clusters) != n:
+        raise ValueError("one cluster number per sample")
+    order = np.argsort(clusters, kind="stable")
+    members = np.split(order, np.cumsum(np.bincount(clusters))[:-1])
+    for _ in range(resamples):
+        yield np.concatenate([members[c] for c in rng.integers(0, len(members), len(members))])
 
 
 def mean_of_means_ci(

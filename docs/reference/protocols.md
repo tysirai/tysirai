@@ -367,7 +367,12 @@ first on ties (`tysirai.eval.metrics.multiclass`):
 
 Only the metrics of the protocol are computed; `auroc` and `quadratic_kappa` need scikit-learn (the `report` extra).
 The primary metric is reported with `<primary>_interval`, the 95% percentile bootstrap
-interval (2,000 resamples of the samples with replacement, NumPy `default_rng(0)`).
+interval (2,000 resamples of the samples with replacement, NumPy `default_rng(0)`). When the card of
+the dataset names a cluster (several images of one patient), the interval of a run draws whole
+clusters, as the boards do ([leaderboards](leaderboards.md), Section 4, item 12); a dataset with one
+cluster gets no interval. The same holds for `auroc_mean_interval` and `f1_interval`. Before
+TysirAI 0.1.9 a run drew single samples; score such a run again (`tysirai runs score`) for the new
+interval.
 
 ```yaml
 target: tissue

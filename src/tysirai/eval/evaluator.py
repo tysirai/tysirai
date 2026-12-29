@@ -715,10 +715,16 @@ def _compared(srcs: list[SplitSource]) -> Compared:
 
 
 def _overlap(
-    protocol: Protocol, entry: Any, records: Any, compared: Compared, say: Callable[[str], None]
+    protocol: Protocol,
+    entry: Any,
+    records: Any,
+    compared: Compared,
+    say: Callable[[str], None],
+    cluster: Any = None,
 ) -> dict[str, Any]:
     """`overlap` of the leak check: the scored samples that a reviewed report finds in the
-    training data, and the score without them. The score of the run does not change."""
+    training data, and the score without them. The score of the run does not change. `cluster` is
+    the one of the dataset card."""
     if not compared.used:
         return {}
     scored = {i for r in records for i in r.get("samples", [r.get("sample_id")])}
@@ -729,7 +735,7 @@ def _overlap(
         made["without"] = None
         line = "no other sample is left to score"
         if len(kept):
-            scores, line = score_records(protocol, entry, kept)
+            scores, line = score_records(protocol, entry, kept, cluster=cluster)
             made["without"] = scores.as_dict()
         say(
             f"{entry.name}: {len(found)} of {len(scored)} test samples are in the training data; "
@@ -1538,9 +1544,10 @@ def _evaluate_into(
                     sample_input = {input_name: first}
                 _write_jsonl(target, records)
             _check_training_data(model, entry, srcs, _scored_ids(records), names)
-            scores[entry.name], line = score_records(protocol, entry, records)
+            cluster = srcs[0].card.cluster
+            scores[entry.name], line = score_records(protocol, entry, records, cluster=cluster)
             say(f"{entry.name}: {line}")
-            leak_checks[entry.name] |= _overlap(protocol, entry, records, compared, say)
+            leak_checks[entry.name] |= _overlap(protocol, entry, records, compared, say, cluster)
             continue
         n = len(data) if limit is None else min(limit, len(data))
         cache = None
@@ -1637,9 +1644,14 @@ def _evaluate_into(
                     crops = prefix(**{input_name: [first]})[protocol.prefix.output]
                 if isinstance(crops, torch.Tensor) and len(crops):
                     sample_input = {input_name: crops[:1].to(torch_device).clone()}
-        scores[entry.name], line = score_records(protocol, entry, RecordFile(target))
+        cluster = srcs[0].card.cluster
+        scores[entry.name], line = score_records(
+            protocol, entry, RecordFile(target), cluster=cluster
+        )
         say(f"{entry.name}: {line}")
-        leak_checks[entry.name] |= _overlap(protocol, entry, RecordFile(target), compared, say)
+        leak_checks[entry.name] |= _overlap(
+            protocol, entry, RecordFile(target), compared, say, cluster
+        )
         if marks_cut:  # from the records: also those of an earlier attempt or of the shards
             cut[entry.name] = sum(r.get("cut", False) for r in RecordFile(target))
             if cut[entry.name]:

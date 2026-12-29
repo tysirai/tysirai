@@ -141,12 +141,14 @@ def score_multiclass(
     metrics: Sequence[str],
     primary: str,
     resamples: int = BOOTSTRAP,
+    clusters: np.ndarray | None = None,
 ) -> MulticlassScores:
     """Score one dataset: `predictions[i]` one probability per class (`None` when the model
     gave none), `labels[i]` the class number. Scores that are not probabilities (a value out of
     [0, 1], or a sum away from 1) are refused, never turned into probabilities: the AUROC of
-    logits is not the AUROC of their softmax."""
-    from tysirai.eval.stats import resampled_ci
+    logits is not the AUROC of their softmax. With `clusters`, the cluster number of each sample
+    (the patient), the interval draws whole clusters; one cluster gives no interval."""
+    from tysirai.eval.stats import resampled_ci, row_resamples
 
     total = len(predictions)
     if len(labels) != total:
@@ -166,13 +168,13 @@ def score_multiclass(
     found = {m: _metric(m, fill_missing(probs, truth, answered, m), truth) for m in metrics}
     values = {m: (None if np.isnan(found[m]) else found[m]) for m in metrics}
     interval = None
-    if resamples:
+    if resamples and (clusters is None or np.unique(clusters).size > 1):
         rng = np.random.default_rng(0)
         filled = fill_missing(probs, truth, answered, primary)
         draws = np.array(
             [
                 _metric(primary, filled[i], truth[i])
-                for i in (rng.integers(0, total, total) for _ in range(resamples))
+                for i in row_resamples(total, clusters, resamples, rng)
             ]
         )
         if not np.isnan(draws).all():
