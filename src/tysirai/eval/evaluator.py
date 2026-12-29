@@ -75,7 +75,7 @@ from tysirai.core.graph import Graph
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
-from tysirai.data.arrays import ArrayError, read_array
+from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array
 from tysirai.data.images import rgb
 from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
@@ -647,6 +647,51 @@ def _trained_on(model: GraphModel) -> list[dict[str, Any]] | None:
     return None if record is None else list(record["data"])
 
 
+def _trained_meaning(model: GraphModel, media: str) -> dict[str, Any] | None:
+    """What the values of an array meant in the training of `model`, None without a record."""
+    known = (_training_record(model) or {}).get("arrays")
+    if not known:
+        return None
+    found: dict[str, Any] = known.get(media) or next(iter(known.values()))  # another name of it
+    return found
+
+
+def check_arrays(
+    model: GraphModel, dataset: str, media: str, spec: ArraySpec, say: Callable[[str], None]
+) -> None:
+    """Refuse an array whose unit or missing value is not the one of the training of `model`, as
+    its record says (#931). What one of the two does not say is told by `say`."""
+    trained_on = _trained_meaning(model, media)
+    if trained_on is None:
+        say(
+            f"{dataset}: the unit and the missing value of {media!r} are not compared with the "
+            "training: the model has no record of them"
+        )
+        return
+    wrong, unknown = compare_meanings(trained_on, array_meaning(spec))
+    if wrong:
+        trained = ", ".join(dict.fromkeys(d["dataset"] for d in _trained_on(model) or []))
+        raise EvaluationError(
+            f"{dataset}: {media!r} is not what the model was trained on ({trained}): "
+            f"{'; '.join(wrong)}"
+        )
+    if unknown:
+        say(f"{dataset}: warning: {media!r} may differ from the training: {'; '.join(unknown)}")
+
+
+def _check_arrays(
+    model: GraphModel,
+    protocol: Protocol,
+    sources: list[tuple[Any, list[SplitSource]]],
+    say: Callable[[str], None],
+) -> None:
+    """`check_arrays` for each array that the protocol gives to the model."""
+    for entry, srcs in sources:
+        for media in protocol.inputs.values():
+            if (spec := srcs[0].card.samples.arrays.get(media)) is not None:
+                check_arrays(model, entry.dataset, media, spec, say)
+
+
 def _same_data(item: dict[str, Any], tested: Any, names: Names) -> bool:
     """The training split `item` is of the tested card, under any of its names (#891), in a
     version with the same samples when it names one."""
@@ -1130,6 +1175,7 @@ def evaluate(
     registry = registry if registry is not None else Registry()
     store = store if store is not None else RunStore()
     sources = resolve_sources(protocol, registry, catalogs)
+    _check_arrays(model, protocol, sources, say)  # also before a stored run is given again
     names = known_names()  # read once, so that every check of this run knows the same names
     identity, prefix_doc = run_identity(model, protocol, sources, limit, trust_code)
     model_id = identity["model"]
@@ -1492,6 +1538,15 @@ def _evaluate_into(
             missing = sorted(oracle.fields(model) - set(_read_all(srcs, registry).column_names))
             if missing:
                 raise EvaluationError(f"{entry.name}: the oracles read {missing}, which it has not")
+    arrays = {  # what the values of the test data mean, and those of the training (#931)
+        entry.name: {
+            media: {"test": array_meaning(about), "model": _trained_meaning(model, media)}
+            for media in protocol.inputs.values()
+            if (about := srcs[0].card.samples.arrays.get(media)) is not None
+        }
+        for entry, srcs in sources
+    }
+    arrays = {name: found for name, found in arrays.items() if found}
     leak_checks = {}
     extra: dict[str, Any] = {"say": say}
     made_with: dict[str, Any] = {}  # of a generation protocol: the samples and the encoder
@@ -1692,6 +1747,7 @@ def _evaluate_into(
         "code": code(),  # not hashed: the ids of the published runs stay (#469)
         **used,
         **made_with,
+        **({"arrays": arrays} if arrays else {}),
         "leak_check": leak_checks,  # the board shows unknown rather than no overlap (#472)
         "complexity": measured,
         # the fields given as ground truth: such a run never ranks on a leaderboard

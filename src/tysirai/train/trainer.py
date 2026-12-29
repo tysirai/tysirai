@@ -78,7 +78,7 @@ from tysirai.catalog.cards import ArraySpec
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
-from tysirai.data.arrays import ArrayError, read_array
+from tysirai.data.arrays import ArrayError, array_meaning, read_array
 from tysirai.data.images import rgb
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
@@ -2028,7 +2028,9 @@ def training_record(recipe: Recipe, out: Path) -> dict[str, Any]:
 
     init = recipe.init if isinstance(recipe.init, str) else "pretrained"
     chosen = named(recipe.data.val) if recipe.select is not None else []
-    return training_data(recipe.model, init, named(recipe.data.train), chosen)
+    spec = _array_spec(recipe)
+    arrays = None if spec is None else {recipe.data.media: array_meaning(spec)}
+    return training_data(recipe.model, init, named(recipe.data.train), chosen, arrays)
 
 
 def _finish(

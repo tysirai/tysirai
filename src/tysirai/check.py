@@ -316,14 +316,22 @@ def check_evaluation(
                     unknown.append(f"{check['status']} for {entry.name} ({'; '.join(reasons)})")
             return ", ".join(unknown) or "no test sample is in it"
 
+        def arrays() -> list[str]:
+            said: list[str] = []
+            sources = evaluator.resolve_sources(plan, Registry(), None)
+            evaluator._check_arrays(model, plan, sources, said.append)
+            return said
+
+        checks.extend(Check("arrays", SKIPPED, s) for s in checks.make("arrays", arrays) or [])
+
         text = checks.make("training data", leaks)
         if text == "":
             checks.skip("training data", "the evaluation checks the samples that it compares")
         elif text is not None:
             known = not text.startswith("unknown")
             checks.append(Check("training data", "ok" if known else SKIPPED, text))
-        if checks.failed("machine") or checks.failed("training data"):
-            checks.skip("one batch", "it needs the device, and test samples it was not trained on")
+        if any(checks.failed(area) for area in ("machine", "training data", "arrays")):
+            checks.skip("one batch", "it needs the device, and test data that fit the training")
             return checks
 
         def one_batch() -> bool:
