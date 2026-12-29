@@ -23,6 +23,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from tysirai.core.schema import load_yaml
 from tysirai.hosts.names import redact_text
 
 Say = Callable[[str], None] | None
@@ -1717,7 +1718,7 @@ def model_licenses(name: str) -> tuple[dict[str, str] | None, str | None]:
         if not isinstance(store, FileReader):
             return None, f"host {store.name!r} reads whole versions only"
         data = store.read_file(resolved, CARD_NAME)
-        card = ModelCard.parse(yaml.safe_load(data), name)
+        card = ModelCard.parse(load_yaml(data, name, strict=False), name)
     except yaml.YAMLError:
         return None, "the card is not valid YAML"
     # only the errors that name the model keep their text; the others can hold a path of the

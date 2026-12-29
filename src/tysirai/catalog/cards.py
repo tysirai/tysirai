@@ -43,6 +43,7 @@ from pydantic import (
     model_validator,
 )
 
+from tysirai.core.schema import load_yaml
 from tysirai.hosts.integrity import IntegrityError, check_relative
 from tysirai.hosts.names import RefError, check_version, parse_ref
 from tysirai.models.cards import CITATION_NEEDED, CardError
@@ -580,7 +581,7 @@ class DatasetCard(_Strict):
         if path.is_dir():
             path = path / CARD_FILE
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = load_yaml(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise CardError([f"cannot read the card: {exc}"], str(path)) from None
         card = cls.parse(data, source=str(path), folder=path.parent)

@@ -76,6 +76,7 @@ import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from tysirai.core.schema import load_yaml
 from tysirai.train.recipe import TrainSplit, training_data, val_on_test
 
 __all__ = ["HEAD", "ProbeData", "ProbeRecipe", "fit_probe", "is_probe_recipe", "load_probe_recipe"]
@@ -172,7 +173,7 @@ def is_probe_recipe(path: str | Path) -> bool:
 def load_probe_recipe(path: str | Path) -> ProbeRecipe:
     """The recipe at `path`; a graph file is given relative to the recipe or to the current
     folder."""
-    recipe = ProbeRecipe.model_validate(yaml.safe_load(Path(path).read_text(encoding="utf-8")))
+    recipe = ProbeRecipe.model_validate(load_yaml(Path(path).read_text(encoding="utf-8"), path))
     beside = Path(path).parent / recipe.model
     if beside.is_file():
         recipe.model = str(beside)

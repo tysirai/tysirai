@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
+from tysirai.core.schema import load_yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 __all__ = ["NAMES_FILE", "Names", "NamesError", "known_names", "load_names"]
@@ -127,6 +128,6 @@ def known_names() -> Names:
 @lru_cache(maxsize=8)
 def _read(path: Path, mtime_ns: int, size: int) -> Names:
     try:
-        return Names.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        return Names.model_validate(load_yaml(path.read_text(encoding="utf-8")))
     except (OSError, UnicodeDecodeError, yaml.YAMLError, ValidationError) as exc:
         raise NamesError(f"{path.name}: {exc}") from None

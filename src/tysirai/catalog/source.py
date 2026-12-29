@@ -30,6 +30,7 @@ from typing import Any
 
 import yaml
 
+from tysirai.core.schema import load_yaml
 from tysirai.hosts.config import home, load_config
 from tysirai.hosts.integrity import IntegrityError, check_files
 from tysirai.hosts.names import LATEST, parse_ref, redact
@@ -164,7 +165,7 @@ def _checked(folder: Path, ref: str) -> Path:
     marker = folder / MARKER
     if not marker.is_file():
         raise CatalogUnavailableError(f"{redact(ref)}: {folder.name or folder} has no {MARKER}")
-    data = yaml.safe_load(marker.read_text(encoding="utf-8")) or {}
+    data = load_yaml(marker.read_text(encoding="utf-8"), MARKER, strict=False) or {}
     if not isinstance(data, dict) or data.get("schema") != "catalog/1":
         raise CatalogUnavailableError(f"{redact(ref)}: {MARKER} must have 'schema: catalog/1'")
     return folder

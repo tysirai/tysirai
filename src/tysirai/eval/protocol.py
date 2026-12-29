@@ -56,6 +56,7 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError,
 from tysirai.catalog.names import Names
 from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, find_card
+from tysirai.core.schema import load_yaml
 from tysirai.eval.metrics.card import MetricCard, card_for, in_family
 from tysirai.eval.metrics.classification import BinaryScores
 from tysirai.eval.metrics.detection import DetectionScores
@@ -954,7 +955,7 @@ class Protocol(_Strict):
         """Read a protocol file."""
         path = Path(path)
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = load_yaml(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise ProtocolError([f"cannot read the protocol: {exc}"], str(path)) from None
         protocol = cls.parse(data, source=str(path))

@@ -52,7 +52,7 @@ from tysirai.core.model import (
     UntrustedCodeError,
     untrusted_types,
 )
-from tysirai.core.schema import load_document
+from tysirai.core.schema import load_document, load_yaml
 from tysirai.hosts.integrity import sha256_file
 from tysirai.models.safety import MAX_PICKLE_BYTES, load_checkpoint_bytes, read_limited
 
@@ -203,7 +203,7 @@ class WeightMap(_Strict):
         """Read a `weight_map.yaml`. Raises `RemapError` listing every problem."""
         path = Path(path)
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = load_yaml(path.read_text(encoding="utf-8"), path.name, strict=False)
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise RemapError([f"{path.name}: cannot read the weight map: {exc}"]) from None
         return cls.parse(data, source=path.name)
@@ -391,7 +391,9 @@ def rebuild(
     given = iter(checkpoints)
     paths = [Path(next(given)) if s.file is None else folder / s.file for s in spec.sources]
     raw = {name: _read_checked(folder, name, card.files) for name in (CONFIG_NAME, META_NAME)}
-    wmap = WeightMap.parse(yaml.safe_load(_read_checked(folder, spec.map, card.files)), spec.map)
+    wmap = WeightMap.parse(
+        load_yaml(_read_checked(folder, spec.map, card.files), spec.map, strict=False), spec.map
+    )
     originals = [read_limited(path, max_bytes) for path in paths]
     wrong = [
         f"{path.name}: does not match the SHA-256 of {source.url or 'the card'}"

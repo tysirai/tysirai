@@ -54,6 +54,7 @@ from huggingface_hub.utils import (
     RevisionNotFoundError,
 )
 
+from tysirai.core.schema import load_yaml
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, VersionExistsError
 from tysirai.hosts.config import cache_dir
 from tysirai.hosts.exporters.huggingface import README_NAME, export_readme
@@ -470,7 +471,7 @@ def _card(
     if hashlib.sha256(data).hexdigest() != files[CARD_NAME]:
         raise IntegrityError(f"{CARD_NAME} changed while it was published")
     try:
-        content = yaml.safe_load(data.decode("utf-8"))
+        content = load_yaml(data.decode("utf-8"))
     except (UnicodeDecodeError, yaml.YAMLError) as exc:
         raise CardError([f"cannot read the card: {exc}"], str(folder / CARD_NAME)) from None
     card = ModelCard.parse(content, source=str(folder / CARD_NAME))

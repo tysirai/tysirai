@@ -6,6 +6,7 @@ Built on: pydantic.
 from tysirai.core.schema.graph import (
     CURRENT_SCHEMA,
     GraphDocument,
+    RepeatedKeyError,
     SchemaError,
     json_schema,
     load_document,
@@ -22,6 +23,7 @@ __all__ = [
     "EdgeSpec",
     "GraphDocument",
     "NodeSpec",
+    "RepeatedKeyError",
     "RuntimeSpec",
     "SchemaError",
     "json_schema",

@@ -61,6 +61,7 @@ from pydantic import (
     model_validator,
 )
 
+from tysirai.core.schema import load_yaml
 from tysirai.eval.metrics.card import cards_named
 from tysirai.hosts.names import RefError, check_version, parse_ref
 
@@ -276,7 +277,7 @@ def load_board(path: str | Path) -> BoardSpec:
     """Read and validate a board specification file."""
     path = Path(path)
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = load_yaml(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise BoardError([f"cannot be read: {exc}"], path.name) from None
     return BoardSpec.parse(data, path.name)

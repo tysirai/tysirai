@@ -52,6 +52,7 @@ from pydantic import (
     model_validator,
 )
 
+from tysirai.core.schema import load_yaml
 from tysirai.eval.metrics.card import cards_named
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import score_records
@@ -183,7 +184,7 @@ def load_report(path: str | Path) -> ReportSpec:
     """Read and validate a report specification; every problem is listed with its field."""
     path = Path(path)
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = load_yaml(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise ReportError([f"cannot be read: {exc}"], path.name) from None
     try:

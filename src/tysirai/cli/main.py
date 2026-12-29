@@ -20,6 +20,7 @@ from rich.markup import escape
 from rich.table import Column, Table
 
 from tysirai import __version__, service
+from tysirai.core.schema import load_yaml
 from tysirai.service import ServiceError, UsageError
 from tysirai.signals import exit_on_signals
 
@@ -944,7 +945,7 @@ def _fields(given: list[str]) -> dict[str, Any]:
         except ValueError:
             pass
         try:
-            out[key] = yaml.safe_load(value)
+            out[key] = load_yaml(value)
         except yaml.YAMLError as exc:
             _fail(service.UsageError(f"--set {item!r}: the value is not YAML ({exc})"))
     return out

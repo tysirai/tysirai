@@ -45,6 +45,7 @@ import torch
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from tysirai.core.schema import load_yaml
 from tysirai.train.recipe import training_data
 
 __all__ = ["PairsRecipe", "Triplets", "is_pairs_recipe", "train_pairs"]
@@ -103,7 +104,7 @@ class PairsRecipe(_Strict):
     @classmethod
     def load(cls, path: str | Path) -> PairsRecipe:
         path = Path(path)
-        recipe = cls.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+        recipe = cls.model_validate(load_yaml(path.read_text(encoding="utf-8"), path))
         recipe._folder = path.parent
         return recipe
 
