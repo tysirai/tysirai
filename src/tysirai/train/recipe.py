@@ -324,9 +324,11 @@ class Optimizer(_Strict):
     """For `adam` and `adamw` only, whose default is (0.9, 0.999)."""
     groups: list[ParamGroup] = Field(default_factory=list)
     """The weights of the other nodes have the rate `lr`."""
-    no_decay: list[Literal["bias", "norm"]] = Field(default_factory=list)
-    """Weights without weight decay: `bias`, and `norm`, the other weights with at most one
-    dimension (the scales of the normalization layers), as in timm."""
+    no_decay: list[Literal["bias", "norm", "model"]] = Field(default_factory=list)
+    """Weights without weight decay: `bias`; `norm`, the other weights with at most one
+    dimension (the scales of the normalization layers); `model`, those that a module of the graph
+    names in its method `no_weight_decay()` (the position embedding of a ViT). timm takes all
+    three."""
 
     @model_validator(mode="before")
     @classmethod

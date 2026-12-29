@@ -577,9 +577,12 @@ def test_an_epoch_recipe_and_its_sample_lists(card: ModelCard) -> None:
     text = training_section({**record, "recipe": recipe}, card)
     assert "5 epochs, batch 192" in text
     group = {"nodes": ["head"], "lr_scale": 0.1, "layer_decay": 0.75}
-    optimizer = {**recipe["optimizer"], "groups": [group], "no_decay": ["bias", "norm"]}
+    optimizer = {**recipe["optimizer"], "groups": [group], "no_decay": ["bias", "norm", "model"]}
     grouped = training_section({**record, "recipe": {**recipe, "optimizer": optimizer}}, card)
-    assert "no weight decay on bias and norm; `head`: lr x 0.1, layer decay 0.75 |" in grouped
+    assert (
+        "no weight decay on bias and norm and the weights that the model names; "
+        "`head`: lr x 0.1, layer decay 0.75 |"
+    ) in grouped
     for bad in ({"ids": "/home/x/val.txt"}, {"ids": "../val.txt"}, {"dataset": "C:/data"}):
         val = [{"dataset": "org/Clips@v1", "split": "train", "ids": "splits/val.txt", **bad}]
         changed = {**recipe, "data": {**data, "val": val}}

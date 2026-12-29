@@ -193,6 +193,9 @@ def _one_step(
         trained = json.loads((run / "train.json").read_text(encoding="utf-8"))
         size = sum(f.stat().st_size for f in (run / "checkpoints").rglob("*") if f.is_file())
     checks.ok("one batch", "one training step passed" + (", with a validation" if val else ""))
+    if "model" in recipe.optimizer.no_decay:
+        names = trainer.named_without_decay(model)
+        checks.ok("no weight decay", f"named by the model: {', '.join(names)}")
     for g in trained.get("param_groups", []):
         checks.ok(
             "parameter group",

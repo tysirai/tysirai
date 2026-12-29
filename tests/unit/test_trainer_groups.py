@@ -183,6 +183,66 @@ def test_layer_decay_gives_the_groups_of_timm(tmp_path: Path) -> None:
     assert all(ours[k] == pytest.approx(wanted[k]) for k in ours)
 
 
+@pytest.mark.parametrize("layer_decay", [None, 0.75])
+@pytest.mark.parametrize(
+    ("name", "words"),
+    [
+        ("vit_tiny_patch16_224", ["bias", "norm", "model"]),
+        ("swin_tiny_patch4_window7_224", ["bias", "norm", "model"]),
+        ("convnext_tiny", ["bias", "norm"]),  # it names no weight
+    ],
+)
+def test_the_three_words_give_the_optimizer_of_timm(
+    tmp_path: Path, name: str, words: list[str], layer_decay: float | None
+) -> None:
+    """`no_weight_decay()` of a model names its position embedding, for example (#920)."""
+    optim = pytest.importorskip("timm.optim")
+    nodes = {
+        "net": {"type": "cls.TimmClassifier@1", "inputs": {"pixels": "pixels"},
+                "args": {"model": name, "num_classes": 2}},
+    }  # fmt: skip
+    graph = {"schema": "graph/1", "inputs": {"pixels": "grouptest.pixels"}, "nodes": nodes,
+             "outputs": {"logits": "net:logits"}}  # fmt: skip
+    register_input_type("grouptest.pixels", Tensor("B", 3, "H", "W"))
+    model = GraphModel(graph)
+    net = model.executor.node("net").net
+    options: dict[str, Any] = {"no_decay": words}
+    if layer_decay is not None:
+        options["groups"] = [{"nodes": ["net"], "layer_decay": layer_decay}]
+    made, _ = trainer._param_groups(recipe(tmp_path, options), model)
+    theirs = optim.create_optimizer_v2(
+        net, "adamw", lr=0.05, weight_decay=0.1, layer_decay=layer_decay
+    ).param_groups
+    ours = {id(p): (g["lr"], g["weight_decay"]) for g in made for p in g["params"]}
+    wanted = {
+        id(p): (g["lr"] * g.get("lr_scale", 1.0), g["weight_decay"])
+        for g in theirs
+        for p in g["params"]
+    }
+    assert ours.keys() == wanted.keys()
+    assert all(ours[k] == pytest.approx(wanted[k]) for k in ours)
+    if name == "convnext_tiny":
+        with pytest.raises(TrainingError, match="no module of the graph names a trained weight"):
+            trainer._param_groups(recipe(tmp_path, {"no_decay": ["model"]}), model)
+
+
+def test_a_module_of_our_own_names_its_weights() -> None:
+    class Net(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.token = torch.nn.Parameter(torch.zeros(1, 2))
+            self.blocks = torch.nn.ModuleList(torch.nn.Linear(2, 2) for _ in range(2))
+
+        def no_weight_decay(self) -> set[str]:
+            return {"token", "blocks.*.weight"}
+
+    model = torch.nn.ModuleDict({"node": Net(), "head": torch.nn.Linear(2, 2)})
+    names = ["node.token", "node.blocks.0.weight", "node.blocks.1.weight"]
+    assert trainer.named_without_decay(model) == names
+    model["node"].token.requires_grad_(False)  # a frozen weight is no match
+    assert trainer.named_without_decay(model) == names[1:]
+
+
 @pytest.mark.parametrize(
     ("optimizer", "words"),
     [

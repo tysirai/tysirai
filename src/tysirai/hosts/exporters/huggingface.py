@@ -377,7 +377,8 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
     if o.name in ("adam", "adamw"):  # only a change: the README of a published model stays the same
         used += "".join(f", {k} {getattr(o, k)}" for k, v in ADAM.items() if getattr(o, k) != v)
     if o.no_decay:
-        used += f", no weight decay on {' and '.join(o.no_decay)}"
+        words = ["the weights that the model names" if k == "model" else k for k in o.no_decay]
+        used += f", no weight decay on {' and '.join(words)}"
     for g in o.groups:
         layers = "" if g.layer_decay is None else f", layer decay {g.layer_decay}"
         used += f"; {', '.join(map(_code, g.nodes))}: lr x {g.lr_scale}{layers}"

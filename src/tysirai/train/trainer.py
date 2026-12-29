@@ -67,6 +67,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Any, cast
 
@@ -1803,6 +1804,26 @@ def _layer_scales(name: str, node: torch.nn.Module, decay: float) -> dict[int, f
     return {id(p): float(g["lr_scale"]) for g in made for p in g["params"]}
 
 
+def named_without_decay(model: torch.nn.Module) -> list[str]:
+    """The trained weights that a module of `model` names in its method `no_weight_decay()`, by
+    their names in `model`. The names are relative to that module and can be patterns, as in
+    timm, which asks a whole model once: a module inside one that has the method is not asked."""
+    asked: list[str] = []
+    found: set[int] = set()
+    for prefix, module in model.named_modules():
+        listed = getattr(module, "no_weight_decay", None)
+        if not callable(listed) or any(prefix.startswith(f"{a}.") for a in asked):
+            continue
+        asked.append(prefix)
+        patterns = list(listed())
+        found |= {
+            id(p)
+            for name, p in module.named_parameters()
+            if any(fnmatch(name, pattern) for pattern in patterns)
+        }
+    return [n for n, p in model.named_parameters() if p.requires_grad and id(p) in found]
+
+
 def _param_groups(
     recipe: Recipe, model: GraphModel
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1826,14 +1847,21 @@ def _param_groups(
             scales |= {p: (name, group.lr_scale * layers.get(p, 1.0)) for p in trained}
     groups: dict[tuple[str | None, float, float], list[torch.nn.Parameter]] = {}
     matched = set()
+    named = set(named_without_decay(model)) if "model" in o.no_decay else set()
     for name, p in model.named_parameters():
         if not p.requires_grad:
             continue
         kind = "bias" if name.rpartition(".")[2] == "bias" else "norm" if p.ndim <= 1 else None
-        matched.add(kind)
-        decay = 0.0 if kind in o.no_decay else o.weight_decay
+        kinds = {kind, "model"} if name in named else {kind}
+        matched |= kinds
+        decay = 0.0 if kinds & set(o.no_decay) else o.weight_decay
         node_name, scale = scales.get(id(p), (None, 1.0))
         groups.setdefault((node_name, scale, decay), []).append(p)
+    if "model" in o.no_decay and not named:
+        raise TrainingError(
+            "optimizer.no_decay: model: no module of the graph names a trained weight in a method "
+            "no_weight_decay()"
+        )
     if missing := [k for k in o.no_decay if k not in matched]:
         raise TrainingError(f"optimizer.no_decay: no trained weight is a {' or a '.join(missing)}")
     made, record = [], []
