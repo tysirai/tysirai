@@ -259,7 +259,8 @@ tysirai sample file://runs/flow/model --n 1000 --first-seed 0 --steps 50 --out r
 3. **Files.** The folder has parts of 128 samples, `part-<K>.arrow`, with the columns `seed` and `sample`: a PNG image when the graph input is an image and `restore` gives it back (rounded, and cut to 0 to 255), else a float32 array. `tysirai.sampling.load_samples(folder)` reads a complete folder as one dataset.
 4. **`sample.json`** (`sample/1`) has the model, the hashes of its graph and weights, the arguments changed at load (`overrides`), the content of `generation.json`, the solver, the steps, the seeds and the precision. `made_by` has the parts of each call, with the device, the batch size, the code and the environment.
 5. **Long runs.** `--resume` keeps the finished parts. `--shard I/N`, one per GPU, writes its parts into the same folder; the folder is complete when all shards are done. Another model or other settings in the same folder are refused.
-6. **Python.** `tysirai.sample("file://runs/flow/model", "runs/flow-samples", n=1000)`, with the options of the command as arguments.
+6. **Half precision.** `--precision fp16` or `bf16` runs the network under `torch.autocast`, which is faster on most GPUs. The noise, the solver and `restore` stay in float32. The samples are close to those of full precision, not equal. `sample.json` records it (`precision.autocast`), and a folder has samples of one precision only. `fp16` needs a GPU. The default, `no`, runs the network in the dtype of its weights.
+7. **Python.** `tysirai.sample("file://runs/flow/model", "runs/flow-samples", n=1000)`, with the options of the command as arguments.
 
 A training checkpoint has no `generation.json`, so only the final model is sampled. A protocol with a `generation` section scores the samples ([Protocols](../reference/protocols.md), Section 16).
 

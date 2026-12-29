@@ -734,6 +734,9 @@ def sample_command(
     ] = None,
     steps: Annotated[int, typer.Option(help="Steps of the solver.")] = 50,
     batch_size: Annotated[int, typer.Option(help="Samples per batch, at most 128.")] = 64,
+    precision: Annotated[
+        str, typer.Option(help="Precision of the network: no (as the weights), fp16 or bf16.")
+    ] = "no",
     device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, ...")] = None,
     resume: Annotated[bool, typer.Option("--resume", help="Keep the finished parts.")] = False,
     shard: Annotated[
@@ -751,7 +754,7 @@ def sample_command(
         result = service.sample(
             name, out, n=n, first_seed=first_seed, solver=solver, steps=steps,
             batch_size=batch_size, device=device, resume=resume, shard=_shard(shard),
-            trust_code=trust_code, progress=say,
+            trust_code=trust_code, progress=say, precision=precision,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)

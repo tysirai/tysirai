@@ -394,6 +394,7 @@ generation:
   first_seed: 0
   solver: euler
   steps: 50
+  precision: "no"              # optional: fp16 or bf16; the quotes are needed
   features: {model: lab/encoder@v1, output: "enc:features"}   # optional
 datasets:
   - {name: Depth, dataset: lab/Depth@v1, split: test, group: all}
@@ -405,5 +406,7 @@ datasets:
 4. **Records.** The predictions file has one row per set: its first seed, its size, its values, and the ids of the reference samples. The samples themselves are deleted after the run.
 5. **Samples made before.** `tysirai evaluate MODEL --protocol P --samples FOLDER` keeps the samples in `FOLDER`. A folder of `tysirai sample` is scored as it is when its `sample.json` has the settings of the protocol (`--n` is `samples * sets`), and refused otherwise; missing parts are drawn. So several GPUs draw with `tysirai sample --shard`, then one call scores.
 6. **Training data.** The leak check compares the training data of the model with the reference: a model trained on the reference split is refused.
+
+7. **Precision.** `precision` is that of the network while it draws (`no` by default). A protocol without the field keeps the hash that it had.
 
 The metrics are computed by torchmetrics (extra `generate`), on the given features. They are the FID and the KID only with the features of the Inception network of those papers.

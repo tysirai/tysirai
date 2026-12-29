@@ -284,6 +284,8 @@ class Generation(_Strict):
     first_seed: int = Field(default=0, ge=0)
     solver: Literal["euler", "ancestral"]
     steps: int = Field(ge=1)
+    precision: Literal["no", "fp16", "bf16"] = "no"
+    """Precision of the network while it draws, as `tysirai sample --precision`."""
     features: Features | None = None
     """Without it, the values of the samples themselves are compared."""
 
@@ -700,6 +702,8 @@ class Protocol(_Strict):
                 del data[name]
         if data.get("prefix") and data["prefix"]["valid"] is None:  # added after tysirai 0.1.1
             del data["prefix"]["valid"]
+        if data.get("generation") and data["generation"]["precision"] == "no":  # added in #974
+            del data["generation"]["precision"]
         for entry in data["datasets"]:
             if entry["benchmark"] is None:  # added to the entries in tysirai 0.1
                 del entry["benchmark"]
