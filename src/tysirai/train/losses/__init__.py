@@ -30,13 +30,21 @@ class LossError(ValueError):
     """The loss does not fit the model or the data."""
 
 
-def make_loss(kind: str, model: GraphModel, logits: str, uncertain: str | None = None) -> Any:
+def make_loss(
+    kind: str,
+    model: GraphModel,
+    logits: str,
+    uncertain: str | None = None,
+    label_smoothing: float = 0.0,
+) -> Any:
     """The loss function `(scores, targets) -> loss` of the recipe."""
     if kind == "bce":
         return functools.partial(_bce, uncertain=uncertain or "ignore")
     if kind == "cross_entropy":
         return lambda scores, targets: F.cross_entropy(
-            scores, torch.as_tensor(targets, device=scores.device)
+            scores,
+            torch.as_tensor(targets, device=scores.device),
+            label_smoothing=label_smoothing,
         )
     if kind == "ctc":
         return _ctc(_alphabet(model, logits))

@@ -439,6 +439,12 @@ def test_cross_entropy_on_class_ids(tmp_path: Path) -> None:
     train(recipe, tmp_path / "run", data=rows, device="cpu")
     losses = _losses(tmp_path / "run")
     assert sum(losses[-5:]) < 0.5 * sum(losses[:5])
+    # smoothed targets of 0.8 and 0.2 (#822): the loss cannot fall below their entropy
+    assert recipe.loss is not None
+    recipe.loss.label_smoothing = 0.4
+    train(recipe, tmp_path / "smooth", data=rows, device="cpu")
+    floor = -(0.8 * math.log(0.8) + 0.2 * math.log(0.2))
+    assert min(losses) < floor <= min(_losses(tmp_path / "smooth")) + 1e-6
 
 
 def test_a_ctc_target_longer_than_the_frames_is_refused(tmp_path: Path) -> None:

@@ -236,6 +236,9 @@ class Loss(_Strict):
     uncertain: Literal["ignore", "zeros", "ones"] | None = None
     """For `bce`: how an uncertain label (-1, as in CheXpert) counts: skipped (`ignore`, the
     default), as a negative (`zeros`) or as a positive (`ones`). A missing label is skipped."""
+    label_smoothing: float = Field(default=0.0, ge=0, lt=1)
+    """For `cross_entropy`: the part of each target that is spread evenly over the K classes,
+    the right one included, as torch does. The validation scores the true labels."""
 
 
 class Objective(_Strict):
@@ -518,6 +521,8 @@ class Recipe(_Strict):
             raise ValueError("validation scores classes or values: not with a ctc loss")
         if self.loss is not None and self.loss.uncertain is not None and self.kind != "bce":
             raise ValueError("loss.uncertain is for the bce loss only")
+        if self.loss is not None and self.loss.label_smoothing and self.kind != "cross_entropy":
+            raise ValueError("loss.label_smoothing is for the cross_entropy loss only")
         if self.select is not None and self.loss is not None:
             fits = {"mae": ("l1", "mse"), "auroc_mean": ("bce",)}
             if self.loss.type not in fits.get(self.select.metric, ("cross_entropy",)):

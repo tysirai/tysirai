@@ -372,7 +372,10 @@ def _train(
     total = recipe.steps or batches_per_epoch * (recipe.epochs or 0)
     kind = recipe.kind
     uncertain = None if recipe.loss is None else recipe.loss.uncertain
-    loss_fn = None if recipe.loss is None else make_loss(kind, model, recipe.scored, uncertain)
+    smoothing = 0.0 if recipe.loss is None else recipe.loss.label_smoothing
+    loss_fn = (
+        None if recipe.loss is None else make_loss(kind, model, recipe.scored, uncertain, smoothing)
+    )
     if fsdp and recipe.objective is not None:
         # shortcut: not tested with sharded weights; add it when a pack needs both
         raise TrainingError("objective: not with FSDP2 yet; train with DDP")
